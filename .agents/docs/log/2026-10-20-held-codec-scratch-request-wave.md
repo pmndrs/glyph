@@ -8,7 +8,7 @@ generated:
 
 The next coherent wave removes repeated Codec scratch initialization and publication-request construction after the
 measured publication/preflight wave left dense512/1024 parity open. Frozen runtime273/package340 remains the
-preceding control, with [complete evidence](../../../benches/reports/held-ropes-local-2026-10-20/README.md).
+preceding control, with [complete evidence](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-20/README.md).
 No old timing or memory result is acceptance evidence for this new source.
 
 The authenticated preceding shipping executable clears 1536 bytes inside each SIMD-group iteration and 384 bytes

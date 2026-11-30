@@ -2,7 +2,7 @@
 type: Log Entry
 title: Establish the local HELD rope diagnostic baseline
 sources:
-  - resource: ../../../benches/reports/held-ropes-local-2026-10-16/README.md
+  - resource: https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-16/README.md
     title: Local Mac artifact and exclusive CPU evidence
   - resource: ../reports/final-performance-architecture-plan.md
     title: Admission result and unselected discriminator

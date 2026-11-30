@@ -10,4 +10,4 @@ generated:
   at: '2026-10-21T00:04:28Z'
 ---
 
-Archived completed gather input-plan measurements and exact-copy provenance under benches/reports; no benchmark runtime, fixture, timing or comparison policy changed. Three full eight-block arms terminal zero; raw sample JSON and binaries remain ignored local artifacts. Published direct-session capture deviation and unresolved parity are explicit.
+Archived completed gather input-plan measurements and exact-copy provenance under [benches/reports](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-gather-input-plan-local-2026-10-20/README.md); no benchmark runtime, fixture, timing or comparison policy changed. Three full eight-block arms terminal zero; raw sample JSON and binaries remain ignored local artifacts. Published direct-session capture deviation and unresolved parity are explicit.
