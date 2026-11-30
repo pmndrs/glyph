@@ -19,9 +19,16 @@ fn ascii_policy_splice_case(old_string: &str, new_string: &str, label: &str) {
     assert_eq!(edits.len(), 1);
     let edit = edits[0];
     assert!(!edit.is_same_length());
-    let window = policy::fixed_window(&screen, &old, &new, edit.old_start, edit.old_end,
-        edit.new_end, &old_ascii, &new_ascii)
-        .unwrap_or_else(|reason| panic!("{label}: fixed window rejected: {reason:?}"));
+    let window = policy::fixed_window(
+        &screen,
+        &old,
+        &new,
+        edit.old_start..edit.old_end,
+        edit.new_end,
+        &old_ascii,
+        &new_ascii,
+    )
+    .unwrap_or_else(|reason| panic!("{label}: fixed window rejected: {reason:?}"));
     assert!(window.probed_units <= policy::NOMINAL_PROBES_MAX,
         "{label}: fixed window exceeded the policy's actual nominal-probe cap");
     let old_end = u32::try_from(old.len()).unwrap();
@@ -92,8 +99,14 @@ fn ascii_policy_rejects_non_ascii_and_insufficient_anchors() {
     policy::bootstrap_registered_nominals(&shaper, 1, &mut screen).unwrap();
     let old: Vec<u16> = "ffi".encode_utf16().collect();
     let new: Vec<u16> = "fffi".encode_utf16().collect();
-    let result = policy::fixed_window(&screen, &old, &new, 2, 2, 3,
+    let result = policy::fixed_window(
+        &screen,
+        &old,
+        &new,
+        2..2,
+        3,
         &AsciiUse::from_test_text(&old).unwrap(),
-        &AsciiUse::from_test_text(&new).unwrap());
+        &AsciiUse::from_test_text(&new).unwrap(),
+    );
     assert!(matches!(result, Err(Unsupported::Anchors | Unsupported::Resource)));
 }

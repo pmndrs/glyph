@@ -117,10 +117,16 @@ fn accepted_adversarial_raw_case(sfnt: &[u8], before: &str, after: &str, label: 
     collect_text_edits(&old, &new, TextReconciliation::FullReplacement, &mut edits, 0).unwrap();
     assert_eq!(edits.len(), 1);
     let edit = edits[0];
-    let window = policy::fixed_window(&screen, &old, &new,
-        edit.old_start, edit.old_end, edit.new_end,
+    let window = policy::fixed_window(
+        &screen,
+        &old,
+        &new,
+        edit.old_start..edit.old_end,
+        edit.new_end,
         &AsciiUse::from_test_text(&old).unwrap(),
-        &AsciiUse::from_test_text(&new).unwrap()).unwrap();
+        &AsciiUse::from_test_text(&new).unwrap(),
+    )
+    .unwrap();
     let mut guarded = ShapeArena::default();
     let end = u32::try_from(new.len()).unwrap();
     let run = ShapeRunRef { text_start: 0, text_end: end,

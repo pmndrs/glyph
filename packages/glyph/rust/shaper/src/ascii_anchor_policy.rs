@@ -8,7 +8,7 @@ use super::{
     GlyphExtents, RegisteredFont, ShapeOptions, ShapePlan, Tag, UnicodeBuffer,
 };
 use alloc::{string::String, vec::Vec};
-use core::convert::TryFrom;
+use core::{convert::TryFrom, ops::Range};
 use read_fonts::tables::{
     gpos::{PairPos, PositionSubtables, SinglePos},
     gsub::{SingleSubst, SubstitutionSubtables},
@@ -592,18 +592,21 @@ pub(crate) struct Window {
     pub(crate) probed_units: usize,
 }
 
-/// `edit` and `AsciiUse` are authoritative prepared producer facts. This
+/// The edit bounds and `AsciiUse` are authoritative prepared producer facts. This
 /// function reads bounded old/new units only at the proposed anchors.
 pub(crate) fn fixed_window(
     screen: &FontScreen,
     old: &[u16],
     new: &[u16],
-    old_start: usize,
-    old_end: usize,
+    old_edit: Range<usize>,
     new_end: usize,
     old_used: &AsciiUse,
     new_used: &AsciiUse,
 ) -> PolicyResult<Window> {
+    let Range {
+        start: old_start,
+        end: old_end,
+    } = old_edit;
     if old.len() > WHOLE_UNITS_MAX
         || new.len() > WHOLE_UNITS_MAX
         || old_start > old_end
@@ -655,13 +658,14 @@ pub(crate) fn fixed_window(
     }
     let mut right = [None; 2];
     let mut right_found = 0;
-    for old_index in old_end..old.len().min(old_end.saturating_add(ANCHOR_SIDE_UNITS_MAX)) {
+    let right_end = old.len().min(old_end.saturating_add(ANCHOR_SIDE_UNITS_MAX));
+    for (offset, &unit) in old[old_end..right_end].iter().enumerate() {
+        let old_index = old_end + offset;
         probes += 2;
         if probes > NOMINAL_PROBES_MAX {
             return Err(Unsupported::Resource);
         }
         let new_index = translated(old_index).ok_or(Unsupported::Descriptor)?;
-        let unit = old[old_index];
         if new.get(new_index) != Some(&unit) {
             return Err(Unsupported::Descriptor);
         }
