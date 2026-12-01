@@ -1,4 +1,5 @@
-import { extend, getScheduler, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
+import * as fiber from '@react-three/fiber';
+import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
   Component,
   Suspense,
@@ -203,6 +204,17 @@ export interface UseFont {
 
 // Named hosts avoid collisions between R3F entry points' factory counters.
 extend({ PmndrsGlyphText: ThreeText, PmndrsGlyphTextGroup: ThreeTextGroup });
+
+/** The part of R3F v10's frame scheduler the adapter uses. */
+interface R3fFrameScheduler {
+  register(
+    callback: () => void,
+    options: { readonly id: string; readonly rootId: string; readonly before: string },
+  ): () => void;
+}
+// v10 exports its scheduler; v9 has none (and its roots carry no scheduler id). A named import of a missing export
+// fails to link, so the adapter reads it from the namespace, where v9 yields undefined.
+const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 interface GlyphReactContext {
   readonly handle: ThreeHandle;
   readonly root: ThreeRoot;
@@ -756,9 +768,9 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
     }
     const canvasRootId = (state as { internal?: { rootId?: string } }).internal?.rootId;
     const unregister =
-      canvasRootId === undefined
+      canvasRootId === undefined || getR3fScheduler === undefined
         ? undefined
-        : getScheduler().register(
+        : getR3fScheduler().register(
             // The render that follows throws whatever preparation found.
             () => threeRootHost(root).prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },
