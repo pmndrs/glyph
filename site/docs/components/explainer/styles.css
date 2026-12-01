@@ -14,12 +14,52 @@ glyph-proxy {
   contain-intrinsic-size: auto 12rem;
   border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   border-radius: 0.75rem;
-  background: #0a0c12;
+  /* The scene's still, from a generated rule per scene, shows here before the element is upgraded. */
+  background: #0a0c12 center / cover no-repeat;
+}
+
+/* A covering proxy shows its frame at full width; its still is laid out the same way (see the element's styles). */
+glyph-proxy[fit='cover'] {
+  background-size: 100% auto;
+}
+
+/*
+ * The element writes its `aspect`, `width` and `height` attributes to its style when it is upgraded. These give it
+ * the same box before that, so the page does not jump when the script arrives; `attr()` with a type does it for any
+ * value where it is supported, and the listed values are the ones the docs use (`scripts/posters.test.ts`).
+ */
+glyph-proxy[aspect='16 / 9'] {
+  aspect-ratio: 16 / 9;
+}
+
+glyph-proxy[aspect='4 / 3'] {
+  aspect-ratio: 4 / 3;
+}
+
+glyph-proxy[aspect='3 / 2'] {
+  aspect-ratio: 3 / 2;
+}
+
+glyph-proxy[aspect='1 / 1'] {
+  aspect-ratio: 1 / 1;
 }
 
 glyph-proxy[height] {
-  height: attr(height type(<length-percentage>), 12rem);
   margin-block: 2rem;
+}
+
+glyph-proxy[height='18rem'] {
+  height: 18rem;
+}
+
+glyph-proxy[height='22rem'] {
+  height: 22rem;
+}
+
+@supports (height: attr(height type(<length-percentage>), 12rem)) {
+  glyph-proxy[height] {
+    height: attr(height type(<length-percentage>), 12rem);
+  }
 }
 
 glyph-proxy[width] {

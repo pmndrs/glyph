@@ -2,9 +2,10 @@ import babel from '@rolldown/plugin-babel';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { defaultClientConditions, defineConfig } from 'vite';
+import { defaultClientConditions, defineConfig, type Plugin } from 'vite';
 
 import { glyphSourceAliases } from '../../scripts/glyph-source';
+import { POSTER_SETS, posterScenes, posterStyles } from '../../scripts/posters';
 
 const generatedRootFiles = [
   'font-awesome-icons-msdf.font.glb',
@@ -26,6 +27,22 @@ const cleanGeneratedDocsAssets = {
     const output = resolve('docs/assets');
     await rm(resolve(output, 'assets'), { force: true, recursive: true });
     await Promise.all(generatedRootFiles.map((file) => rm(resolve(output, file), { force: true })));
+  },
+};
+
+/**
+ * Appends one background rule per checked-in still to `explainer.css`, so a proxy shows its poster before the
+ * script has upgraded it; see `scripts/posters.ts`. The rules are written after Vite's CSS pipeline, which would
+ * otherwise rebase their site-absolute URLs onto this build's own base.
+ */
+const posterStylesheet: Plugin = {
+  name: 'explainer-poster-styles',
+  apply: 'build',
+  generateBundle(_options, bundle) {
+    const stylesheet = bundle['explainer.css'];
+    if (stylesheet?.type !== 'asset') throw new Error('the explainer build emitted no explainer.css');
+    const rules = posterStyles(POSTER_SETS.map((set) => ({ ...set, scenes: posterScenes(resolve('.'), set) })));
+    stylesheet.source = `${String(stylesheet.source)}${rules}\n`;
   },
 };
 
@@ -53,7 +70,7 @@ export default defineConfig({
     },
     target: 'es2022',
   },
-  plugins: [cleanGeneratedDocsAssets, react(), babel({ presets: [reactCompilerPreset()] })],
+  plugins: [cleanGeneratedDocsAssets, posterStylesheet, react(), babel({ presets: [reactCompilerPreset()] })],
   resolve: {
     conditions: ['source', ...defaultClientConditions],
     dedupe: ['react', 'react-dom', 'three', '@react-three/fiber'],
