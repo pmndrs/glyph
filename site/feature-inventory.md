@@ -11,7 +11,7 @@ Status values:
 - **Demo**: the scene slug under `site/examples/src/scenes/`, `none` where a demo is still missing, or `n/a` where a
   live scene would not clarify or cannot run on the docs host.
 - **Verified**: `yes` when `site:verify-pages` has driven the demo live on its docs page in Chromium with no console
-  error (last run 2026-11-24, after merging `sil-green-69`); `n/a` without a demo.
+  error (last run 2026-12-01, after merging `sil-green-77`); `n/a` without a demo.
 
 ## Information architecture
 
@@ -26,7 +26,7 @@ The site follows Diátaxis. Each page has one purpose; pages link across purpose
 | `explanation/`        | explanation   | understand why it works this way         | `fonts`, `scene`                                                      |
 
 Renderer-specific pages (three.js, React Three Fiber, Vue/TresJS, TypeGPU, PixiJS 3D) are how-to guides under
-`guides/renderers/` and reference pages under `reference/`. The site has 96 pages: 3 routing, 3 tutorials, 54 how-to
+`guides/renderers/` and reference pages under `reference/`. The site has 97 pages: 3 routing, 3 tutorials, 55 how-to
 guides, 28 reference and 8 explanation.
 
 ### Explainer sections
@@ -44,7 +44,7 @@ first takes a lease. One root drives every proxy on the page through one rendere
 | `editing`      | caret, selection, movement, boundaries, replace, bidi carets, an editable field                                | `catalog/editing.ts`                  |
 | `inspect`      | measurement, lines, glyph inspection, outlines, `onLayout`, anchors against metrics                            | `catalog/inspect.ts`                  |
 | `scene`        | depth, labels, off-axis, bloom, groups, batching, ordering, materials, positions, culling                      | `catalog/scene.ts`                    |
-| `motion`       | `split()`, glyphs on paths, kinetic showcases                                                                  | `catalog/motion.ts`                   |
+| `motion`       | `split()`, glyph facts in materials, glyphs on paths, kinetic showcases                                        | `catalog/motion.ts`                   |
 | `introduction` | the bespoke introduction scenes (object showcase, physics)                                                     | `docs/components/pages/introduction/` |
 
 The gallery at `/examples/` lists every section's scenes on one root.
@@ -74,18 +74,19 @@ Listed so nobody looks for them: hyphenation, variable-font axes, vertical writi
 
 ### Fonts
 
-| Feature                           | Public surface                                                                     | Page                                                    | Demo                                                             | Verified |
-| --------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------- | -------- |
-| Declaring and loading a face      | `glyph.fontFace`, `FontFace.load`, hooks                                           | `guides/fonts/load-a-font`, `reference/font-face`       | `first-text`                                                     | yes      |
-| Formats                           | `bitmap`, `msdf`, `slug`                                                           | `explanation/formats`, `reference/formats`              | `techniques`, `text-ladder`, `zoom`, `slug-anatomy`              | yes      |
-| Bitmap strikes and pixel snapping | `bitmap({ strikes })`, `rasterPixelRatio`, `pixelSnapping`                         | `guides/fonts/pixel-perfect-bitmap`                     | `fonts-bitmap-strikes`                                           | yes      |
-| Fallback stacks                   | `createFontStack`, `missingGlyphCount`                                             | `guides/fonts/fallback-stacks`, `reference/font-stack`  | `fonts-fallback`                                                 | yes      |
-| Icon fonts                        | private-use code points, stacks and spans                                          | `guides/fonts/icons`                                    | `fonts-icons`                                                    | yes      |
-| Baking with the CLI               | `glyph bake`, `glyph glyphs`, project discovery                                    | `guides/fonts/bake-fonts`, `reference/cli`              | n/a                                                              | n/a      |
-| Baking from Node                  | `bakeFont`, `bakeProject`, `inspectFont`, `fontIsUpToDate`, `validateFontArtifact` | `reference/bake`                                        | n/a                                                              | n/a      |
-| Raster bakers                     | `bakers/{bitmap,msdf,slug}`, `rasterBake`, `defineRasterBaker`                     | `reference/bakers`                                      | n/a                                                              | n/a      |
-| Coverage subsets                  | `--unicodes`, `unicodeRanges`, `RasterCoverage`                                    | `guides/fonts/subset-coverage`                          | n/a                                                              | n/a      |
-| Runtime baking                    | `bakeFontInWorker`, `BakeProgress`                                                 | `guides/fonts/runtime-baking`, `reference/runtime-bake` | none (the worker bundle does not resolve on the built docs host) | n/a      |
+| Feature                           | Public surface                                                                     | Page                                                          | Demo                                                             | Verified |
+| --------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | -------- |
+| Declaring and loading a face      | `glyph.fontFace`, `FontFace.load`, hooks                                           | `guides/fonts/load-a-font`, `reference/font-face`             | `first-text`                                                     | yes      |
+| Formats                           | `bitmap`, `msdf`, `slug`                                                           | `explanation/formats`, `reference/formats`                    | `techniques`, `text-ladder`, `zoom`, `slug-anatomy`              | yes      |
+| Bitmap strikes and pixel snapping | `bitmap({ strikes })`, `rasterPixelRatio`, `pixelSnapping` (decorations snap too)  | `guides/fonts/pixel-perfect-bitmap`                           | `fonts-bitmap-strikes`                                           | yes      |
+| Bitmap page filter                | `bitmapFilter: 'linear' \| 'nearest'` on every config                              | `guides/fonts/pixel-perfect-bitmap`, `reference/three-config` | `fonts-bitmap-filter`                                            | yes      |
+| Fallback stacks                   | `createFontStack`, `missingGlyphCount`                                             | `guides/fonts/fallback-stacks`, `reference/font-stack`        | `fonts-fallback`                                                 | yes      |
+| Icon fonts                        | private-use code points, stacks and spans                                          | `guides/fonts/icons`                                          | `fonts-icons`                                                    | yes      |
+| Baking with the CLI               | `glyph bake` (`--layout-features`), `glyph glyphs`, discovery                      | `guides/fonts/bake-fonts`, `reference/cli`                    | n/a                                                              | n/a      |
+| Baking from Node                  | `bakeFont`, `bakeProject`, `inspectFont`, `fontIsUpToDate`, `validateFontArtifact` | `reference/bake`                                              | n/a                                                              | n/a      |
+| Raster bakers                     | `bakers/{bitmap,msdf,slug}`, `rasterBake`, `defineRasterBaker`                     | `reference/bakers`                                            | n/a                                                              | n/a      |
+| Coverage subsets                  | `--unicodes`, `unicodeRanges`, `RasterCoverage`                                    | `guides/fonts/subset-coverage`                                | n/a                                                              | n/a      |
+| Runtime baking                    | `bakeFontInWorker`, `BakeProgress`                                                 | `guides/fonts/runtime-baking`, `reference/runtime-bake`       | none (the worker bundle does not resolve on the built docs host) | n/a      |
 
 ### Text content and style
 
@@ -137,16 +138,17 @@ Listed so nobody looks for them: hyphenation, variable-font axes, vertical writi
 
 ### In a scene
 
-| Feature                      | Public surface                                        | Page                                                         | Demo                                                                                     | Verified |
-| ---------------------------- | ----------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------- |
-| Text as scene objects        | transforms, depth, perspective                        | `guides/scene/place-text-in-3d`                              | `depth`, `off-axis`, `orbit`                                                             | yes      |
-| Labels                       | billboards, anchors                                   | `guides/scene/labels`                                        | `labels`                                                                                 | yes      |
-| Groups, batching, draw order | `TextGroup`, `batching`, `renderOrder`                | `guides/scene/group-and-batch`, `reference/three-text-group` | `groups`, `batching`, `scene-draw-order`                                                 | yes      |
-| Frustum culling              | default culling, `frustumCulled`, `boundsPadding`     | `guides/scene/culling`                                       | `scene-culling`                                                                          | yes      |
-| Materials and positions      | `defineTextMaterial`, `position`, `paragraphPosition` | `guides/scene/custom-materials`, `reference/three-materials` | `materials`, `relief`, `ripple`, `scene-material-positions`, `card-cycle`, `marble-type` | yes      |
-| Post-processing              | bloom                                                 | `guides/scene/post-processing`                               | `bloom`                                                                                  | yes      |
-| Detached glyphs              | `split()`, `Glyphs`, `Decorations`                    | `guides/scene/animate-glyphs`, `reference/three-glyphs`      | `break-apart`, `arc`, `ribbon`                                                           | yes      |
-| `Text`                       | every property and method                             | `reference/three-text`                                       | n/a                                                                                      | n/a      |
+| Feature                      | Public surface                                            | Page                                                         | Demo                                                                                     | Verified |
+| ---------------------------- | --------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------- |
+| Text as scene objects        | transforms, depth, perspective                            | `guides/scene/place-text-in-3d`                              | `depth`, `off-axis`, `orbit`                                                             | yes      |
+| Labels                       | billboards, anchors                                       | `guides/scene/labels`                                        | `labels`                                                                                 | yes      |
+| Groups, batching, draw order | `TextGroup`, `batching`, `renderOrder`                    | `guides/scene/group-and-batch`, `reference/three-text-group` | `groups`, `batching`, `scene-draw-order`                                                 | yes      |
+| Frustum culling              | default culling, `frustumCulled`, `boundsPadding`         | `guides/scene/culling`                                       | `scene-culling`                                                                          | yes      |
+| Materials and positions      | `defineTextMaterial`, `position`, `paragraphPosition`     | `guides/scene/custom-materials`, `reference/three-materials` | `materials`, `relief`, `ripple`, `scene-material-positions`, `card-cycle`, `marble-type` | yes      |
+| Post-processing              | bloom                                                     | `guides/scene/post-processing`                               | `bloom`                                                                                  | yes      |
+| Detached glyphs              | `split()`, `Glyphs`, `Decorations`                        | `guides/scene/animate-glyphs`, `reference/three-glyphs`      | `break-apart`, `arc`, `ribbon`                                                           | yes      |
+| Glyph facts in materials     | `glyphFacts`, `context.glyphIndex`, `context.glyphOrigin` | `guides/scene/glyph-facts`, `reference/three-materials`      | `glyph-facts`                                                                            | yes      |
+| `Text`                       | every property and method                                 | `reference/three-text`                                       | n/a                                                                                      | n/a      |
 
 ### Renderers and frameworks
 
