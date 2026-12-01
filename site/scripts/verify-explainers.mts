@@ -19,6 +19,7 @@ import {
   serve,
   SITE,
   waitForProxyState as waitForState,
+  watchCanvas,
   watchFrames,
   watch,
 } from './browser.mts';
@@ -454,6 +455,13 @@ async function verifyLanding(context: BrowserContext): Promise<void> {
       () => false,
     );
   check(drawn, 'landing: the live page is drawn');
+  // Four seconds of the opening, by the rule the proxies are held to. The frame budget may lower the resolution
+  // once in that time, and no more.
+  const watched = await watchCanvas(page, 'canvas');
+  check(
+    watched.alternations < 3 && watched.blanks === 0 && watched.resizes <= 1 && watched.moving > 0,
+    `landing: the picture moves and never takes turns with another (${JSON.stringify(watched)})`,
+  );
   await page.screenshot({ path: resolve(OUT, 'landing-1-drawn.png') });
   const favicon = await page.request.get(`${ORIGIN}/favicon.ico`);
   check(favicon.ok(), 'landing: the favicon is served');
