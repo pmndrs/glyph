@@ -1,6 +1,6 @@
 export {};
 
-const { _roots } = await import('@react-three/fiber/webgpu');
+const { _roots } = await import('@react-three/fiber');
 
 for (const [format, centerOffset] of [
   ['msdf', 0],
