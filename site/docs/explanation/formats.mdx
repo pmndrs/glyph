@@ -43,7 +43,9 @@ the strike nearest to the size the text is drawn at, in physical pixels.
 When the drawn size equals a strike and the glyph lands exactly on the pixel grid, each stored texel maps to one
 screen pixel and the result is the rasterizer's own output, untouched. That is the sharpest and cheapest text the
 engine draws, and it is how pixel fonts keep their hard edges. Away from that condition the image is resampled: at
-another size, under rotation, or half a pixel off the grid, neighboring texels are blended and the text softens.
+another size, under rotation, or half a pixel off the grid, neighboring texels are blended and the text softens. Every
+renderer blends them the same way by default; a handle created with `bitmapFilter: 'nearest'` reads the nearest texel
+instead, which keeps a pixel font's pixels square when it is drawn at a whole multiple of its strike.
 
 Memory is one byte per texel per strike. Small strikes are small; cost grows with the square of the size and with
 the number of strikes. The format has no information beyond the finished pixels, so it cannot produce outlines or
@@ -117,8 +119,8 @@ Slug in this package draws fills. It does not provide the outline and shadow eff
 | Size on disk | Small, per strike | Largest | Small |
 | Options that shape it | Strikes | Em size, pixel range | Cubic subdivisions |
 
-For scale, Inter Regular reduced to Basic Latin (95 characters) bakes to about 0.17 MB as Bitmap at strikes 16 and
-32, 2.1 MB as MSDF at default settings, and 0.14 MB as Slug. Exact options and limits are in the
+For scale, Inter Regular reduced to Basic Latin (95 characters) bakes to about 0.2 MB as Bitmap at strikes 16 and
+32, 2.2 MB as MSDF at default settings, and 0.16 MB as Slug. Exact options and limits are in the
 [format reference](/reference/formats).
 
 <glyph-proxy fit="cover" root="scenes" data-scene="text-ladder" aria-label="A ladder of sizes from 8 pixels upward, one format per column" aspect="16 / 9" />

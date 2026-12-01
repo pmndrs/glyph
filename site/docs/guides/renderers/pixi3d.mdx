@@ -224,7 +224,8 @@ Invalid input throws [`GlyphInputError`](/reference/errors#glyphinputerror) from
 
 - There is no `TextGroup`. Draw order between overlapping texts is PixiJS 3D's own sorting.
 - MSDF keeps the whole baked atlas on the GPU and draws untrimmed glyph cells.
-- Bitmap quads are not snapped to the pixel grid.
+- `pixelSnapping` is set per text on `createText()`; with no `TextGroup`, there is nothing to set it for many texts at
+  once.
 - There is no `onLayout` callback.
 
 ## See also

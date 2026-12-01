@@ -10,8 +10,8 @@ import { ACCENT, PAPER, PAPER_DIM } from '../../theme';
 /**
  * A pixel face baked at three strikes, on a pixel-unit stage. Top: two rows
  * drift sideways by fractions of a pixel; the one without `pixelSnapping`
- * smears as it crosses pixel boundaries, the snapped one stays on the grid.
- * Below: one row per size, each saying which strike drew it. A size that is
+ * smears as it crosses pixel boundaries, the snapped one stays on the grid,
+ * and its underline snaps with it. Below: one row per size, each saying which strike drew it. A size that is
  * a strike is a one-to-one copy of the baked pixels; any other size is the
  * nearest strike resampled.
  */
@@ -70,7 +70,13 @@ export default function FontsBitmapStrikes() {
                   font={pixel}
                   rasterPixelRatio={dpr}
                   pixelSnapping={snapped}
-                  style={{ fontSize: size, color: PAPER, lineHeight: 1 }}
+                  style={{
+                    fontSize: size,
+                    color: PAPER,
+                    lineHeight: 1,
+                    // A snapped text's underline snaps from its snapped baseline, so it keeps its distance.
+                    ...(size === 16 ? { decoration: { underline: true } } : {}),
+                  }}
                   layout={{ wrap: 'none' }}
                   position={[snapLeft, size === 32 ? y - 22 : y - 62, 0]}
                 >

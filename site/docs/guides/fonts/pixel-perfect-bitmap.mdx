@@ -1,6 +1,6 @@
 ---
 title: Draw pixel-perfect bitmap text
-description: Bake bitmap strikes at the sizes you draw, match strike selection to the device pixel ratio, and snap text to the pixel grid.
+description: Bake bitmap strikes at the sizes you draw, match strike selection to the device pixel ratio, snap text and its decorations to the pixel grid, and choose the page filter for pixel art drawn larger.
 nav: 105
 sourcecode: packages/glyph/src/raster/bitmap.ts
 ---
@@ -12,13 +12,13 @@ sourcecode: packages/glyph/src/raster/bitmap.ts
 The Bitmap format stores each glyph as finished pixels at fixed sizes. Drawn at exactly one of those sizes, on the
 pixel grid, the screen shows the baked pixels one for one: the sharpest small text the engine can produce, and the
 right choice for pixel fonts and HUDs. This guide sets up the three things that have to line up: the strikes, the
-pixel ratio and the position.
+pixel ratio and the position, and then the filter for pixel art drawn larger than its strike.
 
 <glyph-proxy fit="cover" root="scenes" data-scene="fonts-bitmap-strikes" aria-label="Bitmap text drifting with and without pixel snapping, and a ladder of sizes showing the strike each one uses" aspect="16 / 9" />
 
 Both rows on the left drift sideways by fractions of a pixel. Without `pixelSnapping` the text smears; with it the
-text stays sharp and steps one pixel at a time. On the right, sizes that are a baked strike are exact, and the others
-are the nearest strike resampled.
+text and its underline stay sharp and step one pixel at a time. On the right, sizes that are a baked strike are exact,
+and the others are the nearest strike resampled.
 
 ## Bake the sizes you draw
 
@@ -142,6 +142,62 @@ scene.add(hud);
 - Snapping applies to the Bitmap format. MSDF and Slug text is antialiased at any position and ignores it.
 - Snapped text moves in whole-pixel steps. Leave snapping off for text that animates smoothly, and turn it on for
   text that rests.
+- Decorations snap with their text, whatever its format: an underline or line-through is placed from its line's
+  snapped baseline, with its offset and thickness rounded to whole pixels (at least one), so it keeps the same
+  distance from the glyphs at every sub-pixel position.
+- A corner exactly halfway between two pixels (to within 1/256 px) rounds down. A strike quad at a whole-pixel
+  position sits exactly halfway, so its two edges always move the same way and the quad keeps its size.
+
+The other renderers take the same option with the same rule, on each text:
+
+| Renderer | Where |
+| --- | --- |
+| three.js | `createText({ pixelSnapping })`, `createTextGroup({ pixelSnapping })` |
+| React, Vue | the `pixelSnapping` prop of `Text` and `TextGroup` |
+| TypeGPU | `root.createText({ pixelSnapping })`. The grid is the viewport given to `draw()`, so draw with the target's size in device pixels. |
+| PixiJS 3D | `root.createText({ pixelSnapping })` |
+
+## Draw pixel art larger than its strike
+
+Snapping puts a strike on the pixel grid; the page filter decides what happens between texels when a strike is drawn
+larger than it was baked. The default, `bitmapFilter: 'linear'`, interpolates, which suits text that is resampled
+by a fractional amount. A pixel font drawn at two or three times its strike wants square pixels instead:
+`bitmapFilter: 'nearest'` reads the nearest texel.
+
+<glyph-proxy fit="cover" root="scenes" data-scene="fonts-bitmap-filter" aria-label="The same pixel-font line drawn three times its strike size twice: soft under the linear filter, with square pixels under the nearest filter" aspect="16 / 9" />
+
+The filter belongs to the handle. Create the handle that draws pixel art with it:
+
+```ts
+import { bitmap, glyph } from '@pmndrs/glyph';
+import { defineThreeConfig } from '@pmndrs/glyph/three';
+
+const pixelArt = glyph.handle('pixel-art', defineThreeConfig({ bitmapFilter: 'nearest' }));
+const Pixel = glyph.fontFace('/fonts/vt323.font.glb', { format: bitmap({ strikes: [16, 24, 32] }) });
+await Pixel.load();
+
+// Three times strike 16 on a 1x screen: the strike for fontSize * rasterPixelRatio = 48 / 3.
+const title = pixelArt.createText({
+  font: Pixel.bitmap,
+  text: 'PIXEL ART 1987',
+  style: { fontSize: 48 },
+  rasterPixelRatio: renderer.getPixelRatio() / 3,
+  pixelSnapping: true,
+});
+```
+
+- Divide `rasterPixelRatio` by the enlargement to select the small strike: strike selection uses
+  `fontSize * rasterPixelRatio`, and the text is still drawn at `fontSize`. Pick a whole-number enlargement, or the
+  nearest filter repeats some texels more than others.
+- Keep `pixelSnapping` on, so texel edges land on pixel edges.
+- In React and Vue, give the handle to the texts with `<GlyphProvider handle={pixelArt}>`. Text on the default handle
+  keeps `'linear'`.
+- To draw some Bitmap text each way, use two handles; the filter is not set per text or per material.
+- TypeGPU and PixiJS 3D take the same option: `defineTypeGpuConfig({ bitmapFilter: 'nearest', … })` and
+  `definePixi3DConfig({ bitmapFilter: 'nearest' })`.
+
+A strike drawn at its own size on the pixel grid reads the same texels under both filters, so `'nearest'` changes
+nothing for text that is already pixel-perfect. It does nothing to MSDF or Slug text.
 
 ## Check the result
 
@@ -154,6 +210,10 @@ scene.add(hud);
 - **Text is soft at every position.** The size does not match a strike, or `rasterPixelRatio` is still 1 on a
   high-density screen.
 - **Text is sharp only at some positions.** `pixelSnapping` is off, or an ancestor group states `false`.
+- **A pixel font drawn larger is blurry.** The handle uses the default `bitmapFilter: 'linear'`; create it with
+  `'nearest'`.
+- **TypeGPU text is sharp in one canvas and soft in another.** `draw()` was given the canvas size in CSS pixels; give
+  it the target's size in device pixels.
 - **`load()` rejects with `FONT_FACE_FORMAT_UNAVAILABLE`.** The strike list in `bitmap({ strikes })` differs from the
   list the file was baked with.
 - **Setting `outline` or `shadow` throws.** The Bitmap format supports neither effect, and a style that asks for one
@@ -162,6 +222,7 @@ scene.add(hud);
 ## See also
 
 - [Format reference: bitmap](/reference/formats)
+- [ThreeConfig: bitmapFilter](/reference/three-config#bitmapfilter)
 - [Raster formats](/explanation/formats)
 - [Bake fonts](/guides/fonts/bake-fonts)
 - [TextGroup reference](/reference/three-text-group)

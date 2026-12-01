@@ -15,9 +15,10 @@ Scene objects, layout, measurement, editing and materials behave the same in bot
 differs.
 
 > [!WARNING]
-> This entry is experimental. In the project's own browser checks the two shader sets do not produce identical
-> pixels for bitmap fonts; MSDF and Slug matched in those checks. Use `@pmndrs/glyph/three` unless you have one of
-> the reasons below.
+> This entry is experimental. Before 0.2.0 its bitmap shader read the nearest texel while `@pmndrs/glyph/three`
+> filtered linearly, so bitmap text differed between the two; both now filter the same way and take the same
+> `bitmapFilter` and `pixelSnapping` options. The project's pixel-for-pixel checks compare the direct TypeGPU renderer
+> with three.js, not this entry on WebGL2. Use `@pmndrs/glyph/three` unless you have one of the reasons below.
 
 ## When to use it
 

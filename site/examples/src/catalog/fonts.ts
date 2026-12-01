@@ -54,4 +54,10 @@ export const FONTS = {
     stage: { orthographic: true },
     load: () => import('../scenes/fonts-bitmap-strikes/scene'),
   },
+  'fonts-bitmap-filter': {
+    title: 'Bitmap filter',
+    page: '/docs/guides/fonts/pixel-perfect-bitmap',
+    stage: { orthographic: true },
+    load: () => import('../scenes/fonts-bitmap-filter/scene'),
+  },
 } as const satisfies Record<string, ExampleEntry>;
