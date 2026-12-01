@@ -1,8 +1,8 @@
 /* @workflow {
   "name": "site:verify-browser",
-  "summary": "Check the built site in Chromium: one GPU device per page, poster, live and held frames, pool limit and input targeting.",
-  "requirements": "A built site/dist and a GPU-enabled Chromium; pass an output directory for the screenshots.",
-  "writes": "Screenshots under site/.cache/verify-explainers or the given directory"
+  "summary": "Check the built site in Chromium and WebKit: one GPU device per page, poster, live and held frames, pool limit and input targeting.",
+  "requirements": "A built site/dist, a GPU-enabled Chromium and Playwright's WebKit; SITE_BROWSERS narrows the engines; pass an output directory for the screenshots.",
+  "writes": "Screenshots under site/.cache/verify-explainers/<engine> or the given directory"
 } */
 
 import { mkdir } from 'node:fs/promises';
@@ -11,6 +11,7 @@ import { resolve } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
 
 import {
+  engines,
   gpuCounters as gpu,
   instrument,
   launch,
@@ -21,7 +22,7 @@ import {
 } from './browser.mts';
 
 /**
- * Drives the built site in a GPU-enabled Chromium. The landing page at `/` must draw and stay silent in the
+ * Drives the built site in a GPU-enabled Chromium and in WebKit. The landing page at `/` must draw and stay silent in the
  * console. On the docs and the examples it checks what the explainer element promises:
  * one renderer and one device per page however many proxies it has, a poster until a scene's first
  * frame, frames streamed while a proxy holds a lease, the last frame held when it does not, scenes
@@ -31,14 +32,17 @@ import {
  *
  * Every wait is on a page condition. Screenshots are evidence for a reader, not the assertion.
  */
-const OUT = resolve(process.argv[2] ?? resolve(SITE, '.cache/verify-explainers'));
+const ROOT = resolve(process.argv[2] ?? resolve(SITE, '.cache/verify-explainers'));
+/** The engine being driven, and where its screenshots go. */
+let engine = engines()[0]!;
+let OUT = resolve(ROOT, engine);
 const PORT = 4391;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
 const failures: string[] = [];
 function check(condition: boolean, claim: string): void {
-  console.info(`${condition ? 'ok  ' : 'FAIL'} ${claim}`);
-  if (!condition) failures.push(claim);
+  console.info(`${condition ? 'ok  ' : 'FAIL'} ${engine}: ${claim}`);
+  if (!condition) failures.push(`${engine}: ${claim}`);
 }
 
 const stateOf = (page: Page, selector: string) =>
@@ -187,11 +191,32 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
   await lastInput(page, ':introduction-physics-proxy:physics:control');
   check(true, 'docs: a scene control reaches the proxy it names');
 
+  // The introduction's root gives an idle logical root five seconds. With two proxies in view it holds two; with
+  // one, the other is retired when its time is up and not before the page asks for it again.
+  const slots = (count: number) =>
+    page
+      .waitForFunction(
+        (wanted) => document.querySelector('glyph-explainer-root')?.getAttribute('data-glyph-slot-count') === wanted,
+        String(count),
+        { timeout: 30_000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
+  check(await slots(2), 'docs: two proxies in view hold two logical roots');
+  await scrollTo(page, '#introduction-techniques-proxy');
+  await waitForState(page, '#introduction-techniques-proxy', 'live');
+  check(await slots(1), 'docs: a logical root idle past its time to live is retired');
+  check(
+    (await stateOf(page, '#introduction-physics-proxy')) === 'held',
+    'docs: the proxy whose root was retired still shows its last frame',
+  );
+
   check(
     problems.length === 0,
     `docs: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
-  await page.close();
 }
 
 async function verifyGallery(context: BrowserContext): Promise<void> {
@@ -237,7 +262,6 @@ async function verifyGallery(context: BrowserContext): Promise<void> {
     problems.length === 0,
     `gallery: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
-  await page.close();
 }
 
 async function verifyPreview(context: BrowserContext): Promise<void> {
@@ -264,7 +288,6 @@ async function verifyPreview(context: BrowserContext): Promise<void> {
     problems.length === 0,
     `preview: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
-  await page.close();
 }
 
 /** The landing page is its own app at `/`: it must draw the mark, and log neither an error nor a warning. */
@@ -299,28 +322,42 @@ async function verifyLanding(context: BrowserContext): Promise<void> {
   check((await page.locator('a', { hasText: /get started/i }).count()) > 0, 'landing: the page links to the docs');
   const favicon = await page.request.get(`${ORIGIN}/favicon.ico`);
   check(favicon.ok(), 'landing: the favicon is served');
-  check(
-    problems.length === 0,
-    `landing: no console errors, warnings or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
+  // React Three Fiber warns when application code reads `state.gl`, and tells its own reads apart by matching
+  // V8's stack format. In WebKit its store's own copy of the state is reported as the caller's. Not this page's.
+  const logged = problems.filter(
+    (problem) => !(engine === 'webkit' && problem.includes('state.gl is deprecated and will be removed')),
   );
-  await page.close();
+  check(
+    logged.length === 0,
+    `landing: no console errors, warnings or failed requests${logged.map((p) => `\n       ${p}`).join('')}`,
+  );
 }
 
-await mkdir(OUT, { recursive: true });
 const stop = await serve(PORT);
-const browser = await launch();
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
-  await instrument(context);
-  await verifyLanding(context);
-  await verifyDocsPage(context);
-  await verifyGallery(context);
-  await verifyPreview(context);
+  for (engine of engines()) {
+    OUT = resolve(ROOT, engine);
+    await mkdir(OUT, { recursive: true });
+    const browser = await launch(engine);
+    try {
+      // Each part has its own context and closes it whole; a WebKit page does not always answer a close of its own.
+      for (const verify of [verifyLanding, verifyDocsPage, verifyGallery, verifyPreview]) {
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+        await instrument(context);
+        try {
+          await verify(context);
+        } finally {
+          await context.close();
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  }
 } finally {
-  await browser.close();
   stop();
 }
-console.info(`\nScreenshots: ${OUT}`);
+console.info(`\nScreenshots: ${ROOT}`);
 if (failures.length > 0) {
   console.error(`\n${failures.length} check(s) failed.`);
   process.exit(1);

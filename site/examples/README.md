@@ -32,6 +32,25 @@ examples/
   load-explainers.ts             the docs bundle entry, built to docs/assets/explainer.{js,css}
 ```
 
+## How a docs page gets its scenes
+
+The docs are a hydrated app: a reader arrives on a page either as a new document or by a navigation the app makes
+inside the one they have. Both have to work, so nothing is registered once at load.
+
+- **The script.** Every page with scenes renders `<script async type="module" src="/docs/assets/explainer.js">`.
+  It is `async` because React runs a script it renders on the client only when it is; without it a reader who came
+  from a page with no scenes would get no elements at all.
+- **Sections.** A root names its sections in `data-explainer-page`. `explainer/page-registry.ts` fetches each named
+  section once, when a root connects or is given other names. Until its sections are here the root leaves every
+  proxy on its still; it never throws for a section that is still loading.
+- **Stills.** A proxy shows a still of its scene until the scene's first frame. `explainer.css` carries one
+  background rule per checked-in still (`scripts/posters.ts` writes them into the build), and sizes the box from the
+  proxy's `aspect` or `height`, so the still is there from the first paint, before the script has run. A covering
+  proxy shows its frame at full width, and its still is laid out the same way.
+- **Where stills live.** An example's is `examples/public/thumbnails/<slug>.webp`, captured at the entry's aspect.
+  A scene a docs page owns, such as the introduction's, is in `docs/assets/posters/<set>/`, and its root names that
+  base in `posters`. `scripts/posters.test.ts` fails when a proxy or an example has none.
+
 A scene is one feature and a few dozen lines; the showcase scenes (kinetic, split-flap, relief, slug-anatomy, ribbon) are the exception, each built from a few components and a material file. Art is generated — gradients, lit materials, simple geometry — never
 loaded, so the bundle stays small and every byte a reader downloads is text.
 
@@ -49,10 +68,17 @@ mise exec -- pnpm --filter @pmndrs/glyph-site build:examples    # → dist/examp
 mise exec -- pnpm --filter @pmndrs/glyph-site build:docs-components  # → docs/assets/explainer.{js,css}, for the pages
 mise exec -- pnpm --filter @pmndrs/glyph-site check:examples    # typecheck + both builds
 mise exec -- pnpm --filter @pmndrs/glyph-site test              # the explainer's unit tests
-mise exec -- pnpm --filter @pmndrs/glyph-site verify:browser    # the built site in Chromium: one device, poster, live, held, input
-mise exec -- pnpm --filter @pmndrs/glyph-site capture:thumbnails [slug…]  # retake gallery posters from the built site
+mise exec -- pnpm --filter @pmndrs/glyph-site verify:browser    # the built site: one device, poster, live, held, input
+mise exec -- pnpm --filter @pmndrs/glyph-site verify:navigation # in-app navigation across every kind of page pair
+mise exec -- pnpm --filter @pmndrs/glyph-site verify:pages      # every route loaded fresh, every proxy driven live
+mise exec -- pnpm --filter @pmndrs/glyph-site capture:thumbnails [slug… | <set>/<scene>…]  # retake stills from the built site
 mise exec -- pnpm --filter @pmndrs/glyph-site check:snippets    # every ts/tsx block in the docs typechecks against the package
 ```
+
+The three `verify:*` checks run in a GPU-enabled Chromium and in Playwright's WebKit, the engine Safari is built on;
+`SITE_BROWSERS=webkit` (or `chromium`) narrows a run, and `SITE_WEBKIT_EXECUTABLE` names a WebKit build's `pw_run.sh`
+when the installed revision is not the one this Playwright expects. Playwright's WebKit is not Safari, so a pass
+there is evidence about the engine, not a test of the browser.
 
 ## Adding one
 
@@ -62,6 +88,7 @@ mise exec -- pnpm --filter @pmndrs/glyph-site check:snippets    # every ts/tsx b
 3. Embed it from the page with `<glyph-proxy root="scenes" data-scene="<slug>" aria-label="…" aspect="16 / 9" />`
    under the page's `<glyph-explainer-root id="scenes" data-explainer-page="<section>" posters="/examples/thumbnails/" …/>`. The gallery lists the
    catalog, so it has the card already.
+4. Build the site and capture its still: `capture:thumbnails <slug>`. Commit the `.webp`.
 
 ## Attribution
 
