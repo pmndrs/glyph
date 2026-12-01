@@ -1,15 +1,100 @@
-html,
-body,
-#root {
-  margin: 0;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #000000;
-}
-
-canvas {
+/* The page's own layout is in the document's head, where it applies before this file arrives. */
+#root canvas {
   display: block;
   cursor: default;
+  /* A mouse drags gutters and the star in any direction. */
   touch-action: none;
+}
+
+/* A finger's vertical drag is the page's: the hero must never hold a phone's scroll. */
+@media (pointer: coarse) {
+  #root canvas {
+    touch-action: pan-y;
+  }
+}
+
+/* The still covers the canvas until every shader is compiled, then gives way to the first live frame. */
+.hero-still {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s 0.6s;
+}
+
+[data-hero-state='ready'] .hero-still {
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-still {
+    transition: none;
+  }
+}
+
+.site-link {
+  backdrop-filter: blur(6px);
+  transition:
+    color 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.site-link:hover,
+.site-link:focus-visible,
+.site-link[data-copied] {
+  border-color: #8d877b;
+  background: rgb(20 20 22 / 0.92);
+  color: #f3e6cf;
+}
+
+.site-link:focus-visible {
+  outline: 2px solid #f3e6cf;
+  outline-offset: 2px;
+}
+
+.site-install[data-copied] code::after {
+  content: '  ✓';
+}
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 28px 16px 36px;
+  border-top: 1px solid #1d1b18;
+  color: #8d877b;
+  font-size: 13px;
+}
+
+.site-footer p {
+  max-width: 62ch;
+  margin: 0;
+}
+
+.site-footer strong {
+  color: #c9c2b4;
+  font-weight: 600;
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.site-footer a {
+  color: #c9c2b4;
+  text-decoration: underline;
+  text-decoration-color: #4a463e;
+  text-underline-offset: 3px;
+}
+
+.site-footer a:hover,
+.site-footer a:focus-visible {
+  color: #f3e6cf;
+  text-decoration-color: currentColor;
 }

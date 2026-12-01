@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { Vector3 } from 'three/webgpu';
 import { cameraActions } from '../camera/actions';
 import { directorActions } from '../director/actions';
+import { Mode } from '../director/traits';
 import { PAGE } from '../page/content';
 
 const near = new Vector3();
@@ -60,11 +61,21 @@ export function useInput(world: World, isReady: boolean): void {
       director.releasePage();
     };
     const wheel = (event: WheelEvent) => {
-      // Scrolling up with nothing to back out of is the document's, so a page that embeds the hero still scrolls.
+      // The wheel is the document's until the visitor has taken the page: a loop that plays by itself must not
+      // hold a reader's scroll. After that, scrolling up with nothing to back out of is the document's too.
+      if (world.get(Mode)!.kind === 'attract') return;
+
       if (director.scrollPage(event.deltaY)) event.preventDefault();
     };
     const key = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      // A key pressed on a link or a button is that control's, and the space bar scrolls a page nobody has taken.
+      if (event.target instanceof Element && event.target.closest('a, button, input, textarea, select') !== null) {
+        return;
+      }
+
+      if (event.key === ' ' && world.get(Mode)!.kind === 'attract') return;
 
       if (director.pressKey(event.key)) event.preventDefault();
     };

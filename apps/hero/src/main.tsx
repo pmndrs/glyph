@@ -1,14 +1,30 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
-import { App } from './app';
+import './styles.css';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+import { installCopy } from './hud/copy';
 
-// A `?probe` page hands the capture and profile scripts a handle. Nothing else loads it.
-if (new URLSearchParams(location.search).has('probe')) {
-  void import('./probe').then(({ installProbe }) => installProbe());
+installCopy();
+void start();
+
+/**
+ * The page is whole without the live piece: the still and the links are in the document. The piece itself, and
+ * everything it is built with, is fetched only where it can be drawn, which is a browser that grants a WebGPU
+ * adapter. Anywhere else the still stays, and says so.
+ */
+async function start(): Promise<void> {
+  const page = document.documentElement.dataset;
+  const adapter = 'gpu' in navigator ? await navigator.gpu.requestAdapter().catch(() => null) : null;
+
+  if (adapter === null) {
+    page.heroState = 'still';
+
+    return;
+  }
+
+  try {
+    const { mount } = await import('./mount');
+    mount(document.getElementById('root')!);
+  } catch (error) {
+    page.heroState = 'failed';
+    console.error(error);
+  }
 }

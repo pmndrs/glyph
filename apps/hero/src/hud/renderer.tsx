@@ -3,15 +3,13 @@ import './styles.css';
 import { useWorld } from 'koota/react';
 import { useEffect, useState } from 'react';
 import { Mode } from '../director/traits';
-import { usePreparationStatus } from '../loading/prepare';
 import { WORD_COUNT } from '../page/content';
 import { Spread } from '../page/traits';
 import { Quality } from '../quality/traits';
 
-/** The page's chrome, outside the canvas: a cover until the scene is ready, then a discreet live readout. */
+/** The live page's chrome, outside the canvas: a discreet readout, and a hint once the page is the visitor's. */
 export function Hud() {
   const world = useWorld();
-  const { phase, failure } = usePreparationStatus();
   const [readout, setReadout] = useState({ columns: 3, reflow: 0, frame: 0, lite: false, play: false });
 
   useEffect(() => {
@@ -33,9 +31,6 @@ export function Hud() {
 
   return (
     <>
-      <output className="hero-cover" data-ready={phase === 'ready'}>
-        {phase === 'failed' ? failure : null}
-      </output>
       <p className="hero-readout" aria-live="off">
         {WORD_COUNT.toLocaleString('en')} words · {readout.columns} {readout.columns === 1 ? 'column' : 'columns'} ·
         reflow {readout.reflow.toFixed(1)} ms{readout.lite ? ' · lite' : ''}
