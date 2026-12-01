@@ -17,6 +17,7 @@ import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
 import { beginGlyphRender, completeGlyphRender } from './render-readiness';
 import { renderGlyphPresentation, type GlyphPresentationState } from './render-presentation';
 import type { ExplainerPageDefinition, GlyphSceneProps } from './page';
+import { ExplainerPageRegistry, explainerPageNames, type ExplainerPageLoader } from './page-registry';
 import {
   largestGlyphSurface,
   proxyPointToVirtualFrame,
@@ -147,6 +148,36 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
 
   protected abstract createScene(props: GlyphSceneProps): ReactNode;
 
+  /**
+   * Whether `createScene` can be called yet. A root whose scenes are still being fetched keeps every proxy on
+   * its poster; the subclass calls `requestReconcile` when they arrive.
+   */
+  protected scenesReady(): boolean {
+    return true;
+  }
+
+  protected requestReconcile(): void {
+    this.#scheduleReconcile();
+  }
+
+  /**
+   * The scenes this root was showing no longer belong to it (the page under it changed): end every lease and
+   * make each slot take its next scene as new. A mounted scene stays in its slot until that replacement, because
+   * scenes share fonts and an unmount would dispose one the incoming scene is about to retain.
+   */
+  protected invalidateScenes(): void {
+    const now = performance.now();
+    for (const slot of this.#slots.values()) {
+      if (slot.proxy) this.#release(slot, now);
+      if (slot.warm) this.#pool.forget(slot.warm);
+      slot.warm = undefined;
+      slot.scene = undefined;
+      beginGlyphRender(slot);
+    }
+    this.#updateDebugAttributes();
+    this.#updateLoop();
+  }
+
   connectedCallback() {
     this.setAttribute('data-glyph-root', '');
     this.#pool = new GlyphRenderPool(this.#maxSlots());
@@ -211,7 +242,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     this.#priorityProxy = undefined;
     this.#copyMs = 0;
     this.#readyEventSent = false;
-    if (this.#registeredId) roots.delete(this.#registeredId);
+    // A page that replaces one root with another of the same id connects the new one before this one leaves.
+    if (this.#registeredId && roots.get(this.#registeredId) === this) roots.delete(this.#registeredId);
     this.#registeredId = undefined;
   }
 
@@ -339,7 +371,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   }
 
   #register() {
-    if (this.#registeredId) roots.delete(this.#registeredId);
+    if (this.#registeredId && roots.get(this.#registeredId) === this) roots.delete(this.#registeredId);
     if (!this.id) return;
     this.#registeredId = this.id;
     roots.set(this.id, this);
@@ -424,6 +456,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   async #reconcileVisible() {
     this.#refreshVirtualFrame();
     this.#syncVisibility();
+    if (!this.scenesReady()) return;
     const now = performance.now();
     const assignments = this.#pool.reconcile(
       this.#rankVisible().map(([key, priority]) => ({ key, priority })),
@@ -1020,9 +1053,11 @@ export class GlyphProxyElement extends HTMLElement {
     window.removeEventListener('glyph-root-ready', this.#onRootReady);
   }
 
-  attributeChangedCallback(name: string) {
+  attributeChangedCallback(name: string, previous: string | null, value: string | null) {
     if (!this.isConnected) return;
     if (name === 'data-scene') {
+      // A page that keeps this element and gives it another scene must not show the old scene's last frame.
+      if (previous !== value) this.#dropFrame();
       this.#root?.updateProxyScene(this);
       this.#applyPoster();
     }
@@ -1055,6 +1090,14 @@ export class GlyphProxyElement extends HTMLElement {
     // An interrupted fade-in still ends on the frame it was fading to.
     if (this.#canvas) this.#canvas.style.opacity = '1';
     this.setAttribute('data-glyph-state', 'held');
+  }
+
+  #dropFrame() {
+    cancelAnimationFrame(this.#fadeInRaf);
+    this.#fadeInRaf = 0;
+    this.#hasFrame = false;
+    if (this.#canvas) this.#canvas.style.opacity = '0';
+    this.setAttribute('data-glyph-state', 'poster');
   }
 
   copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean) {
@@ -1341,32 +1384,92 @@ export class GlyphSceneControlElement extends HTMLElement {
   };
 }
 
-const pageDefinitions = new Map<string, ExplainerPageDefinition>();
+const pages = new ExplainerPageRegistry();
 
+/**
+ * The docs root. `data-explainer-page` names the sections its proxies draw from; they are fetched when the root
+ * connects or is given other names, and until they are here every proxy shows its poster.
+ */
 class GlyphExplainerRootElement extends GlyphOffscreenRootElement {
+  static override observedAttributes = [...GlyphOffscreenRootElement.observedAttributes, 'data-explainer-page'];
+
+  /** The section names last asked for, so one change of names is one request. */
+  #wanted: string | undefined;
+
+  override connectedCallback() {
+    super.connectedCallback();
+    this.#loadPages();
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.#wanted = undefined;
+  }
+
+  override attributeChangedCallback(name: string) {
+    if (name === 'data-explainer-page' && this.isConnected) {
+      this.invalidateScenes();
+      this.#loadPages();
+    }
+    super.attributeChangedCallback(name);
+  }
+
+  protected override scenesReady() {
+    return pages.has(this.#names());
+  }
+
   protected createScene(props: GlyphSceneProps) {
-    const names = explainerPageNames(this.dataset.explainerPage);
-    const definitions = names.map((name) => {
-      const definition = pageDefinitions.get(name);
-      if (definition === undefined) throw new TypeError(`Unknown docs explainer page: ${name}`);
-      return definition;
-    });
+    const definitions = this.#names().flatMap((name) => pages.get(name) ?? []);
     const [first] = definitions;
     if (first === undefined) throw new TypeError('glyph-explainer-root needs a data-explainer-page');
     // A root may name several sections; a scene is looked up in the order they are named.
     const owner = definitions.find((definition) => Object.hasOwn(definition.scenes, props.scene));
     return createElement(owner?.scenes[props.scene] ?? first.fallback, props);
   }
+
+  #names() {
+    return explainerPageNames(this.dataset.explainerPage);
+  }
+
+  #loadPages() {
+    const names = this.#names();
+    const wanted = names.join(' ');
+    // An upgrade reports the attribute and then connects; both ask for the same sections.
+    if (wanted === this.#wanted) return;
+    this.#wanted = wanted;
+    this.removeAttribute('data-glyph-error');
+    if (names.length === 0 || pages.has(names)) return;
+    pages.ensure(names).then(
+      () => {
+        if (this.isConnected && this.#wanted === wanted) this.requestReconcile();
+      },
+      (error: unknown) => {
+        if (this.#wanted !== wanted) return;
+        // The page keeps its posters. A name with no bundle is an authoring mistake, so it is reported, once.
+        this.#wanted = undefined;
+        this.setAttribute('data-glyph-error', 'pages');
+        console.error(error);
+      },
+    );
+  }
 }
 
-/** The sections a root names: `data-explainer-page="layout styling"` is two. */
-export function explainerPageNames(value: string | undefined): readonly string[] {
-  return (value ?? '').split(/\s+/).filter((name) => name !== '');
+export { explainerPageNames } from './page-registry';
+
+/** Name the function that fetches a section the first time a root asks for it. */
+export function setExplainerPageLoader(load: ExplainerPageLoader) {
+  pages.setLoader(load);
 }
 
-/** Install loaded page definitions before upgrading the generic root custom element. */
-export function installExplainerPages(definitions: ReadonlyMap<string, ExplainerPageDefinition>) {
-  for (const [page, definition] of definitions) pageDefinitions.set(page, definition);
+/** Start fetching sections before any root asks, for the roots already in the document. */
+export function preloadExplainerPages(names: readonly string[]) {
+  // A root that names these reports the failure itself when it connects.
+  pages.ensure(names).catch(() => undefined);
+}
+
+/** Install page definitions already in hand, then define the custom elements. */
+export function installExplainerPages(definitions: ReadonlyMap<string, ExplainerPageDefinition> = new Map()) {
+  pages.install(definitions);
   // Nothing is upgraded at import: a server-rendered page finishes loading before any element touches its host.
   if (!customElements.get('glyph-explainer-root')) {
     customElements.define('glyph-explainer-root', GlyphExplainerRootElement);
