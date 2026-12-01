@@ -30,6 +30,7 @@ const roots = [
   'packages/glyph/scripts',
   'apps/typegpu-hello-world/scripts',
   'site/scripts',
+  'apps/hero/scripts',
 ];
 const workflowPattern = /\/\* @workflow\s+(\{[\s\S]*?\})\s+\*\//g;
 
