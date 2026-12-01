@@ -7,10 +7,11 @@ import type {
   FrustumCullingReport,
   MaterialCullingReport,
   OptOutReport,
-  ParityCase,
   TimingSample,
   TimingWorkload,
 } from './frustum-culling-contract';
+import { CullingProof, HEIGHT, WIDTH, countChanged, countLit, createRenderTarget } from './frustum-culling-frame';
+import { r3fLifecycle } from './frustum-culling-r3f';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
@@ -21,8 +22,6 @@ declare global {
   }
 }
 
-const WIDTH = 256;
-const HEIGHT = 128;
 const bitmapFontUrl = '/fixtures/rendering/inter-bitmap-16.font.glb';
 const msdfFontUrl = '/fixtures/rendering/inter-mtsdf.font.glb.gz';
 const slugFontUrl = '/fixtures/rendering/inter-slug.font.glb.gz';
@@ -50,77 +49,6 @@ interface LabelScene {
   readonly snapped: Text<typeof bitmap>;
   readonly standalone: Text<typeof slug>;
   readonly edgeLabels: readonly AnyText[];
-}
-
-/** Renders one scene state with culling on and off and keeps what each case reported. */
-class CullingProof {
-  readonly cases: ParityCase[] = [];
-  camera: THREE.Camera;
-  #culling = true;
-  #culledDraws = 0;
-  readonly #restore: () => void;
-
-  constructor(
-    readonly renderer: THREE.WebGPURenderer,
-    readonly scene: THREE.Scene,
-    readonly target: THREE.RenderTarget,
-    camera: THREE.Camera,
-  ) {
-    this.camera = camera;
-    // Off answers every frustum test "inside": exactly what the draws rendered before culling existed.
-    const intersectsObject = THREE.Frustum.prototype.intersectsObject;
-    const proof = this;
-    THREE.Frustum.prototype.intersectsObject = function (object) {
-      if (!proof.#culling) return true;
-      const inside = intersectsObject.call(this, object);
-      if (!inside) proof.#culledDraws += 1;
-      return inside;
-    };
-    this.#restore = () => {
-      THREE.Frustum.prototype.intersectsObject = intersectsObject;
-    };
-  }
-
-  set culling(enabled: boolean) {
-    this.#culling = enabled;
-  }
-
-  dispose(): void {
-    this.#restore();
-  }
-
-  async frame(enabled: boolean, renderTarget = this.target) {
-    this.#culling = enabled;
-    this.#culledDraws = 0;
-    this.renderer.setRenderTarget(renderTarget);
-    // Info resets itself only inside Three's animation loop.
-    this.renderer.info.reset();
-    this.renderer.render(this.scene, this.camera);
-    const calls = this.renderer.info.render.drawCalls;
-    const culled = this.#culledDraws;
-    const bytes = new Uint8Array(await this.renderer.readRenderTargetPixelsAsync(renderTarget, 0, 0, WIDTH, HEIGHT));
-    return { calls, culled, bytes };
-  }
-
-  async parity(name: string, expect: 'visible' | 'empty' | 'any' = 'visible', reduction = false): Promise<void> {
-    const unculled = await this.frame(false);
-    const culled = await this.frame(true);
-    const changed = countChanged(unculled.bytes, culled.bytes);
-    const litChannels = countLit(culled.bytes);
-    if (changed !== 0) throw new Error(`${name}: culling changed ${String(changed)} channels`);
-    if (expect === 'visible' && litChannels === 0) throw new Error(`${name}: the on-screen control drew nothing`);
-    if (expect === 'empty' && litChannels !== 0) throw new Error(`${name}: the off-screen control drew pixels`);
-    if (reduction && culled.calls >= unculled.calls) {
-      throw new Error(`${name}: culling removed no draw call (${String(culled.calls)} of ${String(unculled.calls)})`);
-    }
-    this.cases.push({
-      name,
-      litChannels,
-      unculledCalls: unculled.calls,
-      culledCalls: culled.calls,
-      culledDraws: culled.culled,
-    });
-  }
 }
 
 window.frustumCullingReady = prove();
@@ -173,14 +101,19 @@ async function prove(): Promise<FrustumCullingReport> {
       Number(query.get('labels') ?? 2_000),
       Number(query.get('samples') ?? 40),
     );
+    // The R3F lane patches the frustum test with its own oracle, so this one's patch is released first.
+    proof.dispose();
+    const backend = renderer.backend instanceof THREE.WebGLBackend ? 'webgl2' : 'webgpu';
+    const r3f = await r3fLifecycle(backend, handle('r3f'), { bitmap: bitmapFont, msdf: msdfFont, slug: slugFont });
     return {
-      backend: renderer.backend instanceof THREE.WebGLBackend ? 'webgl2' : 'webgpu',
+      backend,
       transformMode,
       threeRevision: THREE.REVISION,
       cases: proof.cases,
       negativeControlDetected,
       materialCulling,
       optOut,
+      r3fLifecycle: r3f,
       timings,
     };
   } finally {
@@ -628,12 +561,6 @@ async function timedFrame(proof: CullingProof, enabled: boolean): Promise<Timing
   return { culling: enabled, publishMs: published - started, renderMs: rendered - published, gpuMs, calls };
 }
 
-function createRenderTarget(): THREE.RenderTarget {
-  const target = new THREE.RenderTarget(WIDTH, HEIGHT, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType });
-  target.texture.colorSpace = THREE.NoColorSpace;
-  return target;
-}
-
 async function fixture(
   url: string,
   artifacts: readonly {
@@ -654,16 +581,4 @@ function drawsOf(scene: THREE.Scene): THREE.Mesh[] {
     if (object instanceof THREE.Mesh && object.userData.pmndrsGlyphPrimitiveKind !== undefined) draws.push(object);
   });
   return draws;
-}
-
-function countChanged(left: Uint8Array, right: Uint8Array): number {
-  let changed = 0;
-  for (let index = 0; index < left.length; index += 1) changed += Number(left[index] !== right[index]);
-  return changed;
-}
-
-function countLit(bytes: Uint8Array): number {
-  let lit = 0;
-  for (let index = 0; index < bytes.length; index += 1) lit += Number(index % 4 !== 3 && bytes[index] !== 0);
-  return lit;
 }
