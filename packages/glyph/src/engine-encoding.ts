@@ -21,8 +21,14 @@ export function normalizedColumns(
   if (!Number.isFinite(gap) || gap < 0) {
     throw new RangeError('layout columns gap must be a nonnegative finite number');
   }
-  if (columns.count > 1 && constraints?.width?.mode !== 'exact') {
+  const width = constraints?.width;
+  if (columns.count > 1 && width?.mode !== 'exact') {
     throw new TypeError('layout columns require an exact width constraint to derive the column measure');
+  }
+  // Checked with the input, not when the geometry compiles, so an update that leaves no column measure is refused
+  // before any host adopts it.
+  if (columns.count > 1 && width?.mode === 'exact' && (width.size - gap * (columns.count - 1)) / columns.count <= 0) {
+    throw new RangeError('layout columns and gap leave no positive column measure');
   }
   // Ordered columns advance only at the height bound; an unbounded height would keep every line in the first column.
   if (columns.count > 1 && constraints?.height === undefined) {
@@ -56,9 +62,6 @@ export function compileEngineGeometry(
     };
   })();
   const columnWidth = (inlineEnd - columns.gap * (columns.count - 1)) / columns.count;
-  if (columns.count > 1 && columnWidth <= 0) {
-    throw new RangeError('layout columns and gap leave no positive column measure');
-  }
   return {
     constraint: {
       paragraphId,

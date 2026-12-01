@@ -675,6 +675,72 @@ test('TypeGPU holds the accepted anchor across pending and rejected semantic upd
   assert.equal(host.allocations.size, 0);
 });
 
+// Issue #322: columns whose gap leaves no positive column measure are refused by the update itself, so an anchored
+// text never adopts them: it keeps measuring and drawing its accepted state, and a valid correction still applies.
+test('TypeGPU refuses columns with no positive measure before an anchored text adopts them', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:anchored-invalid-columns', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  const snapshot = () => {
+    handle.draw({}, { width: 640, height: 240 });
+    return host.recorded.splice(0);
+  };
+  try {
+    await font.load();
+    const text = handle.createText({
+      font,
+      text: 'Anchored text',
+      position: [100, 80],
+      constraints: { anchor: { x: 'center', y: 'first-baseline' } },
+    });
+    const before = text.measure();
+    glyph.shape();
+    const accepted = snapshot();
+    assert.ok(accepted.length > 0);
+    assert.throws(
+      () =>
+        text.update({
+          layout: { columns: { count: 2, gap: 20 } },
+          constraints: {
+            width: { mode: 'exact', size: 10 },
+            height: { mode: 'exact', size: 100 },
+            anchor: { x: 'right' },
+          },
+        }),
+      { name: 'GlyphInputError', message: /no positive column measure/ },
+    );
+    assert.deepEqual(text.measure(), before, 'the refused update leaves the accepted measurement');
+    glyph.shape();
+    assert.deepEqual(snapshot(), accepted, 'and the accepted draw');
+
+    const constraints = {
+      width: { mode: 'exact', size: 240 },
+      height: { mode: 'exact', size: 40 },
+      anchor: { x: 'right' },
+    };
+    const correction = {
+      text: 'A valid correction that wraps across two columns',
+      layout: { columns: { count: 2, gap: 20 } },
+    };
+    text.update({ ...correction, constraints });
+    const corrected = text.measure();
+    glyph.shape();
+    const drawn = snapshot();
+    const control = handle.createText({ font, ...correction, position: [100, 80], constraints });
+    const cold = control.measure();
+    assert.deepEqual(corrected, cold, 'the correction measures like a text created with it');
+    assert.ok(corrected.lineCount > 1, 'the correction wraps');
+    assert.ok(drawn.length > 0);
+    assert.deepEqual(drawn[0].position, [100 + cold.anchorOffset.x, 80 + cold.anchorOffset.y]);
+    control.dispose();
+    text.dispose();
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
+  assert.equal(host.allocations.size, 0);
+});
+
 test('TypeGPU keeps accepted placement when a reused mutable paint and anchor change is rejected', async () => {
   const host = recordingHost();
   const handle = glyph.handle('typegpu:paint-anchor-rejection', host.config);
