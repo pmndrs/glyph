@@ -27,10 +27,14 @@ both are drawn in one task, and is right when they are drawn in separate tasks; 
   the slot carries it through render to delivery, and the proxy draws a frame only while that ticket is the one it
   holds (`explainer/frame-ticket.ts`). A frame for another proxy, another scene or an earlier lease is dropped at
   delivery, in whatever order frames arrive. A surface of another size than the frame is not drawn.
+- **One scene per task.** The host rendered every live scene of a root in one animation-frame task. It now renders
+  the first there and each further one in a task of its own, ahead of the next frame
+  (`explainer/frame-scheduler.ts`). On the diagnostic page every way of presenting is right on that schedule in both
+  engines tested, including the one WebKit gets wrong in one task. Also a guess at Safari 27, for the same reason.
 - **The checks compare pictures.** The frame watch had tags, states and alternation, and passed a build in which two
   boxes showed one scene in WebKit (the `drawImage` way above). It now fails two proxies of different scenes that end
   a run showing the same picture, and `site:verify-browser` watches the introduction's two scenes live together.
 
 Not verified: that desktop Safari 27 no longer alternates. If the diagnostic page shows a wrong canvas there for the
-transfer-and-copy row, the remedies in order are the schedule the page shows to be right (one scene per task), and a
-surface per proxy (three.js `CanvasTarget`), which would also remove the per-frame copy.
+transfer-and-copy row on the two-tasks schedule, the remedy is a surface per proxy (three.js `CanvasTarget`), which
+would also remove the per-frame copy.

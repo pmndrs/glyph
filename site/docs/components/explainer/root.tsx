@@ -11,7 +11,7 @@ import {
   type GlyphOutboundMessage,
   type GlyphSceneInput,
 } from './channel';
-import { advancePooledRoots } from './frame-scheduler';
+import { runInSeparateTasks } from './frame-scheduler';
 import { GlyphFrameGate, type GlyphFrameTicket } from './frame-ticket';
 import { GlyphLeasePolicy, type GlyphActivation } from './lease-policy';
 import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
@@ -156,6 +156,9 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   #reconciling = false;
   #readyEventSent = false;
   #mounts = 0;
+  #rendering = false;
+  #tasks: MessageChannel | undefined;
+  #queued: (() => void)[] = [];
 
   protected abstract createScene(props: GlyphSceneProps): ReactNode;
 
@@ -213,6 +216,10 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   disconnectedCallback() {
     this.#started = false;
     this.#running = false;
+    this.#rendering = false;
+    this.#queued = [];
+    this.#tasks?.port1.close();
+    this.#tasks = undefined;
     cancelAnimationFrame(this.#raf);
     cancelAnimationFrame(this.#visibilityRaf);
     this.#visibilityRaf = 0;
@@ -800,7 +807,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       return;
     }
     this.#drainEvents();
-    if (timestamp - this.#lastFrame >= 1000 / 60 - 1) {
+    // A frame whose scenes are still being rendered, one per task, is not started again.
+    if (!this.#rendering && timestamp - this.#lastFrame >= 1000 / 60 - 1) {
       if (this.#previousRenderedAt !== -Infinity) {
         const elapsed = timestamp - this.#previousRenderedAt;
         this.#frameMs = this.#frameMs === 0 ? elapsed : this.#frameMs * 0.8 + elapsed * 0.2;
@@ -813,18 +821,37 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       );
       this.#refreshVirtualFrame();
       if (this.#statsEnabled) this.#renderer?.info.reset();
-      // Step every logical root once. Each root owns a render-phase presenter which renders and
-      // copies immediately, before the following root overwrites the shared host surface.
-      advancePooledRoots(
-        activeSlots.map((slot) => slot.store),
-        timestamp,
+      // Step every logical root once, each in a task of its own. A root owns a render-phase presenter which
+      // renders and copies immediately; the next root renders into the shared host surface in the next task.
+      this.#rendering = true;
+      runInSeparateTasks(
+        activeSlots.map((slot) => () => {
+          // Between tasks the root may have left the page or the slot lost its lease or its scene.
+          if (this.#started && slot.proxy !== undefined && this.#slots.get(slot.pool.index)?.store === slot.store) {
+            slot.store.getState().advance(timestamp);
+          }
+        }),
+        (run) => this.#afterThisTask(run),
+        () => {
+          this.#rendering = false;
+          if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
+        },
       );
-      if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
     }
     this.#publishStats(timestamp);
     this.#running = false;
     this.#updateLoop();
   };
+
+  /** Runs `run` in a new task, ahead of the next animation frame. */
+  #afterThisTask(run: () => void) {
+    if (this.#tasks === undefined) {
+      this.#tasks = new MessageChannel();
+      this.#tasks.port1.onmessage = () => this.#queued.shift()?.();
+    }
+    this.#queued.push(run);
+    this.#tasks.port2.postMessage(undefined);
+  }
 
   #mountStatsPanel() {
     const panel = document.createElement('div');
