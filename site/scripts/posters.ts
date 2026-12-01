@@ -10,11 +10,15 @@ export interface PosterSet {
   readonly base: string;
   /** The checked-in directory served at that base, relative to the site. */
   readonly directory: string;
+  /** The colour the set's scenes draw on: what a box shows until its still arrives, and beside a still narrower than it. */
+  readonly ground: string;
 }
 
 export const POSTER_SETS: readonly PosterSet[] = [
-  { base: '/examples/thumbnails/', directory: 'examples/public/thumbnails' },
-  { base: '/docs/assets/posters/introduction/', directory: 'docs/assets/posters/introduction' },
+  // The examples' ground; see `examples/src/theme.ts`.
+  { base: '/examples/thumbnails/', directory: 'examples/public/thumbnails', ground: '#07080b' },
+  // The introduction's scenes set no background and draw on the root's opaque clear.
+  { base: '/docs/assets/posters/introduction/', directory: 'docs/assets/posters/introduction', ground: '#000' },
 ];
 
 /** One `<glyph-proxy>` as a docs page declares it. */
@@ -98,17 +102,21 @@ export function posterScenes(site: string, set: PosterSet): string[] {
 /**
  * The stylesheet that puts each scene's still behind its proxy. A proxy is an empty element until the explainer
  * script has loaded and upgraded it; with these rules it already shows its poster, from the first paint of the
- * server-rendered page or of a page the docs app navigated to. A rule is scoped to pages whose root names the set,
- * because two sets may both have a scene called `techniques`.
+ * server-rendered page or of a page the docs app navigated to, on the colour its scene draws on. A rule is scoped
+ * to pages whose root names the set, because two sets may both have a scene called `techniques`.
  */
 export function posterStyles(sets: readonly (PosterSet & { readonly scenes: readonly string[] })[]): string {
   return sets
-    .flatMap(({ base, scenes }) =>
-      scenes.map(
-        (scene) =>
-          `:root:has(glyph-explainer-root[posters='${base}']) glyph-proxy[data-scene='${scene}']:not([poster])` +
-          `{background-image:url('${base}${encodeURIComponent(scene)}.webp')}`,
-      ),
-    )
+    .flatMap(({ base, ground, scenes }) => {
+      const page = `:root:has(glyph-explainer-root[posters='${base}'])`;
+      return [
+        `${page} glyph-proxy{background-color:${ground}}`,
+        ...scenes.map(
+          (scene) =>
+            `${page} glyph-proxy[data-scene='${scene}']:not([poster])` +
+            `{background-image:url('${base}${encodeURIComponent(scene)}.webp')}`,
+        ),
+      ];
+    })
     .join('\n');
 }

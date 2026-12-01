@@ -1287,14 +1287,16 @@ const TEXTBOX_KEYS = new Set([...SCENE_KEYS, 'ArrowUp', 'ArrowDown', 'Home', 'En
  *
  * A `fit='cover'` proxy scales that frame to its own width, and the frame is at least as tall as the proxy, so what
  * it shows is the frame's full width and a centred band of its height. Its poster is laid out the same way, full
- * width and centred, so a still of another shape than the box keeps the scale the first live frame will have.
+ * width and centred, so a still of another shape than the box keeps the scale the first live frame will have. A
+ * proxy that shows the frame unscaled, but whose scene lays itself out to the frame's width, asks for the same
+ * with `poster-fit='width'`.
  */
 const PROXY_SHADOW_CSS = `
 :host { display: block; position: relative; overflow: hidden; contain: layout paint; }
 img, canvas { position: absolute; display: block; max-width: none; margin: 0; pointer-events: none; user-select: none; }
 img { inset: 0; width: 100%; height: 100%; object-fit: cover; }
 canvas { top: 50%; left: 50%; transform: translate(-50%, -50%); }
-:host([fit='cover']) img { inset: 50% auto auto 0; height: auto; transform: translateY(-50%); }
+:host([fit='cover']) img, :host([poster-fit='width']) img { inset: 50% auto auto 0; height: auto; transform: translateY(-50%); }
 :host([fit='cover']) canvas { top: 0; left: 0; width: 100% !important; height: 100% !important; transform: none; object-fit: cover; }
 `;
 

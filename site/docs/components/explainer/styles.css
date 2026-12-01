@@ -19,7 +19,8 @@ glyph-proxy {
 }
 
 /* A covering proxy shows its frame at full width; its still is laid out the same way (see the element's styles). */
-glyph-proxy[fit='cover'] {
+glyph-proxy[fit='cover'],
+glyph-proxy[poster-fit='width'] {
   background-size: 100% auto;
 }
 

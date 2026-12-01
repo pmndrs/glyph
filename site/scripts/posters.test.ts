@@ -60,16 +60,18 @@ describe('scene posters', () => {
     expect(EXAMPLE_SLUGS.filter((slug) => !captured.has(slug))).toEqual([]);
   });
 
-  it('writes one scoped background rule per still', () => {
+  it('writes each set its ground and one scoped background rule per still', () => {
     expect(
       posterStyles([
-        { base: '/a/', directory: 'a', scenes: ['one', 'two words'] },
-        { base: '/b/', directory: 'b', scenes: ['one'] },
+        { base: '/a/', directory: 'a', ground: '#07080b', scenes: ['one', 'two words'] },
+        { base: '/b/', directory: 'b', ground: '#000', scenes: ['one'] },
       ]),
     ).toBe(
       [
+        `:root:has(glyph-explainer-root[posters='/a/']) glyph-proxy{background-color:#07080b}`,
         `:root:has(glyph-explainer-root[posters='/a/']) glyph-proxy[data-scene='one']:not([poster]){background-image:url('/a/one.webp')}`,
         `:root:has(glyph-explainer-root[posters='/a/']) glyph-proxy[data-scene='two words']:not([poster]){background-image:url('/a/two%20words.webp')}`,
+        `:root:has(glyph-explainer-root[posters='/b/']) glyph-proxy{background-color:#000}`,
         `:root:has(glyph-explainer-root[posters='/b/']) glyph-proxy[data-scene='one']:not([poster]){background-image:url('/b/one.webp')}`,
       ].join('\n'),
     );
