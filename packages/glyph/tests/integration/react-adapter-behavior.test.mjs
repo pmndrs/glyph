@@ -3,8 +3,8 @@ import test from 'node:test';
 import { createElement, Suspense, useEffect, useLayoutEffect } from 'react';
 import { create, act } from '@react-three/test-renderer/webgpu';
 import { glyph } from '@pmndrs/glyph';
-import { Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
-import { Text, TextGroup } from '@pmndrs/glyph/react';
+import { Text as ThreeText, TextGroup as ThreeTextGroup, ThreeConfig } from '@pmndrs/glyph/three';
+import { GlyphProvider, Text, TextGroup } from '@pmndrs/glyph/react';
 import { adapterBehavior, adapterFont } from '../support/adapter-behavior.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -185,6 +185,31 @@ test('React: Text and TextGroup refs are set before the first layout and passive
     assert.deepEqual(refs, { text: null, group: null }, 'unmount clears both refs');
   } finally {
     await renderer?.unmount();
+    font.dispose();
+  }
+});
+
+test('React: an unmounted canvas hands a shared root back with the frame request it found', async () => {
+  const font = await adapterFont();
+  const handle = glyph.handle('react:root-invalidation', ThreeConfig);
+  const root = handle('shared');
+  const own = () => undefined;
+  root.onInvalidate = own;
+  const tree = createElement(
+    GlyphProvider,
+    { handle: root },
+    createElement(Suspense, { fallback: null }, createElement(Text, { font: font.face }, 'shared root')),
+  );
+  try {
+    // One canvas after another, as when a canvas remounts: each must leave nothing of itself on the root.
+    for (const canvas of ['first', 'second']) {
+      const renderer = await create(tree, { frameloop: 'demand' });
+      assert.notEqual(root.onInvalidate, own, `the ${canvas} canvas asks for frames through the root`);
+      await renderer.unmount();
+      assert.equal(root.onInvalidate, own, `the ${canvas} canvas restores the callback it found`);
+    }
+  } finally {
+    handle.dispose();
     font.dispose();
   }
 });

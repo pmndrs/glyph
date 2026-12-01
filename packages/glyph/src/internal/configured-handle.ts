@@ -228,7 +228,7 @@ class ConfiguredHandleDomain<
     disposeHost: (() => void) | undefined,
   ): Extension & GlyphRoot {
     let disposed = false;
-    const bound = new Map<PropertyKey, Function>();
+    const methods = new BoundMethods(extension);
     const dispose = (): void => {
       if (disposed) return;
       services._preflightLifecycleMutation();
@@ -264,15 +264,7 @@ class ConfiguredHandleDomain<
         if (property === 'handle') return this.handle;
         if (property === 'disposed') return disposed;
         if (property === 'dispose') return dispose;
-        const value = Reflect.get(target, property, target);
-        if (typeof value !== 'function') return value;
-        let method = bound.get(property);
-        if (method === undefined) {
-          const next = value.bind(target);
-          bound.set(property, next);
-          method = next;
-        }
-        return method;
+        return methods.get(property, Reflect.get(target, property, target));
       },
       set: (target, property, value) => {
         if (property === 'name' || property === 'handle' || property === 'disposed' || property === 'dispose') {
@@ -290,7 +282,7 @@ class ConfiguredHandleDomain<
       }
       return this.#root(name);
     };
-    const bound = new Map<PropertyKey, Function>();
+    const methods = new BoundMethods(anonymous);
     const dispose = (): void => this.#dispose();
     return new Proxy(select, {
       has: (_target, property) =>
@@ -304,15 +296,7 @@ class ConfiguredHandleDomain<
         if (property === 'handle') return this.handle;
         if (property === 'disposed') return this.#disposed;
         if (property === 'dispose') return dispose;
-        const value = Reflect.get(anonymous, property, anonymous);
-        if (typeof value !== 'function') return value;
-        let method = bound.get(property);
-        if (method === undefined) {
-          const next = value.bind(anonymous);
-          bound.set(property, next);
-          method = next;
-        }
-        return method;
+        return methods.get(property, Reflect.get(anonymous, property, anonymous));
       },
       set: (_target, property, value) => {
         if (property === 'name' || property === 'handle' || property === 'disposed' || property === 'dispose') {
@@ -1240,4 +1224,38 @@ function textFlowShapeBounds(shape: TextFlowShape): TextFlowBounds {
     blockEnd = Math.max(blockEnd, block);
   }
   return [inlineStart, blockStart, inlineEnd, blockEnd];
+}
+
+/**
+ * Binds the functions a lifecycle proxy forwards from its target, once per function, so a detached method call keeps its
+ * receiver and repeated reads compare equal. A function an accessor returns (a callback such as a Three root's
+ * `onInvalidate`) is the caller's value rather than a method: it is returned as written, so reading it back yields the
+ * same function. Replacing a function property is seen by the next read either way.
+ */
+class BoundMethods {
+  readonly #target: object;
+  readonly #bound = new Map<PropertyKey, Readonly<{ source: Function; method: Function }>>();
+
+  constructor(target: object) {
+    this.#target = target;
+  }
+
+  get(property: PropertyKey, value: unknown): unknown {
+    if (typeof value !== 'function') return value;
+    const cached = this.#bound.get(property);
+    if (cached?.source === value) return cached.method;
+    if (isAccessor(this.#target, property)) return value;
+    const method = value.bind(this.#target);
+    this.#bound.set(property, Object.freeze({ source: value, method }));
+    return method;
+  }
+}
+
+/** Whether `property` resolves, on `target` or its prototype chain, to a getter rather than a data property. */
+function isAccessor(target: object, property: PropertyKey): boolean {
+  for (let owner: object | null = target; owner !== null; owner = Object.getPrototypeOf(owner)) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, property);
+    if (descriptor !== undefined) return !('value' in descriptor);
+  }
+  return false;
 }

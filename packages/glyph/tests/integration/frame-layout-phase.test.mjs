@@ -261,6 +261,21 @@ test('Three: a root reports invalidation, and a callback installed late hears th
   assert.doesNotThrow(render, 'once');
 });
 
+test('Three: a root reads back the onInvalidate it was given, and its replacement', (t) => {
+  const { handle } = threeScene(t);
+  for (const root of [handle, handle('named')]) {
+    const first = () => undefined;
+    const second = () => undefined;
+    root.onInvalidate = first;
+    assert.equal(root.onInvalidate, first);
+    root.onInvalidate = second;
+    assert.equal(root.onInvalidate, second, 'a replaced callback is read back, not the first one');
+    root.onInvalidate = undefined;
+    assert.equal(root.onInvalidate, undefined);
+    assert.equal(root.createText, root.createText, 'methods stay bound once');
+  }
+});
+
 test('Three: root and group material, batching and disposal ask the host for a frame', async (t) => {
   const { handle: root, scene, frame } = threeScene(t);
   const group = root.createTextGroup();
