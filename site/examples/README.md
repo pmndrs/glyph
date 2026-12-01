@@ -47,6 +47,10 @@ inside the one they have. Both have to work, so nothing is registered once at lo
   background rule per checked-in still (`scripts/posters.ts` writes them into the build), and sizes the box from the
   proxy's `aspect` or `height`, so the still is there from the first paint, before the script has run. A covering
   proxy shows its frame at full width, and its still is laid out the same way.
+- **Leases.** A root has a few logical roots (`max-slots`) and may have more proxies in view than that. The ones
+  nearest the viewport centre hold the leases, and a holder keeps its lease until another proxy is nearer by a fifth
+  of the viewport: without that margin a page resting where two are equally far trades the lease on every pixel of
+  movement and mounts a scene each time. The proxy the reader last acted on keeps a lease while it is in view.
 - **Where stills live.** An example's is `examples/public/thumbnails/<slug>.webp`, captured at the entry's aspect.
   A scene a docs page owns, such as the introduction's, is in `docs/assets/posters/<set>/`, and its root names that
   base in `posters`. `scripts/posters.test.ts` fails when a proxy or an example has none.

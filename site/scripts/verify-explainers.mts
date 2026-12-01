@@ -12,12 +12,14 @@ import type { BrowserContext, Page } from 'playwright';
 
 import {
   engines,
+  frameFaults,
   gpuCounters as gpu,
   instrument,
   launch,
   serve,
   SITE,
   waitForProxyState as waitForState,
+  watchFrames,
   watch,
 } from './browser.mts';
 
@@ -219,6 +221,90 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
   );
 }
 
+/**
+ * More proxies in view than the root has logical roots. Where two of them are equally far from the centre, a page
+ * that moves a few pixels must not hand the lease back and forth, and a pointer over a proxy with no lease must not
+ * trade it with the next scroll: each trade mounts a scene, and a box that trades every frame flashes between two.
+ */
+async function verifyContention(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const problems = watch(page, 'contention');
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  // Four proxies a paragraph apart, on a root limited to two logical roots.
+  await page.goto(`${ORIGIN}/docs/getting-started/examples`, { waitUntil: 'load' });
+  await page.waitForFunction(() => customElements.get('glyph-proxy') !== undefined);
+  await waitForState(page, 'glyph-proxy', 'live');
+  const mounts = async () => Number(await rootAttribute(page, 'data-glyph-mounts'));
+  const inView = Number(await rootAttribute(page, 'data-glyph-visible-count'));
+  check(inView > 2, `contention: ${inView} proxies are in view of a root with two logical roots`);
+
+  // The scroll position at which the first and third proxies are equally far from the viewport centre.
+  const tie = await page.evaluate(() => {
+    const centres = [...document.querySelectorAll('glyph-proxy')].map((proxy) => {
+      const box = proxy.getBoundingClientRect();
+      return (box.top + box.bottom) / 2 + window.scrollY;
+    });
+    return (centres[0]! + centres[2]!) / 2 - window.innerHeight / 2;
+  });
+  check(tie > 40, `contention: the page can be scrolled to the tie (${Math.round(tie)} px)`);
+  // The docs scroll smoothly; a position asked for here has to be the position the page is at.
+  await page.evaluate((position) => {
+    document.documentElement.style.scrollBehavior = 'auto';
+    window.scrollTo(0, position - 40);
+  }, tie);
+  await page.waitForFunction(
+    () => document.querySelectorAll('glyph-proxy[data-glyph-state="live"]').length === 2,
+    undefined,
+    { timeout: 30_000 },
+  );
+  const beforeJitter = await mounts();
+  await page.evaluate(
+    (position) =>
+      new Promise<void>((done) => {
+        let frame = 0;
+        const step = () => {
+          window.scrollTo(0, position + (frame % 2 === 0 ? -4 : 4));
+          frame += 1;
+          if (frame > 120) done();
+          else requestAnimationFrame(step);
+        };
+        step();
+      }),
+    tie,
+  );
+  const jitterMounts = (await mounts()) - beforeJitter;
+  check(jitterMounts === 0, `contention: a page moving four pixels about a tie mounts no scene (${jitterMounts})`);
+
+  // A pointer moving over the proxy that has no lease, while the page moves under it.
+  const idle = page.locator('glyph-proxy:not([data-glyph-state="live"])').first();
+  const box = (await idle.boundingBox())!;
+  const beforeHover = await mounts();
+  for (let step = 0; step < 40; step += 1) {
+    await page.mouse.move(box.x + box.width / 2 + (step % 5), Math.min(1480, Math.max(20, box.y + 30)) + (step % 3));
+    await page.evaluate((offset) => window.scrollBy(0, offset), step % 2 === 0 ? -4 : 4);
+  }
+  await page.waitForFunction(() => new Promise((next) => requestAnimationFrame(() => next(true))));
+  const hoverMounts = (await mounts()) - beforeHover;
+  check(hoverMounts <= 1, `contention: a pointer over a proxy with no lease takes one, once (${hoverMounts} mounts)`);
+
+  await page.waitForFunction(
+    () => document.querySelectorAll('glyph-proxy[data-glyph-state="live"]').length === 2,
+    undefined,
+    { timeout: 30_000 },
+  );
+  const faults = (await watchFrames(page)).flatMap((watched) =>
+    frameFaults(watched, { live: watched.state === 'live' }).map((fault) => `"${watched.scene}" ${fault}`),
+  );
+  check(
+    faults.length === 0,
+    `contention: every proxy then shows one steady scene${faults.map((f) => `\n       ${f}`).join('')}`,
+  );
+  check(
+    problems.length === 0,
+    `contention: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
+  );
+}
+
 async function verifyGallery(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const problems = watch(page, 'gallery');
@@ -253,6 +339,13 @@ async function verifyGallery(context: BrowserContext): Promise<void> {
   await waitForState(page, card('shaping'), 'live');
   await waitForState(page, card('first-text'), 'held');
   check(await frameHolds(page, card('first-text')), 'gallery: the card that lost its lease holds its last frame');
+  const galleryFaults = (await watchFrames(page)).flatMap((watched) =>
+    frameFaults(watched, { live: watched.state === 'live' }).map((fault) => `"${watched.scene}" ${fault}`),
+  );
+  check(
+    galleryFaults.length === 0,
+    `gallery: every engaged card shows one steady scene${galleryFaults.map((f) => `\n       ${f}`).join('')}`,
+  );
   await page.screenshot({ path: resolve(OUT, 'gallery-3-third-card-live-first-held.png') });
 
   const counters = await gpu(page);
@@ -284,6 +377,11 @@ async function verifyPreview(context: BrowserContext): Promise<void> {
   );
   await page.screenshot({ path: resolve(OUT, 'preview-3-caret-placed.png') });
   check(true, 'preview: a click reaches the caret scene');
+  const previewFaults = (await watchFrames(page)).flatMap((watched) => frameFaults(watched, { live: true }));
+  check(
+    previewFaults.length === 0,
+    `preview: the scene is one steady picture${previewFaults.map((f) => `\n       ${f}`).join('')}`,
+  );
   check(
     problems.length === 0,
     `preview: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
@@ -373,7 +471,7 @@ try {
     const browser = await launch(engine);
     try {
       // Each part has its own context and closes it whole; a WebKit page does not always answer a close of its own.
-      for (const verify of [verifyLanding, verifyDocsPage, verifyGallery, verifyPreview]) {
+      for (const verify of [verifyLanding, verifyDocsPage, verifyContention, verifyGallery, verifyPreview]) {
         const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
         await instrument(context);
         try {

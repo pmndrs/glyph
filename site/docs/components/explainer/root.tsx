@@ -30,6 +30,8 @@ const RESIZE_SETTLE_MS = 120;
 const STATS_INTERVAL_MS = 250;
 const DEFAULT_HOVER_DELAY_MS = 160;
 const DEFAULT_MAX_DPR = 2;
+/** How much nearer the viewport centre, as a share of its height, a proxy must be to take a lease from a holder. */
+const LEASE_MARGIN = 0.2;
 /** The camera every scene starts from; a pooled root is put back to it before it takes another scene. */
 const POOLED_CAMERA = { fov: 35, far: 100, near: 0.01, position: [0, 0, 7] as [number, number, number] };
 
@@ -50,7 +52,7 @@ type GlyphProxyHandle = HTMLElement & {
   bind(root: GlyphOffscreenRootElement): void;
   channelId: string;
   refreshPoster(): void;
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean): void;
+  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string): void;
   releaseFrame(): void;
   rootId: string | undefined;
   scene: string;
@@ -412,6 +414,10 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     this.#visible.clear();
     for (const { key, distance, ratio } of ranked) this.#visible.set(key, { distance, ratio });
     this.#leases.retain(this.#visible.keys());
+    // The proxy the reader last acted on keeps its place for as long as it is in view. Giving the place up as
+    // soon as its input was delivered let the next scroll take the lease away and the next pointer move take it
+    // back, mounting a scene each time.
+    if (this.#priorityProxy !== undefined && !this.#visible.has(this.#priorityProxy)) this.#priorityProxy = undefined;
     this.setAttribute('data-glyph-visible-count', String(this.#visible.size));
   }
 
@@ -426,10 +432,13 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   };
 
   #rankVisible() {
+    const held = new Set<GlyphProxyHandle>();
+    for (const slot of this.#slots.values()) if (slot.proxy) held.add(slot.proxy);
     return this.#leases.rank(
       [...this.#visible].map(([key, value]) => ({ key, ...value })),
       this.activation,
       this.#priorityProxy,
+      { held, margin: window.innerHeight * LEASE_MARGIN },
     );
   }
 
@@ -491,7 +500,6 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       if (pendingInputs !== undefined) {
         for (const input of pendingInputs.drain()) slot.inputs.push(input);
         this.#pendingInputs.delete(proxy);
-        if (this.#priorityProxy === proxy) this.#priorityProxy = undefined;
       }
       if ((isNewProxy && !resumes) || slot.scene !== scene) this.#render(slot, scene);
     }
@@ -747,10 +755,14 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     const surface = this.#surface;
     const proxy = slot.proxy;
     if (!renderer || !surface || !proxy || !slot.ready || slot.resizing) return;
+    // A slot's frame goes only to the proxy that asked for the scene it holds. Between a proxy being given
+    // another scene and the slot taking it, the slot still holds the old one.
+    const scene = slot.scene;
+    if (scene === undefined || scene !== this.#sceneFor(proxy)) return;
     renderer.setViewport(0, 0, this.#frameSize.width, this.#frameSize.height);
     renderGlyphPresentation(renderer, state);
     const copyStartedAt = performance.now();
-    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'));
+    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), scene);
     const copyElapsed = performance.now() - copyStartedAt;
     this.#copyMs = this.#copyMs === 0 ? copyElapsed : this.#copyMs * 0.8 + copyElapsed * 0.2;
   }
@@ -983,6 +995,8 @@ export class GlyphProxyElement extends HTMLElement {
   #poster: HTMLImageElement | undefined;
   #fadeInRaf = 0;
   #hasFrame = false;
+  #frameCount = 0;
+  #frameScene: string | undefined;
   #presenter: GlyphPresenter | undefined;
   #root: GlyphOffscreenRootElement | undefined;
   #instanceId = `glyph-proxy-${++proxyInstanceId}`;
@@ -1101,12 +1115,24 @@ export class GlyphProxyElement extends HTMLElement {
     this.setAttribute('data-glyph-state', 'poster');
   }
 
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean) {
+  /** How many frames this proxy has been given since it connected; the site's browser checks read it. */
+  get frameCount() {
+    return this.#frameCount;
+  }
+
+  /** The scene the last frame given to this proxy was rendered from. */
+  get frameScene() {
+    return this.#frameScene;
+  }
+
+  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string) {
     const canvas = this.#canvas;
     if (!canvas) return;
     const resolved = presentSurface(canvas, this.#presenter, surface, frame, opaque);
     if (!resolved) return;
     this.#presenter = resolved;
+    this.#frameCount += 1;
+    this.#frameScene = scene;
     this.#showFrame();
   }
 
