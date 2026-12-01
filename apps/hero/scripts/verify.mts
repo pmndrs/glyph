@@ -154,7 +154,7 @@ const percentile = (numbers: readonly number[], fraction: number) => {
 
 /**
  * The still, the first live frame and the bytes. The still's time is when the image in the document has decoded,
- * polled from before the page's first script; the first live frame is the loading domain's `hero-ready` mark.
+ * polled from before the page's first script. The first live frame is the loading domain's `hero-ready` mark.
  */
 async function load(browser: Browser, out: string): Promise<void> {
   const context = await browser.newContext({
@@ -393,7 +393,7 @@ const sampler = async ({ length, beats }: { length: number; beats: readonly numb
 
 function judge({ frames, repeats }: Awaited<ReturnType<typeof sampler>>) {
   // A step of one in 255, averaged over the frame, is a change anyone would see. Motion carries the picture on, so
-  // it is about as far from the frame before the last as two steps; an alternation is back where it was.
+  // it is about as far from the frame before the last as two steps. An alternation is back where it was.
   const alternations = frames.filter(
     (frame, index) => index >= 2 && frame.step > 1 && frames[index - 1]!.step > 1 && frame.back < frame.step * 0.25,
   );

@@ -27,7 +27,7 @@ const specimen = (script: string) =>
     .join('');
 
 // The essay's serif carries outlines: its glyphs become rigid bodies, and one of them is drawn as curves. ASCII rides
-// along because a visitor types into the essay; anything else they type draws the font's missing-glyph box.
+// along because a visitor types into the essay. Anything else they type draws the font's missing-glyph box.
 run(
   'source-serif',
   `${FIXTURES}/source-serif-4.005/SourceSerif4-Regular.ttf`,
