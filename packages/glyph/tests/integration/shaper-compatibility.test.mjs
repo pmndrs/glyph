@@ -15,17 +15,21 @@ test('public initialization rejects incompatible modules before use and matched 
   assert.equal(createHash('sha256').update(legacy).digest('hex'), provenance.sha256);
   assert.equal(provenance.revision, 'd7ffcbbdc5a38635604570f76395005e2d195d9a');
   assert.equal(provenance.semanticRecordBytes, 76);
+  const matched = await readFile(new URL('../../dist/text-shaper.wasm', import.meta.url));
   let runtimeId = 0;
   for (const wasm of [legacy, await WebAssembly.compile(legacy)]) {
     const { glyph: isolatedGlyph } = await import(`../../dist/glyph.js?legacy-${runtimeId++}`);
     const initializing = isolatedGlyph.init({ wasm });
+    assert.equal(isolatedGlyph.init({ wasm: matched }), initializing, 'callers during an attempt share it');
     await assert.rejects(initializing, /incompatible text shaper Wasm ABI: expected 2/);
     assert.equal(isolatedGlyph.initialized, false);
-    assert.equal(
-      isolatedGlyph.init({ wasm }),
-      initializing,
-      'unchanged fatal initialization keeps its rejected promise',
-    );
+    const retried = isolatedGlyph.init({ wasm: matched });
+    assert.notEqual(retried, initializing, 'a rejected attempt is forgotten; the next call starts a new one');
+    assert.equal(isolatedGlyph.init(), retried, 'callers during the retry share it, whatever their options');
+    await retried;
+    assert.equal(isolatedGlyph.initialized, true, "the retry used its own call's corrected wasm");
+    await assert.rejects(initializing, /incompatible text shaper Wasm ABI/, 'the earlier promise stays rejected');
+    assert.equal(isolatedGlyph.init({ wasm }), retried, 'a succeeded initialization is final');
   }
   const incompatible = binaryen.parseText(`(module
     (memory (export "memory") 1)
@@ -41,7 +45,7 @@ test('public initialization rejects incompatible modules before use and matched 
   } finally {
     incompatible.dispose();
   }
-  await glyph.init({ wasm: await readFile(new URL('../../dist/text-shaper.wasm', import.meta.url)) });
+  await glyph.init({ wasm: matched });
   assert.equal(glyph.initialized, true);
   const font = await loadFont(
     {
