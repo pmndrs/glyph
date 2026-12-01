@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Runs the pinned `@pmndrs/docs` generator with two corrections applied to it.
+ * Runs the pinned `@pmndrs/docs` generator with three corrections applied to it.
  *
  * As published, 4.1.2 hands every page's compiled body to its client components (the navigation, the search and a
  * context), so each page's HTML and its prefetch payload contain every other page. At 96 pages that is 9 MB of HTML
@@ -40,12 +40,30 @@ const CONFIG_REPLACEMENT = `  distDir,
   staticPageGenerationTimeout: 600,
 `;
 
+/**
+ * A docs page links to every page in its sidebar, and Next prefetches each link it can see. With the search index in
+ * the layout, one prefetch is 1.2 MB, so opening a page fetched some twenty megabytes it would mostly never use.
+ * The links are told not to prefetch; a page is fetched when the reader asks for it.
+ */
+const NAV_LINK_ANCHOR = '    <Link\n      {...props}\n';
+const NAV_LINK_REPLACEMENT = '    <Link\n      prefetch={false}\n      {...props}\n';
+const PAGER_EDITS = ['previousPage', 'nextPage'].map((page): [string, string] => {
+  const rel = page === 'previousPage' ? 'prev' : 'next';
+  return [`<Link href={${page}.url} rel="${rel}">`, `<Link prefetch={false} href={${page}.url} rel="${rel}">`];
+});
+
 /** `[file, anchor, replacement]` for every edit, in each installed copy of the pinned version. */
 async function installedEdits(): Promise<[string, string, string][]> {
-  return (await installedLayouts()).flatMap((layout): [string, string, string][] => [
-    [layout, ANCHOR, REPLACEMENT],
-    [join(layout, '../../../../next.config.mjs'), CONFIG_ANCHOR, CONFIG_REPLACEMENT],
-  ]);
+  return (await installedLayouts()).flatMap((layout): [string, string, string][] => {
+    const source = join(layout, '../../..');
+    return [
+      [layout, ANCHOR, REPLACEMENT],
+      ...PAGER_EDITS.map(([anchor, replacement]): [string, string, string] => [layout, anchor, replacement]),
+      [join(source, 'components/Nav/NavCategory.tsx'), NAV_LINK_ANCHOR, NAV_LINK_REPLACEMENT],
+      [join(source, 'components/Nav/NavCategoryCollapsible.tsx'), NAV_LINK_ANCHOR, NAV_LINK_REPLACEMENT],
+      [join(layout, '../../../../next.config.mjs'), CONFIG_ANCHOR, CONFIG_REPLACEMENT],
+    ];
+  });
 }
 
 async function installedLayouts(): Promise<string[]> {
@@ -74,7 +92,7 @@ for (const [file, anchor, replacement] of edits) {
   if (!source.includes(anchor)) {
     throw new Error(`${file} no longer matches @pmndrs/docs@${VERSION}; review scripts/docs-generator.mts`);
   }
-  await writeFile(file, source.replace(anchor, replacement));
+  await writeFile(file, source.replaceAll(anchor, replacement));
 }
 
 process.exit(npx(process.argv.slice(2)));
