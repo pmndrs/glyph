@@ -1,4 +1,5 @@
-import { extend, getScheduler, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
+import * as fiber from '@react-three/fiber';
+import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
   Component,
   Suspense,
@@ -203,6 +204,17 @@ export interface UseFont {
 
 // Named hosts avoid collisions between R3F entry points' factory counters.
 extend({ PmndrsGlyphText: ThreeText, PmndrsGlyphTextGroup: ThreeTextGroup });
+
+/** The part of R3F v10's frame scheduler the adapter uses. */
+interface R3fFrameScheduler {
+  register(
+    callback: () => void,
+    options: { readonly id: string; readonly rootId: string; readonly before: string },
+  ): () => void;
+}
+// v10 exports its scheduler; v9 has none (and its roots carry no scheduler id). A named import of a missing export
+// fails to link, so the adapter reads it from the namespace, where v9 yields undefined.
+const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 interface GlyphReactContext {
   readonly handle: ThreeHandle;
   readonly root: ThreeRoot;
@@ -232,6 +244,9 @@ let nextHandleId = 1;
 let nextDefaultRootId = 1;
 let defaultThreeHandleValue: ThreeHandle | undefined;
 let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
+let defaultThreeHandleReady:
+  | (Promise<ThreeHandle> & { readonly status: 'fulfilled'; readonly value: ThreeHandle })
+  | undefined;
 
 export type GlyphProviderFontFace =
   | FontFaceSource
@@ -265,11 +280,11 @@ export function GlyphProvider({
   let selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>;
   let defaultResource: DefaultGlyphContextResource | undefined;
   if (handle === undefined) {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     defaultResource = defaultGlyphContext(store, defaultHandle);
     selection = defaultResource.context;
   } else if (typeof handle === 'string') {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     selection = Object.freeze({ handle: defaultHandle, root: defaultHandle(handle) });
   } else {
     selection = selectReactRoot(handle);
@@ -296,7 +311,7 @@ export function GlyphProvider({
 function useSelectedGlyphContext(): GlyphReactContext {
   const store = useStore();
   const provided = use(GlyphHandleContext);
-  const handle = provided === undefined ? (getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle())) : undefined;
+  const handle = provided === undefined ? use(defaultThreeHandle()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
   useLayoutEffect(() => resource?.retain(), [resource]);
   if (provided !== undefined) return provided;
@@ -494,8 +509,12 @@ function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
 function defaultThreeHandle(): Promise<ThreeHandle> {
   const ready = getInitializedDefaultThreeHandle();
   if (ready !== undefined) {
-    defaultThreeHandlePromise ??= Promise.resolve(ready);
-    return defaultThreeHandlePromise;
+    // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
+    // render that suspended here must when React replays it) and a ready handle never suspends.
+    if (defaultThreeHandleReady?.value !== ready) {
+      defaultThreeHandleReady = Object.assign(Promise.resolve(ready), { status: 'fulfilled', value: ready } as const);
+    }
+    return defaultThreeHandleReady;
   }
   if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
   const initialization = glyph.init().then(() => {
@@ -756,9 +775,9 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
     }
     const canvasRootId = (state as { internal?: { rootId?: string } }).internal?.rootId;
     const unregister =
-      canvasRootId === undefined
+      canvasRootId === undefined || getR3fScheduler === undefined
         ? undefined
-        : getScheduler().register(
+        : getR3fScheduler().register(
             // The render that follows throws whatever preparation found.
             () => threeRootHost(root).prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },

@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:frustum-culling", "summary": "Prove automatic Three frustum culling renders identically to unculled draws (Bitmap, MSDF effects, Slug; edges, shear, grazing perspective, edits, removal, detached glyphs, second pass, caller materials culled by declared padding with an undersized-padding negative control, frustumCulled: false materials, and Three's frustumCulled = false on Text, TextGroup and Glyphs) and time many mostly off-screen labels with culling on and off.", "requirements": "Built Glyph, project Chromium with WebGPU and WebGL2, and the Inter Bitmap, MTSDF and Slug fixtures. Optional --labels=<n> and --samples=<n> size the timing scene; --output=<path> saves the raw report; --software-gpu selects SwiftShader (compatibility evidence only).", "writes": "Optional external JSON report; no tracked artifacts." } */
+/* @workflow { "name": "benchmark:frustum-culling", "summary": "Prove automatic Three frustum culling renders identically to unculled draws (Bitmap, MSDF effects, Slug; edges, shear, grazing perspective, edits, removal, detached glyphs, second pass, caller materials culled by declared padding with an undersized-padding negative control, frustumCulled: false materials, and Three's frustumCulled = false on Text, TextGroup and Glyphs), run an R3F lifecycle scene through Fiber's own frame loop (off-screen mount, entry, off-screen edit, re-entry, TextGroup unmount beside siblings, canvas unmount with renderer disposal and remount) and time many mostly off-screen labels with culling on and off.", "requirements": "Built Glyph, the workspace React Three Fiber, project Chromium with WebGPU and WebGL2, and the Inter Bitmap, MTSDF and Slug fixtures. Optional --labels=<n> and --samples=<n> size the timing scene; --output=<path> saves the raw report; --software-gpu selects SwiftShader (compatibility evidence only).", "writes": "Optional external JSON report; no tracked artifacts." } */
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
@@ -83,6 +83,16 @@ try {
           `standalone ${String(optOut.standaloneCalls)}, group ${String(optOut.groupCalls)}, ` +
           `detached glyphs ${String(optOut.glyphsCalls)}\n`,
       );
+      const r3f = report.r3fLifecycle;
+      process.stdout.write(
+        `  r3f lifecycle (${r3f.backend}): ${String(r3f.cases.length)} identical cases; renderer disposed on unmount ` +
+          `${String(r3f.rendererDisposed)}; Glyph root released ${String(r3f.rootReleased)}\n`,
+      );
+      for (const entry of r3f.cases) {
+        process.stdout.write(
+          `    ${entry.name}: calls ${String(entry.unculledCalls)} -> ${String(entry.culledCalls)}, lit ${String(entry.litChannels)}\n`,
+        );
+      }
       for (const workload of report.timings) process.stdout.write(`  ${summarize(workload)}\n`);
     }
   }

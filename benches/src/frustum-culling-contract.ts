@@ -43,6 +43,16 @@ export interface OptOutReport {
   readonly glyphsCalls: number;
 }
 
+/** The R3F lifecycle lane: every case rendered through R3F's frame loop with culling on and off. */
+export interface R3fLifecycleReport {
+  readonly backend: 'webgpu' | 'webgl2';
+  readonly cases: readonly ParityCase[];
+  /** Unmounting the canvas disposed the renderer R3F created before the same Glyph root mounted on a fresh one. */
+  readonly rendererDisposed: boolean;
+  /** The unmounted canvas restored the Glyph root's `onInvalidate` to what it found. */
+  readonly rootReleased: boolean;
+}
+
 export interface FrustumCullingReport {
   readonly backend: 'webgpu' | 'webgl2';
   readonly transformMode: 'indexed' | 'direct';
@@ -51,5 +61,6 @@ export interface FrustumCullingReport {
   readonly negativeControlDetected: boolean;
   readonly materialCulling: MaterialCullingReport;
   readonly optOut: OptOutReport;
+  readonly r3fLifecycle: R3fLifecycleReport;
   readonly timings: readonly TimingWorkload[];
 }
