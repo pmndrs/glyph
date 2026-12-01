@@ -32,15 +32,19 @@ export function directCamera(world: World): void {
   const { cameras, klipp } = rig;
   // The shots are composed for a 16:9 frame. A narrower one backs off, up to a point.
   const back = clamp(1.72 / aspect, 1, 2.3);
+  // The two shots of the whole spread back off as far as it takes: on a phone held upright the page is small, but
+  // it is all there, where a closer stand would cut the headline off at both ends.
+  const whole = clamp(1.72 / aspect, 1, 4);
 
   for (const name of ['crane', 'columns', 'free'] as const) {
     const plan = SHOTS[name];
     const lean = name === 'free' && !still ? FREE_LEAN : 0;
+    const stand = name === 'columns' ? back : whole;
     vec3.set(
       cameras[name].stand.position,
       plan.position[0] + shot.leanX * lean,
-      plan.position[1] * back + shot.leanY * lean * 0.6,
-      plan.position[2] * back,
+      plan.position[1] * stand + shot.leanY * lean * 0.6,
+      plan.position[2] * stand,
     );
   }
 
