@@ -1,9 +1,8 @@
 import './styles.css';
 
-import { Environment, Lightformer } from '@react-three/drei/webgpu';
-import { Canvas, useRenderPipeline, useThree } from '@react-three/fiber/webgpu';
+import { Canvas, Environment, useThree } from '@react-three/fiber/webgpu';
 import { WorldProvider, useTrait } from 'koota/react';
-import { Suspense, useEffect } from 'react';
+import { Suspense, useEffect, useMemo } from 'react';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import {
   convertToTexture,
@@ -18,7 +17,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { NoToneMapping, type Node, type TextureNode } from 'three/webgpu';
+import { Color, DoubleSide, NoToneMapping, RenderPipeline, type Node, type TextureNode } from 'three/webgpu';
 import { cameraUniforms } from './camera/materials';
 import { CameraRig } from './camera/renderer';
 import { OutlineRenderer } from './dive/renderer';
@@ -26,7 +25,7 @@ import { CaretRenderer } from './editor/renderer';
 import { FrameLoop } from './frameloop';
 import { Hud } from './hud/renderer';
 import { useFonts } from './loading/fonts';
-import { PrepareHero } from './loading/prepare';
+import { PrepareHero, usePostPipeline } from './loading/prepare';
 import { pageUniforms } from './page/materials';
 import { PageRenderer } from './page/renderer';
 import { qualityActions } from './quality/actions';
@@ -82,7 +81,8 @@ function Stage() {
       dpr={pinnedDpr > 0 ? pinnedDpr : [budget.dpr[0], budget.dpr[1]]}
       key={tier}
       // Only a probe page times its passes on the GPU's clock: the queries are not free.
-      renderer={{ scheduler: { fps: 60 }, toneMapping: NoToneMapping, trackTimestamp: query.has('probe') }}
+      renderer={{ toneMapping: NoToneMapping, trackTimestamp: query.has('probe') }}
+      scheduler={{ fps: 60 }}
     >
       <Suspense fallback={null}>
         <FrameLoop />
@@ -135,7 +135,11 @@ function Scene({ tier }: { readonly tier: Tier }) {
  * highlights off warm, darkens the corners and lays a fine grain over it.
  */
 function Post({ tier }: { readonly tier: Tier }) {
-  useRenderPipeline(({ renderPipeline, scene, camera }) => {
+  const renderer = useThree((state) => state.renderer);
+  const scene = useThree((state) => state.scene);
+  const camera = useThree((state) => state.camera);
+
+  const pipeline = useMemo(() => {
     const budget = TIERS[tier];
     const scenePass = pass(scene, camera, { samples: query.has('nomsaa') ? 0 : budget.samples });
     const beauty = scenePass.getTextureNode('output');
@@ -154,11 +158,15 @@ function Post({ tier }: { readonly tier: Tier }) {
     const corner = frame.sub(0.5).length();
     const vignette = float(1).sub(smoothstep(0.42, 0.95, corner).mul(0.55));
     // Grain rides its own clock, which holds still for a visitor who asked for less motion.
-    const grain = mx_noise_float(vec3(screenCoordinate.xy.mul(0.9), pageUniforms.uGrain.mul(24)))
-      .mul(0.035)
-      .mul(float(1).sub(uDive.mul(0.5)));
-    renderPipeline.outputNode = vec4(toned.mul(vignette).add(grain.mul(luma.add(0.25))), 1);
-  });
+    const grain = query.has('nograin')
+      ? float(0)
+      : mx_noise_float(vec3(screenCoordinate.xy.mul(0.9), pageUniforms.uGrain.mul(24)))
+          .mul(0.035)
+          .mul(float(1).sub(uDive.mul(0.5)));
+
+    return new RenderPipeline(renderer, vec4(toned.mul(vignette).add(grain.mul(luma.add(0.25))), 1));
+  }, [tier, renderer, scene, camera]);
+  usePostPipeline(pipeline);
 
   return null;
 }
@@ -192,30 +200,31 @@ function depthOfField(beauty: TextureNode, viewZ: Node<'float'>): Node<'vec4'> {
 function Studio() {
   return (
     <Environment background={false} environmentIntensity={0.55} resolution={256}>
-      <Lightformer
-        color="#fff3e0"
-        form="rect"
-        intensity={3}
-        position={[0, 8, 9]}
-        rotation-x={Math.PI / 2}
-        scale={[22, 3, 1]}
-      />
-      <Lightformer
-        color="#dfe8ff"
-        form="rect"
-        intensity={2}
-        position={[-13, 0, 5]}
-        rotation-y={Math.PI / 2}
-        scale={[3, 12, 1]}
-      />
-      <Lightformer
-        color="#ffe2c4"
-        form="rect"
-        intensity={2}
-        position={[13, 0, 5]}
-        rotation-y={-Math.PI / 2}
-        scale={[3, 12, 1]}
-      />
+      <Light color="#fff3e0" intensity={3} position={[0, 8, 9]} rotation={[Math.PI / 2, 0, 0]} scale={[22, 3, 1]} />
+      <Light color="#dfe8ff" intensity={2} position={[-13, 0, 5]} rotation={[0, Math.PI / 2, 0]} scale={[3, 12, 1]} />
+      <Light color="#ffe2c4" intensity={2} position={[13, 0, 5]} rotation={[0, -Math.PI / 2, 0]} scale={[3, 12, 1]} />
     </Environment>
+  );
+}
+
+/** A rectangle of light for the studio's environment: an unlit plane brighter than white, seen from both sides. */
+function Light({
+  color,
+  intensity,
+  ...placement
+}: {
+  readonly color: string;
+  readonly intensity: number;
+  readonly position: readonly [number, number, number];
+  readonly rotation: readonly [number, number, number];
+  readonly scale: readonly [number, number, number];
+}) {
+  const emitted = useMemo(() => new Color(color).multiplyScalar(intensity), [color, intensity]);
+
+  return (
+    <mesh {...placement}>
+      <planeGeometry />
+      <meshBasicNodeMaterial color={emitted} side={DoubleSide} toneMapped={false} />
+    </mesh>
   );
 }

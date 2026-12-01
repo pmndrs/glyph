@@ -12,7 +12,7 @@
     "eslint/no-restricted-imports": [
       "error",
       {
-        "paths": ["three", "@react-three/fiber", "@react-three/drei"],
+        "paths": ["three", "@react-three/fiber"],
         "patterns": ["three/src/*", "three/examples/*"]
       }
     ]

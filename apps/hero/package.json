@@ -12,13 +12,13 @@
     "dev": "vite",
     "format:check": "oxfmt --check .",
     "lint": "oxlint --deny-warnings .",
+    "poster": "node ./scripts/poster.mts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@pmndrs/glyph": "workspace:*",
     "@pmndrs/klipp": "0.18.0",
-    "@react-three/drei": "11.0.0-alpha.7",
     "@react-three/fiber": "catalog:renderer",
     "crashcat": "0.0.5",
     "koota": "0.6.6-canary.63c1187",

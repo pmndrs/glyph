@@ -21,11 +21,11 @@ import { world } from './world';
 export function installProbe(): void {
   let clock = performance.now();
   const root = () => {
-    const state = _roots.values().next().value!.store.getState();
+    const { renderer, setFrameloop } = _roots.values().next().value!.store.getState();
 
-    if (!(state.renderer instanceof WebGPURenderer)) throw new Error('The probe needs the WebGPU renderer');
+    if (!(renderer instanceof WebGPURenderer)) throw new Error('The probe needs the WebGPU renderer');
 
-    return { ...state, renderer: state.renderer };
+    return { renderer, setFrameloop };
   };
 
   Object.assign(window, {

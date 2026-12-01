@@ -49,7 +49,8 @@ export function FrameLoop() {
       springLetters(world);
       directCamera(world);
     },
-    { id: 'hero-simulation', phase: 'physics', fps: 60 },
+    // The update phase runs on the frame's own interval. The scheduler's physics phase is a fixed step.
+    { id: 'hero-simulation', phase: 'update', fps: 60 },
   );
 
   useFrame(

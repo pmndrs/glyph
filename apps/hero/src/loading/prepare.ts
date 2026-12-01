@@ -1,12 +1,13 @@
 import { Text as ThreeText } from '@pmndrs/glyph/three';
 import { type RootState, useFrame, useThree } from '@react-three/fiber/webgpu';
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
-import { type Object3D, WebGPUBackend, type WebGPURenderer } from 'three/webgpu';
+import { type Object3D, type RenderPipeline, WebGPUBackend, type WebGPURenderer } from 'three/webgpu';
 
 type Phase = 'preparing' | 'compiling' | 'settling' | 'ready' | 'failed';
 const checks = new Map<string, () => boolean>();
 const listeners = new Set<() => void>();
 let phase: Phase = 'preparing';
+let pipeline: RenderPipeline | null = null;
 let failure = '';
 
 /** Animation starts only after retained geometry, every draw variant, and GPU uploads are ready. */
@@ -63,10 +64,23 @@ async function uploadsComplete(renderer: WebGPURenderer): Promise<void> {
   }
 }
 
+/** Hands the render job the post pipeline the frame is drawn through, and disposes it when it is replaced. */
+export function usePostPipeline(next: RenderPipeline): void {
+  useEffect(() => {
+    pipeline = next;
+
+    return () => {
+      if (pipeline === next) pipeline = null;
+
+      next.dispose();
+    };
+  }, [next]);
+}
+
 /** Draw the frame through the post pipeline once there is one. */
-function renderFrame({ renderer, scene, camera, renderPipeline }: RootState): void {
-  if (renderPipeline === null) renderer.render(scene, camera);
-  else renderPipeline.render();
+function renderFrame({ renderer, scene, camera }: RootState): void {
+  if (pipeline === null) renderer.render(scene, camera);
+  else pipeline.render();
 }
 
 /** Owns the render job so warm-up uses the same targets, transmission, and post passes as playback. */
@@ -95,7 +109,7 @@ export function PrepareHero() {
         return;
       }
 
-      const { renderer, scene, camera, renderPipeline } = state;
+      const { renderer, scene, camera } = state;
 
       const fail = (error: unknown) => {
         if (!alive.current) return;
@@ -135,7 +149,7 @@ export function PrepareHero() {
 
         if (
           scene.environment !== null &&
-          renderPipeline !== null &&
+          pipeline !== null &&
           required.every((name) => checks.get(name)?.() === true)
         ) {
           publish('compiling');
