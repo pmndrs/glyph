@@ -398,7 +398,10 @@ async function verifyPreview(context: BrowserContext): Promise<void> {
 async function verifyLanding(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const problems = watch(page, 'landing', { warnings: true });
-  await page.goto(`${ORIGIN}/`, { waitUntil: 'commit' });
+  // Headless Chromium has no display behind it and delivers animation frames unevenly, which the page can read as
+  // a fast display and draw every second frame of. A WebGPU canvas read on a frame nothing was drawn in is empty,
+  // so the watch below would count every other sample as a blank. `?hz=60` pins an ordinary display there.
+  await page.goto(`${ORIGIN}/${engine === 'chromium' ? '?hz=60' : ''}`, { waitUntil: 'commit' });
   const still = await page
     .waitForFunction(
       () => {
