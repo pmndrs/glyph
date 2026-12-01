@@ -165,7 +165,7 @@ Assigning a value equal to the current one changes nothing and requests no frame
 | Property | Type | Description |
 | --- | --- | --- |
 | `textGroup` | `TextGroup \| undefined` | The nearest enclosing [`TextGroup`](/reference/three-text-group), as of the last time the root resolved it. |
-| `pixelSnapping` | `boolean` | The value given at creation. An enclosing `TextGroup` that sets `pixelSnapping` overrides it when drawing. |
+| `pixelSnapping` | `boolean` | The value given at creation. An enclosing `TextGroup` that sets `pixelSnapping` overrides it when drawing. Snapping moves Bitmap glyph corners, and the text's decorations whatever its format, onto whole physical pixels. |
 | `bound` | `boolean` | `true` while the text is registered with its root for publication. `false` after `dispose()`. |
 | `disposed` | `boolean` | `true` after `dispose()`. |
 | `gpuBytes` | `number` | The GPU bytes held by the root this text publishes through. It is the root's total, not this text's share. |

@@ -68,8 +68,14 @@ declare function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyp
 | `transformColor` | [`TypeGpuColorTransform`](#typegpucolortransform) | none | A `'use gpu'` function transforming the final fragment color. Fixed for the config's lifetime. |
 | `defaultFontFormat` | `'bitmap' \| 'msdf' \| 'slug'` | `'msdf'` | The format used for a `FontFace` given without a format selection. |
 | `msdfAtlas` | `'msdf' \| 'sdf'` | `'msdf'` | What the GPU atlas keeps of an MSDF font. `'sdf'` keeps only the true distance: a quarter of the memory, with corners rounded where the multi-channel field keeps them sharp. In both cases only glyphs that have been drawn are uploaded. |
+| `bitmapFilter` | `'linear' \| 'nearest'` | `'linear'` | How every Bitmap text of the config samples its strike pages. `'linear'` interpolates neighbouring texels, so a strike drawn at another size or between pixels stays smooth, as in three.js. `'nearest'` reads the nearest texel with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. Only the pages' sampler differs; the WGSL is the same. The strike chosen for a size is the same under both. |
+| `glyphFacts` | `boolean` | `false` | Pass each glyph's layout index and pen origin to `transformPosition` and `transformColor` as their third and fourth arguments. See [Glyph facts](#glyph-facts). |
 
-Throws `TypeError` if `msdfAtlas` is neither `'msdf'` nor `'sdf'`.
+Throws `TypeError` if `msdfAtlas` is neither `'msdf'` nor `'sdf'`, if `bitmapFilter` is neither `'linear'` nor
+`'nearest'`, or if `glyphFacts` is not a boolean.
+
+Before 0.2.0 this renderer read Bitmap pages by their nearest texel; `'linear'` is now the default, matching
+`@pmndrs/glyph/three` and `@pmndrs/glyph/pixi3d`. Text drawn on its strike's own pixel grid looks the same either way.
 
 The default projection maps logical pixels, origin at the top-left of the viewport, +X right and +Y down, to clip
 space, using the viewport size passed to `draw()`.
@@ -79,7 +85,7 @@ space, using the viewport size passed to `draw()`.
 ```ts
 import type { d } from 'typegpu';
 
-type TypeGpuPositionTransform = (position: d.v3f, viewport: d.v2f) => d.v4f;
+type TypeGpuPositionTransform = (position: d.v3f, viewport: d.v2f, glyphIndex: number, glyphOrigin: d.v2f) => d.v4f;
 ```
 
 A vertex-stage function. `position` is in logical pixels, top-left origin, +Y down, with the text's `position`
@@ -96,7 +102,7 @@ approximated locally.
 ```ts
 import type { d } from 'typegpu';
 
-type TypeGpuColorTransform = (color: d.v4f, fragmentPosition: d.v4f) => d.v4f;
+type TypeGpuColorTransform = (color: d.v4f, fragmentPosition: d.v4f, glyphIndex: number, glyphOrigin: d.v2f) => d.v4f;
 ```
 
 A fragment-stage function. `color` is straight (not premultiplied) RGBA after coverage, with fill, outline and shadow
@@ -105,6 +111,41 @@ reciprocal of clip w. Return RGBA; keep `color.a` to keep the glyph's edges.
 
 For MSDF it runs only within a glyph's reach (its ink box, one screen pixel, and its outline and shadow), so it
 cannot paint where the glyph has no coverage.
+
+### Glyph facts
+
+With `glyphFacts: true` both callbacks also receive, for the glyph the vertex or fragment belongs to:
+
+| Argument | Type | Value |
+| --- | --- | --- |
+| `glyphIndex` | `number` (u32) | The glyph's index in its text's layout order: the index `TypeGpuText.glyphs()` reports it at. Every glyph counts, across lines, fonts and formats, blanks included; a right-to-left run counts in drawn order; a ligature is one glyph. A position, not an identity: an edit before the glyph shifts it. |
+| `glyphOrigin` | `d.v2f` | The glyph's pen origin on its baseline, in the logical pixels of `position`: `glyphs().x[glyphIndex]`, `glyphs().y[glyphIndex]` moved by the anchor and `text.position`. `position.xy - glyphOrigin` is the vertex's offset from its own glyph. |
+
+Without the option neither is passed, and a callback that declares them throws. The option costs 16 bytes per glyph
+for every text of the config, and its programs gain one vertex input and two flat varyings; a config without it
+compiles the programs it would have before the option existed.
+
+```ts
+import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
+import { d, std, type TgpuRoot } from 'typegpu';
+
+declare const root: TgpuRoot;
+
+const time = root.createUniform(d.f32, 0);
+
+const wavy = defineTypeGpuConfig({
+  root,
+  format: navigator.gpu.getPreferredCanvasFormat(),
+  glyphFacts: true,
+  transformPosition: (position, viewport, glyphIndex) => {
+    'use gpu';
+    const lifted = position.y + std.sin(d.f32(glyphIndex) * 0.6 - time.$ * 3) * 6;
+    const x = (position.x * 2) / viewport.x - 1;
+    const y = 1 - (lifted * 2) / viewport.y;
+    return d.vec4f(x, y, 0.5, 1);
+  },
+});
+```
 
 ### Example
 
@@ -185,6 +226,7 @@ const text: TypeGpuText = root.createText(options);
 | `layout` | [`ParagraphLayout`](/reference/paragraph-layout) | `{}` | Wrapping, alignment and line limits. |
 | `constraints` | [`Constraints`](/reference/constraints) | `{}` | The box and anchor. |
 | `rasterPixelRatio` | `number` | none | Raster density, normally `window.devicePixelRatio`. |
+| `pixelSnapping` | `boolean` | `false` | Round each Bitmap glyph quad's corners onto whole pixels of the viewport given to `draw()`, after `transformPosition`. Sharp at rest; motion moves in whole-pixel steps. MSDF and Slug ignore it. Fixed at construction. See [pixelSnapping](#pixelsnapping). |
 | `position` | `readonly [number, number]` | `[0, 0]` | Where the text's origin is, in logical pixels from the top-left of the viewport. Two finite numbers. |
 | `onLayout` | [`TypeGpuLayoutCallback`](#onlayout) | none | The layout callback. |
 
@@ -197,6 +239,22 @@ Throws [`GlyphInputError`](/reference/errors) for an invalid value, including a 
 
 With `constraints.anchor`, `createText` first places the text at `position` without the anchor. The anchored
 placement is written when `glyph.shape()` accepts the text.
+
+#### pixelSnapping
+
+The rule is three.js's: after projection each corner of a Bitmap quad moves to the nearest pixel boundary, a corner
+exactly halfway (to within 1/256 px) moving down. The pixel grid is the viewport passed to `draw()`, so draw with the
+render target's size in device pixels for the quads to land on its pixels. A config compiles the snapped Bitmap
+program only when a snapped text first draws. There is no getter; the value is the one given to `createText`.
+
+```ts
+import type { TypeGpuRoot } from '@pmndrs/glyph/typegpu';
+
+declare const root: TypeGpuRoot;
+declare const Pixel: Parameters<TypeGpuRoot['createText']>[0]['font'];
+
+const score = root.createText({ font: Pixel, text: 'SCORE 00420', style: { fontSize: 16 }, pixelSnapping: true });
+```
 
 ## TypeGpuDraw
 
@@ -268,7 +326,8 @@ const update: TypeGpuTextUpdate = { text: 'Changed', style: { fontSize: 32 } };
 text.update(update);
 ```
 
-`TypeGpuTextUpdate` is every option of `createText` except `onLayout`, all optional. A property that is present
+`TypeGpuTextUpdate` is every option of `createText` except `onLayout` and `pixelSnapping`, all optional. An update
+that names `pixelSnapping` throws `GlyphInputError` (`TypeGPU text pixelSnapping is fixed at construction`). A property that is present
 replaces the previous value as a whole; `style`, `layout` and `constraints` are not merged with the previous object.
 
 | What the update contains | Effect |
@@ -356,7 +415,8 @@ A non-string `insert` throws `GlyphInputError`.
 | Styled spans (`FormattedText`) | Not supported: `text` is a string |
 | Decoration lines | Not supported: `style.decoration` throws |
 | Text flow regions (`flow`) | Not an option of this renderer |
-| Groups, custom materials, `split()` | Not available; use `transformPosition` and `transformColor` |
+| Groups, custom materials, `split()` | Not available; use `transformPosition` and `transformColor`, with `glyphFacts` for per-glyph effects |
+| `pixelSnapping`, `bitmapFilter` | Supported, per text and per config |
 | WebGL2 | Not available; WebGPU only |
 
 ## Bundling

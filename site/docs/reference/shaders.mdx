@@ -62,7 +62,7 @@ const signature: (
 | `instance.color`          | `Node<'vec4'>`         | Paint color with alpha, unpremultiplied.                                    |
 | `instance.pageIndex`      | `Node<'uint'>`         | Texture-array layer holding the glyph.                                      |
 | `resources.page`          | `Texture`              | Coverage page in top-down row order; `flipY` must stay disabled.            |
-| `options.pixelSnapping`   | `boolean`, default off | Snap projected vertices to physical pixels. Sharp at rest; quantizes motion. |
+| `options.pixelSnapping`   | `boolean`, default off | Snap projected vertices to physical pixels: `floor(p + 0.5 − 1/256)`, so a corner exactly halfway between two pixels rounds down. Sharp at rest; quantizes motion. |
 
 | Output         | Type            | Description                                                              |
 | -------------- | --------------- | ------------------------------------------------------------------------ |
@@ -226,17 +226,31 @@ type MsdfOutlineWidth = TypeGpuMsdfInstance['outlineWidth']; // number
 | Export                        | Kind      | Description                                                                                 |
 | ----------------------------- | --------- | ------------------------------------------------------------------------------------------- |
 | `bitmapVertex`                | function  | Vertex stage under the default projection. `TypeGpuBitmapVertexInput` to `TypeGpuBitmapVertexOutput`. |
-| `bitmapVertexSnapped`         | function  | The same stage with projected x and y rounded to whole physical pixels.                     |
-| `bitmapFragment`              | function  | Fragment stage: fetches coverage and composes paint. `TypeGpuBitmapFragmentInput` to `TypeGpuBitmapFragmentOutput`. |
+| `bitmapVertexSnapped`         | function  | The same stage with projected x and y rounded to whole physical pixels, a corner exactly halfway (to within 1/256 px) rounding down. |
+| `bitmapFragment`              | function  | Fragment stage: samples coverage through the layout's sampler and composes paint. `TypeGpuBitmapFragmentInput` to `TypeGpuBitmapFragmentOutput`. |
 | `TypeGpuBitmapInstance`       | struct    | `origin`, `size`, `uvOrigin`, `uvSize` (vec2f), `color` (vec4f), `pageIndex` (u32).         |
 | `TypeGpuBitmapVertexInput`    | struct    | `quadPosition`, `quadUv` (vec2f), `instance`, `modelViewProjection` (mat4x4f), `screenSize` (vec2f, physical pixels; read only by the snapped stage). |
 | `TypeGpuBitmapVertexOutput`   | struct    | `position` (vec3f, y upward), `clipPosition` (vec4f), `atlasUv` (vec2f), `color` (vec4f), `pageLayer` (u32). |
 | `TypeGpuBitmapFragmentInput`  | struct    | `atlasUv` (vec2f), `color` (vec4f), `pageLayer` (u32).                                      |
 | `TypeGpuBitmapFragmentOutput` | struct    | `coverage` (f32), `color` (vec3f), `opacity` (f32).                                         |
-| `TypeGpuBitmapPageLayout`     | bind group layout | One fragment-visible `page`: a 2D array texture of f32.                              |
+| `TypeGpuBitmapPageLayout`     | bind group layout | Two fragment-visible entries: `page`, a 2D array texture of f32 in top-down row order, and `sampler`, a filtering sampler. The sampler is the filter: bind a linear, clamp-to-edge one to match `/tsl`, or a nearest one for pixel art. |
 | `bitmapPageAccessor`          | accessor  | The page the fragment stage reads. Defaults to `TypeGpuBitmapPageLayout`'s `page`; a host can bind its own texture view. |
-| `bitmapCoverageSlot`          | slot      | The coverage lookup, `(atlasUv, pageLayer) => number`. Defaults to reading `bitmapPageAccessor`. |
+| `bitmapCoverageSlot`          | slot      | The coverage lookup, `(atlasUv, pageLayer) => number`. Defaults to one sample of `bitmapPageAccessor` through the layout's `sampler`. A host that owns both page and filter replaces this slot. |
 | `BitmapCoverageSource`        | type      | The function type of `bitmapCoverageSlot`.                                                  |
+
+A host that binds `TypeGpuBitmapPageLayout` supplies both entries. `@pmndrs/glyph/typegpu` and
+`@pmndrs/glyph/three/typegpu` do this themselves, choosing the filter from the config's `bitmapFilter`.
+
+```ts
+import { TypeGpuBitmapPageLayout } from '@pmndrs/glyph/shaders/typegpu';
+import type { TgpuRoot } from 'typegpu';
+
+declare const root: TgpuRoot;
+declare const page: Parameters<typeof root.createBindGroup<typeof TypeGpuBitmapPageLayout.entries>>[1]['page'];
+
+const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' }); // or 'nearest' for pixel art
+const pages = root.createBindGroup(TypeGpuBitmapPageLayout, { page, sampler });
+```
 
 ### MSDF
 

@@ -73,7 +73,7 @@ import { Text } from '@pmndrs/glyph/react';
 | `flow` | `TextFlow` | none | Flow regions and exclusions. Outer `Text` only. See [TextFlow](/reference/text-flow). |
 | `rasterPixelRatio` | `number` | none | Raster density override. Finite and `> 0`. |
 | `material` | `ThreeTextMaterial` | none | A custom material. See [Materials](/reference/three-materials). |
-| `pixelSnapping` | `boolean` | `false` | Snap Bitmap vertices to physical pixels. Fixed at construction: changing it between `true` and not `true` remounts the object. |
+| `pixelSnapping` | `boolean` | `false` | Snap Bitmap vertices, and the text's decorations, to physical pixels. Fixed at construction: changing it between `true` and not `true` remounts the object. |
 | `onLayout` | `(text, layout: ParagraphLayoutSummary) => void` | none | The layout callback. See [onLayout](#onlayout). |
 | `ref` | `Ref<Text>` | none | Receives the three.js `Text` from `@pmndrs/glyph/three`. |
 | other `Object3D` props | | | `position`, `rotation`, `scale`, `visible`, `renderOrder`, `frustumCulled`, `name` and the rest are passed to the object. A `Text` has no geometry of its own, so pointer event props on it receive nothing; put them on a mesh. |

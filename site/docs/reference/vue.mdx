@@ -66,7 +66,7 @@ Props are written in camelCase here; in a template either form works (`text-styl
 | `flow` | `TextFlow` | none | Flow regions and exclusions. Outer `Text` only. See [TextFlow](/reference/text-flow). |
 | `rasterPixelRatio` | `number` | none | Raster density override. |
 | `material` | `ThreeTextMaterial` | none | A custom material. See [Materials](/reference/three-materials). |
-| `pixelSnapping` | `boolean` | not set | Snap Bitmap vertices to physical pixels. Fixed at construction: changing it between `true` and not `true` recreates the object. |
+| `pixelSnapping` | `boolean` | not set | Snap Bitmap vertices, and decorations, to physical pixels. Fixed at construction: changing it between `true` and not `true` recreates the object. |
 | any other attribute | | | `position`, `rotation`, `scale`, `visible`, `renderOrder`, `name` and the rest are passed to the three.js object by TresJS. |
 
 `Text` does not accept a `handle` attribute; passing one throws `TypeError`. Select a handle with
@@ -188,7 +188,7 @@ Renders a three.js [`TextGroup`](/reference/three-text-group): a scene parent wh
 | `batching` | `'auto' \| 'shared' \| 'group'` | `'auto'` | Where compatible descendant draws may be combined. See [TextGroup](/reference/three-text-group). |
 | `renderOrder` | `number` | not set | The group's render order. Must be finite. |
 | `material` | `ThreeTextMaterial` | none | The material for descendant texts that do not set their own. |
-| `pixelSnapping` | `boolean` | not set | Snap Bitmap vertices to physical pixels. Fixed at construction: changing it between `true` and not `true` recreates the object. |
+| `pixelSnapping` | `boolean` | not set | Snap Bitmap vertices, and decorations, to physical pixels. Fixed at construction: changing it between `true` and not `true` recreates the object. |
 | any other attribute | | | Passed to the three.js object by TresJS. |
 
 A template ref holds a `VueTextGroupInstance` whose `instance` is the three.js `TextGroup`, or `undefined` until the

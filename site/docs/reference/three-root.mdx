@@ -140,7 +140,7 @@ scene.add(label);
 | `flow` | `TextFlow` | none | Regions and exclusions. See [TextFlow](/reference/text-flow). |
 | `rasterPixelRatio` | `number` | `1` | Raster density used to pick a Bitmap strike for a font size. Positive and finite. |
 | `material` | `ThreeTextMaterial` | none | A material for this text. See [Materials](/reference/three-materials). |
-| `pixelSnapping` | `boolean` | `false` | Snap Bitmap vertices to physical pixels. Fixed at creation. |
+| `pixelSnapping` | `boolean` | `false` | Snap Bitmap vertices, and the text's decorations, to physical pixels. Fixed at creation. See [Draw pixel-perfect bitmap text](/guides/fonts/pixel-perfect-bitmap). |
 
 Returns a `Text` typed by the font's raster format.
 

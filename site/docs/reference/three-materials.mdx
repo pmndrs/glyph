@@ -145,6 +145,8 @@ const material = defineTextMaterial((context) => {
 | `paragraphPosition` | `Node<'vec3'>` | The vertex position in unanchored paragraph-local space, +X right and +Y up. |
 | `root` | `ThreeRootContext` | The root this draw belongs to. |
 | `createDefaultMaterial()` | `() => NodeMaterial` | Builds the built-in material for this draw. Each call returns a new material. |
+| `glyphIndex` | `Node<'uint'>` on a glyph context, `Node<'float'>` on a decoration context | Only on a handle created with `glyphFacts: true`. See [glyphIndex and glyphOrigin](#glyphindex-and-glyphorigin). |
+| `glyphOrigin` | `Node<'vec3'>` | Only on a handle created with `glyphFacts: true`. See [glyphIndex and glyphOrigin](#glyphindex-and-glyphorigin). |
 
 ### position and paragraphPosition
 
@@ -173,6 +175,56 @@ const wave = defineTextMaterial(
   (context) => {
     const material = context.createDefaultMaterial();
     const lift = sin(context.paragraphPosition.x.mul(2).add(time)).mul(AMPLITUDE);
+    material.positionNode = context.position.add(vec3(0, lift, 0));
+    return material;
+  },
+  { boundsPadding: AMPLITUDE },
+);
+```
+
+### glyphIndex and glyphOrigin
+
+Present when the handle was created with [`defineThreeConfig({ glyphFacts: true })`](/reference/three-config#glyphfacts).
+Reading either on another handle throws a `TypeError` that says so. Both are constant across a glyph and, like the
+position nodes, may be read from any node of either stage.
+
+On a glyph context (`kind: 'glyph'`):
+
+| Node | Type | Value |
+| --- | --- | --- |
+| `glyphIndex` | `Node<'uint'>` | The glyph's index in its text's layout order: the index `text.glyphs()` reports it at. Every glyph of the text counts, across lines, fonts and formats, blank ones included, so the indices of drawn glyphs have gaps. A right-to-left run counts in drawn order, left to right. A ligature is one glyph. On a `Glyphs` from `split()`, the index the glyph had in its source text. |
+| `glyphOrigin` | `Node<'vec3'>` | The glyph's pen origin on its baseline in `paragraphPosition` space: `(glyphs().x[i], -glyphs().y[i], 0)`. `paragraphPosition.sub(glyphOrigin)` is a vertex's offset from its own glyph. On a `Glyphs`, the origin captured by `split()`. |
+
+On a decoration context (`kind: 'decoration'`), for the glyphs the rectangle runs under:
+
+| Node | Type | Value |
+| --- | --- | --- |
+| `glyphIndex` | `Node<'float'>` | Exactly the first decorated glyph's index at the rectangle's inline start, exactly the last one's at its inline end, linear between. It only grows left to right, through right-to-left text too, and counts the blanks the line runs under. Wrap a glyph context's `uint` in `float()` to share one expression with decorations. |
+| `glyphOrigin` | `Node<'vec3'>` | The first decorated glyph's origin: the rectangle's inline start on the baseline. Constant across the rectangle. |
+
+A rectangle is cut at every line break and font change, so each has its own index range. It has four corners: a
+displacement follows its first and last glyph and stays straight between them.
+
+Limits:
+
+- The index is a position in layout order, not an identity. Inserting or removing text before a glyph shifts its
+  index, so an effect keyed by index moves to other glyphs when the text is edited.
+- The origin is in paragraph space, before the anchor, the `Text` transform and its ancestors' transforms. A rotation
+  about the origin is exact in `direct` transform mode, or in `indexed` mode under ancestors that only translate.
+- The index travels as a float and is exact up to 16,777,216 glyphs in one text.
+
+```ts
+import { defineTextMaterial } from '@pmndrs/glyph/three';
+import { float, sin, time, vec3 } from 'three/tsl';
+
+const AMPLITUDE = 0.08;
+
+// One expression for glyphs and the line under them: the underline rises with the glyphs above it.
+const wave = defineTextMaterial(
+  (context) => {
+    const material = context.createDefaultMaterial();
+    const index = context.kind === 'decoration' ? context.glyphIndex : float(context.glyphIndex);
+    const lift = sin(index.mul(0.6).sub(time.mul(3))).mul(AMPLITUDE);
     material.positionNode = context.position.add(vec3(0, lift, 0));
     return material;
   },
@@ -230,7 +282,9 @@ const physical = defineTextMaterial((context) => {
 
 ## Decoration context
 
-`kind: 'decoration'`. One draw of underline, overline and line-through rectangles. There is no `format` field.
+`kind: 'decoration'`. One draw of underline, overline and line-through rectangles. There is no `format` field. With
+`glyphFacts: true` the context also has `glyphIndex` (a float along the rectangle) and `glyphOrigin`; see
+[glyphIndex and glyphOrigin](#glyphindex-and-glyphorigin).
 
 | `shader` node | Type | Description |
 | --- | --- | --- |

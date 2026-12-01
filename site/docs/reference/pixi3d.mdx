@@ -61,12 +61,58 @@ The config to pass to `glyph.handle(name, Pixi3DConfig)`. It registers the bitma
 ## definePixi3DConfig
 
 ```ts
-import type { Pixi3DGlyphConfig } from '@pmndrs/glyph/pixi3d';
+import type { Pixi3DConfigOptions, Pixi3DGlyphConfig } from '@pmndrs/glyph/pixi3d';
 
-declare function definePixi3DConfig(): Pixi3DGlyphConfig;
+declare function definePixi3DConfig(options?: Pixi3DConfigOptions): Pixi3DGlyphConfig;
 ```
 
-Returns a new config equivalent to `Pixi3DConfig`. It takes no options.
+Returns a new config. Without options it is equivalent to `Pixi3DConfig`.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bitmapFilter` | `'linear' \| 'nearest'` | `'linear'` | How every Bitmap text of the handle samples its strike pages. `'linear'` interpolates neighbouring texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel, with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. Only the page textures' `scaleMode` differs; shader bits do not. The strike chosen for a size is the same under both. |
+| `glyphFacts` | `boolean` | `false` | Publish each glyph's layout index and pen origin for shader bits that declare the `aGlyphFacts` attribute. See [Glyph facts](#glyph-facts). |
+
+Throws `TypeError` when `options` is not an object, `bitmapFilter` is neither `'linear'` nor `'nearest'`, or
+`glyphFacts` is not a boolean.
+
+### Glyph facts
+
+On a handle created with `glyphFacts: true`, a shader bit that declares `attributes: { aGlyphFacts: 'float32x4' }`
+receives, per vertex, the pen origin of the vertex's glyph in `x` and `y` and its layout index in `z`.
+
+| Component | Value |
+| --- | --- |
+| `x`, `y` | The glyph's pen origin on the baseline: `glyphs().x[index]`, `-glyphs().y[index]`, in the paragraph space of the vertex `position` the Glyph raster bit writes. `position.xy - aGlyphFacts.xy` is a vertex's offset from its own glyph. |
+| `z` | The index `Pixi3DText.glyphs()` reports the glyph at: every glyph of the text counts, in drawn order, blanks included. A position, not an identity: an edit before the glyph shifts it. |
+
+```ts
+import type { ShaderBit } from '@pixi/3d';
+import { glyph } from '@pmndrs/glyph';
+import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
+
+const facts = glyph.handle('facts', definePixi3DConfig({ glyphFacts: true }));
+
+const rampBit: ShaderBit = {
+  name: 'glyphIndexRamp',
+  attributes: { aGlyphFacts: 'float32x4' },
+  interStage: { vGlyphIndex: 'f32' },
+  gpu: {
+    vertex: { end: 'output.vGlyphIndex = input.aGlyphFacts.z;' },
+    fragment: { material: '{ albedo = albedo * (0.5 + 0.5 * sin(input.vGlyphIndex * 0.6)); }' },
+  },
+  gl: {
+    vertex: { end: 'vGlyphIndex = aGlyphFacts.z;' },
+    fragment: { material: '{ albedo = albedo * (0.5 + 0.5 * sin(vGlyphIndex * 0.6)); }' },
+  },
+};
+
+const ramp = new Pixi3DTextMaterial({ extraBits: [rampBit] });
+```
+
+The facts cost 16 bytes per glyph for every text of the handle; only a material whose bits declare the attribute
+carries it per vertex. A material whose bits declare `aGlyphFacts` on a handle without the option throws. Decorations
+do not take a text's material bits, so an underline does not follow an effect keyed by these facts.
 
 ## Pixi3DHandle
 
@@ -114,6 +160,12 @@ const text: Pixi3DText = root.createText(options);
 | `constraints` | [`Constraints`](/reference/constraints) | `{}` | The box and anchor. |
 | `flow` | [`TextFlow`](/reference/text-flow) | none | Flow regions and exclusions. |
 | `rasterPixelRatio` | `number` | `1` | Raster density. |
+| `pixelSnapping` | `boolean` | `false` | Round each Bitmap glyph quad's corners, and the text's decorations, onto whole physical pixels after the camera projection. Sharp at rest; motion moves in whole-pixel steps. MSDF and Slug glyphs ignore it. Fixed at construction. |
+
+`pixelSnapping` follows three.js's rule: a corner exactly halfway between two pixels (to within 1/256 px) rounds
+down, and a decoration is placed from its line's snapped baseline with its offset and thickness (at least 1 px)
+rounded to whole pixels, so an underline keeps its distance from the glyphs. A snap bit is added only to a snapped
+text's materials, so unsnapped text compiles the materials it did before. There is no getter for the value.
 
 Creating a text makes no layout engine call. The returned node has no meshes until the next `glyph.shape()`.
 
@@ -162,10 +214,11 @@ const update: Pixi3DTextUpdate = { text: 'Changed', constraints: { width: { mode
 text.update(update);
 ```
 
-`Pixi3DTextUpdate` is every option of `createText` except `material`, all optional. A property that is present
-replaces the previous value as a whole.
+`Pixi3DTextUpdate` is every option of `createText` except `material` and `pixelSnapping`, all optional. A property
+that is present replaces the previous value as a whole.
 
-Throws `GlyphInputError` if the argument is not an object, contains `material`, or carries an invalid value, and
+Throws `GlyphInputError` if the argument is not an object, contains `material` or `pixelSnapping`, or carries an
+invalid value, and
 the text keeps its previous state. `path` names the property when the update has exactly one key, and is `[]`
 otherwise. Throws `Error` on a disposed text.
 
@@ -446,7 +499,8 @@ error callback.
 | `TextGroup` and ordered batching | Not available. Draw order between overlapping texts is PixiJS 3D's sort. |
 | `onLayout` | Not available |
 | MSDF atlas | The whole baked atlas is uploaded, and glyph cells are drawn untrimmed. |
-| Bitmap pixel snapping | Not available |
+| Bitmap pixel snapping | `pixelSnapping` on `createText`, fixed at construction; no `TextGroup` to set it for many texts |
+| Glyph facts in materials | `aGlyphFacts` in a shader bit; decorations do not follow the text's material |
 | Default material | Lit `Material3D`; three.js text is unlit. |
 
 ## See also

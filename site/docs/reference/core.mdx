@@ -155,7 +155,7 @@ The schema turns engine identities into renderer objects.
 | `CodecProgramBuilder`          | type     | `{ semantics, binding, store, storeF32, storeU32, compile() }`.                                 |
 | `CodecProgramSemantics`        | type     | Values the engine supplies per glyph: `inlineOrigin`, `blockOrigin`, `fontSize`, `color`, `outline`, `shadow`, `inverseFontSize`, `transformIndex`, `stableGlyphId`. |
 | `CodecColorChannels`           | type     | `{ red, green, blue, alpha }` as f32 values.                                                    |
-| `CodecProgramSystemBuffers`    | type     | Host-owned buffers: `stableGlyphId`, optional `transformIndex`, optional `placementSlot`.       |
+| `CodecProgramSystemBuffers`    | type     | Host-owned buffers: `stableGlyphId`, optional `transformIndex`, optional `placementSlot`, optional `glyphFacts` (one `f32x4` per glyph: pen origin x and y on the baseline, then the layout index; what `glyphFacts: true` on a renderer config publishes). |
 | `CompiledCodecProgramBody`     | type     | `<Schema>`: the output of `compile`, branded with its schema.                                   |
 | `f32`                          | constant | `CodecF32Expressions`: `add`, `sub`, `mul`, `const`.                                            |
 | `u32`                          | constant | `CodecU32Expressions`: `const`, `toF32`.                                                        |
@@ -290,7 +290,7 @@ The schemas and codecs of the three built-in formats and of decorations, for int
 | `SlugBandResidency`              | class    | Keeps one Slug page's band curves resident for the glyphs drawn. `new SlugBandResidency(curves, references, glyphTable)`; `use(lane, start, end, stride)` admits the glyphs of an instance range and returns a `SlugAdmission` or `undefined`; `entries` and `lines` expose the resident texels. |
 | `SlugAdmission`                  | type     | What one `use` call changed: `grew`, `firstLine`, `endLine`, `rows`.                        |
 | `SLUG_RESIDENT_BAND_CURVE_WIDTH` | constant | `1024`. Texels per line of a resident band-curve texture.                                   |
-| `decorationSchema`               | constant | The schema of decoration rectangles. Buffers `rect` (`left`, `top`, `width`, `height`) and `packed` (`color`, `flags`). |
+| `decorationSchema`               | constant | The schema of decoration rectangles. Buffers `rect` (`left`, `top`, `width`, `height`), `packed` (`color`, `flags`) and `baseline` (one `f32`: the block position of the decorated line's baseline, which a pixel-snapped decoration snaps from). |
 | `createDecorationCodecProgram`   | function | `(options) => CodecProgram`. The program that publishes decoration rectangles.              |
 | `DecorationCodecProgramOptions`  | type     | `{ techniqueId, programId, transformMode, system }`.                                        |
 
