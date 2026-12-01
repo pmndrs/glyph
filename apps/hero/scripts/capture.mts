@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "hero:capture",
-  "summary": "Step the Glyph Hero a frame at a time in GPU Chromium, saving frames, a video, and GPU frame times per beat.",
-  "requirements": "Workspace dependencies, built Glyph Wasm artifacts, baked hero fonts, Playwright's Chromium with WebGPU, and ffmpeg for the video.",
+  "summary": "Step the Glyph Hero a frame at a time in GPU Chromium or WebKit, saving frames, a video, and GPU frame times per beat.",
+  "requirements": "Workspace dependencies, built Glyph Wasm artifacts, baked hero fonts, Playwright's Chromium with WebGPU or its WebKit (--engine webkit), and ffmpeg for the video.",
   "writes": "Frames, <scenario>.mp4 and <scenario>.json under --out (default /Volumes/Depot/Developer/glyph-scratch/hero/capture)",
   "args": ["--scenario", "attract", "--tier", "full"]
 } */
@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { chromium, type Page } from 'playwright';
+import { chromium, webkit, type Page } from 'playwright';
 import { createServer } from 'vite';
 
 import type { installProbe } from '../src/probe.ts';
@@ -34,6 +34,8 @@ const { values } = parseArgs({
     /** Let the display's clock run the hero and only measure: no frames are saved. */
     realtime: { type: 'boolean', default: false },
     'no-video': { type: 'boolean', default: false },
+    /** `webkit` drives Playwright's WebKit, the engine Safari is built on. `HERO_WEBKIT_EXECUTABLE` names its `pw_run.sh` when the installed build is not the one this Playwright expects. */
+    engine: { type: 'string', default: 'chromium' },
   },
 });
 
@@ -138,7 +140,7 @@ const seconds = values.seconds === undefined ? scenario.seconds : Number(values.
 const fps = Number(values.fps);
 const out = join(
   values.out,
-  `${values.scenario}-${values.tier}${values.still ? '-still' : ''}${values.realtime ? '-realtime' : ''}`,
+  `${values.scenario}-${values.tier}${values.engine === 'chromium' ? '' : `-${values.engine}`}${values.still ? '-still' : ''}${values.realtime ? '-realtime' : ''}`,
 );
 await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'frames'), { recursive: true });
@@ -149,10 +151,14 @@ const server = await createServer({
   logLevel: 'error',
 });
 await server.listen();
-const browser = await chromium.launch({
-  headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-features=WebGPU', '--use-angle=metal', '--ignore-gpu-blocklist'],
-});
+const webkitExecutable = process.env['HERO_WEBKIT_EXECUTABLE'];
+const browser =
+  values.engine === 'webkit'
+    ? await webkit.launch(webkitExecutable === undefined ? {} : { executablePath: webkitExecutable })
+    : await chromium.launch({
+        headless: true,
+        args: ['--enable-unsafe-webgpu', '--enable-features=WebGPU', '--use-angle=metal', '--ignore-gpu-blocklist'],
+      });
 const failures: string[] = [];
 
 try {
@@ -225,8 +231,8 @@ try {
     last = run.state;
   } else {
     await page.evaluate(() => (window as Probe).heroProbe.hold());
-    // The cover fades on the display's clock, which is not running here.
-    await page.addStyleTag({ content: '.hero-cover { display: none }' });
+    // The still fades on the display's clock, which is not running here.
+    await page.addStyleTag({ content: '.hero-still, .site-nav { display: none }' });
     const canvas = page.locator('canvas');
     const cues = [...scenario.cues].sort((left, right) => left[0] - right[0]);
     const stepsPerFrame = 60 / fps;
