@@ -116,7 +116,7 @@ test('a failed root recipe preserves its error and can be retried before creatin
   root.dispose();
 });
 
-test('failed Glyph initialization retains one rejected operation until the module is replaced', async () => {
+test('a failed Glyph initialization is shared while in flight and retried by the next explicit call', async () => {
   const isolatedModule = await import(new URL('../../dist/glyph.js?failed-initialization', import.meta.url));
   const isolatedGlyph = isolatedModule.glyph;
   const invalidWasm = new Uint8Array([0]);
@@ -126,8 +126,10 @@ test('failed Glyph initialization retains one rejected operation until the modul
   await assert.rejects(firstInit, WebAssembly.CompileError);
 
   const repeatedInit = isolatedGlyph.init({ wasm: invalidWasm });
-  assert.equal(repeatedInit, firstInit, 'a rejected initialization cannot start another Wasm engine implicitly');
+  assert.notEqual(repeatedInit, firstInit, 'an explicit call after a rejection starts a new attempt');
   await assert.rejects(repeatedInit, WebAssembly.CompileError);
+  await assert.rejects(firstInit, WebAssembly.CompileError, 'the first promise stays rejected');
+  assert.equal(isolatedGlyph.initialized, false);
 });
 
 test('one initialized Glyph runtime creates independent named Three handles over immutable root fonts', async () => {
