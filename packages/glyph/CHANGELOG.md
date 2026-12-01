@@ -8,6 +8,7 @@ See the [0.2 migration guide](./MIGRATION-0.2.md) for before/after examples and 
 
 ### Breaking
 
+- `glyph.init()` rejects a text shaper Wasm module whose ABI revision is not 2 before initializing it, including every 0.1.0 module, which has no version export. Applications that pass `wasm` or host the package's `.wasm` files must deploy the 0.2 binaries together with the 0.2 JavaScript; a rejected `init()` stays rejected until the page or process restarts. The font baker and raster bakers are not version-checked, and font artifacts keep format 0. See the [migration guide](./MIGRATION-0.2.md#deploy-custom-wasm-with-the-matching-javascript).
 - Renamed synchronous borrowed glyph reads from `withGlyphs` to `readGlyphs` across core, Three, and TypeGPU, without a compatibility alias. The callback's synchronous lifetime, return value, and exception behavior are unchanged.
 - Renamed Three's `Text.breakApart()` to `Text.split()` without a compatibility alias. The frozen `[Glyphs, Decorations | undefined]` result, independent ownership, and caller-owned disposal are unchanged.
 - `Text.split()` now exposes one dense index over drawable glyphs only. Spaces and other blank layout glyphs remain in `text.glyphs()` but are excluded from detached `Glyphs`; `DetachedGlyph.sourceIndex` is removed, while `fontHandle` and `glyphId` identify the glyph's reusable shape. Use `glyphs.measurements[index]` to align detached transforms instead of indexing full-layout measurements. Indexed detached-glyph methods throw `RangeError` outside `0 <= index < glyphs.count`.

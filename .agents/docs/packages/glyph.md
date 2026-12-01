@@ -499,7 +499,8 @@ MSDF, and Slug rasters. The prepared source bytes feed the core shaping bake and
 CLI nor the programmatic `@pmndrs/glyph/bake` path invokes a platform font tool. `--check`
 publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output; a missing
 output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
-0.1.0's no-op `--yes` is gone. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
+0.1.0's no-op `--yes` is gone. Any bake failure, whether from the Node layer or a baker, prints one
+`REASON: message (path)` line and exits 1; an argument error prints its message and the usage and exits 2. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
 glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
 charstring, and only the rasters shrink to the selection.
 
@@ -1567,8 +1568,9 @@ The compiler-owned query record grows from 76 to 84 bytes for two shifted height
 fields carry font ascent/descent/cap height/x-height and line flags carry fallback provenance. Render/Codec records and
 default publications do not grow. Explicit glyph inspection also pays the eight-byte record increase; ordinary
 `measure()` remains proportional to line count and copies no per-glyph arrays. This incompatible semantic query change
-uses [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
-unversioned modules and mismatched revisions are rejected. Failed public initialization retains its existing fatal module-lifetime contract.
+introduced [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
+unversioned modules and mismatched revisions are rejected. The editing query exports raised the revision to 2, under the
+same exact-match rule ([migration](../../../packages/glyph/MIGRATION-0.2.md#deploy-custom-wasm-with-the-matching-javascript)). Failed public initialization retains its existing fatal module-lifetime contract.
 
 Same-source dropped initials contribute cap/x-height dimensions, provenance and absolute top references to the first
 logical measurement line, while the body strut continues to own ascent, descent, leading and baselines. Baseline and
