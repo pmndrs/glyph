@@ -4,3 +4,5 @@ dist/
 docs/assets/*
 !docs/assets/fonts/
 !docs/assets/fonts/**
+!docs/assets/posters/
+!docs/assets/posters/**
