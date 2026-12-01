@@ -33,6 +33,28 @@
   }
 }
 
+/* Where the live page cannot be drawn, the still says what it is. This file is all such a page loads. */
+.hero-note {
+  position: absolute;
+  bottom: 14px;
+  left: 16px;
+  z-index: 5;
+  margin: 0;
+  color: #8d877b;
+  font:
+    11px/1 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+[data-hero-state='still'] .hero-note,
+[data-hero-state='failed'] .hero-note {
+  opacity: 0.72;
+}
+
 .site-link {
   backdrop-filter: blur(6px);
   transition:

@@ -3,6 +3,7 @@ import './styles.css';
 import { useWorld } from 'koota/react';
 import { useEffect, useState } from 'react';
 import { Mode } from '../director/traits';
+import { Caret } from '../editor/traits';
 import { WORD_COUNT } from '../page/content';
 import { Spread } from '../page/traits';
 import { Quality } from '../quality/traits';
@@ -17,6 +18,14 @@ export function Hud() {
     const timer = setInterval(() => {
       const spread = world.get(Spread)!;
       const quality = world.get(Quality)!;
+      // What a browser check needs to tell a step down from a stall: the tier, the resolution and whose page it is.
+      const page = document.documentElement.dataset;
+      page.heroTier = quality.tier;
+      page.heroScale = quality.scale.toFixed(2);
+      page.heroFrameMs = quality.frameMs.toFixed(1);
+      page.heroBudgetMs = quality.budgetMs.toFixed(1);
+      page.heroMode = world.get(Mode)!.kind;
+      page.heroCaret = String(world.get(Caret)!.field);
       setReadout({
         columns: Math.round(spread.columns),
         reflow: spread.reflowMs,

@@ -1,6 +1,5 @@
 .hero-readout,
-.hero-hint,
-.hero-note {
+.hero-hint {
   position: absolute;
   bottom: 14px;
   z-index: 5;
@@ -19,8 +18,7 @@
   transition: opacity 0.8s ease;
 }
 
-.hero-readout,
-.hero-note {
+.hero-readout {
   left: 16px;
 }
 
@@ -37,12 +35,6 @@
   opacity: 0.72;
 }
 
-/* Where the live page cannot be drawn, the still says what it is. */
-[data-hero-state='still'] .hero-note,
-[data-hero-state='failed'] .hero-note {
-  opacity: 0.72;
-}
-
 @media (max-width: 720px) {
   .hero-hint {
     display: none;
@@ -51,8 +43,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .hero-readout,
-  .hero-hint,
-  .hero-note {
+  .hero-hint {
     transition: none;
   }
 }
