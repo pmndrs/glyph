@@ -1,6 +1,6 @@
 /* @workflow {
   "name": "site:verify-pages",
-  "summary": "Open every docs page that embeds scenes, drive each proxy live, and report what each page fetched.",
+  "summary": "Load every route of the built site with no console error, drive each docs proxy live and non-blank, and report what each page fetched.",
   "requirements": "A built site/dist and a GPU-enabled Chromium; pass an output directory, then optional page paths such as text/styling.",
   "writes": "Screenshots, page-weight.json and page-weight.md under site/.cache/verify-pages or the given directory"
 } */
@@ -8,12 +8,16 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
+import type { Page } from 'playwright';
+
 import { gpuCounters, instrument, launch, serve, SITE, watch } from './browser.mts';
 
 /**
- * Every docs page that declares an explainer root, in a GPU-enabled Chromium:
+ * Every route of the built site in a GPU-enabled Chromium. The landing page (`/`), the docs entry (`/docs/`), the
+ * examples gallery (`/examples/`) and every docs page without an explainer root must load with no console error and
+ * no failed request. Every docs page that declares an explainer root is then driven:
  *
- * - each proxy on the page goes live when scrolled into view;
+ * - each proxy on the page goes live when scrolled into view, and its canvas shows more than the ground colour;
  * - the page fetched the section tables its root names and no other, and only scenes it embeds;
  * - one GPU device served the page;
  * - nothing was logged as an error and no request failed.
@@ -61,12 +65,65 @@ function classify(url: string): keyof PageReport['bytes'] {
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(0)}`;
 
+/** Routes with no explainer root: the shells of the three apps, and every docs page that embeds no scene. */
+const PLAIN_ROUTES = ['/', '/docs/', '/examples/'] as const;
+
+/**
+ * The share of a proxy's canvas, sampled at 160 × 90, that is brighter than the ground in any channel. The examples
+ * draw on `#07080b`, so a drawn scene has text pixels well above 48 and a blank or cleared canvas has none.
+ */
+const inkShare = (proxy: ReturnType<Page['locator']>) =>
+  proxy.evaluate(async (node) => {
+    const canvas = node.shadowRoot?.querySelector('canvas');
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return 0;
+    const bitmap = await createImageBitmap(canvas, { resizeWidth: 160, resizeHeight: 90 });
+    const scratch = new OffscreenCanvas(160, 90).getContext('2d')!;
+    scratch.drawImage(bitmap, 0, 0);
+    const data = scratch.getImageData(0, 0, 160, 90).data;
+    let inked = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      if (Math.max(data[index]!, data[index + 1]!, data[index + 2]!) > 48) inked += 1;
+    }
+    return inked / (160 * 90);
+  });
+
 await mkdir(OUT, { recursive: true });
 const stop = await serve(PORT);
 const browser = await launch();
 const reports: PageReport[] = [];
+const plainFailures: string[] = [];
+let plainCount = 0;
 try {
-  for (const file of await mdxPages(DOCS)) {
+  const files = await mdxPages(DOCS);
+  const plain = [
+    ...(only.length === 0 ? PLAIN_ROUTES : []),
+    ...(
+      await Promise.all(
+        files.map(async (file) => {
+          const route = relative(DOCS, file).replace(/\.mdx$/, '');
+          if (only.length > 0 && !only.includes(route)) return [];
+          const source = await readFile(file, 'utf8');
+          return /<glyph-explainer-root/.test(source) ? [] : [`/docs/${route}`];
+        }),
+      )
+    ).flat(),
+  ];
+  for (const path of plain) {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
+    await instrument(context);
+    const page = await context.newPage();
+    const failures = watch(page, path);
+    // `networkidle` waits until the page has stopped fetching, so a late module or font failure is seen.
+    const response = await page.goto(`${ORIGIN}${path}`, { waitUntil: 'networkidle' });
+    if (response === null || !response.ok()) failures.push(`${path}: HTTP ${response?.status() ?? 'no response'}`);
+    plainCount += 1;
+    console.info(`${failures.length === 0 ? 'ok  ' : 'FAIL'} ${path}`);
+    for (const failure of failures) console.info(`       ${failure}`);
+    plainFailures.push(...failures);
+    await context.close();
+  }
+
+  for (const file of files) {
     const source = await readFile(file, 'utf8');
     const root = /<glyph-explainer-root[^>]*data-explainer-page="([^"]+)"/.exec(source);
     if (root === null) continue;
@@ -122,6 +179,12 @@ try {
         )
         .catch(() => false);
       if (!live) failures.push(`${route}: scene "${scenes[index]}" did not go live`);
+      else {
+        // Live means the first frame was presented; a scene that draws nothing would still get there.
+        const share = await inkShare(proxy).catch(() => 0);
+        if (share <= 0.001)
+          failures.push(`${route}: scene "${scenes[index]}" is blank (${(share * 100).toFixed(2)}% ink)`);
+      }
       await page.screenshot({ path: resolve(OUT, `${route.replaceAll('/', '--')}--${index}-${scenes[index]}.png`) });
     }
     await Promise.all(pending);
@@ -162,8 +225,13 @@ await writeFile(
   `Transferred on a first visit with every proxy driven live, in KB, uncompressed.\n\n${table}\n`,
 );
 console.info(`\n${table}\n\nWritten to ${OUT}`);
+const scenesDriven = reports.reduce((sum, report) => sum + report.scenes.length, 0);
+console.info(
+  `\n${plainCount} plain route(s) and ${reports.length} scene page(s) with ${scenesDriven} scene(s) loaded; ` +
+    `${plainFailures.length + reports.reduce((sum, report) => sum + report.failures.length, 0)} failure(s).`,
+);
 const failed = reports.filter((report) => report.failures.length > 0);
-if (failed.length > 0) {
-  console.error(`\n${failed.length} page(s) failed.`);
+if (failed.length > 0 || plainFailures.length > 0) {
+  console.error(`\n${failed.length} scene page(s) and ${plainFailures.length} plain-route failure(s).`);
   process.exit(1);
 }
