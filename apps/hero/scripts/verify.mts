@@ -25,7 +25,7 @@ const { values } = parseArgs({
     /** Seconds of the loop the frame-rate and stability passes watch. The whole loop is about 62. */
     seconds: { type: 'string', default: '62' },
     port: { type: 'string', default: '5314' },
-    /** Run only these passes: load, rate, stable, still, nogpu, phone, input. */
+    /** Run only these passes: load, rate, stable, still, nogpu, phone, input, tier. */
     only: { type: 'string', default: '' },
   },
 });
@@ -690,6 +690,60 @@ async function input(browser: Browser, out: string): Promise<void> {
   await context.close();
 }
 
+/**
+ * A change of tier rebuilds the canvas. It happens at the loop's cut, on black, and must stay on black: the still
+ * of the spread must not come back, and the rebuilt canvas's warm-up frames must not show.
+ */
+async function tier(browser: Browser, out: string): Promise<void> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const problems = watch(page);
+  await page.goto(`${address()}${engine === 'chromium' ? '&' : '?'}probe&tier=full`);
+  await settled(page);
+  await page.waitForFunction(() => 'heroProbe' in window);
+  // The still's own fade is over.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 60; frame++) await new Promise(requestAnimationFrame);
+  });
+  const seen = await page.evaluate(async () => {
+    type Probe = { heroProbe: { actions: { setTier(tier: string): void } } };
+    const cover = document.querySelector<HTMLElement>('.hero-still')!;
+    const picture = cover.querySelector('img')!;
+    const frames: { state: string; covered: boolean; picture: boolean }[] = [];
+    (window as unknown as Probe).heroProbe.actions.setTier('lite');
+
+    for (let frame = 0; frame < 1200; frame++) {
+      await new Promise(requestAnimationFrame);
+      const phase = document.documentElement.dataset.heroState ?? '';
+      frames.push({
+        state: phase,
+        covered: getComputedStyle(cover).visibility === 'visible' && getComputedStyle(cover).opacity === '1',
+        picture: getComputedStyle(picture).visibility === 'visible',
+      });
+
+      if (phase === 'ready' && frames.some((entry) => entry.state !== 'ready')) break;
+    }
+
+    return {
+      rebuilding: frames.filter((entry) => entry.state !== 'ready').length,
+      uncovered: frames.filter((entry) => entry.state !== 'ready' && !entry.covered).length,
+      pictured: frames.filter((entry) => entry.picture).length,
+      tier: document.documentElement.dataset.heroTier,
+      settled: frames.at(-1)?.state,
+    };
+  });
+  await page.screenshot({ path: join(out, 'tier-rebuilt.png') });
+  report[engine]!.tier = { ...seen, problems };
+  check(
+    seen.rebuilding > 0 && seen.settled === 'ready',
+    `a change of tier rebuilds the canvas and comes back (${seen.rebuilding} frames)`,
+  );
+  check(seen.uncovered === 0, `the rebuild is covered in every frame (${seen.uncovered} were not)`);
+  check(seen.pictured === 0, `and the cover is black, not the still of the spread (${seen.pictured} frames showed it)`);
+  check(problems.length === 0, `it logs nothing${problems.map((p) => `\n       ${p}`).join('')}`);
+  await context.close();
+}
+
 const server = await serve();
 
 try {
@@ -711,6 +765,7 @@ try {
       if (wants('still')) await still(browser, out);
       if (wants('phone')) await phone(browser, out);
       if (wants('input')) await input(browser, out);
+      if (wants('tier')) await tier(browser, out);
       if (wants('rate')) await rate(browser);
       if (wants('stable')) await stable(browser, out);
     } finally {

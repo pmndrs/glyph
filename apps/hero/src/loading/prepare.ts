@@ -20,6 +20,11 @@ export function useHeroReady(): boolean {
 function publish(next: Phase): void {
   phase = next;
   document.documentElement.dataset.heroState = next;
+
+  // Once the live page has been seen, the still has done its work: a canvas rebuilt for another tier prepares
+  // behind plain black, as the loop's cut is, and not behind a picture of the spread.
+  if (next === 'ready') document.documentElement.dataset.heroLive = 'true';
+
   // User Timing marks, so a check can split the preparation into its phases.
   performance.mark(`hero-${next}`);
 

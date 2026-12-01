@@ -13,22 +13,36 @@
   }
 }
 
-/* The still covers the canvas until every shader is compiled, then gives way to the first live frame. */
+/*
+ * The still covers the canvas until every shader is compiled, then fades from over the first live frame. It covers
+ * at once and uncovers slowly: when the canvas is rebuilt for another tier the cover must be there before the
+ * rebuilt canvas draws its warm-up frames.
+ */
 .hero-still {
+  background: #000;
   opacity: 1;
   visibility: visible;
-  transition:
-    opacity 0.6s ease,
-    visibility 0s 0.6s;
 }
 
 [data-hero-state='ready'] .hero-still {
   opacity: 0;
   visibility: hidden;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s 0.6s;
+}
+
+/*
+ * After the first live frame the cover is black, as the loop's cut is, and no longer the picture of the spread.
+ * The picture goes once its own fade is over.
+ */
+[data-hero-live='true'] .hero-still img {
+  visibility: hidden;
+  transition: visibility 0s 0.6s;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-still {
+  [data-hero-state='ready'] .hero-still {
     transition: none;
   }
 }
