@@ -97,6 +97,9 @@ defineTypeGpuConfig({
     return d.vec4f(color.rgb.mul(tint.$), color.a * fragmentPosition.w);
   },
 });
+defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'nearest' });
+// @ts-expect-error Only 'linear' and 'nearest' are page filters.
+defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'point' });
 defineTypeGpuConfig({
   root,
   format: 'rgba8unorm',
@@ -121,3 +124,20 @@ handle('overlay').with(cameraGroup).draw(pass, { width: 640, height: 320 });
 handle.with(cameraLayout);
 // @ts-expect-error A bound draw view does not create or own text.
 bound.createText({ font, text: 'Hello' });
+
+// A config that publishes glyph facts tells its callbacks which glyph they draw; a two-parameter one is still a callback.
+defineTypeGpuConfig({
+  root,
+  format: 'rgba8unorm',
+  glyphFacts: true,
+  transformPosition: (position, viewport, glyphIndex, glyphOrigin) => {
+    'use gpu';
+    const phase: number = glyphIndex;
+    const local: d.v2f = position.xy.sub(glyphOrigin);
+    return d.vec4f(glyphOrigin.add(local.mul(phase)).div(viewport), position.z, 1);
+  },
+  transformColor: (color, _fragmentPosition, glyphIndex, glyphOrigin) => {
+    'use gpu';
+    return d.vec4f(glyphOrigin, d.f32(glyphIndex), color.a);
+  },
+});

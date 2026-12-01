@@ -163,7 +163,7 @@ generated:
 
 ## Active held refactor: preparation before publication
 
-One edit inside one shaping run reshapes a window of that run and splices it between the retained glyphs. The window runs from a cluster boundary before the edit to one after it; a refused end is moved out and probed again up to three times, and the whole run is the fallback. A boundary qualifies when no glyph of the retained shape flags it unsafe to concatenate, or when it lies between two clusters outside the edit that stand alone: nothing but a pair adjustment of two adjacent glyphs reaches into or out of either (the HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, kept in `ShapeArena::beyond_pairs` beside the published glyph flags, never in them). The fresh shape has to agree: the same boundary unflagged, or the same two clusters standing alone with the same glyphs. Fonts that kern through a legacy `kern` table, and Arabic in fonts that flag every cluster, still reshape the whole run. This replaced the ASCII-anchor experiment (a font screen and a fixed two-anchor window for single-font printable-ASCII paragraphs), deleted on 2026-11-24 with its font screen, nominal-glyph bootstrap, printable-ASCII facts and registration serial. See the [edit windows section](../planning/wasm-size-reduction.md) for the argument and measurements, the [font survey](../log/2026-11-24-font-window-survey.md) for which fonts get windows, and the [HELD rope ASCII-anchor WIP checkpoint](../log/2026-11-20-held-rope-ascii-anchor-wip.md) for the experiment.
+One edit inside one shaping run reshapes a window of that run and splices it between the retained glyphs. The window runs from a cluster boundary before the edit to one after it; a refused end is moved out and probed again up to three times, and the whole run is the fallback. A boundary qualifies when no glyph of the retained shape flags it unsafe to concatenate, or when it lies between two clusters outside the edit that stand alone: nothing but a pair adjustment of two adjacent glyphs reaches into or out of either (the HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, kept in `ShapeArena::beyond_pairs` beside the published glyph flags, never in them). The fresh shape has to agree: the same boundary unflagged, or the same two clusters standing alone with the same glyphs. A font that kerns through a legacy `kern` table is windowed the same way: its adjacent pairs are simple pairs, and because HarfRust flags such a run whole or not at all, a window is taken only when the probe's `kern_table_flagged()` and the retained flags agree on which. Arabic in fonts that flag every cluster, and a `kern` state machine, still reshape the whole run. This replaced the ASCII-anchor experiment (a font screen and a fixed two-anchor window for single-font printable-ASCII paragraphs), deleted on 2026-11-24 with its font screen, nominal-glyph bootstrap, printable-ASCII facts and registration serial. See the [edit windows section](../planning/wasm-size-reduction.md) for the argument and measurements, the [font survey](../log/2026-11-24-font-window-survey.md) for which fonts get windows, and the [HELD rope ASCII-anchor WIP checkpoint](../log/2026-11-20-held-rope-ascii-anchor-wip.md) for the experiment.
 
 The accepted [preparation/publication decision](../planning/decisions/retained-prepare-publish.md) is the contract for
 current ropes work, except for the setter rule, which the [deferred, never-stale preparation
@@ -500,8 +500,29 @@ publishes only to temporary storage and compares the complete GLB byte-for-byte 
 output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
 0.1.0's no-op `--yes` is gone. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
 glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
-charstring, and only the rasters shrink to the selection. It calls the
-same `bakeFont` host as programmatic consumers rather than maintaining an example-only composition path.
+charstring, and only the rasters shrink to the selection.
+
+Every bake prepares its source through the same Skera plan, with or without `--unicodes`: a bake without it prepares
+every code point, keeping source glyph IDs and the glyph count, so the original source still rasterizes it. Skera has no
+legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph IDs in a subset and carries the table
+whole; a subset then kerns like a full bake. Every preparation keeps the `.notdef` outline, which hb-subset drops by
+default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
+The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
+`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
+runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
+removes, and the shaping floor in `font-baker/src/layout_features.rs` (`ccmp locl rvrn mark mkmk curs rlig rclt`, the
+direction and complex-script features) cannot be removed. The preparation reports added tags the font lacks
+(`missingLayoutFeatures`) and the source tags it dropped (`droppedLayoutFeatures`); the core bake records the dropped
+tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
+`GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
+(`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
+bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
+bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
+(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
+prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
+`internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
+from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
+consumers rather than maintaining an example-only composition path.
 
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
@@ -1322,6 +1343,29 @@ root policy states draw order.
 
 `materialId` is explicit through the frame ABI and command buffer. Three maps it to a `defineTextMaterial()` factory. Material
 identity may split draws without forcing a second copy of the canonical glyph buffers.
+A material can also be told which glyph it is drawing: the glyph's index in its text's layout order (the index
+`glyphs()` reports it at, counting blanks, in drawn order through a right-to-left run, one per ligature, continuing
+across lines, fonts and formats) and its pen origin on the baseline. Both come from one host system buffer,
+`glyphFacts`, a record of four floats: the index is the engine's one semantic input for it, converted to a float
+(exact up to 2^24), and the origin lanes store the pen origin every technique body already loads, relative to the placement slot. They are
+opt-in, because they are 16 bytes per glyph instance gathered for every text of a handle: Three, TypeGPU and PixiJS 3D each publish
+them only for a handle created with `glyphFacts: true`; a TypeGPU config without it compiles the programs it compiled
+before the facts existed. Three hands a glyph material context `glyphIndex` and
+`glyphOrigin` nodes (the origin in `paragraphPosition` space) through the same stage-selecting node as the positions,
+TypeGPU passes them to its callbacks in the pixels of `position`, and PixiJS 3D gives a recipe whose bits declare it
+the `aGlyphFacts` attribute. A decoration rectangle says which glyphs it runs under through the same lane: every
+`DecorationRecord` carries the layout index of the glyph at its inline start and at its inline end (a line's glyphs
+are indexed in visual order, so the first is always the leftmost of a horizontal line, whatever the direction of the
+text) and the line's baseline, and decoration rows fill the three F32 lanes after the rectangle with them. A
+decoration program publishes them only when its host declares `glyphFacts`
+(`createDecorationCodecProgram({ system: { glyphFacts } })`): the record is the first glyph's pen origin, its index,
+and the last glyph's index in the lane a glyph row leaves unused. Three declares it for a `glyphFacts: true` handle and
+hands a decoration material context `glyphIndex` as a float mixed along the rectangle (exactly each end glyph's index
+at its end) and `glyphOrigin` as the first glyph's origin; PixiJS 3D decorations still draw with their own flat
+material and take no recipe bits, and TypeGPU draws no decorations. A decoration row has no identity but its ordinal,
+so its content revision is the revision the update commits, which no earlier gather used. The index is a position that an edit shifts, never an identity;
+on a detached `Glyphs` both are what `split()` captured. A codec that publishes the index makes the gather visit a
+whole paragraph whenever a retained line's first layout index moved, since no other input of its records changed.
 Built-in Three material contexts expose two stage-safe position nodes: `paragraphPosition` is the unanchored, +Y-up
 paragraph coordinate before detached-glyph and owner transforms, and `position` is the final draw-local coordinate.
 Indexed owner transforms enter `position`; direct owner transforms stay on the draw mesh's matrix. The material
@@ -1766,7 +1810,41 @@ and 5,362 glyphs.
 
 Bitmap vertex pixel snapping is an explicit immutable Three/R3F option and defaults off. The unsnapped graph uses the
 ordinary model-view-projection position so shared-root or camera animation preserves subpixel movement; callers targeting
-a pixel-art presentation can opt in without changing shaping, layout, or render-plan records.
+a pixel-art presentation can opt in without changing shaping, layout, or render-plan records. It has one name,
+one default (`false`) and one rule in every renderer: Three, `/three/typegpu`, R3F and Vue (`Text` and `TextGroup`; an
+enclosing group's stated value wins), direct TypeGPU (`createText({ pixelSnapping })`, construction-fixed) and PixiJS 3D
+(`createText({ pixelSnapping })`, construction-fixed); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
+corner of a Bitmap glyph quad is rounded onto the physical pixel grid after projection by `snapClipAxis` (TypeGPU
+canonical, mirrored in TSL, generated for PixiJS 3D): to the nearest boundary, except that a corner within 1/256 px
+above a halfway point rounds down. Strike quads at whole-pixel text positions sit exactly halfway (baselines on half
+pixels), and `round()` sent the two edges of one quad different ways through float error and WGSL's round-half-to-even,
+stretching it by a pixel; the threshold keeps every 1:1 quad whole, so snapped linear and nearest reads agree. MSDF and
+Slug glyphs ignore the option. The decorations of a snapped text (Three, PixiJS 3D; TypeGPU draws none) snap their
+inline edges as glyph corners do and are placed along the block axis from their line's snapped baseline
+(`snapDecorationClipAxis`): the baseline rounds by the glyphs' rule, then the rectangle's offset from it and its
+thickness (at least one pixel) round by the same rule, so an underline keeps one whole-pixel distance from the snapped
+glyphs at every sub-pixel position. Every decoration program publishes the line's baseline as the one-float
+`decorationSchema.buffers.baseline` lane (lane 4 of a decoration row); only a snapped decoration reads it (Three binds
+it as storage, PixiJS 3D copies it into the snapped mesh's `aGlyphDecorationSnap` attribute). Direct TypeGPU uses the
+viewport given to `draw()` as the pixel grid (exact when it is the attachment's size in device pixels) and compiles the
+snapped Bitmap program only when a snapped text first draws; PixiJS 3D reads the physical pass viewport from
+`camera.uLightTileTransform` as Slug's dilation does and appends an internal snap bit (`afterTransform`) to a snapped
+text's Bitmap and decoration materials. Unsnapped texts compile exactly the programs they did before.
+
+Bitmap page filtering is a handle-wide config option with one name and two values in every renderer:
+`bitmapFilter: 'linear' | 'nearest'` on `defineThreeConfig` (`/three`, `/three/typegpu`, and so R3F and Vue through
+the handle they are given), `defineTypeGpuConfig` and `definePixi3DConfig`. `'linear'` (default) is the clamp-to-edge
+filtered read every renderer has always used; `'nearest'` reads the nearest texel with no mip, for pixel-art fonts drawn
+scaled or off the pixel grid. It is sampler state, never text or glyph state: Three sets the page texture's filters
+(Three's WebGPU backend lowers a nearest texture to a `textureLoad` at `floor(uv * size)`; WebGL2 samples it through a
+nearest sampler), direct TypeGPU creates the page sampler with it (identical WGSL), and PixiJS 3D sets the page
+sources' `scaleMode` (identical shader bits). Strike selection and baked bytes are unchanged and it is independent of
+`pixelSnapping`. Each handle owns its page textures, so two handles with different filters over one font hold two
+textures and never share a sampler or draw. Where a pixel centre lies exactly on a texel edge (quads on half pixels at
+1:1 or at whole-number scales), nearest picks a side by convention, and a texel load and a hardware sampler may pick
+differently; `benchmark:typegpu-parity` and `benchmark:pixi3d-parity` hold a `bitmap-nearest` scene placed off those
+edges to Three with no pixel over the tolerance. `/shaders/typegpu` hosts choose by the sampler they bind with
+`TypeGpuBitmapPageLayout`.
 
 WebGPU may alias compatible Wasm-backed typed arrays. Three's WebGL2 PBO path owns a padded array and therefore requires
 one retained copy. The architecture does not add complexity to pretend WebGL2 can preserve a Wasm alias it replaces.

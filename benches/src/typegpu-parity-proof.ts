@@ -1,13 +1,15 @@
 // Real-device proof for the direct TypeGPU renderer: the same scenes through `@pmndrs/glyph/typegpu` and through the
 // Three MSDF path at the same camera, read back as pixels, plus draw/bind-group/upload counters and frame timings.
 import { bitmap, glyph, msdf, slug, type FontFace } from '@pmndrs/glyph';
-import { defineThreeConfig, type Text as ThreeText } from '@pmndrs/glyph/three';
+import { decorationSchema } from '@pmndrs/glyph/core';
+import { defineTextMaterial, defineThreeConfig, type Text as ThreeText } from '@pmndrs/glyph/three';
 import {
   defineTypeGpuConfig,
   type TypeGpuHandle,
   type TypeGpuText,
   type TypeGpuTextOptions,
 } from '@pmndrs/glyph/typegpu';
+import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 import tgpu, { d, std } from 'typegpu';
 
@@ -20,12 +22,18 @@ import interFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import showcaseManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import type { Counters, FontCost, ParityPerf, ParityProof } from './typegpu-parity-contract';
+import type { Counters, FontCost, GlyphFactsProof, ParityPerf, ParityProof } from './typegpu-parity-contract';
+import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
 
 // A row of 832 RGBA pixels is a multiple of 256 bytes, which a texture-to-buffer copy requires.
 const WIDTH = 832;
 const HEIGHT = 600;
+/** The glyph-fact callbacks shrink every glyph to this about its origin and drop odd-indexed glyphs this far. */
+const FACTS_SCALE = 0.75;
+const FACTS_DROP = 26;
+/** Pixels a drawn glyph must show with its own index and origin; a thin stem at the smallest size has more. */
+const FACTS_MINIMUM_PIXELS = 6;
 
 type Style = NonNullable<TypeGpuTextOptions['style']>;
 type FontName = 'inter' | 'latin' | 'dancing' | 'devanagari' | 'bitmap' | 'slug';
@@ -57,6 +65,10 @@ interface Scene {
   readonly arriving?: boolean;
   /** Both renderers keep only the true-distance channel of the MSDF atlas (`msdfAtlas: 'sdf'`). */
   readonly sdf?: boolean;
+  /** Both renderers sample Bitmap pages with the nearest texel (`bitmapFilter: 'nearest'`). */
+  readonly nearest?: boolean;
+  /** Every text of both renderers is constructed with `pixelSnapping: true`. */
+  readonly snapped?: boolean;
 }
 const counters = emptyCounters();
 installCounters();
@@ -237,6 +249,28 @@ function arrivingScene(font: (index: number) => FontName = (index) => (index % 2
   return { items, arriving: true };
 }
 
+function snappedBitmapItems(): Item[] {
+  const items: Item[] = [];
+  for (const { x: left, y } of SNAPPED_ROWS) {
+    items.push({
+      font: 'bitmap',
+      text: 'Snapped 16 px: Glyph Ag fj Wy',
+      x: left,
+      y,
+      style: { fontSize: 16 },
+    });
+    items.push({ font: 'bitmap', text: 'Snapped 32 px: Ag', x: left, y: y + 24, style: { fontSize: 32 } });
+    items.push({
+      font: 'bitmap',
+      text: 'Label 0123',
+      x: left + 410,
+      y,
+      style: { fontSize: 16, color: '#80c0ff', opacity: 0.6 },
+    });
+  }
+  return items;
+}
+
 const scenes: Readonly<Record<string, Scene>> = {
   one: { items: [{ font: 'inter', text: 'Hello, TypeGPU!', x: 24, y: 40, style: { fontSize: 72, color: '#ffffff' } }] },
   fx: fxScene(),
@@ -313,6 +347,26 @@ const scenes: Readonly<Record<string, Scene>> = {
       ...labelScene(200).items.map((item) => ({ ...item, font: 'bitmap' as const, y: item.y + 140 })),
     ],
   },
+  // Pixel-art reading of the same strikes, magnified (1.5x, 2x, 3x), minified and at 1:1. Nearest sampling picks a
+  // texel by convention where a pixel centre lies exactly on a texel edge (Three's WebGPU texel load floors, a
+  // sampler rounds in fixed point), and these strikes' quads sit on half pixels, so every text is moved 0.3 px on
+  // both axes to keep pixel centres off texel edges at each of these scales.
+  // Pixel-snapped strikes at their own sizes (1:1), on whole-pixel positions and at fractional ones: snapping rounds
+  // every quad corner onto the pixel grid, so both filters read whole texels. The same items under both filters; the
+  // proof holds each to Three with no pixel over the tolerance.
+  'snapped-bitmap': { items: snappedBitmapItems(), snapped: true },
+  'snapped-bitmap-nearest': { items: snappedBitmapItems(), snapped: true, nearest: true },
+  'bitmap-nearest': {
+    nearest: true,
+    items: [
+      { font: 'bitmap', text: 'Nearest 16 px: Glyph Ag fj Wy', x: 10, y: 10, style: { fontSize: 16 } },
+      { font: 'bitmap', text: 'Nearest 32 px: Glyph Ag', x: 10, y: 34, style: { fontSize: 32 } },
+      { font: 'bitmap', text: 'Scaled 24 px: Glyph Ag', x: 10, y: 80, style: { fontSize: 24 } },
+      { font: 'bitmap', text: 'Scaled 48 px', x: 10, y: 112, style: { fontSize: 48 } },
+      { font: 'bitmap', text: 'Scaled 96 px', x: 10, y: 170, style: { fontSize: 96, color: '#80c0ff' } },
+      { font: 'bitmap', text: 'Shrunk 12 px: Glyph Ag fj Wy', x: 10, y: 300, style: { fontSize: 12 } },
+    ].map((item) => ({ ...item, font: 'bitmap' as const, x: item.x + 0.3, y: item.y + 0.3 })),
+  },
 };
 
 async function start(): Promise<ParityProof> {
@@ -353,6 +407,10 @@ async function start(): Promise<ParityProof> {
   const matrix = root.createUniform(d.mat4x4f);
   const flat = glyph.handle('typegpu-parity:flat', defineTypeGpuConfig({ root, format }));
   const flatSdf = glyph.handle('typegpu-parity:flat-sdf', defineTypeGpuConfig({ root, format, msdfAtlas: 'sdf' }));
+  const flatNearest = glyph.handle(
+    'typegpu-parity:flat-nearest',
+    defineTypeGpuConfig({ root, format, bitmapFilter: 'nearest' }),
+  );
   const projected = glyph.handle(
     'typegpu-parity:projected',
     defineTypeGpuConfig({
@@ -361,6 +419,33 @@ async function start(): Promise<ParityProof> {
       transformPosition: (position) => {
         'use gpu';
         return std.mul(matrix.$, d.vec4f(position.x, -position.y, position.z, 1));
+      },
+    }),
+  );
+  // A config that publishes glyph facts: every glyph shrinks about its own origin and odd ones drop, and the
+  // colour is the glyph's index and origin, so both stages' facts can be read back out of the pixels.
+  const facts = glyph.handle(
+    'typegpu-parity:glyph-facts',
+    defineTypeGpuConfig({
+      root,
+      format,
+      glyphFacts: true,
+      transformPosition: (position, viewport, glyphIndex, glyphOrigin) => {
+        'use gpu';
+        const scaled = glyphOrigin.add(position.xy.sub(glyphOrigin).mul(FACTS_SCALE));
+        const moved = d.vec2f(scaled.x, scaled.y + d.f32(glyphIndex % 2) * FACTS_DROP);
+        return d.vec4f((moved.x * 2) / viewport.x - 1, 1 - (moved.y * 2) / viewport.y, position.z, 1);
+      },
+      transformColor: (color, _fragmentPosition, glyphIndex, glyphOrigin) => {
+        'use gpu';
+        // Every pixel at least half covered is written whole, so a fact is never blended away: the Bitmap strike is
+        // drawn shrunk and filtered, and a thin stem of it need not cover any pixel fully.
+        return d.vec4f(
+          d.f32(glyphIndex + 1) / 255,
+          glyphOrigin.x / WIDTH,
+          glyphOrigin.y / HEIGHT,
+          std.step(0.5, color.a),
+        );
       },
     }),
   );
@@ -424,6 +509,9 @@ async function start(): Promise<ParityProof> {
   renderer.setClearColor(0x000000, 1);
   const threeMsdf = glyph.handle('typegpu-parity:three', defineThreeConfig({}));
   const threeSdf = glyph.handle('typegpu-parity:three-sdf', defineThreeConfig({ msdfAtlas: 'sdf' }));
+  const threeNearest = glyph.handle('typegpu-parity:three-nearest', defineThreeConfig({ bitmapFilter: 'nearest' }));
+  // Indexed transform mode, the default: the case where a material reading both facts binds the most storage.
+  const threeFacts = glyph.handle('typegpu-parity:three-facts', defineThreeConfig({ glyphFacts: true }));
 
   const pixelCamera = new THREE.OrthographicCamera(0, WIDTH, 0, -HEIGHT, 0.1, 10);
   pixelCamera.position.z = 1;
@@ -450,11 +538,12 @@ async function start(): Promise<ParityProof> {
     const texts: ThreeText<typeof msdf>[] = [];
     try {
       for (const item of scene.items) {
-        const text = (scene.sdf === true ? threeSdf : threeMsdf).createText({
+        const text = (scene.sdf === true ? threeSdf : scene.nearest === true ? threeNearest : threeMsdf).createText({
           font: fonts[item.font] as FontFace<typeof msdf>,
           text: item.text,
           style: item.style,
           layout: { wrap: 'none' },
+          ...(scene.snapped === true ? { pixelSnapping: true } : {}),
         });
         text.position.set(item.x, -item.y, 0);
         sheet.add(text);
@@ -509,13 +598,22 @@ async function start(): Promise<ParityProof> {
         position: [item.x, item.y],
         style: item.style,
         layout: { wrap: 'none' },
+        ...(scene.snapped === true ? { pixelSnapping: true } : {}),
       }),
     );
   }
 
   async function captureTypeGpu(scene: Scene): Promise<{ pixels: Uint8Array; gpuMs: number | undefined }> {
-    const handle = scene.perspective === true ? projected : scene.sdf === true ? flatSdf : flat;
+    const handle =
+      scene.perspective === true
+        ? projected
+        : scene.sdf === true
+          ? flatSdf
+          : scene.nearest === true
+            ? flatNearest
+            : flat;
     const texts = mount(handle, {
+      ...scene,
       items: scene.items.slice(0, scene.grownFrom).map((item) => {
         const moved =
           scene.movedFrom === undefined
@@ -529,7 +627,7 @@ async function start(): Promise<ParityProof> {
       frame(handle);
       if (scene.grownFrom !== undefined) {
         for (let from = scene.grownFrom; from < scene.items.length; from += 16) {
-          texts.push(...mount(handle, { items: scene.items.slice(from, from + 16) }));
+          texts.push(...mount(handle, { ...scene, items: scene.items.slice(from, from + 16) }));
           glyph.shape();
           frame(handle);
         }
@@ -787,8 +885,206 @@ async function start(): Promise<ParityProof> {
     }
   }
 
+  /** Holds every inked glyph of `layout`, drawn at (`left`, `top`), to the pixels the glyph-fact shaders wrote. */
+  function readGlyphFacts(
+    label: string,
+    layout: ReturnType<TypeGpuText['glyphs']>,
+    left: number,
+    top: number,
+    pixels: Uint8Array,
+    failures: string[],
+  ): number {
+    let glyphs = 0;
+    for (let glyphIndex = 0; glyphIndex < layout.glyphCount; glyphIndex += 1) {
+      if (layout.glyphInkWidths[glyphIndex]! <= 0 || layout.glyphInkHeights[glyphIndex]! <= 0) continue;
+      glyphs += 1;
+      const originX = left + layout.x[glyphIndex]!;
+      const originY = top + layout.y[glyphIndex]!;
+      const drop = (glyphIndex % 2) * FACTS_DROP;
+      const scaledX = (value: number): number => originX + (left + value - originX) * FACTS_SCALE;
+      const scaledY = (value: number): number => originY + (top + value - originY) * FACTS_SCALE + drop;
+      const x0 = Math.floor(scaledX(layout.glyphInkX[glyphIndex]!));
+      const x1 = Math.ceil(scaledX(layout.glyphInkX[glyphIndex]! + layout.glyphInkWidths[glyphIndex]!));
+      const y0 = Math.floor(scaledY(layout.glyphInkY[glyphIndex]!));
+      const y1 = Math.ceil(scaledY(layout.glyphInkY[glyphIndex]! + layout.glyphInkHeights[glyphIndex]!));
+      const expected = [glyphIndex + 1, (originX / WIDTH) * 255, (originY / HEIGHT) * 255] as const;
+      let matching = 0;
+      for (let y = Math.max(y0, 0); y < Math.min(y1, HEIGHT); y += 1) {
+        for (let x = Math.max(x0, 0); x < Math.min(x1, WIDTH); x += 1) {
+          const offset = (y * WIDTH + x) * 4;
+          if (
+            pixels[offset] === expected[0] &&
+            Math.abs(pixels[offset + 1]! - expected[1]) <= 1 &&
+            Math.abs(pixels[offset + 2]! - expected[2]) <= 1
+          ) {
+            matching += 1;
+          }
+        }
+      }
+      if (matching < FACTS_MINIMUM_PIXELS) {
+        failures.push(
+          `${label} glyph ${String(glyphIndex)}: ${String(matching)} pixels in [${String(x0)}, ${String(y0)}, ${String(x1)}, ${String(y1)}] carry index ${String(expected[0])} and origin (${originX.toFixed(2)}, ${originY.toFixed(2)})`,
+        );
+      }
+    }
+    return glyphs;
+  }
+
+  /**
+   * Holds every underline under `world` to the pixels its material wrote along its middle row: the origin of the
+   * line's first glyph everywhere, and an index that runs from that glyph's at the left end to the line's last glyph's
+   * at the right end. The rectangles are the ones the draws hold; the indices and origins are `glyphs()` alone.
+   * Glyphs draw over an underline, so a pixel a dropped glyph covers is skipped by its colour, not counted.
+   */
+  function readDecorationFacts(
+    world: THREE.Object3D,
+    layout: ReturnType<TypeGpuText['glyphs']>,
+    left: number,
+    top: number,
+    pixels: Uint8Array,
+    failures: string[],
+  ): number {
+    const rects: [number, number, number, number][] = [];
+    world.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object.userData.pmndrsGlyphPrimitiveKind !== 'decoration') return;
+      const geometry = object.geometry as THREE.InstancedBufferGeometry;
+      const rect = geometry.getAttribute(`_pmndrsGlyph_${String(decorationSchema.buffers.rect.id)}`).array;
+      const runStart = (object.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
+      for (let record = runStart; record < runStart + geometry.instanceCount; record += 1) {
+        rects.push([rect[record * 4]!, rect[record * 4 + 1]!, rect[record * 4 + 2]!, rect[record * 4 + 3]!]);
+      }
+    });
+    rects.sort((a, b) => a[1] - b[1]);
+    if (rects.length !== layout.lineCount) {
+      failures.push(`three decoration: ${String(rects.length)} underlines for ${String(layout.lineCount)} lines`);
+      return 0;
+    }
+    let read = 0;
+    for (const [line, [rectLeft, rectTop, width, height]] of rects.entries()) {
+      const first = layout.lineGlyphStarts[line]!;
+      const last = first + layout.lineGlyphCounts[line]! - 1;
+      const origin = [((left + layout.x[first]!) / WIDTH) * 255, ((top + layout.y[first]!) / HEIGHT) * 255] as const;
+      const y = Math.floor(top + rectTop + height / 2);
+      let matching = 0;
+      let lowest = Infinity;
+      let highest = -Infinity;
+      for (let x = Math.ceil(left + rectLeft); x < Math.floor(left + rectLeft + width); x += 1) {
+        const offset = (y * WIDTH + x) * 4;
+        const along = (x + 0.5 - (left + rectLeft)) / width;
+        const expected = first + along * (last - first) + 1;
+        if (
+          Math.abs(pixels[offset]! - expected) <= 1 &&
+          Math.abs(pixels[offset + 1]! - origin[0]) <= 1 &&
+          Math.abs(pixels[offset + 2]! - origin[1]) <= 1
+        ) {
+          matching += 1;
+          lowest = Math.min(lowest, pixels[offset]!);
+          highest = Math.max(highest, pixels[offset]!);
+        }
+      }
+      read += matching;
+      // Most of the row is the underline itself, and what was read spans both of its ends.
+      if (matching < width * 0.6 || lowest > first + 2 || highest < last) {
+        failures.push(
+          `three decoration line ${String(line)}: ${String(matching)} of ${width.toFixed(0)} pixels on row ${String(y)} carry an index from ${String(first + 1)} to ${String(last + 1)} (read ${String(lowest)} to ${String(highest)}) and origin (${origin[0].toFixed(1)}, ${origin[1].toFixed(1)})`,
+        );
+      }
+    }
+    return read;
+  }
+
+  /**
+   * One text per raster format through the TypeGPU glyph-fact callbacks, then the same specimen through Three's MSDF
+   * path in indexed transform mode with a material that reads both facts in both stages. Each drawn glyph must put
+   * enough pixels carrying its own index and origin inside the box its ink was scaled and dropped to; the expectation
+   * is `glyphs()` alone.
+   */
+  async function glyphFacts(): Promise<GlyphFactsProof> {
+    const specimens = [
+      { font: 'inter', x: 40.5, y: 30.25, size: 56 },
+      { font: 'bitmap', x: 60.25, y: 230.5, size: 32 },
+      { font: 'slug', x: 30.75, y: 400.25, size: 56 },
+    ] as const;
+    const specimen = 'To wave ME\nline two';
+    const texts = specimens.map(({ font, x, y, size }) =>
+      facts.createText({
+        font: fonts[font] as FontFace<typeof msdf>,
+        text: specimen,
+        position: [x, y],
+        style: { fontSize: size, color: '#ffffff' },
+      }),
+    );
+    const failures: string[] = [];
+    let glyphs = 0;
+    let decorationPixels = 0;
+    try {
+      glyph.shape();
+      const pixels = await readPixels(facts);
+      for (const [index, text] of texts.entries()) {
+        const { font, x: left, y: top } = specimens[index]!;
+        glyphs += readGlyphFacts(`typegpu ${font}`, text.glyphs(), left, top, pixels, failures);
+      }
+    } finally {
+      for (const text of texts) text.dispose();
+      glyph.shape();
+    }
+
+    const [left, top] = [40.5, 30.25];
+    const world = new THREE.Scene();
+    const label = threeFacts.createText({
+      font: fonts.inter as FontFace<typeof msdf>,
+      text: specimen,
+      style: { fontSize: 56, color: '#ffffff', decoration: { underline: true, color: '#ffffff' } },
+      layout: { wrap: 'none' },
+      material: defineTextMaterial(
+        (context) => {
+          const material = context.createDefaultMaterial();
+          if (context.kind === 'decoration') {
+            // An underline stays where it is and is painted with the facts of the glyphs it runs under.
+            material.colorNode = TSL.vec3(
+              TSL.float(context.glyphIndex).add(1).div(255),
+              context.glyphOrigin.x.add(left).div(WIDTH),
+              context.glyphOrigin.y.negate().add(top).div(HEIGHT),
+            );
+            return material;
+          }
+          if (context.format !== 'pmndrs.msdf') return material;
+          const { glyphIndex, glyphOrigin, paragraphPosition, position } = context;
+          // The same shrink about the origin and drop of odd glyphs, in +Y-up paragraph units.
+          const fromOrigin = paragraphPosition.sub(glyphOrigin);
+          const drop = TSL.float(glyphIndex.mod(2)).mul(-FACTS_DROP);
+          material.positionNode = position.add(fromOrigin.mul(FACTS_SCALE - 1)).add(TSL.vec3(0, drop, 0));
+          material.colorNode = TSL.vec3(
+            TSL.float(glyphIndex.add(1)).div(255),
+            glyphOrigin.x.add(left).div(WIDTH),
+            glyphOrigin.y.negate().add(top).div(HEIGHT),
+          );
+          return material;
+        },
+        { frustumCulled: false },
+      ),
+    });
+    try {
+      label.position.set(left, -top, 0);
+      world.add(label);
+      glyph.shape();
+      renderer.render(world, pixelCamera);
+      const read = await renderer.readRenderTargetPixelsAsync(threeTarget, 0, 0, WIDTH, HEIGHT);
+      const pixels = new Uint8Array(read.buffer, read.byteOffset, read.byteLength);
+      glyphs += readGlyphFacts('three msdf indexed', label.glyphs(), left, top, pixels, failures);
+      decorationPixels = readDecorationFacts(world, label.glyphs(), left, top, pixels, failures);
+    } finally {
+      label.removeFromParent();
+      label.dispose();
+      glyph.shape();
+    }
+    if (errors.length !== 0) throw new Error(errors.splice(0).join('\n'));
+    return { glyphs, decorationPixels, failures };
+  }
+
   return {
     scenes: Object.keys(scenes),
+    glyphFacts,
     async fontCosts() {
       const result = await fontCosts();
       if (errors.length !== 0) throw new Error(errors.splice(0).join('\n'));

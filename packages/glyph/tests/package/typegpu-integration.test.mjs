@@ -6,9 +6,11 @@ import { bitmap, glyph, msdf } from '@pmndrs/glyph';
 import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
 import {
   codecDescriptor,
+  TYPEGPU_GLYPH_FACTS_BUFFER_ID,
   TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
   TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
 } from '../../dist/typegpu/internal/codec.js';
+import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 
 const fontBytes = await readFile(
   new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url),
@@ -36,6 +38,80 @@ test('every first-party TypeGPU program reads its Text offset from the transform
   );
   // rect, color and glyph, plus the stable glyph id, placement slot and transform index.
   assert.equal(slugProgram.buffers.length, 6);
+});
+
+test('a TypeGPU config samples Bitmap pages linearly unless it asks for nearest', () => {
+  const page = Object.freeze({
+    kind: 'texture-array',
+    format: 'r8unorm',
+    width: 4,
+    height: 4,
+    layers: 1,
+    bytes: new Uint8Array(16),
+  });
+  // A device-free root: the resource is created up to its pipeline, which needs a GPU and is not under test here.
+  const samplerFor = (options) => {
+    const samplers = [];
+    const stop = new Error('pipeline');
+    const root = {
+      createTexture: () => ({
+        $usage() {
+          return this;
+        },
+        write() {},
+        createView: () => ({}),
+        destroy() {},
+      }),
+      createSampler(descriptor) {
+        samplers.push(descriptor);
+        return {};
+      },
+      with() {
+        throw stop;
+      },
+    };
+    const config = defineTypeGpuConfig({ root, format: 'rgba8unorm', ...options });
+    assert.throws(() => config.resolve({ format: 'pmndrs.bitmap', payload: page, resources: new Map() }), stop);
+    assert.equal(samplers.length, 1);
+    return samplers[0];
+  };
+  assert.deepEqual(samplerFor({}), { magFilter: 'linear', minFilter: 'linear' });
+  assert.deepEqual(samplerFor({ bitmapFilter: 'linear' }), { magFilter: 'linear', minFilter: 'linear' });
+  assert.deepEqual(samplerFor({ bitmapFilter: 'nearest' }), { magFilter: 'nearest', minFilter: 'nearest' });
+  assert.throws(
+    () => defineTypeGpuConfig({ root: {}, format: 'rgba8unorm', bitmapFilter: 'point' }),
+    /bitmapFilter must be "linear" or "nearest"/,
+  );
+});
+
+test('a TypeGPU config publishes glyph fact lanes only when it is created with glyphFacts', () => {
+  const root = { createUniform: () => ({}), device: {} };
+  const lanes = (options) => {
+    const { descriptor } = defineTypeGpuConfig({ root, format: 'rgba8unorm', ...options }).encode({ ids: id });
+    return {
+      perDraw: descriptor.capabilitySets[0].maxBuffersPerDraw,
+      facts: descriptor.programs.map(
+        (program) => program.buffers.filter((buffer) => buffer.id === TYPEGPU_GLYPH_FACTS_BUFFER_ID).length,
+      ),
+    };
+  };
+  const twoParameters = (position, viewport) => [position, viewport];
+  const glyphParameters = (position, viewport, glyphIndex, glyphOrigin) => [glyphIndex, glyphOrigin];
+  assert.deepEqual(lanes({}), { perDraw: 9, facts: [0, 0, 0] });
+  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, facts: [0, 0, 0] });
+  assert.deepEqual(lanes({ glyphFacts: true }), { perDraw: 10, facts: [1, 1, 1] });
+  assert.deepEqual(lanes({ glyphFacts: true, transformColor: glyphParameters }), { perDraw: 10, facts: [1, 1, 1] });
+  // A callback that asks for a glyph on a config that publishes none would compile against missing arguments.
+  for (const name of ['transformPosition', 'transformColor']) {
+    assert.throws(
+      () => defineTypeGpuConfig({ root, format: 'rgba8unorm', [name]: glyphParameters }),
+      new RegExp(`${name} declares glyph parameters.*glyphFacts: true`),
+    );
+  }
+  assert.throws(
+    () => defineTypeGpuConfig({ root, format: 'rgba8unorm', glyphFacts: 1 }),
+    /glyphFacts must be a boolean/,
+  );
 });
 
 function renderedState(draws) {

@@ -1,4 +1,5 @@
 import { defineGlyphConfig, resourceLease, type RendererContext } from '../../config/glyph.js';
+import { normalizeBitmapFilter } from '../../raster/bitmap.js';
 import { normalizeGlyphBufferCapacity } from '../../text-properties.js';
 import { threeCodecDescriptor } from '../codec.js';
 import type { ThreePublicationBoundary } from './publication-boundary.js';
@@ -24,6 +25,9 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
   const defaultFontFormat = options.defaultFontFormat ?? 'msdf';
   const msdfAtlas = options.msdfAtlas ?? 'msdf';
   if (msdfAtlas !== 'msdf' && msdfAtlas !== 'sdf') throw new TypeError('ThreeConfig msdfAtlas must be "msdf" or "sdf"');
+  const bitmapFilter = normalizeBitmapFilter(options.bitmapFilter, 'ThreeConfig');
+  const glyphFacts = options.glyphFacts ?? false;
+  if (typeof glyphFacts !== 'boolean') throw new TypeError('ThreeConfig glyphFacts must be a boolean');
   const capacity =
     options.capacity === undefined ? undefined : normalizeGlyphBufferCapacity(options.capacity, 'ThreeConfig capacity');
   const config = defineGlyphConfig({
@@ -38,10 +42,12 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
             ids,
             transformMode,
             programs.map((program) => program.codec),
+            glyphFacts,
           ),
         options.material,
         shaders,
         msdfAtlas === 'sdf',
+        bitmapFilter,
       ),
     resolve: ({ format, resourceName, resources }) =>
       resourceLease(

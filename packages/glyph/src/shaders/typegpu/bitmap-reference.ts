@@ -32,11 +32,14 @@ export function referenceProjectClipPosition(mvp: readonly number[], position: B
   ];
 }
 
+/** Mirrors the shader's `SNAP_ROUNDING_OFFSET`: halfway points round down, robustly against float error. */
+const SNAP_ROUNDING_OFFSET = 0.5 - 1 / 256;
+
 /** CPU mirror of `snapClipAxis`, including the final multiplication by clip w and the reciprocal-multiply order of the emitted shader. */
 export function referenceSnapClipAxis(clipAxis: number, clipW: number, physicalSize: number): number {
   const normalizedDevicePosition = clipAxis * (1 / clipW);
   const physicalPosition = (normalizedDevicePosition + 1) * (physicalSize * 0.5);
-  return (Math.round(physicalPosition) * (1 / physicalSize) * 2 - 1) * clipW;
+  return (Math.floor(physicalPosition + SNAP_ROUNDING_OFFSET) * (1 / physicalSize) * 2 - 1) * clipW;
 }
 
 /** CPU mirror of the snapped vertex variant's clip placement. */
@@ -47,21 +50,6 @@ export function referenceSnappedClipPosition(clip: BitmapVec4, screenSize: Bitma
     clip[2],
     clip[3],
   ];
-}
-
-/** CPU mirror of `bitmapPageCoverage`: clamp-to-edge, texel-grid scaling, floor, bound clamping, exact texel fetch. Returns the linear texel index. */
-export function referenceBitmapPageCoverage(dimensions: BitmapVec2, atlasUv: BitmapVec2): number {
-  const clampedUv = [clamp(atlasUv[0], 0, 1), clamp(atlasUv[1], 0, 1)] as const;
-  const texelCoord = [Math.floor(clampedUv[0] * dimensions[0]), Math.floor(clampedUv[1] * dimensions[1])] as const;
-  const boundedCoord = [
-    clamp(texelCoord[0], 0, dimensions[0] - 1),
-    clamp(texelCoord[1], 0, dimensions[1] - 1),
-  ] as const;
-  return boundedCoord[0] + boundedCoord[1] * dimensions[0];
-}
-
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(Math.max(value, minimum), maximum);
 }
 
 /** CPU mirror of `bitmapPaint`. */

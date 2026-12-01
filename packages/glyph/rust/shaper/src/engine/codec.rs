@@ -290,6 +290,17 @@ pub struct ValidatedCodec {
 }
 
 impl ValidatedCodec {
+    /// Whether any program publishes a glyph's layout index, which moves under a retained
+    /// row when the glyphs laid out before it change in number.
+    pub(crate) fn reads_layout_index(&self) -> bool {
+        self.programs.iter().any(|program| {
+            program.inputs.iter().any(|input| {
+                input.scope == InputScope::Semantic
+                    && input.field == super::frame::SEMANTIC_U32_GLYPH_INDEX
+            })
+        })
+    }
+
     /// The decoration program admitted for this capability set, if the codec declares one.
     pub fn decoration_program(
         &self,
@@ -967,6 +978,9 @@ pub(crate) fn u32_input_dependency(source: InputSource) -> u16 {
         0..=5 => 1 << (8 + source.field),
         6..=7 => super::positioning::SEMANTIC_EFFECTS_CHANGE,
         8 => super::positioning::SEMANTIC_PLACEMENT_SLOT_CHANGE,
+        // A glyph's layout index is instance data like its transform index: it decides no
+        // plan binding, so it shares that change class.
+        9 => 1 << 12,
         _ => 0,
     }
 }

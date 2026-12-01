@@ -4,7 +4,14 @@ import { bitmapSchema } from '../../raster/bitmap.js';
 import { slugSchema } from '../../raster/slug.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH } from '../../raster/internal/slug-residency.js';
 import { ResidentSlugBands } from './slug-bands.js';
-import { bitmapFragment, bitmapQuadPosition, bitmapAtlasUv } from '../../shaders/typegpu/bitmap-shader.js';
+import {
+  bitmapAtlasUv,
+  bitmapCoverageSlot,
+  bitmapFragment,
+  bitmapPageCoverage,
+  bitmapQuadPosition,
+  snapClipAxis,
+} from '../../shaders/typegpu/bitmap-shader.js';
 import { slugRender, SlugShaderGlyph } from '../../shaders/typegpu/slug/slug-render.js';
 import { slugDilate } from '../../shaders/typegpu/slug/core/dilate.js';
 import {
@@ -14,13 +21,18 @@ import {
   slugHeaderWidthAccessor,
   slugUnpackHalvesSlot,
 } from '../../shaders/typegpu/slug/slug-texture.js';
-import { bitmapPageAccessor } from '../../shaders/typegpu/bitmap-shader.js';
-import { TYPEGPU_PLACEMENT_SLOT_BUFFER_ID, TYPEGPU_TRANSFORM_INDEX_BUFFER_ID } from './codec.js';
+import {
+  TYPEGPU_GLYPH_FACTS_BUFFER_ID,
+  TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
+  TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
+} from './codec.js';
 import { msdfResource } from './msdf.js';
 import {
   colorTransform,
   corner,
   createSceneGroup,
+  drawGlyph,
+  publishesGlyphFacts,
   recordDraw,
   shaderRoot,
   sceneFunctions,
@@ -49,7 +61,29 @@ const slugPage = tgpu.bindGroupLayout({
   bandCurves: { texture: d.texture2d(d.u32), visibility: ['fragment'] },
   glyphs: { storage: d.arrayOf(SlugGlyphRow), access: 'readonly', visibility: ['vertex'] },
 });
+/** The lane a config created with `glyphFacts: true` adds to a vertex stage, and what it hands its fragment stage. */
+const glyphInputs = { glyphFacts: d.vec4f };
+const glyphVaryings = { glyphIndex: d.interpolate('flat', d.u32), glyphOrigin: d.interpolate('flat', d.vec2f) };
+/** One record of the glyph facts lane: the pen origin, then the layout index as a float. */
+interface GlyphInput {
+  readonly glyphFacts: d.v4f;
+}
+interface GlyphVarying {
+  readonly glyphIndex: number;
+  readonly glyphOrigin: d.v2f;
+}
+const glyphFactsLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance');
 const slugScene = sceneFunctions(slugPage as unknown as SceneLayout);
+/**
+ * The scene projection with x and y rounded onto whole pixels of the draw's viewport, after any `transformPosition`:
+ * the rule Three's snapped Bitmap quads follow, through the same `snapClipAxis`, with the viewport as the pixel grid.
+ */
+function snappedProjectText(position: d.v3f, offset: d.v2f): d.v4f {
+  'use gpu';
+  const clip = textScene.projectText(position, offset);
+  const viewport = textScene.viewportSize();
+  return d.vec4f(snapClipAxis(clip.x, clip.w, viewport.x), snapClipAxis(clip.y, clip.w, viewport.y), clip.z, clip.w);
+}
 const v2 = tgpu.vertexLayout(d.disarrayOf(d.float32x2), 'instance');
 const v4 = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance');
 const u1 = tgpu.vertexLayout(d.disarrayOf(d.uint32), 'instance');
@@ -91,57 +125,106 @@ function bitmapResource(options: PipelineOptions, payload: PortableResource): Ty
   const atlas = texture(root, payload);
   try {
     const view = atlas.createView(d.texture2dArray(d.f32));
-    const vertex = tgpu.vertexFn({
-      in: {
-        index: d.builtin.vertexIndex,
-        instance: d.builtin.instanceIndex,
-        origin: d.vec2f,
-        size: d.vec2f,
-        uvOrigin: d.vec2f,
-        uvSize: d.vec2f,
-        color: d.vec4f,
-        layer: d.u32,
-      },
-      out: { position: d.builtin.position, uv: d.vec2f, color: d.vec4f, layer: d.interpolate('flat', d.u32) },
-    })((input) => {
+    // Clamp-to-edge and linear unless the config asks for nearest, as Three and PixiJS 3D read the same pages: a
+    // strike drawn between pixels or at another size is interpolated, and one drawn on its own pixel grid still reads
+    // exact texels. The filter is sampler state only, so both compile the same WGSL.
+    const filter = options.bitmapFilter ?? 'linear';
+    const sampler = root.createSampler({ magFilter: filter, minFilter: filter });
+    const coverage = (atlasUv: d.v2f, pageLayer: number): number => {
       'use gpu';
-      const unit = corner(input.index);
-      return {
-        position: textScene.projectText(
-          bitmapQuadPosition(textScene.placedOrigin(input.origin, input.instance), input.size, unit),
-          textScene.textOffset(input.instance),
-        ),
-        uv: bitmapAtlasUv(input.uvOrigin, input.uvSize, unit),
-        color: input.color,
-        layer: input.layer,
-      };
-    });
+      return bitmapPageCoverage(view.$, sampler.$, atlasUv, pageLayer);
+    };
+    const facts = publishesGlyphFacts(options);
+    const vertexIn = {
+      index: d.builtin.vertexIndex,
+      instance: d.builtin.instanceIndex,
+      origin: d.vec2f,
+      size: d.vec2f,
+      uvOrigin: d.vec2f,
+      uvSize: d.vec2f,
+      color: d.vec4f,
+      layer: d.u32,
+    };
+    const varyings = { uv: d.vec2f, color: d.vec4f, layer: d.interpolate('flat', d.u32) };
+    const vertexOut = { position: d.builtin.position, ...varyings };
+    const fragmentIn = { position: d.builtin.position, ...varyings };
+    // `project` is chosen per program while building it: the unsnapped program calls the scene projection itself, so
+    // it compiles the WGSL it did before snapping existed, and only a snapped text's draws compile the second program.
+    const vertexFor = (project: typeof textScene.projectText) => {
+      const vertex = tgpu.vertexFn({
+        in: (facts ? { ...vertexIn, ...glyphInputs } : vertexIn) as typeof vertexIn,
+        out: (facts ? { ...vertexOut, ...glyphVaryings } : vertexOut) as typeof vertexOut,
+      })((input) => {
+        'use gpu';
+        const unit = corner(input.index);
+        if (facts) {
+          const inputIndex = d.u32((input as typeof input & GlyphInput).glyphFacts.z);
+          const inputOrigin = (input as typeof input & GlyphInput).glyphFacts.xy;
+          const offset = textScene.textOffset(input.instance);
+          const glyphOrigin = textScene.placedOrigin(inputOrigin, input.instance).add(offset);
+          drawGlyph(inputIndex, glyphOrigin);
+          return {
+            position: project(
+              bitmapQuadPosition(textScene.placedOrigin(input.origin, input.instance), input.size, unit),
+              offset,
+            ),
+            uv: bitmapAtlasUv(input.uvOrigin, input.uvSize, unit),
+            color: input.color,
+            layer: input.layer,
+            glyphIndex: inputIndex,
+            glyphOrigin,
+          };
+        }
+        return {
+          position: project(
+            bitmapQuadPosition(textScene.placedOrigin(input.origin, input.instance), input.size, unit),
+            textScene.textOffset(input.instance),
+          ),
+          uv: bitmapAtlasUv(input.uvOrigin, input.uvSize, unit),
+          color: input.color,
+          layer: input.layer,
+        };
+      });
+      return vertex;
+    };
     const fragment = tgpu.fragmentFn({
-      in: { position: d.builtin.position, uv: d.vec2f, color: d.vec4f, layer: d.interpolate('flat', d.u32) },
+      in: (facts ? { ...fragmentIn, ...glyphVaryings } : fragmentIn) as typeof fragmentIn,
       out: d.vec4f,
     })((input) => {
       'use gpu';
+      if (facts) {
+        const inputIndex = (input as typeof input & GlyphVarying).glyphIndex;
+        const inputOrigin = (input as typeof input & GlyphVarying).glyphOrigin;
+        drawGlyph(inputIndex, inputOrigin);
+      }
       const result = bitmapFragment({ atlasUv: input.uv, color: input.color, pageLayer: input.layer });
       return colorTransform.$(d.vec4f(result.color, result.opacity), input.position);
     });
-    const pipeline = shaderRoot(options)
-      .with(bitmapPageAccessor, view)
-      .createRenderPipeline({
-        vertex,
-        fragment,
-        attribs: {
-          origin: originLayout.attrib,
-          size: sizeLayout.attrib,
-          uvOrigin: uvOriginLayout.attrib,
-          uvSize: uvSizeLayout.attrib,
-          color: colorLayout.attrib,
-          layer: u1.attrib,
-        },
-        targets: target(options),
-        multisample: { count: options.sampleCount ?? 1 },
-        depthStencil: options.depthStencil,
-      });
-    pipeline.initSync();
+    const program = (project: typeof textScene.projectText): TgpuRenderPipeline => {
+      const created = shaderRoot(options)
+        .with(bitmapCoverageSlot, coverage)
+        .createRenderPipeline({
+          vertex: vertexFor(project),
+          fragment,
+          attribs: {
+            origin: originLayout.attrib,
+            size: sizeLayout.attrib,
+            uvOrigin: uvOriginLayout.attrib,
+            uvSize: uvSizeLayout.attrib,
+            color: colorLayout.attrib,
+            layer: u1.attrib,
+            ...(facts ? { glyphFacts: glyphFactsLayout.attrib } : {}),
+          },
+          targets: target(options),
+          multisample: { count: options.sampleCount ?? 1 },
+          depthStencil: options.depthStencil,
+        });
+      created.initSync();
+      return created;
+    };
+    const pipeline = program(textScene.projectText);
+    /** Compiled the first time a pixel-snapped text of this font draws. */
+    let snappedPipeline: TgpuRenderPipeline | undefined;
     return {
       dispose: () => atlas.destroy(),
       bind(lanes) {
@@ -151,26 +234,33 @@ function bitmapResource(options: PipelineOptions, payload: PortableResource): Ty
           return buffer;
         };
         const b = bitmapSchema.buffers;
-        const bound = pipeline
-          .with(
-            createSceneGroup(
-              root,
-              lanes,
-              lane(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID),
-              lane(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID),
-            ),
-          )
-          .with(originLayout, lane(b.origin.id))
-          .with(sizeLayout, lane(b.size.id))
-          .with(uvOriginLayout, lane(b.uvOrigin.id))
-          .with(uvSizeLayout, lane(b.uvSize.id))
-          .with(colorLayout, lane(b.color.id))
-          .with(u1, lane(b.page.id));
+        const scene = createSceneGroup(
+          root,
+          lanes,
+          lane(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID),
+          lane(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID),
+        );
+        const withLanes = (unbound: TgpuRenderPipeline): TgpuRenderPipeline => {
+          const bound = unbound
+            .with(scene)
+            .with(originLayout, lane(b.origin.id))
+            .with(sizeLayout, lane(b.size.id))
+            .with(uvOriginLayout, lane(b.uvOrigin.id))
+            .with(uvSizeLayout, lane(b.uvSize.id))
+            .with(colorLayout, lane(b.color.id))
+            .with(u1, lane(b.page.id));
+          return facts ? bound.with(glyphFactsLayout, lane(TYPEGPU_GLYPH_FACTS_BUFFER_ID)) : bound;
+        };
+        const drawn = withLanes(pipeline);
+        let snappedDrawn: TgpuRenderPipeline | undefined;
         return {
           watchedLanes: [],
           variant: () => 0,
-          draw(pass, bindGroups, _variant, first, count) {
-            recordDraw(root, bound, pass, bindGroups, first, count);
+          draw(pass, bindGroups, _variant, first, count, pixelSnapping) {
+            const selected = pixelSnapping
+              ? (snappedDrawn ??= withLanes((snappedPipeline ??= program(snappedProjectText))))
+              : drawn;
+            recordDraw(root, selected, pass, bindGroups, first, count);
           },
         };
       },
@@ -198,17 +288,29 @@ function slugResource(
       starts: d.interpolate('flat', d.vec4u),
       counts: d.interpolate('flat', d.vec2u),
     };
+    const facts = publishesGlyphFacts(options);
+    const vertexIn = {
+      index: d.builtin.vertexIndex,
+      instance: d.builtin.instanceIndex,
+      rect: d.vec4f,
+      color: d.vec4f,
+      glyph: d.vec2u,
+    };
+    const vertexOut = { position: d.builtin.position, ...varyings };
+    const fragmentIn = { position: d.builtin.position, ...varyings };
     const vertex = tgpu.vertexFn({
-      in: {
-        index: d.builtin.vertexIndex,
-        instance: d.builtin.instanceIndex,
-        rect: d.vec4f,
-        color: d.vec4f,
-        glyph: d.vec2u,
-      },
-      out: { position: d.builtin.position, ...varyings },
+      in: (facts ? { ...vertexIn, ...glyphInputs } : vertexIn) as typeof vertexIn,
+      out: (facts ? { ...vertexOut, ...glyphVaryings } : vertexOut) as typeof vertexOut,
     })((input) => {
       'use gpu';
+      if (facts) {
+        const inputIndex = d.u32((input as typeof input & GlyphInput).glyphFacts.z);
+        const inputOrigin = (input as typeof input & GlyphInput).glyphFacts.xy;
+        drawGlyph(
+          inputIndex,
+          slugScene.placedOrigin(inputOrigin, input.instance).add(slugScene.textOffset(input.instance)),
+        );
+      }
       const unit = corner(input.index);
       // What every drawing of a glyph shares is read once per vertex from the page's glyph table.
       const row = slugPage.$.glyphs[input.glyph.x]!;
@@ -233,6 +335,20 @@ function slugResource(
         d.vec4f(dx.w, dy.w, 0, clip.w),
         slugScene.viewportSize(),
       );
+      if (facts) {
+        const inputIndex = d.u32((input as typeof input & GlyphInput).glyphFacts.z);
+        const inputOrigin = (input as typeof input & GlyphInput).glyphFacts.xy;
+        return {
+          position: slugScene.projectText(d.vec3f(local.add(dilated.xy), 0), offset),
+          coordinate: dilated.zw,
+          color: input.color,
+          band: row.band,
+          starts: row.starts,
+          counts: row.counts.xy,
+          glyphIndex: inputIndex,
+          glyphOrigin: slugScene.placedOrigin(inputOrigin, input.instance).add(offset),
+        };
+      }
       return {
         position: slugScene.projectText(d.vec3f(local.add(dilated.xy), 0), offset),
         coordinate: dilated.zw,
@@ -242,8 +358,16 @@ function slugResource(
         counts: row.counts.xy,
       };
     });
-    const fragment = tgpu.fragmentFn({ in: { position: d.builtin.position, ...varyings }, out: d.vec4f })((input) => {
+    const fragment = tgpu.fragmentFn({
+      in: (facts ? { ...fragmentIn, ...glyphVaryings } : fragmentIn) as typeof fragmentIn,
+      out: d.vec4f,
+    })((input) => {
       'use gpu';
+      if (facts) {
+        const inputIndex = (input as typeof input & GlyphVarying).glyphIndex;
+        const inputOrigin = (input as typeof input & GlyphVarying).glyphOrigin;
+        drawGlyph(inputIndex, inputOrigin);
+      }
       const coverage = slugRender(
         SlugShaderGlyph({
           curveBaseTexel: input.starts.x,
@@ -281,6 +405,7 @@ function slugResource(
           rect: rectLayout.attrib,
           color: colorLayout.attrib,
           glyph: u2.attrib,
+          ...(facts ? { glyphFacts: glyphFactsLayout.attrib } : {}),
         },
         targets: target(options),
         multisample: { count: options.sampleCount ?? 1 },
@@ -329,6 +454,9 @@ function slugResource(
                 .with(rectLayout, lane(b.rect.id))
                 .with(colorLayout, lane(b.color.id))
                 .with(u2, lane(b.glyph.id));
+              if (facts) {
+                bound = bound.with(glyphFactsLayout, lane(TYPEGPU_GLYPH_FACTS_BUFFER_ID));
+              }
             }
             recordDraw(root, bound, pass, bindGroups, first, count);
           },

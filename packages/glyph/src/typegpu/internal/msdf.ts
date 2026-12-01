@@ -5,10 +5,16 @@ import { MsdfCompositeInput, msdfComposite, msdfPosition } from '../../shaders/t
 import { msdfDistances } from '../../shaders/typegpu/msdf/distance.js';
 import { decorationPaint } from '../../shaders/typegpu/decoration-shader.js';
 import { ResidentMsdfAtlas } from './msdf-atlas.js';
-import { TYPEGPU_PLACEMENT_SLOT_BUFFER_ID, TYPEGPU_TRANSFORM_INDEX_BUFFER_ID } from './codec.js';
+import {
+  TYPEGPU_GLYPH_FACTS_BUFFER_ID,
+  TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
+  TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
+} from './codec.js';
 import {
   colorTransform,
   corner,
+  drawGlyph,
+  publishesGlyphFacts,
   recordDraw,
   sceneFunctions,
   shaderRoot,
@@ -361,6 +367,133 @@ const bothFragment = tgpu.fragmentFn({
   const shadow = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
   return composeEffects(field, input.color, input.outline, input.width, input.shadow, shadow, input.position);
 });
+
+// A config created with `glyphFacts: true` draws through these instead: the same four programs with the glyph index
+// and origin lanes as vertex inputs and flat varyings, recorded for the callbacks before anything else runs.
+const glyphVertexIn = { ...vertexIn, glyphFacts: d.vec4f };
+const glyphVaryings = { glyphIndex: d.interpolate('flat', d.u32), glyphOrigin: d.interpolate('flat', d.vec2f) };
+const glyphFactsLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance');
+/** Records the glyph of a vertex and returns its origin in the pixels `transformPosition` receives. */
+function drawnGlyphOrigin(instance: number, facts: d.v4f): d.v2f {
+  'use gpu';
+  const placed = scene.placedOrigin(facts.xy, instance).add(scene.textOffset(instance));
+  drawGlyph(d.u32(facts.z), placed);
+  return placed;
+}
+const plainGlyphVertex = tgpu.vertexFn({
+  in: glyphVertexIn,
+  out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings },
+})((input) => {
+  'use gpu';
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(0), d.f32(0));
+  return {
+    position: glyph.position,
+    uv: glyph.uv,
+    bounds: glyph.bounds,
+    color: input.color,
+    layer: glyph.layer,
+    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphOrigin,
+  };
+});
+const plainGlyphFragment = tgpu.fragmentFn({
+  in: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings },
+  out: d.vec4f,
+})((input) => {
+  'use gpu';
+  drawGlyph(input.glyphIndex, input.glyphOrigin);
+  const field = fillField(input.uv, input.bounds, input.layer);
+  return colorTransform.$(d.vec4f(input.color.rgb, input.color.a * distanceCoverage(field.x, field.z)), input.position);
+});
+const outlineGlyphVertex = tgpu.vertexFn({
+  in: glyphVertexIn,
+  out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings },
+})((input) => {
+  'use gpu';
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(1), d.f32(0));
+  return {
+    position: glyph.position,
+    uv: glyph.uv,
+    bounds: glyph.bounds,
+    color: input.color,
+    layer: glyph.layer,
+    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphOrigin,
+    outline: glyph.outline,
+    width: glyph.width,
+  };
+});
+const outlineGlyphFragment = tgpu.fragmentFn({
+  in: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings },
+  out: d.vec4f,
+})((input) => {
+  'use gpu';
+  drawGlyph(input.glyphIndex, input.glyphOrigin);
+  const field = fillField(input.uv, input.bounds, input.layer);
+  return composeEffects(field, input.color, input.outline, input.width, d.vec4f(0), 0, input.position);
+});
+const shadowGlyphVertex = tgpu.vertexFn({
+  in: glyphVertexIn,
+  out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...shadowVaryings },
+})((input) => {
+  'use gpu';
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(0), d.f32(1));
+  return {
+    position: glyph.position,
+    uv: glyph.uv,
+    bounds: glyph.bounds,
+    color: input.color,
+    layer: glyph.layer,
+    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphOrigin,
+    shadowUv: glyph.shadowUv,
+    shadow: glyph.shadow,
+  };
+});
+const shadowGlyphFragment = tgpu.fragmentFn({
+  in: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...shadowVaryings },
+  out: d.vec4f,
+})((input) => {
+  'use gpu';
+  drawGlyph(input.glyphIndex, input.glyphOrigin);
+  const field = fillField(input.uv, input.bounds, input.layer);
+  const shadow = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
+  return composeEffects(field, input.color, d.vec4f(0), 0, input.shadow, shadow, input.position);
+});
+const bothGlyphVertex = tgpu.vertexFn({
+  in: glyphVertexIn,
+  out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings, ...shadowVaryings },
+})((input) => {
+  'use gpu';
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(1), d.f32(1));
+  return {
+    position: glyph.position,
+    uv: glyph.uv,
+    bounds: glyph.bounds,
+    color: input.color,
+    layer: glyph.layer,
+    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphOrigin,
+    outline: glyph.outline,
+    width: glyph.width,
+    shadowUv: glyph.shadowUv,
+    shadow: glyph.shadow,
+  };
+});
+const bothGlyphFragment = tgpu.fragmentFn({
+  in: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings, ...shadowVaryings },
+  out: d.vec4f,
+})((input) => {
+  'use gpu';
+  drawGlyph(input.glyphIndex, input.glyphOrigin);
+  const field = fillField(input.uv, input.bounds, input.layer);
+  const shadow = shadowCoverage(input.shadowUv, input.bounds, input.layer, input.shadow.a, field);
+  return composeEffects(field, input.color, input.outline, input.width, input.shadow, shadow, input.position);
+});
 function scalar(payload: PortableLeafResource, index = 0): number {
   if (payload.kind !== 'buffer') throw new Error('Expected a raster constant');
   return new DataView(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength).getFloat32(
@@ -379,6 +512,7 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
   const cached = programsByConfig.get(options);
   if (cached !== undefined) return cached;
   const configured = shaderRoot(options);
+  const facts = publishesGlyphFacts(options);
   const common = {
     attribs: {
       rect: rectLayout.attrib,
@@ -391,6 +525,38 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
     depthStencil: options.depthStencil,
   };
   const create = (key: EffectKey): TgpuRenderPipeline => {
+    if (facts) {
+      const glyphCommon = {
+        ...common,
+        attribs: { ...common.attribs, glyphFacts: glyphFactsLayout.attrib },
+      };
+      switch (key) {
+        case 0:
+          return configured.createRenderPipeline({
+            vertex: plainGlyphVertex,
+            fragment: plainGlyphFragment,
+            ...glyphCommon,
+          });
+        case OUTLINE:
+          return configured.createRenderPipeline({
+            vertex: outlineGlyphVertex,
+            fragment: outlineGlyphFragment,
+            ...glyphCommon,
+          });
+        case SHADOW:
+          return configured.createRenderPipeline({
+            vertex: shadowGlyphVertex,
+            fragment: shadowGlyphFragment,
+            ...glyphCommon,
+          });
+        default:
+          return configured.createRenderPipeline({
+            vertex: bothGlyphVertex,
+            fragment: bothGlyphFragment,
+            ...glyphCommon,
+          });
+      }
+    }
     switch (key) {
       case 0:
         return configured.createRenderPipeline({ vertex: plainVertex, fragment: plainFragment, ...common });
@@ -490,6 +656,9 @@ export function msdfResource(
                 .with(colorLayout, lane(b.color.id))
                 .with(effectColorLayout, lane(b.effectColor.id))
                 .with(effectLayout, lane(b.effect.id));
+              if (publishesGlyphFacts(options)) {
+                pipelineForVariant = pipelineForVariant.with(glyphFactsLayout, lane(TYPEGPU_GLYPH_FACTS_BUFFER_ID));
+              }
               bound[variant] = pipelineForVariant;
             }
             recordDraw(root, pipelineForVariant, pass, bindGroups, first, count);

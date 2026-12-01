@@ -17,12 +17,14 @@ generated:
 
 # Issue 02: a subset bake drops discretionary OpenType features
 
-- **Severity:** ship-blocker (every documented app bake uses `--unicodes`; `fontFeatures` silently does nothing on it)
-- **Status:** fix ready and tested, not committed — held for Justin's decision on shipped asset size (below)
+- **Severity:** ship-blocker (every documented app bake uses `--unicodes`; style `features` silently do nothing on it)
+- **Status:** fixed on `experiments/sil-subset`. Justin first chose option 1 (keep every feature), then, after
+  measuring the cost, the reworked rule below (2026-11-24): every bake keeps the common set, `--layout-features` adds or
+  removes, and text that asks for a dropped feature throws instead of silently shaping default glyphs.
 
 ## What happens
 
-Text styled with `fontFeatures` such as `smcp`, `onum`, `tnum`, `zero` or `ss01` shapes with the default glyphs when the
+Text styled with `features` such as `smcp`, `onum`, `tnum`, `zero` or `ss01` shapes with the default glyphs when the
 font was baked with `--unicodes`. Without `--unicodes` the same text uses the alternates. Found by the docs site.
 
 ## Reproduction
@@ -50,48 +52,78 @@ are not.
 
 ## Chosen fix
 
-Option 1. `fontFeatures` accepts any tag, so the prepared font must keep every feature the source has; a subset is a
-code-point selection, not a feature selection. The cost is the alternates of the selected code points, which is what a
-caller of `fontFeatures` needs.
+Final rule ([decision](../decisions/bake-layout-feature-selection.md)):
 
-## Test that will prove it
+- **Every bake**, full or `--unicodes`, keeps the common set (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default
+  list). A full bake now prepares every code point with that plan, so full and subset bakes agree; it keeps source glyph
+  IDs, the glyph count and the legacy `kern` table. This is breaking for full bakes, which kept every feature before.
+- **`--layout-features <tokens>`** / `layoutFeatures: string[]`: `*` (first token only) starts from every feature;
+  otherwise the base is the common set; `tag`/`+tag` adds, `-tag` removes. Tokens are an order-independent set; a tag
+  both added and removed is an error. Accepted by the CLI, `bakeFont()`, `fontIsUpToDate()`, the core
+  `FontBakeSelection`, and a runtime-baked `loadFont({ source, runtimeBake, layoutFeatures })` request.
+- **Shaping floor**: `ccmp locl rvrn mark mkmk curs rlig rclt`, `ltra ltrm rtla rtlm` and every complex-script
+  feature cannot be removed (input error naming the tag). `liga clig calt kern frac numr dnom`, vertical, spacing,
+  `jalt`, `rand` are removable.
+- **Throw**: the core artifact records the source tags the bake dropped in an optional, version-neutral
+  `PMNDRS_font.layoutFeatures: { dropped, family? }` (schema and spec updated; written only when something was dropped).
+  Where a style meets its fonts in the render planner (text creation and every update through `resolveTextOptions`,
+  which every integration uses), a feature enabled in the paragraph style or a span style that any font it can resolve
+  to dropped throws `GlyphInputError` with path `['style', 'features', i]` or
+  `['text', 'spans', k, 'style', 'features', i]` and the message
+  `feature 'smcp' was not baked into Source Serif 4; bake with --layout-features smcp (layoutFeatures: ['smcp'])`.
+  The paragraph style is checked against its font stack and every span font, a span style against its own stack; the
+  stack's fonts are all known when the text binds, so no check waits for run resolution. `value: 0` and tags the source
+  never had stay silent. Artifacts without the record (older bakes) never throw.
+- A face Skera 0.5.1 cannot prepare (Noto Sans CJK's whole BMP overflows its GSUB serializer) is baked as it is when
+  the bake named neither `--unicodes` nor `--layout-features`: every feature kept, nothing recorded, and a
+  `LAYOUT_FEATURES_KEPT` warning in the report and on stderr. With either option it fails.
+- Every prepared font keeps the `.notdef` outline (`SUBSET_FLAGS_NOTDEF_OUTLINE`; hb-subset drops it by default), so a
+  glyph the font lacks draws the font's own box in a subset as in a full bake. Without it the rich-text benchmark's
+  no-fallback case drew nothing for its eight missing Devanagari glyphs once full bakes were prepared.
+- Freshness: the up-to-date check compares the prepared bytes' fingerprint and the recorded dropped list; `--check`
+  compares bytes.
+- A full runtime bake keeps the original source for later runtime rasters; the loader rebuilds the prepared bytes from
+  it (`*` plus `-tag` per dropped tag) the first time a runtime raster needs them.
 
-- Rust (`source_font.rs` tests): subset Source Serif 4 to ASCII and assert the GSUB feature list still contains
-  `smcp`, `onum`, `tnum`, `zero` and `ss01`, and that the subset has more glyphs than the cmap-only closure.
-- The committed `--unicodes` app assets (`apps/r3f-hello-world/assets/*.font.glb`,
-  `apps/typegpu-hello-world/assets/inter-latin.font.glb`) are rebaked with their own `bake:*` scripts, explained by
-  this change; their `bake:check` scripts prove the rebake is deterministic.
+## Tests
 
-## Measured cost, and why it is held
+- Rust (`layout_features.rs`, `source_font.rs`, `tests/public_api.rs`): grammar (order independence, `*` position,
+  contradiction, floor, malformed tags); ASCII features and glyph counts equal `hb-subset --unicodes=20-7e` (HarfBuzz
+  14.4.0) for the default (Source Serif 167 glyphs, Inter 178), `+=smcp,onum` (224), `-=liga` (158), `'*'` (330/484)
+  and `'*' -=ss01,ss02`; a full bake keeps source glyph IDs and count and the same features as a subset of every mapped
+  code point; the default drops `smcp c2sc onum tnum zero ss01` and reports them; floor features survive; the artifact
+  records `{ dropped, family }` only when something was dropped.
+- Node (`tests/integration/layout-features.test.mjs`): full and ASCII default bakes refuse `smcp` with the exact
+  `GlyphInputError`, stay silent for `value: 0` and for `swsh` (absent from the source), keep `liga`; full and subset
+  bakes record the same dropped list; `smcp,+onum` shapes small caps and old-style figures and refuses `pnum`; `*`
+  keeps everything and `*,-ss01,-ss02` refuses `ss02`; `-liga` breaks the `fi` ligature and refuses explicit `liga`; a
+  span style and an update are refused and the update leaves the text unchanged; an artifact without the record never
+  throws; the runtime raster source is rebuilt byte-for-byte from the original and the dropped list; freshness and
+  `--check` see a selection change that only changes the dropped list; CLI syntax errors exit 2, a floor removal exits
+  1 naming the feature. `runtime-bake.test.mjs`: the Worker matches the Node bake for `*,-ss01`, and a runtime
+  `loadFont` request forwards and validates its tokens.
 
-The fix (`IntSet::<Tag>::empty()` inverted in place of `DEFAULT_LAYOUT_FEATURES`) was implemented and tested in this
-lane: the subset's GSUB feature set then equals `hb-subset --unicodes=20-7e --layout-features='*'` (HarfBuzz 14.2.0)
-exactly for Source Serif 4 and Inter, and the glyph counts match (330 and 484). Every glyph in the prepared font gets a
-raster, so the cost lands in the shipped asset:
+## Measured cost
 
-| ASCII subset (`U+0020-007E`)                                   | default features (today) | discretionary numerals/case/small caps | every feature      |
-| -------------------------------------------------------------- | ------------------------ | -------------------------------------- | ------------------ |
-| Inter glyphs                                                   | 178                      | 313                                    | 484                |
-| Source Serif 4 glyphs                                          | 167                      | 330                                    | 330                |
-| `apps/*/assets/inter-latin.font.glb` (bitmap 32 + MSDF + Slug) | 2,355,620 B              | not baked                              | 8,743,692 B (3.7×) |
+| Committed `--unicodes` app asset (Bitmap 32 + MSDF + Slug) | `sil-green-67` | every feature (first fix) | final (common set) |
+| ---------------------------------------------------------- | -------------- | ------------------------- | ------------------ |
+| `apps/r3f-hello-world/assets/inter-latin.font.glb`         | 2,355,620 B    | 8,743,692 B               | 2,466,260 B        |
+| `apps/typegpu-hello-world/assets/inter-latin.font.glb`     | 2,355,620 B    | 8,743,692 B               | 2,466,260 B        |
+| `apps/r3f-hello-world/assets/font-awesome-world.font.glb`  | 184,508 B      | 184,508 B                 | 203,492 B          |
 
-The middle column is hb-subset with `--layout-features+=smcp,c2sc,onum,lnum,pnum,tnum,zero,case,sups,subs,ordn,sinf,
-dnom,numr`. A 3.7× larger hello-world asset is a product decision, so the change and the rebake of the three committed
-`--unicodes` assets are not committed. The decision for Justin:
-
-1. **Every feature** (correct for any `fontFeatures` tag; largest).
-2. **Default plus the discretionary numeric/case/small-caps list** (covers the findings' `smcp`, `onum`, `tnum`,
-   `zero`; still drops `ssXX`/`cvXX`/`salt`, which would then need documenting).
-3. **Keep today's default and document** that a subset bake keeps only default-on features, and that discretionary
-   features need a bake without `--unicodes`.
-
-Recommendation: option 1, because a silent no-op `fontFeatures` is the worse failure and apps that want small assets
-can narrow `--unicodes`; adding a CLI option to choose features would be a new public surface. The Rust test for the
-chosen option is ready (reference feature sets and glyph counts above).
+The final subsets are larger than before the issue by the `.notdef` glyph, which every preparation now keeps (a
+subset drew nothing for a missing glyph before; Inter +110,640 B across its three rasters, Font Awesome +18,984 B), plus
+the 288-byte `layoutFeatures` record. Each was rebaked with its own `bake:*` script and its `bake:check` passes. The full-bake benchmark fixtures shrink where their fonts carry discretionary alternates (Amiri -10%, DotGothic16 -7%,
+Inter -1.4%; Source Serif 4, which the rich-text workload sets in small capitals, is baked with
+`--layout-features smcp` and shrinks 7-9%) and are unchanged where they do not (the CJK and Devanagari showcase
+subsets, Font Awesome). The Noto Sans CJK conformance font, a full bake Skera cannot prepare, is byte-identical (kept as
+it is). The benchmark rich-text scene threw the new `GlyphInputError` for `smcp` until its fixture asked for it, which
+is the refusal working as designed.
 
 ## Risk
 
-- Behaviour: subset fonts gain alternates; glyph IDs inside a subset may shift (they are renumbered in source order).
-  Nothing public exposes subset glyph IDs across bakes.
-- API: none.
-- Performance/size: subset fonts grow by the alternates of the selected code points (measured on the rebaked assets).
+- Behaviour: full bakes lose discretionary features unless asked for, and text that enabled one now throws. Every
+  committed fixture was rebaked; source fingerprints of every bake now name the prepared bytes.
+- Format: one optional, version-neutral field; older readers ignore it, older artifacts never throw.
+- API: one new option (CLI, `bakeFont`, `fontIsUpToDate`, `FontBakeSelection`, runtime `loadFont` request); new
+  report fields `preparation.missingLayoutFeatures` / `droppedLayoutFeatures`; `preparation` is now always present.

@@ -9,8 +9,15 @@ import { Buffer, BufferUsage } from 'pixi.js';
 
 import type { Pixi3DBufferBinding } from './bindings.js';
 import { glyphBitmapBit } from '../bitmap-bit.js';
-import { pixi3dBitmapBuffers, pixi3dMsdfBuffers, pixi3dSlugBuffers, pixi3dSystemBuffers } from './codec.js';
+import {
+  pixi3dBitmapBuffers,
+  pixi3dGlyphFactBuffers,
+  pixi3dMsdfBuffers,
+  pixi3dSlugBuffers,
+  pixi3dSystemBuffers,
+} from './codec.js';
 import { glyphDecorationBit } from './decoration-bit.js';
+import { glyphDecorationPixelSnapBit, glyphPixelSnapBit } from './snap-bit.js';
 import {
   createPixi3DTextMaterial,
   detachPixi3DTextMaterial,
@@ -77,6 +84,7 @@ export function createRasterMeshes(
   recordIndex: number,
   recordCount: number,
   material: Pixi3DTextMaterial | undefined,
+  pixelSnapping: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D[] {
   if (placementTable.scalarType !== 'f32' || placementTable.vectorWidth !== 2) {
@@ -90,10 +98,13 @@ export function createRasterMeshes(
   };
   const pages =
     resource.format === 'pmndrs.bitmap'
-      ? bitmapRecords(resource.bitmap, lanes, recordIndex, recordCount)
+      ? bitmapRecords(resource.bitmap, lanes, recordIndex, recordCount, pixelSnapping)
       : resource.format === 'pmndrs.msdf'
         ? msdfRecords(resource.msdf, lanes, recordIndex, recordCount)
         : slugRecords(resource.slug, lanes, recordIndex, recordCount);
+  if (material?.extraBits.some((bit) => bit.attributes?.aGlyphFacts !== undefined) === true) {
+    appendGlyphFacts(pages, lanes, recordIndex);
+  }
   const meshes: Mesh3D[] = [];
   try {
     for (const [draw, records] of pages) meshes.push(realizePage(draw, records, material, pool));
@@ -101,6 +112,35 @@ export function createRasterMeshes(
   } catch (error) {
     destroyBitmapMeshes(meshes);
     throw error;
+  }
+}
+
+/**
+ * Gives every record the `aGlyphFacts` field a recipe's bits declared: the pen origin in the paragraph space of the
+ * vertex position (+Y up), then the layout index. Only such a recipe reads the lane or carries the field.
+ */
+function appendGlyphFacts(pages: Map<PageDraw, GlyphRecord[]>, lanes: SpanLanes, recordIndex: number): void {
+  if (
+    !lanes.bindings.some(
+      ({ input }) =>
+        input.declaration.kind === 'codec' && input.declaration.value.id === pixi3dGlyphFactBuffers.glyphFacts.id,
+    )
+  ) {
+    throw new TypeError(
+      'Pixi3D text material declares aGlyphFacts, which its handle does not publish; create the handle with definePixi3DConfig({ glyphFacts: true })',
+    );
+  }
+  const facts = lane(lanes, pixi3dGlyphFactBuffers.glyphFacts.id, 'f32', 4, 'glyphFacts');
+  for (const records of pages.values()) {
+    for (const [position, record] of records.entries()) {
+      const index = recordIndex + record.ordinal;
+      const [originX, originY, glyphIndex] = f32x(facts.bytes, index, 4);
+      const [x, y] = placedOrigin(lanes, index, [originX, originY]);
+      records[position] = {
+        ...record,
+        fields: [...record.fields, { name: 'aGlyphFacts', type: 'float32x4', value: [x, -y, glyphIndex, 0] }],
+      };
+    }
   }
 }
 
@@ -117,6 +157,7 @@ function bitmapRecords(
   lanes: SpanLanes,
   recordIndex: number,
   recordCount: number,
+  pixelSnapping: boolean,
 ): Map<PageDraw, GlyphRecord[]> {
   const origin = lane(lanes, pixi3dBitmapBuffers.origin.id, 'f32', 2, 'origin');
   const size = lane(lanes, pixi3dBitmapBuffers.size.id, 'f32', 2, 'size');
@@ -131,7 +172,7 @@ function bitmapRecords(
     const placed = placedOrigin(lanes, index, f32x(origin.bytes, index, 2));
     const extent = f32x(size.bytes, index, 2);
     return [
-      bitmapPage(atlas, layer),
+      bitmapPage(atlas, layer, pixelSnapping),
       {
         fields: [
           { name: 'aGlyphOrigin', type: 'float32x2', value: placed },
@@ -230,18 +271,28 @@ function slugRecords(
 }
 
 const bitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw[]>();
+const snappedBitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw[]>();
 const msdfPages = new WeakMap<Pixi3DMsdfResource, PageDraw[]>();
 const slugPages = new WeakMap<Pixi3DSlugResource, PageDraw>();
 
-function bitmapPage(atlas: Pixi3DBitmapResource, layer: number): PageDraw {
-  const pages = bitmapPages.get(atlas) ?? [];
-  bitmapPages.set(atlas, pages);
-  pages[layer] ??= {
-    format: 'pmndrs.bitmap',
-    scope: atlas.pages[layer]!,
-    textures: { glyphBitmapAtlas: atlas.pages[layer]! },
-    bits: (extraBits) => [glyphBitmapBit, ...extraBits],
-  };
+/** A pixel-snapped text's pages are separate draws with their own material scope, ending in the snap bit. */
+function bitmapPage(atlas: Pixi3DBitmapResource, layer: number, pixelSnapping: boolean): PageDraw {
+  const cache = pixelSnapping ? snappedBitmapPages : bitmapPages;
+  const pages = cache.get(atlas) ?? [];
+  cache.set(atlas, pages);
+  pages[layer] ??= pixelSnapping
+    ? {
+        format: 'pmndrs.bitmap',
+        scope: {},
+        textures: { glyphBitmapAtlas: atlas.pages[layer]! },
+        bits: (extraBits) => [glyphBitmapBit, ...extraBits, glyphPixelSnapBit],
+      }
+    : {
+        format: 'pmndrs.bitmap',
+        scope: atlas.pages[layer]!,
+        textures: { glyphBitmapAtlas: atlas.pages[layer]! },
+        bits: (extraBits) => [glyphBitmapBit, ...extraBits],
+      };
   return pages[layer];
 }
 
@@ -472,16 +523,24 @@ function expandQuad(box: Box, [x, y, width, height]: Quad): void {
 }
 
 const decorationMaterialScope = {};
+const snappedDecorationMaterialScope = {};
 
+/** Decorations of a pixel-snapped text round their corners as its Bitmap glyphs do, so they stay on the same grid. */
 export function createDecorationMeshes(
   bindings: readonly Pixi3DBufferBinding[],
   retained: ReadonlyMap<Pixi3DBufferBinding, RetainedPixi3DBuffer>,
   recordIndex: number,
   recordCount: number,
+  pixelSnapping: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D[] {
   const rect = codecBuffer(bindings, retained, decorationSchema.buffers.rect.id, 'f32', 4, 'decoration rect');
   const packed = codecBuffer(bindings, retained, decorationSchema.buffers.packed.id, 'u32', 2, 'decoration paint');
+  const baseline = pixelSnapping
+    ? codecBuffer(bindings, retained, decorationSchema.buffers.baseline.id, 'f32', 1, 'decoration baseline')
+    : undefined;
+  // Only a snapped text's decorations carry what the snap bit places them from: top, bottom, baseline, bottom corner.
+  const snaps = baseline === undefined ? undefined : new Float32Array(recordCount * 16);
   const positions = new Float32Array(recordCount * 12);
   const paints = new Uint32Array(recordCount * 8);
   const indices = new Uint32Array(recordCount * 6);
@@ -490,9 +549,14 @@ export function createDecorationMeshes(
     const index = recordIndex + i;
     const box = f32x(rect.bytes, index, 4);
     const paint = u32x(packed.bytes, index, 2);
+    const line =
+      baseline === undefined ? 0 : words(baseline.bytes, index, 1, (view, offset) => view.getFloat32(offset, true))[0]!;
     for (const [j, corner] of CORNERS.entries()) {
       positions.set([box[0] + corner[0] * box[2], -(box[1] + corner[1] * box[3]), 0], (i * 4 + j) * 3);
       paints.set(paint, (i * 4 + j) * 2);
+      if (snaps !== undefined) {
+        snaps.set([box[1], box[1] + box[3], line, corner[1]], (i * 4 + j) * 4);
+      }
     }
     const base = i * 4;
     indices.set([base, base + 1, base + 2, base, base + 2, base + 3], i * 6);
@@ -504,24 +568,30 @@ export function createDecorationMeshes(
     attributes: {
       aPosition: attribute(positions, 'float32x3', 'decoration-position'),
       aGlyphDecoration: attribute(paints, 'uint32x2', 'decoration-paint'),
+      ...(snaps === undefined ? {} : { aGlyphDecorationSnap: attribute(snaps, 'float32x4', 'decoration-snap') }),
     },
   });
   return [
     createMesh(
       geometry,
       () =>
-        pool.material(decorationMaterialScope, undefined, 'pmndrs.bitmap', () => {
-          const material = new FlatMaterial({
-            alphaMode: 'blend',
-            doubleSided: true,
-            fog: false,
-            extraBits: [glyphDecorationBit],
-          });
-          // Decoration paint is linear like glyph paint, and the default text material encodes linear light for
-          // display; FlatMaterial's own default (`'display'`) would write the linear value unencoded, too dark.
-          material.colorSpace = 'linear';
-          return material;
-        }),
+        pool.material(
+          pixelSnapping ? snappedDecorationMaterialScope : decorationMaterialScope,
+          undefined,
+          'pmndrs.bitmap',
+          () => {
+            const material = new FlatMaterial({
+              alphaMode: 'blend',
+              doubleSided: true,
+              fog: false,
+              extraBits: pixelSnapping ? [glyphDecorationBit, glyphDecorationPixelSnapBit] : [glyphDecorationBit],
+            });
+            // Decoration paint is linear like glyph paint, and the default text material encodes linear light for
+            // display; FlatMaterial's own default (`'display'`) would write the linear value unencoded, too dark.
+            material.colorSpace = 'linear';
+            return material;
+          },
+        ),
       pool,
     ),
   ];

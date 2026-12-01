@@ -6,10 +6,11 @@ import type { Node, Texture } from 'three/webgpu';
 import {
   bitmapAtlasUv,
   bitmapPaintCoverageOpacity,
-  bitmapPageTexelCoordinate,
   bitmapQuadPosition,
   snapClipAxis,
+  snapDecorationClipAxis,
 } from '../../../shaders/typegpu/bitmap-shader.js';
+import type { SnappedDecorationPoints } from '../../../shaders/tsl/bitmap-shader.js';
 
 const modelViewProjection = TSL.modelViewProjection as Node<'vec4'>;
 
@@ -57,16 +58,10 @@ export function bitmapShader(
     'use gpu';
     return bitmapAtlasUv(t3.fromTSL(instance.uvOrigin, d.vec2f).$, t3.fromTSL(instance.uvSize, d.vec2f).$, t3.uv().$);
   }) as Node<'vec2'>;
-  // Three models textureSize as uvec2, while GLSL reports an array texture as ivec3. Converting the expression to
-  // vec2 normalizes both backend shapes and discards GLSL's layer count before it crosses the TypeGPU bridge.
-  const reportedDimensions = TSL.textureSize(TSL.textureLoad(resources.page), TSL.int(0)) as unknown as Node<'uvec2'>;
-  const pageDimensions = TSL.vec2(reportedDimensions);
-  const texelCoordinate = t3.toTSL(() => {
-    'use gpu';
-    return bitmapPageTexelCoordinate(t3.fromTSL(pageDimensions, d.vec2f).$, t3.fromTSL(atlasUv, d.vec2f).$);
-  }) as Node<'vec2'>;
-  const texelIndex = TSL.ivec2(TSL.int(texelCoordinate.x), TSL.int(texelCoordinate.y));
-  const coverage = TSL.textureLoad(resources.page, texelIndex, TSL.int(0)).depth(TSL.int(instance.pageIndex)).r;
+  // The page is read at Three's resource boundary, exactly as the stable `/tsl` realization reads it: one sample
+  // through the texture's own clamp-to-edge filter: linearly by default, and under the handle's `bitmapFilter:
+  // 'nearest'` as Three reads a nearest texture (a texel load on WebGPU, a nearest sampler on WebGL2).
+  const coverage = TSL.texture(resources.page, atlasUv).depth(instance.pageIndex).r;
   const coverageOpacity = t3.toTSL(() => {
     'use gpu';
     return bitmapPaintCoverageOpacity(t3.fromTSL(coverage, d.f32).$, t3.fromTSL(instance.color, d.vec4f).$);
@@ -89,6 +84,36 @@ function pixelSnappedClipPosition(): Node<'vec4'> {
     return d.vec4f(
       snapClipAxis(clip.x, clip.w, t3.screenSize.$.x),
       snapClipAxis(clip.y, clip.w, t3.screenSize.$.y),
+      clip.z,
+      clip.w,
+    );
+  });
+  return snapped as Node<'vec4'>;
+}
+
+/** A pixel-snapped text's decoration corner through the canonical `snapDecorationClipAxis`. */
+export function pixelSnappedDecorationClipPosition(points: SnappedDecorationPoints): Node<'vec4'> {
+  const project = (position: Node<'vec3'>): Node<'vec4'> =>
+    TSL.cameraProjectionMatrix.mul(TSL.modelViewMatrix.mul(TSL.vec4(position, 1))) as Node<'vec4'>;
+  const top = project(points.top);
+  const bottom = project(points.bottom);
+  const baseline = project(points.baseline);
+  const snapped = t3.toTSL(() => {
+    'use gpu';
+    const clip = t3.modelViewProjection.$;
+    const topClip = t3.fromTSL(top, d.vec4f).$;
+    const bottomClip = t3.fromTSL(bottom, d.vec4f).$;
+    const baselineClip = t3.fromTSL(baseline, d.vec4f).$;
+    return d.vec4f(
+      snapClipAxis(clip.x, clip.w, t3.screenSize.$.x),
+      snapDecorationClipAxis(
+        topClip.yw,
+        bottomClip.yw,
+        baselineClip.yw,
+        t3.fromTSL(points.bottomCorner, d.f32).$,
+        clip.w,
+        t3.screenSize.$.y,
+      ),
       clip.z,
       clip.w,
     );

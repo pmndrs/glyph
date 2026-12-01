@@ -108,6 +108,27 @@ export interface ThreeConfigOptions extends ThreeRootOptions {
    */
   readonly msdfAtlas?: 'msdf' | 'sdf';
   /**
+   * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring
+   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,
+   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen
+   * for a size is the same under both, and the filter is independent of `pixelSnapping`: a strike drawn at its own
+   * size on the pixel grid reads the same texels either way. The pages carry the filter, so `'linear'` compiles the
+   * programs it always has; for `'nearest'` pages Three's WebGPU backend reads the texel with `textureLoad` instead
+   * of a sampler, and WebGL2 samples them through a nearest sampler.
+   */
+  readonly bitmapFilter?: 'linear' | 'nearest';
+  /**
+   * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.
+   * Off by default, and a material of a handle without it throws when it reads either: the two facts are one record of 16
+   * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its
+   * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage storage buffer
+   * (8 at most, for MSDF in indexed transform mode: WebGPU's default limit). The index travels as a float, exact up
+   * to 16,777,216 glyphs in one text. A decoration rectangle carries the same record for the glyphs it runs under
+   * (16 bytes per underline, overline or line-through of a run on a line), and a material's decoration context then
+   * has `glyphIndex` and `glyphOrigin` too.
+   */
+  readonly glyphFacts?: boolean;
+  /**
    * The most UTF-16 units one Text may hold; assigning more throws from the setter. Defaults to 65,536, which
    * keeps one paragraph under roughly a hundred megabytes of engine memory.
    */

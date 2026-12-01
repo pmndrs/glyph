@@ -2,6 +2,7 @@ import tgpu, {
   type TgpuAccessor,
   type TgpuBindGroupLayout,
   type TgpuFn,
+  type TgpuLayoutSampler,
   type TgpuLayoutTexture,
   type TgpuSlot,
   d,
@@ -32,16 +33,18 @@ export const TypeGpuBitmapInstance: d.WgslStruct<{
 });
 export type TypeGpuBitmapInstance = d.InferGPU<typeof TypeGpuBitmapInstance>;
 
-/** Single-channel coverage pages uploaded in the atlas's own top-down row order — flipY-style host settings must stay disabled; read as exact clamped texels, no sampler. */
+/** Single-channel coverage pages uploaded in the atlas's own top-down row order — flipY-style host settings must stay disabled — and the filtering sampler they are read through. The sampler chooses the filter: bind a linear, clamp-to-edge one to draw what `/tsl` draws, or a nearest one to draw what the integrations draw under `bitmapFilter: 'nearest'`; the WGSL is the same. */
 export const TypeGpuBitmapPageLayout: TgpuBindGroupLayout<{
   page: TgpuLayoutTexture<d.WgslTexture2dArray<d.F32>> & { visibility?: readonly ['fragment'] };
+  sampler: TgpuLayoutSampler & { visibility?: readonly ['fragment'] };
 }> = /* @__PURE__ */ tgpu.bindGroupLayout({
   page: { texture: /* @__PURE__ */ d.texture2dArray(d.f32), visibility: ['fragment'] },
+  sampler: { sampler: 'filtering', visibility: ['fragment'] },
 });
 
 /**
- * The default Bitmap page source. A direct TypeGPU host can replace it with a texture view, raw WebGPU view, or a
- * function returning either. The Three adapter replaces it with a `DataTexture` bridge from `@typegpu/three`.
+ * The default Bitmap page source. A host can replace it with a texture view, raw WebGPU view, or a function returning
+ * either; the sampler still comes from `TypeGpuBitmapPageLayout`. A host that owns both replaces `bitmapCoverageSlot`.
  */
 export const bitmapPageAccessor: TgpuAccessor<d.WgslTexture2dArray<d.F32>> = /* @__PURE__ */ tgpu.accessor(
   /* @__PURE__ */ d.texture2dArray(d.f32),
@@ -128,13 +131,56 @@ export function bitmapQuadPosition(origin: d.v2f, size: d.v2f, quadPosition: d.v
   return d.vec3f(origin.x + quadPosition.x * size.x, -(origin.y + quadPosition.y * size.y), 0);
 }
 
+/**
+ * Where a projected position rounds: to the nearest pixel boundary, except that one within 1/256 px above a halfway
+ * point rounds down. Bitmap strike quads at whole-pixel text positions sit exactly halfway (their baselines fall on
+ * half pixels), and the two corners of a quad reach the halfway point through different float error; a plain
+ * `round()` then sends them different ways (and WGSL rounds halves to even), stretching the quad by a pixel. Every
+ * corner of a 1:1 quad shares its fraction, so a threshold off the halfway point keeps the quad whole on every backend.
+ */
+const SNAP_ROUNDING_OFFSET = 0.5 - 1 / 256;
+
 /** Rounds a clip-space axis onto whole physical pixels in clip space (not paragraph space), so any transform/camera/DPR lands on the atlas's baked grid; operation order matches the TSL realization exactly. */
 export function snapClipAxis(clipAxis: number, clipW: number, physicalSize: number): number {
   'use gpu';
 
   const normalizedDevicePosition = clipAxis * (1 / clipW);
   const physicalPosition = (normalizedDevicePosition + 1) * (physicalSize * 0.5);
-  return (std.round(physicalPosition) * (1 / physicalSize) * 2 - 1) * clipW;
+  return (std.floor(physicalPosition + SNAP_ROUNDING_OFFSET) * (1 / physicalSize) * 2 - 1) * clipW;
+}
+
+/** A clip-space axis in physical pixels; `clip` is (axis, w). */
+function physicalAxis(clip: d.v2f, physicalSize: number): number {
+  'use gpu';
+
+  return (clip.x * (1 / clip.y) + 1) * (physicalSize * 0.5);
+}
+
+/**
+ * Where a corner of a pixel-snapped text's decoration lands along the block axis, in clip space: its line's baseline
+ * snapped as the text's glyphs snap theirs, then the rectangle's offset from that baseline and its thickness (at least
+ * one pixel) each rounded by the same rule. A glyph and its underline therefore keep the same whole-pixel distance at
+ * every sub-pixel position. `top`, `bottom` and `baseline` are (axis, w) of the rectangle's two block edges and its
+ * baseline under the corner; `bottomCorner` is 1 for a corner on the bottom edge, 0 on the top.
+ */
+export function snapDecorationClipAxis(
+  top: d.v2f,
+  bottom: d.v2f,
+  baseline: d.v2f,
+  bottomCorner: number,
+  clipW: number,
+  physicalSize: number,
+): number {
+  'use gpu';
+
+  const topPixel = physicalAxis(top, physicalSize);
+  const baselinePixel = physicalAxis(baseline, physicalSize);
+  const extent = physicalAxis(bottom, physicalSize) - topPixel;
+  const snappedTop =
+    std.floor(baselinePixel + SNAP_ROUNDING_OFFSET) + std.floor(topPixel - baselinePixel + SNAP_ROUNDING_OFFSET);
+  const thickness = std.max(1, std.floor(std.abs(extent) + SNAP_ROUNDING_OFFSET));
+  const snapped = snappedTop + bottomCorner * std.sign(extent) * thickness;
+  return (snapped * (1 / physicalSize) * 2 - 1) * clipW;
 }
 
 /** Projects the glyph quad through the draw's model-view-projection without pixel snapping. */
@@ -207,23 +253,20 @@ export function bitmapPaintCoverageOpacity(coverage: number, color: d.v4f): d.v2
   return d.vec2f(output.coverage, output.opacity);
 }
 
-/** Coverage of one atlas coordinate: clamped into the page, scaled onto the texel grid, floored, bound-clamped — the same nearest-texel fetch the `/tsl` realization compiles to. */
-export function bitmapPageCoverage(page: d.texture2dArray<d.F32>, atlasUv: d.v2f, pageLayer: number): number {
+/**
+ * Coverage of one atlas coordinate: one filtered sample of the page's only level, the read the `/tsl` realization makes
+ * through its linear, clamp-to-edge page texture. A strike drawn on its own pixel grid reads exact texels; a strike drawn
+ * between pixels or at another size is interpolated instead of aliased.
+ */
+export function bitmapPageCoverage(
+  page: d.texture2dArray<d.F32>,
+  sampler: d.sampler,
+  atlasUv: d.v2f,
+  pageLayer: number,
+): number {
   'use gpu';
 
-  const dimensions = std.textureDimensions(page, 0);
-  const texelCoordinate = bitmapPageTexelCoordinate(d.vec2f(d.f32(dimensions.x), d.f32(dimensions.y)), atlasUv);
-  return std.textureLoad(page, d.vec2u(d.u32(texelCoordinate.x), d.u32(texelCoordinate.y)), pageLayer, 0).x;
-}
-
-/** Resolve a normalized atlas coordinate to a bounded texel without carrying a texture across a function boundary. */
-export function bitmapPageTexelCoordinate(dimensions: d.v2f, atlasUv: d.v2f): d.v2f {
-  'use gpu';
-
-  const clampedUv = d.vec2f(std.clamp(atlasUv.x, 0, 1), std.clamp(atlasUv.y, 0, 1));
-  const scaledCoord = d.vec2f(clampedUv.x * dimensions.x, clampedUv.y * dimensions.y);
-  const flooredCoord = d.vec2f(std.floor(scaledCoord.x), std.floor(scaledCoord.y));
-  return d.vec2f(std.clamp(flooredCoord.x, 0, dimensions.x - 1), std.clamp(flooredCoord.y, 0, dimensions.y - 1));
+  return std.textureSampleLevel(page, sampler, atlasUv, pageLayer, 0).x;
 }
 
 /** Resource-polymorphic coverage lookup used by the canonical fragment stage. */
@@ -231,13 +274,13 @@ export type BitmapCoverageSource = (atlasUv: d.v2f, pageLayer: number) => number
 
 function bitmapAccessorCoverage(atlasUv: d.v2f, pageLayer: number): number {
   'use gpu';
-  return bitmapPageCoverage(bitmapPageAccessor.$, atlasUv, pageLayer);
+  return bitmapPageCoverage(bitmapPageAccessor.$, TypeGpuBitmapPageLayout.$.sampler, atlasUv, pageLayer);
 }
 
-/** Override for procedural or host-indirected coverage; the default reads `bitmapPageAccessor`. */
+/** Override for procedural or host-indirected coverage; the default samples `bitmapPageAccessor` through the layout's sampler. */
 export const bitmapCoverageSlot: TgpuSlot<BitmapCoverageSource> = /* @__PURE__ */ tgpu.slot(bitmapAccessorCoverage);
 
-/** The canonical Bitmap fragment stage: single-channel coverage fetched from the bound page array, then composed with the paint colour. */
+/** The canonical Bitmap fragment stage: single-channel coverage sampled from the bound page array, then composed with the paint colour. */
 export const bitmapFragment: TgpuFn<(input: typeof TypeGpuBitmapFragmentInput) => typeof TypeGpuBitmapFragmentOutput> =
   /* @__PURE__ */ tgpu.fn(
     [TypeGpuBitmapFragmentInput],

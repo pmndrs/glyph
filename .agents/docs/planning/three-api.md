@@ -635,6 +635,78 @@ A material on a span overrides the text material; a text material overrides the 
 share identity. Different materials may still share instance buffers—the command buffer determines draw segmentation, while
 the Three executor decides which GPU resources can be shared safely.
 
+### Glyph facts
+
+A handle created with `defineThreeConfig({ glyphFacts: true })` also tells a glyph material which glyph it is drawing.
+The facts are off by default: they are 16 more bytes per glyph instance for every text of the handle, and a material of
+a handle without them throws when it reads one. A decoration context carries the same two names for the glyphs its
+rectangle runs under (below).
+
+| Node          | Value                                                                                                                                                                                                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glyphIndex`  | `Node<'uint'>`: the glyph's index in its text's layout order, the index `label.glyphs()` reports it at. Blank glyphs count, so drawn indices have gaps; a right-to-left run counts in drawn order, left to right; a ligature is one glyph; lines, fonts and formats share one sequence. |
+| `glyphOrigin` | `Node<'vec3'>`: the glyph's pen origin on its baseline in `paragraphPosition` space, `(glyphs().x[i], -glyphs().y[i], 0)`. It is the pivot `Glyphs.setMatrixAt` turns a glyph about, not the centre of its quad.                                                                        |
+
+A material that reads either fact adds one storage buffer to its vertex stage: 7 for Bitmap and Slug and 8 for MSDF in
+indexed transform mode, WebGPU's default `maxStorageBuffersPerShaderStage`. The index reaches the shader as a float,
+exact up to 16,777,216 glyphs in one text; a `Text` holds 65,536 UTF-16 units by default.
+
+Both are constant across a glyph and safe in either stage, like the position nodes. The index is a position, not an
+identity: an edit before a glyph shifts it, and `split()` is still how an identity is frozen (a `Glyphs` keeps the
+index and origin each glyph had when it was split). To stagger an effect across a text, pass its length as a uniform
+from `label.measure().glyphCount`; no count reaches the shader, because one draw can hold many texts.
+
+```ts
+const wave = defineTextMaterial(
+  (context) => {
+    const material = context.createDefaultMaterial();
+    if (context.kind !== 'glyph') return material;
+    // Each glyph grows and shrinks about its own pen origin, one after the other.
+    const fromOrigin = context.paragraphPosition.sub(context.glyphOrigin);
+    const pulse = float(context.glyphIndex).mul(0.4).add(time).sin().mul(0.25);
+    material.positionNode = context.position.add(fromOrigin.mul(pulse));
+    return material;
+  },
+  { boundsPadding: 8 },
+);
+```
+
+`paragraphPosition.sub(glyphOrigin)` is a paragraph-space offset, and the displacement is added to the draw-local
+`position`. The two spaces agree in direct transform mode, and in indexed mode while the `Text` and its ancestors only
+translate; indexed mode folds their rotation and scale into `position`, so a rotated or scaled text needs direct mode
+for an exact per-glyph turn.
+
+#### Decorations
+
+An underline, overline or line-through is one rectangle per decorated run on a line (cut at every line break and font
+change). With `glyphFacts: true` its material context has the same two names, so an expression written for glyphs is
+defined on the rectangle under them:
+
+| Node          | Value on a `kind: 'decoration'` context                                                                                                                                                                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `glyphIndex`  | `Node<'float'>`: exactly the first decorated glyph's index at the rectangle's inline start, exactly the last one's at its inline end, linear between. Indices follow drawn order, so the value grows left to right through right-to-left text too, and counts the blanks under it. |
+| `glyphOrigin` | `Node<'vec3'>`: the `glyphOrigin` of the first decorated glyph (the rectangle's inline start, on the line's baseline). Constant across the rectangle.                                                                                                                              |
+
+The type differs on purpose: a rectangle spans many glyphs, so its index is a float where a glyph's is a `uint`.
+`float(context.glyphIndex)` reads both; `uint(...)` truncates and, in the vertex stage, gives each end its own glyph's
+index. A rectangle has four corners: it translates and shears with its two end glyphs and stays straight between them,
+so a wave shorter than the rectangle is followed at its ends only. A displacement taken from `glyphOrigin` alone moves
+the whole rectangle as its first glyph moves. The record is 16 bytes per rectangle and one more vertex storage buffer
+on a decoration draw (2 in direct mode, 4 in indexed mode).
+
+```ts
+const wave = defineTextMaterial(
+  (context) => {
+    const material = context.createDefaultMaterial();
+    // One expression, with no branch on what is drawn: glyphs rise and fall, and so do the ends of their underline.
+    const lift = float(context.glyphIndex).mul(0.4).add(time).sin().mul(3);
+    material.positionNode = context.position.add(vec3(0, lift, 0));
+    return material;
+  },
+  { boundsPadding: 3 },
+);
+```
+
 ### MSDF distance fields
 
 When `context.kind === 'glyph'` and `context.format === 'pmndrs.msdf'`, both `/three` and `/three/typegpu` expose

@@ -14,6 +14,7 @@ import { slugGlyphRow } from './slug-glyph-table.js';
 import { createSlugPage, registerSlugPageUse } from './slug-residency.js';
 import { registerMsdfAtlasUse, registerMsdfEffectVariants } from './msdf-draws.js';
 import type { TslMsdfEffects } from '../../shaders/tsl/index.js';
+import type { SnappedDecorationPoints } from '../../shaders/tsl/bitmap-shader.js';
 import { atlasTextureArray } from './portable-resource.js';
 import type { ThreeRootContext, ThreeTextMaterialContextMap } from '../material.js';
 import type { ThreeRasterProgramBuffer } from '../raster-program.js';
@@ -32,14 +33,32 @@ import type {
 
 type MaterialSelection = ThreeResolvedMaterialBinding | undefined;
 type BuiltinMaterialContextKey = 'decoration' | 'pmndrs.bitmap' | 'pmndrs.msdf' | 'pmndrs.slug';
-/** A built-in context before its stage-safe position nodes; the open map's external augmentations are not built here. */
+/** A built-in context before its stage-safe nodes; the open map's external augmentations are not built here. */
 type RawMaterialContext = {
-  [Key in BuiltinMaterialContextKey]: Omit<ThreeTextMaterialContextMap[Key], 'paragraphPosition' | 'position'>;
+  [Key in BuiltinMaterialContextKey]: Omit<
+    ThreeTextMaterialContextMap[Key],
+    'paragraphPosition' | 'position' | 'glyphIndex' | 'glyphOrigin'
+  >;
 }[BuiltinMaterialContextKey];
-/** One draw's raw vertex position graphs: paragraph-local, and final draw-local. */
-interface RawMaterialPositions {
+/**
+ * One draw's raw vertex graphs: the paragraph-local and final draw-local positions, and the draw's glyph facts. A
+ * glyph's index is its own; a decoration's runs from its first glyph's to its last along the rectangle.
+ */
+interface RawMaterialNodes {
   readonly paragraph: THREE.Node<'vec3'>;
   readonly draw: THREE.Node<'vec3'>;
+  readonly glyph:
+    | Readonly<{ index: THREE.Node<'uint'>; origin: THREE.Node<'vec2'> }>
+    | Readonly<{ span: THREE.Node<'float'>; origin: THREE.Node<'vec2'> }>
+    | undefined;
+}
+/**
+ * The lane behind a caller material's `glyphIndex` and `glyphOrigin`: origin x and y, then the index. A decoration
+ * record's fourth float is the index of the last glyph its rectangle runs under.
+ */
+interface GlyphFactLanes {
+  readonly facts: RetainedBuffer;
+  readonly buffers: readonly RetainedBuffer[];
 }
 
 interface ThreeMaterialOwner {
@@ -99,29 +118,50 @@ export class ThreeMaterialRealizer {
     if (rect === undefined || packed === undefined) {
       throw new Error('decoration draw is missing its rectangle or packed Codec buffer');
     }
-    const lanes = materialBuffers([rect, packed], transform);
-    const key = `decoration:${this.key(selection)}:${rect.storageKey}:${packed.storageKey}:${transformProgramKey(
+    const facts = this.#glyphFactLanes(buffers, selection);
+    // A decoration follows the snapping of the glyphs it runs under, resolved exactly as their Bitmap draw resolves it,
+    // and only a snapped one reads its line's baseline.
+    const pixelSnapping = this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false;
+    const baseline = pixelSnapping ? buffers.get(decorationSchema.buffers.baseline.id) : undefined;
+    if (pixelSnapping && baseline === undefined)
+      throw new Error('snapped decoration draw is missing its baseline lane');
+    const lanes = materialBuffers(
+      [rect, packed, ...(baseline === undefined ? [] : [baseline]), ...(facts?.buffers ?? [])],
+      transform,
+    );
+    const factsKey = facts === undefined ? '' : `:facts:${facts.facts.storageKey}`;
+    const snapKey = baseline === undefined ? ':snap=false' : `:snap=true:${baseline.storageKey}`;
+    const key = `decoration:${this.key(selection)}:${rect.storageKey}:${packed.storageKey}${factsKey}${snapKey}:${transformProgramKey(
       transform,
       this.#context.transformGeneration,
     )}`;
-    const shape = `decoration:${this.key(selection)}:${this.#transformShape(transform)}`;
+    const shape = `decoration:${this.key(selection)}${facts === undefined ? '' : ':facts'}${snapKey}:${this.#transformShape(transform)}`;
     const cached = this.#cached(key, shape, lanes);
     if (cached !== undefined) return cached;
     const instance = runInstance();
-    const shader = this.#coordinator.shaders.decorationShader({
+    const shaders = this.#coordinator.shaders;
+    const shader = shaders.decorationShader({
       rect: storageVec4(rect, instance),
       packed: storageUvec2(packed, instance),
     });
-    const position = this.#position(shader.position, instance, buffers, transform);
+    const placeDraw = this.#positionTransform(instance, buffers, transform);
+    const position = placeDraw(shader.position);
+    const snappedPosition =
+      baseline === undefined ? undefined : snappedDecorationPoints(rect, baseline, instance, placeDraw);
     const material = this.#createMaterial(
       selection,
       {
         root: this.#root(selection),
         kind: 'decoration',
         shader,
-        createDefaultMaterial: () => coverageMaterial(shader, position),
+        createDefaultMaterial: () => {
+          const created = coverageMaterial(shader, position);
+          if (snappedPosition !== undefined)
+            created.vertexNode = shaders.pixelSnappedDecorationClipPosition(snappedPosition);
+          return created;
+        },
       },
-      { paragraph: shader.position, draw: position },
+      { paragraph: shader.position, draw: position, glyph: decorationFacts(facts, instance) },
     );
     this.#retain(key, material, undefined, lanes, transform.kind, shape);
     return material;
@@ -152,7 +192,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(bitmapSchema, buffers, 'Bitmap');
     const required = [part.origin, part.size, part.uvOrigin, part.uvSize, part.color, part.page];
     const placement = this.#placementSources(buffers);
-    const retained = [...required, ...placement.buffers];
+    const facts = this.#glyphFactLanes(buffers, selection);
+    const retained = [...required, ...placement.buffers, ...(facts?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('bitmap', resource, selection, retained, buffers, transform, [
       `snap=${String(this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false)}`,
@@ -188,7 +229,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => bitmapMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position },
+      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
     );
     this.#retain(key, material, resource, lanes, transform.kind, shape);
     return material;
@@ -203,7 +244,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(msdfSchema, buffers, 'MSDF');
     const required = [part.rect, part.color, part.effectColor, part.effect];
     const placement = this.#placementSources(buffers);
-    const retained = [...required, ...placement.buffers];
+    const facts = this.#glyphFactLanes(buffers, selection);
+    const retained = [...required, ...placement.buffers, ...(facts?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('msdf', resource, selection, retained, buffers, transform);
     const shape = this.#cacheShape('msdf', resource, selection, retained, buffers, transform);
@@ -270,7 +312,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position },
+      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
@@ -293,7 +335,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(slugSchema, buffers, 'Slug');
     const required = [part.rect, part.color, part.glyph];
     const placementTable = this.#placementTable();
-    const retained = [...required, placementTable];
+    const facts = this.#glyphFactLanes(buffers, selection);
+    const retained = [...required, placementTable, ...(facts?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('slug', resource, selection, retained, buffers, transform);
     const shape = this.#cacheShape('slug', resource, selection, retained, buffers, transform);
@@ -353,7 +396,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position },
+      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
     );
     registerSlugPageUse(material, page);
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -516,6 +559,18 @@ export class ThreeMaterialRealizer {
     return { slots, table, buffers: [slots, table] };
   }
 
+  /** The glyph fact lanes of a draw a caller's material renders, when its handle publishes them. */
+  #glyphFactLanes(
+    buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
+    selection: MaterialSelection,
+  ): GlyphFactLanes | undefined {
+    if (selection?.material === undefined) return undefined;
+    const facts = buffers.get(threeSystemBuffers.glyphFacts.id);
+    // A handle created without `glyphFacts` does not publish the lane.
+    if (facts === undefined) return undefined;
+    return { facts, buffers: [facts] };
+  }
+
   #placementTable(): RetainedBuffer {
     const table = this.#context.placementTable;
     if (table === undefined || table.scalarType !== 'f32' || table.vectorWidth !== 2) {
@@ -553,7 +608,14 @@ export class ThreeMaterialRealizer {
     let lease = this.#context.bitmapTextures.get(binding);
     if (lease !== undefined) return lease.resource;
     lease = this.#coordinator.acquireTextureArrayResource(data, () =>
-      atlasTextureArray(data.bytes, data.width, data.height, data.layers, THREE.RedFormat),
+      atlasTextureArray(
+        data.bytes,
+        data.width,
+        data.height,
+        data.layers,
+        THREE.RedFormat,
+        this.#coordinator.bitmapFilter,
+      ),
     );
     this.#context.newTextures.add(lease);
     this.#context.bitmapTextures.set(binding, lease);
@@ -582,20 +644,38 @@ export class ThreeMaterialRealizer {
 
   /**
    * The default material drives its raw vertex graphs directly and builds nothing more. A caller's factory receives
-   * each position as a stage-safe node, which any node of either stage may read any number of times.
+   * each position and glyph fact as a stage-safe node, which any node of either stage may read any number of times.
    */
   #createMaterial(
     selection: MaterialSelection,
     context: RawMaterialContext,
-    positions: RawMaterialPositions,
+    nodes: RawMaterialNodes,
   ): THREE.NodeMaterial {
     const factory = selection?.material;
     if (factory === undefined) return this.#own(context.createDefaultMaterial());
-    const created = factory.create({
-      ...context,
-      paragraphPosition: stagePosition(positions.paragraph),
-      position: stagePosition(positions.draw),
-    });
+    const positions = {
+      paragraphPosition: stageNode(nodes.paragraph, 'vec3'),
+      position: stageNode(nodes.draw, 'vec3'),
+    };
+    const glyph = nodes.glyph;
+    const glyphOrigin =
+      glyph === undefined ? undefined : stageNode(TSL.vec3(glyph.origin.x, glyph.origin.y.negate(), 0), 'vec3');
+    let created: THREE.NodeMaterial | undefined;
+    if (context.kind === 'decoration') {
+      const placed = { ...context, ...positions };
+      created = factory.create(
+        glyph === undefined || glyphOrigin === undefined || !('span' in glyph)
+          ? withoutGlyphFacts(placed)
+          : { ...placed, glyphIndex: stageNode(glyph.span, 'float'), glyphOrigin },
+      );
+    } else {
+      const placed = { ...context, ...positions };
+      created = factory.create(
+        glyph === undefined || glyphOrigin === undefined || !('index' in glyph)
+          ? withoutGlyphFacts(placed)
+          : { ...placed, glyphIndex: stageNode(glyph.index, 'uint'), glyphOrigin },
+      );
+    }
     return this.#own(created ?? context.createDefaultMaterial());
   }
 
@@ -686,7 +766,7 @@ function takeStorageNodes(): readonly MaterialStorageNode[] {
   return taken;
 }
 
-function storageLane<Type extends 'vec2' | 'vec4' | 'uvec2' | 'uint'>(buffer: RetainedBuffer, type: Type) {
+function storageLane<Type extends 'float' | 'vec2' | 'vec4' | 'uvec2' | 'uint'>(buffer: RetainedBuffer, type: Type) {
   const node = TSL.storage(buffer.attribute, type, buffer.attribute.count).setPBO(true);
   createdStorageNodes.push({ node, lane: buffer.codecBufferId });
   return node;
@@ -717,6 +797,8 @@ const storageUvec2 = (buffer: RetainedBuffer, instance: THREE.Node<'uint'>): THR
   storageLane(buffer, 'uvec2').element(instance);
 const storageUint = (buffer: RetainedBuffer, instance: THREE.Node<'uint'>): THREE.Node<'uint'> =>
   storageLane(buffer, 'uint').element(instance);
+const storageFloat = (buffer: RetainedBuffer, instance: THREE.Node<'uint'>): THREE.Node<'float'> =>
+  storageLane(buffer, 'float').element(instance);
 
 function glyphStorageProgramKey(buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>): string {
   const stableIds = buffers.get(threeSystemBuffers.stableGlyphId.id);
@@ -758,25 +840,26 @@ function affineColumns(transforms: THREE.StorageInstancedBufferAttribute, firstC
 }
 
 /**
- * A vertex position graph that is safe to read from either stage.
+ * A vertex graph (a position, or a per-glyph fact read from instance storage) that is safe to read from either stage.
  *
- * The vertex stage reads the graph itself, so a material passing it to `positionNode` compiles to the default
+ * The vertex stage reads the graph itself, so a material passing a position to `positionNode` compiles to the default
  * material's vertex program; a three.js `vertexStage()` varying there instead loses a TypeGPU-backed graph's
  * `positionLocal` on WebGL2. The fragment stage reads the graph's vertex-computed varying: the position of the
  * rasterized surface, interpolated from the corners actually drawn, rather than the graph re-run per fragment (where
- * Slug's graph would assign its coverage varying, an immutable fragment input).
+ * Slug's graph would assign its coverage varying, an immutable fragment input, and an instance read has no instance).
+ * Three interpolates an integer varying flat.
  */
-class StagePositionNode extends THREE.Node<'vec3'> {
-  readonly node: THREE.Node<'vec3'>;
-  readonly interpolated: THREE.Node<'vec3'>;
+class StageNode extends THREE.Node {
+  readonly node: THREE.Node;
+  readonly interpolated: THREE.Node;
 
-  constructor(node: THREE.Node<'vec3'>) {
-    super('vec3');
+  constructor(node: THREE.Node, type: 'vec3' | 'uint' | 'float') {
+    super(type);
     this.node = node;
     this.interpolated = TSL.vertexStage(node);
   }
 
-  #stageNode(builder: THREE.NodeBuilder): THREE.Node<'vec3'> {
+  #stageNode(builder: THREE.NodeBuilder): THREE.Node {
     // three 0.185.1 sets `NodeBuilder.shaderStage` while building each stage; @types/three 0.185.4 declares only a
     // stub of the builder, so the field is read untyped and compared, never trusted as a type.
     return Reflect.get(builder, 'shaderStage') === 'fragment' ? this.interpolated : this.node;
@@ -796,8 +879,73 @@ class StagePositionNode extends THREE.Node<'vec3'> {
   }
 }
 
-function stagePosition(node: THREE.Node<'vec3'>): THREE.Node<'vec3'> {
-  return TSL.nodeObject(new StagePositionNode(node));
+function stageNode<Type extends 'vec3' | 'uint' | 'float'>(node: THREE.Node<Type>, type: Type): THREE.Node<Type> {
+  // The wrapper builds whichever of two graphs of `type` its stage reads, so it is a node of that type.
+  const staged: THREE.Node = new StageNode(node, type);
+  return TSL.nodeObject(staged) as THREE.Node<Type>;
+}
+
+function unpublishedGlyphFact(name: 'glyphIndex' | 'glyphOrigin'): TypeError {
+  return new TypeError(
+    `text material read ${name}, which its handle does not publish; create the handle with defineThreeConfig({ glyphFacts: true })`,
+  );
+}
+
+/** A context of a handle that publishes no glyph facts: reading either one says how to get them. */
+function withoutGlyphFacts<Context extends object>(
+  context: Context,
+): Context & { readonly glyphIndex: never; readonly glyphOrigin: never } {
+  return {
+    ...context,
+    get glyphIndex(): never {
+      throw unpublishedGlyphFact('glyphIndex');
+    },
+    get glyphOrigin(): never {
+      throw unpublishedGlyphFact('glyphOrigin');
+    },
+  };
+}
+
+/**
+ * A decoration rectangle's facts. Its record names the first and last glyph it runs under, and a line's glyphs are
+ * indexed in the order they are drawn, so the index at a point of the rectangle is the mix of the two along its inline
+ * axis: each end takes exactly its glyph's index. The unit quad's own `x` spans the rectangle from 0 to 1; it is read
+ * from the geometry because Three reassigns `positionLocal` to the material's `positionNode` before it evaluates the
+ * varying a fragment read goes through.
+ */
+function decorationFacts(lanes: GlyphFactLanes | undefined, instance: THREE.Node<'uint'>): RawMaterialNodes['glyph'] {
+  if (lanes === undefined) return undefined;
+  const record = storageVec4(lanes.facts, instance);
+  return { span: TSL.mix(record.z, record.w, TSL.positionGeometry.x), origin: record.xy };
+}
+
+function glyphFacts(
+  lanes: GlyphFactLanes | undefined,
+  instance: THREE.Node<'uint'>,
+  placementOffset: THREE.Node<'vec2'>,
+): RawMaterialNodes['glyph'] {
+  if (lanes === undefined) return undefined;
+  const record = storageVec4(lanes.facts, instance);
+  return { index: TSL.uint(record.z), origin: record.xy.add(placementOffset) };
+}
+
+/** The draw-space points a snapped decoration corner is placed from: its rectangle's block edges and its baseline. */
+function snappedDecorationPoints(
+  rect: RetainedBuffer,
+  baseline: RetainedBuffer,
+  instance: THREE.Node<'uint'>,
+  placeDraw: (position: THREE.Node<'vec3'>) => THREE.Node<'vec3'>,
+): SnappedDecorationPoints {
+  // The unit quad's own corner: `positionLocal` is the placed position once the material's position node runs.
+  const unit = TSL.positionGeometry;
+  const box = storageVec4(rect, instance);
+  const inline = box.x.add(unit.x.mul(box.z));
+  return {
+    top: placeDraw(TSL.vec3(inline, box.y.negate(), 0)),
+    bottom: placeDraw(TSL.vec3(inline, box.y.add(box.w).negate(), 0)),
+    baseline: placeDraw(TSL.vec3(inline, storageFloat(baseline, instance).negate(), 0)),
+    bottomCorner: unit.y,
+  };
 }
 
 function bitmapMaterial(

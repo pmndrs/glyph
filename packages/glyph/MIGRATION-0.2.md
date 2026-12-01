@@ -142,6 +142,60 @@ Three `Text` properties, R3F and Vue `Text` props no longer accept `order`: it w
 paints in scene order with `renderOrder`. `glyph bake` no longer accepts `--yes`: the CLI never prompts. Delete both.
 `glyph bake --check` against a missing output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
+## Bind a sampler with the TypeGPU Bitmap page
+
+Only hosts that compose `@pmndrs/glyph/shaders/typegpu` themselves and bind `TypeGpuBitmapPageLayout` are affected;
+`@pmndrs/glyph/typegpu` and `@pmndrs/glyph/three/typegpu` need no change. The canonical Bitmap fragment now samples its
+page with filtering, as `/three` always has, instead of loading the nearest texel, so the layout carries the sampler:
+
+```ts
+// 0.1.0
+root.createBindGroup(TypeGpuBitmapPageLayout, { page });
+
+// 0.2.0
+const sampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+root.createBindGroup(TypeGpuBitmapPageLayout, { page, sampler });
+```
+
+A host that replaces `bitmapCoverageSlot` owns its own read and changes nothing.
+
+The sampler is the host's choice of filter: bind `root.createSampler({ magFilter: 'nearest', minFilter: 'nearest' })`
+to read the nearest texel of a pixel-art strike, as the integrations do under `bitmapFilter: 'nearest'`. The WGSL is the
+same either way. The integrations take that choice per handle, through `defineThreeConfig`, `defineTypeGpuConfig` or
+`definePixi3DConfig({ bitmapFilter: 'nearest' })`; `'linear'` is the default and the 0.1.0 `/three` read.
+
+## Rebake every font, and ask for the OpenType features your text uses
+
+Every bake, with or without `--unicodes`, now keeps the common OpenType layout features: what shaping applies by
+default (`liga`, `kern`, `calt`, `ccmp`, `locl`, `mark`, ...), `frac`/`numr`/`dnom`, and the vertical, direction and
+complex-script features. Discretionary features such as `smcp`, `c2sc`, `onum`, `lnum`, `tnum`, `pnum`, `zero`,
+`ssXX`, `cvXX`, `salt`, `swsh`, `dlig` and `case` are dropped unless the bake asks for them. In 0.1.0 a full bake kept
+every feature and a `--unicodes` bake silently dropped them, so style `features` naming them did nothing on a subset.
+
+Text whose style or span style enables a feature the bake dropped now throws `GlyphInputError` when the text is created
+or updated:
+
+```text
+feature 'smcp' was not baked into Inter; bake with --layout-features smcp (layoutFeatures: ['smcp'])
+```
+
+Add the features your text enables, remove defaults you do not want, or keep everything:
+
+```sh
+glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --layout-features tnum,zero --msdf
+glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features '*,-ss01' --msdf
+glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features -liga --msdf
+```
+
+`--layout-features` (`layoutFeatures` in `bakeFont()` and a runtime-baked `loadFont` request) takes comma-separated
+tokens: `*` (first only) starts from every feature, `tag` or `+tag` adds, `-tag` removes. Features script shaping needs
+(`ccmp`, `locl`, `rvrn`, `mark`, `mkmk`, `curs`, `rlig`, `rclt`, the direction and complex-script features) cannot be
+removed. A tag the font never had is ignored and listed in the bake report, and `{ tag, value: 0 }` never throws.
+Fonts baked before this change carry no record of dropped features and never throw. Rebaked fonts are smaller where
+they used to carry alternates no text asked for. A full bake of a face too large for the subsetter to prepare (Noto Sans CJK) keeps every feature
+and reports a `LAYOUT_FEATURES_KEPT` warning. Every bake also keeps the font's `.notdef` glyph, so a `--unicodes` subset draws
+the font's box for a missing character (it drew nothing) and grows by that glyph's rasters.
+
 ## Read glyph facts after `measure()` deliberately
 
 `measure()` returns the same `ParagraphLayoutSummary` fields as before. A read that only needs the paragraph's box,

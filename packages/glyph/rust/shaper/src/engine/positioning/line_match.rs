@@ -65,10 +65,9 @@ impl PositionedGlyphArena {
             Err(EngineError::InvalidRequest) => return Ok(false),
             Err(error) => return Err(error),
         };
-        walk.source_coordinates_retained &= previous.line_glyph_starts[line_index] as usize
-            == self
-                .outlined_count()
-                .saturating_sub(previous_glyph_count as usize);
+        let (outlined, layout) = self.retained_line_keeps_ordinals(previous, line_index);
+        walk.source_coordinates_retained &= outlined;
+        walk.layout_indices_retained &= layout;
         self.append_retained_line(previous, line_index, target, Some(remap))?;
         // An edit moved cluster indexes under the retained steps.
         self.push_line_topology(
@@ -92,6 +91,7 @@ impl PositionedGlyphArena {
         fragments: &RopeCursorRange<'_, FlowFragment>,
         retained_cursor: &mut RetainedFlowLineCursor<'_>,
         source_coordinates_retained: &mut bool,
+        layout_indices_retained: &mut bool,
     ) -> Result<MatchedLine, EngineError> {
         let line = head.line;
         let Some(matched) = matching_retained_line(
@@ -170,10 +170,9 @@ impl PositionedGlyphArena {
             Err(EngineError::InvalidRequest) => return Ok(MatchedLine::Reposition(None)),
             Err(error) => return Err(error),
         };
-        *source_coordinates_retained &= previous.line_glyph_starts[previous_line_index] as usize
-            == self
-                .outlined_count()
-                .saturating_sub(previous_glyph_count as usize);
+        let (outlined, layout) = self.retained_line_keeps_ordinals(previous, previous_line_index);
+        *source_coordinates_retained &= outlined;
+        *layout_indices_retained &= layout;
         self.append_retained_line(previous, previous_line_index, target, Some(remap))?;
         self.copy_line_topology(
             previous,
@@ -182,6 +181,32 @@ impl PositionedGlyphArena {
             usize::from(line.fragment_count),
         )?;
         Ok(MatchedLine::Appended)
+    }
+
+    /// Whether the retained line just admitted starts at the outlined ordinal, and at the
+    /// layout index, it had in `previous`. Gather skips a retained line's records only while
+    /// the first holds, since a record is addressed by its outlined ordinal; a codec that
+    /// publishes layout indices needs the second too.
+    fn retained_line_keeps_ordinals(&self, previous: &Self, line_index: usize) -> (bool, bool) {
+        let start = |starts: &[u32], counts: &[u32], total: usize| {
+            matches!(
+                (starts.get(line_index), counts.get(line_index)),
+                (Some(&start), Some(&count))
+                    if total.checked_sub(count as usize) == Some(start as usize)
+            )
+        };
+        (
+            start(
+                &previous.line_glyph_starts,
+                &previous.line_glyph_counts,
+                self.outlined_count(),
+            ),
+            start(
+                &previous.semantic_line_glyph_starts,
+                &previous.semantic_line_glyph_counts,
+                self.occurrence_count(),
+            ),
+        )
     }
 
     pub(super) fn append_retained_line(
@@ -212,8 +237,8 @@ impl PositionedGlyphArena {
         self.line_glyph_starts
             .push(u32::try_from(outlined_start).map_err(|_| EngineError::ResultTooLarge)?);
         self.line_glyph_counts.push(outlined);
-        self.semantic_line_glyph_starts
-            .push(u32::try_from(semantic_start).map_err(|_| EngineError::ResultTooLarge)?);
+        let first_glyph = u32::try_from(semantic_start).map_err(|_| EngineError::ResultTooLarge)?;
+        self.semantic_line_glyph_starts.push(first_glyph);
         self.semantic_line_glyph_counts.push(semantic);
         self.semantic_line_inline_extents.push(
             *previous
@@ -251,19 +276,45 @@ impl PositionedGlyphArena {
         let decoration_end = decoration_start
             .checked_add(decoration_count)
             .ok_or(EngineError::InvalidRequest)?;
-        reserve(&mut self.decorations, decoration_count)?;
+        let previous_first_glyph = *previous
+            .semantic_line_glyph_starts
+            .get(line_index)
+            .ok_or(EngineError::InvalidRequest)?;
         self.line_decoration_starts
             .push(u32::try_from(self.decorations.len()).map_err(|_| EngineError::ResultTooLarge)?);
         self.line_decoration_counts
             .push(u32::try_from(decoration_count).map_err(|_| EngineError::ResultTooLarge)?);
-        self.decorations.extend_from_slice(
+        self.extend_retained_decorations(
             previous
                 .decorations
                 .get(decoration_start..decoration_end)
                 .ok_or(EngineError::InvalidRequest)?,
-        );
+            first_glyph.wrapping_sub(previous_first_glyph),
+        )?;
         #[cfg(test)]
         record_positioned_copy(decoration_count);
+        Ok(())
+    }
+
+    /// Appends a retained line's decoration records. They name glyphs by layout index, which
+    /// moved by `glyph_shift` (wrapping) when the glyphs laid out before the line changed in
+    /// number.
+    pub(super) fn extend_retained_decorations(
+        &mut self,
+        decorations: &[DecorationRecord],
+        glyph_shift: u32,
+    ) -> Result<(), EngineError> {
+        reserve(&mut self.decorations, decorations.len())?;
+        if glyph_shift == 0 {
+            self.decorations.extend_from_slice(decorations);
+        } else {
+            self.decorations
+                .extend(decorations.iter().map(|record| DecorationRecord {
+                    glyph_start: record.glyph_start.wrapping_add(glyph_shift),
+                    glyph_end: record.glyph_end.wrapping_add(glyph_shift),
+                    ..*record
+                }));
+        }
         Ok(())
     }
 }

@@ -2,7 +2,7 @@ import { d, type TgpuRoot, type TgpuBindGroup, type TgpuRenderPass } from 'typeg
 import type { Codec, GlyphConfigFor, GlyphHandle, GlyphRoot } from '../index.js';
 import { defineGlyphConfig, resourceLease } from '../config/glyph.js';
 import { validatingInput } from '../glyph-error.js';
-import { bitmap } from '../raster/bitmap.js';
+import { bitmap, normalizeBitmapFilter } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';
 import { schema } from './internal/bindings.js';
@@ -22,14 +22,35 @@ import {
  * May capture TypeGPU resources. Slug estimates its antialiasing footprint from nearby positions, and MSDF sizes the
  * one-pixel margin of its ink-trimmed quads from the corners of each glyph cell; matrix projections are exact for both,
  * while nonlinear deformations use a local approximation.
+ *
+ * In a config created with `glyphFacts: true` the callback is also told which glyph the vertex belongs to.
+ * `glyphIndex` is the glyph's index in its text's layout order: the index `TypeGpuText.glyphs()` reports it at,
+ * counting every glyph of the text across lines, fonts and formats, blank ones included; glyphs of a right-to-left
+ * run count in the order they are drawn and a ligature is one glyph. It is a position, not an identity: an edit before
+ * a glyph shifts it. `glyphOrigin` is the glyph's pen origin on its baseline in the pixels of `position`:
+ * `glyphs().x[glyphIndex]`, `glyphs().y[glyphIndex]` moved by the anchor and `text.position`, so `position.xy -
+ * glyphOrigin` is the vertex's offset from its own glyph. Without `glyphFacts` neither is passed.
  */
-export type TypeGpuPositionTransform = (position: d.v3f, viewport: d.v2f) => d.v4f;
+export type TypeGpuPositionTransform = (
+  position: d.v3f,
+  viewport: d.v2f,
+  glyphIndex: number,
+  glyphOrigin: d.v2f,
+) => d.v4f;
 /** Fragment-stage callback: straight RGBA after raster coverage, plus WebGPU fragment position (physical pixels).
  * Preserve color.a to retain glyph edges. May capture TypeGPU resources; runs for fill, outline, and shadow together.
  * MSDF runs it only within a glyph's reach (ink box, one screen pixel, outline and shadow), not over its whole atlas
  * cell, so it cannot paint where the glyph has no coverage.
+ *
+ * In a config created with `glyphFacts: true` it receives the `glyphIndex` and `glyphOrigin` of
+ * {@link TypeGpuPositionTransform} for the glyph the fragment belongs to; the origin stays in logical pixels.
  */
-export type TypeGpuColorTransform = (color: d.v4f, fragmentPosition: d.v4f) => d.v4f;
+export type TypeGpuColorTransform = (
+  color: d.v4f,
+  fragmentPosition: d.v4f,
+  glyphIndex: number,
+  glyphOrigin: d.v2f,
+) => d.v4f;
 
 export interface TypeGpuConfigOptions {
   /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */
@@ -43,6 +64,14 @@ export interface TypeGpuConfigOptions {
   readonly transformPosition?: TypeGpuPositionTransform;
   /** Optional 'use gpu' function transforming the final fragment color. Fixed for this config's lifetime. */
   readonly transformColor?: TypeGpuColorTransform;
+  /**
+   * Publishes each glyph's layout index and pen origin and passes them to `transformPosition` and `transformColor`
+   * as their third and fourth arguments. Off by default: the two facts are 16 more bytes per glyph that the engine
+   * gathers and this renderer uploads for every text of the config, and its programs gain one vertex input and two
+   * flat varyings. A config without it compiles the programs it would without glyph facts, and a callback that
+   * declares the glyph parameters there throws.
+   */
+  readonly glyphFacts?: boolean;
   readonly defaultFontFormat?: 'bitmap' | 'msdf' | 'slug';
   /**
    * What the GPU atlas keeps of an MSDF font. `'msdf'` (default) keeps all four channels. `'sdf'` keeps only the
@@ -50,6 +79,13 @@ export interface TypeGpuConfigOptions {
    * sharp (visible at large sizes). Either way only glyphs that have been drawn are resident.
    */
   readonly msdfAtlas?: 'msdf' | 'sdf';
+  /**
+   * How every Bitmap text of the config samples its strike pages. `'linear'` (default) interpolates neighbouring
+   * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,
+   * with no interpolation and no mipmaps, for pixel-art fonts drawn scaled or off the pixel grid. The strike chosen
+   * for a size is the same under both. Only the pages' sampler differs; the WGSL does not.
+   */
+  readonly bitmapFilter?: 'linear' | 'nearest';
 }
 export interface TypeGpuFontFormats {
   readonly bitmap: typeof bitmap;
@@ -97,10 +133,24 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
   if (options.msdfAtlas !== undefined && options.msdfAtlas !== 'msdf' && options.msdfAtlas !== 'sdf') {
     throw new TypeError('TypeGPU config msdfAtlas must be "msdf" or "sdf"');
   }
+  // Validated here; the Bitmap resource reads the option when it creates its page sampler.
+  normalizeBitmapFilter(options.bitmapFilter, 'TypeGPU config');
+  const glyphFacts = options.glyphFacts ?? false;
+  if (typeof glyphFacts !== 'boolean') throw new TypeError('TypeGPU config glyphFacts must be a boolean');
+  if (!glyphFacts) {
+    for (const name of ['transformPosition', 'transformColor'] as const) {
+      // Such a callback would be called with two arguments and compile against the missing ones.
+      if ((options[name]?.length ?? 0) > 2) {
+        throw new TypeError(
+          `TypeGPU config ${name} declares glyph parameters, which the config does not publish; create it with glyphFacts: true`,
+        );
+      }
+    }
+  }
   return defineGlyphConfig({
     schema,
     fonts: { default: options.defaultFontFormat ?? 'msdf', formats: { bitmap, msdf, slug } },
-    encode: ({ ids }) => ({ descriptor: codecDescriptor(ids) }),
+    encode: ({ ids }) => ({ descriptor: codecDescriptor(ids, glyphFacts) }),
     resolve: ({ format, payload }) => {
       const resource = createResource(options, format, payload);
       return resourceLease(resource, () => resource.dispose());

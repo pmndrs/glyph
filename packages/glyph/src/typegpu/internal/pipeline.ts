@@ -10,7 +10,7 @@ import tgpu, {
   type WithBinding,
 } from 'typegpu';
 import type { CodecBufferId } from '../../index.js';
-import type { TypeGpuConfigOptions, TypeGpuPositionTransform, TypeGpuColorTransform } from '../config.js';
+import type { TypeGpuConfigOptions } from '../config.js';
 
 /** What a batched (indexed-transform) program binds: the lanes of one buffer set plus the session tables. */
 export interface BatchLanes {
@@ -34,12 +34,14 @@ export interface BatchDrawBinding {
    * prepare what those records draw (MSDF makes their glyphs resident).
    */
   variant(start: number, count: number): number;
+  /** `pixelSnapping` is the drawn texts' option; only Bitmap reads it, and it compiles its snapped program on first use. */
   draw(
     pass: TgpuRenderPass | GPURenderPassEncoder,
     bindGroups: readonly TgpuBindGroup[],
     variant: number,
     first: number,
     count: number,
+    pixelSnapping: boolean,
   ): void;
 }
 export interface TypeGpuResource {
@@ -49,20 +51,56 @@ export interface TypeGpuResource {
 }
 export type PipelineOptions = TypeGpuConfigOptions;
 
-const defaultPosition: TypeGpuPositionTransform = (position, viewport) => {
+/** How every program calls the callbacks: a config that publishes glyph facts adapts its own to this shape. */
+type PositionCall = (position: d.v3f, viewport: d.v2f) => d.v4f;
+type ColorCall = (color: d.v4f, fragmentPosition: d.v4f) => d.v4f;
+
+const defaultPosition: PositionCall = (position, viewport) => {
   'use gpu';
   return d.vec4f((position.x * 2) / viewport.x - 1, 1 - (position.y * 2) / viewport.y, position.z, 1);
 };
-const positionTransform = tgpu.slot<TypeGpuPositionTransform>(defaultPosition);
-const defaultColor: TypeGpuColorTransform = (color) => {
+const positionTransform = tgpu.slot<PositionCall>(defaultPosition);
+const defaultColor: ColorCall = (color) => {
   'use gpu';
   return d.vec4f(color);
 };
-export const colorTransform: TgpuSlot<TypeGpuColorTransform> = tgpu.slot<TypeGpuColorTransform>(defaultColor);
+export const colorTransform: TgpuSlot<ColorCall> = tgpu.slot<ColorCall>(defaultColor);
+
+/**
+ * The glyph a stage is drawing, for a config created with `glyphFacts: true`. Its vertex and fragment entry points
+ * write it before anything else runs, and the config's callbacks are called with it. A config without the option
+ * compiles none of this: its programs are the ones it had before glyph facts existed.
+ */
+const GlyphFacts = d.struct({ index: d.u32, origin: d.vec2f });
+const drawnGlyph = tgpu.privateVar(GlyphFacts);
+/** Records the glyph of the current vertex or fragment; `origin` is in the pixels `transformPosition` receives. */
+export function drawGlyph(index: number, origin: d.v2f): void {
+  'use gpu';
+  drawnGlyph.$ = GlyphFacts({ index, origin });
+}
+export function publishesGlyphFacts(options: PipelineOptions): boolean {
+  return options.glyphFacts === true;
+}
+function positionCall(options: PipelineOptions): PositionCall {
+  const callback = options.transformPosition;
+  if (callback === undefined) return defaultPosition;
+  if (!publishesGlyphFacts(options)) return callback as PositionCall;
+  return (position, viewport) => {
+    'use gpu';
+    return callback(position, viewport, drawnGlyph.$.index, drawnGlyph.$.origin);
+  };
+}
+function colorCall(options: PipelineOptions): ColorCall {
+  const callback = options.transformColor;
+  if (callback === undefined) return defaultColor;
+  if (!publishesGlyphFacts(options)) return callback as ColorCall;
+  return (color, fragmentPosition) => {
+    'use gpu';
+    return callback(color, fragmentPosition, drawnGlyph.$.index, drawnGlyph.$.origin);
+  };
+}
 export function shaderRoot(options: PipelineOptions): WithBinding {
-  return options.root
-    .with(positionTransform, options.transformPosition ?? defaultPosition)
-    .with(colorTransform, options.transformColor ?? defaultColor);
+  return options.root.with(positionTransform, positionCall(options)).with(colorTransform, colorCall(options));
 }
 
 export function corner(index: number): d.v2f {
