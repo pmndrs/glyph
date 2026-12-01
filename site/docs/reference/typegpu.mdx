@@ -76,7 +76,7 @@ space, using the viewport size passed to `draw()`.
 
 ### TypeGpuPositionTransform
 
-```ts ignore
+```ts
 import type { d } from 'typegpu';
 
 type TypeGpuPositionTransform = (position: d.v3f, viewport: d.v2f) => d.v4f;
@@ -93,7 +93,7 @@ approximated locally.
 
 ### TypeGpuColorTransform
 
-```ts ignore
+```ts
 import type { d } from 'typegpu';
 
 type TypeGpuColorTransform = (color: d.v4f, fragmentPosition: d.v4f) => d.v4f;
@@ -108,7 +108,7 @@ cannot paint where the glyph has no coverage.
 
 ### Example
 
-```ts ignore
+```ts
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 import { d, type TgpuRoot } from 'typegpu';
 

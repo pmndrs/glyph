@@ -17,6 +17,28 @@ const staging = join(site, '.cache', 'doc-snippets', String(process.pid));
 const ambient = join(site, 'scripts', 'snippet-ambient.d.ts');
 
 /**
+ * Hosts the site does not depend on itself: the TypeGPU, PixiJS 3D and Vue guides import them beside
+ * `@pmndrs/glyph`. They resolve to the copies the package is typechecked with, so a snippet and the package source it
+ * reaches see one `typegpu` and one `pixi.js`.
+ */
+const packageModules = resolve(site, '../packages/glyph/node_modules');
+const HOST_MODULES = [
+  'typegpu',
+  '@typegpu/three',
+  'unplugin-typegpu',
+  'pixi.js',
+  '@pixi/3d',
+  'vue',
+  '@tresjs/core',
+] as const;
+const hostPaths = Object.fromEntries(
+  HOST_MODULES.flatMap((name) => [
+    [name, [join(packageModules, name)]],
+    [`${name}/*`, [join(packageModules, name, '*')]],
+  ]),
+);
+
+/**
  * A documentation snippet that does not compile is a defect, not a doc. Every
  * fenced `ts`/`tsx` block under `site/docs` becomes one module and is
  * typechecked against the workspace `@pmndrs/glyph` source, so a published API
@@ -95,6 +117,7 @@ await writeFile(
         // Snippets rarely import a Node builtin themselves, and without one
         // nothing pulls @types/node in for the package sources they reach.
         types: ['vite/client', 'node'],
+        paths: hostPaths,
       },
       include: ['*.ts', '*.tsx'],
     },

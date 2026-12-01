@@ -22,7 +22,7 @@ npm install --save-dev unplugin-typegpu
 `typegpu` is an optional peer of `@pmndrs/glyph` (`>=0.12.5 <0.13`). `unplugin-typegpu` is TypeGPU's bundler plugin.
 You need it when you write `'use gpu'` functions, which the projection and color callbacks below are:
 
-```ts ignore
+```ts
 // vite.config.ts
 import typegpu from 'unplugin-typegpu/vite';
 import { defineConfig } from 'vite';
@@ -43,7 +43,7 @@ export default defineConfig({
 The order is fixed: TypeGPU root, `glyph.init()`, a handle from `defineTypeGpuConfig`, a loaded font, a text,
 `glyph.shape()`, then `draw()` inside a pass.
 
-```ts ignore
+```ts
 import { glyph, msdf } from '@pmndrs/glyph';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 import tgpu from 'typegpu';
@@ -170,10 +170,14 @@ Writing a layout input of any text (`text`, `font`, `style`, `layout`, `constrai
 logical pixels (after `position` is added, +Y down) and the viewport size, and returns clip coordinates including
 `w`.
 
-```ts ignore
+```ts
 import { glyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
-import tgpu, { d, std } from 'typegpu';
+import tgpu, { d, std, type TgpuRoot } from 'typegpu';
+
+declare const root: TgpuRoot;
+declare const pass: GPURenderPassEncoder;
+declare const canvas: HTMLCanvasElement;
 
 const animation = tgpu.bindGroupLayout({ angle: { uniform: d.f32 } });
 const angle = root.createUniform(d.f32, 0);

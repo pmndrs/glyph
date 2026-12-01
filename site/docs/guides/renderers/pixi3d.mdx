@@ -24,7 +24,7 @@ imports them. The entry is a subpath of `@pmndrs/glyph`, not a separate package.
 The order is: PixiJS application and view, `glyph.init()`, a handle from `Pixi3DConfig`, a loaded font, a text added
 to the scene, then `glyph.shape()`.
 
-```ts ignore
+```ts
 import { DirectionalLight, View3D } from '@pixi/3d';
 import { glyph, msdf } from '@pmndrs/glyph';
 import { Pixi3DConfig } from '@pmndrs/glyph/pixi3d';
@@ -79,7 +79,12 @@ What matters here:
 
 A simple way to satisfy the last point is to call it every tick. It does nothing when no text changed:
 
-```ts ignore
+```ts
+import { glyph } from '@pmndrs/glyph';
+import type { Application } from 'pixi.js';
+
+declare const app: Application;
+
 app.ticker.add(() => {
   glyph.shape();
 });
@@ -127,9 +132,13 @@ set.
 `Pixi3DTextMaterial` describes how to build the material. Its `create` function receives the shader bits Glyph
 needs and returns any `BaseMaterial3D`:
 
-```ts ignore
-import { FlatMaterial } from '@pixi/3d';
+```ts
+import { FlatMaterial, type View3D } from '@pixi/3d';
+import type { Pixi3DHandle } from '@pmndrs/glyph/pixi3d';
 import { Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
+
+declare const handle: Pixi3DHandle;
+declare const view: View3D;
 
 const unlit = new Pixi3DTextMaterial({
   shared: true,
@@ -155,9 +164,14 @@ A text's material is fixed when the text is created. `update({ material })` thro
 To add an effect without replacing the material, append PixiJS 3D shader bits with `extraBits` and feed them values
 with `data`. `update()` on the material changes those values on every text that uses it, without a new layout.
 
-```ts ignore
+```ts
 import type { ShaderBit } from '@pixi/3d';
+import type { Pixi3DHandle } from '@pmndrs/glyph/pixi3d';
 import { Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
+import type { Application } from 'pixi.js';
+
+declare const handle: Pixi3DHandle;
+declare const app: Application;
 
 const fadeBit: ShaderBit = {
   name: 'labelFade',
