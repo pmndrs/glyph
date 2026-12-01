@@ -11,16 +11,17 @@ one raster.
 
 ## Measure first
 
-These are file sizes for Inter Regular 4.1 (2,900 glyphs in the source), before HTTP compression:
+These are file sizes for Inter Regular 4.1 (2,900 glyphs in the source) baked by 0.2.0 with the default layout
+features, before HTTP compression (1 MB = 1,000,000 bytes):
 
 | Bake | File size |
 | --- | --- |
-| Whole font, MSDF at default settings (em size 64, pixel range 8) | 39.3 MB |
-| Whole font, MSDF at em size 32, pixel range 6 | 13.3 MB |
+| Whole font, MSDF at default settings (em size 64, pixel range 8) | 38.9 MB |
+| Whole font, MSDF at em size 32, pixel range 6 | 12.9 MB |
 | Whole font, Slug | 3.4 MB |
-| Basic Latin (`U+0020-007E`), MSDF at default settings | 2.1 MB |
-| Basic Latin, MSDF at em size 32, pixel range 6 | 761 KB |
-| Basic Latin, Bitmap at strikes 16 and 32 | 191 KB |
+| Basic Latin (`U+0020-007E`), MSDF at default settings | 2.2 MB |
+| Basic Latin, MSDF at em size 32, pixel range 6 | 780 KB |
+| Basic Latin, Bitmap at strikes 16 and 32 | 196 KB |
 | Basic Latin, Slug | 157 KB |
 
 To measure your own font, add `--json` to `glyph bake`. The report's `rasters` array gives each raster's
@@ -162,8 +163,8 @@ Limits: at most 1,024 ranges selecting at most 65,536 code points, ranges must n
   text that stays small on screen. See the [format reference](/reference/formats).
 - Bake only the formats you draw. Every embedded raster is downloaded with the file.
 - Use `--split` when different pages use different formats. See [Bake fonts](/guides/fonts/bake-fonts).
-- Serve `.glb` files with Brotli or gzip. The Basic Latin file with all three formats is 2.4 MB raw, 568 KB with gzip
-  and 382 KB with Brotli.
+- Serve `.glb` files with Brotli or gzip. The Basic Latin file with all three formats is 2.5 MB raw, 573 KB with gzip
+  and 385 KB with Brotli.
 
 ## Check the result
 

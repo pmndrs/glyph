@@ -206,7 +206,32 @@ height, the measured `height` follows the lines laid out: under `'visible'` it c
 to the limit, and under `'clip'` it is the height of the lines that fit. See
 [Truncate text](/guides/layout/truncate).
 
-## 9. Check behavior that changes without a code change
+## 9. Rebake every font, with the OpenType features your text uses
+
+Every bake, with or without `--unicodes`, now keeps the common OpenType layout features: those a shaper applies by
+default (`liga`, `kern`, `calt`, `ccmp`, `locl`, `mark`, …), `frac`/`numr`/`dnom`, and the direction, vertical and
+complex-script features. Discretionary features (`smcp`, `c2sc`, `onum`, `lnum`, `tnum`, `pnum`, `zero`, `ssXX`,
+`cvXX`, `salt`, `swsh`, `dlig`, `case`, …) are dropped unless the bake asks for them. In 0.1.0 a whole-font bake kept
+every feature and a `--unicodes` bake silently dropped them.
+
+| 0.1.0 | 0.2.0 | Fix |
+| --- | --- | --- |
+| A whole-font bake kept every feature. | It keeps the common set. | Add the features your text enables: `--layout-features smcp,tnum`. |
+| A `--unicodes` bake dropped discretionary features, and `features` naming them did nothing. | The same common set as a whole-font bake; `--layout-features` adds more. | As above. |
+| Text naming a missing feature drew default glyphs. | Text that turns on a feature the bake dropped throws `GlyphInputError` on creation or update. | Rebake with the flag the message names. |
+
+```sh
+glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --layout-features tnum,zero --msdf
+glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features '*,-ss01' --msdf
+```
+
+`'*'` keeps every feature, and `-tag` removes one. Features shaping needs cannot be removed. Fonts baked before 0.2.0
+carry no record of what they dropped and never throw, so the error appears only after you rebake. Rebaked subsets also
+keep the font's `.notdef` glyph (a missing character draws the font's box where it drew nothing) and, for a font that
+kerns only through the legacy `kern` table, that table. See
+[Bake fonts](/guides/fonts/bake-fonts#keep-the-opentype-features-your-text-uses).
+
+## 10. Check behavior that changes without a code change
 
 Compare a few screens before and after. These differ with no edit on your side:
 
@@ -230,6 +255,14 @@ Compare a few screens before and after. These differ with no edit on your side:
   fetches that module if nothing else has.
 - `glyph bake --check` against an output that does not exist fails with `STALE_OUTPUT`, where it printed the file
   system's error.
+- Bitmap text drawn by `@pmndrs/glyph/typegpu`, `@pmndrs/glyph/three/typegpu` and the canonical
+  `@pmndrs/glyph/shaders/typegpu` fragment is filtered like `/three` and `/pixi3d`: a strike drawn between pixels or at
+  another size is smoothed where it was aliased. Text on its strike's own pixel grid is unchanged. Set
+  `bitmapFilter: 'nearest'` on the config to read the nearest texel; see
+  [Pixel-perfect bitmap text](/guides/fonts/pixel-perfect-bitmap).
+- Pixel snapping rounds a corner that lies exactly halfway between two pixels (to within 1/256 px) down instead of
+  through `round()`, so a strike quad at a whole-pixel position no longer stretches by a pixel. The decorations of a
+  snapped three.js or PixiJS 3D text snap with its glyphs.
 
 ## What is new
 
@@ -243,6 +276,11 @@ None of these require a change. They are listed because they replace patterns th
 - `TextGroup.batching` and the `msdfAtlas: 'msdf' | 'sdf'` config option.
 - `GlyphErrorBoundary` in `@pmndrs/glyph/react`.
 - `@pmndrs/glyph/pixi3d`: see [Use Glyph with PixiJS 3D](/guides/renderers/pixi3d).
+- `glyph bake --layout-features` and `layoutFeatures`: see [Bake fonts](/guides/fonts/bake-fonts).
+- `glyphFacts: true` on the three.js, TypeGPU and PixiJS 3D configs, for materials that read each glyph's layout index
+  and pen origin: see [Animate glyphs by index](/guides/scene/glyph-facts).
+- `bitmapFilter: 'linear' | 'nearest'` on the same configs, and `pixelSnapping` on TypeGPU and PixiJS 3D text: see
+  [Pixel-perfect bitmap text](/guides/fonts/pixel-perfect-bitmap).
 
 ## Verify the migration
 
@@ -272,6 +310,12 @@ These changes affect only code written against `@pmndrs/glyph/core`, `@pmndrs/gl
   resolved anchors or read measurements inside a setter does it in `prepared()` now.
 - No overflow value draws outside its box, so none marks a clip boundary: `clip` on an instance span and on a draw
   is always `undefined`, and a multi-column paragraph under `'clip'` is no longer split into one draw per column.
+- `TypeGpuBitmapPageLayout` in `@pmndrs/glyph/shaders/typegpu` has a second entry, a filtering `sampler`, and the
+  canonical `bitmapFragment` reads its page through it. A host that binds this layout supplies a sampler beside `page`
+  (`root.createSampler({ magFilter: 'linear', minFilter: 'linear' })`, or `'nearest'` for pixel art); a host that
+  replaces `bitmapCoverageSlot` is unaffected.
+- Every decoration program publishes the line's baseline as a one-float lane, `decorationSchema.buffers.baseline` on
+  `/core`, which a pixel-snapped decoration reads. Decorated text carries 4 more bytes per decoration row.
 - `controller.update()` no longer enters the engine and no longer throws engine status errors. During layout
   callbacks it throws `GlyphLayoutPhaseError` for a change to a layout input.
 
