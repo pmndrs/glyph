@@ -202,11 +202,11 @@ function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
 }
 
 function defaultThreeHandle(): Promise<ThreeHandle> {
+  // A handle made ready by any successful `glyph.init()` wins over an earlier attempt that rejected.
   const ready = getInitializedDefaultThreeHandle();
-  if (ready !== undefined) {
-    defaultThreeHandlePromise ??= Promise.resolve(ready);
-    return defaultThreeHandlePromise;
-  }
+  if (ready !== undefined) return Promise.resolve(ready);
+  // A rejected attempt is kept: components mounted later report it again without starting a new attempt. An
+  // application retries by awaiting `glyph.init()` itself and remounting.
   if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
   const initialization = glyph.init().then(() => {
     const initialized = getInitializedDefaultThreeHandle();
@@ -217,6 +217,10 @@ function defaultThreeHandle(): Promise<ThreeHandle> {
   return initialization;
 }
 
+/**
+ * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it
+ * reaches `onErrorCaptured` and `app.config.errorHandler` like a failed font load.
+ */
 function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> {
   const handle = shallowRef<ThreeHandle | undefined>(getInitializedDefaultThreeHandle());
   if (handle.value === undefined) {
@@ -224,11 +228,17 @@ function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> 
     onScopeDispose(() => {
       active = false;
     });
+    const failure = shallowRef<Readonly<{ error: unknown }>>();
+    watch(failure, (value) => {
+      if (value !== undefined) throw value.error;
+    });
     void defaultThreeHandle().then(
       (value) => {
         if (active) handle.value = value;
       },
-      () => undefined,
+      (error: unknown) => {
+        if (active) failure.value = Object.freeze({ error });
+      },
     );
   }
   return handle;

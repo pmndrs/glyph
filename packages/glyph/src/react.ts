@@ -244,6 +244,8 @@ let nextHandleId = 1;
 let nextDefaultRootId = 1;
 let defaultThreeHandleValue: ThreeHandle | undefined;
 let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
+/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
+let failedDefaultThreeHandle: Promise<ThreeHandle> | undefined;
 let defaultThreeHandleReady:
   | (Promise<ThreeHandle> & { readonly status: 'fulfilled'; readonly value: ThreeHandle })
   | undefined;
@@ -465,6 +467,10 @@ export interface GlyphErrorBoundaryProps {
  * An error boundary to place inside a canvas, around Text. A prop that is not valid input throws from the
  * Text's setter while React commits; without a boundary inside the canvas that error unmounts the whole canvas.
  * With this one, only the subtree it wraps is replaced by `fallback`.
+ *
+ * A failed `glyph.init()` that Text started itself also lands here, once: re-rendering keeps showing `fallback`
+ * without retrying, and `reset` starts one new attempt. An application with its own boundary retries by awaiting
+ * `glyph.init()` itself before remounting the subtree.
  */
 export class GlyphErrorBoundary extends Component<
   GlyphErrorBoundaryProps,
@@ -473,6 +479,8 @@ export class GlyphErrorBoundary extends Component<
   override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
 
   readonly #reset = (): void => {
+    // A failed Glyph initialization is retried by the remount this reset starts, once.
+    forgetFailedDefaultThreeHandle();
     this.setState({ failure: undefined });
   };
 
@@ -522,8 +530,22 @@ function defaultThreeHandle(): Promise<ThreeHandle> {
     if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
     return initialized;
   });
+  // A rejected attempt keeps its identity: `use()` throws it to the error boundary, and a re-render throws the same
+  // promise again instead of starting a silent retry. Only an explicit reset forgets it (and a later successful
+  // `glyph.init()` makes the handle ready, which takes precedence above). This derived promise always fulfills.
+  initialization.then(undefined, () => {
+    if (defaultThreeHandlePromise === initialization) failedDefaultThreeHandle = initialization;
+  });
   defaultThreeHandlePromise = initialization;
   return initialization;
+}
+
+/** Lets the next render start a new initialization attempt after the default handle's attempt failed. */
+function forgetFailedDefaultThreeHandle(): void {
+  if (failedDefaultThreeHandle !== undefined && defaultThreeHandlePromise === failedDefaultThreeHandle) {
+    defaultThreeHandlePromise = undefined;
+  }
+  failedDefaultThreeHandle = undefined;
 }
 
 function assertUsableHandle(handle: ThreeHandle): void {
