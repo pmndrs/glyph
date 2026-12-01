@@ -6,7 +6,7 @@ sourcecode: packages/glyph/src/three/text.ts
 ---
 
 <link rel="stylesheet" href="/docs/assets/explainer.css" />
-<script type="module" src="/docs/assets/explainer.js"></script>
+<script async type="module" src="/docs/assets/explainer.js"></script>
 <glyph-explainer-root id="scenes" data-explainer-page="scene" posters="/examples/thumbnails/" max-slots="2" max-dpr="1.5" opaque />
 
 A scene with hundreds of labels should not cost hundreds of draw calls. Texts created from one root already share buffers; a `TextGroup` adds a common parent with shared presentation and decides where draws may merge. This guide groups labels, checks how many draws they produce, and orders text that overlaps.

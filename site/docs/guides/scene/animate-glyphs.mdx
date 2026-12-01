@@ -6,7 +6,7 @@ sourcecode: packages/glyph/src/three/glyphs.ts
 ---
 
 <link rel="stylesheet" href="/docs/assets/explainer.css" />
-<script type="module" src="/docs/assets/explainer.js"></script>
+<script async type="module" src="/docs/assets/explainer.js"></script>
 <glyph-explainer-root id="scenes" data-explainer-page="motion" posters="/examples/thumbnails/" max-slots="2" max-dpr="1.5" opaque />
 
 Layout places glyphs; it does not animate them. To move letters independently, `text.split()` copies the paragraph's drawable glyphs into a `Glyphs` object that holds one matrix per glyph. You write the matrices; the source text is not affected.
