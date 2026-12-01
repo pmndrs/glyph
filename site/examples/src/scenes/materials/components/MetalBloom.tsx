@@ -1,4 +1,4 @@
-import { useRenderPipeline } from '@react-three/fiber/webgpu';
+import { useRenderPipeline } from '@react-three/tsl';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 
 /** A restrained finishing pass: bright highlights glow without washing out the metal. */
