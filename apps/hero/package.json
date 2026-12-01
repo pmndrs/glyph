@@ -14,7 +14,8 @@
     "lint": "oxlint --deny-warnings .",
     "poster": "node ./scripts/poster.mts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify": "node ./scripts/verify.mts"
   },
   "dependencies": {
     "@pmndrs/glyph": "workspace:*",
