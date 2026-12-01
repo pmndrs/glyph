@@ -5,6 +5,7 @@ import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 import { msdfShader as typeGpuMsdfShader } from '../../packages/glyph/src/three/typegpu/internal/msdf-shader.js';
 import { comparePixelReadbacks } from './renderer/pixel-readback-comparison.ts';
+import { measureVertexPlacementError } from './renderer/raster-vertex-grid.ts';
 
 const msdfShader =
   new URLSearchParams(location.search).get('shaders') === 'typegpu' ? typeGpuMsdfShader : stableMsdfShader;
@@ -93,9 +94,18 @@ export interface MsdfDistanceProof {
   readonly distanceCoverageMatches: boolean;
   readonly distanceCoverageMaxDelta: number;
   readonly glowPixelsOutsideCoverage: number;
+  /** Channels the default material's trimmed quads changed against untrimmed ones, and the bound they met. */
+  readonly trimChangedChannels: number;
+  readonly trimChannelTolerance: number;
+  readonly trimMaxDelta: number;
+  /** Farthest the rasterizer placed a vertex from its ideal position, in pixels. */
+  readonly vertexPlacementError: number;
 }
 
-/** A real font material reproduces canonical fill, then uses the unclamped field to light pixels outside it. */
+/**
+ * A real font material reproduces canonical fill, then uses the unclamped field to light pixels outside it. The
+ * default material's trimmed quads are held to the same fill within what the rasterizer's vertex placement allows.
+ */
 export async function proveMsdfDistanceMaterial(
   renderer: THREE.WebGPURenderer,
   scene: THREE.Scene,
@@ -106,7 +116,28 @@ export async function proveMsdfDistanceMaterial(
   const distanceSamples = await proveDistanceSamples(renderer);
   const previousMaterial = text.material;
   const baseline = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
+  const vertexPlacementError = await measureVertexPlacementError(renderer);
   try {
+    // A caller's material draws each glyph's whole atlas cell; the default material draws quads trimmed to the ink.
+    // The caller-material comparisons below therefore start from the default graph handed back unchanged, which
+    // has their geometry, so each is exact on every rasterizer.
+    text.material = defineTextMaterial((context) => context.createDefaultMaterial());
+    await renderer.renderAsync(scene, camera);
+    const canonical = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
+
+    // Trimming moves a quad's corners without moving the picture, so the two renders differ only by where the
+    // rasterizer places those corners and by byte rounding. A corner sits within the measured placement error of
+    // its ideal on each axis, the two renders within twice that of each other, and coverage rises by at most one
+    // per screen pixel along the edge normal: at most 255 * 2 * sqrt(2) * error, plus one for rounding two values.
+    // That is 1 where vertices keep 8 sub-pixel bits or more and 23 on a 4-bit rasterizer such as SwiftShader.
+    const trimChannelTolerance = Math.floor(1 + 255 * 2 * Math.SQRT2 * vertexPlacementError);
+    const trim = comparePixelReadbacks(canonical, baseline, trimChannelTolerance);
+    if (!trim.matches) {
+      throw new Error(
+        `trimmed MSDF quads changed canonical fill pixels: ${String(trim.changedChannels)} channels, max delta ${String(trim.maxChannelDelta)} > ${String(trimChannelTolerance)} (vertex placement error ${String(vertexPlacementError)} px)`,
+      );
+    }
+
     text.material = defineTextMaterial((context) => {
       const material = context.createDefaultMaterial();
       if (context.kind === 'glyph' && context.format === msdf.id) {
@@ -116,12 +147,9 @@ export async function proveMsdfDistanceMaterial(
     });
     await renderer.renderAsync(scene, camera);
     const reconstructed = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
-    // Both paths produce an 8-bit render-target readback from separately compiled material graphs.
-    // WebGPU implementations may quantize an edge to an adjacent byte or choose the neighboring
-    // sample at a triangle edge. The independent constant-atlas samples above prove the distance
-    // fields numerically; this integration comparison permits no more than one RGB edge pixel per
-    // glyph while still rejecting a distributed material mismatch.
-    const coverage = comparePixelReadbacks(baseline, reconstructed, 1, text.measure().glyphCount * 3);
+    // The independent constant-atlas samples above prove the distance fields numerically; this proves a real font
+    // material built from them is the canonical fill, byte for byte.
+    const coverage = comparePixelReadbacks(canonical, reconstructed, 0);
     if (!coverage.matches) {
       throw new Error(
         `MSDF distance reconstruction changed canonical fill pixels: ${String(coverage.changedChannels)} channels, max delta ${String(coverage.maxChannelDelta)}`,
@@ -142,9 +170,11 @@ export async function proveMsdfDistanceMaterial(
       await renderer.renderAsync(scene, camera);
       const sided = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
       if (drawsGlyphs) {
-        const facing = comparePixelReadbacks(baseline, sided, 1, text.measure().glyphCount * 3);
+        const facing = comparePixelReadbacks(canonical, sided, 0);
         if (!facing.matches) {
-          throw new Error(`FrontSide MSDF text changed ${String(facing.changedChannels)} canonical channels`);
+          throw new Error(
+            `FrontSide MSDF text changed ${String(facing.changedChannels)} canonical channels, max delta ${String(facing.maxChannelDelta)}`,
+          );
         }
       } else {
         let white = 0;
@@ -168,7 +198,7 @@ export async function proveMsdfDistanceMaterial(
     const glow = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
     let glowPixelsOutsideCoverage = 0;
     for (let offset = 0; offset < glow.length; offset += 4) {
-      if (baseline[offset] === 0 && baseline[offset + 1] === 0 && baseline[offset + 2] === 0 && glow[offset]! > 8) {
+      if (canonical[offset] === 0 && canonical[offset + 1] === 0 && canonical[offset + 2] === 0 && glow[offset]! > 8) {
         glowPixelsOutsideCoverage += 1;
       }
     }
@@ -179,6 +209,10 @@ export async function proveMsdfDistanceMaterial(
       distanceCoverageMatches: coverage.matches,
       distanceCoverageMaxDelta: coverage.maxChannelDelta,
       glowPixelsOutsideCoverage,
+      trimChangedChannels: trim.changedChannels,
+      trimChannelTolerance,
+      trimMaxDelta: trim.maxChannelDelta,
+      vertexPlacementError,
     };
   } finally {
     text.material = previousMaterial;
