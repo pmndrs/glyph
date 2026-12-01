@@ -64,14 +64,20 @@ const SETTLE_FRAMES = 20;
  * frames a second on a 4K buffer, WebKit runs at 12 on the same GPU. So the
  * density is not fixed. When two windows of frames in a row run over the
  * display's budget, the canvas is given the density at which the same work
- * would fit, cost being proportional to pixels. It only ever goes down: a
- * density that went back up would cross the budget again and the picture
- * would pump.
+ * would fit, cost being proportional to pixels. It only ever goes down, with
+ * one exception: when lowering did not shorten the frames, the frames were
+ * never bound by pixels, and the density is put back once and left alone. It
+ * therefore comes to rest: at a density that fits, at the floor, or where it
+ * started.
  */
 function DensityGovernor({ density, lower }: { density: number; lower: (density: number) => void }) {
   const frames = useRef({ count: -WARM_UP_FRAMES, elapsed: 0, over: 0 });
+  /** The density and frame time the last lowering started from, until a window fits; and whether to stop for good. */
+  const attempt = useRef<{ density: number; mean: number } | undefined>(undefined);
+  const stopped = useRef(false);
   useFrame((_, delta) => {
     const window = frames.current;
+    if (stopped.current) return;
     // A frame this long is a hidden tab or a compile, not the cost of drawing.
     if (delta > 0.25) {
       window.count = -SETTLE_FRAMES;
@@ -87,9 +93,21 @@ function DensityGovernor({ density, lower }: { density: number; lower: (density:
     window.count = 0;
     window.elapsed = 0;
     window.over = mean > FRAME_BUDGET_MS ? window.over + 1 : 0;
-    if (window.over < 2 || density <= MIN_DENSITY) return;
+    if (window.over === 0) attempt.current = undefined;
+    if (window.over < 2) return;
+    // Frames that are no shorter at fewer pixels are not bound by pixels: the display refreshes slower than 60 Hz,
+    // or the browser is holding the page to 30 in a low power mode. Lowering again would only resize the canvas
+    // every second on the way to the floor, so the density that was given up is put back and the governor stops.
+    const tried = attempt.current;
+    if (tried !== undefined && mean > tried.mean * 0.85) {
+      stopped.current = true;
+      lower(tried.density);
+      return;
+    }
+    if (density <= MIN_DENSITY) return;
     window.count = -SETTLE_FRAMES;
     window.over = 0;
+    attempt.current = { density, mean };
     lower(Math.max(MIN_DENSITY, density * Math.sqrt(FRAME_BUDGET_MS / mean) * 0.95));
   });
   return null;
