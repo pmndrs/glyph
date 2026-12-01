@@ -466,15 +466,20 @@ Shared renderer development versions come from the `renderer` catalog in `pnpm-w
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
-`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`; 9.7.0 is the selected
-stable v9 baseline. The adapter imports the common R3F entry. R3F v9 applications provide an initialized
-`WebGPURenderer` through the async `gl` factory; v10 applications can also use `/webgpu`.
-Glyph registers named host constructors because v10's root and `/webgpu` entries share a catalogue but have
-separate factory-extension counters. Factory registration from both entries can otherwise replace Glyph's constructors.
-Until R3F shares its runtime across entries, mixing them adds about 41 kB gzip in the example application
-(verified with alpha.4 and canary.d91831d). Adapter-only package-size checks externalize peers; the production
-R3F hello-world measurement includes the complete consumer graph so pull-request comparisons expose this cost.
-The v10 alpha.4 baseline supports the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
+`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
+and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
+develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
+catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
+R3F v9 applications provide an initialized `WebGPURenderer` through the async `gl` factory. From alpha.6 the v10 root
+entry renders with `WebGPURenderer` by default, takes a renderer factory or options through `renderer`, and throws
+on `gl` (which belongs to `/legacy`); `/webgpu` still works but is deprecated and goes away in the first beta, so the
+example application and benches import the root entry.
+Glyph registers named host constructors because v10's root and `/webgpu` entries shared a catalogue but had
+separate factory-extension counters through alpha.4, so factory registration from both entries could replace Glyph's
+constructors. Alpha.6 builds every entry from one shared core module; the named registration stays for the alpha.4
+floor. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
+complete consumer graph.
+Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4.
 
@@ -482,7 +487,9 @@ overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operation
 tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
 source/declaration fixtures, shader generation, and React lifecycles. V10 checks exercise both the root and `/webgpu`
-entries. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. The check is
+manual (no CI job runs it); on 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+`--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
 using Playwright Chromium. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
@@ -976,7 +983,10 @@ listeners on its ancestors; a `Glyphs`, which no root tracks, compares whether s
 matrix visit (an ancestor walk, only once any scope has opted out), so a deeper ancestor moving into or out of an
 opted-out `TextGroup` is seen. `benchmark:frustum-culling` proves culled and unculled
 pixels identical on both backends, including a displacing material at its declared maximum, with half that padding
-as a pixel-detected negative control.
+as a pixel-detected negative control. Its R3F lane drives the same oracle through Fiber's frame loop and
+`@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
+siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
+on a fresh renderer, in both transform modes.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,
