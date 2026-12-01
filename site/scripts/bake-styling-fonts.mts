@@ -8,7 +8,7 @@ import { bakeFont } from '@pmndrs/glyph/bake';
 import { BIDI_TEXT } from '../examples/src/scenes/text-bidi/config.ts';
 import { CJK_TEXT } from '../examples/src/scenes/text-cjk-line-breaking/config.ts';
 import { LANGUAGE_TEXT } from '../examples/src/scenes/text-language-shaping/config.ts';
-import { SERIF_MSDF } from '../examples/src/scenes/text-opentype-features/config.ts';
+import { LAYOUT_FEATURES, SERIF_MSDF } from '../examples/src/scenes/text-opentype-features/config.ts';
 
 /**
  * The fonts the text-styling guides' scenes draw with, each baked to exactly
@@ -17,8 +17,9 @@ import { SERIF_MSDF } from '../examples/src/scenes/text-opentype-features/config
  *
  * - Amiri: Arabic for the bidirectional and language scenes, a Slug subset.
  * - M PLUS 1p: Japanese for the line-breaking scene, a Slug subset.
- * - Source Serif 4: baked whole so discretionary OpenType features survive,
- *   with an MSDF raster narrowed to the glyphs the features scene shapes to.
+ * - Source Serif 4: baked whole, with the discretionary OpenType features the
+ *   features scene enables added to the common set, and an MSDF raster
+ *   narrowed to the glyphs that scene shapes to.
  */
 const site = resolve(dirname(new URL(import.meta.url).pathname), '..');
 const fixtures = resolve(site, '../benches/fixtures/fonts');
@@ -42,6 +43,7 @@ const jobs = [
     license: [resolve(fixtures, 'amiri-1.002/OFL.txt'), 'amiri-OFL.txt'],
     unicodeRanges: codePoints(`${BIDI_TEXT} ${LANGUAGE_TEXT}`),
     rasters: slug,
+    layoutFeatures: undefined,
   },
   {
     id: 'mplus1p-cjk',
@@ -49,13 +51,15 @@ const jobs = [
     license: [resolve(assets, 'mplus1p-OFL.txt'), 'mplus1p-OFL.txt'],
     unicodeRanges: codePoints(CJK_TEXT),
     rasters: slug,
+    layoutFeatures: undefined,
   },
   {
     id: 'source-serif-features',
     input: resolve(fixtures, 'source-serif-4.005/SourceSerif4-Regular.ttf'),
     license: [resolve(fixtures, 'source-serif-4.005/OFL.md'), 'source-serif-OFL.txt'],
-    // No unicodeRanges: subsetting would drop smcp, onum and zero.
+    // No unicodeRanges: a whole bake keeps the source's glyph IDs, which the raster coverage names.
     unicodeRanges: undefined,
+    layoutFeatures: LAYOUT_FEATURES,
     rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: SERIF_MSDF }],
   },
 ] as const;
@@ -67,6 +71,7 @@ for (const job of jobs) {
     output,
     font: { fontFaceIndex: 0 },
     ...(job.unicodeRanges === undefined ? {} : { unicodeRanges: job.unicodeRanges }),
+    ...(job.layoutFeatures === undefined ? {} : { layoutFeatures: [...job.layoutFeatures] }),
     rasters: job.rasters,
   });
   await copyFile(job.license[0], resolve(out, job.license[1]));
