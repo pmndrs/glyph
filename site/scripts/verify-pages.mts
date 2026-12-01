@@ -8,7 +8,19 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 
-import { engines, gpuCounters, inkShare, instrument, launch, serve, SITE, watch, type Engine } from './browser.mts';
+import {
+  engines,
+  frameFaults,
+  gpuCounters,
+  inkShare,
+  instrument,
+  launch,
+  serve,
+  SITE,
+  watch,
+  watchFrames,
+  type Engine,
+} from './browser.mts';
 
 /**
  * Every route of the built site in a GPU-enabled Chromium and in WebKit. The landing page (`/`), the docs entry (`/docs/`), the
@@ -16,6 +28,8 @@ import { engines, gpuCounters, inkShare, instrument, launch, serve, SITE, watch,
  * no failed request. Every docs page that declares an explainer root is then driven:
  *
  * - each proxy on the page goes live when scrolled into view, and its canvas shows more than the ground colour;
+ * - for the next ninety animation frames every proxy on the page shows one scene at one size: no frame from
+ *   another scene, no change of state, no blank frame, and no two pictures taking turns;
  * - the page fetched the section tables its root names and no other, and only scenes it embeds;
  * - one GPU device served the page;
  * - nothing was logged as an error and no request failed.
@@ -28,6 +42,7 @@ const [outArgument, ...only] = process.argv.slice(2).filter((argument) => argume
 const ROOT = resolve(outArgument ?? resolve(SITE, '.cache/verify-pages'));
 const DOCS = resolve(SITE, 'docs');
 const PORT = 4392;
+const WATCH_FRAMES = 90;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
 interface PageReport {
@@ -173,6 +188,12 @@ async function verify(engine: Engine): Promise<boolean> {
           const share = await inkShare(proxy).catch(() => 0);
           if (share <= 0.001)
             failures.push(`${route}: scene "${scenes[index]}" is blank (${(share * 100).toFixed(2)}% ink)`);
+          // Then it is watched frame by frame: one scene, one size, no picture taking turns with another.
+          for (const watched of await watchFrames(page, WATCH_FRAMES)) {
+            for (const fault of frameFaults(watched, { live: watched.state === 'live' })) {
+              failures.push(`${route}: with "${scenes[index]}" in view, "${watched.scene}" ${fault}`);
+            }
+          }
         }
         await page.screenshot({ path: resolve(OUT, `${route.replaceAll('/', '--')}--${index}-${scenes[index]}.png`) });
       }

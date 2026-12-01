@@ -150,3 +150,126 @@ export const inkShare = (proxy: Locator) =>
     }
     return inked / (160 * 90);
   });
+
+/** What one proxy showed over a run of animation frames; see `watchFrames`. */
+export interface FrameWatch {
+  readonly scene: string;
+  /** `data-glyph-state` at the end, and how many times it changed. */
+  readonly state: string;
+  readonly stateChanges: number;
+  /** Frames the proxy was given during the run, and every scene one of them was rendered from. */
+  readonly frames: number;
+  readonly scenes: readonly string[];
+  /** Times the canvas's backing size changed. */
+  readonly resizes: number;
+  /** Samples that differed from the one before. */
+  readonly moving: number;
+  /** Samples that differed from the one before and matched the one before that: two pictures taking turns. */
+  readonly alternations: number;
+  /** Samples with no ink after a sample that had some, and samples that were not opaque. */
+  readonly blanks: number;
+  readonly transparent: number;
+}
+
+/**
+ * Watches every proxy that has been given a frame, for `frames` animation frames: its state, which scene each
+ * frame it was given came from, its canvas size, and the pixels of the canvas itself, read at 48 × 27.
+ *
+ * A scene may move or stand still, but once live it must be one scene, at one size, and its picture must not take
+ * turns with another: a sample that differs from the one before it and matches the one before that is two pictures
+ * alternating, which smooth motion never produces (there the sample two back is further away, not nearer).
+ */
+export const watchFrames = (page: Page, frames = 120) =>
+  page.evaluate(async (count) => {
+    type Watched = HTMLElement & { frameCount: number; frameScene: string | undefined };
+    const [width, height] = [48, 27];
+    const scratch = document.createElement('canvas');
+    scratch.width = width;
+    scratch.height = height;
+    const context = scratch.getContext('2d', { willReadFrequently: true })!;
+    const watched = [...document.querySelectorAll<Watched>('glyph-proxy')]
+      .filter((proxy) => proxy.frameCount > 0)
+      .map((proxy) => ({
+        proxy,
+        canvas: proxy.shadowRoot!.querySelector('canvas')!,
+        first: proxy.frameCount,
+        state: proxy.getAttribute('data-glyph-state') ?? '',
+        size: '',
+        scenes: new Set<string>(),
+        history: [] as Float32Array[],
+        inked: false,
+        totals: { stateChanges: 0, resizes: 0, moving: 0, alternations: 0, blanks: 0, transparent: 0 },
+      }));
+    const distance = (a: Float32Array, b: Float32Array) => {
+      let sum = 0;
+      for (let index = 0; index < a.length; index += 1) sum += Math.abs(a[index]! - b[index]!);
+      return sum / a.length;
+    };
+    for (let frame = 0; frame < count; frame += 1) {
+      await new Promise((next) => requestAnimationFrame(next));
+      for (const entry of watched) {
+        const { proxy, canvas, totals } = entry;
+        const state = proxy.getAttribute('data-glyph-state') ?? '';
+        if (state !== entry.state) totals.stateChanges += 1;
+        entry.state = state;
+        const size = `${canvas.width}x${canvas.height}`;
+        if (entry.size !== '' && size !== entry.size) totals.resizes += 1;
+        entry.size = size;
+        if (proxy.frameScene !== undefined) entry.scenes.add(proxy.frameScene);
+
+        context.clearRect(0, 0, width, height);
+        context.drawImage(canvas, 0, 0, width, height);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        const sample = new Float32Array(width * height);
+        let ink = 0;
+        let clear = 0;
+        for (let index = 0; index < sample.length; index += 1) {
+          const [red, green, blue, alpha] = [
+            pixels[4 * index]!,
+            pixels[4 * index + 1]!,
+            pixels[4 * index + 2]!,
+            pixels[4 * index + 3]!,
+          ];
+          sample[index] = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+          if (Math.max(red, green, blue) > 48) ink += 1;
+          if (alpha < 255) clear += 1;
+        }
+        if (clear > 0) totals.transparent += 1;
+        if (ink === 0 && entry.inked) totals.blanks += 1;
+        if (ink > 0) entry.inked = true;
+        const [before, twoBefore] = [entry.history.at(-1), entry.history.at(-2)];
+        if (before !== undefined) {
+          const step = distance(sample, before);
+          if (step > 0.02) totals.moving += 1;
+          if (twoBefore !== undefined && step > 0.3 && distance(sample, twoBefore) < step * 0.25) {
+            totals.alternations += 1;
+          }
+        }
+        entry.history.push(sample);
+        if (entry.history.length > 2) entry.history.shift();
+      }
+    }
+    return watched.map(({ proxy, first, state, scenes, totals }) => ({
+      scene: proxy.getAttribute('data-scene') ?? 'default',
+      state,
+      frames: proxy.frameCount - first,
+      scenes: [...scenes],
+      ...totals,
+    }));
+  }, frames) as Promise<FrameWatch[]>;
+
+/** The ways a watched proxy broke the rule; empty when it showed one steady scene. */
+export function frameFaults(watched: FrameWatch, expected: { readonly live: boolean }): string[] {
+  const faults: string[] = [];
+  if (watched.scenes.some((scene) => scene !== watched.scene))
+    faults.push(`was given frames of ${watched.scenes.join(', ')}`);
+  if (watched.stateChanges > 0) faults.push(`changed state ${watched.stateChanges} time(s), ending ${watched.state}`);
+  if (watched.resizes > 0) faults.push(`its canvas was resized ${watched.resizes} time(s)`);
+  if (watched.alternations > 0) faults.push(`two pictures took turns on ${watched.alternations} frame(s)`);
+  if (watched.blanks > 0) faults.push(`${watched.blanks} blank frame(s)`);
+  if (watched.transparent > 0) faults.push(`${watched.transparent} frame(s) were not opaque`);
+  if (expected.live && watched.frames === 0) faults.push('was given no frame while live');
+  if (!expected.live && watched.frames > 0) faults.push(`was given ${watched.frames} frame(s) without a lease`);
+  if (!expected.live && watched.moving > 0) faults.push(`a held frame changed on ${watched.moving} sample(s)`);
+  return faults;
+}
