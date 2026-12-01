@@ -536,6 +536,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
         forceWebGL:
           this.hasAttribute('force-webgl') || new URLSearchParams(window.location.search).get('renderer') === 'webgl',
       });
+      // React Three Fiber leaves the shadow map of a renderer it is handed as it finds it.
+      this.#renderer.shadowMap.enabled = true;
     }
     const renderer = this.#renderer;
     if (!renderer) return undefined;
@@ -547,7 +549,6 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       frameloop: 'never',
       orthographic: false,
       renderer,
-      shadows: true,
       size: { height, left: 0, top: 0, width },
       scene: { background: null },
     });

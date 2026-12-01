@@ -1,4 +1,5 @@
-import { useFrame, useRenderPipeline } from '@react-three/fiber/webgpu';
+import { useFrame } from '@react-three/fiber/webgpu';
+import { useRenderPipeline } from '@react-three/tsl';
 import { useRef } from 'react';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import type { UniformNode } from 'three/webgpu';

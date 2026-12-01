@@ -20,4 +20,12 @@ describe('renderGlyphPresentation', () => {
 
     expect(render).toHaveBeenCalledWith('scene', 'camera');
   });
+
+  it('renders the scene directly before any scene has asked for a pipeline', () => {
+    const render = vi.fn();
+
+    renderGlyphPresentation({ render }, { camera: 'camera', scene: 'scene' });
+
+    expect(render).toHaveBeenCalledWith('scene', 'camera');
+  });
 });
