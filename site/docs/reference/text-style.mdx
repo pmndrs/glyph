@@ -99,8 +99,16 @@ span's characters, and `'auto'` has no effect. See [Bidirectional text](/guides/
 
 ### features
 
-OpenType features to apply or disable. A feature the font does not contain is ignored. On an inline span, the
-span's list replaces the inherited list. See [OpenType features](/guides/text/opentype-features).
+OpenType features to apply or disable. On an inline span, the span's list replaces the inherited list. See
+[OpenType features](/guides/text/opentype-features).
+
+A feature the source font never had is ignored. A feature the font's bake dropped is an error: a bake keeps only the
+common layout features unless `--layout-features` (`layoutFeatures`) adds more, and a style that turns on a dropped
+feature with any `value` other than `0` throws `GlyphInputError` when the text is created or updated, with `path`
+`['style', 'features', <n>]` and the message
+`feature '<tag>' was not baked into <family>; bake with --layout-features <tag> (layoutFeatures: ['<tag>'])`. Every font
+the style can resolve to is checked: the paragraph style against the paragraph's font stack and every span font, a span
+style against its own font stack. A font baked before 0.2.0 records nothing and never throws.
 
 ### decoration
 
@@ -304,6 +312,7 @@ In the messages, `<label>` is `Text style`, `span style`, `nested Text style` or
 | `<label> feature <n> start must be a u32` / `end must be a u32` | `RangeError` | As for `value`. |
 | `<label> feature <n> end must not precede start` | `RangeError` | `end` is less than `start`. |
 | `<label> feature <n> (<tag>) must stay inside [<start>, <end>)` | `RangeError` | The feature's range leaves the range of its style. Checked again when the text changes length. |
+| `feature '<tag>' was not baked into <family>; bake with --layout-features <tag> (layoutFeatures: ['<tag>'])` | none (the `GlyphInputError` itself) | The feature is turned on and one of the fonts the style resolves to dropped it at bake time. `path` ends in `'features', <n>`. |
 | `<label> decoration must be an object` | `TypeError` | `decoration` is `null`, an array, or not an object. |
 | `<label> decoration underline must be boolean` (also `overline`, `lineThrough`) | `TypeError` | The flag is present and not a boolean. |
 | `<label> decoration style is invalid` | `TypeError` | `decoration.style` is not one of the five names. |

@@ -18,7 +18,9 @@ The command ships with the package. Run it through your package manager, for exa
    [Subset a font](/guides/fonts/subset-coverage).
 2. Pick the formats. `--msdf` suits most text, `--slug` large or zoomed text, `--bitmap` fixed pixel sizes. See
    [Raster formats](/explanation/formats).
-3. Run `glyph bake` with `--input`, `--output` and the format flags:
+3. List the discretionary OpenType features your text turns on, such as `smcp` or `tnum`. A bake drops them unless
+   it is asked to keep them; see [Keep the OpenType features your text uses](#keep-the-opentype-features-your-text-uses).
+4. Run `glyph bake` with `--input`, `--output` and the format flags:
 
 ```sh
 glyph bake --input Inter-Regular.ttf --output public/fonts/inter.font.glb \
@@ -47,6 +49,42 @@ With no format flag, MSDF with default settings is baked.
 > `bitmap({ strikes: [16, 32] })`; one baked with `--msdf em-size=32,pixel-range=6` loads with
 > `msdf({ emSize: 32, pixelRange: 6 })`. See [Load a font](/guides/fonts/load-a-font).
 
+## Keep the OpenType features your text uses
+
+Every bake, with or without `--unicodes`, keeps the common OpenType layout features: those a shaper applies without
+being asked (`liga`, `kern`, `calt`, `ccmp`, `locl`, `mark`, `mkmk`, …), `frac`/`numr`/`dnom`, and the direction,
+vertical and complex-script features. Discretionary features (`smcp`, `c2sc`, `onum`, `lnum`, `tnum`, `pnum`, `zero`,
+`ss01`–`ss20`, `cv01`–`cv99`, `salt`, `swsh`, `dlig`, `case`, …) are dropped with their alternate glyphs.
+
+Add the features your text enables with `--layout-features`:
+
+```sh
+glyph bake --input Inter-Regular.ttf --output public/fonts/inter.font.glb \
+  --unicodes U+0020-007E --layout-features tnum,zero --msdf
+```
+
+The value is a comma-separated list of tokens:
+
+| Token | Effect |
+| --- | --- |
+| `tag` or `+tag` | Keep this feature as well as the common set. |
+| `-tag` | Drop this feature from the set, for example `-liga`. |
+| `*` | Start from every feature the source font has instead of the common set. Only as the first token: `'*,-ss01'`. |
+
+Features that shaping needs to produce correct text (`ccmp`, `locl`, `rvrn`, `mark`, `mkmk`, `curs`, `rlig`, `rclt`,
+the direction features and every complex-script feature) cannot be removed; `-mark` fails the bake. A tag the font does
+not have is ignored, and the command lists it on stderr.
+
+Text whose style turns on a feature the bake dropped throws a `GlyphInputError` when the text is created or updated,
+and the message names the flag to add:
+
+```text
+feature 'smcp' was not baked into Inter; bake with --layout-features smcp (layoutFeatures: ['smcp'])
+```
+
+`{ tag, value: 0 }` never throws, and fonts baked before 0.2.0 carry no record of dropped features and never throw.
+See [OpenType features](/guides/text/opentype-features) for the text side.
+
 ## Name the output
 
 `--output` is optional. Without it the file is written beside the input with a URL-safe name and a `.glb` extension:
@@ -57,8 +95,8 @@ with `/fonts/Inter-Regular.ttf` requests `/fonts/Inter-Regular.font.glb` first.
 
 ## Skip work that is already done
 
-Running the same command again does not bake again. The command compares the source, the code points and the requested
-rasters with what the existing output records:
+Running the same command again does not bake again. The command compares the source, the code points, the layout
+features and the requested rasters with what the existing output records:
 
 ```sh
 public/fonts/inter.font.glb is up to date — every requested raster is already baked from this exact source
@@ -160,8 +198,9 @@ standard error with a code such as `dynamic-font-source` or `missing-font-source
 after baking the rest.
 
 > [!NOTE]
-> Discovery bakes the whole font: it has no code point selection, and it bakes on every run. For a subset, or to skip
-> unchanged fonts, bake each font directly with `--input` and `--unicodes`.
+> Discovery bakes the whole font with the common layout features: it has no code point or feature selection, and it
+> bakes on every run. For a subset, extra features, or to skip unchanged fonts, bake each font directly with
+> `--input`, `--unicodes` and `--layout-features`.
 
 Direct font options and discovery options cannot be combined in one command.
 
@@ -180,6 +219,7 @@ const report = await bakeFont({
   output: 'public/fonts/inter.font.glb',
   font: { fontFaceIndex: 0 },
   unicodeRanges: [{ start: 0x20, end: 0x7e }],
+  layoutFeatures: ['tnum', 'zero'],
   rasters: [
     { baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [16, 32] } },
     { baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 32, pixelRange: 6 } },
@@ -194,6 +234,8 @@ console.log(report.execution.outputs.map(({ file, bytes }) => `${file}: ${bytes}
 - The output file exists and the command exited with status 0.
 - `await face.formats()` in the application lists the formats you baked.
 - `--json` prints the full report, including each raster's size and the file's gzip and Brotli sizes.
+  `preparation.droppedLayoutFeatures` lists the source features the bake dropped, and
+  `preparation.missingLayoutFeatures` the added ones the font does not have.
 
 ## See also
 

@@ -11,8 +11,8 @@ sourcecode: packages/glyph/src/font-feature.ts
 
 An OpenType feature is a named set of glyph substitutions or position adjustments that a font carries, identified
 by a four-character tag: `liga` for ligatures, `smcp` for small capitals, `onum` for old-style figures. This guide
-turns features on and off with `TextStyle.features`, limits one to part of the text, and makes sure the baked font
-still contains the feature.
+turns features on and off with `TextStyle.features`, limits one to part of the text, and bakes the font with the
+features the text uses.
 
 <glyph-proxy fit="cover" root="scenes" data-scene="text-opentype-features" aria-label="Six rows of the same string set twice in Source Serif, with a feature off on the left and on on the right: ligatures, small capitals, old-style figures, slashed zero, fractions, and small capitals on one word" aspect="16 / 9" />
 
@@ -57,6 +57,9 @@ Common tags:
 
 The tags are the font's, not this library's. Any four printable ASCII characters are accepted, and which tags do
 anything depends on the font. Its specimen or documentation lists them.
+
+The features marked "No" are dropped by a bake unless it names them, and turning on a dropped feature throws. Bake
+the font with the features the text uses; see [Bake the features the text uses](#bake-the-features-the-text-uses).
 
 ## Turn a default feature off
 
@@ -112,44 +115,55 @@ three.createText({
 A span that states `features` replaces the paragraph's list for its range; the two lists are not merged. Repeat in
 the span any paragraph feature it should keep.
 
-## Make sure the font has the feature
+## Bake the features the text uses
 
-A feature the font does not contain does nothing. No error is thrown, because the tag is valid and the font simply
-has no rule for it. Two things decide whether the rule is there.
+A bake keeps only the common layout features unless it is asked for more. `liga`, `kern`, `calt`, `frac`, `locl`,
+`ccmp` and the other features a shaper applies on its own, plus every feature a script needs, are always there.
+Discretionary features (`smcp`, `onum`, `tnum`, `zero`, the stylistic sets `ssXX`, character variants `cvXX`, …) are
+dropped with their alternate glyphs, with or without a code-point subset. Name the ones the text turns on:
 
-**The source font.** Not every font has small capitals or old-style figures. Check the font's documentation.
-
-**The bake.** A bake without a code-point subset keeps every feature of the source font. A bake with a code-point
-subset (`--unicodes` on the command line, `unicodeRanges` in `bakeFont`) removes unused glyphs, and which features
-survive that depends on the build:
-
-> [!NOTE]
-> This describes the current build, and it is expected to change before 0.2.0 is final. Today a subset bake keeps
-> only the features a shaper applies without being asked, including `liga`, `kern`, `calt`, `locl`, `ccmp`, `mark`,
-> `mkmk` and `rlig`, and also `frac`, `numr` and `dnom`. It removes discretionary features such as `smcp`, `onum`,
-> `tnum`, `zero` and the stylistic sets, together with their alternate glyphs, and there is no bake option to choose
-> the features. A change to which features a subset keeps, with an option to name them, is pending. Check
-> [the result](#check-the-result) on your own font after you upgrade.
-
-Until then, to use a discretionary feature and still ship a small file, bake the whole font and narrow only the
-raster with the format's `coverage` option, which `msdf` and `bitmap` support. The scene above does this: Source Serif 4 is baked
-without a subset, and its MSDF atlas holds only the 40 glyphs the rows use. Coverage is part of the raster's
-identity, so the same value is passed when the font is loaded.
+```sh
+glyph bake --input SourceSerif4-Regular.ttf --output public/fonts/serif.font.glb \
+  --unicodes U+0020-007E --layout-features smcp,onum,zero --msdf
+```
 
 ```ts
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { msdfBaker } from '@pmndrs/glyph/bakers/msdf';
 
-// Glyph IDs of the source font: every glyph the text shapes to, with and without its features.
-const coverage = { glyphIds: [0, 1, 16, 30, 32, 33, 36, 42, 422, 1115, 1117, 1118, 1121] };
-
 await bakeFont({
   input: 'SourceSerif4-Regular.ttf',
   output: 'public/fonts/serif.font.glb',
   font: { fontFaceIndex: 0 },
-  rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { coverage } }],
+  unicodeRanges: [{ start: 0x20, end: 0x7e }],
+  layoutFeatures: ['smcp', 'onum', 'zero'],
+  rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 32, pixelRange: 6 } }],
 });
 ```
+
+`'*'` as the first token keeps every feature of the source font, and `-tag` removes one from the set. See
+[Bake fonts](/guides/fonts/bake-fonts#keep-the-opentype-features-your-text-uses) for the whole syntax.
+
+Text that turns on a feature its font's bake dropped throws a `GlyphInputError` when it is created or updated. The
+error's `path` points at the feature, for example `['style', 'features', 0]`, and the message names the flag:
+
+```text
+feature 'smcp' was not baked into Source Serif 4; bake with --layout-features smcp (layoutFeatures: ['smcp'])
+```
+
+Every font the style can reach is checked: a paragraph style against the paragraph's font stack and every span font,
+and a span style against its own fonts. Three cases never throw: `value: 0`, a tag the source font never had (the
+shaper has no rule for it and the text draws as if it were not set, as in CSS), and a font baked before 0.2.0, which
+does not record what it dropped.
+
+So when a feature does nothing, either the source font has no such feature (check its specimen or documentation),
+or the font was baked by an older package. [Check the result](#check-the-result) to tell.
+
+The scene above bakes Source Serif 4 with `layoutFeatures: ['smcp', 'onum', 'zero']` and no code-point subset, and
+narrows only its MSDF raster with the format's `coverage` option to the 40 glyphs the rows use. A substituted glyph,
+such as a small capital, has no code point of its own, so a raster limited by code points would not include it;
+`coverage` by glyph ID does. Coverage is part of the raster's identity, so the same value is passed when the font is
+loaded:
 
 ```ts
 import { glyph, msdf } from '@pmndrs/glyph';
@@ -158,8 +172,8 @@ const coverage = { glyphIds: [0, 1, 16, 30, 32, 33, 36, 42, 422, 1115, 1117, 111
 const Serif = glyph.fontFace('/fonts/serif.font.glb', { format: msdf({ coverage }) });
 ```
 
-Coverage by `glyphIds` is needed because a substituted glyph, such as a small capital, has no code point of its
-own. Keep the list complete: a glyph outside the coverage has no raster and cannot be drawn. See
+Keep the list complete: a glyph outside the coverage has no raster and cannot be drawn. A bake without `--unicodes`
+keeps the source font's glyph IDs, so IDs read from `glyphs()` stay valid across rebakes. See
 [Subset coverage](/guides/fonts/subset-coverage) for the other ways to state coverage.
 
 ## Check the result

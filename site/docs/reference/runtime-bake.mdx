@@ -48,6 +48,7 @@ The request type is not exported by name; derive it as shown.
 | `bakedUrl` | `string` | none | The URL the baked file would have had. Informational. |
 | `cache` | `{ expiresAt: number }` | none | Allows the result to be stored in Cache Storage until `expiresAt` (milliseconds since the epoch). Without it, or with a time in the past, nothing is read from or written to the cache. |
 | `unicodeRanges` | `readonly { start: number; end: number }[]` | the whole font | Inclusive code point ranges to keep. Normalized before the bake. |
+| `layoutFeatures` | `readonly string[]` | the common set | OpenType layout features to keep, as `glyph bake --layout-features` tokens: `'tag'` or `'+tag'` adds, `'-tag'` removes, `'*'` (first only) starts from every feature. See [CLI reference](/reference/cli). Normalized before the bake; an invalid token rejects with `TypeError`. |
 | `rasters` | `readonly { kind, extension, version, rasterKey, descriptor }[]` | none | The rasters to bake into the result. Each entry identifies a format and its canonical descriptor. Only `bitmap`, `msdf` and `slug` are baked in the worker. |
 | `signal` | `AbortSignal` | none | Aborts the request. |
 | `onProgress` | `(progress: BakeProgress) => void` | none | Called with progress events. |
@@ -123,7 +124,7 @@ baking and stores the result afterwards.
 | Aspect | Value |
 | --- | --- |
 | Storage | The Cache Storage API (`caches`), in a cache whose name includes the font format version and the baker version. An upgrade of either starts a new cache. |
-| Key | A fingerprint of the source bytes, the face index, the Unicode ranges and the raster list. |
+| Key | A fingerprint of the source bytes, the face index, the Unicode ranges, the layout features and the raster list. |
 | Lifetime | Until `expiresAt`. Expired or damaged entries are deleted when read. |
 | Availability | Only on `http:` and `https:` origins where `caches` exists. Otherwise the bake runs without a cache. |
 | Failures | A storage error never fails the bake. |
@@ -139,7 +140,8 @@ When `load()` runs on a `FontFace` whose source is a source font, the loader:
 1. Requests the sibling `.font.glb`, if the source is a URL. A hit ends here.
 2. Imports this entry. A failed import rejects `load()` with `GlyphFontError` `RUNTIME_BAKER_UNAVAILABLE`.
 3. Calls `bakeFontInWorker` with the source bytes and a `rasters` entry for each declared `bitmap`, `msdf` and `slug`
-   format. It passes no `onProgress` and no `unicodeRanges`.
+   format. It passes no `onProgress`, no `unicodeRanges` and no `layoutFeatures`, so the font keeps the common layout
+   features only.
 4. Registers the returned bytes as the font.
 
 A declared format that is not one of the three built-in formats is baked on the main thread through that format's

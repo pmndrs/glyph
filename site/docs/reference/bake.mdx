@@ -36,8 +36,8 @@ Path parameters accept a string path or a `file:` `URL`. Another URL scheme thro
 
 ## bakeFont()
 
-Bakes one font: reads the source, optionally reduces it to a Unicode selection, bakes the shaping data and each
-requested raster, validates the result and writes the output files.
+Bakes one font: reads the source, prepares it (reduces it to the Unicode selection, if any, and to the kept layout
+features), bakes the shaping data and each requested raster, validates the result and writes the output files.
 
 ```ts
 import { bakeFont } from '@pmndrs/glyph/bake';
@@ -64,6 +64,7 @@ const report = await bakeFont({
 | `output` | `string \| URL` | required | The main output file. Must not be the input. |
 | `font` | `{ fontFaceIndex: number; outlines?: boolean }` | required | `fontFaceIndex`: the face of a collection, 0 for a single font. `outlines`: also store glyph outlines (default `false`). |
 | `unicodeRanges` | `readonly { start: number; end: number }[]` | the whole font | Inclusive code point ranges to keep. The source is reduced to them, and to the glyphs shaping needs for them, before baking. |
+| `layoutFeatures` | `readonly string[]` | the common set | OpenType layout features to keep, as tokens: `'tag'` or `'+tag'` adds, `'-tag'` removes, `'*'` (first only) starts from every feature of the source. The same grammar and shaping floor as [`--layout-features`](/reference/cli#layout-features). An invalid token rejects with `TypeError`; removing a floor feature rejects with `FontBakeError`. |
 | `rasters` | readonly array of [raster plans](#raster-plans) | `[]` | The rasters to bake. With none, the output holds shaping data only and cannot draw text. |
 | `signal` | `AbortSignal` | none | Aborts the bake. Checked between phases and before files are written. |
 
@@ -204,6 +205,7 @@ const { fresh, reason } = await fontIsUpToDate({
 | `fontFaceIndex` | `number` | required | The face that would be baked. |
 | `outlines` | `boolean` | `false` | Whether the bake would store outlines. |
 | `unicodeRanges` | `readonly { start: number; end: number }[]` | none | The Unicode selection that would be applied. |
+| `layoutFeatures` | `readonly string[]` | none (the common set) | The layout-feature tokens that would be applied. |
 | `rasters` | `readonly { rasterKey: string; kind: string; version: number }[]` | required | The identity of every raster that would be baked. |
 | `split` | `boolean` | required | Whether rasters would be written as separate files. |
 
@@ -214,10 +216,12 @@ output). For a complete check use `glyph bake`, which reports `up to date`, or `
 ### Return value: FontFreshness
 
 `{ fresh: boolean; reason: string }`. `reason` is a sentence for a log, for example `no font at the output path`,
-`the source font, face, or unicode ranges changed`, or
+`the source font, face, unicode ranges, or layout features changed`,
+`the font records different dropped layout features`, or
 `every requested raster is already baked from this exact source`.
 
-`fresh` is `true` only when the source fingerprint, the core baker version, the presence of outlines, the exact set
+`fresh` is `true` only when the source fingerprint (of the source after the Unicode and layout-feature selection), the
+core baker version, the recorded list of dropped layout features, the presence of outlines, the exact set
 of rasters, each raster's compatibility fingerprint and the packaging all match. A missing or unparsable output is
 not fresh; it does not throw. A missing input rejects with a file system error.
 
@@ -276,7 +280,7 @@ Returned by `bakeFont` and printed by `glyph bake --json`. Sizes are in bytes.
 | `rasters` | array | One entry per raster: `kind`, `metadataBytes`, `serializedBytes` (its size in the file), `gpuBytes` (its texture memory), and `pages` (`width`, `height`, `format`, `gpuBytes`, `encodedBytes` per atlas page). |
 | `containers` | array | One entry per output file: `artifactId`, `role` (`'font'` or `'raster'`), `jsonBytes`, `paddingBytes`, `totalBytes`. |
 | `transport` | array | Three entries per output file: its size as `format` `'raw'`, `'gzip'` (level 9) and `'brotli'` (quality 11). |
-| `preparation` | `PreparedFontReport`, optional | Present when `unicodeRanges` was given: `sourceBytes`, `preparedBytes`, `glyphCount`, `fingerprint`. |
+| `preparation` | `PreparedFontReport`, optional | How the source was prepared before baking: `sourceBytes`, `preparedBytes`, `glyphCount`, `fingerprint`, and, when not empty, `droppedLayoutFeatures` (source features the bake did not keep; the file records them) and `missingLayoutFeatures` (added features the source does not have). Every bake prepares its source; it is absent only when a face too large to prepare is kept whole (warning `LAYOUT_FEATURES_KEPT`). |
 | `execution` | `NodeBakeExecutionReport` | Timings, memory and the files written. |
 
 `NodeBakeExecutionReport`:

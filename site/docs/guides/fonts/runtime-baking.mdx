@@ -18,6 +18,7 @@ shows the two ways in, what the bake costs, and when not to use it.
 | Download | The `.font.glb`, already subset | The whole source font, the baker (JavaScript and WebAssembly) and a worker |
 | Time to first text | Fetch and decode | Fetch, then bake every glyph of the font |
 | Subsetting | `--unicodes` | Not available through `glyph.fontFace` |
+| Discretionary OpenType features (`smcp`, `tnum`, …) | `--layout-features` | Not available through `glyph.fontFace`: the common set only |
 | Use for | Every font you know at build time | User-supplied fonts, quick experiments |
 
 Bake ahead of time whenever the font is known when you build.
@@ -134,6 +135,10 @@ bytes and the requested rasters.
   unbundled or bake ahead of time.
 - Collections (`.ttc`, `.otc`): the runtime path bakes face 0.
 - Glyph outlines (`--outlines`) are not kept by a runtime bake.
+- A runtime bake through `glyph.fontFace` keeps the common OpenType layout features only, as `glyph bake` does without
+  `--layout-features`. Text that turns on a discretionary feature such as `smcp` throws a `GlyphInputError`. Bake that
+  font ahead of time with `--layout-features`, or call [`bakeFontInWorker`](/reference/runtime-bake) with
+  `layoutFeatures`.
 
 ## Report progress with the worker host
 

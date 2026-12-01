@@ -66,9 +66,17 @@ await bakeFont({
 });
 ```
 
-A character outside the subset has no glyph in the font. It shapes to the font's missing-glyph glyph (`.notdef`) and
-counts in `measure().missingGlyphCount`, or falls through to the next font of a
+A character outside the subset has no glyph in the font. It shapes to the font's missing-glyph glyph (`.notdef`),
+which every bake keeps, so it draws the font's box as a whole-font bake does, and counts in
+`measure().missingGlyphCount`; or it falls through to the next font of a
 [fallback stack](/guides/fonts/fallback-stacks).
+
+A subset limits characters, not OpenType features. A subset bake and a whole-font bake keep the same layout features
+for the same code points: the common set, plus whatever `--layout-features` adds. Discretionary features such as
+`smcp` or `tnum` need `--layout-features` in either case; see
+[Bake fonts](/guides/fonts/bake-fonts#keep-the-opentype-features-your-text-uses). A font that kerns only through the
+legacy `kern` table (Times New Roman, Verdana and other older faces) keeps that table in a subset and kerns as the
+whole font does.
 
 ### Find the code points you need
 

@@ -54,6 +54,7 @@ mixed; `--json` and `--help` are valid in both.
 | `--output` | path | Beside the input, URL-safe name, `.glb` extension | Output file. `My Font.ttf` becomes `my-font.glb`: the name is lowercased, accents are removed and every run of other characters becomes `-`. Must not be the input file. |
 | `--font-face-index` | integer, 0 or more | `0` | Which face of a collection (TTC, OTC) to bake. |
 | `--unicodes` | set | the whole font | Code points to keep. Comma-separated `U+XXXX` values and `U+XXXX-YYYY` ranges (the second `U+` is optional), 1 to 6 hex digits, ascending within a range, at most `U+10FFFF`. The source is reduced to these code points and the glyphs shaping needs for them before anything is baked. |
+| `--layout-features` | tokens | the common set | OpenType layout features to keep, comma-separated, with or without `--unicodes`. See [Layout features](#layout-features). |
 | `--outlines` | flag | off | Also store every glyph's outline, for `outlineAt()` on `glyphs()` and `readGlyphs()`. |
 | `--glyph-map` | path | none | Also write a JSON object from glyph name to code point, for the named glyphs in the selected Unicode set, sorted by name. |
 
@@ -93,10 +94,47 @@ Any combination may be given, each once. With none, MSDF with default settings i
 | `--asset-root` | path, repeatable | `public` (when it exists) | Directories in which a declaration's URL path is looked up. |
 | `--output-root` | path | beside each source | Directory to write outputs under, keeping each source's path relative to its asset root. |
 
+### Layout features
+
+Every bake keeps the common set of OpenType layout features unless `--layout-features` changes it: the features a
+shaper applies without being asked (`liga`, `clig`, `calt`, `kern`, `ccmp`, `locl`, `rvrn`, `mark`, `mkmk`, `curs`,
+`rlig`, `rclt`, …), `frac`, `numr` and `dnom`, the direction and vertical features, and the features of every
+complex-script shaper. It is the same set with and without `--unicodes`. A bake without `--unicodes` keeps the
+source's glyph IDs and its legacy `kern` table; a subset of a font that kerns only through the legacy `kern` table
+keeps that table too.
+
+| Token | Meaning |
+| --- | --- |
+| `*` | Start from every feature the source has. Only as the first token. |
+| `tag`, `+tag` | Add a four-character OpenType tag. |
+| `-tag` | Remove a tag. |
+
+Without `*` the set starts from the common set. Apart from `*`, the tokens are a set: order does not matter, repeats
+are ignored, and adding and removing the same tag is an error. Examples: `smcp,onum`, `'*'`, `'*,-ss01,-ss02'`,
+`-liga`. Quote `*` in a shell.
+
+The shaping floor cannot be removed. `-tag` on one of these fails the bake with exit status 1 and a `FontBakeError`
+that names the feature (`layout feature 'mark' is required for correct script shaping and cannot be removed`): `ccmp`,
+`locl`, `rvrn`, `mark`, `mkmk`, `curs`, `rlig`, `rclt`, the direction features `ltra`, `ltrm`, `rtla`, `rtlm`, and every
+Arabic, Hangul, Indic, Tibetan, Khmer, Myanmar and Universal Shaping Engine feature (`init`, `medi`, `fina`, `isol`,
+`nukt`, `akhn`, `rphf`, `half`, `pres`, `abvs`, `blws`, …).
+
+An added tag the font does not have is ignored, and the command prints
+`--layout-features the font does not have, ignored: <tags>` to standard error. The file records the source features
+the bake dropped, and text that turns on one of them throws a `GlyphInputError` naming the tag and this flag. With
+`--json` the report lists them under `preparation.droppedLayoutFeatures`, and the ignored additions under
+`preparation.missingLayoutFeatures`.
+
+A face too large for the subsetter to rewrite its substitution table (the whole Basic Multilingual Plane of Noto Sans
+CJK) is kept as it is when neither `--unicodes` nor `--layout-features` is given: every feature and glyph stays,
+nothing is recorded as dropped, and the warning `LAYOUT_FEATURES_KEPT` is printed to standard error. With either option
+the same bake fails with `SUBSETTING_FAILED`.
+
 ### The up-to-date check
 
 In direct mode without `--check` or `--force`, the command first compares the request with the existing output and
-skips the bake when all of these match: the source bytes after applying `--unicodes` and `--font-face-index`, the
+skips the bake when all of these match: the source bytes after applying `--unicodes`, `--layout-features` and
+`--font-face-index`, the list of dropped layout features, the
 version of the core baker, whether outlines are stored, the exact set of rasters with their settings, each raster's
 format version, and the packaging (embedded or split). It then prints:
 
@@ -131,7 +169,7 @@ A call is recognized when it is `glyph.fontFace(...)` and `glyph` is imported fr
 | Source file | The path is resolved in each asset root; it must exist in one. |
 | No config, or no `format` | Bitmap with strikes 8 and 16, MSDF and Slug are baked. |
 | `format` | One format or a literal array. Each entry is a format key string (`'bitmap'`, `'msdf'`, `'slug'`), an imported format (`msdf`), or a call of one with literal options (`bitmap({ strikes: [16, 32] })`). |
-| Output | `<source name>.font.glb`, the font extension replaced, beside the source or under `--output-root`. All rasters are embedded. The whole font is baked (face 0, no Unicode selection). |
+| Output | `<source name>.font.glb`, the font extension replaced, beside the source or under `--output-root`. All rasters are embedded. The whole font is baked (face 0, no Unicode selection, the common layout features). |
 
 Declarations of the same source are merged into one output. A source may declare each format once.
 
@@ -170,6 +208,13 @@ glyph bake --input Inter-Regular.ttf --output inter.font.glb --bitmap 16,32 --ms
 
 # Basic Latin only
 glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --msdf
+
+# Basic Latin with tabular figures and a slashed zero
+glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --layout-features tnum,zero --msdf
+
+# Every feature except two stylistic sets, and no standard ligatures
+glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features '*,-ss01,-ss02' --msdf
+glyph bake --input Inter-Regular.ttf --output inter-noliga.font.glb --layout-features -liga --msdf
 
 # An icon subset with a name-to-code-point map
 glyph bake --input fa-solid-900.ttf --output icons.font.glb --unicodes U+F0E7,U+F135 --glyph-map icons.json --msdf

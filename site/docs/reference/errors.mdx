@@ -126,6 +126,8 @@ Thrown by:
   `insert` that is not a string.
 - A text longer than the config's `maxTextUnits` (default 65,536 UTF-16 code units), at `['text']`.
 - A setter that names a font that has been disposed, at `['font']`.
+- A style that turns on an OpenType feature the font's bake dropped, at `['style', 'features', <n>]`, with no `cause`.
+  The message names the flag to bake with; see [OpenType features](/guides/text/opentype-features).
 
 Root limits other than `maxTextUnits` throw plain `RangeError`.
 
