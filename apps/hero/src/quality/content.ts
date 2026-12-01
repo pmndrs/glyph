@@ -50,3 +50,8 @@ export const DEMOTE_AFTER = 2.5;
  * costs it one loop of finding out and not one step down and up in every loop.
  */
 export const RELAPSE_WITHIN = 90;
+/**
+ * Frames at the least resolution must be at least this much shorter than they were at the first step down, or the
+ * resolution was never what made them long. The page then takes its resolution back, once, and stops steering.
+ */
+export const HELPED_BY = 0.15;

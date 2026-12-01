@@ -15,6 +15,13 @@ export const Quality = trait({
    * shed again, so a page that cannot hold a resolution is not offered it twice.
    */
   ceiling: 1,
+  /** The smoothed frame interval when resolution was first shed, to judge whether shedding it shortened frames. */
+  shedFrom: 0,
+  /**
+   * The frame interval is not the resolution's doing, so the budget has stopped steering by it: a browser that
+   * shows half its display's frames, as one saving power does, is as slow at any resolution.
+   */
+  resigned: false as boolean,
   /** Seconds since resolution was last given back. A shed soon after one means that step was too much. */
   sinceRestore: Infinity,
   /** The visitor asked for less motion: no camera moves, no springs, no attract loop. */

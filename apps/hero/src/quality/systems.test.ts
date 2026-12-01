@@ -23,7 +23,8 @@ it('sheds resolution while frames run late, then asks for the lite tier, which a
     run(world, 2.5, 1 / 30);
     expect(world.get(Quality)!.scale).toBeLessThan(1);
     expect(world.get(Quality)!.tier).toBe('full');
-    run(world, 12, 1 / 30);
+    // Fewer pixels help, as they do when the GPU is the limit, but not enough.
+    run(world, 12, 1 / 45);
     expect(world.get(Quality)!.scale).toBe(LEAST_SCALE);
     expect(world.get(Quality)!.pendingTier).toBe('lite');
     expect(world.get(Quality)!.tier).toBe('full');
@@ -93,6 +94,31 @@ it("paces to a whole number of the display's frames, and never calls a slow disp
     run(world, 20, 1 / 30);
     expect(world.get(Quality)!.scale).toBe(1);
     expect(world.get(Quality)!.pendingTier).toBeUndefined();
+  } finally {
+    world.destroy();
+  }
+});
+
+it('takes its resolution back, once, when a browser starts showing half the frames whatever is drawn', () => {
+  const world = createWorld(Time, Quality);
+
+  try {
+    run(world, 5, 1 / 60);
+    // The browser begins saving power: thirty frames a second at any resolution.
+    const scales: number[] = [];
+
+    for (let elapsed = 0; elapsed < 240; elapsed += 1 / 30) {
+      world.set(Time, { delta: 1 / 30, raw: 1 / 30 });
+      budgetFrame(world);
+
+      const scale = Number(world.get(Quality)!.scale.toFixed(1));
+
+      if (scales.at(-1) !== scale) scales.push(scale);
+    }
+
+    expect(scales).toEqual([1, 0.9, 0.8, 0.7, 0.6, 1]);
+    expect(world.get(Quality)!.pendingTier).toBeUndefined();
+    expect(world.get(Quality)!.tier).toBe('full');
   } finally {
     world.destroy();
   }

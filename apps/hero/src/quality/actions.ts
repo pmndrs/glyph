@@ -10,6 +10,8 @@ export const qualityActions = createActions((world) => ({
       scale: 1,
       ceiling: 1,
       sinceRestore: Infinity,
+      shedFrom: 0,
+      resigned: false,
       overBudget: 0,
       underBudget: 0,
     });
