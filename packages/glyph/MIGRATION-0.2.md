@@ -229,9 +229,10 @@ TypeError: incompatible text shaper Wasm ABI: expected 2; unversioned legacy mod
 A module from a `0.1.0-canary` build made after the version export was added fails with
 `incompatible text shaper Wasm ABI: expected 2, received 1`.
 
-The rejection is final for that page or process. `glyph.initialized` stays `false`, and every later `glyph.init()`
-call, even with the right module, returns the same rejected promise. Fix the deployment, then reload the page or restart
-the process.
+`glyph.initialized` stays `false`, and the promise you received stays rejected. Fix the deployment, then call
+`glyph.init()` again: a call after a rejection starts a new attempt with its own options (calls made while an attempt is
+in flight share it). Under React, `GlyphErrorBoundary`'s `reset` does this for Text that started the initialization
+itself; with another error boundary, or in Vue, await `glyph.init()` and then remount the text.
 
 ### Why the shaper must match exactly
 

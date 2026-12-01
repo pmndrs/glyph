@@ -642,9 +642,16 @@ adapter; they are not public properties and do not force `@pmndrs/glyph/three` t
 implementation uses one package-private Three construction bridge because it creates the same retained Three objects;
 that bridge does not create another runtime or an alternate renderer integration API.
 
-Glyph initialization retains one settled `Promise<void>` forever, whether it fulfills or rejects: concurrent and later
-`glyph.init()` calls receive the same object. Initialization failure is fatal for that module lifetime, so an error path
-cannot repeatedly allocate large Wasm memories; a full page or module replacement is the retry boundary. In browsers
+Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
+every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
+its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
+error path cannot loop allocating Wasm memories: the React and Vue default handles keep the rejected default-handle
+promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
+`onErrorCaptured`) and re-renders start nothing. React's `GlyphErrorBoundary` `reset` forgets it, starting one new
+attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
+precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
+`GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
+passes through it to the enclosing boundary. In browsers
 every default Wasm asset (the text shaper, the runtime-bake worker's font baker, and the Bitmap, MSDF and Slug bakers)
 is fetched and handed to `WebAssembly.compileStreaming`, so compilation overlaps the download and HTTP compression is
 decoded by the network stack. Streaming is attempted before inspecting response MIME or type. Following wasm-bindgen's
