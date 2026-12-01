@@ -1,8 +1,6 @@
-import { defineTextMaterial, type ThreeTextMaterialContext } from '@pmndrs/glyph/three';
+import { glyph } from '@pmndrs/glyph';
+import { defineTextMaterial, defineThreeConfig, type ThreeTextMaterialContext } from '@pmndrs/glyph/three';
 import {
-  Fn,
-  If,
-  Loop,
   cross,
   dFdx,
   dFdy,
@@ -25,13 +23,20 @@ import { retained } from '../utils';
 import { HEADLINE_CAPACITY } from './traits';
 
 export const titleUniforms = retained('title', () => ({
-  /** Paragraph x of each character's leading edge, then of the line's end. */
-  uEdges: uniformArray<'float'>(new Array<number>(HEADLINE_CAPACITY + 1).fill(1e6), 'float'),
-  /** Seconds since each character arrived. Negative before it has. */
+  /** Seconds since each glyph's character arrived, by the glyph's index in the line. Negative before it has. */
   uArrivals: uniformArray<'float'>(new Array<number>(HEADLINE_CAPACITY).fill(-1), 'float'),
 }));
 
-const { uEdges, uArrivals } = titleUniforms;
+const { uArrivals } = titleUniforms;
+
+/**
+ * The headline's own handle. It publishes each glyph's index in the line to the material, which is how a fragment
+ * knows which letter it belongs to. The facts cost sixteen bytes a glyph on every text of a handle, so the essay
+ * stays on the default one.
+ */
+export const headlineHandle = retained('title-handle', () => ({
+  ready: glyph.init().then(() => glyph.handle('hero-headline', defineThreeConfig({ glyphFacts: true }))),
+})).ready;
 
 type SlugContext = Extract<ThreeTextMaterialContext, { format: 'pmndrs.slug' }>;
 
@@ -45,21 +50,8 @@ const BEVEL = 0.03;
  * faces the caret, which the caret lights.
  */
 function typedInk(context: SlugContext) {
-  // Seconds since the character under this fragment arrived, by the caret stops either side of it.
-  const age = float(
-    Fn(() => {
-      const found = float(-1).toVar();
-      const x = context.paragraphPosition.x;
-
-      Loop(HEADLINE_CAPACITY, ({ i }) => {
-        If(x.greaterThanEqual(uEdges.element(i)).and(x.lessThan(uEdges.element(i.add(1)))), () => {
-          found.assign(uArrivals.element(i));
-        });
-      });
-
-      return found;
-    })(),
-  );
+  // Seconds since this glyph's character arrived: the line's arrival table, read at the glyph's own index.
+  const age = uArrivals.element(context.glyphIndex);
   const wet = age.max(0).mul(-2.4).exp();
   const here = context.shader.renderCoordinate;
   const grain = here.mul(5.5);

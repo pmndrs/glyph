@@ -30,8 +30,9 @@ export function typeHeadline(world: World): void {
 }
 
 /**
- * Measure the caret stops of the laid-out headline once, and hand the shader each character's edge and arrival so
- * it can draw the typed part and bleed the newest ink.
+ * Measure the caret stops of the laid-out headline once, and hand the shader each glyph's arrival so it can draw
+ * the typed part and bleed the newest ink. The shader reads the table at a glyph's index in the line, so the table
+ * is kept in glyph order: a glyph arrives when the character it draws does.
  */
 export function syncHeadlineView(world: World): void {
   const view = world.get(HeadlineView);
@@ -52,17 +53,20 @@ export function syncHeadlineView(world: World): void {
       height = rect.height;
     }
 
-    world.set(Headline, { measured: true, length, top, height });
+    const { clusters } = view.text.glyphs();
+    const glyphCount = Math.min(clusters.length, headline.glyphCharacters.length);
+
+    for (let index = 0; index < glyphCount; index++) headline.glyphCharacters[index] = clusters[index]!;
+
+    world.set(Headline, { measured: true, length, top, height, glyphCount });
     editorActions(world).standCaret(headline.edges[headline.shown]!, top, height);
   }
 
-  const edges = view.uniforms.uEdges.array as number[];
   const arrivals = view.uniforms.uArrivals.array as number[];
   const { elapsed } = world.get(Time)!;
+  const { glyphCount } = world.get(Headline)!;
 
   for (let index = 0; index < arrivals.length; index++) {
-    // Paragraph x of each character's leading edge, and seconds since it arrived.
-    edges[index] = index <= headline.length ? headline.edges[index]! - view.originX : 1e6;
-    arrivals[index] = elapsed - headline.arrivals[index]!;
+    arrivals[index] = index < glyphCount ? elapsed - headline.arrivals[headline.glyphCharacters[index]!]! : -1;
   }
 }

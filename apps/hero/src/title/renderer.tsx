@@ -1,14 +1,14 @@
-import { Text } from '@pmndrs/glyph/react';
+import { GlyphProvider, Text } from '@pmndrs/glyph/react';
 import type { Text as ThreeText } from '@pmndrs/glyph/three';
 import { useFrame } from '@react-three/fiber/webgpu';
 import { useWorld } from 'koota/react';
-import { useEffect, useRef } from 'react';
+import { use, useEffect, useRef } from 'react';
 import type { SlugFont } from '../loading/fonts';
 import { textPrepared, usePreparation } from '../loading/prepare';
 import { HEADLINE, HEADLINE_AT, INK } from '../page/content';
 import { pageToWorldX, pageToWorldY } from '../page/utils';
 import { titleActions } from './actions';
-import { glassHeadline, inkHeadline, titleUniforms } from './materials';
+import { glassHeadline, headlineHandle, inkHeadline, titleUniforms } from './materials';
 
 /** The headline: laid out whole and drawn as it is typed, in glass where the tier affords transmission. */
 export function HeadlineRenderer({ font, glass }: { readonly font: SlugFont; readonly glass: boolean }) {
@@ -44,16 +44,18 @@ export function HeadlineRenderer({ font, glass }: { readonly font: SlugFont; rea
 
   return (
     <group name="headline">
-      <Text
-        font={font}
-        layout={{ wrap: 'none' }}
-        material={glass ? glassHeadline : inkHeadline}
-        position={[pageToWorldX(HEADLINE_AT.x), pageToWorldY(HEADLINE_AT.y), 0.35]}
-        ref={text}
-        style={{ color: INK, fontSize: HEADLINE_AT.fontSize, letterSpacing: -0.06, lineHeight: 1 }}
-      >
-        {HEADLINE}
-      </Text>
+      <GlyphProvider handle={use(headlineHandle)}>
+        <Text
+          font={font}
+          layout={{ wrap: 'none' }}
+          material={glass ? glassHeadline : inkHeadline}
+          position={[pageToWorldX(HEADLINE_AT.x), pageToWorldY(HEADLINE_AT.y), 0.35]}
+          ref={text}
+          style={{ color: INK, fontSize: HEADLINE_AT.fontSize, letterSpacing: -0.06, lineHeight: 1 }}
+        >
+          {HEADLINE}
+        </Text>
+      </GlyphProvider>
     </group>
   );
 }

@@ -21,6 +21,9 @@ export const Headline = trait({
   edges: () => new Float32Array(HEADLINE_CAPACITY + 1),
   top: 0,
   height: 1,
+  /** The character each glyph of the laid-out line draws, by the glyph's index in the line. */
+  glyphCharacters: () => new Uint8Array(HEADLINE_CAPACITY),
+  glyphCount: 0,
   measured: false,
 });
 
