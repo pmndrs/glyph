@@ -190,7 +190,10 @@ async function verify(engine: Engine): Promise<boolean> {
             failures.push(`${route}: scene "${scenes[index]}" is blank (${(share * 100).toFixed(2)}% ink)`);
           // Then it is watched frame by frame: one scene, one size, no picture taking turns with another.
           for (const watched of await watchFrames(page, WATCH_FRAMES)) {
-            for (const fault of frameFaults(watched, { live: watched.state === 'live' })) {
+            for (const fault of frameFaults(watched, {
+              live: watched.state === 'live',
+              arriving: watched.scene !== scenes[index],
+            })) {
               failures.push(`${route}: with "${scenes[index]}" in view, "${watched.scene}" ${fault}`);
             }
           }

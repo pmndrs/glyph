@@ -258,14 +258,26 @@ export const watchFrames = (page: Page, frames = 120) =>
     }));
   }, frames) as Promise<FrameWatch[]>;
 
+const ALTERNATION_LIMIT = 3;
+
 /** The ways a watched proxy broke the rule; empty when it showed one steady scene. */
-export function frameFaults(watched: FrameWatch, expected: { readonly live: boolean }): string[] {
+export function frameFaults(
+  watched: FrameWatch,
+  expected: { readonly live: boolean; readonly arriving?: boolean },
+): string[] {
   const faults: string[] = [];
   if (watched.scenes.some((scene) => scene !== watched.scene))
     faults.push(`was given frames of ${watched.scenes.join(', ')}`);
-  if (watched.stateChanges > 0) faults.push(`changed state ${watched.stateChanges} time(s), ending ${watched.state}`);
+  // A proxy that came into view beside the one being watched may still be on its way to live: two changes at most.
+  if (watched.stateChanges > (expected.arriving === true ? 2 : 0)) {
+    faults.push(`changed state ${watched.stateChanges} time(s), ending ${watched.state}`);
+  }
   if (watched.resizes > 0) faults.push(`its canvas was resized ${watched.resizes} time(s)`);
-  if (watched.alternations > 0) faults.push(`two pictures took turns on ${watched.alternations} frame(s)`);
+  // One sample unlike both its neighbours is a flash a scene may draw, such as a strike and its recoil. Two
+  // pictures taking turns do it on most frames.
+  if (watched.alternations >= ALTERNATION_LIMIT) {
+    faults.push(`two pictures took turns on ${watched.alternations} frame(s)`);
+  }
   if (watched.blanks > 0) faults.push(`${watched.blanks} blank frame(s)`);
   if (watched.transparent > 0) faults.push(`${watched.transparent} frame(s) were not opaque`);
   if (expected.live && watched.frames === 0) faults.push('was given no frame while live');
