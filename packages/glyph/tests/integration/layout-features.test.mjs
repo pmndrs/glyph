@@ -273,7 +273,11 @@ test('malformed, contradictory and shaping-floor selections are input errors', a
     ),
     1,
   );
-  assert.match(floor.stderr(), /layout feature 'mark' is required for correct script shaping and cannot be removed/);
+  assert.equal(
+    floor.stderr(),
+    "INVALID_SELECTION: layout feature 'mark' is required for correct script shaping and cannot be removed\n",
+    'a FontBakeError prints as one REASON: message line, without a stack',
+  );
 });
 
 /** Rewrites a GLB's JSON chunk without `PMNDRS_font.layoutFeatures`, as an artifact from before the record. */
