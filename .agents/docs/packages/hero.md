@@ -1,7 +1,7 @@
 ---
 type: Workspace Package
 title: '@pmndrs/glyph-hero'
-description: 'The landing-page hero, The Living Page, one continuous shot over a live editorial spread set, reflowed, edited and broken apart with Glyph on Three.js WebGPU.'
+description: 'The site landing page, The Living Page: a still and the site links in the document, then one continuous shot over a live editorial spread set, reflowed, edited and broken apart with Glyph on Three.js WebGPU.'
 resource: ../../../apps/hero
 workspace_package: '@pmndrs/glyph-hero'
 documentation_type: reference
@@ -22,6 +22,12 @@ sources:
   - id: capture
     resource: ../../../apps/hero/scripts/capture.mts
     title: Stepped capture and GPU frame times
+  - id: verify
+    resource: ../../../apps/hero/scripts/verify.mts
+    title: Browser checks of a built page in Chromium and WebKit
+  - id: shell
+    resource: ../../../apps/hero/index.html
+    title: The document, its still and its links
 generated:
   by: anthropic/claude-fable-5-2
   at: '2026-11-24T08:30:00Z'
@@ -29,16 +35,32 @@ generated:
 
 # Package reference: `@pmndrs/glyph-hero`
 
-This Vite application is the landing-page hero. It uses only public exports of `@pmndrs/glyph` (`/react`, `/three`,
-the root), React Three Fiber's WebGPU entry, Koota for state, `math`, `crashcat` for rigid bodies and `@pmndrs/klipp`
-(core entry only) for virtual cameras. Its code policies are in `apps/hero/AGENTS.md`: one Koota world, a module per
-domain, simulation that runs without React.
+This Vite application is the site's landing page. `site`'s `build:landing` builds it into `site/dist`, beside the
+docs at `/docs/` and the examples at `/examples/`. It uses only public exports of `@pmndrs/glyph` (`/react`,
+`/three`, the root), React Three Fiber's WebGPU entry, Koota for state, `math`, `crashcat` for rigid bodies and
+`@pmndrs/klipp` (core entry only) for virtual cameras. Its code policies are in `apps/hero/AGENTS.md`: one Koota
+world, a module per domain, simulation that runs without React.
 
 The piece is an attract loop of about a minute that hands over to the visitor on any input and resumes after 32 idle
 seconds. The beats are declared as cues in `director/actions.ts`: a headline typed at a caret that lights the page, a
 crane back to the spread, the gutters pulled from three columns to two, four and back, a black hole led through the
 text, the rewind, a caret placed and typed at in the essay and then inside an Arabic word, and a dive through the drop
 cap's counter that cuts back to the caret.
+
+## The page around the piece
+
+`index.html` is a page without any script: a still of the finished spread (`public/poster.webp`, and
+`poster-portrait.webp` for an upright screen), the install command, links to the docs, the examples and GitHub, and
+a footer below the hero so the document scrolls. Its layout is inline in the head. `main.tsx` gives the install
+button its copy behaviour, asks for a WebGPU adapter, and only when one is granted fetches `mount.tsx` and everything
+the live piece is built with. The loading domain publishes its phase as `data-hero-state` on the root element; at
+`ready` the still fades and the first live frame is under it. Without an adapter the state is `still`, nothing more
+is fetched, and a line under the still says what it is. A failure while loading or rendering sets `failed` and leaves
+the still in place.
+
+The hero does not hold the document: while the loop plays by itself the wheel and the space bar scroll the page, a
+key pressed on a link or a button is that control's, and on a coarse pointer the canvas takes only horizontal drags
+(`touch-action: pan-y`). Once a visitor has taken the page the wheel dives.
 
 ## How the page uses Glyph
 
@@ -58,28 +80,51 @@ cap's counter that cuts back to the caret.
 - Every text uses a `defineTextMaterial` factory. The body's ripple reads `paragraphPosition`; lighting reads
   `position` through the model matrix. The headline evaluates `shader.coverageAt` five times a fragment: once for
   the letter and four times a bevel's width to each side, which gives the wet-ink spread and the glass bevel's normal.
+- The headline is on its own handle, created with `glyphFacts: true`. A fragment reads when its letter was typed
+  from a table indexed by `context.glyphIndex`; the table is filled in glyph order from `Text.glyphs().clusters`.
+  The essay stays on the default handle and stays split: its letters carry springs and rigid bodies through reflows
+  and edits, which an index that shifts with every edit cannot key.
 
 ## Tiers, motion and the frame budget
 
 `quality/content.ts` holds what each tier draws with. `full` uses four samples, depth of field and physical
 transmission in the headline; `lite` uses none of them, a lower pixel ratio and fewer bodies, and is chosen at load
-for a coarse pointer or a small screen, or with `?tier=lite`. The frame budget is judged on the frame interval: a
-page dropping frames is drawn at a lower resolution a step at a time, and a full-tier page still late at the least
-resolution moves to lite at the loop's next cut, because a tier change rebuilds the canvas. With
-`prefers-reduced-motion`, or `?still`, the attract loop does not play: the finished spread is shown, cameras cut,
-letters do not spring and the grain holds still.
+for a coarse pointer or a small screen, or with `?tier=lite`.
+
+The display's refresh interval is measured while the piece downloads (`quality/display.ts`). The piece draws every
+frame of a display up to about 90 Hz and every second frame of a faster one, and its budget is that pace with room
+to spare and never less than 21 ms (`cadence` in `quality/utils.ts`). The budget is judged on the smoothed frame
+interval: a page over it for 0.8 s is drawn a tenth lower in resolution, down to 0.6 of the tier's pixel ratio, and
+gets a tenth back after five seconds comfortably under. A step given back and shed again within ninety
+seconds, which is longer than the loop, becomes the ceiling, so the resolution settles. A full-tier page still late
+at the least resolution moves to lite at the loop's next cut, because a tier change rebuilds the canvas, and never
+moves back. If frames at the least resolution are not 15% shorter than at the first step down, the resolution was
+not the cause, as when a browser saving power shows half the display's frames: the page takes its resolution back
+once, asks for no other tier, and stops steering. A rebuilt canvas prepares behind a black cover.
+
+With `prefers-reduced-motion`, or `?still`, the attract loop does not play: the finished spread is shown, cameras
+cut, letters do not spring and the grain holds still. That frame is the one the stills are captured from.
 
 ## Workflows
 
-`hero:bake` bakes the seven font subsets to Slug (`--check` verifies them); the serif and the display face keep
-outlines. `hero:dev` serves the page. `hero:capture` steps a `?probe` page a sixtieth of a second at a time in
-Chromium with WebGPU, runs a scenario of director commands (`attract`, `interact`), saves frames and a video, fails
-on console errors or when the engine's text and the script's account of it disagree, and reports GPU timestamp-query
-time and step time per beat; `--realtime` lets the display's clock run and reports frame intervals instead.
+`hero:bake` bakes the seven font subsets to Slug (`--check` verifies them): the serif keeps ASCII for typing and
+its outlines for rigid bodies, the headline and label faces keep only the characters the page sets. `hero:dev`
+serves the page. `hero:poster` captures the two stills from the less-motion page. `hero:capture` steps a `?probe`
+page a sixtieth of a second at a time in Chromium or WebKit (`--engine webkit`), runs a scenario of director
+commands (`attract`, `interact`), saves frames and a video, fails on console errors or when the engine's text and
+the script's account of it disagree, and reports GPU timestamp-query time and step time per beat; `--realtime` lets
+the display's clock run and reports frame intervals instead. `hero:verify` serves a built page (`--dir site/dist`
+for the site) to Chromium and WebKit and checks the still before the live frame, the bytes served, frame intervals
+through the loop by beat and what the budget did, that no frame goes back to the one before the last or is black
+between drawn ones, the less-motion page, a browser without WebGPU, a phone that scrolls, and real mouse and key
+events.
 
 ## Known limits
 
 - Sound from the earlier hero is not ported.
+- On an upright phone the whole-spread shots show the page small, as an object on a dark field. No portrait layout
+  of the spread exists.
+- Every font is fetched before the first live frame, though the opening beat sets only the headline.
 - A touch keyboard is not raised for typing: the caret takes hardware key events only.
 - The GPU time reported is the sum of a frame's pass timestamps, which on Apple GPUs can exceed the frame interval
   it was measured in. It is evidence between configurations, not an absolute.
