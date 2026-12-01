@@ -1,3 +1,13 @@
+---
+type: Plan
+title: 'Landing 0.2.0'
+description: 'The sequence to land 0.2.0 from draft PR #325 at sil-green-79: CI, owner decisions, remaining release work, validation, GitHub alignment and the stack merge.'
+status: draft
+generated:
+  by: anthropic/claude-fable-5-2
+  at: '2026-12-01T18:00:00Z'
+---
+
 # Landing 0.2.0
 
 Written 2026-12-01 at `sil-green-79`. The release candidate is draft PR #325 (`experiments/segment-indexed-layout`), the top of
