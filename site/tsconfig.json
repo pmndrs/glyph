@@ -11,5 +11,5 @@
     "types": ["vite/client"],
     "customConditions": ["source"]
   },
-  "include": ["docs/components", "landing/src", "scripts", "vite.config.ts", "vitest.config.ts"]
+  "include": ["docs/components", "scripts", "vitest.config.ts"]
 }

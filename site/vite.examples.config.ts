@@ -31,7 +31,7 @@ export default defineConfig({
     alias: [
       {
         find: 'three/addons/inspector/Inspector.js',
-        replacement: new URL('./landing/src/three-inspector-stub.ts', import.meta.url).pathname,
+        replacement: new URL('./examples/src/three-inspector-stub.ts', import.meta.url).pathname,
       },
       ...glyphSourceAliases(),
     ],

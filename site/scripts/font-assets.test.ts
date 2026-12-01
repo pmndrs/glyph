@@ -13,7 +13,7 @@ import { ROWS } from '../examples/src/scenes/text-opentype-features/config';
  * Every baked font the landing page, the docs and the examples ship is validated against the artifact schema of
  * the package they are built with. A font baked by an older package fails here, in `check`, and not as a blank
  * page with `GlyphFontError: baked font asset is invalid` in a reader's console. The fix is a rebake:
- * `bake:wordmark`, `bake:chorus`, `bake:explainer-fonts`, or the section's `scripts/bake-<section>-fonts.mts`.
+ * `hero:bake` for the landing page, `bake:explainer-fonts`, or the section's `scripts/bake-<section>-fonts.mts`.
  *
  * A bake keeps only the common OpenType layout features unless `layoutFeatures` adds more, and text that enables a
  * feature its font's bake dropped throws `GlyphInputError`. The second suite holds every scene that sets `features`
@@ -21,7 +21,8 @@ import { ROWS } from '../examples/src/scenes/text-opentype-features/config';
  */
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SHIPPED = [
-  join(site, 'landing/assets'),
+  // The landing page is the hero app, built into the site; see `build:landing`.
+  join(site, '../apps/hero/assets'),
   join(site, 'docs/assets/fonts'),
   // The examples draw from the hello-world app's checked-in fonts; see examples/src/fonts.ts.
   join(site, '../apps/r3f-hello-world/assets'),
@@ -39,7 +40,7 @@ describe('shipped font artifacts', () => {
   const artifacts = SHIPPED.flatMap(fonts);
 
   it('finds the fonts of all three surfaces', () => {
-    expect(artifacts.length).toBeGreaterThan(30);
+    expect(SHIPPED.map((directory) => fonts(directory).length > 0)).toEqual([true, true, true]);
   });
 
   it.each(artifacts.map((path) => [relative(site, path), path] as const))(
@@ -86,7 +87,7 @@ function sources(directory: string): string[] {
 describe('layout features the demos enable', () => {
   it('lists every scene that sets features', () => {
     const listed = FEATURE_SCENES.map(({ scene }) => join(site, scene));
-    const unlisted = ['examples/src', 'landing/src', 'docs/components']
+    const unlisted = ['examples/src', '../apps/hero/src', 'docs/components']
       .flatMap((directory) => sources(join(site, directory)))
       .filter((path) => !listed.some((scene) => path.startsWith(`${scene}/`)))
       .filter((path) =>

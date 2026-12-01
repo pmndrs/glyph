@@ -23,14 +23,5 @@
     "react/react-compiler": "error",
     "react/rules-of-hooks": "error"
   },
-  "ignorePatterns": ["dist/**", "docs/assets/**"],
-  "overrides": [
-    {
-      "files": ["landing/**"],
-      "rules": {
-        "react/react-compiler": "off",
-        "react-hooks/exhaustive-deps": "off"
-      }
-    }
-  ]
+  "ignorePatterns": ["dist/**", "docs/assets/**"]
 }

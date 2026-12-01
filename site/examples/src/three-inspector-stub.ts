@@ -10,7 +10,7 @@
  *
  * The Inspector is opt-in devtooling — R3F leaves `state.inspector` null unless
  * it is asked for — so a no-op breaks the cycle and costs nothing. Aliased in
- * `vite.config.ts`. pmndrs/paris-site carries the same stub for the same
+ * `vite.examples.config.ts`. pmndrs/paris-site carries the same stub for the same
  * upstream bug.
  *
  * Remove once the alpha makes that import lazy.
