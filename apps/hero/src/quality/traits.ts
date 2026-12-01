@@ -9,6 +9,13 @@ export const Quality = trait({
   pendingTier: undefined as Tier | undefined,
   /** The share of the tier's pixel ratio being drawn, lowered while frames run over budget. */
   scale: 1,
+  /**
+   * The most `scale` may be given back to. It starts at one and comes down to wherever a restored step had to be
+   * shed again, so a page that cannot hold a resolution is not offered it twice.
+   */
+  ceiling: 1,
+  /** Seconds since resolution was last given back. A shed soon after one means that step was too much. */
+  sinceRestore: Infinity,
   /** The visitor asked for less motion: no camera moves, no springs, no attract loop. */
   reducedMotion: false,
   /** The smoothed frame interval, in milliseconds. */

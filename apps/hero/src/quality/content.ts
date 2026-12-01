@@ -42,3 +42,9 @@ export const LEAST_SCALE = 0.6;
 /** Comfortably under the budget this long, a step of resolution comes back. */
 export const RESTORE_AFTER = 5;
 export const DEMOTE_AFTER = 2.5;
+/**
+ * A step given back and shed again within this long was more than the page can draw: the resolution it fell back
+ * to becomes the most it is offered from then on. Without it a page on the edge of its budget would pump between
+ * two resolutions for as long as it was open.
+ */
+export const RELAPSE_WITHIN = 30;

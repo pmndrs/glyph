@@ -3,7 +3,15 @@ import { Quality, type Tier } from './traits';
 
 export const qualityActions = createActions((world) => ({
   setTier: (tier: Tier) => {
-    world.set(Quality, { tier, pendingTier: undefined, scale: 1, overBudget: 0, underBudget: 0 });
+    world.set(Quality, {
+      tier,
+      pendingTier: undefined,
+      scale: 1,
+      ceiling: 1,
+      sinceRestore: Infinity,
+      overBudget: 0,
+      underBudget: 0,
+    });
   },
   /** At a cut: move to the tier the budget asked for, if it asked. Returns whether the canvas will be rebuilt. */
   grantPendingTier: () => {

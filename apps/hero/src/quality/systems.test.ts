@@ -49,3 +49,26 @@ it('gives resolution back when frames are on time again, and reads a stalled tab
     world.destroy();
   }
 });
+
+it('stops offering a resolution the page cannot hold, so the picture never pumps between two', () => {
+  const world = createWorld(Time, Quality);
+
+  try {
+    // A page that is late at full resolution and on time one step down, as a display near its budget is.
+    const scales: number[] = [];
+
+    for (let elapsed = 0; elapsed < 180; elapsed += 1 / 60) {
+      const interval = world.get(Quality)!.scale > 0.95 ? 1 / 40 : 1 / 60;
+      world.set(Time, { delta: interval, raw: interval });
+      budgetFrame(world);
+
+      if (scales.at(-1) !== world.get(Quality)!.scale) scales.push(world.get(Quality)!.scale);
+    }
+
+    // Down, back up once to find out, down again, and there it stays.
+    expect(scales.map((scale) => Number(scale.toFixed(1)))).toEqual([1, 0.9, 1, 0.9]);
+    expect(world.get(Quality)!.ceiling).toBeCloseTo(0.9);
+  } finally {
+    world.destroy();
+  }
+});

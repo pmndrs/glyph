@@ -1,11 +1,13 @@
 import type { World } from 'koota';
 import { Time } from '../time/traits';
-import { BUDGET_MS, DEMOTE_AFTER, LEAST_SCALE, RESTORE_AFTER, SCALE_STEP, SHED_AFTER } from './content';
+import { BUDGET_MS, DEMOTE_AFTER, LEAST_SCALE, RELAPSE_WITHIN, RESTORE_AFTER, SCALE_STEP, SHED_AFTER } from './content';
 import { Quality } from './traits';
 
 /**
  * Hold the frame to its budget. A frame interval that stays over budget is a page dropping frames: it is drawn at
- * a lower resolution, a step at a time, and gets its resolution back when there is room again. A full-tier page
+ * a lower resolution, a step at a time, and gets its resolution back when there is room again. A step that is given
+ * back and has to be shed again soon after is not given back a second time, so the picture settles at the
+ * resolution the page can hold and never pumps between two. A full-tier page
  * still over budget at the least resolution asks for the lite tier, which the director grants at its next cut. A
  * long gap is a hidden tab or a stall, not a slow frame, and counts for nothing.
  */
@@ -21,17 +23,21 @@ export function budgetFrame(world: World): void {
   const smoothed = quality.frameMs === 0 ? frameMs : quality.frameMs + (frameMs - quality.frameMs) * 0.08;
   let overBudget = smoothed > budget ? quality.overBudget + delta : 0;
   let underBudget = smoothed < budget * 0.88 ? quality.underBudget + delta : 0;
-  let { scale, pendingTier } = quality;
+  let { scale, pendingTier, ceiling } = quality;
+  let sinceRestore = quality.sinceRestore + delta;
 
   if (overBudget > SHED_AFTER && scale > LEAST_SCALE) {
     scale = Math.max(LEAST_SCALE, scale - SCALE_STEP);
     overBudget = 0;
+
+    if (sinceRestore < RELAPSE_WITHIN) ceiling = scale;
   } else if (overBudget > DEMOTE_AFTER && quality.tier === 'full') {
     pendingTier = 'lite';
-  } else if (underBudget > RESTORE_AFTER && scale < 1) {
-    scale = Math.min(1, scale + SCALE_STEP);
+  } else if (underBudget > RESTORE_AFTER && scale < ceiling) {
+    scale = Math.min(ceiling, scale + SCALE_STEP);
     underBudget = 0;
+    sinceRestore = 0;
   }
 
-  world.set(Quality, { frameMs: smoothed, overBudget, underBudget, scale, pendingTier });
+  world.set(Quality, { frameMs: smoothed, overBudget, underBudget, scale, pendingTier, ceiling, sinceRestore });
 }
