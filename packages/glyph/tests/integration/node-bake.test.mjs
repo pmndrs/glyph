@@ -521,6 +521,20 @@ test('rejects a lying plugin descriptor before calling its baker or publishing o
   await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
+test('the CLI prints a font the baker cannot parse as one reason line', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-invalid-font-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'not-a-font.ttf');
+  const output = join(root, 'not-a-font.font.glb');
+  await writeFile(input, 'not a font\n');
+
+  const invalid = captureIo();
+  assert.equal(await runCli(['bake', '--input', input, '--output', output, '--bitmap', '16'], invalid.io), 1);
+  assert.equal(invalid.stdout(), '');
+  assert.match(invalid.stderr(), /^INVALID_FONT: failed to parse font face 0: [^\n]+\n$/);
+  await assert.rejects(readFile(output), { code: 'ENOENT' }, 'a failed bake publishes nothing');
+});
+
 test('CLI help and malformed arguments are deterministic and side-effect free', async () => {
   const help = captureIo();
   assert.equal(await runCli(['--help'], help.io), 0);

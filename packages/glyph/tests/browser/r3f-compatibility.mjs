@@ -9,7 +9,8 @@ window.r3fCompatibility = run();
 
 async function run() {
   const query = new URLSearchParams(location.search);
-  const webgpuEntry = query.get('entry') === 'webgpu';
+  // v9 takes a renderer factory through `gl`; v10 through `renderer` on every non-legacy entry.
+  const rendererProp = query.get('prop') === 'renderer' ? 'renderer' : 'gl';
   await glyph.init();
   const face = glyph.fontFace(fontUrl, { format: bitmap({ strikes: [16] }) });
   await face.bitmap.load();
@@ -27,7 +28,7 @@ async function run() {
       return renderer;
     };
     await root.configure({
-      ...(webgpuEntry ? { renderer: factory } : { gl: factory }),
+      [rendererProp]: factory,
       camera,
       frameloop: 'never',
       dpr: 1,

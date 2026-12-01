@@ -205,6 +205,55 @@ it was when `measure()` returned, even if you edit it before reading them. Readi
 a second engine call the first time; once a text's caller reads them, its next `measure()` answers them in the same call,
 and a short single-line label always does. Read only the fields you use in hot paths such as a resize loop.
 
+## Deploy custom Wasm with the matching JavaScript
+
+Skip this section if the application calls `glyph.init()` without `wasm` and its bundler or server delivers the
+package's own files from the installed version: the default loader already reads the matching `text-shaper.wasm`.
+
+If the application passes its own module to `glyph.init({ wasm })`, or serves, pins or caches any of the package's
+`.wasm` files itself:
+
+1. Take every `.wasm` file from the same installed 0.2 package as the JavaScript. The files and their export paths are
+   unchanged from 0.1.0: `@pmndrs/glyph/text-shaper.wasm`, `@pmndrs/glyph/font-baker.wasm`,
+   `@pmndrs/glyph/bitmap-baker.wasm`, `@pmndrs/glyph/mtsdf-baker.wasm` and `@pmndrs/glyph/slug-baker.wasm`.
+2. Deploy them in the same release as the JavaScript. Change any cache key, content hash, CDN path or version pin that
+   names a 0.1 binary, and discard any `WebAssembly.Module` compiled from one and kept in storage.
+3. Load the application once and check that `await glyph.init({ wasm })` resolves.
+
+A 0.1 text shaper module now fails initialization:
+
+```text
+TypeError: incompatible text shaper Wasm ABI: expected 2; unversioned legacy modules are unsupported
+```
+
+A module from a `0.1.0-canary` build made after the version export was added fails with
+`incompatible text shaper Wasm ABI: expected 2, received 1`.
+
+`glyph.initialized` stays `false`, and the promise you received stays rejected. Fix the deployment, then call
+`glyph.init()` again: a call after a rejection starts a new attempt with its own options (calls made while an attempt is
+in flight share it). Under React, `GlyphErrorBoundary`'s `reset` does this for Text that started the initialization
+itself; with another error boundary, or in Vue, await `glyph.init()` and then remount the text.
+
+### Why the shaper must match exactly
+
+The JavaScript reads the shaper's records at fixed offsets. 0.2 grows the semantic query record from 76 to 84 bytes and
+adds the editing queries and their result record, so a module from another version would be read at the wrong offsets.
+Before it initializes a module, `glyph.init()` calls the module's `pmndrs_glyph_shaper_abi_version` export and accepts
+only revision 2. 0.1.0 modules have no such export. There is no translation for older modules.
+
+### What else changed, and what did not
+
+- **Font baker.** Its ABI revision is still 0 and is not checked when the module loads. 0.2 adds three glyph-outline
+  exports and an optional `layoutFeatures` field in the font selection. A 0.1 `font-baker.wasm` served with 0.2
+  JavaScript is not rejected up front: loading a font baked with `--outlines` fails on the missing
+  `pmndrs_font_baker_glyph_outline` export, and runtime bakes run the 0.1 baker rather than 0.2's layout-feature policy.
+  Deploy it with the rest.
+- **Raster bakers.** The Bitmap, MSDF and Slug bakers' ABI contracts and export names are unchanged from 0.1.0.
+- **Font artifacts.** These are not Wasm and need no redeploy for this reason. `PMNDRS_font` is still format 0, and
+  0.2 reads fonts baked by 0.1.0. The new `PMNDRS_font.layoutFeatures` record is an optional field that does not
+  change the format. A font baked with `--outlines` is format 1, which 0.1.0 cannot read. Rebake for the layout-feature
+  change described above, not for the shaper ABI.
+
 ## Verify the migration
 
 At minimum, verify:
@@ -213,4 +262,5 @@ At minimum, verify:
 - first-render and edited-copy parity, tuple ownership, source independence, and disposal for `split`;
 - blank-containing text, detached counts, detached measurement alignment, and `RangeError` handling;
 - the intended draw count and manual visibility behavior for each `TextGroup` batching mode;
-- outline absence errors and outline placement if the application uses `--outlines`.
+- outline absence errors and outline placement if the application uses `--outlines`;
+- `glyph.init()` resolving with the deployed binaries if the application passes `wasm` or hosts the `.wasm` files.

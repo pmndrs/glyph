@@ -1,4 +1,4 @@
-import { createRoot, flushSync, type RootStore } from '@react-three/fiber/webgpu';
+import { createRoot, flushSync, type RootStore } from '@react-three/fiber';
 import React, { createRef, StrictMode } from 'react';
 import * as THREE from 'three/webgpu';
 
@@ -205,7 +205,7 @@ async function renderCommittedText(
   if (store === undefined) throw new Error('R3F did not publish its root store');
   const state = store.getState();
   // A failure the frame found is thrown from this render instead of hashing a partial frame.
-  state.gl.render(state.scene, state.camera);
+  state.renderer.render(state.scene, state.camera);
   return { core, store };
 }
 

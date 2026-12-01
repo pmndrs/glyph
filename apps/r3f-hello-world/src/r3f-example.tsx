@@ -1,4 +1,4 @@
-import { Canvas } from '@react-three/fiber/webgpu';
+import { Canvas } from '@react-three/fiber';
 import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NoToneMapping } from 'three/webgpu';

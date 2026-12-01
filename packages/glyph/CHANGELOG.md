@@ -8,6 +8,7 @@ See the [0.2 migration guide](./MIGRATION-0.2.md) for before/after examples and 
 
 ### Breaking
 
+- `glyph.init()` rejects a text shaper Wasm module whose ABI revision is not 2 before initializing it, including every 0.1.0 module, which has no version export. Applications that pass `wasm` or host the package's `.wasm` files must deploy the 0.2 binaries together with the 0.2 JavaScript; after fixing the deployment, call `glyph.init()` again. The font baker and raster bakers are not version-checked, and font artifacts keep format 0. See the [migration guide](./MIGRATION-0.2.md#deploy-custom-wasm-with-the-matching-javascript).
 - Renamed synchronous borrowed glyph reads from `withGlyphs` to `readGlyphs` across core, Three, and TypeGPU, without a compatibility alias. The callback's synchronous lifetime, return value, and exception behavior are unchanged.
 - Renamed Three's `Text.breakApart()` to `Text.split()` without a compatibility alias. The frozen `[Glyphs, Decorations | undefined]` result, independent ownership, and caller-owned disposal are unchanged.
 - `Text.split()` now exposes one dense index over drawable glyphs only. Spaces and other blank layout glyphs remain in `text.glyphs()` but are excluded from detached `Glyphs`; `DetachedGlyph.sourceIndex` is removed, while `fontHandle` and `glyphId` identify the glyph's reusable shape. Use `glyphs.measurements[index]` to align detached transforms instead of indexing full-layout measurements. Indexed detached-glyph methods throw `RangeError` outside `0 <= index < glyphs.count`.
@@ -37,6 +38,8 @@ See the [0.2 migration guide](./MIGRATION-0.2.md) for before/after examples and 
 
 ### Fixed
 
+- `glyph.init()` can be retried after it rejects (a failed Wasm request, compilation or ABI check): the next call starts a new attempt with its own options, while callers during an attempt still share it. It returned the same rejected promise forever. React and Vue Text that started a failed initialization report it once to the error boundary (`onErrorCaptured` in Vue) and do not retry on re-render; `GlyphErrorBoundary`'s `reset` starts one new attempt, and an application with its own boundary awaits `glyph.init()` before remounting.
+- `glyph bake` prints a failure reported by a baker, such as an unparsable font (`INVALID_FONT`) or `--layout-features -mark` removing a feature script shaping needs (`INVALID_SELECTION`), as one `REASON: message (path)` line and exits 1, as it already did for output and `--check` failures. It printed a stack trace.
 - A `glyph bake --unicodes` subset keeps the font's `.notdef` outline, so a missing glyph draws the font's box as in a full bake; it drew nothing.
 - A `glyph bake --unicodes` subset of a font that kerns only through the legacy `kern` table now keeps that table and kerns like a full bake; it had no kerning at all. Such subsets keep source glyph IDs, so they carry a little more per-glyph metadata.
 - Corrected word wrapping at Unicode-legal boundaries that require local reshaping. Arabic, Devanagari, CJK, and contextual Latin text now fill lines without losing shaping context. Affected line breaks, measurements, and glyph positions may differ from 0.1.0 because the previous output was incorrect.

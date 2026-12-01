@@ -133,7 +133,8 @@ try {
     glyph,
     { ...process.env, PMNDRS_GLYPH_R3F_ENTRY: 'root' },
   );
-  const entries = versions['@react-three/fiber']?.startsWith('10.') ? ['root', 'webgpu'] : ['root'];
+  const fiberV10 = versions['@react-three/fiber']?.startsWith('10.') === true;
+  const entries = fiberV10 ? ['root', 'webgpu'] : ['root'];
   if (entries.includes('webgpu')) {
     await run(
       process.execPath,
@@ -146,7 +147,7 @@ try {
       { ...process.env, PMNDRS_GLYPH_R3F_ENTRY: 'webgpu' },
     );
   }
-  if (values.browser) await checkReactBrowser(glyph, entries);
+  if (values.browser) await checkReactBrowser(glyph, entries, fiberV10 ? 'renderer' : 'gl');
 } finally {
   await rm(consumer, { recursive: true, force: true });
 }

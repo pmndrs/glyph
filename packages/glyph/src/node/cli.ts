@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 import type { RasterBakePlan } from '../bake.js';
 import type { UnicodeRange } from '../font-baker/index.js';
+import { GlyphError } from '../glyph-error.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from '../internal/font-selection.js';
 import { assertDistinctInputOutputs, isMissing, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
@@ -720,11 +721,24 @@ async function packageVersion(): Promise<string> {
 }
 
 function writeFailure(io: CliIo, error: unknown): void {
-  if (error instanceof NodeBakeError) {
-    io.stderr.write(`${error.reason}: ${error.message}${error.path === undefined ? '' : ` (${error.path})`}\n`);
+  const failure = bakeFailure(error);
+  if (failure !== undefined) {
+    io.stderr.write(`${failure.reason}: ${failure.message}${failure.path === undefined ? '' : ` (${failure.path})`}\n`);
   } else {
     io.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
   }
+}
+
+/**
+ * Every bake error class (`NodeBakeError`, the portable `FontBakeError`, the raster bakers' errors) is a `bake-failed`
+ * `GlyphError` carrying a `reason` code and, when one applies, a `path`. Those print as one `REASON: message (path)`
+ * line; anything else is unexpected and keeps its stack.
+ */
+function bakeFailure(error: unknown): { reason: string; message: string; path: string | undefined } | undefined {
+  if (!(error instanceof GlyphError) || error.code !== 'bake-failed') return undefined;
+  const { reason, path } = error as { readonly reason?: unknown; readonly path?: unknown };
+  if (typeof reason !== 'string') return undefined;
+  return { reason, message: error.message, path: typeof path === 'string' ? path : undefined };
 }
 
 function topLevelUsage(): string {

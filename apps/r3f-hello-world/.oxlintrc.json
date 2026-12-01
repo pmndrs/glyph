@@ -12,7 +12,17 @@
     "eslint/no-restricted-imports": [
       "error",
       {
-        "paths": ["three", "@react-three/fiber"],
+        "paths": [
+          "three",
+          {
+            "name": "@react-three/fiber/webgpu",
+            "message": "Fiber 10.0.0-alpha.6 renders with WebGPURenderer from the root entry; /webgpu is deprecated."
+          },
+          {
+            "name": "@react-three/fiber/legacy",
+            "message": "The legacy entry renders with WebGLRenderer, which cannot draw Glyph's node materials."
+          }
+        ],
         "patterns": ["three/src/*", "three/addons/*", "three/examples/*"]
       }
     ]

@@ -75,7 +75,7 @@ const [x, y] = [glyphInkX[0], glyphInkY[0]];
 
 Use `@pmndrs/glyph/react` for @react-three/fiber integration.
 
-R3F 9.7+ and v10 are supported. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu).
+R3F 9.7+ and the v10 prereleases are supported; the v10 baseline tested here is 10.0.0-alpha.6. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. v10's default `Canvas` already renders with `WebGPURenderer` (falling back to WebGL2) and takes a custom renderer through `renderer`, not `gl`. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu).
 
 ```tsx
 import { GlyphProvider, Text, TextGroup, useSlug } from '@pmndrs/glyph/react';
@@ -89,7 +89,7 @@ useSlug.preload('/fonts/Inter.font.glb');
 
 A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere under the provider. The provider also acts as an optional Suspense and Error boundary to handle glyph errors or suspend while loading fonts.
 
-Check out the [React Three Fiber playground](apps/r3f-playground/README.md) example for more details.
+Check out the [React Three Fiber playground](apps/r3f-hello-world/README.md) example for more details.
 
 ## TypeGPU
 

@@ -284,13 +284,13 @@ archived rename commands and keeps deferred API work out of shipped claims.
 
 The `glyph:shaper-profile-artifact` diagnostic workflow builds with the same release shaper settings and Binaryen pass list, retaining function names in an isolated Cargo target. It requires a frozen package archive and refuses any difference in the ordered non-custom Wasm sections. Optional `--source-root <worktree>` selects the source checkout independently of the diagnostic tooling checkout, so main-based artifacts can be profiled without incorporating draft runtime changes. Its output must remain outside both checkouts' `dist` directories. The final diagnostic artifact consists of the original release sections plus the optimized candidate's name section; it never replaces `dist`. Its manifest records archive, release, diagnostic and executable-section hashes, tool versions, source root/revision/dirty state and final function-index names. Names identify optimized functions; merged and inlined work may not map to a single Rust source function.
 
-The `glyph:shaper-optimizer-ablation` workflow is a frozen local experiment reproducer for authenticated checkpoint `60d3c26f` and its stored compiler input. It refuses other control archives, tool versions or flags, requires control Wasm byte equality and permits exactly one treatment archive member delta. It writes only ignored package cache artifacts, including matching named Wasm and provenance. The approved four-block experiment was rejected; production optimization is unchanged. See the [local ablation receipt](../../../benches/reports/held-ropes-local-2026-10-16/optimizer-ablation.json).
+The `glyph:shaper-optimizer-ablation` workflow is a frozen local experiment reproducer for authenticated checkpoint `60d3c26f` and its stored compiler input. It refuses other control archives, tool versions or flags, requires control Wasm byte equality and permits exactly one treatment archive member delta. It writes only ignored package cache artifacts, including matching named Wasm and provenance. The approved four-block experiment was rejected; production optimization is unchanged. See the [local ablation receipt](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-16/optimizer-ablation.json).
 
 Style-boundary preflight carries the final text length already validated over its immutable committed text and mutation batch; each boundary check no longer replays mutation range/length validation. Interior boundaries still resolve mutation correspondence and classify the actual UTF-16 pair. Authored and effective style coordinates each retain numeric range checks; an effective coordinate reuses its authored counterpart’s boundary result only when equal. Distinct coordinates, features, fonts, root-style requirements and error faults retain their checks. This is private scalar evidence reuse, with no retained cache, Unicode parser, API/ABI or preparation/publication lifetime change.
 
 Paragraph preparation creates a borrowed `PlanPublication` only when its caller supplies a synchronous semantic consumer. Ordinary preparation requesting no semantic view still executes Rust preparation, validate result status/extent and adopt capacities, but retain no publication bytes or lease. Demanded summaries use the full decoder synchronously; its bytes expire at the next Wasm call and the summary reader copies owned values. Actual renderer publication and independent copies keep the same full decoder and epoch lifetime checks. The transport owns this distinction through one shared extent/capacity step; the planner controls demand from its existing measurement state.
 
-`glyph:shaper-combination-artifacts` owns the diagnostic composition of the preserved preparation/optimizer experiments. It accepts three explicitly pinned package archives and pinned compiler provenance, verifies their full member differences, and derives cleanup-only and combined archives by replacing only the packed Wasm. Both JavaScript states share exact Wasm bytes within each compiler-policy column. It authenticates the archived named executable, reports compression methods separately and writes only ignored outputs; derived experimental archives are not production builds. It changes no runtime compiler policy, semantic executor or public call contract. The [combination receipt](../../../benches/reports/held-ropes-local-2026-10-16/preparation-compiler-combination.json) records correctness, clock-confounded timing and named preservation for future combinations.
+`glyph:shaper-combination-artifacts` owns the diagnostic composition of the preserved preparation/optimizer experiments. It accepts three explicitly pinned package archives and pinned compiler provenance, verifies their full member differences, and derives cleanup-only and combined archives by replacing only the packed Wasm. Both JavaScript states share exact Wasm bytes within each compiler-policy column. It authenticates the archived named executable, reports compression methods separately and writes only ignored outputs; derived experimental archives are not production builds. It changes no runtime compiler policy, semantic executor or public call contract. The [combination receipt](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-16/preparation-compiler-combination.json) records correctness, clock-confounded timing and named preservation for future combinations.
 
 Sparse retained gather now feeds the existing sorted dirty-owner frontier and owner-local unpublished source intervals into one ordered rope traversal. Ranges that intersect the same leaf are handled before that leaf is reconstructed, so owner boundaries no longer repeat leaf and ancestor copies. The one-owner entry point adapts to the same stream and glyph callback. Borrowed semantic column views carry no copied text/glyph data; authoritative gather ranges retain the distinction between source glyphs and emitted rows, including clean decorated owners. Topology stops identify the owner and local source offset before the existing suffix builder resumes. Source-tree errors preserve the previous root, and the existing cache-invalid publication failure path rebuilds the mutated column workspace.
 
@@ -366,11 +366,12 @@ storage. Their owners call `BufferAttribute.dispose()` when the storage retires.
 event to WebGPU storage cleanup, and geometry disposal only reaches attributes on initialized draw geometries. For
 those verified revisions, each committed draw records the actual renderer's canonical attribute manager on first
 render encounter. Attribute disposal then asks each still-live manager to delete its allocation, including the
-material-only session placement table. This preserves sibling draws and releases storage after final owner disposal
-without holding a renderer alive. The private compatibility path is limited to r185/r186; later revisions follow their
-own attribute-disposal lifecycle and require separate validation. MSDF atlases, their glyph tables and Slug pages
-(header, band-curve and glyph-table textures) are not draw-geometry attributes: they stay behind reference-counted
-renderer-resource leases, so retiring one draw never releases them and the last lease releases each texture once.
+material-only session placement table. This preserves sibling draws and releases storage after an unrendered
+replacement or final owner disposal without holding a renderer alive. The private compatibility path is limited to
+r185/r186; later revisions follow their own attribute-disposal lifecycle and require separate validation. MSDF atlases,
+their glyph tables and Slug pages (header, band-curve and glyph-table textures) are not draw-geometry attributes: they
+stay behind reference-counted renderer-resource leases, so retiring one draw never releases them and the last lease
+releases each texture once.
 
 The `/core` entry contains only renderer-neutral integration authoring operations, including construction of placement
 snapshots from package-produced inspection data and renderer-owned drawn origins. Package registries and identity maps, compiled
@@ -465,15 +466,20 @@ Shared renderer development versions come from the `renderer` catalog in `pnpm-w
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
-`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`; 9.7.0 is the selected
-stable v9 baseline. The adapter imports the common R3F entry. R3F v9 applications provide an initialized
-`WebGPURenderer` through the async `gl` factory; v10 applications can also use `/webgpu`.
-Glyph registers named host constructors because v10's root and `/webgpu` entries share a catalogue but have
-separate factory-extension counters. Factory registration from both entries can otherwise replace Glyph's constructors.
-Until R3F shares its runtime across entries, mixing them adds about 41 kB gzip in the example application
-(verified with alpha.4 and canary.d91831d). Adapter-only package-size checks externalize peers; the production
-R3F hello-world measurement includes the complete consumer graph so pull-request comparisons expose this cost.
-The v10 alpha.4 baseline supports the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
+`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
+and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
+develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
+catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
+R3F v9 applications provide an initialized `WebGPURenderer` through the async `gl` factory. From alpha.6 the v10 root
+entry renders with `WebGPURenderer` by default, takes a renderer factory or options through `renderer`, and throws
+on `gl` (which belongs to `/legacy`); `/webgpu` still works but is deprecated and goes away in the first beta, so the
+example application and benches import the root entry.
+Glyph registers named host constructors because v10's root and `/webgpu` entries shared a catalogue but had
+separate factory-extension counters through alpha.4, so factory registration from both entries could replace Glyph's
+constructors. Alpha.6 builds every entry from one shared core module; the named registration stays for the alpha.4
+floor. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
+complete consumer graph.
+Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4.
 
@@ -481,7 +487,9 @@ overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operation
 tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
 source/declaration fixtures, shader generation, and React lifecycles. V10 checks exercise both the root and `/webgpu`
-entries. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. The check is
+manual (no CI job runs it); on 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+`--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
 using Playwright Chromium. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
@@ -498,7 +506,8 @@ MSDF, and Slug rasters. The prepared source bytes feed the core shaping bake and
 CLI nor the programmatic `@pmndrs/glyph/bake` path invokes a platform font tool. `--check`
 publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output; a missing
 output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
-0.1.0's no-op `--yes` is gone. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
+0.1.0's no-op `--yes` is gone. Any bake failure, whether from the Node layer or a baker, prints one
+`REASON: message (path)` line and exits 1; an argument error prints its message and the usage and exits 2. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
 glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
 charstring, and only the rasters shrink to the selection.
 
@@ -633,9 +642,16 @@ adapter; they are not public properties and do not force `@pmndrs/glyph/three` t
 implementation uses one package-private Three construction bridge because it creates the same retained Three objects;
 that bridge does not create another runtime or an alternate renderer integration API.
 
-Glyph initialization retains one settled `Promise<void>` forever, whether it fulfills or rejects: concurrent and later
-`glyph.init()` calls receive the same object. Initialization failure is fatal for that module lifetime, so an error path
-cannot repeatedly allocate large Wasm memories; a full page or module replacement is the retry boundary. In browsers
+Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
+every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
+its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
+error path cannot loop allocating Wasm memories: the React and Vue default handles keep the rejected default-handle
+promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
+`onErrorCaptured`) and re-renders start nothing. React's `GlyphErrorBoundary` `reset` forgets it, starting one new
+attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
+precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
+`GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
+passes through it to the enclosing boundary. In browsers
 every default Wasm asset (the text shaper, the runtime-bake worker's font baker, and the Bitmap, MSDF and Slug bakers)
 is fetched and handed to `WebAssembly.compileStreaming`, so compilation overlaps the download and HTTP compression is
 decoded by the network stack. Streaming is attempted before inspecting response MIME or type. Following wasm-bindgen's
@@ -975,7 +991,10 @@ listeners on its ancestors; a `Glyphs`, which no root tracks, compares whether s
 matrix visit (an ancestor walk, only once any scope has opted out), so a deeper ancestor moving into or out of an
 opted-out `TextGroup` is seen. `benchmark:frustum-culling` proves culled and unculled
 pixels identical on both backends, including a displacing material at its declared maximum, with half that padding
-as a pixel-detected negative control.
+as a pixel-detected negative control. Its R3F lane drives the same oracle through Fiber's frame loop and
+`@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
+siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
+on a fresh renderer, in both transform modes.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,
@@ -1566,8 +1585,9 @@ The compiler-owned query record grows from 76 to 84 bytes for two shifted height
 fields carry font ascent/descent/cap height/x-height and line flags carry fallback provenance. Render/Codec records and
 default publications do not grow. Explicit glyph inspection also pays the eight-byte record increase; ordinary
 `measure()` remains proportional to line count and copies no per-glyph arrays. This incompatible semantic query change
-uses [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
-unversioned modules and mismatched revisions are rejected. Failed public initialization retains its existing fatal module-lifetime contract.
+introduced [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
+unversioned modules and mismatched revisions are rejected. The editing query exports raised the revision to 2, under the
+same exact-match rule ([migration](../../../packages/glyph/MIGRATION-0.2.md#deploy-custom-wasm-with-the-matching-javascript)). Failed public initialization retains its existing fatal module-lifetime contract.
 
 Same-source dropped initials contribute cap/x-height dimensions, provenance and absolute top references to the first
 logical measurement line, while the body strut continues to own ascent, descent, leading and baselines. Baseline and
@@ -2640,7 +2660,7 @@ it as live: dense and sparse direct-prior p50 worsen, allocator work and shaper 
 limits causal attribution. Preserve its entire correct production variant before restoring the preceding a829/28fd
 source. E3 is preserved in full at734dae75 and `experiments/held-shared-layout-hybrid-measured-20261020`; live package source is restored to exact a829/28fd. Fresh package check exits0 and all947shipped dist members match saved28fd. The
 [wave record](../log/2026-10-20-held-shared-layout-hybrid-wave.md) and
-[portable packet](../../../benches/reports/held-shared-layout-hybrid-local-2026-10-20/README.md) own exact scope and
+[portable packet](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-shared-layout-hybrid-local-2026-10-20/README.md) own exact scope and
 source-choice state. Fresh independent Sol High owns the comparative reset and next ownership plan. No second
 executor, cache, Unicode parser or storage model is selected; parity remains open.
 

@@ -11,7 +11,7 @@ candidate. Program/dependency reuse deletes 12288 native f32 reads per warm publ
 writes, physical output or synchronous setters. Independent source and cold-result checks pass; dense latency does not
 improve conclusively over E2, and small adverse shifts prevent nonregression clearance. No parity claim follows.
 
-The [portable packet](../../../benches/reports/held-gather-input-plan-local-2026-10-20/README.md) records frozen source,
+The [portable packet](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-gather-input-plan-local-2026-10-20/README.md) records frozen source,
 archive/named-Wasm identity, p50/p95, exclusions/drift, size, scoped memory and final independent review. It preserves
 the published direct-session recording deviation. Raw samples, profiles and binaries remain ignored local artifacts.
 The [package concept](../packages/glyph.md) describes cursor-local ownership; the
