@@ -169,14 +169,16 @@ export interface FrameWatch {
   /** Samples with no ink after a sample that had some, and samples that were not opaque. */
   readonly blanks: number;
   readonly transparent: number;
+  /** Another scene's proxy that ended the run showing the same picture, pixel for pixel. */
+  readonly twin: string | undefined;
 }
 
 /**
  * Watches every proxy that has been given a frame, for `frames` animation frames: its state, which scene each
  * frame it was given came from, its canvas size, and the pixels of the canvas itself, read at 48 × 27.
  *
- * A scene may move or stand still, but once live it must be one scene, at one size, and its picture must not take
- * turns with another: a sample that differs from the one before it and matches the one before that is two pictures
+ * A scene may move or stand still, but once live it must be one scene, at one size, its picture must not be another
+ * scene's, and it must not take turns with another: a sample that differs from the one before it and matches the one before that is two pictures
  * alternating, which smooth motion never produces (there the sample two back is further away, not nearer).
  */
 export const watchFrames = (page: Page, frames = 120) =>
@@ -249,13 +251,25 @@ export const watchFrames = (page: Page, frames = 120) =>
         if (entry.history.length > 2) entry.history.shift();
       }
     }
-    return watched.map(({ proxy, first, state, scenes, totals }) => ({
-      scene: proxy.getAttribute('data-scene') ?? 'default',
-      state,
-      frames: proxy.frameCount - first,
-      scenes: [...scenes],
-      ...totals,
-    }));
+    const sceneOf = (proxy: Element) => proxy.getAttribute('data-scene') ?? 'default';
+    return watched.map((entry) => {
+      const { proxy, first, state, scenes, totals, history, inked } = entry;
+      const last = history.at(-1);
+      // Two scenes do not draw the same picture. Two boxes that show one are being given one scene's frames.
+      const twin = watched.find((other) => {
+        const theirs = other.history.at(-1);
+        if (other === entry || sceneOf(other.proxy) === sceneOf(proxy) || !inked || !other.inked) return false;
+        return last !== undefined && theirs !== undefined && distance(last, theirs) < 0.05;
+      });
+      return {
+        scene: sceneOf(proxy),
+        state,
+        frames: proxy.frameCount - first,
+        scenes: [...scenes],
+        ...totals,
+        twin: twin === undefined ? undefined : sceneOf(twin.proxy),
+      };
+    });
   }, frames) as Promise<FrameWatch[]>;
 
 const ALTERNATION_LIMIT = 3;
@@ -272,6 +286,7 @@ export function frameFaults(
   if (watched.stateChanges > (expected.arriving === true ? 2 : 0)) {
     faults.push(`changed state ${watched.stateChanges} time(s), ending ${watched.state}`);
   }
+  if (watched.twin !== undefined) faults.push(`shows the same picture as "${watched.twin}"`);
   if (watched.resizes > 0) faults.push(`its canvas was resized ${watched.resizes} time(s)`);
   // One sample unlike both its neighbours is a flash a scene may draw, such as a strike and its recoil. Two
   // pictures taking turns do it on most frames.

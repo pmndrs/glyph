@@ -150,8 +150,8 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
   check(counters.devices === 1, `docs: one GPU device served six proxies (${counters.devices})`);
   check(rendering.length === 1, `docs: one rendering context exists (${rendering.join(', ')})`);
   check(
-    counters.contexts.filter((type) => type === 'bitmaprenderer').length > 0,
-    'docs: proxies present transferred bitmaps, not their own renderers',
+    counters.contexts.filter((type) => type === '2d').length > 0 && !counters.contexts.includes('bitmaprenderer'),
+    'docs: proxies hold copies of their frames, not renderers and not transferred images',
   );
   console.info(
     `     backend ${await rootAttribute(page, 'data-glyph-backend')}, frame ${await rootAttribute(page, 'data-glyph-frame')}`,
@@ -207,6 +207,19 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
         () => false,
       );
   check(await slots(2), 'docs: two proxies in view hold two logical roots');
+  // Both are rendered into one surface in one task; each box must show its own.
+  await page.waitForFunction(
+    () => document.querySelectorAll('glyph-proxy[data-glyph-state="live"]').length === 2,
+    undefined,
+    { timeout: 30_000 },
+  );
+  const pairFaults = (await watchFrames(page, 180)).flatMap((watched) =>
+    frameFaults(watched, { live: watched.state === 'live' }).map((fault) => `"${watched.scene}" ${fault}`),
+  );
+  check(
+    pairFaults.length === 0,
+    `docs: two scenes live at once each show their own picture${pairFaults.map((f) => `\n       ${f}`).join('')}`,
+  );
   await scrollTo(page, '#introduction-techniques-proxy');
   await waitForState(page, '#introduction-techniques-proxy', 'live');
   check(await slots(1), 'docs: a logical root idle past its time to live is retired');

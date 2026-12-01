@@ -12,6 +12,7 @@ import {
   type GlyphSceneInput,
 } from './channel';
 import { advancePooledRoots } from './frame-scheduler';
+import { GlyphFrameGate, type GlyphFrameTicket } from './frame-ticket';
 import { GlyphLeasePolicy, type GlyphActivation } from './lease-policy';
 import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
 import { beginGlyphRender, completeGlyphRender } from './render-readiness';
@@ -52,7 +53,13 @@ type GlyphProxyHandle = HTMLElement & {
   bind(root: GlyphOffscreenRootElement): void;
   channelId: string;
   refreshPoster(): void;
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string): void;
+  admit(scene: string): GlyphFrameTicket;
+  copy(
+    surface: OffscreenCanvas | HTMLCanvasElement,
+    frame: GlyphSurfaceSize,
+    opaque: boolean,
+    ticket: GlyphFrameTicket,
+  ): void;
   releaseFrame(): void;
   rootId: string | undefined;
   scene: string;
@@ -61,7 +68,7 @@ type GlyphProxyHandle = HTMLElement & {
 type GlyphR3fRoot = ReturnType<typeof createRoot>;
 type GlyphR3fStore = ReturnType<GlyphR3fRoot['render']>;
 type GlyphR3fCamera = ReturnType<GlyphR3fStore['getState']>['camera'];
-type GlyphPresenter = CanvasRenderingContext2D | ImageBitmapRenderingContext;
+type GlyphPresenter = CanvasRenderingContext2D;
 type GlyphSlotPresentationState = GlyphPresentationState<
   Parameters<WebGPURenderer['render']>[0],
   Parameters<WebGPURenderer['render']>[1]
@@ -82,6 +89,8 @@ type GlyphRenderSlot = {
   resizing: boolean;
   resizeToken: number;
   renderToken: number;
+  /** What the proxy issued when this slot took its lease; every frame the slot renders is delivered under it. */
+  ticket: GlyphFrameTicket | undefined;
   size: GlyphSurfaceSize;
 };
 
@@ -502,6 +511,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
         this.#pendingInputs.delete(proxy);
       }
       if ((isNewProxy && !resumes) || slot.scene !== scene) this.#render(slot, scene);
+      else if (isNewProxy) slot.ticket = proxy.admit(scene);
     }
 
     for (const proxy of this.#proxies) {
@@ -564,6 +574,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       resizing: false,
       resizeToken: 0,
       renderToken: 0,
+      ticket: undefined,
       size: this.#frameSize,
     };
     this.#slots.set(pool.index, slot);
@@ -621,6 +632,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     const token = beginGlyphRender(slot);
     this.#resetSlot(slot);
     slot.scene = scene;
+    slot.ticket = slot.proxy?.admit(scene);
     this.setAttribute('data-glyph-mounts', String(++this.#mounts));
     slot.store = slot.r3f.render(
       createElement(
@@ -757,11 +769,12 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     // A slot's frame goes only to the proxy that asked for the scene it holds. Between a proxy being given
     // another scene and the slot taking it, the slot still holds the old one.
     const scene = slot.scene;
-    if (scene === undefined || scene !== this.#sceneFor(proxy)) return;
+    const ticket = slot.ticket;
+    if (scene === undefined || ticket === undefined || scene !== this.#sceneFor(proxy)) return;
     renderer.setViewport(0, 0, this.#frameSize.width, this.#frameSize.height);
     renderGlyphPresentation(renderer, state);
     const copyStartedAt = performance.now();
-    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), scene);
+    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), ticket);
     const copyElapsed = performance.now() - copyStartedAt;
     this.#copyMs = this.#copyMs === 0 ? copyElapsed : this.#copyMs * 0.8 + copyElapsed * 0.2;
   }
@@ -999,6 +1012,7 @@ export class GlyphProxyElement extends HTMLElement {
   #presenter: GlyphPresenter | undefined;
   #root: GlyphOffscreenRootElement | undefined;
   #instanceId = `glyph-proxy-${++proxyInstanceId}`;
+  #gate = new GlyphFrameGate(this.#instanceId);
   #onRootReady = () => this.#bind();
 
   get rootId() {
@@ -1095,6 +1109,7 @@ export class GlyphProxyElement extends HTMLElement {
 
   /** The lease ended: stop at the last frame. A proxy that never received one keeps showing its poster. */
   releaseFrame() {
+    this.#gate.close();
     cancelAnimationFrame(this.#fadeInRaf);
     this.#fadeInRaf = 0;
     if (!this.#hasFrame) {
@@ -1124,14 +1139,25 @@ export class GlyphProxyElement extends HTMLElement {
     return this.#frameScene;
   }
 
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string) {
+  /** Take a lease on a scene: only frames delivered under the ticket this returns are drawn. */
+  admit(scene: string): GlyphFrameTicket {
+    return this.#gate.admit(scene);
+  }
+
+  copy(
+    surface: OffscreenCanvas | HTMLCanvasElement,
+    frame: GlyphSurfaceSize,
+    opaque: boolean,
+    ticket: GlyphFrameTicket,
+  ) {
     const canvas = this.#canvas;
-    if (!canvas) return;
+    // Checked here, at delivery: the frame is drawn only if it is still the one this proxy is waiting for.
+    if (!canvas || !this.#gate.accepts(ticket)) return;
     const resolved = presentSurface(canvas, this.#presenter, surface, frame, opaque);
     if (!resolved) return;
     this.#presenter = resolved;
     this.#frameCount += 1;
-    this.#frameScene = scene;
+    this.#frameScene = ticket.scene;
     this.#showFrame();
   }
 
@@ -1326,6 +1352,18 @@ canvas { top: 50%; left: 50%; transform: translate(-50%, -50%); }
 :host([fit='cover']) canvas { top: 0; left: 0; width: 100% !important; height: 100% !important; transform: none; object-fit: cover; }
 `;
 
+/**
+ * Copies the host's frame into the proxy's own canvas.
+ *
+ * Every proxy of a root is drawn from one shared surface, which the host renders the next scene into straight
+ * after, in the same task. Two things follow, and both were measured (see `examples/public/diagnostics/shared-surface.html`, served at `/examples/diagnostics/shared-surface.html`):
+ *
+ * - The frame is taken off the surface with `transferToImageBitmap`, not read with `drawImage(surface)`. WebKit
+ *   keeps the image it read from a WebGPU canvas for the rest of the task, so a second proxy reading the surface
+ *   after the second render gets the first scene. A transfer takes the frame and leaves the surface a new one.
+ * - The proxy draws that image into its own canvas and closes it, so it owns its pixels. Keeping the transferred
+ *   image as the canvas's contents leaves the proxy showing whatever storage the browser handed over.
+ */
 function presentSurface(
   canvas: HTMLCanvasElement,
   presenter: GlyphPresenter | undefined,
@@ -1333,12 +1371,11 @@ function presentSurface(
   frame: GlyphSurfaceSize,
   opaque: boolean,
 ): GlyphPresenter | undefined {
-  const transferable =
-    typeof OffscreenCanvas === 'function' &&
-    surface instanceof OffscreenCanvas &&
-    typeof surface.transferToImageBitmap === 'function';
   const pixelWidth = Math.max(1, Math.round(frame.width * frame.dpr));
   const pixelHeight = Math.max(1, Math.round(frame.height * frame.dpr));
+  // A surface of another size than the frame was rendered before a resize; it is not this proxy's. The renderer
+  // rounds its buffer down where this rounds to nearest, so a pixel of difference is the same size.
+  if (Math.abs(surface.width - pixelWidth) > 1 || Math.abs(surface.height - pixelHeight) > 1) return presenter;
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
@@ -1346,25 +1383,17 @@ function presentSurface(
   canvas.style.width = `${frame.width}px`;
   canvas.style.height = `${frame.height}px`;
 
-  // Every proxy consumes the same complete frame. The bitmap-renderer path transfers
-  // ownership directly; HTML performs the centered crop without another pixel blit.
-  const resolved =
-    presenter ??
-    (transferable
-      ? (canvas.getContext('bitmaprenderer', { alpha: !opaque }) ?? undefined)
-      : (canvas.getContext('2d', { alpha: !opaque }) ?? undefined));
+  // Every proxy consumes the same complete frame; HTML performs the centered crop.
+  const resolved = presenter ?? canvas.getContext('2d', { alpha: !opaque }) ?? undefined;
   if (resolved === undefined) return undefined;
-  if (transferable && 'transferFromImageBitmap' in resolved) {
-    resolved.transferFromImageBitmap(surface.transferToImageBitmap());
-  } else if ('drawImage' in resolved) {
-    resolved.imageSmoothingEnabled = false;
-    if (transferable) {
-      const bitmap = surface.transferToImageBitmap();
-      resolved.drawImage(bitmap, 0, 0);
-      bitmap.close();
-    } else {
-      resolved.drawImage(surface, 0, 0);
-    }
+  if (!opaque) resolved.clearRect(0, 0, pixelWidth, pixelHeight);
+  if (typeof OffscreenCanvas === 'function' && surface instanceof OffscreenCanvas) {
+    const image = surface.transferToImageBitmap();
+    resolved.drawImage(image, 0, 0);
+    image.close();
+  } else {
+    // Only where there is no OffscreenCanvas, and so one visible canvas per root to read.
+    resolved.drawImage(surface, 0, 0);
   }
   return resolved;
 }
