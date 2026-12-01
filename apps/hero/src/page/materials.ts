@@ -13,7 +13,7 @@ import {
   vec4,
   Fn,
 } from 'three/tsl';
-import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
+import { MeshBasicNodeMaterial, Vector4, type Node } from 'three/webgpu';
 import { cameraUniforms } from '../camera/materials';
 import { CARET_COLOR, caretLight, paragraphRipple, worldRipple } from '../editor/materials';
 import { stoneLight, stoneRedshift } from '../stone/materials';
@@ -35,9 +35,11 @@ export const pageUniforms = retained('page', () => ({
   uRules: uniformArray<'float'>(new Array<number>(RULES).fill(1e6), 'float'),
   /** World x of the body's right edge. */
   uBodyRight: uniform(0),
+  /** The pull quote's box in the world: left, bottom, right, top. A rule stops where the quote stands across it. */
+  uPull: uniform(new Vector4(1e6, 1e6, 1e6, 1e6)),
 }));
 
-const { uLight, uInk, uRules, uBodyRight } = pageUniforms;
+const { uLight, uInk, uRules, uBodyRight, uPull } = pageUniforms;
 
 /** The light on a point of the page: the room, the caret, and the stone's disk, all dimmed as the dive closes in. */
 export function pageLight(world: Node<'vec2'>): Node<'vec3'> {
@@ -149,10 +151,17 @@ export function createPaperMaterial(): MeshBasicNodeMaterial {
     .sub(smoothstep(0.012, 0.03, across.fract().sub(0.5).abs().mul(pitch)))
     .mul(smoothstep(0, 0.5, across).mul(smoothstep(9.6, 9.1, across)))
     .mul(smoothstep(0, 0.4, float(PAGE.width / 2 - 1.9).sub(world.x.abs())));
+  // A gutter the pull quote straddles is not ruled through the quote.
+  const clearOfQuote = float(1).sub(
+    smoothstep(uPull.x.sub(0.12), uPull.x, world.x)
+      .mul(smoothstep(uPull.z.add(0.12), uPull.z, world.x))
+      .mul(smoothstep(uPull.y.sub(0.12), uPull.y, world.y))
+      .mul(smoothstep(uPull.w.add(0.12), uPull.w, world.y)),
+  );
   const light = pageLight(world);
   const paper = stock.mul(mix(float(0.3), float(1), sheet)).mul(light.mul(0.95).add(vec3(0.003)));
   const rules = vec3(0.92, 0.88, 0.8)
-    .mul(rule.max(edge).mul(inBody).mul(uInk).add(hair.mul(0.3)))
+    .mul(rule.mul(clearOfQuote).max(edge).mul(inBody).mul(uInk).add(hair.mul(0.3)))
     .mul(light)
     .mul(0.22);
   material.colorNode = paper.add(rules.mul(sheet));

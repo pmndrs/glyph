@@ -123,6 +123,7 @@ export function PageRenderer({ fonts }: { readonly fonts: Fonts }) {
 
       // Split the paragraph: from here its letters are drawn one by one, and the paragraph itself only lays out.
       view.glyphs?.dispose();
+      const splitFrom = performance.now();
       const [glyphs, decorations] = text.split();
       decorations?.dispose();
       text.parent?.add(glyphs);
@@ -155,6 +156,8 @@ export function PageRenderer({ fonts }: { readonly fonts: Fonts }) {
       view.originalsRevision = -1;
       view.layoutDirty = true;
       letters.current = glyphs;
+      // A User Timing entry, so a check can read what taking the paragraph apart cost.
+      performance.measure('hero-split', { start: splitFrom, end: performance.now() });
     },
     { id: 'hero-body-prepare', fps: 60 },
   );

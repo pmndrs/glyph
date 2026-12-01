@@ -193,6 +193,12 @@ export function syncFlow(world: World): void {
     pageToWorldY(BODY_ORIGIN.y + pull.top + PULL_BOX.padding),
     0.01,
   );
+  view.uniforms.uPull.value.set(
+    pageToWorldX(BODY_ORIGIN.x + pull.left),
+    pageToWorldY(BODY_ORIGIN.y + pull.bottom),
+    pageToWorldX(BODY_ORIGIN.x + pull.right),
+    pageToWorldY(BODY_ORIGIN.y + pull.top),
+  );
   disc.x = stone.x - BODY_ORIGIN.x;
   disc.y = stone.y - BODY_ORIGIN.y;
   disc.radius = radius;
