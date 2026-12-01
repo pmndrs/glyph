@@ -9,6 +9,12 @@ export const MOTION = {
     stage: {},
     load: () => import('../scenes/break-apart/scene'),
   },
+  'glyph-facts': {
+    title: 'Glyph index and origin',
+    page: '/docs/guides/scene/glyph-facts',
+    stage: {},
+    load: () => import('../scenes/glyph-facts/scene'),
+  },
   arc: {
     title: 'Text on a circle',
     page: '/docs/guides/scene/animate-glyphs',

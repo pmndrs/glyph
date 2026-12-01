@@ -1,0 +1,166 @@
+---
+title: Animate glyphs by index and origin
+description: Turn on glyphFacts and write one material that moves, scales or colours each glyph from its layout index and pen origin, with the underline following, and no split().
+nav: 507
+sourcecode: packages/glyph/src/three/material.ts
+---
+
+<link rel="stylesheet" href="/docs/assets/explainer.css" />
+<script type="module" src="/docs/assets/explainer.js"></script>
+<glyph-explainer-root id="scenes" data-explainer-page="motion" posters="/examples/thumbnails/" max-slots="2" max-dpr="1.5" opaque />
+
+A text material can tell glyphs apart. On a handle created with `glyphFacts: true`, every glyph carries its index
+in the text's layout order and its pen origin, and a material reads them as `context.glyphIndex` and
+`context.glyphOrigin`. This guide writes a wave keyed by index that the underline follows, and a pulse that scales
+each glyph about its own origin. The text stays one paragraph, laid out once; the GPU does the motion.
+
+<glyph-proxy fit="cover" root="scenes" data-scene="glyph-facts" aria-label="A line of text waving glyph by glyph with its underline rising and falling under it, above a line whose glyphs pulse in size one after another about their own baseline points" aspect="16 / 9" />
+
+Use this for effects that are a function of a glyph's place in the text: waves, staggered fades, colour ramps, per
+letter pulses. To move glyphs by hand or by physics, one matrix each, use [`split()`](/guides/scene/animate-glyphs)
+instead.
+
+## 1. Create the handle with glyph facts
+
+The facts are off by default. Turn them on for the handle whose materials read them:
+
+```ts
+import { glyph } from '@pmndrs/glyph';
+import { defineThreeConfig } from '@pmndrs/glyph/three';
+
+await glyph.init();
+const facts = glyph.handle('facts', defineThreeConfig({ glyphFacts: true }));
+```
+
+In React, pass that handle to a `GlyphProvider` around the texts that use it:
+
+```tsx
+import { glyph } from '@pmndrs/glyph';
+import { GlyphProvider, Text, useMsdf } from '@pmndrs/glyph/react';
+import { defineThreeConfig, type ThreeTextMaterial } from '@pmndrs/glyph/three';
+import { use } from 'react';
+
+declare const wave: ThreeTextMaterial;
+
+const factsReady = glyph.init().then(() => glyph.handle('facts', defineThreeConfig({ glyphFacts: true })));
+
+export function Title() {
+  const facts = use(factsReady);
+  const inter = useMsdf('/fonts/inter.font.glb');
+  return (
+    <GlyphProvider handle={facts}>
+      <Text font={inter} material={wave} style={{ fontSize: 0.72 }}>
+        Every glyph knows its index
+      </Text>
+    </GlyphProvider>
+  );
+}
+```
+
+The option costs 16 bytes per glyph for every text of the handle, so keep texts that do not need it on another
+handle. A material that reads `glyphIndex` or `glyphOrigin` on a handle without the option throws a `TypeError` that
+names the option.
+
+## 2. Key an effect by index
+
+`context.glyphIndex` is a `uint`. Convert it with `float()` for arithmetic. This material lifts each glyph on a
+sine wave that travels along the line, and colours it by the same phase:
+
+```ts
+import { defineTextMaterial } from '@pmndrs/glyph/three';
+import { color, float, mix, sin, time, vec3 } from 'three/tsl';
+
+const AMPLITUDE = 0.12;
+
+const wave = defineTextMaterial(
+  (context) => {
+    const material = context.createDefaultMaterial();
+    const index = context.kind === 'decoration' ? context.glyphIndex : float(context.glyphIndex);
+    const phase = index.mul(0.55).sub(time.mul(3));
+    material.positionNode = context.position.add(vec3(0, sin(phase).mul(AMPLITUDE), 0));
+    if (context.kind === 'glyph') {
+      material.colorNode = mix(color('#70d6ff'), color('#ffd166'), sin(phase).mul(0.5).add(0.5));
+    }
+    return material;
+  },
+  { boundsPadding: AMPLITUDE },
+);
+```
+
+- `boundsPadding` states how far the material moves a vertex, so frustum culling keeps the moved glyphs.
+- The same material is used for the text's underline. A decoration context's `glyphIndex` is already a float: the
+  first decorated glyph's index at the line's start, the last one's at its end, linear between. With one expression
+  for both, the underline moves with the glyphs above it. It follows its two end glyphs and stays straight between
+  them, because a rectangle has four corners.
+
+## 3. Move a glyph about its own origin
+
+`context.glyphOrigin` is the glyph's pen origin on the baseline, in the same space as `context.paragraphPosition`.
+Their difference is a vertex's offset from its own glyph, so scaling that offset scales the glyph in place:
+
+```ts
+import { defineTextMaterial } from '@pmndrs/glyph/three';
+import { float, sin, time } from 'three/tsl';
+
+const pulse = defineTextMaterial(
+  (context) => {
+    const material = context.createDefaultMaterial();
+    if (context.kind !== 'glyph') return material;
+    const fromOrigin = context.paragraphPosition.sub(context.glyphOrigin);
+    const scale = sin(float(context.glyphIndex).mul(0.9).sub(time.mul(2.4))).mul(0.35);
+    material.positionNode = context.position.add(fromOrigin.mul(scale));
+    return material;
+  },
+  { boundsPadding: 1 },
+);
+```
+
+The offset is computed in paragraph units and added to `context.position`, which in the default `indexed` transform
+mode already includes the `Text` transform. That is exact while the `Text` and its ancestors only translate. Under a
+rotation or scale, use `transformMode: 'direct'` on the handle, where `context.position` excludes the transform; see
+[ThreeConfig](/reference/three-config#transformmode).
+
+## 4. Know what the index is
+
+The index is the one `text.glyphs()` reports the glyph at, so you can compute the same values on the CPU:
+
+```ts
+const { x, y } = text.glyphs();
+for (let index = 0; index < x.length; index++) {
+  // glyphOrigin of glyph `index` is (x[index], -y[index], 0) in paragraphPosition space.
+  console.log(index, x[index], -y[index]!);
+}
+```
+
+- It counts every glyph of the text across lines, fonts and formats, blank glyphs (spaces) included, so the indices
+  of drawn glyphs have gaps.
+- A right-to-left run counts in the order it is drawn, left to right. A ligature is one glyph.
+- It is a position, not an identity. Typing or deleting before a glyph shifts its index, so an index-keyed effect
+  slides to other letters when the text is edited. For an effect that must stay on one letter through edits, split the
+  text and track the letter yourself.
+- The origin is in paragraph space, before the anchor and the `Text` transform.
+
+## Other renderers
+
+| Renderer | Option | What a shader reads |
+| --- | --- | --- |
+| three.js, React, Vue | `defineThreeConfig({ glyphFacts: true })` | `context.glyphIndex`, `context.glyphOrigin` in a `defineTextMaterial` factory; decorations too. |
+| TypeGPU | `defineTypeGpuConfig({ glyphFacts: true })` | `glyphIndex` and `glyphOrigin` as the third and fourth arguments of `transformPosition` and `transformColor`. TypeGPU draws no decorations. |
+| PixiJS 3D | `definePixi3DConfig({ glyphFacts: true })` | The `aGlyphFacts` attribute (`float32x4`: origin x, origin y, index) in a shader bit that declares it. Decorations do not take the text's material, so they do not follow. |
+
+See [TypeGPU](/reference/typegpu) and [PixiJS 3D](/reference/pixi3d) for the details.
+
+## Check the result
+
+- Glyphs move or change colour one by one, in reading order.
+- The underline under a waved line rises and falls with the glyphs above it.
+- Without `glyphFacts: true` on the handle, the material factory throws `text material read glyphIndex, which its
+  handle does not publish; create the handle with defineThreeConfig({ glyphFacts: true })`.
+
+## See also
+
+- [Materials reference: glyphIndex and glyphOrigin](/reference/three-materials#glyphindex-and-glyphorigin)
+- [ThreeConfig: glyphFacts](/reference/three-config#glyphfacts)
+- [Write a custom material](/guides/scene/custom-materials)
+- [Animate individual glyphs](/guides/scene/animate-glyphs)
+- [Read glyphs](/guides/inspect/read-glyphs)

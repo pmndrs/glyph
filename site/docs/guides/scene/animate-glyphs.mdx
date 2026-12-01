@@ -11,6 +11,8 @@ sourcecode: packages/glyph/src/three/glyphs.ts
 
 Layout places glyphs; it does not animate them. To move letters independently, `text.split()` copies the paragraph's drawable glyphs into a `Glyphs` object that holds one matrix per glyph. You write the matrices; the source text is not affected.
 
+When the motion or colour is a function of where a glyph is in the text, such as a wave along the line, a material can do it on the GPU without a copy: see [Animate glyphs by index and origin](/guides/scene/glyph-facts).
+
 <glyph-proxy fit="cover" root="scenes" data-scene="break-apart" aria-label="A word whose letters fly apart, tumble and return to their places" aspect="1 / 1" />
 
 Each letter leaves its place, spins, and returns to the matrix it started with.
