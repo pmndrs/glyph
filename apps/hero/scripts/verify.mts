@@ -697,7 +697,11 @@ async function input(browser: Browser, out: string): Promise<void> {
 async function tier(browser: Browser, out: string): Promise<void> {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  const problems = watch(page);
+  // The probe page times its passes on the GPU and nothing here collects the timings, which three warns about,
+  // and WebKit notes the probe's late import of a chunk the document preloaded. Neither is the page's own.
+  const logged = watch(page);
+  const problems = () =>
+    logged.filter((problem) => !/WebGPUTimestampQueryPool|preloaded using link preload/.test(problem));
   await page.goto(`${address()}${engine === 'chromium' ? '&' : '?'}probe&tier=full`);
   await settled(page);
   await page.waitForFunction(() => 'heroProbe' in window);
@@ -733,14 +737,19 @@ async function tier(browser: Browser, out: string): Promise<void> {
     };
   });
   await page.screenshot({ path: join(out, 'tier-rebuilt.png') });
-  report[engine]!.tier = { ...seen, problems };
+  report[engine]!.tier = { ...seen, problems: problems() };
   check(
     seen.rebuilding > 0 && seen.settled === 'ready',
     `a change of tier rebuilds the canvas and comes back (${seen.rebuilding} frames)`,
   );
   check(seen.uncovered === 0, `the rebuild is covered in every frame (${seen.uncovered} were not)`);
   check(seen.pictured === 0, `and the cover is black, not the still of the spread (${seen.pictured} frames showed it)`);
-  check(problems.length === 0, `it logs nothing${problems.map((p) => `\n       ${p}`).join('')}`);
+  check(
+    problems().length === 0,
+    `it logs nothing else${problems()
+      .map((p) => `\n       ${p}`)
+      .join('')}`,
+  );
   await context.close();
 }
 
