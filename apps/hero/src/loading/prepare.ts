@@ -1,7 +1,9 @@
 import { Text as ThreeText } from '@pmndrs/glyph/three';
 import { type RootState, useFrame, useThree } from '@react-three/fiber/webgpu';
+import { useWorld } from 'koota/react';
 import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react';
 import { type Object3D, type RenderPipeline, WebGPUBackend, type WebGPURenderer } from 'three/webgpu';
+import { paced } from '../quality/utils';
 
 type Phase = 'preparing' | 'compiling' | 'settling' | 'ready' | 'failed';
 const checks = new Map<string, () => boolean>();
@@ -88,6 +90,7 @@ export function PrepareHero() {
   const required = ['page', 'headline', 'outline'];
 
   const state = useThree();
+  const world = useWorld();
   const alive = useRef(false);
 
   useEffect(() => {
@@ -170,7 +173,7 @@ export function PrepareHero() {
         }
       }
     },
-    { id: 'hero-render', phase: 'render', fps: 60 },
+    paced(world, { id: 'hero-render', phase: 'render' }),
   );
 
   return null;

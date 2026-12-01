@@ -1,6 +1,7 @@
 import './styles.css';
 
 import { installCopy } from './hud/copy';
+import { measureDisplay } from './quality/display';
 
 installCopy();
 void start();
@@ -21,8 +22,14 @@ async function start(): Promise<void> {
   }
 
   try {
-    const { mount } = await import('./mount');
-    mount(document.getElementById('root')!);
+    // The display is timed while the piece downloads, so the measurement costs the visitor nothing. `?hz=` pins
+    // it, for a browser with no display behind it.
+    const pinned = Number(new URLSearchParams(location.search).get('hz'));
+    const [{ mount }, displayMs] = await Promise.all([
+      import('./mount'),
+      pinned > 0 ? 1000 / pinned : measureDisplay(),
+    ]);
+    mount(document.getElementById('root')!, displayMs);
   } catch (error) {
     page.heroState = 'failed';
     console.error(error);

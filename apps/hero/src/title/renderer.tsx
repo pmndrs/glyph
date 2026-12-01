@@ -9,6 +9,7 @@ import { HEADLINE, HEADLINE_AT, INK } from '../page/content';
 import { pageToWorldX, pageToWorldY } from '../page/utils';
 import { titleActions } from './actions';
 import { glassHeadline, headlineHandle, inkHeadline, titleUniforms } from './materials';
+import { paced } from '../quality/utils';
 
 /** The headline: laid out whole and drawn as it is typed, in glass where the tier affords transmission. */
 export function HeadlineRenderer({ font, glass }: { readonly font: SlugFont; readonly glass: boolean }) {
@@ -39,7 +40,7 @@ export function HeadlineRenderer({ font, glass }: { readonly font: SlugFont; rea
         uniforms: titleUniforms,
       });
     },
-    { id: 'hero-headline-prepare', fps: 60 },
+    paced(world, { id: 'hero-headline-prepare' }),
   );
 
   return (

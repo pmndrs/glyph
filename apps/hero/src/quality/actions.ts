@@ -1,5 +1,6 @@
 import { createActions } from 'koota';
 import { Quality, type Tier } from './traits';
+import { cadence } from './utils';
 
 export const qualityActions = createActions((world) => ({
   setTier: (tier: Tier) => {
@@ -22,6 +23,10 @@ export const qualityActions = createActions((world) => ({
     qualityActions(world).setTier(pendingTier);
 
     return true;
+  },
+  /** Pace the piece for the display it is on. Called once, before anything is mounted. */
+  setDisplay: (displayMs: number) => {
+    world.set(Quality, cadence(displayMs));
   },
   setReducedMotion: (reducedMotion: boolean) => {
     world.set(Quality, { reducedMotion });

@@ -31,6 +31,7 @@ import {
 import { bodyMaterial, createPaperMaterial, inkMaterial, pageUniforms } from './materials';
 import { BodyView, Script, Spread } from './traits';
 import { BODY_HEIGHT, BODY_WIDTH, createLetters, pageToWorldX, pageToWorldY } from './utils';
+import { paced } from '../quality/utils';
 
 const ink = new Box3();
 const center = new Vector3();
@@ -159,7 +160,7 @@ export function PageRenderer({ fonts }: { readonly fonts: Fonts }) {
       // A User Timing entry, so a check can read what taking the paragraph apart cost.
       performance.measure('hero-split', { start: splitFrom, end: performance.now() });
     },
-    { id: 'hero-body-prepare', fps: 60 },
+    paced(world, { id: 'hero-body-prepare' }),
   );
 
   const sidebarWidth = SIDEBAR_BOX.right - SIDEBAR_BOX.left;

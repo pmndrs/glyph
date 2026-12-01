@@ -82,7 +82,6 @@ function Stage() {
       key={tier}
       // Only a probe page times its passes on the GPU's clock: the queries are not free.
       renderer={{ toneMapping: NoToneMapping, trackTimestamp: query.has('probe') }}
-      scheduler={{ fps: 60 }}
     >
       <Suspense fallback={null}>
         <FrameLoop />

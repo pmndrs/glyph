@@ -7,6 +7,7 @@ import { Letterpress } from '../page/traits';
 import { diveActions } from './actions';
 import { createOutlineMaterial, diveUniforms } from './materials';
 import { outlineQuads } from './utils';
+import { paced } from '../quality/utils';
 
 /** The drop cap's outline as light: its curves, its control points and their handles, built from the font's own data. */
 export function OutlineRenderer() {
@@ -51,7 +52,7 @@ export function OutlineRenderer() {
       mesh.current!.geometry = geometry;
       built.current = letters.shape[0];
     },
-    { id: 'hero-outline-prepare', fps: 60 },
+    paced(world, { id: 'hero-outline-prepare' }),
   );
 
   return (

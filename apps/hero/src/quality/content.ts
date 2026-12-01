@@ -29,7 +29,8 @@ export const TIERS: Readonly<Record<Tier, TierBudget>> = {
 };
 
 /**
- * The frame budget, on the frame interval: a page whose smoothed interval stays above this is dropping frames. A
+ * The frame budget on a 60 Hz display, on the frame interval: a page whose smoothed interval stays above this is
+ * dropping frames. A display measured to be slower than that gets more, see `cadence`. A
  * frame still over budget at the least resolution for `DEMOTE_AFTER` seconds moves a full-tier page to lite. The
  * GPU's own clock is what the capture script reports. It is not what the page steers by: summed over a frame's
  * passes it can exceed the frame it was measured in.
@@ -45,6 +46,7 @@ export const DEMOTE_AFTER = 2.5;
 /**
  * A step given back and shed again within this long was more than the page can draw: the resolution it fell back
  * to becomes the most it is offered from then on. Without it a page on the edge of its budget would pump between
- * two resolutions for as long as it was open.
+ * two resolutions for as long as it was open. It is longer than the attract loop, so a beat the page cannot hold
+ * costs it one loop of finding out and not one step down and up in every loop.
  */
-export const RELAPSE_WITHIN = 30;
+export const RELAPSE_WITHIN = 90;

@@ -1,6 +1,6 @@
 import type { World } from 'koota';
 import { Time } from '../time/traits';
-import { BUDGET_MS, DEMOTE_AFTER, LEAST_SCALE, RELAPSE_WITHIN, RESTORE_AFTER, SCALE_STEP, SHED_AFTER } from './content';
+import { DEMOTE_AFTER, LEAST_SCALE, RELAPSE_WITHIN, RESTORE_AFTER, SCALE_STEP, SHED_AFTER } from './content';
 import { Quality } from './traits';
 
 /**
@@ -19,7 +19,7 @@ export function budgetFrame(world: World): void {
 
   if (frameMs >= 100) return;
 
-  const budget = BUDGET_MS;
+  const budget = quality.budgetMs;
   const smoothed = quality.frameMs === 0 ? frameMs : quality.frameMs + (frameMs - quality.frameMs) * 0.08;
   let overBudget = smoothed > budget ? quality.overBudget + delta : 0;
   let underBudget = smoothed < budget * 0.88 ? quality.underBudget + delta : 0;

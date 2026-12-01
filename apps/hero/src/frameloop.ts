@@ -22,6 +22,7 @@ import { captureLetters, finishRewind, moveStone, pullBodies, syncStoneView } fr
 import { updateTime } from './time/systems';
 import { syncHeadlineView, typeHeadline } from './title/systems';
 import { useViewport } from './viewport/hooks';
+import { paced } from './quality/utils';
 
 export function FrameLoop() {
   const world = useWorld();
@@ -50,7 +51,7 @@ export function FrameLoop() {
       directCamera(world);
     },
     // The update phase runs on the frame's own interval. The scheduler's physics phase is a fixed step.
-    { id: 'hero-simulation', phase: 'update', fps: 60 },
+    paced(world, { id: 'hero-simulation', phase: 'update' }),
   );
 
   useFrame(
@@ -67,7 +68,7 @@ export function FrameLoop() {
       syncStoneView(world);
       syncDiveView(world);
     },
-    { id: 'hero-views', phase: 'render', before: 'hero-render', fps: 60 },
+    paced(world, { id: 'hero-views', phase: 'render', before: 'hero-render' }),
   );
 
   return null;

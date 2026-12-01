@@ -4,6 +4,7 @@ import { Time } from '../time/traits';
 import { qualityActions } from './actions';
 import { LEAST_SCALE } from './content';
 import { budgetFrame } from './systems';
+import { cadence } from './utils';
 import { Quality } from './traits';
 
 function run(world: ReturnType<typeof createWorld>, seconds: number, interval: number): void {
@@ -68,6 +69,30 @@ it('stops offering a resolution the page cannot hold, so the picture never pumps
     // Down, back up once to find out, down again, and there it stays.
     expect(scales.map((scale) => Number(scale.toFixed(1)))).toEqual([1, 0.9, 1, 0.9]);
     expect(world.get(Quality)!.ceiling).toBeCloseTo(0.9);
+  } finally {
+    world.destroy();
+  }
+});
+
+it("paces to a whole number of the display's frames, and never calls a slow display a slow page", () => {
+  // Every frame of an ordinary display, and of one a fixed sixty would have halved.
+  expect(cadence(1000 / 60).fps).toBe(0);
+  expect(cadence(1000 / 75).fps).toBe(0);
+  // Every second frame of a fast one.
+  expect(cadence(1000 / 120).fps).toBeGreaterThan(60);
+  expect(cadence(1000 / 120).fps).toBeLessThan(66);
+  expect(cadence(1000 / 144).fps).toBeGreaterThan(72);
+  expect(cadence(1000 / 60).budgetMs).toBe(21);
+  expect(cadence(1000 / 120).budgetMs).toBe(21);
+
+  // A browser saving power shows thirty frames a second however little the page asks of it.
+  const world = createWorld(Time, Quality);
+
+  try {
+    qualityActions(world).setDisplay(1000 / 30);
+    run(world, 20, 1 / 30);
+    expect(world.get(Quality)!.scale).toBe(1);
+    expect(world.get(Quality)!.pendingTier).toBeUndefined();
   } finally {
     world.destroy();
   }

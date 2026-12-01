@@ -1,9 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app';
+import { qualityActions } from './quality/actions';
+import { world } from './world';
 
-/** Mount the live piece under the still. The still gives way when the loading domain publishes `ready`. */
-export function mount(container: HTMLElement): void {
+/**
+ * Mount the live piece under the still, paced for a display that refreshes every `displayMs`. The still gives way
+ * when the loading domain publishes `ready`.
+ */
+export function mount(container: HTMLElement, displayMs: number): void {
+  qualityActions(world).setDisplay(displayMs);
   const root = createRoot(container, {
     // A text or a font that throws while rendering takes the canvas down. The still is still there, and says so.
     onUncaughtError: (error) => {

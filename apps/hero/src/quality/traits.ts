@@ -1,4 +1,5 @@
 import { trait } from 'koota';
+import { BUDGET_MS } from './content';
 
 /** What the frame may spend. `lite` is the tier for phones and weak GPUs, chosen at load or after slow frames. */
 export type Tier = 'full' | 'lite';
@@ -18,6 +19,10 @@ export const Quality = trait({
   sinceRestore: Infinity,
   /** The visitor asked for less motion: no camera moves, no springs, no attract loop. */
   reducedMotion: false,
+  /** The most frames a second the piece draws, or zero for every frame the display shows. */
+  fps: 0,
+  /** A smoothed frame interval over this many milliseconds is a page dropping frames. */
+  budgetMs: BUDGET_MS,
   /** The smoothed frame interval, in milliseconds. */
   frameMs: 0,
   /** Seconds the smoothed frame has spent over budget, and under it with room to spare. */
