@@ -26,19 +26,20 @@ const specimen = (script: string) =>
     .map(({ text }) => text)
     .join('');
 
-// The essay's serif carries outlines: its glyphs become rigid bodies, and one of them is drawn as curves.
+// The essay's serif carries outlines: its glyphs become rigid bodies, and one of them is drawn as curves. ASCII rides
+// along because a visitor types into the essay; anything else they type draws the font's missing-glyph box.
 run(
   'source-serif',
   `${FIXTURES}/source-serif-4.005/SourceSerif4-Regular.ttf`,
-  // Latin-1 and general punctuation ride along so a visitor may type more than the essay uses.
-  ASCII + range(0xa0, 0xff) + range(0x2010, 0x2026) + BODY + STANDFIRST + PULL_QUOTE + TYPED_LINE + specimen('latin'),
+  ASCII + BODY + STANDFIRST + PULL_QUOTE + TYPED_LINE + specimen('latin'),
   ['--outlines'],
 );
-run('geist-black', 'fonts/geist-1.7.2/Geist-Black.ttf', ASCII + HEADLINE, ['--outlines']);
+// Nothing types into the headline or the labels, so each face carries only what the page sets in it.
+run('geist-black', 'fonts/geist-1.7.2/Geist-Black.ttf', HEADLINE);
 run(
   'geist-mono-bold',
   'fonts/geist-1.7.2/GeistMono-Bold.ttf',
-  `${ASCII}·${KICKER}${PULL_CREDIT}${SIDEBAR_TITLE}${SPECIMENS.map(({ label }) => label).join('')}`,
+  ` ${KICKER}${PULL_CREDIT}${SIDEBAR_TITLE}${SPECIMENS.map(({ label }) => label).join('')}`,
 );
 // Only the specimens' own characters: a face's whole block, with every joining form and conjunct, is megabytes.
 run(
@@ -49,26 +50,26 @@ run(
 );
 run('noto-devanagari', `${FIXTURES}/noto-sans-devanagari/NotoSansDevanagari.ttf`, ` ${specimen('devanagari')}`);
 run('noto-thai', 'fonts/noto-sans-thai/NotoSansThai-Regular.ttf', ` ${specimen('thai')}`);
-// The showcase subset, whole: `--unicodes` on a CID-keyed CFF face leaves the bake no outline table to convert.
-run('noto-japanese', `${FIXTURES}/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf`, undefined);
+// A TrueType face: a `--unicodes` bake of the CID-keyed Noto Sans CJK keeps its whole outline table.
+run('mplus-japanese', 'fonts/mplus-1p/MPLUS1p-Regular.ttf', ` ${specimen('japanese')}`);
 
-function run(name: string, input: string, characters: string | undefined, extra: readonly string[] = []): void {
+function run(name: string, input: string, characters: string, extra: readonly string[] = []): void {
   const only = process.argv.find((argument) => argument.startsWith('--only='))?.slice('--only='.length);
 
   if (only !== undefined && only !== name) return;
 
-  const codePoints = new Set(Array.from(characters ?? '', (character) => character.codePointAt(0)!));
+  const codePoints = new Set(Array.from(characters, (character) => character.codePointAt(0)!));
   codePoints.delete(0x0a);
   const argumentsList = [
     'bake',
     '--input',
     input,
-    ...(characters === undefined ? [] : ['--unicodes', unicodeSet(codePoints)]),
+    '--unicodes',
+    unicodeSet(codePoints),
     '--output',
     `assets/${name}.font.glb`,
     '--slug',
     ...extra,
-    '--yes',
   ];
 
   if (process.argv.includes('--check')) argumentsList.push('--check');
@@ -78,10 +79,6 @@ function run(name: string, input: string, characters: string | undefined, extra:
     cwd: fileURLToPath(new URL('..', import.meta.url)),
     stdio: 'inherit',
   });
-}
-
-function range(first: number, last: number): string {
-  return Array.from({ length: last - first + 1 }, (_, index) => String.fromCodePoint(first + index)).join('');
 }
 
 /** Collapses code points into the CLI's `U+XXXX-YYYY,U+ZZZZ` set syntax. */

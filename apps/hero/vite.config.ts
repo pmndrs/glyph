@@ -12,7 +12,7 @@ const NOTICES = [
   { name: 'Amiri 1.002', url: new URL(`${FIXTURES}/amiri-1.002/OFL.txt`, import.meta.url) },
   { name: 'Noto Sans Devanagari', url: new URL(`${FIXTURES}/noto-sans-devanagari/OFL.txt`, import.meta.url) },
   { name: 'Noto Sans Thai', url: new URL('./fonts/noto-sans-thai/OFL.txt', import.meta.url) },
-  { name: 'Noto Sans CJK JP 2.004', url: new URL(`${FIXTURES}/noto-sans-cjk-2.004/LICENSE.txt`, import.meta.url) },
+  { name: 'M PLUS 1p', url: new URL('./fonts/mplus-1p/OFL.txt', import.meta.url) },
 ] as const;
 
 export default defineConfig({

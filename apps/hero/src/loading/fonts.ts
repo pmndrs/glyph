@@ -5,7 +5,7 @@ import arabic from '../../assets/amiri.font.glb?url';
 import display from '../../assets/geist-black.font.glb?url';
 import mono from '../../assets/geist-mono-bold.font.glb?url';
 import devanagari from '../../assets/noto-devanagari.font.glb?url';
-import japanese from '../../assets/noto-japanese.font.glb?url';
+import japanese from '../../assets/mplus-japanese.font.glb?url';
 import thai from '../../assets/noto-thai.font.glb?url';
 import serif from '../../assets/source-serif.font.glb?url';
 
