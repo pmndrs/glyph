@@ -8,7 +8,7 @@ generated:
 
 The user explicitly requested a hybrid after shared-path waves left dense512/1024 behind main and published0.1.0.
 The preceding correct but mixed variant is preserved as `experiments/held-codec-scratch-request-measured-20261020`,
-commit `a829b86b`, and submitted through real gh-stack to held draft #310. Its full [portable evidence](../../../benches/reports/held-codec-scratch-local-2026-10-20/README.md)
+commit `a829b86b`, and submitted through real gh-stack to held draft #310. Its full [portable evidence](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-codec-scratch-local-2026-10-20/README.md)
 retains the two balanced1000 grow/shrink slow flags; it has no parity clearance.
 
 Root selected two coarse decisions inside existing Rust owners, with native Sol6 Medium implementation and fresh
@@ -51,7 +51,7 @@ Wasm SIMD plus a scalar tail, which is codegen evidence rather than runtime util
 Allocator, fresh four-arm Node/browser output/memory, peers and12 dynamic-layout cells subsequently pass in their
 stated scopes. Four archives × six browser phases × two backends agree on scoped output signatures; full pixels
 were not retained. The dynamic-layout screenshot HUD occludes parts of the text; this is not historical hero proof.
-The [portable evidence packet](../../../benches/reports/held-shared-layout-hybrid-local-2026-10-20/README.md)
+The [portable evidence packet](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-shared-layout-hybrid-local-2026-10-20/README.md)
 records all successful and failing attempts, authenticates source/packages/named Wasm and preserves detailed limits.
 
 All three full seven-family timing arms complete with numeric exit0 and the same saved candidate distributions.
@@ -65,7 +65,7 @@ Requested-live/completed-call high-water are40524235/40724551B; capacity is sepa
 All absolute sizes, four-arm Node/OS maxima, exclusions and field-level limits are in the packet.
 
 The user requested a fresh Sol High comparative reset without inherited conversation. Its
-[independent report](../../../benches/reports/held-shared-layout-hybrid-local-2026-10-20/independent-architecture-reset.md)
+[independent report](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-shared-layout-hybrid-local-2026-10-20/independent-architecture-reset.md)
 owns diagnosis and next plan. Old staging amortizes one semantic frame across a bulk publication; current setters
 prepare/adopt synchronously, and the retained rope/output boundary has distinct sparse/dense costs. Neither source
 nor timing proves an unavoidable lower bound. The actual Bitmap ingress audit selects no material safe deletion.
@@ -96,7 +96,7 @@ Restored package verification subsequently exits0: all947shipped dist members ma
 shipping shaper01001ff6…. Source remains exact a829. The existing dba4f566 package attestation covers this restored
 source; the named attest workflow correctly refuses a duplicate. The independent actual-Bitmap downstream audit
 then completes with no source-proven whole redundant pass and no product wave selected. Its
-[separate addendum](../../../benches/reports/held-shared-layout-hybrid-local-2026-10-20/independent-next-decision-addendum.md)
+[separate addendum](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-shared-layout-hybrid-local-2026-10-20/independent-next-decision-addendum.md)
 records producer/consumer ownership and the failed deletion gate. No allocator split or E3 profile was run. Keep
 parity unresolved without claiming impossibility or silently changing synchronous setters. All restoration receipts
 are in the portable packet; final integration/hero and full parity gates remain open.

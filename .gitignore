@@ -7,6 +7,8 @@ target/
 *.tsbuildinfo
 coverage/
 benches/.cache/
+/benches/reports/
+/.agents/reports/
 packages/glyph/.cache/
 
 # AGENTS.md is the only instruction file; ignore CLAUDE.md shims older clones generated.

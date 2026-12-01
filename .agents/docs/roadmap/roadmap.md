@@ -78,18 +78,17 @@ performance parity are established, with remaining Xi rope integration and #247 
 Do not land the unvalidated preparation/rope branches to satisfy the release date. [#299](https://github.com/pmndrs/glyph/pull/299)
 supersedes [#240](https://github.com/pmndrs/glyph/pull/240): synchronous placement reads and `split()` query current desired
 layout without publishing the source batch. Public signatures remain unchanged. #299 merged as `9022bb40` after
-review, all five CI jobs and eight-block glyph Labs passed (2 faster, 0 slower, 10 neutral, 0 excluded); #240's
-publish-on-read implementation remains held. This bounded follow-up does
-not close #247's edit-sized publication frontier.
+review, all five CI jobs and eight-block glyph Labs passed (2 faster, 0 slower, 10 neutral, 0 excluded); #240 was closed as superseded. The edit-sized publication frontier remains open for 0.3.0.
 
 - [x] Land manual batch visibility validation and package-owned breaking-change migration guidance (#284, #281).
 - [x] Pass full CI for merged runtime checkpoint `8122d97e`, including browser/packed-consumer checks and full Labs (run 37997996053).
-- [ ] Reconcile release-wide performance against published 0.1.0. A fresh full comparison against the frozen merged-main `9022bb40` CI package is running, alongside the full release source review. The supplemental four-block full comparison against pre-query main `30391d02` reports 56 faster, 3 slower, 43 neutral and 2 timing-mode exclusions, with no correctness errors. Median workload p50 moves from 2.560 to 2.085 ms; workloads above 3 ms fall from 48 to 41. Remaining slowdowns add 43–51 µs each; baseline clock drift is 8.3%. This is broad improvement, not strict every-case parity. The [complete report](https://github.com/pmndrs/glyph/issues/253#issuecomment-6101717975) preserves all timings and exclusions.
+- [ ] Reconcile release-wide performance against published 0.1.0 at merged main `4e25a96a`. The completed historical four-block `9022bb40` run had 53 faster, 4 slower, 47 neutral and 2 clock-confounded workloads. Current-main correctness, visual and comparison evidence remains open in the release audit. [Historical Labs report](https://github.com/pmndrs/glyph/issues/253#issuecomment-6103523441). [Release tracker](https://github.com/pmndrs/glyph/issues/253).
 - [x] Land complete merged-feature release notes (#288, main `653d7969`).
 - [ ] Prepare and validate the 0.2.0 manifest and release package after the performance cut is accepted.
 - [ ] Obtain explicit authorization and publish only after the release gates pass. Pushing a stable `v0.2.0` tag invokes npm publication; do not push that tag as a preparation step.
 
-The [release tracker](https://github.com/pmndrs/glyph/issues/253) carries exact-head CI/Labs evidence and exclusions.
+Keep generated release reports in ignored output directories. Use the release tracker to record exact-head CI/Labs
+evidence, exclusions, and links to archived reports. [Release tracker](https://github.com/pmndrs/glyph/issues/253).
 Rope implementation continues in parallel through the existing preparation/publication design, preserving synchronous
 reads, assignment ergonomics and cold/full correctness oracles. Automatic off-screen culling, variable fonts and
 bindless remain deferred.
@@ -989,12 +988,10 @@ Windfoil, browser-time JIT, MLIR, GPU shaping, runtime variation axes, and autom
 
 Closes the class of defect behind the displaced-record-slot corruption, in dependency order. Each step is verifiable against the gate the previous step establishes; none may regress the incremental fast path, and each carries its own A/B evidence per D-060.
 
-The 0.2.0 publication frontier is active in the [compact tracker](../planning/publication-frontier.md), with detailed
-lifetimes and evidence in the [retained assignment design](../planning/retained-text-assignment.md). The local candidate
-remains held on count-changing performance and cumulative binary size despite passing correctness and visual checks.
-Clean-prefix retention is the next bounded spike; scattered intervals inside one large paragraph remain an open gate.
-Release-wide parity with published 0.1.0 is still required. These local experiments do not clear #247/#240 or authorize
-a release, and deferred variable-font, bindless and automatic off-screen-culling work does not block this assessment.
+The publication frontier is targeted at 0.3.0. The November ASCII-anchor WIP remains held pending complete-operation
+comparisons across the seven fixed families. The 0.2.0 release has a separate parity gate against published 0.1.0.
+[#247 publication frontier](https://github.com/pmndrs/glyph/issues/247). [Publication frontier history](../planning/publication-frontier.md).
+[Retained assignment design](../planning/retained-text-assignment.md).
 
 - [x] a differential oracle through the packed instanced attributes, covering every edit class that moves a glyph between record slots, on Bitmap, MSDF and Slug (D-261);
 - [x] repack a record slot handed to another glyph identity, and stop narrowing registers for pushed rows that have no prior value;

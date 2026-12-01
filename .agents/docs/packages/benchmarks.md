@@ -13,7 +13,7 @@ sources:
     title: Darwin process-family physical footprint sweep
   - resource: ../../../benches/labs/package/bulk-memory.observe.mts
     title: Bulk-write checkpoints and independent cold controls
-  - resource: ../../../benches/reports/held-ropes-local-2026-10-19/README.md
+  - resource: https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-19/README.md
     title: Authenticated current-machine full HELD evidence
   - id: manifest
     resource: ../../../benches/package.json
@@ -983,7 +983,7 @@ renderer-recovery gate, not browser/GPU lifetime or visual acceptance.
 
 `benchmark:application-memory-observe -- --artifact <archive.tgz> --output <directory>` observes an installed package without timing its workload. Node mode alternates eight 1024-label scene publications and checks final output against independent cold controls; browser mode forwards the existing command after `--`. Darwin physical-footprint evidence records complete non-atomic process-family sweeps. Checkpoint JS heap, RSS, Wasm capacity and process-family footprint are distinct views, never a sum or an exact simultaneous peak. Failure paths retain original command errors and observations, terminate known descendants, and remove temporary consumers only after cleanup is proved. Unknown surviving identities retain the consumer for inspection.
 
-The retained-upload probe can write an optional `GLYPH_RETAINED_UPLOAD_DELIVERY_PROOF` proof for actual installed entry requests and served Wasm bytes. Its framebuffer digest is a noncryptographic regression oracle, not retained full pixel arrays. Browser cleanup is bounded; partial initialization and shutdown failures retain their original causes. The four-archive [19 October evidence](../../../benches/reports/held-ropes-local-2026-10-19/README.md) records fixture, memory, delivery and measurement limits.
+The retained-upload probe can write an optional `GLYPH_RETAINED_UPLOAD_DELIVERY_PROOF` proof for actual installed entry requests and served Wasm bytes. Its framebuffer digest is a noncryptographic regression oracle, not retained full pixel arrays. Browser cleanup is bounded; partial initialization and shutdown failures retain their original causes. The four-archive [19 October evidence](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-19/README.md) records fixture, memory, delivery and measurement limits.
 
 `pnpm scripts run benchmark:presentation-screenshots` retains one MTSDF screenshot for every verified workload on WebGPU and forced WebGL under the ignored benchmark cache.
 
@@ -1030,7 +1030,7 @@ gather, render-plan, serialization, allocation, host-JavaScript, and other-Wasm 
 The timing summary always includes `elapsedMs.iterations`, the raw chronological complete-callback durations
 in milliseconds, and `elapsedMs.p90` alongside its existing mean/p50/p95. The p90 uses this profiler's existing
 percentile array-index policy; nearest-rank values in Labs acceptance reports are separate. The output change adds no
-timed reads or callback work. The [HELD boundary reconsideration report](../../../benches/reports/held-boundary-reconsider-local-2026-10-22/README.md)
+timed reads or callback work. The [HELD boundary reconsideration report](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-boundary-reconsider-local-2026-10-22/README.md)
 contains one authenticated frozen 1024 named-Wasm profile pair, its unstable main tail, and portable raw evidence;
 it is diagnostic evidence, not a replacement for the fixed seven-family Labs admission.
 Its `--case prepared-read --count 100|1000 --boundary preparation|publication` profiles the same 100 scattered
@@ -1255,4 +1255,6 @@ The shared Bitmap/MTSDF/Slug detached raster proof creates its copy before the s
 the source remains pending. It then pixel-compares that independent copy with ordinary source publication and with
 an immediate original-matrix write, on WebGPU and WebGL2; decorations and parent transforms participate.
 
-The held-rope handoff preserves historical comparison summaries, manifests, absolute p50/p95 rows and source-gate hashes in [`benches/reports/held-ropes-2026-10-16`](../../../benches/reports/held-ropes-2026-10-16/). These portable reports retain artifact and timing qualifications; raw local caches are not needed to inspect the recorded results. They do not certify later source edits.
+Keep generated benchmark runs in the ignored `benches/reports/` output directory and generated audits in
+`.agents/reports/`. Preserve summaries and links to archived evidence in the relevant maintained documentation.
+The October 16 HELD archive records comparison summaries, manifests, absolute p50/p95 rows, source-gate hashes and their artifact and timing qualifications for the frozen candidate. [October 16 HELD benchmark evidence](https://github.com/pmndrs/glyph/tree/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-2026-10-16).
