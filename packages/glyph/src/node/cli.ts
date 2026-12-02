@@ -2,9 +2,9 @@
 
 import type { MsdfOptions } from '../internal/msdf-contract.js';
 import type { SlugOptions } from '../internal/slug-contract.js';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { RasterBakePlan } from '../bake.js';
@@ -64,12 +64,15 @@ export async function runCli(
     return 0;
   }
   try {
-    if (parsed.direct !== undefined) {
-      const report = await bakeDirect(parsed.direct, io);
+    const { direct } = parsed;
+    if (direct !== undefined) {
+      const report = await bakeDirect(direct, io).catch((error: unknown) => {
+        throw outputFailure(error, direct) ?? error;
+      });
       if (report === undefined) return 0;
       if (parsed.json) io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       else {
-        io.stdout.write(`${parsed.direct.input} -> ${parsed.direct.output}\n`);
+        io.stdout.write(`${direct.input} -> ${direct.output}\n`);
         io.stdout.write(`Baked 1 font in ${report.execution.timingsMs.total.toFixed(2)} ms.\n`);
       }
       for (const warning of report.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}\n`);
@@ -183,6 +186,7 @@ function parseGlyphArguments(argv: readonly string[]): GlyphArguments {
 }
 
 async function inspectGlyphs(options: GlyphArguments): Promise<readonly GlyphRecord[]> {
+  await assertReadableInput(options.input);
   let inspection;
   try {
     inspection = await inspectFont({ input: options.input, fontFaceIndex: options.fontFaceIndex });
@@ -459,6 +463,7 @@ async function bakeDirect(
   options: DirectBakeArguments,
   io: { readonly stdout: { write(text: string): unknown } },
 ): Promise<NodeFontBakeReport | undefined> {
+  await assertReadableInput(options.input);
   const { plans, resolved } = await directRasterPlans(options);
   if (options.check) {
     // Nothing to compare against is a stale result, and a bake could not change that.
@@ -535,6 +540,77 @@ async function bakeDirect(
     return staged ? reportWithPublishedOutput(report, output, options.output, 0) : report;
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });
+  }
+}
+
+/**
+ * Opens the font named by `--input` before any bake work, so a missing, unreadable or directory path is reported as
+ * the caller's mistake on one line instead of surfacing as a file-system stack from deep inside the bake.
+ */
+async function assertReadableInput(input: string): Promise<void> {
+  let handle;
+  try {
+    handle = await open(input, 'r');
+  } catch (error) {
+    const problem = fileSystemProblem(error);
+    if (problem === undefined) throw error;
+    throw new NodeBakeError('INPUT_UNREADABLE', `cannot read the font input: ${problem}`, input, { cause: error });
+  }
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new NodeBakeError('INPUT_UNREADABLE', 'cannot read the font input: it is not a file', input);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Reports a file-system failure writing a caller-named output (or creating its directory or its temporary sibling) as
+ * `OUTPUT_UNWRITABLE` on that output. Any other failure, including one at a path the caller did not name, is returned
+ * as `undefined` and keeps its stack.
+ */
+function outputFailure(error: unknown, options: DirectBakeArguments): NodeBakeError | undefined {
+  const problem = fileSystemProblem(error);
+  const failedPath = (error as { readonly path?: unknown }).path;
+  if (problem === undefined || typeof failedPath !== 'string') return undefined;
+  const failed = resolve(failedPath);
+  if (failed === resolve(options.input)) return undefined;
+  for (const output of [options.output, options.glyphMap]) {
+    if (output === undefined) continue;
+    const directory = dirname(resolve(output));
+    // The output itself, a temporary or backup file beside it, or a directory on the way to it (named, as the
+    // others are not worth naming).
+    const beside = dirname(failed) === directory;
+    if (beside || directory === failed || directory.startsWith(`${failed}${sep}`)) {
+      const at = beside ? '' : ` at ${failedPath}`;
+      return new NodeBakeError('OUTPUT_UNWRITABLE', `cannot write the output: ${problem}${at}`, output, {
+        cause: error,
+      });
+    }
+  }
+  return undefined;
+}
+
+/** Describes the file-system error codes a caller's path can cause; anything else is not the caller's to fix. */
+function fileSystemProblem(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !('code' in error)) return undefined;
+  switch (error.code) {
+    case 'ENOENT':
+      return 'no such file or directory';
+    case 'ENOTDIR':
+      return 'a parent path is not a directory';
+    case 'EISDIR':
+      return 'it is a directory';
+    case 'EACCES':
+    case 'EPERM':
+      return 'permission denied';
+    case 'EROFS':
+      return 'read-only file system';
+    case 'ENOSPC':
+      return 'no space left on device';
+    default:
+      return undefined;
   }
 }
 
