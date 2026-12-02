@@ -10,7 +10,7 @@ generated:
 
 # Landing 0.2.0
 
-Written 2026-12-01 at `sil-green-79`. The release candidate is draft PR #325 (`experiments/segment-indexed-layout`), the top of
+Written 2026-12-01; current at `sil-green-83`. The release candidate is draft PR #325 (`experiments/segment-indexed-layout`), the top of
 stack #292 → #301 → #302 → #310 → #325. It contains every lower layer and `main` at #317. This file replaces the sequence
 in issue #253, which was written against the older `6668f9b7` snapshot.
 
@@ -25,39 +25,48 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
 | Performance     | Edit rows measured per tag on a loaded machine; no both-control quiet run                            | build log; #324                                     |
 | Docs site, hero | Separate branches; docs at `sil-green-77`, hero at `sil-green-69`                                    | `experiments/sil-docs-site`, `experiments/sil-hero` |
 
+## Decisions (Justin, 2026-12-01: "you are taking the lead")
+
+- **#320** fixed at `sil-green-83`: `init()` retries on request, renders never retry.
+- **#312** is not accepted as a warning: a Unicode subset of a CFF font must package only the requested range. Lane
+  `experiments/sil-cff` builds a real CFF/CFF2 subset.
+- **#315** keep the Tres example at three draws; close the PR as conflicting with our probe.
+- **#313** moves to 0.3.0 (needs an oracle re-freeze).
+- **API:** `glyphFacts` keeps its name and per-handle scope. Exposing the stable glyph id is deferred to 0.3.0: reading
+  one more lane would push MSDF in indexed mode past WebGPU's default eight vertex storage buffers. PixiJS 3D decoration
+  material format, draw-space origin, package-drawn caret and per-glyph decoration segments are 0.3.0.
+- **Frozen `harfbuzz.json` references** stay. The `harfbuzzReferenceVersion` artifact field stays.
+- **Pull requests #311, #314, #316, #319, #303** are closed when #325 merges, with #325 named as the PR that carries them.
+
 ## Sequence
 
-1. **Make CI green on #325.** Find why the MSDF proof differs on the software GPU and fix the renderer or the proof; then run
-   the rest of the CI job to surface anything hiding behind it. Nothing else lands before this.
-2. **Owner decisions** (each blocks one item below):
-   - #320: `glyph.init()` retries after every rejection, or only after a transient one (fetch, compile), ABI rejection staying sticky.
-   - #312: a CFF subset silently keeps the whole CFF table (ours; one CJK character prepares 15.98 of 16.47 MB), fails unless
-     `allowWholeFaceFallback` (the PR), or keeps ours and warns.
-   - #315: keep the Tres example's three draws, or switch it to `batching="shared"` and expect two.
-   - #313 (mixed-direction corrected breaks): 0.3.0, since it moves line breaks and needs an approved oracle re-freeze.
-   - API names and surface added since `sil-green-70`: `glyphFacts`, `bitmapFilter` per handle, `pixelSnapping` getters,
-     PixiJS 3D `'decoration'` material format, exposing the stable glyph id, a draw-space origin.
-3. **Finish release work on #325** (independent lanes, each its own tag):
-   - #320 fix once decided; #321 custom-Wasm ABI migration note (shaper ABI is 2, `main` is 1).
-   - #318 R3F and test-renderer to `10.0.0-alpha.6`, keeping v9; then the R3F lifecycle scene #323 still asks for.
-   - #254 adapters suite from installed archives (React, Vue/Tres, TypeGPU), replacing `dist/internal` imports.
-   - `glyph bake --layout-features -mark` prints a raw stack trace; PixiJS 3D decorations ignore the text material.
-4. **Validate the exact artifact.**
-   - Quiet-machine comparison against v0.1.0 and `main` (#324): seven families, ordered blocks, absolute p50 and tails. Rows to
-     watch: Latin 15k sweep, ASCII frame, width sweeps, Geeza Pro edits (deliberately slower), browser headline after `-69`.
-   - Packed consumer, browser conformance, R3F and Tres routes, TypeGPU live check, WebGPU and WebGL2, Safari/WebKit.
-   - Size: core shaper 527.6 kB gzip at `-73` (v0.1.0 501 kB, `main` 541 kB).
-5. **Align GitHub.** Close as contained in #325: #311, #314, #316, #319, #303. Close as superseded: #138 (old docs site),
-   #212 (old hero). Retire `experiments/held-rope-ascii-anchor-wip` (`8f072445` equals #325's first commit; `6668f9b7`
-   touches deleted files). Rewrite #253's sequence to this file. Keep #269 and #313 for 0.3.0.
-6. **Land.** Mark the stack ready, review #325 against the build log, then `gh stack merge` the five layers together. Tagging
-   and publishing are a separate decision after the merge.
-7. **After 0.2.0.** Rebase and open the docs-site and hero branches as their own PRs; #313, #269 (needs HarfRust
-   `variations` restored), per-glyph decoration segments, package-drawn caret.
+1. **Done:** CI green on the branch (`sil-green-80`, `-83`, manual runs); `main` merged (`-78`); fix audit (`-79`);
+   #321 note and bake error lines (`-81`); #318 R3F alpha.6 and the #323 lifecycle lane (`-82`); #320 (`-83`).
+2. **In flight (each its own tag):** real CFF subsetting; small fixes (`--name=value` options, unreadable input as one
+   line, two Fiber alpha.6 migration notes, the peer check in CI); the #254 adapters suite.
+3. **Then, alone on a quiet machine:** the comparison against v0.1.0 and `main` (#324): seven families, ordered blocks,
+   absolute p50 and tails, plus the adapters suite. Rows to watch: Latin 15k sweep, ASCII frame, width sweeps, Geeza Pro
+   edits (deliberately slower), browser headline after `-69`. Its result decides merge or fix.
+4. **Version and notes:** set `packages/glyph` to `0.2.0` (it is still `0.1.0`), turn the changelog's "Unreleased —
+   targets 0.2.0" into the release entry, final read of `MIGRATION-0.2.md`.
+5. **Land.** Mark the stack ready and review #325. The lower layers conflict with `main` on their own (#310 is reported
+   conflicting; only #325 carries the resolution), so try `gh stack merge` with merge commits first; if GitHub refuses,
+   retarget #325 to `main` and merge it with a merge commit, which makes #292, #301, #302 and #310 merged by ancestry.
+   Never squash: 742 commits with 112 merges cannot be replayed. Then close #311, #314, #316, #319, #303 and #315.
+6. **Tag and publish** `0.2.0` after a green `main` run, as its own step.
+7. **After 0.2.0.** Docs site and the Living Page hero (`experiments/sil-site-hero` carries both) as their own PR; #313,
+   #269 (needs HarfRust `variations` restored), stable glyph id for materials, PixiJS 3D decoration materials.
+
+## Known gaps accepted for 0.2.0
+
+- CI's software GPU cannot see an MSDF trimming error below 23 of 255 levels; a hardware run can.
+- `init()` retry is tested in Node, not in a real browser.
+- TypeGPU draws no decorations; PixiJS 3D decorations ignore the text material.
+- GitHub has not started pull-request CI on #325 since its first run (merge state "unknown"); branch runs are manual.
 
 ## Known risks
 
-- The branch had no CI until 2026-12-01; more CI-only failures may follow the first.
+- The branch had no CI until 2026-12-01.
 - Breaking changes are larger than #253 assumed: thrown render failures, `overflow`, bake feature defaults (every font must be
-  rebaked), TypeGPU Bitmap sampling, removed `order` and `--yes`. `MIGRATION-0.2.md` covers them; #321 does not exist yet.
-- Performance claims rest on loaded-machine runs.
+  rebaked), TypeGPU Bitmap sampling, the Wasm ABI, removed `order` and `--yes`.
+- Performance claims rest on loaded-machine runs until step 3.
