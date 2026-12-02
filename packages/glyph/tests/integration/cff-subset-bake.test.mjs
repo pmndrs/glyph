@@ -113,9 +113,9 @@ function assertDrawsAlike(reference, subset, text) {
 }
 
 test('a Unicode subset of a CFF font packages only the glyphs its code points reach', async (t) => {
-  // Before the outline table was subset, each prepared source carried every charstring of its font (75,736 to
-  // 15,985,372 bytes) and the CID-keyed bakes rasterized all 65,159 retained glyph IDs: 22,561,792 and 22,104,016
-  // bytes of artifact. The ceilings leave about a fifth over the measured sizes.
+  // Before the outline table was subset, the four prepared sources were 75,736, 94,236, 15,981,356 and 15,969,864
+  // bytes and kept source glyph IDs, so the ASCII bakes rasterized nearly every glyph of their font: 3,032, 271,172,
+  // 22,561,792 and 22,104,016 bytes of artifact. The ceilings leave about a fifth over the measured sizes.
   for (const [name, input, unicodes, glyphCount, preparedCeiling, artifactCeiling] of [
     ['name-keyed, one letter', dancingScript, 'U+0041', 2, 3_200, 3_600],
     ['name-keyed, ASCII', dancingScript, 'U+0020-007E', 112, 39_000, 68_000],

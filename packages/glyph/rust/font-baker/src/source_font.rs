@@ -859,7 +859,7 @@ mod tests {
         // (font, ranges, glyphs, most prepared bytes). The glyph counts equal `hb-subset --unicodes=...` (HarfBuzz
         // 14.4.0) on the same input, whose files are 1,808, 31,500, 2,692 and 16,760 bytes; these are 2,608, 32,304,
         // 3,864 and 17,808, larger by the strings and Font DICTs this keeps numbered. Before the outline table was
-        // subset the four prepared fonts were 75,736, 86,340, 15,981,356 and 15,969,864 bytes, with the source's
+        // subset the four prepared fonts were 75,736, 94,236, 15,981,356 and 15,969,864 bytes, with the source's
         // glyph IDs: 65,159 and 63,163 of them for the CID-keyed font.
         for (name, source, ranges, glyphs, ceiling) in [
             (
