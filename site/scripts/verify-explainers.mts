@@ -14,6 +14,9 @@ import {
   engines,
   frameFaults,
   gpuCounters as gpu,
+  pictureDistance,
+  pictureOf,
+  saturatedPoint,
   instrument,
   launch,
   serve,
@@ -90,6 +93,17 @@ async function frameHolds(page: Page, selector: string): Promise<boolean> {
 const scrollTo = (page: Page, selector: string) =>
   page.evaluate((query) => document.querySelector(query)?.scrollIntoView({ block: 'center' }), selector);
 
+/** Scrolls so that two proxies, one above the other, are both in view, centred as a pair. */
+const centrePair = (page: Page, upper: string, lower: string) =>
+  page.evaluate(
+    ([above, below]) => {
+      const top = document.querySelector(above)!.getBoundingClientRect().top;
+      const bottom = document.querySelector(below)!.getBoundingClientRect().bottom;
+      window.scrollBy(0, (top + bottom) / 2 - window.innerHeight / 2);
+    },
+    [upper, lower] as const,
+  );
+
 const lastInput = (page: Page, needle: string) =>
   page.waitForFunction(
     (wanted) =>
@@ -150,8 +164,8 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
   check(counters.devices === 1, `docs: one GPU device served six proxies (${counters.devices})`);
   check(rendering.length === 1, `docs: one rendering context exists (${rendering.join(', ')})`);
   check(
-    counters.contexts.filter((type) => type === '2d').length > 0 && !counters.contexts.includes('bitmaprenderer'),
-    'docs: proxies hold copies of their frames, not renderers and not transferred images',
+    counters.contexts.filter((type) => type === 'bitmaprenderer').length > 0,
+    'docs: proxies present transferred bitmaps, not their own renderers',
   );
   console.info(
     `     backend ${await rootAttribute(page, 'data-glyph-backend')}, frame ${await rootAttribute(page, 'data-glyph-frame')}`,
@@ -206,6 +220,8 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
         () => true,
         () => false,
       );
+  // Clicking the control scrolled it into view; where that leaves the showcase above depends on what had loaded.
+  await centrePair(page, '#introduction-object-showcase-proxy', '#introduction-physics-proxy');
   check(await slots(2), 'docs: two proxies in view hold two logical roots');
   // Both are rendered into one surface in one task; each box must show its own.
   await page.waitForFunction(
@@ -231,6 +247,82 @@ async function verifyDocsPage(context: BrowserContext): Promise<void> {
   check(
     problems.length === 0,
     `docs: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
+  );
+}
+
+/**
+ * A scene that changes its own mode from a control drawn inside it. The introduction's object showcase opens a
+ * panel when an object is clicked, and its "Run" pill fills the field with several hundred labelled objects; the
+ * physics scene is live in the box below. Nothing about that click concerns the host: no scene is changed, no lease
+ * moves, nothing is mounted. Both boxes must go on showing their own scene on every frame after it.
+ */
+async function verifySceneMode(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const problems = watch(page, 'scene mode');
+  await page.goto(`${ORIGIN}/docs/getting-started/introduction`, { waitUntil: 'load' });
+  await page.waitForFunction(() => customElements.get('glyph-proxy') !== undefined);
+  const [showcase, physics] = ['#introduction-object-showcase-proxy', '#introduction-physics-proxy'] as const;
+  await centrePair(page, showcase, physics);
+  await waitForState(page, showcase, 'live');
+  await waitForState(page, physics, 'live');
+  const frames = (count: number) =>
+    page.evaluate(async (wanted) => {
+      for (let frame = 0; frame < wanted; frame += 1) await new Promise((next) => requestAnimationFrame(next));
+    }, count);
+  const press = async (x: number, y: number) => {
+    const box = (await page.locator(showcase).boundingBox())!;
+    await page.mouse.move(box.x + x * box.width, box.y + y * box.height);
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+  const mountsBefore = await rootAttribute(page, 'data-glyph-mounts');
+
+  // An object is the most saturated thing in the picture. Clicking it flies the camera to it and opens the panel.
+  await frames(60);
+  const orbiting = await pictureOf(page.locator(showcase));
+  const object = await saturatedPoint(page.locator(showcase));
+  check(object !== undefined && object.score > 40, `scene mode: the showcase shows an object to click`);
+  await press(object?.x ?? 0.5, object?.y ?? 0.5);
+  await frames(150);
+  const focused = await pictureOf(page.locator(showcase));
+  check(
+    pictureDistance(orbiting, focused) > 8,
+    `scene mode: clicking an object opens its panel (picture moved ${pictureDistance(orbiting, focused).toFixed(1)})`,
+  );
+
+  // The "Run" pill, where `object-showcase/ui-layout.ts` puts it: 96 × 34, inset 30 from the right and the bottom.
+  const box = (await page.locator(showcase).boundingBox())!;
+  await press((box.width - 30 - 48) / box.width, (box.height - 30 - 17) / box.height);
+  await frames(240);
+  const dense = await pictureOf(page.locator(showcase));
+  // A click that missed the pill closes the panel and returns to the orbit; the dense field is unlike both.
+  check(
+    pictureDistance(focused, dense) > 8 && pictureDistance(orbiting, dense) > 8,
+    `scene mode: "Run" enters the dense mode (picture moved ${pictureDistance(focused, dense).toFixed(1)} from the panel, ${pictureDistance(orbiting, dense).toFixed(1)} from the orbit)`,
+  );
+  await page.screenshot({ path: resolve(OUT, 'scene-mode-1-dense.png') });
+
+  // Five seconds of frames at sixty a second, with the pointer resting on the scene's own control.
+  const watched = await watchFrames(page, 300);
+  const faults = watched.flatMap((entry) =>
+    frameFaults(entry, { live: entry.state === 'live' }).map((fault) => `"${entry.scene}" ${fault}`),
+  );
+  const live = watched.filter((entry) => entry.state === 'live').map((entry) => entry.scene);
+  check(
+    live.includes('object-showcase') && live.includes('physics'),
+    `scene mode: both scenes are still live (${live.join(', ')})`,
+  );
+  check(
+    faults.length === 0,
+    `scene mode: after "Run", each box shows its own scene on every frame${faults.map((f) => `\n       ${f}`).join('')}`,
+  );
+  check(
+    (await rootAttribute(page, 'data-glyph-mounts')) === mountsBefore,
+    'scene mode: a control inside a scene mounts nothing in the host',
+  );
+  check(
+    problems.length === 0,
+    `scene mode: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
 }
 
@@ -452,7 +544,14 @@ try {
     const browser = await launch(engine);
     try {
       // Each part has its own context and closes it whole; a WebKit page does not always answer a close of its own.
-      for (const verify of [verifyLanding, verifyDocsPage, verifyContention, verifyGallery, verifyPreview]) {
+      for (const verify of [
+        verifyLanding,
+        verifyDocsPage,
+        verifySceneMode,
+        verifyContention,
+        verifyGallery,
+        verifyPreview,
+      ]) {
         const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1 });
         await instrument(context);
         try {

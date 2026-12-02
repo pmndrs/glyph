@@ -171,6 +171,8 @@ export interface FrameWatch {
   readonly transparent: number;
   /** Another scene's proxy that ended the run showing the same picture, pixel for pixel. */
   readonly twin: string | undefined;
+  /** Samples that matched what another scene's proxy was showing on that frame or the one before. */
+  readonly foreign: number;
 }
 
 /**
@@ -200,8 +202,10 @@ export const watchFrames = (page: Page, frames = 120) =>
         scenes: new Set<string>(),
         history: [] as Float32Array[],
         inked: false,
-        totals: { stateChanges: 0, resizes: 0, moving: 0, alternations: 0, blanks: 0, transparent: 0 },
+        sampleInked: false,
+        totals: { stateChanges: 0, resizes: 0, moving: 0, alternations: 0, blanks: 0, transparent: 0, foreign: 0 },
       }));
+    const sceneOf = (proxy: Element) => proxy.getAttribute('data-scene') ?? 'default';
     const distance = (a: Float32Array, b: Float32Array) => {
       let sum = 0;
       for (let index = 0; index < a.length; index += 1) sum += Math.abs(a[index]! - b[index]!);
@@ -239,6 +243,7 @@ export const watchFrames = (page: Page, frames = 120) =>
         if (clear > 0) totals.transparent += 1;
         if (ink === 0 && entry.inked) totals.blanks += 1;
         if (ink > 0) entry.inked = true;
+        entry.sampleInked = ink > 0;
         const [before, twoBefore] = [entry.history.at(-1), entry.history.at(-2)];
         if (before !== undefined) {
           const step = distance(sample, before);
@@ -250,8 +255,21 @@ export const watchFrames = (page: Page, frames = 120) =>
         entry.history.push(sample);
         if (entry.history.length > 2) entry.history.shift();
       }
+      // One scene's picture in another scene's box, on any frame: a frame delivered to the wrong proxy shows here
+      // even when both boxes are right again by the end of the run.
+      for (const entry of watched) {
+        const mine = entry.history.at(-1);
+        if (mine === undefined || !entry.sampleInked) continue;
+        const shown = watched.some(
+          (other) =>
+            other !== entry &&
+            other.sampleInked &&
+            sceneOf(other.proxy) !== sceneOf(entry.proxy) &&
+            other.history.some((theirs) => distance(mine, theirs) < 0.05),
+        );
+        if (shown) entry.totals.foreign += 1;
+      }
     }
-    const sceneOf = (proxy: Element) => proxy.getAttribute('data-scene') ?? 'default';
     return watched.map((entry) => {
       const { proxy, first, state, scenes, totals, history, inked } = entry;
       const last = history.at(-1);
@@ -287,6 +305,7 @@ export function frameFaults(
     faults.push(`changed state ${watched.stateChanges} time(s), ending ${watched.state}`);
   }
   if (watched.twin !== undefined) faults.push(`shows the same picture as "${watched.twin}"`);
+  if (watched.foreign > 0) faults.push(`showed another scene's picture on ${watched.foreign} frame(s)`);
   if (watched.resizes > 0) faults.push(`its canvas was resized ${watched.resizes} time(s)`);
   // One sample unlike both its neighbours is a flash a scene may draw, such as a strike and its recoil. Two
   // pictures taking turns do it on most frames.
@@ -300,3 +319,79 @@ export function frameFaults(
   if (!expected.live && watched.moving > 0) faults.push(`a held frame changed on ${watched.moving} sample(s)`);
   return faults;
 }
+
+/** What a proxy is showing, as luma at 48 × 27, read from the canvas in its shadow tree. */
+export const pictureOf = (proxy: Locator) =>
+  proxy.evaluate((node) => {
+    const canvas = node.shadowRoot?.querySelector('canvas');
+    const [width, height] = [48, 27];
+    const scratch = document.createElement('canvas');
+    scratch.width = width;
+    scratch.height = height;
+    const context = scratch.getContext('2d', { willReadFrequently: true })!;
+    if (canvas) context.drawImage(canvas, 0, 0, width, height);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const luma: number[] = [];
+    for (let index = 0; index < width * height; index += 1) {
+      luma.push(0.2126 * pixels[4 * index]! + 0.7152 * pixels[4 * index + 1]! + 0.0722 * pixels[4 * index + 2]!);
+    }
+    return luma;
+  });
+
+/** The mean difference between two pictures from `pictureOf`, in luma levels (0 to 255). */
+export function pictureDistance(a: readonly number[], b: readonly number[]): number {
+  let sum = 0;
+  for (let index = 0; index < a.length; index += 1) sum += Math.abs(a[index]! - b[index]!);
+  return sum / Math.max(1, a.length);
+}
+
+/**
+ * The middle of the most saturated region of a proxy's picture, as a fraction of its box: where a coloured object
+ * stands on a pale ground, whatever the camera has done since the scene mounted.
+ */
+export const saturatedPoint = (proxy: Locator) =>
+  proxy.evaluate((node) => {
+    const canvas = node.shadowRoot?.querySelector('canvas');
+    const box = node.getBoundingClientRect();
+    if (!canvas) return undefined;
+    // The canvas is the whole frame, centred in the box; sample only the part the box shows.
+    const frame = canvas.getBoundingClientRect();
+    const [width, height] = [64, 36];
+    const scratch = document.createElement('canvas');
+    scratch.width = width;
+    scratch.height = height;
+    const context = scratch.getContext('2d', { willReadFrequently: true })!;
+    const scale = [canvas.width / frame.width, canvas.height / frame.height] as const;
+    context.drawImage(
+      canvas,
+      (box.left - frame.left) * scale[0],
+      (box.top - frame.top) * scale[1],
+      box.width * scale[0],
+      box.height * scale[1],
+      0,
+      0,
+      width,
+      height,
+    );
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const saturation = (x: number, y: number) => {
+      const at = 4 * (y * width + x);
+      return (
+        Math.max(pixels[at]!, pixels[at + 1]!, pixels[at + 2]!) -
+        Math.min(pixels[at]!, pixels[at + 1]!, pixels[at + 2]!)
+      );
+    };
+    let best: { x: number; y: number; score: number } | undefined;
+    for (let y = 2; y < height - 2; y += 1) {
+      for (let x = 2; x < width - 2; x += 1) {
+        // The weakest of a 5 × 5 block: high only well inside one object.
+        let score = Infinity;
+        for (let dy = -2; dy <= 2; dy += 1)
+          for (let dx = -2; dx <= 2; dx += 1) score = Math.min(score, saturation(x + dx, y + dy));
+        if (best === undefined || score > best.score) best = { x, y, score };
+      }
+    }
+    return best === undefined
+      ? undefined
+      : { x: (best.x + 0.5) / width, y: (best.y + 0.5) / height, score: best.score };
+  });
