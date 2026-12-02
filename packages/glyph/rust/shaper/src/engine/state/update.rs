@@ -400,7 +400,7 @@ fn push_inline_stable_ids(
 ) -> Result<(), EngineError> {
     let styles = state.styles.active().resolved.segments();
     for source in leaf.outlined_sources() {
-        let glyph = leaf.projected_source_row(source, source, 0, styles)?.glyph;
+        let glyph = leaf.drawn_glyph(source, styles)?;
         if let Some(stable_id) = drawn_stable_id(font_bindings, glyph)? {
             stable_ids.push(stable_id);
         }
@@ -426,7 +426,7 @@ fn push_positioned_stable_ids(
         let glyph = positioned
             .projected_occurrence_row(occurrence, mark.semantic_index, 0, context)?
             .glyph;
-        if let Some(stable_id) = drawn_stable_id(font_bindings, glyph)? {
+        if let Some(stable_id) = drawn_stable_id(font_bindings, glyph.into())? {
             stable_ids.push(stable_id);
         }
     }
@@ -437,7 +437,7 @@ fn push_positioned_stable_ids(
 #[inline]
 fn drawn_stable_id(
     font_bindings: &[RegisteredFontBinding],
-    glyph: crate::engine::codec_gather::LayoutGlyph,
+    glyph: crate::engine::inline_leaf::DrawnGlyph,
 ) -> Result<Option<u32>, EngineError> {
     let binding = font_bindings
         .iter()
