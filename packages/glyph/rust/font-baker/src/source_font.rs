@@ -1,5 +1,5 @@
 use read_fonts::{
-    FontRef, TopLevelTable,
+    FontRef, TableProvider, TopLevelTable,
     collections::IntSet,
     tables::{cff::Cff, cff2::Cff2, name::NameId},
     types::{GlyphId, Tag},
@@ -7,12 +7,13 @@ use read_fonts::{
 use serde::{Deserialize, Serialize};
 use skera::{DEFAULT_DROP_TABLES, Plan, SubsetFlags};
 use skrifa::{GlyphNameSource, MetadataProvider};
-use std::{string::String, string::ToString, vec::Vec};
+use std::{borrow::Cow, string::String, string::ToString, vec::Vec};
 use write_fonts::FontBuilder;
 
 use crate::{
     BakeError, BakeErrorCode,
     layout_features::{LayoutFeatureSelection, ResolvedLayoutFeatures},
+    postscript_outlines::{GlyphSlot, PostScriptOutlines},
     sfnt::{reject_envelope, reject_unsupported_face},
 };
 
@@ -138,50 +139,55 @@ pub fn prepare_font(
     name_ids.insert_range(NameId::from(0)..=NameId::from(6));
     let mut name_languages = IntSet::<u16>::empty();
     name_languages.insert(0x0409);
-    // skera has no CFF, CFF2 or legacy `kern` subsetter and leaves those tables out. Keeping every glyph at its source
-    // ID keeps the source tables valid for the glyphs the subset retains, so they are copied in afterwards: a subset of
-    // a kern-only font then kerns like a full bake. A bake of every code point (one without `--unicodes`) keeps source
-    // glyph IDs too, so they stay the IDs `glyph glyphs` reports. The cost of retaining IDs is per-glyph metadata (glyph
-    // extents and raster records) for the empty IDs below the highest kept glyph.
+    // skera has no CFF, CFF2 or legacy `kern` subsetter and leaves those tables out. A Unicode subset of a CFF or CFF2
+    // font gets an outline table for the glyphs it keeps from `subset_postscript`. A legacy `kern` table is copied in
+    // whole, which needs every glyph at its source ID: a subset of a kern-only font then kerns like a full bake. A bake
+    // of every code point (one without `--unicodes`) keeps source glyph IDs too, so they stay the IDs `glyph glyphs`
+    // reports, and copies the source outline table as it is. The cost of retaining IDs is per-glyph metadata (metrics,
+    // glyph extents and raster records) for the empty IDs below the highest kept glyph.
     let postscript_outlines = [Cff::TAG, Cff2::TAG]
         .into_iter()
         .find_map(|tag| font.table_data(tag).map(|data| (tag, data.as_bytes())));
     let legacy_kern = font.table_data(LEGACY_KERN).map(|data| data.as_bytes());
-    let retain_glyph_ids =
-        postscript_outlines.is_some() || legacy_kern.is_some() || every_code_point;
-    // hb-subset drops the .notdef outline by default; a glyph the font lacks must still draw the font's own box.
-    let mut flags = SubsetFlags::SUBSET_FLAGS_NOTDEF_OUTLINE;
-    if retain_glyph_ids {
-        flags |= SubsetFlags::SUBSET_FLAGS_RETAIN_GIDS;
-    }
-    let plan = Plan::new(
-        &glyphs,
-        &unicodes,
-        &font,
-        flags,
-        &drop_tables,
-        &layout_scripts,
-        &layout_features,
-        &name_ids,
-        &name_languages,
-    );
-    let mut bytes = skera::subset_font(&font, &plan).map_err(|error| {
-        BakeError::new(
-            BakeErrorCode::SubsettingFailed,
-            format!("font subsetting failed: {error}"),
-        )
-    })?;
-    if postscript_outlines.is_some() || legacy_kern.is_some() {
-        let subset = parse_font(&bytes, 0)?;
-        let mut builder = FontBuilder::new();
-        if let Some((tag, outlines)) = postscript_outlines {
-            builder.add_raw(tag, outlines);
+    let subset = |retain_glyph_ids: bool, glyphs: &IntSet<GlyphId>| {
+        // hb-subset drops the .notdef outline by default; a glyph the font lacks must still draw the font's own box.
+        let mut flags = SubsetFlags::SUBSET_FLAGS_NOTDEF_OUTLINE;
+        if retain_glyph_ids {
+            flags |= SubsetFlags::SUBSET_FLAGS_RETAIN_GIDS;
         }
-        if let Some(kern) = legacy_kern {
-            builder.add_raw(LEGACY_KERN, kern);
+        let plan = Plan::new(
+            glyphs,
+            &unicodes,
+            &font,
+            flags,
+            &drop_tables,
+            &layout_scripts,
+            &layout_features,
+            &name_ids,
+            &name_languages,
+        );
+        skera::subset_font(&font, &plan).map_err(|error| {
+            BakeError::new(
+                BakeErrorCode::SubsettingFailed,
+                format!("font subsetting failed: {error}"),
+            )
+        })
+    };
+    let (subset, outlines) = match postscript_outlines {
+        Some((tag, table)) if !every_code_point => {
+            let (subset, table) =
+                subset_postscript(tag, table, &unicodes, legacy_kern.is_some(), subset)?;
+            (subset, Some((tag, Cow::Owned(table))))
         }
-        bytes = builder.copy_missing_tables(subset).build();
-    }
+        _ => (
+            subset(
+                postscript_outlines.is_some() || legacy_kern.is_some() || every_code_point,
+                &glyphs,
+            )?,
+            postscript_outlines.map(|(tag, table)| (tag, Cow::Borrowed(table))),
+        ),
+    };
+    let bytes = with_tables_skera_omits(subset, outlines, legacy_kern)?;
     let prepared_font = parse_font(&bytes, 0)?;
     let glyph_count = prepared_font.glyph_names().num_glyphs();
     let report = PreparedFontReportV0 {
@@ -198,6 +204,135 @@ pub fn prepare_font(
         dropped_layout_features,
     };
     Ok(PreparedFontV0 { bytes, report })
+}
+
+/// `subset` with the outline and legacy `kern` tables skera left out of it.
+fn with_tables_skera_omits(
+    subset: Vec<u8>,
+    outlines: Option<(Tag, Cow<'_, [u8]>)>,
+    legacy_kern: Option<&[u8]>,
+) -> Result<Vec<u8>, BakeError> {
+    if outlines.is_none() && legacy_kern.is_none() {
+        return Ok(subset);
+    }
+    let mut builder = FontBuilder::new();
+    if let Some((tag, table)) = outlines {
+        builder.add_raw(tag, table);
+    }
+    if let Some(kern) = legacy_kern {
+        builder.add_raw(LEGACY_KERN, kern);
+    }
+    Ok(builder.copy_missing_tables(parse_font(&subset, 0)?).build())
+}
+
+/// Subsets a CFF or CFF2 font: its other tables through `subset`, and its outline table (`table`) for the glyphs
+/// those keep.
+///
+/// skera does not report the glyphs it kept, so they are read back from a subset that retains glyph IDs: the glyphs
+/// its `cmap` and `GSUB` can produce, which are the only ones shaping can ask an outline for. A second subset then
+/// renumbers the glyphs. skera numbers them in source order, so the kept glyphs in order are its glyphs; when its
+/// glyph count or `cmap` disagrees with that, or a legacy `kern` table needs source IDs, the result is the subset
+/// with retained IDs and the unreachable glyphs left empty.
+fn subset_postscript(
+    tag: Tag,
+    table: &[u8],
+    unicodes: &IntSet<u32>,
+    retain_glyph_ids: bool,
+    subset: impl Fn(bool, &IntSet<GlyphId>) -> Result<Vec<u8>, BakeError>,
+) -> Result<(Vec<u8>, Vec<u8>), BakeError> {
+    let outlines = PostScriptOutlines::read(table, tag == Cff2::TAG)?;
+    let mut requested = IntSet::<GlyphId>::empty();
+    let mut retained = subset(true, &requested)?;
+    let mut kept = reachable_glyphs(&parse_font(&retained, 0)?, unicodes)?;
+    // A `seac` composite draws two other glyphs that no table names.
+    let accents = outlines.accent_components(kept.iter());
+    if accents.iter().any(|glyph| !kept.contains(*glyph)) {
+        requested.extend(accents);
+        retained = subset(true, &requested)?;
+        kept = reachable_glyphs(&parse_font(&retained, 0)?, unicodes)?;
+        kept.union(&requested);
+    }
+    if !retain_glyph_ids {
+        let renumbered = subset(false, &requested)?;
+        if renumbers_to(
+            &parse_font(&renumbered, 0)?,
+            &parse_font(&retained, 0)?,
+            &kept,
+        ) {
+            let glyphs = kept
+                .iter()
+                .map(|source| GlyphSlot {
+                    source,
+                    outline: true,
+                })
+                .collect::<Vec<_>>();
+            return Ok((renumbered, outlines.subset(&glyphs)?));
+        }
+    }
+    let count = glyph_count(&parse_font(&retained, 0)?)?;
+    let glyphs = (0..count)
+        .map(GlyphId::new)
+        .map(|source| GlyphSlot {
+            source,
+            outline: kept.contains(source),
+        })
+        .collect::<Vec<_>>();
+    let table = outlines.subset(&glyphs)?;
+    Ok((retained, table))
+}
+
+/// Every glyph shaping the font can produce: `.notdef`, the glyphs its `cmap` maps, and the closure of those under
+/// its `GSUB`, computed as skera computes the set it keeps.
+fn reachable_glyphs(
+    font: &FontRef<'_>,
+    unicodes: &IntSet<u32>,
+) -> Result<IntSet<GlyphId>, BakeError> {
+    let unreadable = |error: read_fonts::ReadError| {
+        BakeError::new(
+            BakeErrorCode::SubsettingFailed,
+            format!("font subsetting failed: the subset's layout tables cannot be read: {error}"),
+        )
+    };
+    let mut glyphs = IntSet::<GlyphId>::empty();
+    glyphs.insert(GlyphId::NOTDEF);
+    glyphs.extend(font.charmap().mappings().map(|(_, glyph)| glyph));
+    if let Ok(cmap) = font.cmap() {
+        // Variation sequences map to glyphs the code point's own mapping does not name.
+        cmap.closure_glyphs(unicodes, &mut glyphs);
+    }
+    if let Ok(gsub) = font.gsub() {
+        let features = gsub
+            .collect_features(&IntSet::all(), &IntSet::all(), &IntSet::all())
+            .map_err(unreadable)?;
+        let lookups = gsub.collect_lookups(&features).map_err(unreadable)?;
+        gsub.closure_glyphs(&lookups, &mut glyphs)
+            .map_err(unreadable)?;
+    }
+    Ok(glyphs)
+}
+
+/// Whether `renumbered` holds exactly `kept`, numbered in order: the glyph counts match and every code point maps to
+/// the glyph that stands where its source glyph does among the kept ones.
+fn renumbers_to(renumbered: &FontRef<'_>, retained: &FontRef<'_>, kept: &IntSet<GlyphId>) -> bool {
+    if glyph_count(renumbered).ok().map(u64::from) != Some(kept.len()) {
+        return false;
+    }
+    let sources = kept.iter().collect::<Vec<_>>();
+    let retained = retained.charmap();
+    renumbered.charmap().mappings().all(|(code_point, glyph)| {
+        sources.get(glyph.to_u32() as usize).copied() == retained.map(code_point)
+    })
+}
+
+fn glyph_count(font: &FontRef<'_>) -> Result<u32, BakeError> {
+    font.maxp()
+        .map(|maxp| u32::from(maxp.num_glyphs()))
+        .map_err(|error| {
+            BakeError::new(
+                BakeErrorCode::InvalidTable,
+                format!("failed to read maxp: {error}"),
+            )
+        })
 }
 
 pub fn inspect_font(source: &[u8], font_face_index: u32) -> Result<FontInspectionV0, BakeError> {
@@ -328,6 +463,8 @@ mod tests {
         )
     }
 
+    use crate::postscript_outlines::tests::{outline, synthetic_cff2_font};
+
     #[derive(Default)]
     struct CountingPen(usize);
 
@@ -345,22 +482,6 @@ mod tests {
             self.0 += 1;
         }
         fn close(&mut self) {}
-    }
-
-    fn outline_commands(font: &FontRef<'_>, character: char) -> usize {
-        let glyph = font.charmap().map(character).expect("mapped character");
-        let outline = font.outline_glyphs().get(glyph).expect("outline glyph");
-        let mut pen = CountingPen::default();
-        outline
-            .draw(
-                skrifa::outline::DrawSettings::unhinted(
-                    skrifa::instance::Size::unscaled(),
-                    skrifa::instance::LocationRef::default(),
-                ),
-                &mut pen,
-            )
-            .expect("draw outline");
-        pen.0
     }
 
     fn layout_feature_tags(font: &FontRef<'_>) -> String {
@@ -701,39 +822,189 @@ mod tests {
         assert_eq!(error.code, BakeErrorCode::InvalidSelection);
     }
 
+    /// Source and prepared glyphs that must draw alike: every code point of `ranges` the source maps.
+    fn assert_code_points_draw_alike(
+        name: &str,
+        source: &FontRef<'_>,
+        prepared: &FontRef<'_>,
+        ranges: &[(u32, u32)],
+    ) {
+        let mut drawn = 0;
+        for code_point in ranges.iter().flat_map(|&(start, end)| start..=end) {
+            let Some(glyph) = source.charmap().map(code_point) else {
+                assert_eq!(
+                    prepared.charmap().map(code_point),
+                    None,
+                    "{name} U+{code_point:04X}"
+                );
+                continue;
+            };
+            let prepared_glyph = prepared
+                .charmap()
+                .map(code_point)
+                .unwrap_or_else(|| panic!("{name} keeps U+{code_point:04X}"));
+            let commands = outline(source, glyph);
+            drawn += usize::from(!commands.is_empty());
+            assert_eq!(
+                outline(prepared, prepared_glyph),
+                commands,
+                "{name} U+{code_point:04X}"
+            );
+        }
+        assert!(drawn > 0, "{name} draws something");
+    }
+
     #[test]
-    fn cff_subsets_keep_their_outlines() {
-        for (name, source, ranges, characters) in [
+    fn a_cff_subset_holds_only_the_glyphs_its_code_points_reach() {
+        // (font, ranges, glyphs, most prepared bytes). The glyph counts equal `hb-subset --unicodes=...` (HarfBuzz
+        // 14.4.0) on the same input, whose files are 1,808, 31,500, 2,692 and 16,760 bytes; these are 2,608, 32,304,
+        // 3,864 and 17,808, larger by the strings and Font DICTs this keeps numbered. Before the outline table was
+        // subset the four prepared fonts were 75,736, 86,340, 15,981,356 and 15,969,864 bytes, with the source's
+        // glyph IDs: 65,159 and 63,163 of them for the CID-keyed font.
+        for (name, source, ranges, glyphs, ceiling) in [
             (
-                "name-keyed DancingScript",
+                "name-keyed DancingScript A",
                 DANCING_SCRIPT,
-                &[(0x20, 0x7e)][..],
-                &['A', 'g'][..],
+                &[(0x41, 0x41)][..],
+                2,
+                3_200,
             ),
             (
-                "CID-keyed NotoSansCJKjp",
+                "name-keyed DancingScript ASCII",
+                DANCING_SCRIPT,
+                ASCII,
+                112,
+                39_000,
+            ),
+            (
+                "CID-keyed NotoSansCJKjp あ",
                 NOTO_SANS_CJK_JP,
-                &[(0x20, 0x7e), (0x3041, 0x3096), (0x65e5, 0x65e5)][..],
-                &['A', 'あ', '日'][..],
+                &[(0x3042, 0x3042)][..],
+                3,
+                4_700,
+            ),
+            (
+                "CID-keyed NotoSansCJKjp ASCII",
+                NOTO_SANS_CJK_JP,
+                ASCII,
+                129,
+                21_500,
             ),
         ] {
             let prepared = subset(source, ranges);
-            assert!(prepared.bytes.len() < source.len(), "{name} is smaller");
-            let font = FontRef::new(&prepared.bytes).expect("subset font");
+            assert_eq!(prepared.report.glyph_count, glyphs, "{name}");
             assert!(
-                font.outline_glyphs().format().is_some(),
-                "{name} keeps an outline table"
+                prepared.bytes.len() <= ceiling,
+                "{name}: {} bytes exceed {ceiling}",
+                prepared.bytes.len()
+            );
+            let font = FontRef::new(&prepared.bytes).expect("subset font");
+            assert_eq!(
+                u32::from(font.maxp().expect("maxp").num_glyphs()),
+                glyphs,
+                "{name} outline and maxp glyph counts agree"
             );
             let original = FontRef::new(source).expect("source font");
-            for &character in characters {
-                let commands = outline_commands(&font, character);
-                assert!(commands > 0, "{name} {character} has an outline");
-                assert_eq!(
-                    commands,
-                    outline_commands(&original, character),
-                    "{name} {character} keeps its source outline"
-                );
+            assert_code_points_draw_alike(name, &original, &font, ranges);
+            // A code point outside the subset is unmapped, so text draws glyph 0, the source's own `.notdef`.
+            assert_eq!(font.charmap().map('é'), None, "{name}");
+            let notdef = outline(&original, GlyphId::NOTDEF);
+            assert!(!notdef.is_empty(), "{name} has a .notdef outline");
+            assert_eq!(outline(&font, GlyphId::NOTDEF), notdef, "{name} .notdef");
+        }
+    }
+
+    #[test]
+    fn a_cff_subset_reaches_the_glyphs_layout_substitutes() {
+        // `vert` and `locl` reach glyphs no code point of the subset maps to; each must keep its outline. skera
+        // numbers kept glyphs in source order, so the nth kept source glyph is prepared glyph n.
+        let ranges = &[(0x3041, 0x3096), (0x30fc, 0x30fc), (0x65e5, 0x65e5)];
+        let prepared = subset(NOTO_SANS_CJK_JP, ranges);
+        let font = FontRef::new(&prepared.bytes).expect("subset font");
+        let source = FontRef::new(NOTO_SANS_CJK_JP).expect("source font");
+        let mapped = ranges
+            .iter()
+            .flat_map(|&(start, end)| start..=end)
+            .filter(|code_point| source.charmap().map(*code_point).is_some())
+            .count() as u32;
+        assert!(
+            prepared.report.glyph_count > mapped + 1,
+            "{} glyphs for {mapped} code points",
+            prepared.report.glyph_count
+        );
+        assert!(prepared.bytes.len() < 60_000, "{}", prepared.bytes.len());
+        for glyph in (0..prepared.report.glyph_count).map(GlyphId::new) {
+            assert!(
+                font.outline_glyphs().get(glyph).is_some(),
+                "glyph {glyph} has a charstring"
+            );
+        }
+        assert_code_points_draw_alike("NotoSansCJKjp kana", &source, &font, ranges);
+        // U+30FC's vertical form is a different glyph with a different outline.
+        let drawn = (0..prepared.report.glyph_count)
+            .map(|glyph| outline(&font, GlyphId::new(glyph)))
+            .filter(|commands| !commands.is_empty())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(drawn.len() as u32 > mapped, "substituted glyphs draw");
+    }
+
+    #[test]
+    fn a_static_cff2_subset_holds_only_the_glyphs_its_code_points_reach() {
+        // No repository or adversarial font is CFF2, so the table is synthetic: Inter's tables around squares.
+        let source = synthetic_cff2_font();
+        let prepared = subset(&source, ASCII);
+        let font = FontRef::new(&prepared.bytes).expect("subset font");
+        let original = FontRef::new(&source).expect("source font");
+        assert_eq!(
+            font.outline_glyphs().format(),
+            Some(skrifa::outline::OutlineGlyphFormat::Cff2)
+        );
+        // Inter's ASCII subset is 178 glyphs as TrueType (`ascii_selections_match_hb_subset`); five of those are
+        // reached only as components of composite glyphs, which these outlines do not have.
+        assert_eq!(prepared.report.glyph_count, 173);
+        assert_eq!(font.maxp().expect("maxp").num_glyphs(), 173);
+        let table = font.table_data(Cff2::TAG).expect("CFF2").len();
+        assert!(table < 4_000, "{table} bytes of CFF2 for 178 squares");
+        assert_code_points_draw_alike("synthetic CFF2", &original, &font, ASCII);
+    }
+
+    #[test]
+    fn a_cff_subset_keeps_the_glyphs_a_seac_composite_draws() {
+        // Inter's tables around a CFF table whose Aacute is `seac` of A and acute. No table names the two
+        // components for Aacute, so a subset of U+00C1 alone has to find them in the charstring.
+        let inter = FontRef::new(INTER).expect("Inter");
+        let glyph =
+            |character: char| inter.charmap().map(character).expect("mapped").to_u32() as u16;
+        let glyphs = inter.maxp().expect("maxp").num_glyphs();
+        // Standard string IDs 34 and 125 are `A` and `acute`, which the standard encoding gives codes 65 and 194.
+        let string_ids = (1..glyphs)
+            .map(|id| match id {
+                id if id == glyph('A') => 34,
+                id if id == glyph('´') => 125,
+                id => 1_000 + id,
+            })
+            .collect::<Vec<_>>();
+        let mut builder = FontBuilder::new();
+        builder.add_raw(
+            Cff::TAG,
+            crate::postscript_outlines::synthetic::cff_with_seac(&string_ids, glyph('Á'), 65, 194),
+        );
+        for record in inter.table_directory().table_records() {
+            let tag = record.tag();
+            if ![&b"glyf"[..], b"loca", b"GSUB"].contains(&&tag.to_be_bytes()[..]) {
+                builder.add_raw(tag, inter.table_data(tag).expect("table").as_bytes());
             }
         }
+        let source = builder.build();
+        let original = FontRef::new(&source).expect("source font");
+        let composite = outline(&original, GlyphId::new(u32::from(glyph('Á'))));
+        assert_eq!(composite.matches('M').count(), 2, "{composite}");
+
+        let ranges = &[(0xc1, 0xc1)];
+        let prepared = subset(&source, ranges);
+        let font = FontRef::new(&prepared.bytes).expect("subset font");
+        // .notdef, A, acute and Aacute
+        assert_eq!(prepared.report.glyph_count, 4);
+        assert_code_points_draw_alike("seac", &original, &font, ranges);
     }
 }
