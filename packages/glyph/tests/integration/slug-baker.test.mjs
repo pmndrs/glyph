@@ -13,6 +13,7 @@ import { SLUG_EXTENSION, slugDescriptor, slugDescriptorRasterKey } from '../../d
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
 import { interShapingFingerprint } from '../support/inter-identity.mjs';
 import { slugBakerAbi } from '../../dist/slug-baker-abi.js';
+import { slug } from '../../dist/index.js';
 
 const wasmUrl = new URL('../../dist/slug-baker.wasm', import.meta.url);
 const fontUrl = new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
@@ -118,6 +119,74 @@ test('bakes and validates exact external and embedded Inter Slug resources', asy
     assert.equal(page.headers.bytes.byteLength, page.headerWidth * page.headerHeight * 4);
     assert.equal(page.references.bytes.byteLength, page.referenceWidth * page.referenceHeight * 2);
   }
+});
+
+test('decodes the row-end curve texels of a 0.1.0 bake to the points a current bake writes', async () => {
+  const { source, sourceFingerprint, core } = await setup();
+  const rasterKey = slugDescriptorRasterKey();
+  const baked = await slugBakerFromCore(core).bake({
+    font: { source, sourceFingerprint, fontFaceIndex: 0, glyphCount: 2937, shapingFingerprint },
+    rasterKey,
+    packaging: { artifact: 'embedded' },
+    descriptor: slugDescriptor(),
+  });
+  const bytes = baked.artifacts.find(({ role }) => role === 'raster').bytes;
+  const decode = (artifact) => {
+    const { document, views } = glbViews(artifact);
+    return slug.decode(
+      { handle: 7, sourceFingerprint, shapingFingerprint, glyphCount: 2937 },
+      {
+        font: 7,
+        handle: 11,
+        kind: 'slug',
+        extension: SLUG_EXTENSION,
+        version: 0,
+        rasterKey,
+        extensionData: document.extensions[SLUG_EXTENSION],
+        view: (index) => views[index],
+        resource: async ({ bufferView }) => views[bufferView],
+        dispose() {},
+      },
+    );
+  };
+  const current = await decode(bytes);
+  const [page] = current.pages;
+  assert.equal(current.pages.length, 1);
+
+  // A curve is the texel a reference names and the first half of the texel after it, and no curve starts on a row's
+  // last texel. Where a contour continues past that texel it holds the point the curves on either side share.
+  const curves = page.curveBytes;
+  const records = new DataView(current.records.buffer, current.records.byteOffset, current.records.byteLength);
+  const references = new DataView(page.referenceBytes.buffer, page.referenceBytes.byteOffset);
+  const shared = [];
+  for (let glyph = 0; glyph < 2937; glyph += 1) {
+    const record = glyph * 40;
+    if (records.getUint16(record + 8, true) === 0xffff) continue;
+    const curveBase = records.getUint32(record + 16, true);
+    const referenceBase = records.getUint32(record + 32, true);
+    for (let index = 0; index < records.getUint32(record + 36, true); index += 1) {
+      const texel = curveBase + references.getUint16((referenceBase + index) * 2, true);
+      assert.notEqual(texel % page.curveWidth, page.curveWidth - 1, 'a curve starts on the last texel of a row');
+      if (texel % page.curveWidth !== page.curveWidth - 2) continue;
+      const end = curves.subarray((texel + 1) * 8, (texel + 2) * 8);
+      const next = curves.subarray((texel + 2) * 8, (texel + 2) * 8 + 4);
+      // The end point of a contour's last curve has no curve after it to share with.
+      if (end.subarray(0, 4).every((value, byte) => value === next[byte])) shared.push(texel + 1);
+    }
+  }
+  assert.ok(shared.length >= 10, `only ${shared.length} contours continue past a row end`);
+  assert.ok(
+    shared.every((texel) => curves.subarray(texel * 8, texel * 8 + 4).some((value) => value !== 0)),
+    'a shared row-end point is (0, 0)',
+  );
+
+  // A 0.1.0 bake left those texels zero. Its curves decode to the ones baked now.
+  const legacy = bytes.slice();
+  const { document, views } = glbViews(legacy);
+  const ktx = views[document.extensions[SLUG_EXTENSION].pages[0].curve.variants[0].source.bufferView];
+  const level = Number(new DataView(ktx.buffer, ktx.byteOffset).getBigUint64(80, true));
+  for (const texel of new Set(shared)) ktx.fill(0, level + texel * 8, level + texel * 8 + 8);
+  assert.deepEqual((await decode(legacy)).pages[0].curveBytes, curves);
 });
 
 test('surfaces structured identity failures before rasterizing', async () => {
@@ -246,6 +315,19 @@ test('copies segmented Slug artifacts in bounded chunks and releases Wasm owners
   assert.deepEqual(chunkOffsets, [0, 4, 8]);
   assert.equal(releases, 1);
 });
+
+function glbViews(bytes) {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jsonLength = data.getUint32(12, true);
+  const document = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)));
+  const binaryStart = 20 + jsonLength + 8;
+  return {
+    document,
+    views: document.bufferViews.map(({ byteOffset = 0, byteLength }) =>
+      bytes.subarray(binaryStart + byteOffset, binaryStart + byteOffset + byteLength),
+    ),
+  };
+}
 
 function fakeSlugBakerInstance({ allocate = () => 0, deallocate = () => undefined, segmented = {} } = {}) {
   return {
