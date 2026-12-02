@@ -179,7 +179,10 @@ decision](../planning/decisions/render-time-errors-throw.md)); no integration ha
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
 one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. A failure the next frame finds again is standing and is not rethrown; Glyph's
+TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
+microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
+left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
 that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
