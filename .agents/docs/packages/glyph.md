@@ -507,7 +507,10 @@ CLI nor the programmatic `@pmndrs/glyph/bake` path invokes a platform font tool.
 publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output; a missing
 output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
 0.1.0's no-op `--yes` is gone. Any bake failure, whether from the Node layer or a baker, prints one
-`REASON: message (path)` line and exits 1; an argument error prints its message and the usage and exits 2. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
+`REASON: message (path)` line and exits 1, and so does a font input the CLI cannot open (`INPUT_UNREADABLE`) or a
+file-system failure on a named output, its sibling temporary file or a directory on the way to it (`OUTPUT_UNWRITABLE`);
+a file-system failure at any other path keeps its stack. An argument error prints its message and the usage and exits 2. Every value-taking option accepts `--name value` or `--name=value`; an inline value is verbatim, so it may start with
+a dash. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
 glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
 charstring, and only the rasters shrink to the selection.
 
