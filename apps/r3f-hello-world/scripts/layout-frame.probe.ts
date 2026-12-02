@@ -3,7 +3,7 @@ export {};
 // A real canvas, not the test renderer: the scheduler job registered before `render` must run layout
 // callbacks before the renderer traverses the scene, a callback that positions its own Text must be
 // drawn at that position by the first frame, and an imperative setter must draw on `frameloop="demand"`.
-const { Canvas } = await import('@react-three/fiber/webgpu');
+const { Canvas } = await import('@react-three/fiber');
 const { createElement, Suspense } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { Text, useMsdf } = await import('@pmndrs/glyph/react');

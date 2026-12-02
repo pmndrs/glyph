@@ -17,6 +17,7 @@ use super::{
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
         prepare_run_revision_index,
     },
+    codec_gather::LayoutGlyph,
     flow_composition::{
         FlowFragment, FlowLine, NO_BOUNDARY, constraint_word_space_shrink, inline_line_extents,
     },
@@ -74,6 +75,36 @@ pub(crate) struct LeafCluster {
     pub font_handle: u32,
     pub shaped: bool,
     pub unsafe_before: bool,
+}
+
+/// Where one source glyph's projected facts live inside its leaf.
+struct SourceOwner<'leaf, 'style> {
+    row: &'leaf PositionedSemanticGlyph,
+    cluster: &'leaf LeafCluster,
+    style: &'style super::style_state::ResolvedStyle,
+    line: FlowLine,
+}
+
+/// The fields of a projected glyph that select its raster strike and name its instance.
+#[derive(Clone, Copy)]
+pub(crate) struct DrawnGlyph {
+    pub stable_id: u32,
+    pub binding_handle: u32,
+    pub glyph_id: u32,
+    pub font_size: f32,
+    pub raster_pixel_ratio: f32,
+}
+
+impl From<LayoutGlyph> for DrawnGlyph {
+    fn from(glyph: LayoutGlyph) -> Self {
+        Self {
+            stable_id: glyph.stable_id,
+            binding_handle: glyph.binding_handle,
+            glyph_id: glyph.glyph_id,
+            font_size: glyph.font_size,
+            raster_pixel_ratio: glyph.raster_pixel_ratio,
+        }
+    }
 }
 
 /// One final local semantic row plus the exact outline admission fact. The row is written by
@@ -209,15 +240,15 @@ impl InlineLeaf {
         self.placement.placement_handle(segment_index)
     }
 
-    pub(crate) fn projected_source_row<'a>(
+    /// The semantic row, owning cluster, resolved style and line of one source glyph.
+    fn source_owner<'a>(
         &self,
         source: u32,
-        semantic_index: u32,
-        slot: u32,
         styles: &'a [StyleSegment],
-    ) -> Result<ProjectedSourceRow<'a>, EngineError> {
-        let row = self
-            .row(source)
+    ) -> Result<SourceOwner<'_, 'a>, EngineError> {
+        let row = &self
+            .rows
+            .row_for_source_glyph(source)
             .ok_or(EngineError::InvalidRequest)?
             .semantic;
         let index = self
@@ -233,8 +264,51 @@ impl InlineLeaf {
             .ok_or(EngineError::InvalidRequest)?
             .style;
         let line = self.line.ok_or(EngineError::InvalidRequest)?;
-        Ok(projected_semantic_row(
+        Ok(SourceOwner {
             row,
+            cluster,
+            style,
+            line,
+        })
+    }
+
+    /// What decides whether one source glyph draws and under which identity. A reorder reads
+    /// only this, so it does not assemble the rest of the projected row.
+    pub(crate) fn drawn_glyph(
+        &self,
+        source: u32,
+        styles: &[StyleSegment],
+    ) -> Result<DrawnGlyph, EngineError> {
+        let SourceOwner {
+            row,
+            cluster,
+            style,
+            ..
+        } = self.source_owner(source, styles)?;
+        Ok(DrawnGlyph {
+            stable_id: row.stable_id,
+            binding_handle: cluster.binding_handle,
+            glyph_id: u32::from(row.glyph_id),
+            font_size: row.font_size,
+            raster_pixel_ratio: style.raster_pixel_ratio,
+        })
+    }
+
+    pub(crate) fn projected_source_row<'a>(
+        &self,
+        source: u32,
+        semantic_index: u32,
+        slot: u32,
+        styles: &'a [StyleSegment],
+    ) -> Result<ProjectedSourceRow<'a>, EngineError> {
+        let SourceOwner {
+            row,
+            cluster,
+            style,
+            line,
+        } = self.source_owner(source, styles)?;
+        Ok(projected_semantic_row(
+            *row,
             semantic_index,
             slot,
             ProjectedRowOwner {

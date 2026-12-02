@@ -22,6 +22,11 @@ import { glyphFontLibrary as processFontLibrary, type FontLibrary } from './load
 
 export interface Glyph {
   readonly initialized: boolean;
+  /**
+   * Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm
+   * request, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;
+   * the rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.
+   */
   init(options?: GlyphEngineOptions): Promise<void>;
   /**
    * Prepares every text a setter left dirty, across all handles, in one engine call, without publishing, and
@@ -71,9 +76,17 @@ class GlyphRuntime implements Glyph {
 
   init(options: GlyphEngineOptions = {}): Promise<void> {
     if (this.#initializing !== undefined) return this.#initializing;
-    const initializing = createGlyphEngine(options).then((engine) => {
-      this.#engine = engine;
-    });
+    const initializing: Promise<void> = createGlyphEngine(options).then(
+      (engine) => {
+        this.#engine = engine;
+      },
+      (error: unknown) => {
+        // A failed attempt is forgotten, so the next call starts a new one with its own options. The promise already
+        // handed out stays rejected, and rethrowing here keeps its rejection exactly as unhandled as before.
+        if (this.#initializing === initializing) this.#initializing = undefined;
+        throw error;
+      },
+    );
     this.#initializing = initializing;
     return initializing;
   }

@@ -8,7 +8,7 @@ generated:
 
 The [preparation/publication contract](../planning/decisions/retained-prepare-publish.md) continues to use one
 synchronous Rust executor and the existing packed/SoA storage. The completed preceding request/iterator/binding wave
-is documented separately in the [portable artifact and full-suite evidence](../../../benches/reports/held-ropes-local-2026-10-18/combined-request-iterator-binding.md).
+is documented separately in the [portable artifact and full-suite evidence](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-18/combined-request-iterator-binding.md).
 Its clean source is `57243ee5`, packed archive SHA-256 `ef8e4183b4bc61153c5e207abf797d5728fc7f42c3d4f9caeb9cb645c1707471`.
 Its dense regression remains open; those measurements do not certify the following source.
 

@@ -6,7 +6,7 @@ generated:
   at: '2026-10-21T03:36:18Z'
 ---
 
-Restored nine Markdown files in the [gather input-plan evidence packet](../../../benches/reports/held-gather-input-plan-local-2026-10-20/README.md)
+Restored nine Markdown files in the [gather input-plan evidence packet](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-gather-input-plan-local-2026-10-20/README.md)
 from their exact authenticated local originals after the normal commit formatter had changed their bytes. All 47
 packet copies were audited; the other 38 already matched. Source hashes, measurements and observations are unchanged.
 The root formatter now excludes this authenticated packet as well as the direct-operand packet. This follows the

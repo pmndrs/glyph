@@ -6,10 +6,9 @@ import { fingerprint } from '@pmndrs/glyph';
 
 import { ADVANCED_SHAPING_CASES } from '../src/workloads/advanced-shaping/scene.ts';
 
-// The showcase subset is frozen: HarfBuzz 13.0.0 `hb-subset` produced it, and the repository no longer carries a
-// subsetter that can reproduce it (skera has no CFF subsetter, so the baker carries a CFF face's whole outline table).
-// This check authenticates the committed bytes against their manifest, their source font and the corpus they were cut
-// for.
+// The showcase subset is frozen: HarfBuzz 13.0.0 `hb-subset` produced it, and the repository carries no tool that
+// reproduces those bytes (the baker's own preparation subsets the same glyphs, as a different file). This check
+// authenticates the committed bytes against their manifest, their source font and the corpus they were cut for.
 const frozenTool = { tool: 'hb-subset', toolVersion: '13.0.0' } as const;
 const sourceDirectory = resolve('fixtures/fonts/noto-sans-cjk-2.004');
 const outputDirectory = resolve('fixtures/fonts/noto-sans-cjk-showcase-v0');

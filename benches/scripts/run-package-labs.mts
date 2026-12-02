@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "benchmark:labs-package",
   "summary": "Benchmark common installed-package workflows by default, select a focused/full pmndrs/labs suite, or capture a tagged diagnostic CPU profile.",
-  "requirements": "Network access for registry specs, or one or two packed @pmndrs/glyph .tgz artifacts. Never builds workspace source. --saved-candidate <report-directory> reuses an exact artifact's saved candidate instead of timing it again, with matching environment and sampling checks. Accepts --suite smoke|layout|measure|glyphs|publication|spans|batch|style|reflow|stress|cold|edit|assignment|edit-sized|multi-owner|bulk-1024-profile|frontier|prepare-spans|full. --sampling adaptive|single-call defaults to adaptive; --warmup conditional|fixed-20 defaults to conditional. Use --sampling single-call --warmup fixed-20 uniformly for a fixed-warmup comparison. Full baselines require all 222 candidate identities unless --baseline-availability published-no-outlines explicitly permits the two documented outline omissions. Optional candidate-only diagnostic profiling requires both --profile-tag <@tag> and --cpu-profile-output <directory>; it selects that Labs tag and cannot be combined with --baseline or --saved-candidate. Profiled timings are diagnostic and are not a normal performance comparison.",
+  "requirements": "Network access for registry specs, or one or two packed @pmndrs/glyph .tgz artifacts. Never builds workspace source. --saved-candidate <report-directory> reuses an exact artifact's saved candidate instead of timing it again, with matching environment and sampling checks. Accepts --suite smoke|layout|measure|glyphs|publication|spans|batch|style|reflow|stress|cold|edit|assignment|edit-sized|multi-owner|bulk-1024-profile|frontier|prepare-spans|adapters|full; `full` excludes the standalone `adapters` suite, which installs React Three Fiber 10.0.0-alpha.6 with its test renderer, Vue, Tres and happy-dom into each consumer plus a second consumer of the same artifact with Fiber 9.7.0. --sampling adaptive|single-call defaults to adaptive; --warmup conditional|fixed-20 defaults to conditional. Use --sampling single-call --warmup fixed-20 uniformly for a fixed-warmup comparison. Full baselines require all 220 candidate identities unless --baseline-availability published-no-outlines explicitly permits the two documented outline omissions. Optional candidate-only diagnostic profiling requires both --profile-tag <@tag> and --cpu-profile-output <directory>; it selects that Labs tag and cannot be combined with --baseline or --saved-candidate. Profiled timings are diagnostic and are not a normal performance comparison.",
   "writes": "Ignored Labs results, an artifact manifest, and a Markdown summary.md (also appended to $GITHUB_STEP_SUMMARY when set) under --output (default .cache/labs-package); optional V8 CPU profiles are written under --cpu-profile-output."
 } */
 import { createHash } from 'node:crypto';
@@ -27,8 +27,14 @@ import {
   timingModeMismatches,
 } from './support/labs-result.mts';
 import { parseLabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
-import { installedPackageDependencies } from './support/package-labs-dependencies.mts';
-import { type PackageLabsSuite, requirePackageLabsSuite } from './support/package-labs-suite.mts';
+import {
+  type AdapterFiberLine,
+  consumerImportModule,
+  consumerImportSource,
+  installedAdapterDependencies,
+  installedPackageDependencies,
+} from './support/package-labs-dependencies.mts';
+import { fullSuiteBenchFiles, type PackageLabsSuite, requirePackageLabsSuite } from './support/package-labs-suite.mts';
 import { packageLabsHarnessDigest, validateSavedPackageLabs } from './support/saved-package-labs.mts';
 
 interface Options {
@@ -51,12 +57,15 @@ interface InstalledArtifact {
   readonly requested: string;
   readonly sha256?: string;
   readonly version: string;
+  /** The same artifact installed beside React Three Fiber 9; only the `adapters` suite installs it. */
+  readonly fiberV9?: { readonly installRoot: string; readonly packageRoot: string };
 }
 
 const benchesRoot = fileURLToPath(new URL('..', import.meta.url));
 const workspaceRoot = resolve(benchesRoot, '..');
 const labsExecutable = resolve(benchesRoot, 'node_modules/.bin/labs');
 const labsResults = resolve(benchesRoot, '.cache/labs-store/results');
+const labsBenchDirectory = resolve(benchesRoot, 'labs');
 const options = await parseOptions(process.argv.slice(2));
 const output = resolve(benchesRoot, options.output);
 const resolvedCpuProfileDirectory =
@@ -98,12 +107,12 @@ try {
   const baselineRun =
     baseline === undefined || baselineRunName === undefined
       ? undefined
-      : await runLabs(baselineRunName, baseline.packageRoot, options.blocks, options.suite, 'baseline');
+      : await runLabs(baselineRunName, baseline, options.blocks, options.suite, 'baseline');
   const candidateRun =
     savedCandidate === undefined
       ? await runLabs(
           candidateRunName,
-          candidate.packageRoot,
+          candidate,
           options.blocks,
           options.suite,
           'candidate',
@@ -291,31 +300,47 @@ async function parseOptions(argv: readonly string[]): Promise<Options> {
 
 async function installArtifact(name: string, requested: string, root: string): Promise<InstalledArtifact> {
   const normalized = await normalizeSpec(requested);
-  const installRoot = resolve(root, name);
-  await mkdir(installRoot, { recursive: true });
-  await writeFile(
-    resolve(installRoot, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: `glyph-labs-${name}`,
-        private: true,
-        type: 'module',
-        dependencies: installedPackageDependencies(normalized.spec),
-      },
-      null,
-      2,
-    )}\n`,
+  const adapters = options.suite === 'adapters';
+  const installRoot = await installConsumer(
+    resolve(root, name),
+    `glyph-labs-${name}`,
+    adapters ? installedAdapterDependencies(normalized.spec, 'pinned') : installedPackageDependencies(normalized.spec),
   );
-  await runPnpm(['install', '--ignore-scripts', '--config.confirmModulesPurge=false'], installRoot);
   const packageRoot = resolve(installRoot, 'node_modules/@pmndrs/glyph');
   const manifest = JSON.parse(await readFile(resolve(packageRoot, 'package.json'), 'utf8')) as { version: string };
+  const fiberV9 = adapters ? await installFiberLine(name, normalized.spec, root, 'v9') : undefined;
   return {
     installRoot,
     packageRoot,
     requested,
     version: manifest.version,
     ...(normalized.sha256 === undefined ? {} : { sha256: normalized.sha256 }),
+    ...(fiberV9 === undefined ? {} : { fiberV9 }),
   };
+}
+
+async function installFiberLine(name: string, spec: string, root: string, fiber: AdapterFiberLine) {
+  const installRoot = await installConsumer(
+    resolve(root, `${name}-fiber-${fiber}`),
+    `glyph-labs-${name}-fiber-${fiber}`,
+    installedAdapterDependencies(spec, fiber),
+  );
+  return { installRoot, packageRoot: resolve(installRoot, 'node_modules/@pmndrs/glyph') };
+}
+
+async function installConsumer(
+  installRoot: string,
+  packageName: string,
+  dependencies: Readonly<Record<string, string>>,
+): Promise<string> {
+  await mkdir(installRoot, { recursive: true });
+  await writeFile(
+    resolve(installRoot, 'package.json'),
+    `${JSON.stringify({ name: packageName, private: true, type: 'module', dependencies }, null, 2)}\n`,
+  );
+  await writeFile(resolve(installRoot, consumerImportModule), consumerImportSource);
+  await runPnpm(['install', '--ignore-scripts', '--config.confirmModulesPurge=false'], installRoot);
+  return installRoot;
 }
 
 async function normalizeSpec(requested: string): Promise<{ readonly spec: string; readonly sha256?: string }> {
@@ -362,14 +387,15 @@ async function resolveRegistryVersion(requested: string): Promise<string> {
  */
 async function runLabs(
   name: string,
-  packageRoot: string,
+  artifact: InstalledArtifact,
   blocks: number,
   suite: PackageLabsSuite,
   role: LabsResultRole,
   profileTag?: string,
   cpuProfileOutput?: string,
 ): Promise<{ readonly notComparable: readonly string[]; readonly result: unknown }> {
-  const selection = profileTag === undefined ? (suite === 'full' ? [] : [`@${suite}`]) : [profileTag];
+  const selection =
+    profileTag === undefined ? (suite === 'full' ? [(await fullSelection()).join(' ')] : [`@${suite}`]) : [profileTag];
   const resultPath = resolve(labsResults, `${name}.json`);
   // A result left by an earlier run under this name must never stand in for this one.
   await rm(resultPath, { force: true });
@@ -380,7 +406,8 @@ async function runLabs(
       benchesRoot,
       false,
       {
-        GLYPH_LABS_PACKAGE_ROOT: packageRoot,
+        GLYPH_LABS_PACKAGE_ROOT: artifact.packageRoot,
+        GLYPH_LABS_FIBER_V9_PACKAGE_ROOT: artifact.fiberV9?.packageRoot,
         GLYPH_LABS_ARTIFACT_ROLE: role,
         GLYPH_LABS_CPU_PROFILE_OUTPUT: cpuProfileOutput,
         GLYPH_LABS_SAMPLING_POLICY: options.samplingPolicy,
@@ -407,6 +434,20 @@ function notComparableReport(baselineFailures: readonly string[], timingMismatch
     .join('');
 }
 
+/** Labs selects by file name when given names, so `full` names every bench file but the standalone suites'. */
+async function fullSelection(): Promise<string[]> {
+  const labels = (await readdir(labsBenchDirectory, { recursive: true })).filter((label) =>
+    label.endsWith('.bench.ts'),
+  );
+  const files = await Promise.all(
+    labels.sort().map(async (label) => ({
+      label: label.replaceAll('\\', '/'),
+      source: await readFile(resolve(labsBenchDirectory, label), 'utf8'),
+    })),
+  );
+  return fullSuiteBenchFiles(files);
+}
+
 async function exists(path: string): Promise<boolean> {
   return await stat(path).then(
     () => true,
@@ -415,8 +456,13 @@ async function exists(path: string): Promise<boolean> {
 }
 
 async function preserveInstall(artifact: InstalledArtifact, name: string, destination: string): Promise<void> {
-  await copyFile(resolve(artifact.installRoot, 'package.json'), resolve(destination, `${name}-package.json`));
-  await copyFile(resolve(artifact.installRoot, 'pnpm-lock.yaml'), resolve(destination, `${name}-pnpm-lock.yaml`));
+  for (const [installRoot, prefix] of [
+    [artifact.installRoot, name],
+    ...(artifact.fiberV9 === undefined ? [] : [[artifact.fiberV9.installRoot, `${name}-fiber-v9`] as const]),
+  ] as const) {
+    await copyFile(resolve(installRoot, 'package.json'), resolve(destination, `${prefix}-package.json`));
+    await copyFile(resolve(installRoot, 'pnpm-lock.yaml'), resolve(destination, `${prefix}-pnpm-lock.yaml`));
+  }
 }
 
 function artifactIdentity(artifact: InstalledArtifact) {

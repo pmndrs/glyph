@@ -1,4 +1,5 @@
-import { extend, getScheduler, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
+import * as fiber from '@react-three/fiber';
+import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
   Component,
   Suspense,
@@ -203,6 +204,17 @@ export interface UseFont {
 
 // Named hosts avoid collisions between R3F entry points' factory counters.
 extend({ PmndrsGlyphText: ThreeText, PmndrsGlyphTextGroup: ThreeTextGroup });
+
+/** The part of R3F v10's frame scheduler the adapter uses. */
+interface R3fFrameScheduler {
+  register(
+    callback: () => void,
+    options: { readonly id: string; readonly rootId: string; readonly before: string },
+  ): () => void;
+}
+// v10 exports its scheduler; v9 has none (and its roots carry no scheduler id). A named import of a missing export
+// fails to link, so the adapter reads it from the namespace, where v9 yields undefined.
+const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 interface GlyphReactContext {
   readonly handle: ThreeHandle;
   readonly root: ThreeRoot;
@@ -232,6 +244,11 @@ let nextHandleId = 1;
 let nextDefaultRootId = 1;
 let defaultThreeHandleValue: ThreeHandle | undefined;
 let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
+/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
+let failedDefaultThreeHandle: Promise<ThreeHandle> | undefined;
+let defaultThreeHandleReady:
+  | (Promise<ThreeHandle> & { readonly status: 'fulfilled'; readonly value: ThreeHandle })
+  | undefined;
 
 export type GlyphProviderFontFace =
   | FontFaceSource
@@ -265,11 +282,11 @@ export function GlyphProvider({
   let selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>;
   let defaultResource: DefaultGlyphContextResource | undefined;
   if (handle === undefined) {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     defaultResource = defaultGlyphContext(store, defaultHandle);
     selection = defaultResource.context;
   } else if (typeof handle === 'string') {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     selection = Object.freeze({ handle: defaultHandle, root: defaultHandle(handle) });
   } else {
     selection = selectReactRoot(handle);
@@ -296,7 +313,7 @@ export function GlyphProvider({
 function useSelectedGlyphContext(): GlyphReactContext {
   const store = useStore();
   const provided = use(GlyphHandleContext);
-  const handle = provided === undefined ? (getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle())) : undefined;
+  const handle = provided === undefined ? use(defaultThreeHandle()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
   useLayoutEffect(() => resource?.retain(), [resource]);
   if (provided !== undefined) return provided;
@@ -450,6 +467,10 @@ export interface GlyphErrorBoundaryProps {
  * An error boundary to place inside a canvas, around Text. A prop that is not valid input throws from the
  * Text's setter while React commits; without a boundary inside the canvas that error unmounts the whole canvas.
  * With this one, only the subtree it wraps is replaced by `fallback`.
+ *
+ * A failed `glyph.init()` that Text started itself also lands here, once: re-rendering keeps showing `fallback`
+ * without retrying, and `reset` starts one new attempt. An application with its own boundary retries by awaiting
+ * `glyph.init()` itself before remounting the subtree.
  */
 export class GlyphErrorBoundary extends Component<
   GlyphErrorBoundaryProps,
@@ -458,6 +479,8 @@ export class GlyphErrorBoundary extends Component<
   override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
 
   readonly #reset = (): void => {
+    // A failed Glyph initialization is retried by the remount this reset starts, once.
+    forgetFailedDefaultThreeHandle();
     this.setState({ failure: undefined });
   };
 
@@ -494,8 +517,12 @@ function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
 function defaultThreeHandle(): Promise<ThreeHandle> {
   const ready = getInitializedDefaultThreeHandle();
   if (ready !== undefined) {
-    defaultThreeHandlePromise ??= Promise.resolve(ready);
-    return defaultThreeHandlePromise;
+    // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
+    // render that suspended here must when React replays it) and a ready handle never suspends.
+    if (defaultThreeHandleReady?.value !== ready) {
+      defaultThreeHandleReady = Object.assign(Promise.resolve(ready), { status: 'fulfilled', value: ready } as const);
+    }
+    return defaultThreeHandleReady;
   }
   if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
   const initialization = glyph.init().then(() => {
@@ -503,8 +530,22 @@ function defaultThreeHandle(): Promise<ThreeHandle> {
     if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
     return initialized;
   });
+  // A rejected attempt keeps its identity: `use()` throws it to the error boundary, and a re-render throws the same
+  // promise again instead of starting a silent retry. Only an explicit reset forgets it (and a later successful
+  // `glyph.init()` makes the handle ready, which takes precedence above). This derived promise always fulfills.
+  initialization.then(undefined, () => {
+    if (defaultThreeHandlePromise === initialization) failedDefaultThreeHandle = initialization;
+  });
   defaultThreeHandlePromise = initialization;
   return initialization;
+}
+
+/** Lets the next render start a new initialization attempt after the default handle's attempt failed. */
+function forgetFailedDefaultThreeHandle(): void {
+  if (failedDefaultThreeHandle !== undefined && defaultThreeHandlePromise === failedDefaultThreeHandle) {
+    defaultThreeHandlePromise = undefined;
+  }
+  failedDefaultThreeHandle = undefined;
 }
 
 function assertUsableHandle(handle: ThreeHandle): void {
@@ -756,9 +797,9 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
     }
     const canvasRootId = (state as { internal?: { rootId?: string } }).internal?.rootId;
     const unregister =
-      canvasRootId === undefined
+      canvasRootId === undefined || getR3fScheduler === undefined
         ? undefined
-        : getScheduler().register(
+        : getR3fScheduler().register(
             // The render that follows throws whatever preparation found.
             () => threeRootHost(root).prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },

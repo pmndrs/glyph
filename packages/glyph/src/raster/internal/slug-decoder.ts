@@ -195,12 +195,10 @@ function validateSlugRecordTable(records: Uint8Array, pages: readonly SlugPageDa
     ) {
       throw new TypeError(`Slug glyph ${glyphId} has invalid bounds, bands, or flags`);
     }
-    assertAddressRange(
-      view.getUint32(offset + 16, true),
-      view.getUint32(offset + 20, true),
-      page.curveWidth * page.curveHeight,
-      `Slug glyph ${glyphId} curve`,
-    );
+    const curveBase = view.getUint32(offset + 16, true);
+    const curveSpan = view.getUint32(offset + 20, true);
+    assertAddressRange(curveBase, curveSpan, page.curveWidth * page.curveHeight, `Slug glyph ${glyphId} curve`);
+    restoreRowEndPoints(page, curveBase, curveSpan);
     assertAddressRange(
       view.getUint32(offset + 24, true),
       horizontalBands,
@@ -219,6 +217,28 @@ function validateSlugRecordTable(records: Uint8Array, pages: readonly SlugPageDa
       page.referenceCount,
       `Slug glyph ${glyphId} references`,
     );
+  }
+}
+
+/**
+ * A curve is the texel a reference names (start and control point) and the first half of the texel after it (its end
+ * point), and no curve starts on the last texel of a row. Bakes up to 0.1.0 left that texel zero when a contour
+ * continued past it, so the curve before it read (0, 0) as its end. The point is the next curve's start, in the next
+ * texel, and is copied back here once so every reader finds it where the layout says it is.
+ *
+ * Later bakes write the point themselves, and set the unused half of a contour's end texel where it would otherwise
+ * be zero in this position. A 0.1.0 contour that ends at exactly (0, 0) on a row's last texel with another contour
+ * after it cannot be told from a continued one and takes that contour's start.
+ */
+function restoreRowEndPoints(page: SlugPageData, curveBase: number, curveSpan: number): void {
+  const width = page.curveWidth;
+  const curves = page.curveBytes;
+  const end = curveBase + curveSpan - 1;
+  for (let texel = curveBase - (curveBase % width) + width - 1; texel < end; texel += width) {
+    const offset = texel * 8;
+    let empty = true;
+    for (let byte = 0; byte < 8; byte += 1) empty &&= curves[offset + byte] === 0;
+    if (empty) curves.copyWithin(offset, offset + 8, offset + 12);
   }
 }
 

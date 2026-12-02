@@ -13,7 +13,7 @@ sources:
     title: Darwin process-family physical footprint sweep
   - resource: ../../../benches/labs/package/bulk-memory.observe.mts
     title: Bulk-write checkpoints and independent cold controls
-  - resource: ../../../benches/reports/held-ropes-local-2026-10-19/README.md
+  - resource: https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-19/README.md
     title: Authenticated current-machine full HELD evidence
   - id: manifest
     resource: ../../../benches/package.json
@@ -467,7 +467,7 @@ unless it carries one `benchmark:<suite>` label. `benchmark:full` overrides focu
 benchmark labels are rejected as ambiguous. A push to `main` runs `full` on the candidate alone: the canary release
 published for that same push would otherwise be installed as its own baseline. Manual dispatch exposes the same suite
 choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
-`batch`, `style`, `reflow`, `stress`, `cold`, and `edit`; `spans` isolates the 1,000-label trailing-span mutation, while
+`batch`, `style`, `reflow`, `stress`, `cold`, `edit`, and the standalone `adapters`; `spans` isolates the 1,000-label trailing-span mutation, while
 `edit` types one character into a long Inter or Fredoka paragraph and measures it or publishes a frame.
 The `assignment` suite isolates one 18,432-unit paragraph with 8,192 alternating paint spans. The same declaration helper now runs both Inter and authenticated DotGothic16 fonts; the six original names remain unchanged and six monospaced rows are added. Font loading and scene input generation remain outside timed full assignments. The mono fixture declares both authenticated strikes16/32; partial16-only configuration does not match its baked raster key. It compares unchanged,
 scattered-character, and broad-character full assignments in paired setter-plus-immediate-measurement and
@@ -484,13 +484,42 @@ in the retained report. New shared-material rows improve by7.88ms preparation an
 establish release-wide parity or frame rate.
 `full` does not run browser observations, native/Worker profiles, or correctness and release gates.
 
+The standalone `adapters` suite (`benchmark:adapters`, or `--suite adapters`) times the React, Vue and TypeGPU adapters
+through their public entries from the installed artifact. `full` names every bench file except those carrying the
+`@adapters` tag, so main-branch runs and the 220-identity full coverage check are unchanged. For this suite the runner
+adds React Three Fiber and `@react-three/test-renderer` 10.0.0-alpha.6, Vue 3.5.42, Tres 5.8.3 and happy-dom 20.14.0 to
+each consumer (the versions `benches` pins; a workflow test holds them equal), and installs the same artifact a second
+time beside Fiber 9.7.0 and test renderer 9.1.1, the declared Fiber 9 minimum, passed as
+`GLYPH_LABS_FIBER_V9_PACKAGE_ROOT`. Every consumer receives a one-line `labs-consumer-import.mjs`, so a bench imports
+`@pmndrs/glyph/react`, `vue` and the peers with Node's ESM conditions and the package `exports` map, as an application
+would; no adapter row reads `dist/` paths. Both lockfiles are preserved in the report.
+
+Four adapters run the same rows: React under Fiber 10.0.0-alpha.6 and under 9.7.0 (React 19.2.8 for both, through the
+test renderer with `frameloop: 'never'` and memoized label components, as Vue's are), Vue through a real `TresCanvas` in happy-dom with a stub renderer, and TypeGPU
+through `defineTypeGpuConfig` on the publication suite's recording root. Labs runs in Node, so no row touches a WebGPU
+device: TypeGPU rows measure CPU adapter and publication work, and React and Vue rows publish each commit with one
+explicit Three frame (`updateMatrixWorld` plus the scene render hooks) instead of a real renderer. The test renderer's
+mock calls `scene.onBeforeRender` without `onAfterRender`, so its frame loop is never advanced. Rows: mount 100 labels
+with a freshly loaded font (tagged `@adapters-cold`; Wasm initialization is a process singleton and stays outside
+timing), edit one label's text among 100, change one label's font size among 100, reflow one paragraph by width,
+mount and unmount 10 labels beside 100, edit one label's text among 1,000, and either re-render 1,000 formatted labels
+with equal fresh props (React and Vue) or move 1,000 labels by position only (TypeGPU). Each steady row renders both
+states in setup, requires them to differ in glyph count, height or line count, requires every timed call to advance
+the changed label's committed revision (or the TypeGPU publication count), and compares the final scene with the
+recorded expectation. Cold and churn rows check every call's mounted-text count and drawn glyphs. The re-render row
+checks that all 1,000 label components rendered on every call and that the candidate republished nothing; the
+position row requires 1,000 position writes per call and, for the candidate, no publication. Only APIs present in
+0.1.0, main and the 0.2.0 candidate are used (`split`, `onError`, `onLayout` and canvas `gl`/`renderer` props are not
+exercised), so no version shim is needed. A missing consumer variable fails the row instead of skipping it.
+
 The `publication` suite includes 1,000 retained labels receiving equivalent style, layout, and constraint snapshots.
 It uses the installed package's Three instance through the shared fixture, warms the update before timing, and checks
 glyph identities/positions and realized draw counts afterward. It also measures position-only updates of 1,000 TypeGPU
 labels through a recording host: CPU adapter and publication work, not GPU execution. Artifact role is passed to the
-workloads so older canaries may publish while the candidate must keep semantic publication idle. Framework workloads
-measure equivalent formatted flow updates at the shared Three normalization boundary and Vue's installed snapshot
-helper; they do not time React component rendering. Warm setup and untimed glyph checks guard the formatted flow case.
+workloads so older canaries may publish while the candidate must keep semantic publication idle. One framework-shaped
+workload remains here: equivalent formatted flow updates at the shared Three normalization boundary, guarded by warm
+setup and untimed glyph checks. The rows that imported `dist/vue/internal/*` and `dist/formatted-text.js` (Vue
+snapshot reuse and framework span binding) are retired; the `adapters` suite times those paths through public entries.
 The trailing-span oracle inspects the realized scene after timing, including text and glyph counts, borrowed positions,
 draw topology, and the selected red or blue Bitmap paint lane. `benchmark:publication-profile` runs that same installed-
 artifact workload with separate set/stage and commit timings plus V8 CPU and sampled-heap profiles.
@@ -762,7 +791,7 @@ The Icon Grid workload adds the complete licensed Font Awesome Free Solid 6.7.2 
 
 The retained release-role matrix adds 36 focused Chromium 149 observations: six large-size, extreme-scale, complex-script, and viewport-clipping scenes plus one copied-and-adapted affine transform and one same-geometry 1×/8× projection-zoom scene, repeated at DPR 1 and 2 through WebGPU and forced WebGL2. Flat scenes compare the candidate with both the independent scalar Slug sampler and the current browser's source font; transformed scenes use the source font as visual authority and explicitly mark a transformed scalar oracle as not applicable. Three Flatland revision `2935a89f…` supplies historical transform and zoom invariants only. Candidate hashes are exact across DPR within each backend, clipped scenes touch the physical viewport boundary while unclipped scenes do not, and the centered Inter `I` retains a measured one-physical-pixel partial-coverage fringe at both zooms. This evidence proves host viewport clipping under the current renderer boundary; it does not claim the older toolkit's arbitrary per-instance clip-plane API.
 
-Roadmap item 6.0 uses only `WebGPURenderer` and the public `three/webgpu` plus `three/tsl` exports for runtime values and types. App lint rejects the legacy root, internal source paths, addons/examples paths, and bare R3F entry so this boundary cannot silently drift. Direct calls to installed public scalar TSL operators keep clean TypeScript 7.0.2 checks below one second; vector/scalar overloads and method chains remain measured recursive-expansion hazards. A repository-owned `@types/three` patch gives `modelViewProjection` its runtime `Node<'vec4'>` type, with a compile-only regression until the correction is upstream. The same graph produces the exact SHA-256 `fec0f57de0b19bc7dacb5b0fc3de7b56fc68dfdbeeebc8f9f4c506bf6e821c77` through an asserted WebGPU backend and forced WebGL2 fallback, three measured runs each after one warmup. The oracle rejects any non-red pixel, carries an intentional wrong-pixel negative control, and compacts the 256-byte row alignment retained by Three.js's WebGPU readback before comparing it with WebGL2's compact bytes. This is a real dual-backend shader workload, but the synthetic plane is intentionally not mislabeled as the first rendered font frame; item 6.1 owns that claim.
+Roadmap item 6.0 uses only `WebGPURenderer` and the public `three/webgpu` plus `three/tsl` exports for runtime values and types. App lint rejects the legacy root, internal source paths, addons/examples paths, and R3F's deprecated `/webgpu` and WebGL-only `/legacy` entries (from Fiber 10.0.0-alpha.6 the root entry renders with `WebGPURenderer`) so this boundary cannot silently drift. Direct calls to installed public scalar TSL operators keep clean TypeScript 7.0.2 checks below one second; vector/scalar overloads and method chains remain measured recursive-expansion hazards. A repository-owned `@types/three` patch gives `modelViewProjection` its runtime `Node<'vec4'>` type, with a compile-only regression until the correction is upstream. The same graph produces the exact SHA-256 `fec0f57de0b19bc7dacb5b0fc3de7b56fc68dfdbeeebc8f9f4c506bf6e821c77` through an asserted WebGPU backend and forced WebGL2 fallback, three measured runs each after one warmup. The oracle rejects any non-red pixel, carries an intentional wrong-pixel negative control, and compacts the 256-byte row alignment retained by Three.js's WebGPU readback before comparing it with WebGL2's compact bytes. This is a real dual-backend shader workload, but the synthetic plane is intentionally not mislabeled as the first rendered font frame; item 6.1 owns that claim.
 
 The application's browser and script projects use the repository-pinned TypeScript compiler directly. Compiler-sensitive TSL changes begin with the package's focused `NodeExtras` regression before expanding to this complete application; the patched declaration graph keeps the benchmark project below 300 MiB on the recorded validation run without a process guard.
 
@@ -954,9 +983,9 @@ The package-size lane measures the item 8.1 MTSDF kernel separately from the cov
 
 Inter and Amiri retain their established roles. A pinned static Noto Sans Devanagari face adds the Indic lane without weakening the baker's explicit variable-font rejection. Advanced Shaping recommends a script-appropriate font for each case but exposes every baked fixture so a human can inspect coverage failures instead of having the selection silently locked. The CJK default is a frozen HarfBuzz 13 subset of the authored Noto Sans CJK JP case; DotGothic16 remains available and explicitly labeled as pixel style. The subset is showcase evidence, not an answer to complete CJK distribution: the full 65,535-glyph Noto face remains the authoritative shaping/paragraph oracle and Milestone 13 owns chunked raster paging.
 
-The Japanese showcase subset and the `harfbuzz.json` shaping references are frozen HarfBuzz 13.0.0 output; the repository no longer provisions, builds, or runs any HarfBuzz command-line tool, and CI downloads none. `fixture:japanese-showcase:check` authenticates the committed subset rather than rebuilding it: font size, SHA-256 and source fingerprint against its manifest, license against the source license, the full Noto source against `derivedFrom`, and the Advanced Shaping corpus against `corpusSha256`, so a corpus change fails with a note that the subset cannot be regenerated in-repo. The baker's own Skera preparation is no substitute: it has no CFF subsetter, and preparing the same 74 code points from Noto Sans CJK JP yields 15,986,844 bytes against the committed 38,092. The `benches/fixtures/shaping/*/harfbuzz.json` files can no longer be regenerated in-repo either; `src/benchmark/fixtures.test.ts` still compares them statically with the HarfRust references, and the paragraph contracts keep them as `independentOracle` pointers that `fixture:paragraph-contracts:check` authenticates. [Decision](../planning/decisions/remove-harfbuzz-tools.md).
+The Japanese showcase subset and the `harfbuzz.json` shaping references are frozen HarfBuzz 13.0.0 output; the repository no longer provisions, builds, or runs any HarfBuzz command-line tool, and CI downloads none. `fixture:japanese-showcase:check` authenticates the committed subset rather than rebuilding it: font size, SHA-256 and source fingerprint against its manifest, license against the source license, the full Noto source against `derivedFrom`, and the Advanced Shaping corpus against `corpusSha256`, so a corpus change fails with a note that the subset cannot be regenerated in-repo. The baker's own preparation subsets the same 74 code points from Noto Sans CJK JP to the same 155 glyphs in 37,440 bytes against the committed 38,092 ([decision](../planning/decisions/cff-subset-outline-table.md)), but as a different file, so the fixture stays frozen. The `benches/fixtures/shaping/*/harfbuzz.json` files can no longer be regenerated in-repo either; `src/benchmark/fixtures.test.ts` still compares them statically with the HarfRust references, and the paragraph contracts keep them as `independentOracle` pointers that `fixture:paragraph-contracts:check` authenticates. [Decision](../planning/decisions/remove-harfbuzz-tools.md).
 
-Cross-renderer pixel checks use Three on WebGPU as the reference, at the same 832×600 camera and fixtures and a default channel tolerance of 8/255. `benchmark:typegpu-parity` compares direct TypeGPU with Three for 15 MSDF scenes, 5 Slug scenes and the Bitmap scene with no pixel allowed over the tolerance, plus saved captures under `render-reference/typegpu-start` for nine MSDF scenes and Bitmap; a pixel may leave its capture only towards Three. The Bitmap scene equals Three exactly since 2026-11-25, when the TypeGPU Bitmap read changed from a nearest-texel load to the linear sample Three makes (it had differed in 29,588 pixels over 8/255); its capture still records the nearest-texel output. `benchmark:pixi3d-parity` compares PixiJS 3D on WebGPU and WebGL2 with Three for 10 MSDF, 9 Slug and 8 Bitmap scenes, with budgets only where a difference is intended (0.05% for Three's trimmed MSDF effect quads and WebGL Slug edges, 2% for WebGL Bitmap edges). No harness compares TypeGPU with PixiJS 3D directly, Three on WebGL2 is never a reference, and CI runs neither harness; CI's `benchmark:v1-bitmap` renders Three only.
+Cross-renderer pixel checks use Three on WebGPU as the reference, at the same 832×600 camera and fixtures and a default channel tolerance of 8/255. `benchmark:typegpu-parity` compares direct TypeGPU with Three for 16 MSDF scenes, 6 Slug scenes and the Bitmap scene with no pixel allowed over the tolerance, plus saved captures under `render-reference/typegpu-start` for nine MSDF scenes and Bitmap; a pixel may leave its capture only towards Three. The Bitmap scene equals Three exactly since 2026-11-25, when the TypeGPU Bitmap read changed from a nearest-texel load to the linear sample Three makes (it had differed in 29,588 pixels over 8/255); its capture still records the nearest-texel output. `benchmark:pixi3d-parity` compares PixiJS 3D on WebGPU and WebGL2 with Three for 11 MSDF, 10 Slug and 11 Bitmap scenes, with budgets only where a difference is intended (0.05% for Three's trimmed MSDF effect quads and WebGL Slug edges, 2% for WebGL Bitmap edges). No harness compares TypeGPU with PixiJS 3D directly, Three on WebGL2 is never a reference, and CI runs neither harness; CI's `benchmark:v1-bitmap` renders Three only. Both parity harnesses and the v1 Slug proof also hold Slug to MSDF on Inter glyphs whose curve end point is the last texel of a curve row (`src/row-end-coverage.ts`): at most 16 pixels may be lit by only one technique, against a measured 0 or 1 and 6,416 (200 px) or 655 (96 px) when those curves end at the glyph origin.
 
 The browser product also carries the React 19 subpath proofs. A shared registry target mounts public nested `<Text>` through a real React Three Fiber root backed by `WebGPURenderer`, retains one forwarded core object through width reflow and canonical restoration, matches pinned natural/narrow paragraph oracles, verifies two span paints in one draw, and submits a real renderer frame over three deterministic samples. Teardown explicitly disposes that retained paragraph before its target-owned font because R3F defers ordinary host disposal to idle priority; the later host disposal is idempotent. The live pending-resource probe intercepts the exact composed Inter request behind a manually released promise, observes the Suspense fallback before publication, releases the request without a timer, then proves the registered font key and all 2,937 glyphs before deterministic cleanup. The test renderer remains confined to package integration evidence and does not enter the product registry or application dependencies.
 
@@ -983,7 +1012,7 @@ renderer-recovery gate, not browser/GPU lifetime or visual acceptance.
 
 `benchmark:application-memory-observe -- --artifact <archive.tgz> --output <directory>` observes an installed package without timing its workload. Node mode alternates eight 1024-label scene publications and checks final output against independent cold controls; browser mode forwards the existing command after `--`. Darwin physical-footprint evidence records complete non-atomic process-family sweeps. Checkpoint JS heap, RSS, Wasm capacity and process-family footprint are distinct views, never a sum or an exact simultaneous peak. Failure paths retain original command errors and observations, terminate known descendants, and remove temporary consumers only after cleanup is proved. Unknown surviving identities retain the consumer for inspection.
 
-The retained-upload probe can write an optional `GLYPH_RETAINED_UPLOAD_DELIVERY_PROOF` proof for actual installed entry requests and served Wasm bytes. Its framebuffer digest is a noncryptographic regression oracle, not retained full pixel arrays. Browser cleanup is bounded; partial initialization and shutdown failures retain their original causes. The four-archive [19 October evidence](../../../benches/reports/held-ropes-local-2026-10-19/README.md) records fixture, memory, delivery and measurement limits.
+The retained-upload probe can write an optional `GLYPH_RETAINED_UPLOAD_DELIVERY_PROOF` proof for actual installed entry requests and served Wasm bytes. Its framebuffer digest is a noncryptographic regression oracle, not retained full pixel arrays. Browser cleanup is bounded; partial initialization and shutdown failures retain their original causes. The four-archive [19 October evidence](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-19/README.md) records fixture, memory, delivery and measurement limits.
 
 `pnpm scripts run benchmark:presentation-screenshots` retains one MTSDF screenshot for every verified workload on WebGPU and forced WebGL under the ignored benchmark cache.
 
@@ -1030,7 +1059,7 @@ gather, render-plan, serialization, allocation, host-JavaScript, and other-Wasm 
 The timing summary always includes `elapsedMs.iterations`, the raw chronological complete-callback durations
 in milliseconds, and `elapsedMs.p90` alongside its existing mean/p50/p95. The p90 uses this profiler's existing
 percentile array-index policy; nearest-rank values in Labs acceptance reports are separate. The output change adds no
-timed reads or callback work. The [HELD boundary reconsideration report](../../../benches/reports/held-boundary-reconsider-local-2026-10-22/README.md)
+timed reads or callback work. The [HELD boundary reconsideration report](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-boundary-reconsider-local-2026-10-22/README.md)
 contains one authenticated frozen 1024 named-Wasm profile pair, its unstable main tail, and portable raw evidence;
 it is diagnostic evidence, not a replacement for the fixed seven-family Labs admission.
 Its `--case prepared-read --count 100|1000 --boundary preparation|publication` profiles the same 100 scattered
@@ -1077,7 +1106,7 @@ Browser frame, GPU, and input-latency observations remain Vitexec or Playwright 
 conformance remain deterministic gates rather than timing benchmarks.
 
 The installed-package publication suite includes warm retained-label normalization, framework-shaped formatted-flow
-updates, Vue snapshot reuse, TypeGPU position-only updates, and raw trailing-span changes. The batch suite also toggles
+updates, TypeGPU position-only updates, and raw trailing-span changes; framework components are timed by `adapters`. The batch suite also toggles
 one authored boundary containing 1,000 retained labels. Each case warms once before its timed yield and checks its
 semantic result afterward with package-owned counts, encoded bytes,
 borrowed glyph checksums, or draw topology. Compatibility probes and old-canary adapters run once during fixture setup;
@@ -1255,4 +1284,6 @@ The shared Bitmap/MTSDF/Slug detached raster proof creates its copy before the s
 the source remains pending. It then pixel-compares that independent copy with ordinary source publication and with
 an immediate original-matrix write, on WebGPU and WebGL2; decorations and parent transforms participate.
 
-The held-rope handoff preserves historical comparison summaries, manifests, absolute p50/p95 rows and source-gate hashes in [`benches/reports/held-ropes-2026-10-16`](../../../benches/reports/held-ropes-2026-10-16/). These portable reports retain artifact and timing qualifications; raw local caches are not needed to inspect the recorded results. They do not certify later source edits.
+Keep generated benchmark runs in the ignored `benches/reports/` output directory and generated audits in
+`.agents/reports/`. Preserve summaries and links to archived evidence in the relevant maintained documentation.
+The October 16 HELD archive records comparison summaries, manifests, absolute p50/p95 rows, source-gate hashes and their artifact and timing qualifications for the frozen candidate. [October 16 HELD benchmark evidence](https://github.com/pmndrs/glyph/tree/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-2026-10-16).

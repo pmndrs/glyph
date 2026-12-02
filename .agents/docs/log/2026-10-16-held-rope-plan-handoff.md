@@ -9,7 +9,7 @@ sources:
     title: Fresh Sol High source audit
   - resource: ../planning/publication-frontier.md
     title: Compact handoff and next bounded work
-  - resource: ../../../benches/reports/held-ropes-2026-10-16/source-gates.json
+  - resource: https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-2026-10-16/source-gates.json
     title: Current source and gate provenance
 generated:
   by: openai-codex/gpt-6
