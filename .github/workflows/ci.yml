@@ -366,6 +366,14 @@ jobs:
       - name: Check core package
         run: pnpm --filter @pmndrs/glyph check
 
+      # Type checks and Node React lifecycles against the declared minimum peers, reusing the build above.
+      # The --browser part stays manual.
+      - name: Check minimum peers (Fiber 9.7.0, React 19.0.0)
+        run: pnpm scripts run glyph:peer-check -- --prebuilt
+
+      - name: Check Fiber 10.0.0-alpha.6 peers
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 10.0.0-alpha.6
+
       - name: Pack candidate package for performance reporting
         run: |
           mkdir -p benches/.cache/labs-candidate

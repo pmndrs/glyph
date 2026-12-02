@@ -75,7 +75,7 @@ const [x, y] = [glyphInkX[0], glyphInkY[0]];
 
 Use `@pmndrs/glyph/react` for @react-three/fiber integration.
 
-R3F 9.7+ and the v10 prereleases are supported; the v10 baseline tested here is 10.0.0-alpha.6. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. v10's default `Canvas` already renders with `WebGPURenderer` (falling back to WebGL2) and takes a custom renderer through `renderer`, not `gl`. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu).
+R3F 9.7+ and the v10 prereleases are supported; the v10 baseline tested here is 10.0.0-alpha.6. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. v10's default `Canvas` already renders with `WebGPURenderer` (falling back to WebGL2) and takes a custom renderer through `renderer`, not `gl`. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu). Alpha.6 also moved `useRenderPipeline` to `@react-three/tsl` and made the `physics` frame phase a fixed step, so animate text in the default `update` phase; the [0.2 migration guide](packages/glyph/MIGRATION-0.2.md#move-a-react-three-fiber-v10-application-to-1000-alpha6) lists what changes for Glyph.
 
 ```tsx
 import { GlyphProvider, Text, TextGroup, useSlug } from '@pmndrs/glyph/react';

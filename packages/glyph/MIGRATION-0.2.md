@@ -254,6 +254,25 @@ only revision 2. 0.1.0 modules have no such export. There is no translation for 
   change the format. A font baked with `--outlines` is format 1, which 0.1.0 cannot read. Rebake for the layout-feature
   change described above, not for the shaper ABI.
 
+## Move a React Three Fiber v10 application to 10.0.0-alpha.6
+
+`@pmndrs/glyph/react` 0.2 is tested with Fiber 9.7.0 and 10.0.0-alpha.6; a v9 application needs no change here.
+Alpha.6 changed these parts of a v10 scene that uses Glyph (Fiber's
+[v10 migration guide](https://r3f.docs.pmnd.rs/next/migration/v10) and
+[breaking changes](https://r3f.docs.pmnd.rs/next/migration/breaking-changes) cover the rest):
+
+- **Import from `@react-three/fiber`.** The root entry now renders with `WebGPURenderer`, which Glyph's node materials
+  need. `@react-three/fiber/webgpu` is deprecated, and `@react-three/fiber/legacy` renders with `WebGLRenderer`, which
+  cannot draw them.
+- **Pass a custom renderer as `renderer`, not `gl`.** The root entry's `Canvas` throws on `gl`; read the renderer from
+  `state.renderer`.
+- **Import `useRenderPipeline` from `@react-three/tsl`** to post-process a scene with Glyph text. Fiber no longer
+  exports it.
+- **Animate text outside the `physics` phase.** `physics` now runs on a fixed 1/60 s step: a
+  `useFrame(callback, { phase: 'physics' })` runs zero or several times per rendered frame, each with
+  `delta === 1/60`, so text it moves or edits holds still on some frames and is laid out more than once on others.
+  Use the default `update` phase for per-frame text changes.
+
 ## Verify the migration
 
 At minimum, verify:
