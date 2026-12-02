@@ -280,12 +280,18 @@ importers:
       '@pmndrs/labs':
         specifier: 0.9.0
         version: 0.9.0(patch_hash=b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455)
+      '@react-three/test-renderer':
+        specifier: catalog:renderer
+        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react@19.2.8)(three@0.185.1)
       '@rolldown/plugin-babel':
         specifier: 0.2.3
         version: 0.2.3(@babel/core@8.0.1)(@babel/runtime@7.29.7)(rolldown@1.1.5)(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
       '@tailwindcss/vite':
         specifier: 4.2.1
         version: 4.2.1(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
+      '@tresjs/core':
+        specifier: 5.8.3
+        version: 5.8.3(three@0.185.1)(vue@3.5.42(typescript@7.0.2))
       '@types/babel__core':
         specifier: 7.20.5
         version: 7.20.5
@@ -310,6 +316,9 @@ importers:
       eslint-plugin-react-you-might-not-need-an-effect:
         specifier: 1.0.1
         version: 1.0.1(eslint@10.7.0(jiti@2.7.0))
+      happy-dom:
+        specifier: 20.14.0
+        version: 20.14.0
       oxfmt:
         specifier: 0.35.0
         version: 0.35.0
@@ -334,6 +343,9 @@ importers:
       vitexec:
         specifier: 0.1.17
         version: 0.1.17(vite@8.1.5(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
+      vue:
+        specifier: 3.5.42
+        version: 3.5.42(typescript@7.0.2)
 
   packages/glyph:
     dependencies:

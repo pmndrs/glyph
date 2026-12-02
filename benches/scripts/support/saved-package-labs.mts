@@ -19,6 +19,8 @@ const harnessPaths = [
   ':(top)benches/src',
   ':(top)benches/package.json',
   ':(top)benches/scripts/run-package-labs.mts',
+  ':(top)benches/scripts/support/package-labs-dependencies.mts',
+  ':(top)benches/scripts/support/package-labs-suite.mts',
   ':(top)benches/scripts/support/labs-result.mts',
   ':(top)benches/scripts/support/saved-package-labs.mts',
   ':(top)pnpm-lock.yaml',
