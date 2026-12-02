@@ -37,6 +37,7 @@
     "@pmndrs/glyph": "workspace:*",
     "@react-three/drei": "11.0.0-alpha.5",
     "@react-three/fiber": "catalog:renderer",
+    "@react-three/tsl": "catalog:renderer",
     "box3d.js": "^0.1.1",
     "react": "catalog:renderer",
     "react-dom": "catalog:renderer",

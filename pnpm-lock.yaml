@@ -19,6 +19,9 @@ catalogs:
     '@react-three/test-renderer':
       specifier: 10.0.0-alpha.6
       version: 10.0.0-alpha.6
+    '@react-three/tsl':
+      specifier: 10.0.0-alpha.6
+      version: 10.0.0-alpha.6
     '@typegpu/gl':
       specifier: 0.12.4
       version: 0.12.4
@@ -532,6 +535,9 @@ importers:
       '@react-three/fiber':
         specifier: catalog:renderer
         version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+      '@react-three/tsl':
+        specifier: catalog:renderer
+        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.2.14)(react@19.2.8)(three@0.185.1)(use-sync-external-store@1.6.0(react@19.2.8))
       box3d.js:
         specifier: ^0.1.1
         version: 0.1.1
@@ -2053,6 +2059,13 @@ packages:
     resolution: {integrity: sha512-bSk/Zm0ZCTiTDlX3F5OsR/rkr7L8uW9lUZ2xiM9o+lTGxUM6YrIsPCfENFR8k8e/QcE1Hcs1f5z8ly/jmqtsHQ==}
     peerDependencies:
       '@react-three/fiber': '>=10.0.0-alpha.0'
+      react: '>=19.0 <19.4'
+      three: '>=0.185.0'
+
+  '@react-three/tsl@10.0.0-alpha.6':
+    resolution: {integrity: sha512-q+z18WmgX94OMPIjH8LbGvY5ZDODkeRZKnBzJm9Ai40iP/txyarocVs1FNBZfl1jPLJ51L3hAfadGAbb8ZZdLw==}
+    peerDependencies:
+      '@react-three/fiber': ^10.0.0-alpha.6
       react: '>=19.0 <19.4'
       three: '>=0.185.0'
 
@@ -6372,6 +6385,18 @@ snapshots:
       '@react-three/fiber': 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
       react: 19.2.8
       three: 0.185.1
+
+  '@react-three/tsl@10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(@types/react@19.2.14)(react@19.2.8)(three@0.185.1)(use-sync-external-store@1.6.0(react@19.2.8))':
+    dependencies:
+      '@react-three/fiber': 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+      dequal: 2.0.3
+      react: 19.2.8
+      three: 0.185.1
+      zustand: 5.0.14(@types/react@19.2.14)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
+    transitivePeerDependencies:
+      - '@types/react'
+      - immer
+      - use-sync-external-store
 
   '@rolldown/binding-android-arm-eabi@1.2.6':
     optional: true

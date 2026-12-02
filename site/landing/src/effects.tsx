@@ -1,4 +1,5 @@
-import { useFrame, useRenderPipeline } from '@react-three/fiber/webgpu';
+import { useFrame } from '@react-three/fiber/webgpu';
+import { useRenderPipeline } from '@react-three/tsl';
 import { useRef } from 'react';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { chromaticAberration } from 'three/examples/jsm/tsl/display/ChromaticAberrationNode.js';
@@ -42,7 +43,8 @@ export function Effects() {
       threshold: live.flareThreshold,
     } as unknown as Parameters<typeof lensflare>[1]);
 
-    const composite = scene.add(bloomPass).add(flare);
+    // This Three release types `LensflareNode` without the node extensions `add` asks for.
+    const composite = scene.add(bloomPass).add(flare as unknown as typeof bloomPass);
     // The node's `center` documents a null default that falls back to screen
     // centre, but this build dereferences it — pass one explicitly.
     renderPipeline.outputNode = chromaticAberration(composite, aberrationStrength, aberrationCentre, float(1.06));
