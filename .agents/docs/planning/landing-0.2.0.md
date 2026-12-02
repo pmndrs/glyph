@@ -28,8 +28,8 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
 ## Decisions (Justin, 2026-12-01: "you are taking the lead")
 
 - **#320** fixed at `sil-green-83`: `init()` retries on request, renders never retry.
-- **#312** is not accepted as a warning: a Unicode subset of a CFF font must package only the requested range. Lane
-  `experiments/sil-cff` builds a real CFF/CFF2 subset.
+- **#312** superseded: the baker subsets the CFF table itself (`sil-green-87`,
+  [decision](decisions/cff-subset-outline-table.md)); one CJK character prepares 3,864 bytes, was 15.98 MB.
 - **#315** keep the Tres example at three draws; close the PR as conflicting with our probe.
 - **#313** moves to 0.3.0 (needs an oracle re-freeze).
 - **API:** `glyphFacts` keeps its name and per-handle scope. Exposing the stable glyph id is deferred to 0.3.0: reading
@@ -42,8 +42,8 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
 
 1. **Done:** CI green on the branch (`sil-green-80`, `-83`, manual runs); `main` merged (`-78`); fix audit (`-79`);
    #321 note and bake error lines (`-81`); #318 R3F alpha.6 and the #323 lifecycle lane (`-82`); #320 (`-83`).
-2. **In flight (each its own tag):** real CFF subsetting; small fixes (`--name=value` options, unreadable input as one
-   line, two Fiber alpha.6 migration notes, the peer check in CI); the #254 adapters suite.
+2. **Done since:** small fixes and the peer check in CI (`-84`); the #254 adapters suite (`-85`); abandoned-render
+   latch (`-86`); real CFF subsetting (`-87`). **In flight:** the Slug curve-row end defect; CI's full performance suite.
 3. **Then, alone on a quiet machine:** the comparison against v0.1.0 and `main` (#324): seven families, ordered blocks,
    absolute p50 and tails, plus the adapters suite. Rows to watch: Latin 15k sweep, ASCII frame, width sweeps, Geeza Pro
    edits (deliberately slower), browser headline after `-69`. Its result decides merge or fix.

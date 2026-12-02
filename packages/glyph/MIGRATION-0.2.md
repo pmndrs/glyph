@@ -196,6 +196,10 @@ they used to carry alternates no text asked for. A full bake of a face too large
 and reports a `LAYOUT_FEATURES_KEPT` warning. Every bake also keeps the font's `.notdef` glyph, so a `--unicodes` subset draws
 the font's box for a missing character (it drew nothing) and grows by that glyph's rasters.
 
+`--unicodes` now works on CFF and CFF2 (`.otf`) fonts, which 0.1.0 could not rasterize as a subset. The subset holds only
+the glyphs its code points reach and numbers them from zero, as a TrueType subset does, so a glyph ID read from one bake
+of a font (`glyphs().glyphIds`, a raster `coverage.glyphIds` list) does not name the same glyph in another bake of it.
+
 ## Read glyph facts after `measure()` deliberately
 
 `measure()` returns the same `ParagraphLayoutSummary` fields as before. A read that only needs the paragraph's box,

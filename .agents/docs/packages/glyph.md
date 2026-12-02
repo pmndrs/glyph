@@ -514,14 +514,21 @@ output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before a
 `REASON: message (path)` line and exits 1, and so does a font input the CLI cannot open (`INPUT_UNREADABLE`) or a
 file-system failure on a named output, its sibling temporary file or a directory on the way to it (`OUTPUT_UNWRITABLE`);
 a file-system failure at any other path keeps its stack. An argument error prints its message and the usage and exits 2. Every value-taking option accepts `--name value` or `--name=value`; an inline value is verbatim, so it may start with
-a dash. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
-glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
-charstring, and only the rasters shrink to the selection.
+a dash. Skera 0.5.1 has no CFF/CFF2 subsetter, so the baker subsets that table itself
+(`font-baker/src/postscript_outlines.rs`, [decision](../planning/decisions/cff-subset-outline-table.md)): a Unicode
+subset of a CFF-flavoured source holds charstrings only for the glyphs its `cmap` and `GSUB` reach (and the components
+of `seac` composites), renumbered in source order like a TrueType subset. Charstrings are copied, the subroutines they
+call are renumbered and the rest dropped, the charset and FDSelect are rebuilt, and unused strings are emptied; the
+rewritten table is kept only if read-fonts' evaluator reports the same commands, hints and width for every kept glyph,
+and otherwise subroutines keep their numbers and no charstring byte changes. Preparation runs Skera once with retained
+glyph IDs to read back the kept glyphs and once more to renumber them. A table the baker cannot read fails the bake
+with `SUBSETTING_FAILED`; there is no whole-face fallback.
 
 Every bake prepares its source through the same Skera plan, with or without `--unicodes`: a bake without it prepares
-every code point, keeping source glyph IDs and the glyph count, so the original source still rasterizes it. Skera has no
-legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph IDs in a subset and carries the table
-whole; a subset then kerns like a full bake. Every preparation keeps the `.notdef` outline, which hb-subset drops by
+every code point, keeping source glyph IDs, the glyph count and a CFF source's outline table as it is, so the original
+source still rasterizes it. Skera has no legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph
+IDs in a subset and carries the table whole; a subset then kerns like a full bake, and a CFF face's outline table has an
+empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
 The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
 `--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
