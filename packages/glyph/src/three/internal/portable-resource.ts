@@ -1,10 +1,12 @@
 import * as THREE from 'three/webgpu';
 
 import type {
+  PortableBufferPayload,
   PortableResourceGroupPayload,
   PortableTextureArrayPayload,
   PortableTexturePayload,
 } from '../../config/resources.js';
+import type { BitmapFilter } from '../../raster/bitmap.js';
 import type { ThreeHostResource } from './render-state.js';
 
 export function textureArrayResource(
@@ -39,16 +41,9 @@ export function textureMember(
   return payload;
 }
 
-export function textureArrayMember(
-  group: PortableResourceGroupPayload,
-  name: string,
-  format: PortableTextureArrayPayload['format'],
-  label: string,
-): PortableTextureArrayPayload {
+export function bufferMember(group: PortableResourceGroupPayload, name: string, label: string): PortableBufferPayload {
   const payload = group.members[name];
-  if (payload?.kind !== 'texture-array' || payload.format !== format) {
-    throw new TypeError(`${label} resource group needs ${format} texture-array member "${name}"`);
-  }
+  if (payload?.kind !== 'buffer') throw new TypeError(`${label} resource group needs buffer member "${name}"`);
   return payload;
 }
 
@@ -94,9 +89,26 @@ export function dataTexture(
   return texture;
 }
 
-export function ownedUint16(bytes: Uint8Array): Uint16Array {
-  const copy = bytes.slice();
-  return new Uint16Array(copy.buffer, copy.byteOffset, copy.byteLength / 2);
+/** A single-level layered atlas over bytes the caller keeps alive, linearly filtered unless `filter` says nearest. */
+export function atlasTextureArray(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  layers: number,
+  format: THREE.PixelFormat,
+  filter: BitmapFilter = 'linear',
+): THREE.DataArrayTexture {
+  const texture = new THREE.DataArrayTexture(bytes, width, height, layers);
+  texture.format = format;
+  texture.type = THREE.UnsignedByteType;
+  texture.colorSpace = THREE.NoColorSpace;
+  const sampled = filter === 'nearest' ? THREE.NearestFilter : THREE.LinearFilter;
+  texture.magFilter = sampled;
+  texture.minFilter = sampled;
+  texture.generateMipmaps = false;
+  texture.flipY = false;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 export function ownedUint32(bytes: Uint8Array): Uint32Array {

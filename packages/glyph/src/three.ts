@@ -1,4 +1,5 @@
 import { bitmapShader, decorationShader, msdfShader, slugShader } from './shaders/tsl/index.js';
+import { pixelSnappedDecorationClipPosition } from './shaders/tsl/bitmap-shader.js';
 import type { ThreeConfigOptions, ThreeGlyphConfig } from './three/schema.js';
 import { createThreeConfig } from './three/internal/define-config.js';
 
@@ -21,10 +22,8 @@ export type {
   ThreeRasterProgram,
   ThreeRasterVariant,
 } from './three/raster-program.js';
-export { TextFrameError } from './three/frame-error.js';
-export type { TextFrameRejection, TextFrameSubject } from './three/frame-error.js';
 export { Text, TextGroup } from './three/text.js';
-export type { ThreeRoot } from './three/text.js';
+export type { TextLayoutCallback, ThreeRoot } from './three/text.js';
 export { projectTextFlowBounds, projectTextFlowSilhouette } from './three/projected-flow.js';
 export type { ProjectTextFlowBoundsOptions, ProjectTextFlowSilhouetteOptions } from './three/projected-flow.js';
 export {
@@ -64,11 +63,20 @@ export type {
 } from './three/glyph-measurement.js';
 // `measure()`, `glyphs()`, caret helpers, and detached measurements return these.
 export type { BorrowedGlyphLayout, LayoutBox, GlyphLayoutInspection, ParagraphLayoutSummary } from './layout.js';
-export type { GlyphCaret, GlyphKey } from './glyph-placement.js';
+export type { GlyphKey } from './glyph-placement.js';
+export { TextOffsetError } from './text-editing.js';
+// `Text`'s editing methods take and return these; the rest of the vocabulary is on the package root.
+export type { TextCaret, TextDirection, TextMovement, TextPosition, TextRange, TextUnit } from './text-editing.js';
 
 /** Creates a Three config using the stable TSL shader implementation. */
 export function defineThreeConfig(options: ThreeConfigOptions = {}): ThreeGlyphConfig {
-  return createThreeConfig(options, { bitmapShader, decorationShader, msdfShader, slugShader });
+  return createThreeConfig(options, {
+    bitmapShader,
+    decorationShader,
+    msdfShader,
+    slugShader,
+    pixelSnappedDecorationClipPosition,
+  });
 }
 
 /** Built-in indexed/ordered Three adapter. Spreading it preserves hooks without shared handle state. */

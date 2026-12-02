@@ -3,7 +3,9 @@ import {
   defineComponent,
   h,
   inject,
+  onBeforeUnmount,
   onScopeDispose,
+  getCurrentInstance,
   onMounted,
   onUpdated,
   provide,
@@ -17,6 +19,7 @@ import {
   type VNode,
   type VNodeArrayChildren,
 } from 'vue';
+import type { ParagraphLayoutSummary } from './layout.js';
 
 import {
   isFontFaceSelection,
@@ -29,13 +32,14 @@ import {
   type FontFaceRasterOf,
   type FontFaceSource,
 } from './font-face.js';
-import { inheritClusterAlignedSpans, type FormattedText } from './formatted-text.js';
+import { inheritTextSpans, type FormattedText } from './formatted-text.js';
 import type { Font } from './font.js';
 import { glyph } from './glyph.js';
 import { GlyphFontError } from './loader.js';
 import type { FontSelection, FontStack } from './loaded-font.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import type { Constraints, ParagraphLayout, PropertyList, TextFlow, TextStyle } from './text-properties.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
 import {
@@ -119,12 +123,10 @@ export interface VueTextProps<Technique extends RasterFormatMetadata> {
   readonly rasterPixelRatio?: number;
   readonly material?: ThreeTextMaterial;
   readonly pixelSnapping?: boolean;
-  readonly onError?: ((error: unknown) => void) | undefined;
   readonly [passThrough: string]: unknown;
 }
 
 export interface VueTextGroupProps extends TextGroupOptions {
-  readonly onError?: ((error: unknown) => void) | undefined;
   readonly [passThrough: string]: unknown;
 }
 
@@ -200,11 +202,11 @@ function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
 }
 
 function defaultThreeHandle(): Promise<ThreeHandle> {
+  // A handle made ready by any successful `glyph.init()` wins over an earlier attempt that rejected.
   const ready = getInitializedDefaultThreeHandle();
-  if (ready !== undefined) {
-    defaultThreeHandlePromise ??= Promise.resolve(ready);
-    return defaultThreeHandlePromise;
-  }
+  if (ready !== undefined) return Promise.resolve(ready);
+  // A rejected attempt is kept: components mounted later report it again without starting a new attempt. An
+  // application retries by awaiting `glyph.init()` itself and remounting.
   if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
   const initialization = glyph.init().then(() => {
     const initialized = getInitializedDefaultThreeHandle();
@@ -215,6 +217,10 @@ function defaultThreeHandle(): Promise<ThreeHandle> {
   return initialization;
 }
 
+/**
+ * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it
+ * reaches `onErrorCaptured` and `app.config.errorHandler` like a failed font load.
+ */
 function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> {
   const handle = shallowRef<ThreeHandle | undefined>(getInitializedDefaultThreeHandle());
   if (handle.value === undefined) {
@@ -222,11 +228,17 @@ function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> 
     onScopeDispose(() => {
       active = false;
     });
+    const failure = shallowRef<Readonly<{ error: unknown }>>();
+    watch(failure, (value) => {
+      if (value !== undefined) throw value.error;
+    });
     void defaultThreeHandle().then(
       (value) => {
         if (active) handle.value = value;
       },
-      () => undefined,
+      (error: unknown) => {
+        if (active) failure.value = Object.freeze({ error });
+      },
     );
   }
   return handle;
@@ -390,30 +402,7 @@ function providerFontFaces(table: GlyphProviderProps['fontFaces']): ProviderFont
 }
 
 function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFontFace>>): ProviderFontFaces {
-  const byName = new Map<string, FontFace>();
-  const owned: FontFace[] = [];
-  try {
-    for (const [name, declaration] of Object.entries(table)) {
-      if (name.trim().length === 0) throw new TypeError('GlyphProvider fontFaces keys must be nonempty strings');
-      let face: FontFace;
-      if (isFontFaceSelection(declaration)) {
-        face = declaration.face;
-      } else if (isProviderFontFaceConfig(declaration)) {
-        face =
-          declaration.format === undefined
-            ? glyph.fontFace(declaration.src)
-            : glyph.fontFace(declaration.src, { format: declaration.format });
-        owned.push(face);
-      } else {
-        face = glyph.fontFace(declaration);
-        owned.push(face);
-      }
-      byName.set(name, face);
-    }
-  } catch (error) {
-    for (const face of owned) face.dispose();
-    throw error;
-  }
+  const { byName, owned } = declareProviderFontFaces(table);
   providerFontFaceFinalizer.register(table, owned, byName);
   const resource = createRetainedResource(
     byName,
@@ -430,47 +419,6 @@ function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFon
     },
     retain: () => resource.retain(),
   };
-}
-
-function isProviderFontFaceConfig(value: unknown): value is Readonly<{
-  src: FontFaceSource;
-  format?: FontFaceConfig['format'];
-}> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !(value instanceof URL) &&
-    !(typeof Blob !== 'undefined' && value instanceof Blob) &&
-    Object.hasOwn(value, 'src') &&
-    Object.keys(value).every((key) => key === 'src' || key === 'format')
-  );
-}
-
-function sameProviderFontFaceTable(
-  left: GlyphProviderProps['fontFaces'],
-  right: GlyphProviderProps['fontFaces'],
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
-  const leftNames = Object.keys(left);
-  const rightNames = Object.keys(right);
-  if (leftNames.length !== rightNames.length) return false;
-  return leftNames.every((name) => {
-    if (!Object.hasOwn(right, name)) return false;
-    return sameProviderFontFaceDeclaration(left[name]!, right[name]!);
-  });
-}
-
-function sameProviderFontFaceDeclaration(left: GlyphProviderFontFace, right: GlyphProviderFontFace): boolean {
-  if (left === right) return true;
-  if (isFontFaceSelection(left) || isFontFaceSelection(right)) return false;
-  const leftKey = isProviderFontFaceConfig(left)
-    ? fontResourceKey(left.src, left.format)
-    : fontResourceKey(left, undefined);
-  const rightKey = isProviderFontFaceConfig(right)
-    ? fontResourceKey(right.src, right.format)
-    : fontResourceKey(right, undefined);
-  return leftKey === rightKey;
 }
 
 /** Optional immutable handle override and scoped string-FontFace table for Tres descendants. */
@@ -545,11 +493,17 @@ function resolveVueTextFont(
   return face;
 }
 
-// Missing loads start together so nested fonts never form a waterfall.
-function createFontLoadTracker(reportError: (error: unknown) => void) {
+/**
+ * Missing loads start together so nested fonts never form a waterfall. A load that fails is thrown once, from a
+ * watcher, so it reaches `onErrorCaptured` and `app.config.errorHandler` while the component keeps rendering what
+ * it rendered.
+ */
+function createFontLoadTracker() {
   const revision = shallowRef(0);
   const requested = new WeakSet<FontFaceSelection>();
-  // The face store forgets a rejected load, so an unmarked failure would refetch and re-emit on every re-render.
+  const failures: unknown[] = [];
+  const failureRevision = shallowRef(0);
+  // The face store forgets a rejected load, so an unmarked failure would refetch and rethrow on every re-render.
   let failed = new WeakSet<FontFaceSelection>();
   let failedHandle: ThreeHandle | undefined;
   let active = true;
@@ -578,11 +532,20 @@ function createFontLoadTracker(reportError: (error: unknown) => void) {
           (error: unknown) => {
             requested.delete(selection);
             marks.add(selection);
-            if (active) reportError(error);
+            if (!active) return;
+            failures.push(error);
+            failureRevision.value += 1;
           },
         );
       }
       return ready;
+    },
+    failureRevision,
+    /** Throws the loads that failed since it last ran, once. */
+    throwFailures(): void {
+      const found = failures.splice(0);
+      if (found.length === 1) throw found[0];
+      if (found.length > 1) throw new AggregateError(found, 'Glyph FontFace loads failed');
     },
   };
 }
@@ -647,20 +610,77 @@ const textPropDefinitions = {
   pixelSnapping: { type: null as unknown as PropType<boolean>, required: false },
 } as const;
 
+const glyphFrames = new WeakMap<ThreeRoot, { references: number; readonly release: () => void }>();
+
+/**
+ * Joins one Glyph root to one Tres canvas while any Text of that root is mounted: the root learns its Scene
+ * before the first traversal, so every frame is prepared at the front of the Scene, and a setter that leaves
+ * the root needing a frame invalidates an on-demand render loop.
+ */
+function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => void): () => void {
+  let frame = glyphFrames.get(root);
+  if (frame === undefined) {
+    const previous = root.onInvalidate;
+    const requestFrame = (): void => {
+      previous?.();
+      invalidate();
+    };
+    root.onInvalidate = requestFrame;
+    try {
+      root.attach(scene as Parameters<ThreeRoot['attach']>[0]);
+    } catch {
+      // A root that already lives in another Scene keeps it; its own traversal reports the conflict.
+    }
+    frame = {
+      references: 0,
+      release: () => {
+        if (root.onInvalidate === requestFrame) root.onInvalidate = previous;
+        glyphFrames.delete(root);
+      },
+    };
+    glyphFrames.set(root, frame);
+  }
+  const retained = frame;
+  retained.references += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    retained.references -= 1;
+    if (retained.references === 0) retained.release();
+  };
+}
+
 /** Vue paragraph component backed by one retained Three text instance. Nested `Text` children are inline runs. */
 export const Text: TextComponent = defineComponent({
   name: 'GlyphText',
   inheritAttrs: false,
   props: textPropDefinitions,
   emits: {
-    error: (_error: unknown) => true,
+    /**
+     * The text and what its `measure()` returns, after it is first prepared and whenever that summary changes,
+     * before the frame that draws it. A handler may move other objects; writing a layout input of any text throws.
+     */
+    layout: (_text: ThreeText<RasterFormatMetadata>, _layout: ParagraphLayoutSummary) => true,
   },
   setup(props, { slots, attrs, emit, expose }) {
     const context = useSelectedGlyphContext();
-    const { invalidate } = useTresContext().renderer;
+    const tres = useTresContext();
+    const { invalidate } = tres.renderer;
     const instance = shallowRef<ThreeText<RasterFormatMetadata> | undefined>();
-    const reportError = (error: unknown): void => emit('error', error);
-    const loads = createFontLoadTracker(reportError);
+    const reportLayout = (text: ThreeText<RasterFormatMetadata>, layout: ParagraphLayoutSummary): void =>
+      emit('layout', text, layout);
+    // Only a text someone listens to keeps its summary current and waits for its handler before it is drawn.
+    const component = getCurrentInstance();
+    const observesLayout = (): boolean => component?.vnode.props?.['onLayout'] !== undefined;
+    let releaseFrame: (() => void) | undefined;
+    onMounted(() => {
+      const root = context.value?.root;
+      if (root !== undefined) releaseFrame = retainGlyphFrame(root, tres.scene.value, invalidate);
+    });
+    onBeforeUnmount(() => releaseFrame?.());
+    const loads = createFontLoadTracker();
+    watch(loads.failureRevision, loads.throwFailures);
     const leases = createFontLeases();
     let publication: TextPublication | undefined;
     let desired: DesiredVueText | undefined;
@@ -670,6 +690,8 @@ export const Text: TextComponent = defineComponent({
     const apply = (): void => {
       const object = instance.value;
       if (object === undefined || publication === undefined || desired === undefined) return;
+      object.onLayout = observesLayout() ? reportLayout : undefined;
+      // An invalid prop throws to `onErrorCaptured` and `app.config.errorHandler`; the text keeps its previous value.
       if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
       leases.prune(desiredSelections);
     };
@@ -713,9 +735,7 @@ export const Text: TextComponent = defineComponent({
         key: publication.key,
         args: publication.args,
         ref: (node: unknown) => {
-          const object = node instanceof ThreeText ? (node as ThreeText<RasterFormatMetadata>) : undefined;
-          if (object !== undefined) object.onError = reportError;
-          instance.value = object;
+          instance.value = node instanceof ThreeText ? (node as ThreeText<RasterFormatMetadata>) : undefined;
         },
       });
     };
@@ -760,7 +780,7 @@ function desiredText(
     font: loadedFont(outerFont, loaded),
     text: Object.freeze({
       text: flattened.text,
-      spans: inheritClusterAlignedSpans(flattened.text, flattened.spans, spans),
+      spans: inheritTextSpans(spans),
     }) as FormattedText<RasterFormatMetadata>,
     style: snapshotReactivePropertyList(props.textStyle, 'Text style', previous?.style),
     layout: snapshotReactivePropertyList(props.layout, 'Text layout', previous?.layout),
@@ -784,14 +804,10 @@ export const TextGroup: TextGroupComponent = defineComponent({
     material: { type: null as unknown as PropType<ThreeTextMaterial>, required: false },
     pixelSnapping: { type: null as unknown as PropType<boolean>, required: false },
   },
-  emits: {
-    error: (_error: unknown) => true,
-  },
-  setup(props, { slots, attrs, emit, expose }) {
+  setup(props, { slots, attrs, expose }) {
     const context = useSelectedGlyphContext();
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeTextGroup | undefined>();
-    const reportError = (error: unknown): void => emit('error', error);
     let publication: Readonly<{ key: string; args: TextGroupConstructorArguments }> | undefined;
     expose({ instance });
 
@@ -834,9 +850,7 @@ export const TextGroup: TextGroupComponent = defineComponent({
           key,
           args: publication.args,
           ref: (node: unknown) => {
-            const object = node instanceof ThreeTextGroup ? node : undefined;
-            if (object !== undefined) object.onError = reportError;
-            instance.value = object;
+            instance.value = node instanceof ThreeTextGroup ? node : undefined;
           },
         },
         slots.default?.(),

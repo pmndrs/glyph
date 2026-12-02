@@ -1,13 +1,9 @@
 import { sameConstraintSizes, withTextAnchor } from '../text-anchor.js';
-import {
-  alignSpansToClusters,
-  areOwnedSpansClusterAligned,
-  inheritClusterAlignedSpans,
-  ownClusterAlignedSpans,
-} from '../formatted-text.js';
 import { textShaperAbi } from '../generated/text-shaper-abi.js';
-import { GlyphError } from '../glyph-error.js';
-import { GlyphEngineStatusError } from '../engine-error.js';
+import { GlyphError, GlyphLayoutPhaseError } from '../glyph-error.js';
+import { GlyphEngineStatusError, glyphEngineStatusErrorDetails } from '../engine-error.js';
+import { GlyphEngineRestartError } from './text-shaper-module.js';
+import { textRefusal } from '../render-failures.js';
 import {
   copyGlyphLayoutInspection,
   type BorrowedGlyphLayout,
@@ -16,10 +12,10 @@ import {
   type ParagraphLayoutSummary,
 } from '../layout.js';
 import { requireGlyphOutlineStore, storedGlyphOutline, type GlyphOutlineStore } from '../glyph-outline.js';
+import { assertLayoutFeaturesBaked } from './baked-layout-features.js';
 import {
   assertConstraints,
   assertParagraphLayout,
-  assertTextStyle,
   assertTextStyleFeatureRanges,
   type Constraints,
   type ParagraphLayout,
@@ -30,7 +26,6 @@ import {
   assertTextEffectsSupported,
   engineStyleId,
   engineStyleValue,
-  minimalTextMutation,
   normalizedColumns,
 } from '../engine-encoding.js';
 import {
@@ -44,6 +39,7 @@ import {
   type PlannerParagraphOrderMutation,
   type PlannerRegion,
   type PlannerStyleMutation,
+  type PlannerTextMutation,
 } from './frame-wire.js';
 import type {
   HandleFontStackBinding,
@@ -53,11 +49,19 @@ import type {
   HandleResourceBinding,
   HandleTransformBinding,
   GlyphHandleState,
+  BorrowedLayoutPublication,
   PlanPublication,
   PlanTransport,
 } from './handle-state.js';
 import { RenderPlanView, type RenderPlanTable } from './plan-view.js';
-import { measurementFromLayoutInspection, readPlannerLayouts, readPlannerMeasurements } from './layout-query-view.js';
+import { PostCommitError } from '../glyph-error.js';
+import {
+  copyPreparedLayoutInspection,
+  measurementFromLayoutInspection,
+  readPlannerLayouts,
+  readPlannerGlyphFacts,
+  readPlannerMeasurements,
+} from './layout-query-view.js';
 import {
   createBorrowedGlyphLayout,
   createInspectionBorrowedGlyphLayout,
@@ -65,12 +69,35 @@ import {
   type OutlineDecoder,
 } from './borrowed-layout-view.js';
 import type { PortableResource } from '../config/resources.js';
-import { reuseOrCreateTextPropertySnapshot } from '../config/text-property.js';
-import type { ParagraphId, ResourceHandle } from './glyph-id.js';
+import { reuseOrCreateTextPropertySnapshot, reuseOrCreateTextStyleSnapshot } from '../config/text-property.js';
+import {
+  createHandleIdFactory,
+  GlyphIdScope,
+  type HandleIdFactory,
+  type ParagraphId,
+  type ResourceHandle,
+  type StyleId,
+} from './glyph-id.js';
 import { codecCapabilitySetSelectionId, selectCodecCapabilitySet } from './codec-capability-selection.js';
+import { ownTextInput } from '../config/text-span-owner.js';
+import {
+  changesLayoutStyle,
+  LAYOUT_PHASE_WRITE_MESSAGE,
+  minimalTextReplacement,
+  statedTextReplacement,
+  type TextRangeReplacement,
+} from '../text-mutation.js';
+import type { TextQuery } from './text-queries.js';
+import { deferredGlyphFacts, glyphFactsOf, type DeferredGlyphFacts, type GlyphFacts } from './deferred-glyph-facts.js';
 
 const MAX_U32 = 0xffff_ffff;
+/**
+ * A paragraph costs on the order of a kilobyte of engine memory per UTF-16 unit once shaped, laid out and
+ * published. This bound keeps one text under roughly a hundred megabytes on any device.
+ */
+const DEFAULT_MAX_TEXT_UNITS = 65_536;
 const claimedTargets = new WeakSet<object>();
+const EMPTY_REQUEST_ITEMS: readonly never[] = Object.freeze([]);
 
 declare const planOriginBrand: unique symbol;
 /** Unforgeable identity of the plan that produced a plan candidate. */
@@ -260,17 +287,31 @@ export type RetainedTextUpdate = {
 /** One planner-owned retained text instance. */
 export interface RetainedText {
   readonly disposed: boolean;
+  /** The error that refused this text's last preparation, until its input changes; `undefined` otherwise. */
+  readonly refusal: unknown;
+  /**
+   * Whether every batch preparation returns this text's summary. A text with a layout callback sets it, so its
+   * callback reads the new layout without entering the engine again.
+   */
+  keepMeasured: boolean;
+  /** The current summary if the last preparation returned one; never prepares and never enters the engine. */
+  preparedMeasurement(): ParagraphLayoutSummary | undefined;
+  readonly awaitsPreparation: boolean;
   update(update: RetainedTextUpdate): void;
   /** Repositions this paragraph without invalidating its semantic or measured state. */
   updateOrder(order: number, orderScope: number, orderRank: number): void;
-  /** Returns aggregate metrics; a cache miss may synchronously incur font and measure lookup work. */
+  /** Returns aggregate metrics for the current desired state, preparing this paragraph first when it is dirty. */
   measure(): ParagraphLayoutSummary;
   /** Returns aggregate metrics with authoritative positioned ink bounds. */
   measureInk(): ParagraphLayoutSummary;
-  /** Returns caller-owned columns; a cache miss may synchronously incur glyph lookup and positioning work. */
+  /** Copies caller-owned columns from the latest prepared positioned glyphs. */
   glyphs(): GlyphLayoutInspection;
   /** Demand-reads positioned glyphs through a synchronous expiring view. */
   readGlyphs<Result>(read: (glyphs: BorrowedGlyphLayout) => Result): Result;
+  /** Runs one editing query over the current desired state, preparing this paragraph first when it is dirty. */
+  textQuery<Result>(query: TextQuery<Result>): Result;
+  /** States the exact range the next text value replaces, so the engine is told that range and not a compared one. */
+  stateReplacement(replacement: TextRangeReplacement): void;
   /** Offers a complete checkpoint containing selected desired-layout stable glyph ids to one renderer target. */
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance;
   /** Offers a complete checkpoint containing this paragraph's desired decorations. */
@@ -286,6 +327,8 @@ export interface RenderPlannerPublishOptions {
 /** One retained-text planner staged only through the engine-wide shape batch. */
 export interface RenderPlanner {
   readonly disposed: boolean;
+  /** @internal Rejects lifecycle mutation while this planner owns a staged publication. */
+  assertMutationAllowed(): void;
   /** Creates one retained text instance in this planner. */
   createText(options: RetainedTextOptions): RetainedText;
   /** Disposes every retained text instance and releases this planner. */
@@ -301,6 +344,8 @@ export interface RenderPlannerOptions {
   readonly requestCapacity: number;
   readonly resultCapacity: number;
   readonly textCapacity: number;
+  /** The most UTF-16 units one text may hold; a setter beyond it throws. Defaults to 65,536. */
+  readonly maxTextUnits?: number;
 }
 
 /** @internal A planner that can query authored text but cannot publish a render plan. */
@@ -320,7 +365,7 @@ export interface MeasurementPlannerOptions {
 }
 
 /** Thrown when a render planner is used after disposal. */
-export class RenderPlannerDisposedError extends GlyphError<'engine-failed'> {
+class RenderPlannerDisposedError extends GlyphError<'engine-failed'> {
   constructor() {
     super('engine-failed', 'render planner has been disposed');
     this.name = 'RenderPlannerDisposedError';
@@ -337,6 +382,7 @@ interface ResolvedSpan {
 
 interface ResolvedTextOptions {
   readonly source: RetainedTextOptions;
+  readonly ownership: ResolvedTextOwnership;
   readonly text: string;
   readonly spans: readonly ResolvedSpan[];
   readonly font: ReturnType<GlyphHandleState['_retainFontStackBinding']>;
@@ -354,13 +400,53 @@ type RetainedStyleChange =
 
 const noRetainedStyleChanges: readonly RetainedStyleChange[] = Object.freeze([]);
 
+interface OwnedTextInspection {
+  readonly kind: 'owned';
+  /** The canonical columns with their non-enumerable outline read, as an integration consumes them. */
+  readonly columns: GlyphLayoutInspection;
+  /** The same lanes as plain data: copying from an all-enumerable record stays on the engine's fast clone path. */
+  readonly source: GlyphLayoutColumns;
+}
+
+/** @internal Canonical inspection columns for an integration's synchronous derived query. */
+export interface OwnedTextInspectionView {
+  readonly columns: GlyphLayoutInspection;
+  readonly readyToDraw: boolean;
+}
+
+type TextInspection = OwnedTextInspection | { readonly kind: 'borrowed'; recordReads: number };
+
 interface RetainedTextState {
+  /** Every ID this text minted, released together when the text retires so the registry holds only live texts. */
+  readonly idScope: GlyphIdScope;
+  /** Mints into `idScope`; built on the first compile, since a text disposed before it is prepared needs none. */
+  ids: HandleIdFactory | undefined;
   readonly paragraphId: ParagraphId;
   readonly ordinal: number;
+  readonly styleIds: StyleId[];
   desired: ResolvedTextOptions;
   metrics: RetainedTextMetrics;
-  publishedText: string;
-  styleChanges: readonly RetainedStyleChange[];
+  /**
+   * The desired state the engine last prepared, leased until a later preparation replaces it. Every
+   * mutation is derived against it, so values overwritten before a preparation never reach the engine.
+   */
+  preparedDesired: ResolvedTextOptions | undefined;
+  preparedOrder: number;
+  /**
+   * Whether the engine holds this paragraph. The first read of a root creates every paragraph it has not seen
+   * in that one request, so the lifecycle work of a mount is paid once and not once per read.
+   */
+  created: boolean;
+  prepared: boolean;
+  /** The range the last `replace()` named, used when it still takes the prepared text to the desired one. */
+  statedReplacement?: TextRangeReplacement;
+  /**
+   * The error of a preparation the engine refused for this paragraph alone. The engine emptied the paragraph, so
+   * it is restated from nothing once its input changes; until then it is left out of every batch.
+   */
+  refusal: unknown;
+  /** Set by an owner that reads every new summary, such as a layout callback. */
+  keepMeasured: boolean;
   geometryRevision: number;
   committedFlowRegions: Map<string, CommittedFlowRegion>;
   committedFlowExclusions: Map<string, CommittedFlowExclusion>;
@@ -368,7 +454,6 @@ interface RetainedTextState {
   pendingFlowExclusions: Map<string, CommittedFlowExclusion>;
   published: boolean;
   dirty: boolean;
-  semanticDirty: boolean;
   lifecycleDirty: boolean;
   geometryDirty: boolean;
   orderScope: number;
@@ -379,8 +464,29 @@ interface RetainedTextState {
   desiredReleased: boolean;
   committed: ResolvedTextOptions | undefined;
   measurement: ParagraphLayoutSummary | undefined;
-  inspection: GlyphLayoutColumns | undefined;
-  inspectionBorrowMode: 'sparse-first' | 'promotion-ready' | 'sparse-only';
+  /** Whether a caller read the current measurement; only then does the next setter keep one current. */
+  measurementRead: boolean;
+  inspection: TextInspection | undefined;
+  /**
+   * The glyph facts a summary-only read left to compute on first read. They answer for the preparation that read
+   * adopted, so they are resolved before the engine prepares or removes this paragraph again.
+   */
+  deferredFacts: DeferredGlyphFacts | undefined;
+  /**
+   * The glyph facts of the last summary a measurement handed out, deferred or not. When its caller read them, the
+   * next read asks for glyph facts up front instead of leaving them for a second engine call.
+   */
+  observedFacts: DeferredGlyphFacts | undefined;
+  /**
+   * Deferred glyph facts whose preparation an engine restart discarded, with the desired state they measured,
+   * leased until they are re-derived. They are re-derived before this paragraph is prepared again.
+   */
+  orphanedFacts: OrphanedGlyphFacts | undefined;
+}
+
+interface OrphanedGlyphFacts {
+  readonly facts: DeferredGlyphFacts;
+  readonly measured: ResolvedTextOptions;
 }
 
 interface CommittedFlowRegion {
@@ -402,10 +508,60 @@ interface RetainedTextMetrics {
   readonly inlineObjectCount: number;
 }
 
-type RetainedTextLimitState = Pick<
-  RetainedTextState,
-  'desired' | 'metrics' | 'dirty' | 'semanticDirty' | 'styleChanges'
->;
+interface RetainedTextLimitState {
+  readonly desired: ResolvedTextOptions;
+  readonly metrics: RetainedTextMetrics;
+  readonly styleChanges: readonly RetainedStyleChange[];
+}
+
+/** One paragraph's share of a preparation request, derived against what the engine last prepared. */
+interface ParagraphPreparation {
+  readonly state: RetainedTextState;
+  readonly text: PlannerTextMutation | undefined;
+  readonly styles: readonly PlannerStyleMutation[];
+  readonly geometryChanged: boolean;
+  readonly geometryRevision: number;
+  /** Whether the engine has anything to do for this paragraph beyond answering a measurement. */
+  readonly changed: boolean;
+}
+
+/** The records one shared preparation request accumulates, in ascending paragraph order. */
+interface PreparationRecords {
+  readonly upserts: PlannerParagraphMutation[];
+  readonly textMutations: PlannerTextMutation[];
+  readonly styleMutations: PlannerStyleMutation[];
+  readonly constraints: PlannerConstraint[];
+  readonly regions: PlannerRegion[];
+  readonly exclusions: PlannerExclusion[];
+  readonly inlineObjects: PlannerInlineObject[];
+  readonly paragraphs: ParagraphPreparation[];
+  /** Paragraphs whose summary is serialized when the request does not measure all of them. */
+  readonly measured: number[];
+  /** Paragraphs whose deferred glyph facts the request answers before applying their input. */
+  readonly prior: number[];
+}
+
+function emptyPreparationRecords(): PreparationRecords {
+  return {
+    upserts: [],
+    textMutations: [],
+    styleMutations: [],
+    constraints: [],
+    regions: [],
+    exclusions: [],
+    inlineObjects: [],
+    paragraphs: [],
+    measured: [],
+    prior: [],
+  };
+}
+
+interface StagedPreparation {
+  readonly paragraphs: readonly ParagraphPreparation[];
+  readonly removals: readonly RetainedTextState[];
+  readonly includeMeasurement: boolean;
+  readonly prior: readonly number[];
+}
 
 interface ResolvedPublicationTransforms {
   readonly transforms: readonly ResolvedPlanTransform[];
@@ -421,12 +577,24 @@ interface PendingPublication {
 interface StagedBatchPublication {
   readonly checkpointGeneration: number;
   readonly semanticViewMask: number;
+  /** The publication returns the glyph facts deferred summaries still owe. */
+  readonly glyphFacts: boolean;
+}
+
+/** @internal A request written into one root's arena, waiting for an engine-wide batch call. */
+export interface StagedPlannerRequest {
+  readonly rootId: number;
+  readonly requestLength: number;
+}
+
+/** @internal One root's dirty paragraphs staged for the engine-wide batch preparation. */
+export interface StagedPlannerPreparation extends StagedPlannerRequest {
+  adoptPreparation(resultPointer: number, memoryBuffer: ArrayBuffer): void;
+  discardPreparation(): void;
 }
 
 /** @internal One retained synchronous planner staged for the engine-wide shape batch. */
-export interface StagedRenderPlanner {
-  readonly rootId: number;
-  readonly requestLength: number;
+export interface StagedRenderPlanner extends StagedPlannerRequest {
   adopt(resultPointer: number, memoryBuffer: ArrayBuffer): void;
   consume(): PlanAcceptance;
   settle(): void;
@@ -438,6 +606,13 @@ const textStates = new WeakMap<object, Readonly<{ planner: RenderPlannerImpl; st
 /** @internal Constructed only after GlyphHandleState validates handle ownership. */
 export function createRenderPlanner(handleState: GlyphHandleState, options: RenderPlannerOptions): RenderPlanner {
   return new RenderPlannerImpl(handleState, options);
+}
+
+/** @internal Resolves the retained identity and reads its planner-owned inspection without exposing mutable columns. */
+export function ownedTextInspection(text: RetainedText): OwnedTextInspectionView {
+  const retained = textStates.get(text);
+  if (retained === undefined) throw new TypeError('text engine text is not retained by this planner');
+  return retained.planner._ownedInspection(retained.state);
 }
 
 /** @internal Construct a query planner without a renderer acceptance target. */
@@ -452,6 +627,31 @@ export function createMeasurementPlanner(
 export function observeRenderPlannerDirty(planner: RenderPlanner, listener: () => void): () => void {
   if (!(planner instanceof RenderPlannerImpl)) throw new TypeError('render planner was not created by this package');
   return planner._observeDirty(listener);
+}
+
+/** @internal Refuses a text longer than one paragraph may be; the same check every setter of every layer applies. */
+export function assertTextUnitLimit(text: string, maxTextUnits: number = DEFAULT_MAX_TEXT_UNITS): void {
+  if (text.length > maxTextUnits) {
+    throw new RangeError(
+      `text holds ${String(text.length)} UTF-16 units; one text accepts at most ${String(maxTextUnits)} (commands.maxTextUnits)`,
+    );
+  }
+}
+
+/** @internal Tells a planner that a trap replaced the engine instance and its root was created again, empty. */
+export function restartRenderPlanner(planner: RenderPlanner): void {
+  if (!(planner instanceof RenderPlannerImpl)) throw new TypeError('render planner was not created by this package');
+  planner._engineRestarted();
+}
+
+/** @internal Stage every dirty paragraph of one root for batch preparation without crossing into Wasm. */
+export function stageRenderPlannerPreparation(
+  planner: RenderPlanner,
+  measureAll: boolean,
+  holdObserved = false,
+): StagedPlannerPreparation | undefined {
+  if (!(planner instanceof RenderPlannerImpl)) throw new TypeError('render planner was not created by this package');
+  return planner._stagePreparation(measureAll, holdObserved);
 }
 
 /** @internal Stage one synchronous root without crossing into Wasm. */
@@ -474,27 +674,42 @@ class RenderPlannerImpl {
   readonly #targetController = new AbortController();
   readonly #origin: PlanOrigin = Object.freeze(new PlanOriginImpl());
   readonly #limits: RenderPlannerLimits;
+  readonly #maxTextUnits: number;
+  /** Automatic retries spent on a failed frame since the last success; one frame retries, then a change must. */
+  #automaticRetries = 0;
+  /** Set by an engine restart: the next preparation gives each paragraph its own request. */
+  #isolateNextPreparation = false;
   readonly #texts = new Set<RetainedTextState>();
+  /** Texts whose last adopted summary may still owe glyph facts; pruned when they are answered. */
+  readonly #deferredFactTexts = new Set<RetainedTextState>();
+  /** Owners whose renderer publication is behind their desired state. */
+  readonly #pendingTexts = new Set<RetainedTextState>();
+  /** Owners whose desired state the engine has not prepared: a setter adds, a read or the batch removes. */
+  readonly #unprepared = new Set<RetainedTextState>();
+  /** Paragraphs left out of the engine after a publication that could not hold them, with the error each reports. */
+  readonly #withheld = new WeakMap<RetainedTextState, unknown>();
+  #stagedPreparation: StagedPreparation | undefined;
+  #transforms: readonly ResolvedPlanTransform[] | undefined;
   readonly #removed = new Set<RetainedTextState>();
-  readonly #measured = new Map<RetainedTextState, ResolvedTextOptions>();
+  readonly #preparationRemovals = new Set<RetainedTextState>();
+  // Indexes only the base order currently installed in Rust. Desired renderer order remains
+  // state.metrics.order and is validated once over the complete publication transaction.
+  readonly #preparedOrderOwners = new Map<number, RetainedTextState>();
   #baseOrderValidationPending = false;
   #liveTextCount = 0;
   #liveStyleCount = 0;
   #liveRegionCount = 0;
   #liveExclusionCount = 0;
   #liveInlineObjectCount = 0;
-  #pendingParagraphCount = 0;
-  #pendingContentCount = 0;
-  #pendingStyleCount = 0;
   #nextTextOrdinal = 1;
+  #nextTemporaryPreparationOrder = MAX_U32;
   #engineRevision = 0;
   #revision = 0;
   #acknowledgedGeneration = 0;
   #checkpointGeneration = 0;
   #acceptedCheckpointGeneration = 0;
-  #structureRevision = 0;
-  #measuredStructureRevision = -1;
   #disposed = false;
+  #engineNeedsRebuild = false;
   #stagedBatch: StagedBatchPublication | undefined;
   #stagedRequestLength = 0;
   #stagedPublication: PendingPublication | undefined;
@@ -510,6 +725,9 @@ class RenderPlannerImpl {
     if (measurementOnly) assertMeasurementPlanOptions(options);
     else assertRenderPlannerOptions(options);
     this.#limits = snapshotLimits(options.limits);
+    const maxTextUnits = (options as RenderPlannerOptions).maxTextUnits ?? DEFAULT_MAX_TEXT_UNITS;
+    positiveU32(maxTextUnits, 'maxTextUnits');
+    this.#maxTextUnits = maxTextUnits;
     const codec = handleState._retainInstalledCodec(options.codec);
     if (measurementOnly) {
       try {
@@ -576,19 +794,41 @@ class RenderPlannerImpl {
     return this.#disposed;
   }
 
-  createText(options: RetainedTextOptions): RetainedText {
+  assertMutationAllowed(): void {
+    // This is a guard called from lifecycle/dirty callbacks, not an engine operation. In
+    // particular it must not replay accepted state reentrantly while a setter is still
+    // installing that state.
     this.#assertMutable();
+    this.#transport.assertMutationAllowed();
+  }
+
+  createText(options: RetainedTextOptions): RetainedText {
+    this.#assertPublicationMutationAllowed();
     const ordinal = this.#nextTextOrdinal;
     const nextOrdinal = checkedNextOrdinal(ordinal);
     const desired = resolveTextOptions(this.#handleState, options);
-    const paragraphId = this.#handleState.id('paragraph', `${this.#handleState.integration}/text/${ordinal}`);
+    try {
+      this.#assertTextUnits(desired.text);
+    } catch (error) {
+      releaseResolvedText(desired);
+      throw error;
+    }
+    const idScope = new GlyphIdScope();
+    const paragraphId = idScope.id('paragraph', `${this.#handleState.integration}/text/${ordinal}`);
     const state: RetainedTextState = {
+      idScope,
+      ids: undefined,
       paragraphId,
       ordinal,
+      styleIds: [],
       desired,
       metrics: retainedTextMetrics(desired, ordinal),
-      publishedText: '',
-      styleChanges: retainedStyleChanges(desired),
+      preparedDesired: undefined,
+      preparedOrder: 0,
+      created: false,
+      prepared: false,
+      refusal: undefined,
+      keepMeasured: false,
       geometryRevision: 0,
       committedFlowRegions: new Map(),
       committedFlowExclusions: new Map(),
@@ -596,7 +836,6 @@ class RenderPlannerImpl {
       pendingFlowExclusions: new Map(),
       published: false,
       dirty: true,
-      semanticDirty: true,
       lifecycleDirty: true,
       geometryDirty: true,
       orderScope: 0,
@@ -607,32 +846,68 @@ class RenderPlannerImpl {
       desiredReleased: false,
       committed: undefined,
       measurement: undefined,
+      measurementRead: false,
       inspection: undefined,
-      inspectionBorrowMode: 'sparse-first',
+      deferredFacts: undefined,
+      orphanedFacts: undefined,
+      observedFacts: undefined,
     };
     try {
-      this.#validateAggregateLimits(state);
+      state.preparedOrder = this.#preparationOrderForCreation(state.metrics.order);
+      this.#validateAggregateLimits({
+        desired,
+        metrics: state.metrics,
+        styleChanges: retainedStyleChanges(desired),
+      });
     } catch (error) {
+      idScope.dispose();
       releaseResolvedText(desired);
       throw error;
     }
+    const previousBaseOrderValidationPending = this.#baseOrderValidationPending;
+    // The first preparation installs the paragraph at its preparation order; publication restates it only when
+    // another live paragraph still holds the desired one.
+    state.lifecycleDirty = state.preparedOrder !== state.metrics.order;
     const text = new RetainedTextImpl(this, state);
     textStates.set(text, { planner: this, state });
+    this.#claimPreparedOrder(state);
     this.#addLiveState(state);
     this.#texts.add(state);
+    this.#transforms = undefined;
+    this.#pendingTexts.add(state);
+    this.#unprepared.add(state);
     this.#baseOrderValidationPending = true;
-    this.#structureRevision = checkedNextStructureRevision(this.#structureRevision);
     this.#nextTextOrdinal = nextOrdinal;
-    this.#dirtyListener?.();
+    try {
+      this.#dirtyListener?.();
+    } catch (error) {
+      this.#texts.delete(state);
+      this.#unprepared.delete(state);
+      this.#removeLiveState(state);
+      this.#releasePreparedOrder(state);
+      textStates.delete(text);
+      state.disposed = true;
+      state.desiredReleased = true;
+      idScope.dispose();
+      releaseResolvedText(desired);
+      this.#nextTextOrdinal = ordinal;
+      this.#baseOrderValidationPending = previousBaseOrderValidationPending;
+      throw new Error('text creation failed while notifying its root; the text was discarded', { cause: error });
+    }
     return text;
   }
 
-  /** @internal */
-  _updateText(state: RetainedTextState, update: RetainedTextUpdate): void {
-    this.#assertMutable();
+  /**
+   * @internal Validates an update and records it as the desired state. The engine is not entered: the next read
+   * of this text, or the next batch preparation, derives one mutation against what the engine last prepared.
+   */
+  _updateText(state: RetainedTextState, update: RetainedTextUpdate): { error: unknown } | undefined {
+    this.#assertPublicationMutationAllowed();
     if (state.disposed) throw new Error('text engine text has been disposed');
     if (!isNonArrayObject(update)) throw new TypeError('text engine text update must be an object');
     const textOnly = textOnlyUpdate(update, state.desired);
+    if (textOnly !== undefined && textOnly === state.desired.text) return;
+    if (textOnly !== undefined) this.#assertTextUnits(textOnly);
     const desired =
       textOnly === undefined
         ? resolveTextOptions(
@@ -641,61 +916,136 @@ class RenderPlannerImpl {
             state.desired,
           )
         : forkResolvedTextWithText(state.desired, textOnly, state.metrics.order);
-    // After renderer rejection, even an anchor edit must retry the engine's unaccepted output.
-    if (this.#engineRevision === this.#revision && sameTextExceptAnchor(state.desired, desired, state.ordinal)) {
-      const anchor = desired.source.constraints?.anchor;
-      if (state.measurement !== undefined) state.measurement = withTextAnchor(state.measurement, anchor);
-      if (state.inspection !== undefined) state.inspection = withTextAnchor(state.inspection, anchor);
-      releaseResolvedText(state.desired);
-      state.desired = desired;
-      this.#dirtyListener?.();
-      return;
-    }
-    const metrics = retainedTextMetrics(desired, state.ordinal);
-    const styleChanges =
-      state.styleChanges.length !== 0 ||
-      desired.text.length !== state.desired.text.length ||
-      updateChangesStyle(update, state.desired, desired)
-        ? retainedStyleChanges(desired, state.committed)
-        : noRetainedStyleChanges;
-    const geometryDirty = state.geometryDirty || updateChangesGeometry(update);
-    const candidate: RetainedTextLimitState = {
-      desired,
-      metrics,
-      dirty: true,
-      semanticDirty: true,
-      styleChanges,
-    };
     try {
-      this.#validateAggregateLimits(candidate, state);
+      if (textOnly === undefined) this.#assertTextUnits(desired.text);
+      if (this.#handleState._layoutPhaseActive() && changesLayoutInput(state.desired, desired)) {
+        throw new GlyphLayoutPhaseError(LAYOUT_PHASE_WRITE_MESSAGE);
+      }
     } catch (error) {
       releaseResolvedText(desired);
       throw error;
     }
-    const previousOrder = state.metrics.order;
-    const nextOrder = candidate.metrics.order;
-    this.#replaceLiveState(state, candidate.metrics, styleChanges);
-    releaseResolvedText(state.desired);
-    state.desired = desired;
-    state.metrics = candidate.metrics;
-    state.dirty = true;
-    state.semanticDirty = true;
-    state.lifecycleDirty = state.lifecycleDirty || previousOrder !== nextOrder;
-    state.styleChanges = styleChanges;
-    state.geometryDirty = geometryDirty;
-    state.measurement = undefined;
-    state.inspection = undefined;
-    state.inspectionBorrowMode = 'sparse-first';
-    if (previousOrder !== nextOrder) {
-      this.#baseOrderValidationPending = true;
-      this.#structureRevision = checkedNextStructureRevision(this.#structureRevision);
+    // After renderer rejection, even an anchor edit must retry the engine's unaccepted output.
+    if (
+      state.refusal === undefined &&
+      !this.#isDirty() &&
+      !this.#engineNeedsRebuild &&
+      state.published &&
+      state.committed === state.desired &&
+      this.#engineRevision === this.#revision &&
+      sameTextExceptAnchor(state.desired, desired, state.ordinal)
+    ) {
+      return this.#adoptAnchorOnlyUpdate(state, desired);
     }
-    this.#dirtyListener?.();
+    const metrics = retainedTextMetrics(desired, state.ordinal);
+    const prepared = state.prepared ? state.preparedDesired : undefined;
+    try {
+      this.#validateAggregateLimits({ desired, metrics, styleChanges: retainedStyleChanges(desired, prepared) }, state);
+    } catch (error) {
+      releaseResolvedText(desired);
+      throw error;
+    }
+    const previousDesired = state.desired;
+    const previousOrder = state.metrics.order;
+    const nextOrder = metrics.order;
+    // A value the engine already prepared needs no preparation; one the renderer already draws needs no
+    // publication either. Restoring a value before anything consumed the detour therefore costs nothing.
+    const restoresPrepared = prepared !== undefined && sameEngineInput(desired, prepared, state.ordinal);
+    const next = restoresPrepared ? prepared : desired;
+    if (restoresPrepared) {
+      retainResolvedText(prepared);
+      releaseResolvedText(desired);
+    }
+    const transformsChanged =
+      next.transform.handle !== previousDesired.transform.handle ||
+      next.flowTransforms.length !== previousDesired.flowTransforms.length ||
+      next.flowTransforms.some(
+        (transform, index) => transform.handle !== previousDesired.flowTransforms[index]!.handle,
+      );
+    this.#replaceLiveState(state, metrics);
+    state.desired = next;
+    state.metrics = metrics;
+    if (transformsChanged) this.#transforms = undefined;
+    state.lifecycleDirty ||= previousOrder !== nextOrder;
+    if (previousOrder !== nextOrder) this.#baseOrderValidationPending = true;
+    if (restoresPrepared) {
+      this.#unprepared.delete(state);
+      state.geometryDirty = false;
+    } else {
+      // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
+      state.refusal = undefined;
+      this.#withheld.delete(state);
+      this.#unprepared.add(state);
+      state.geometryDirty ||= updateChangesGeometry(update, previousDesired, next);
+    }
+    if (restoresPrepared && state.published && state.committed === next && !state.lifecycleDirty && !state.orderDirty) {
+      state.dirty = false;
+      this.#pendingTexts.delete(state);
+    } else {
+      state.dirty = true;
+      this.#pendingTexts.add(state);
+    }
+    return this.#finishAcceptedUpdate([previousDesired], 'text update was accepted, but a post-commit step failed');
+  }
+
+  /**
+   * Releases the leases an accepted update replaced and notifies the root. Both follow acceptance, so each is
+   * attempted before the first failure is reported as a post-commit error.
+   */
+  #finishAcceptedUpdate(released: readonly ResolvedTextOptions[], message: string): { error: unknown } | undefined {
+    let postCommitError: unknown;
+    let postCommitFailed = false;
+    const attempt = (step: () => void): void => {
+      try {
+        step();
+      } catch (error) {
+        if (!postCommitFailed) postCommitError = error;
+        postCommitFailed = true;
+      }
+    };
+    for (const resolved of released) attempt(() => releaseResolvedText(resolved));
+    attempt(() => this.#dirtyListener?.());
+    return postCommitFailed ? { error: new PostCommitError(message, postCommitError) } : undefined;
+  }
+
+  #assertTextUnits(text: string): void {
+    assertTextUnitLimit(text, this.#maxTextUnits);
+  }
+
+  /** Re-anchors an accepted, published paragraph whose layout input is otherwise unchanged; nothing is prepared. */
+  #adoptAnchorOnlyUpdate(state: RetainedTextState, desired: ResolvedTextOptions): { error: unknown } | undefined {
+    const anchor = desired.source.constraints?.anchor;
+    let measurement: ParagraphLayoutSummary | undefined;
+    let inspection: TextInspection | undefined;
+    try {
+      measurement = state.measurement === undefined ? undefined : withTextAnchor(state.measurement, anchor);
+      inspection =
+        state.inspection?.kind === 'owned'
+          ? this.#ownedInspection(withTextAnchor(state.inspection.source, anchor))
+          : state.inspection;
+    } catch (error) {
+      releaseResolvedText(desired);
+      throw error;
+    }
+    const previous = [state.desired, state.committed!];
+    // The accepted geometry and bindings are unchanged; own the new semantic identity for every
+    // reference before any old lease can be released.
+    retainResolvedText(desired);
+    state.desired = desired;
+    state.committed = desired;
+    if (state.preparedDesired !== undefined) {
+      previous.push(state.preparedDesired);
+      retainResolvedText(desired);
+      state.preparedDesired = desired;
+    }
+    state.measurement = measurement;
+    state.inspection = inspection;
+    return this.#finishAcceptedUpdate(previous, 'text anchor update was accepted, but a post-commit step failed');
   }
 
   /** @internal */
   _updateTextOrder(state: RetainedTextState, order: number, orderScope: number, orderRank: number): void {
-    this.#assertMutable();
+    this.#assertPublicationMutationAllowed();
     if (state.disposed) throw new Error('text engine text has been disposed');
     uint32(order, 'text order');
     uint32(orderScope, 'text order scope');
@@ -703,10 +1053,9 @@ class RenderPlannerImpl {
     if (state.metrics.order === order && state.orderScope === orderScope && Object.is(state.orderRank, orderRank)) {
       return;
     }
-    if (!state.dirty && this.#removed.size + this.#pendingParagraphCount + 1 > this.#limits.maxParagraphs * 2) {
+    if (!state.dirty && this.#removed.size + this.#pendingTexts.size + 1 > this.#limits.maxParagraphs * 2) {
       throw new RangeError('pending paragraph mutations exceed limits.maxParagraphs');
     }
-    if (!state.dirty) this.#pendingParagraphCount += 1;
     const lifecycleOrderChanged = state.metrics.order !== order;
     const scopedOrderChanged = state.orderScope !== orderScope || !Object.is(state.orderRank, orderRank);
     if (lifecycleOrderChanged) {
@@ -718,82 +1067,133 @@ class RenderPlannerImpl {
     state.dirty = true;
     state.lifecycleDirty = state.lifecycleDirty || lifecycleOrderChanged;
     state.orderDirty = state.orderDirty || scopedOrderChanged;
-    this.#structureRevision = checkedNextStructureRevision(this.#structureRevision);
+    this.#pendingTexts.add(state);
     this.#dirtyListener?.();
+  }
+
+  /** @internal The summary the last preparation returned, if this text is prepared and it returned one. */
+  /** @internal */
+  _awaitsPreparation(state: RetainedTextState): boolean {
+    return this.#unprepared.has(state);
+  }
+
+  /** @internal */
+  _preparedMeasurement(state: RetainedTextState): ParagraphLayoutSummary | undefined {
+    if (state.disposed || !state.prepared || this.#unprepared.has(state)) return undefined;
+    // A text whose owner began listening after it was prepared has no summary yet: it is read once, here.
+    return state.measurement ?? this._layoutText(state);
   }
 
   /** @internal */
   _layoutText(state: RetainedTextState): ParagraphLayoutSummary {
     this.#assertTextQueryable(state);
-    const cached = state.measurement;
-    if (cached !== undefined) return cached;
-    return this.#queryMeasurement(state, false);
+    return requirePreparedMeasurement(state);
   }
 
-  /** @internal */
-  _layoutTextInk(state: RetainedTextState): ParagraphLayoutSummary {
-    this.#assertTextQueryable(state);
-    const cached = state.measurement;
-    if (cached?.inkBounds !== undefined) return cached;
-    return this.#queryMeasurement(state, true);
+  /** @internal Resolves positioned ink only when a host explicitly asks for it. */
+  _layoutTextWithInk(state: RetainedTextState): ParagraphLayoutSummary {
+    this.#assertTextQueryable(state, true);
+    const measurement = requirePreparedMeasurement(state);
+    if (measurement.inkBounds !== undefined || measurement.glyphCount === 0) return measurement;
+    const inspection = this._ownedInspection(state);
+    state.measurement = measurementFromLayoutInspection(inspection.columns);
+    return state.measurement;
   }
 
   /** @internal */
   _inspectText(state: RetainedTextState): GlyphLayoutInspection {
-    this.#assertTextQueryable(state);
-    const layout = state.inspection ?? this.#queryInspection(state);
-    // The copy holds each font's store, so it reads after the font or this handle is gone.
+    const inspection = this.#currentOwnedInspection(state);
+    return copyGlyphLayoutInspection(inspection.source, inspection.columns.outlineAt);
+  }
+
+  /** @internal Gives Three the canonical private columns plus the current renderer-readiness fact. */
+  _ownedInspection(state: RetainedTextState): OwnedTextInspectionView {
+    const inspection = this.#currentOwnedInspection(state);
+    return {
+      columns: inspection.columns,
+      readyToDraw:
+        state.published &&
+        state.committed === state.desired &&
+        this.#checkpointGeneration === this.#acceptedCheckpointGeneration,
+    };
+  }
+
+  #currentOwnedInspection(state: RetainedTextState): OwnedTextInspection {
+    // The inspection copies the summary's line spans: they are resolved before the borrow, which a Wasm call expires.
+    this.#assertTextQueryable(state, true);
+    return state.inspection?.kind === 'owned'
+      ? state.inspection
+      : this.#ownInspection(state, this.#transport.borrowParagraphLayout(state.paragraphId));
+  }
+
+  #ownedInspection(layout: GlyphLayoutColumns): OwnedTextInspection {
+    // Copies share font stores so their outlines outlive the source handle.
     const stores = new Map<number, GlyphOutlineStore | undefined>();
     for (const fontHandle of layout.fontHandles)
       stores.set(fontHandle, this.#handleState._glyphOutlineStore(fontHandle));
-    return copyGlyphLayoutInspection(layout, (index) =>
+    const outlineAt: GlyphLayoutInspection['outlineAt'] = (index) =>
       storedGlyphOutline(
         requireGlyphOutlineStore(stores.get(fontHandleAt(layout, index))),
         layout.glyphIds[index]!,
-      ).slice(),
+      ).slice();
+    const columns = { ...layout, outlineAt };
+    Object.defineProperty(columns, 'outlineAt', { enumerable: false });
+    return { kind: 'owned', columns: Object.freeze(columns), source: layout };
+  }
+
+  #ownInspection(state: RetainedTextState, publication: BorrowedLayoutPublication): OwnedTextInspection {
+    if (state.inspection?.kind === 'owned') return state.inspection;
+    const inspection = this.#ownedInspection(
+      withTextAnchor(
+        copyPreparedLayoutInspection(requirePreparedMeasurement(state), this.#transport, publication),
+        state.desired.source.constraints?.anchor,
+      ),
     );
+    state.inspection = inspection;
+    return inspection;
+  }
+
+  /** @internal Runs one editing query over this paragraph, prepared first as any read prepares it. */
+  _textQuery<Result>(state: RetainedTextState, query: TextQuery<Result>): Result {
+    this.#assertTextQueryable(state);
+    return this.#transport.textQuery((exports, root) => query(exports, root, state.paragraphId));
   }
 
   /** @internal */
   _readGlyphs<Result>(state: RetainedTextState, read: (glyphs: BorrowedGlyphLayout) => Result): Result {
-    this.#assertTextQueryable(state);
+    this.#assertTextQueryable(state, true);
     if (typeof read !== 'function') throw new TypeError('borrowed glyph inspection callback must be a function');
     let active = true;
     let glyphs: BorrowedGlyphLayout;
-    let inspection = state.inspection;
-    if (inspection === undefined && state.inspectionBorrowMode === 'promotion-ready') {
-      try {
-        inspection = this.#queryInspection(state);
-      } catch (error) {
-        if (!(error instanceof GlyphEngineStatusError) || error.statusCode !== 'result-too-large') throw error;
-        state.inspectionBorrowMode = 'sparse-only';
-      }
-    }
+    let publication: BorrowedLayoutPublication | undefined;
+    const inspection = state.inspection;
     const assertActive = (): void => {
       if (!active) throw new Error('borrowed glyph layout has expired');
     };
     const decodeOutline: OutlineDecoder = (fontHandle, glyphId, target) =>
       this.#handleState._glyphOutline(fontHandle, glyphId, target);
-    if (inspection !== undefined) {
-      glyphs = createInspectionBorrowedGlyphLayout(inspection, assertActive, decodeOutline);
+    if (inspection?.kind === 'owned') {
+      glyphs = createInspectionBorrowedGlyphLayout(inspection.columns, assertActive, decodeOutline);
     } else {
-      let publication: ReturnType<PlanTransport['borrowParagraphLayout']>;
-      try {
-        publication = this.#transport.borrowParagraphLayout(
-          this.#queryTextRequest(state, textShaperAbi.engine.semanticViewMasks.borrowedLayout),
-          state.paragraphId,
-          this.#limits.maxOutputBytes,
-          this.#discardMeasuredPreparation,
-        );
-      } catch (error) {
-        this.#failedQuery(error);
-      }
-      glyphs = createBorrowedGlyphLayout(this.#transport, publication, assertActive, decodeOutline);
-      if (state.inspectionBorrowMode === 'sparse-first') state.inspectionBorrowMode = 'promotion-ready';
-      this.#adoptMeasuredBindings(state);
+      const descriptor = this.#transport.borrowParagraphLayout(state.paragraphId);
+      publication = descriptor;
+      const demand = inspection ?? { kind: 'borrowed' as const, recordReads: 0 };
+      state.inspection = demand;
+      glyphs = createBorrowedGlyphLayout(this.#transport, descriptor, assertActive, decodeOutline, () => {
+        if (demand.recordReads < descriptor.glyphCount) demand.recordReads += 1;
+      });
     }
     const leaveBorrow = this.#handleState._enterBorrowedPlan();
     try {
+      if (
+        state.inspection?.kind === 'borrowed' &&
+        state.inspection.recordReads > 0 &&
+        state.inspection.recordReads >= glyphs.glyphCount &&
+        publication !== undefined
+      ) {
+        const owned = this.#ownInspection(state, publication);
+        glyphs = createInspectionBorrowedGlyphLayout(owned.columns, assertActive, decodeOutline);
+      }
       const result = read(glyphs);
       if (isPromiseLike(result)) throw new TypeError('a borrowed glyph inspection callback must answer synchronously');
       return result;
@@ -805,17 +1205,7 @@ class RenderPlannerImpl {
 
   /** @internal */
   _copyGlyphs(state: RetainedTextState, stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance {
-    const previous = state.inspection;
     this.#assertCopyable(state, target);
-    const current = state.inspection!;
-    // A sibling query can restart speculative identity allocation without changing this text.
-    // Resolve a selection from its owned inspection into the preparation being copied.
-    if (previous !== undefined && previous.glyphStableIds.some((id, index) => id !== current.glyphStableIds[index])) {
-      const identities = new Map<number, number>();
-      for (let index = 0; index < previous.glyphStableIds.length; index += 1)
-        identities.set(previous.glyphStableIds[index]!, current.glyphStableIds[index]!);
-      stableIds = Array.from(stableIds, (id) => identities.get(id) ?? id);
-    }
     const publication = this.#transport.copyGlyphs(
       state.paragraphId,
       stableIds,
@@ -841,20 +1231,31 @@ class RenderPlannerImpl {
   /** @internal */
   _disposeText(state: RetainedTextState): void {
     if (state.disposed) return;
-    this.#assertMutable();
+    this.#assertPublicationMutationAllowed();
+    this.#settleOrphanedFacts(state);
+    this.#settleGlyphFacts(state);
     state.disposed = true;
+    state.styleIds.length = 0;
+    this.#transforms = undefined;
     this.#removeLiveState(state);
-    releaseResolvedText(state.desired);
-    state.desiredReleased = true;
-    this.#structureRevision = checkedNextStructureRevision(this.#structureRevision);
-    if (state.committed === undefined && !this.#measured.has(state)) {
+    this.#unprepared.delete(state);
+    if (!state.created) {
+      // The engine never saw this paragraph, so there is nothing to remove from it or from the renderer.
       this.#texts.delete(state);
-      if (this.#pendingParagraphCount === 0 && this.#removed.size === 0) this.#baseOrderValidationPending = false;
+      this.#releasePreparedOrder(state);
+      state.removed = true;
+      state.desiredReleased = true;
+      releaseResolvedText(state.desired);
+      state.idScope.dispose();
+      this.#dirtyListener?.();
       return;
     }
+    // Rust preparation still owns these bindings until the queued removal is consumed.
+    // Publication adoption or root teardown releases them after removing that reference.
     state.removed = true;
     state.dirty = true;
     this.#removed.add(state);
+    this.#preparationRemovals.add(state);
     this.#dirtyListener?.();
   }
 
@@ -873,27 +1274,264 @@ class RenderPlannerImpl {
   /** @internal */
   _stageBatch(options: NormalizedPublishOptions, force: boolean): StagedRenderPlanner | undefined {
     this.#assertMutable();
+    this.#ensureEngineRebuilt();
     if (this.#target === undefined) throw new Error('measurement-only planners cannot publish render plans');
     if (this.#target.delivery !== 'borrowed') {
       throw new TypeError('glyph.shape() requires a synchronous borrowed renderer target');
     }
-    if (this.#stagedBatch !== undefined) throw new Error('render planner is already staged');
-    if (!force && !this.#isDirty()) return undefined;
+    if (this.#stagedBatch !== undefined || this.#stagedPreparation !== undefined) {
+      throw new Error('render planner is already staged');
+    }
+    // A paragraph is published only at a revision whose layout phase completed. One that became dirty after
+    // this frame's preparation is held: the renderer keeps what it draws and the next frame prepares it.
+    if (!force && !this.#hasPublishableChange()) return undefined;
+    for (const removed of this.#preparationRemovals) this.#settleGlyphFacts(removed);
     const checkpointGeneration = this.#checkpointGeneration;
-    const frame = this.#compileFrame(options, checkpointGeneration);
+    // Publication positions every paragraph a read left owed. While an adopted summary still owes glyph facts, the
+    // publication returns them, so a later read of those facts costs no crossing per paragraph.
+    const glyphFacts = this.#glyphFactsWanted();
+    const semanticViewMask =
+      options.semanticViewMask | (glyphFacts ? textShaperAbi.engine.semanticViewMasks.glyphFacts : 0);
+    const frame = this.#compileFrame({ ...options, semanticViewMask }, checkpointGeneration);
     this.#stagedRequestLength = this.#transport.stageUpdate(frame);
-    this.#stagedBatch = { checkpointGeneration, semanticViewMask: options.semanticViewMask };
+    this.#stagedBatch = { checkpointGeneration, semanticViewMask: options.semanticViewMask, glyphFacts };
     return this;
   }
 
   get rootId(): number {
-    if (this.#stagedBatch === undefined) throw new Error('render planner is not staged');
+    this.#assertStaged();
     return this.#transport.handle;
   }
 
   get requestLength(): number {
-    if (this.#stagedBatch === undefined) throw new Error('render planner is not staged');
+    this.#assertStaged();
     return this.#stagedRequestLength;
+  }
+
+  #assertStaged(): void {
+    if (this.#stagedBatch === undefined && this.#stagedPreparation === undefined) {
+      throw new Error('render planner is not staged');
+    }
+  }
+
+  /**
+   * @internal Writes one request that prepares every dirty paragraph of this root, without entering the engine.
+   * Returns `undefined` when a read already prepared everything. `measureAll` also returns every prepared
+   * paragraph's summary, for a caller about to read them.
+   */
+  _stagePreparation(measureAll: boolean, holdObserved = false): StagedPlannerPreparation | undefined {
+    this.#assertMutable();
+    this.#ensureEngineRebuilt();
+    if (this.#stagedBatch !== undefined || this.#stagedPreparation !== undefined) {
+      throw new Error('render planner is already staged');
+    }
+    if (this.#unprepared.size === 0) return undefined;
+    this.#settleUnpreparedOrphanedFacts();
+    if (this.#isolateNextPreparation) {
+      this.#prepareIsolated(measureAll);
+      return undefined;
+    }
+    // The engine routes records by ascending paragraph identity.
+    const states = [...this.#unprepared]
+      .filter((state) => !holdObserved || !heldForObservedLayout(state))
+      .sort((left, right) => left.paragraphId - right.paragraphId);
+    if (states.length === 0) return undefined;
+    for (const removed of this.#preparationRemovals) this.#settleGlyphFacts(removed);
+    const records = emptyPreparationRecords();
+    for (const state of states) this.#collectPreparation(records, state, measureAll);
+    if (records.paragraphs.length === 0) return undefined;
+    this.#stagePreparationRequest(records, measureAll);
+    return this;
+  }
+
+  /** Adds one dirty paragraph's records to the shared request, or prepares it on its own when it cannot share one. */
+  #collectPreparation(records: PreparationRecords, state: RetainedTextState, measureAll: boolean): void {
+    const preparation = this.#paragraphPreparation(state);
+    if (!preparation.changed) {
+      // Setters cancelled out against the prepared value in a way only the derived mutation shows.
+      this.#markPrepared(state);
+      return;
+    }
+    // One request holds at most `maxClusters` text records and as many style records. Each setter was
+    // validated against that bound alone, so paragraphs past it are prepared by their own request.
+    if (
+      records.textMutations.length + Number(preparation.text !== undefined) > this.#limits.maxClusters ||
+      records.styleMutations.length + preparation.styles.length > this.#limits.maxClusters
+    ) {
+      this.#prepareAlone(state, measureAll || wantsMeasurement(state));
+      return;
+    }
+    records.paragraphs.push(preparation);
+    // A summary of the preparation this one replaces may still owe its glyph facts: the batch answers them first.
+    if (state.deferredFacts?.pending === true) records.prior.push(state.paragraphId);
+    // Only a paragraph whose summary someone will read has it serialized; its siblings stay unmeasured.
+    if (!measureAll && wantsMeasurement(state)) records.measured.push(state.paragraphId);
+    if (!state.created) {
+      records.upserts.push({ opcode: 'upsert', paragraphId: state.paragraphId, order: state.preparedOrder });
+    }
+    if (preparation.text !== undefined) records.textMutations.push(preparation.text);
+    for (const style of preparation.styles) records.styleMutations.push(style);
+    if (!preparation.geometryChanged) return;
+    const geometry = compileGeometry(
+      state,
+      records.regions.length,
+      records.exclusions.length,
+      preparation.geometryRevision,
+    );
+    records.constraints.push(geometry.constraint);
+    for (const region of geometry.regions) records.regions.push(region);
+    for (const exclusion of geometry.exclusions) records.exclusions.push(exclusion);
+    for (const object of compileInlineObjects(state, preparation.geometryRevision)) {
+      records.inlineObjects.push(object);
+    }
+  }
+
+  /** Writes the collected records, preceded by pending removals, as the staged preparation request. */
+  #stagePreparationRequest(records: PreparationRecords, measureAll: boolean): void {
+    const removals = [...this.#preparationRemovals];
+    const paragraphMutations: PlannerParagraphMutation[] = removals.map((removed) => ({
+      opcode: 'remove',
+      paragraphId: removed.paragraphId,
+    }));
+    for (const upsert of records.upserts) paragraphMutations.push(upsert);
+    const includeMeasurement = measureAll || records.measured.length !== 0;
+    this.#stagedRequestLength = this.#transport.stagePreparation(
+      {
+        ...this.#preparationRequestHeader(includeMeasurement),
+        paragraphMutations,
+        paragraphOrderMutations: EMPTY_REQUEST_ITEMS,
+        textMutations: records.textMutations,
+        styleMutations: records.styleMutations,
+        constraints: records.constraints,
+        regions: records.regions,
+        exclusions: records.exclusions,
+        inlineObjects: records.inlineObjects,
+      },
+      measureAll ? 'all' : records.measured,
+      records.prior,
+    );
+    this.#stagedPreparation = { paragraphs: records.paragraphs, removals, includeMeasurement, prior: records.prior };
+  }
+
+  adoptPreparation(resultPointer: number, memoryBuffer: ArrayBuffer): void {
+    const staged = this.#stagedPreparation;
+    if (staged === undefined) throw new Error('render planner has no staged preparation');
+    this.#stagedPreparation = undefined;
+    this.#stagedRequestLength = 0;
+    try {
+      let measurements: ReadonlyMap<number, ParagraphLayoutSummary> | undefined;
+      let prior: ReadonlyMap<number, GlyphFacts> | undefined;
+      try {
+        this.#transport.consumeStagedPreparation(
+          resultPointer,
+          memoryBuffer,
+          staged.includeMeasurement || staged.prior.length !== 0
+            ? (publication) => {
+                if (staged.includeMeasurement) measurements = readPlannerMeasurements(publication);
+                if (staged.prior.length !== 0) prior = readPlannerGlyphFacts(publication, true);
+              }
+            : undefined,
+        );
+      } catch (error) {
+        if (!this.#transport.failureRefusedParagraph || !(error instanceof GlyphEngineStatusError)) throw error;
+        this.#adoptRefusedBatch(staged, glyphEngineStatusErrorDetails(error).fault.paragraphId, error);
+        this.#automaticRetries = 0;
+        return;
+      }
+      for (const preparation of staged.paragraphs) {
+        this.#settlePriorGlyphFacts(preparation.state, prior);
+        this.#adoptParagraphPreparation(preparation, measurements?.get(preparation.state.paragraphId));
+      }
+      this.#adoptPreparedRemovals(staged.removals);
+      this.#transport.acceptPreparedMutation();
+      this.#automaticRetries = 0;
+    } catch (error) {
+      this.#engineNeedsRebuild =
+        this.#transport.invalidateUnadoptedMutation() || this.#transport.failureInvalidatedRoot;
+      this.#retryNextFrame();
+      throw error;
+    }
+  }
+
+  /**
+   * Adopts a batch in which the engine refused one paragraph. It prepares in ascending paragraph order and stops
+   * at the refusal, so every paragraph before it is prepared, the refused one is emptied, and the ones after it
+   * were not started; those are prepared here by their own requests. The batch as a whole succeeds.
+   */
+  #adoptRefusedBatch(staged: StagedPreparation, refusedParagraph: number, error: unknown): void {
+    const remaining: RetainedTextState[] = [];
+    for (const preparation of staged.paragraphs) {
+      const { state } = preparation;
+      // The request's lifecycle committed whatever happened to its paragraphs.
+      state.created = true;
+      if (state.paragraphId < refusedParagraph) {
+        // The refused batch delivered no records, so prior glyph facts it answered are unavailable.
+        if (state.deferredFacts?.pending === true) {
+          this.#loseGlyphFacts(state, new Error('a batch refusal discarded this summary’s glyph facts'));
+        }
+        this.#adoptParagraphPreparation(preparation, undefined);
+      } else if (state.paragraphId === refusedParagraph) this.#markRefused(state, error);
+      else remaining.push(state);
+    }
+    this.#adoptPreparedRemovals(staged.removals);
+    this.#transport.acceptPreparedMutation();
+    for (const state of remaining) {
+      try {
+        this.#prepareAlone(state, wantsMeasurement(state));
+      } catch (failure) {
+        // Another refusal is that paragraph's own; anything else is the root's and ends the batch.
+        if (state.refusal === undefined) throw failure;
+      }
+    }
+  }
+
+  /**
+   * Prepares every dirty paragraph by its own request after an engine restart. A paragraph whose request traps
+   * again is the one the engine cannot hold: it is refused, the restart that trap caused forgets the others, and
+   * the pass starts over without it. Each trap removes one paragraph, so the pass ends.
+   */
+  #prepareIsolated(measureAll: boolean): void {
+    const trapping = new Map<RetainedTextState, unknown>();
+    for (;;) {
+      let trapped = false;
+      for (const state of [...this.#unprepared]) {
+        try {
+          this.#prepareAlone(state, measureAll || wantsMeasurement(state));
+        } catch (error) {
+          if (state.refusal !== undefined) continue;
+          if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
+          trapping.set(state, textRefusal(state.desired.text, error));
+          trapped = true;
+          break;
+        }
+      }
+      // The restart a trap caused marked every text unseen again, the earlier culprits included.
+      for (const [state, refusal] of trapping) {
+        state.refusal = refusal;
+        this.#unprepared.delete(state);
+      }
+      if (!trapped) break;
+    }
+    this.#isolateNextPreparation = false;
+  }
+
+  /** Queues this root for the next frame once after a failed one, so a transient failure heals without a setter. */
+  #retryNextFrame(): void {
+    if (this.#automaticRetries !== 0) return;
+    this.#automaticRetries = 1;
+    try {
+      this.#dirtyListener?.();
+    } catch {
+      // The failure being reported outranks a listener that could not be told about the retry.
+    }
+  }
+
+  discardPreparation(): void {
+    if (this.#stagedPreparation === undefined) return;
+    this.#stagedPreparation = undefined;
+    this.#stagedRequestLength = 0;
+    this.#engineNeedsRebuild = true;
+    this.#transport.discardStagedUpdate();
   }
 
   adopt(resultPointer: number, memoryBuffer: ArrayBuffer): void {
@@ -902,12 +1540,44 @@ class RenderPlannerImpl {
     if (this.#stagedPublication !== undefined) throw new Error('render planner already adopted a staged publication');
     this.#stagedBatch = undefined;
     this.#stagedRequestLength = 0;
-    const publication = this.#transport.consumeStagedUpdate(resultPointer, memoryBuffer);
-    this.#engineRevision = publication.engineRevision;
-    this.#cacheSemanticViews(publication, staged.semanticViewMask);
-    const transforms = this.#resolvedTransforms();
-    this.#commitDesiredState(staged.semanticViewMask);
-    this.#stagedPublication = { publication, transforms, checkpointGeneration: staged.checkpointGeneration };
+    try {
+      const publication = this.#transport.consumeStagedUpdate(resultPointer, memoryBuffer);
+      this.#engineRevision = publication.engineRevision;
+      this.#cacheSemanticViews(publication, staged.semanticViewMask);
+      if (staged.glyphFacts) this.#settlePublishedGlyphFacts(publication);
+      const transforms = this.#resolvedTransforms();
+      this.#commitDesiredState();
+      this.#stagedPublication = { publication, transforms, checkpointGeneration: staged.checkpointGeneration };
+      this.#transport.acceptPreparedMutation();
+    } catch (error) {
+      // Rebuild if Rust rejected by invalidating its root, or if Rust committed a candidate that
+      // the TypeScript owner could not adopt. Renderer rejection happens later in consume() and
+      // leaves this now-adopted engine state intact.
+      this.#engineNeedsRebuild =
+        this.#transport.invalidateUnadoptedMutation() || this.#transport.failureInvalidatedRoot;
+      const failure = this.#engineNeedsRebuild ? this.#withholdAfterCapacityFailure(error) : error;
+      this.#retryNextFrame();
+      throw failure;
+    }
+  }
+
+  /**
+   * A publication the result arena cannot hold fails for the whole root, and the engine discards the root. The
+   * largest paragraph is what does not fit, so it is withheld: the rebuild restates every other paragraph and
+   * the next frame publishes them. The withheld one draws nothing until its input changes. Returns what the frame
+   * throws: the failure, quoting the withheld text when there is one, which is also the error its reads throw.
+   */
+  #withholdAfterCapacityFailure(error: unknown): unknown {
+    if (!(error instanceof GlyphEngineStatusError) || error.statusCode !== 'result-too-large') return error;
+    let largest: RetainedTextState | undefined;
+    for (const state of this.#texts) {
+      if (state.removed || state.disposed || this.#withheld.has(state)) continue;
+      if (largest === undefined || state.desired.text.length > largest.desired.text.length) largest = state;
+    }
+    if (largest === undefined) return error;
+    const refusal = textRefusal(largest.desired.text, error);
+    this.#withheld.set(largest, refusal);
+    return refusal;
   }
 
   consume(): PlanAcceptance {
@@ -922,10 +1592,17 @@ class RenderPlannerImpl {
       const answer = (this.#target as PlanTarget).accept(candidate, this.#targetController.signal);
       if (isPromiseLike(answer)) throw new TypeError('a borrowed plan target must answer synchronously');
       result = assertAcceptance(answer);
+    } catch (error) {
+      // A target rejection leaves the prepared Rust state valid. Request a full renderer
+      // checkpoint on the next explicit publish, without replaying accepted text or scheduling
+      // an implicit retry from a read.
+      this.#checkpointGeneration = checkedNextCheckpointGeneration(this.#checkpointGeneration);
+      throw error;
     } finally {
       lease.expire();
     }
     if (result.accepted) this.#stagedAcceptance = pending;
+    else this.#checkpointGeneration = checkedNextCheckpointGeneration(this.#checkpointGeneration);
     return result;
   }
 
@@ -937,53 +1614,68 @@ class RenderPlannerImpl {
   }
 
   discard(): void {
+    this.discardPreparation();
     this.#stagedPublication = undefined;
     this.#stagedAcceptance = undefined;
     if (this.#stagedBatch === undefined) return;
     this.#stagedBatch = undefined;
     this.#stagedRequestLength = 0;
+    this.#engineNeedsRebuild = true;
     this.#transport.discardStagedUpdate();
   }
 
   dispose(): void {
     if (this.#disposed) return;
-    this.#handleState._assertEngineMutationAllowed();
+    this.#assertPublicationMutationAllowed();
+    for (const state of this.#texts) {
+      this.#settleOrphanedFacts(state);
+      this.#settleGlyphFacts(state);
+    }
     this.#disposed = true;
+    this.#transforms = undefined;
     this.#dirtyListener = undefined;
     this.discard();
     this.#targetController.abort(new RenderPlannerDisposedError());
     this.#control?.dispose();
+    let failurePresent = false;
     let failure: unknown;
     const attempt = (dispose: () => void): void => {
       try {
         dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
     };
     if (this.#target !== undefined) attempt(() => this.#target!.dispose());
     attempt(() => this.#transport.dispose());
-    attempt(() => this.#clearMeasuredBindings());
     for (const state of this.#texts) {
       state.disposed = true;
+      state.styleIds.length = 0;
       if (!state.desiredReleased) attempt(() => releaseResolvedText(state.desired));
       state.desiredReleased = true;
       if (state.committed !== undefined) attempt(() => releaseResolvedText(state.committed!));
       state.committed = undefined;
+      if (state.preparedDesired !== undefined) attempt(() => releaseResolvedText(state.preparedDesired!));
+      state.preparedDesired = undefined;
+      attempt(() => state.idScope.dispose());
     }
     this.#texts.clear();
     this.#removed.clear();
+    this.#preparationRemovals.clear();
+    this.#preparedOrderOwners.clear();
     this.#liveTextCount = 0;
     this.#liveStyleCount = 0;
     this.#liveRegionCount = 0;
     this.#liveExclusionCount = 0;
     this.#liveInlineObjectCount = 0;
-    this.#pendingParagraphCount = 0;
-    this.#pendingContentCount = 0;
-    this.#pendingStyleCount = 0;
+    this.#pendingTexts.clear();
+    this.#unprepared.clear();
     attempt(() => this.#codec.dispose());
     this.#handleState._detachPlanner(this);
-    if (failure !== undefined) throw failure;
+    if (failurePresent) throw failure;
   }
 
   #cacheSemanticViews(publication: PlanPublication, semanticViewMask: number): void {
@@ -993,10 +1685,9 @@ class RenderPlannerImpl {
       for (const state of this.#texts) {
         const layout = layouts.get(state.paragraphId);
         if (layout === undefined) continue;
-        state.measurement = measurementFromLayoutInspection(
-          withTextAnchor(layout, state.desired.source.constraints?.anchor),
-        );
-        state.inspection = withTextAnchor(layout, state.desired.source.constraints?.anchor);
+        const anchored = withTextAnchor(layout, state.desired.source.constraints?.anchor);
+        state.measurement = measurementFromLayoutInspection(anchored);
+        state.inspection = this.#ownedInspection(anchored);
       }
       return;
     }
@@ -1004,65 +1695,44 @@ class RenderPlannerImpl {
     const measurements = readPlannerMeasurements(publication);
     for (const state of this.#texts) {
       const measurement = measurements.get(state.paragraphId);
-      if (measurement !== undefined)
-        state.measurement = withTextAnchor(measurement, state.desired.source.constraints?.anchor);
+      if (measurement === undefined) continue;
+      // Publication positions the preparation a summary-only read measured: its facts are these.
+      state.deferredFacts?.settle(glyphFactsOf(measurement));
+      state.deferredFacts = undefined;
+      state.measurement = withTextAnchor(measurement, state.desired.source.constraints?.anchor);
     }
   }
 
-  #queryMeasurement(state: RetainedTextState, positionGlyphs: boolean): ParagraphLayoutSummary {
-    this.#assertTextQueryable(state);
-    const masks = textShaperAbi.engine.semanticViewMasks;
-    const publication = this.#queryTextPublication(
+  /** Derives what the engine must be told to bring one paragraph from its prepared value to its desired one. */
+  #paragraphPreparation(state: RetainedTextState): ParagraphPreparation {
+    const prepared = state.prepared ? state.preparedDesired : undefined;
+    const desired = state.desired;
+    const styles =
+      prepared === desired ? EMPTY_REQUEST_ITEMS : compileStyles(state, retainedStyleChanges(desired, prepared));
+    const geometryChanged = state.geometryDirty || prepared === undefined;
+    // An edit that stated its range is told to the engine as stated; a whole-string setter is compared.
+    const replacement =
+      statedTextReplacement(state.statedReplacement, prepared?.text, desired.text) ??
+      minimalTextReplacement(prepared?.text ?? '', desired.text);
+    return {
       state,
-      masks.measurement | (positionGlyphs ? masks.borrowedLayout : 0),
-    );
-    const measurement = readPlannerMeasurements(publication).get(state.paragraphId);
-    if (measurement === undefined) throw new Error('text engine returned no measurement for retained text');
-    this.#adoptMeasuredBindings(state);
-    state.measurement = withTextAnchor(measurement, state.desired.source.constraints?.anchor);
-    return state.measurement;
+      text:
+        replacement === undefined
+          ? undefined
+          : {
+              paragraphId: state.paragraphId,
+              start: replacement.start,
+              deleteCount: replacement.end - replacement.start,
+              insert: replacement.insert,
+            },
+      styles,
+      geometryChanged,
+      geometryRevision: state.geometryRevision + Number(geometryChanged),
+      changed: prepared === undefined || replacement !== undefined || styles.length !== 0 || geometryChanged,
+    };
   }
 
-  #queryInspection(state: RetainedTextState): GlyphLayoutColumns {
-    this.#assertTextQueryable(state);
-    const publication = this.#queryTextPublication(state, textShaperAbi.engine.semanticViewMasks.layoutInspection);
-    const layout = readPlannerLayouts(publication).get(state.paragraphId);
-    if (layout === undefined) throw new Error('text engine returned no layout inspection for retained text');
-    this.#adoptMeasuredBindings(state);
-    state.measurement = measurementFromLayoutInspection(
-      withTextAnchor(layout, state.desired.source.constraints?.anchor),
-    );
-    state.inspection = withTextAnchor(layout, state.desired.source.constraints?.anchor);
-    return state.inspection;
-  }
-
-  #queryTextPublication(state: RetainedTextState, semanticViewMask: number): PlanPublication {
-    const request = this.#queryTextRequest(state, semanticViewMask);
-    try {
-      return this.#transport.measureParagraph(
-        request,
-        state.paragraphId,
-        this.#limits.maxOutputBytes,
-        this.#discardMeasuredPreparation,
-      );
-    } catch (error) {
-      this.#failedQuery(error);
-    }
-  }
-
-  #failedQuery(error: unknown): never {
-    try {
-      this.#clearMeasuredBindings();
-    } catch {
-      // Preserve the query failure after releasing every preparation binding.
-    }
-    throw error;
-  }
-
-  #queryTextRequest(state: RetainedTextState, semanticViewMask: number): PlannerFrameUpdate {
-    const styles = compileStyles(this.#handleState, state);
-    const geometry = compileGeometry(this.#handleState, state, 0, 0);
-    const textMutation = minimalTextMutation(state.publishedText, state.desired.text);
+  #preparationRequestHeader(includeMeasurement: boolean, glyphFacts = false, priorFacts = false) {
     return {
       rootId: this.#transport.handle,
       codecHandle: this.#codec.handle,
@@ -1070,66 +1740,206 @@ class RenderPlannerImpl {
       expectedEngineRevision: this.#engineRevision,
       consumedRevision: this.#revision,
       acknowledgedPublicationGeneration: this.#acknowledgedGeneration,
-      semanticViewMask,
+      // A summary-only read answers from flow layout and leaves positioning owed to the publication or to the next
+      // read of positions; its summary computes glyph facts on first read (`#resolveGlyphFacts`), unless the
+      // paragraph is positioned anyway and the engine can answer them at no cost.
+      semanticViewMask:
+        (includeMeasurement
+          ? textShaperAbi.engine.semanticViewMasks.measurement |
+            textShaperAbi.engine.semanticViewMasks.borrowedLayout |
+            (glyphFacts
+              ? textShaperAbi.engine.semanticViewMasks.glyphFacts
+              : textShaperAbi.engine.semanticViewMasks.availableGlyphFacts)
+          : 0) | (priorFacts ? textShaperAbi.engine.semanticViewMasks.priorGlyphFacts : 0),
       limits: this.#limits,
-      paragraphMutations: this.#measurementParagraphMutations(state),
-      paragraphOrderMutations: this.#measurementParagraphOrderMutations(),
-      textMutations: textMutation === undefined ? [] : [{ paragraphId: state.paragraphId, ...textMutation }],
-      styleMutations: styles,
-      constraints: [geometry.constraint],
-      regions: geometry.regions,
-      exclusions: geometry.exclusions,
-      inlineObjects: compileInlineObjects(this.#handleState, state),
     };
+  }
+
+  /** Records that the engine now holds this paragraph's desired state, leasing it until the next preparation. */
+  #markPrepared(state: RetainedTextState): void {
+    const previous = state.preparedDesired;
+    if (previous !== state.desired) {
+      retainResolvedText(state.desired);
+      state.preparedDesired = state.desired;
+      if (previous !== undefined) releaseResolvedText(previous);
+    }
+    state.created = true;
+    state.prepared = true;
+    state.geometryDirty = false;
+    this.#unprepared.delete(state);
+  }
+
+  #adoptParagraphPreparation(preparation: ParagraphPreparation, measurement: ParagraphLayoutSummary | undefined): void {
+    const { state } = preparation;
+    if (preparation.geometryChanged) commitFlowEntityRevisions(state);
+    state.geometryRevision = preparation.geometryRevision;
+    const facts = measurement === undefined ? undefined : deferredGlyphFacts(measurement);
+    if (facts !== undefined) state.observedFacts = facts;
+    if (facts?.pending === true) {
+      facts.bind(() => this.#resolveGlyphFacts(state));
+      state.deferredFacts = facts;
+      this.#deferredFactTexts.add(state);
+    }
+    state.measurement =
+      measurement === undefined ? undefined : withTextAnchor(measurement, state.desired.source.constraints?.anchor);
+    // A summary nobody reads again is not kept current by the next preparation.
+    state.measurementRead = false;
+    state.inspection = undefined;
+    this.#markPrepared(state);
+  }
+
+  /**
+   * Records that the engine refused this paragraph and emptied it. The root is intact: siblings stay prepared,
+   * the next publication withdraws what this paragraph drew, and it is restated from nothing once its input
+   * changes or a read asks for it again.
+   */
+  #markRefused(state: RetainedTextState, error: unknown): void {
+    const prepared = state.preparedDesired;
+    state.preparedDesired = undefined;
+    state.refusal = textRefusal(state.desired.text, error);
+    state.created = true;
+    state.prepared = false;
+    state.geometryDirty = true;
+    state.committedFlowRegions = new Map();
+    state.committedFlowExclusions = new Map();
+    state.pendingFlowRegions = new Map();
+    state.pendingFlowExclusions = new Map();
+    state.measurement = undefined;
+    state.inspection = undefined;
+    this.#loseGlyphFacts(state, error);
+    state.dirty = true;
+    this.#pendingTexts.add(state);
+    this.#unprepared.delete(state);
+    if (prepared !== undefined) releaseResolvedText(prepared);
+  }
+
+  #adoptPreparedRemovals(removals: readonly RetainedTextState[]): void {
+    for (const removed of removals) {
+      this.#preparationRemovals.delete(removed);
+      this.#releasePreparedOrder(removed);
+      // The engine has dropped the paragraph and no publication ever carried it, so no frame has to remove it.
+      if (!removed.published) {
+        this.#removed.delete(removed);
+        this.#retireRemoved(removed);
+      }
+    }
+  }
+
+  /**
+   * Prepares one paragraph for a read. Returns whether the engine changed its retained preparation; a paragraph
+   * that is already prepared only has its summary serialized when the read needs one.
+   */
+  #prepareTextCandidate(state: RetainedTextState, includeMeasurement: boolean, glyphFacts = false): boolean {
+    this.#settleOrphanedFacts(state);
+    const preparation = this.#paragraphPreparation(state);
+    const removals = this.#preparationRemovals.size === 0 ? EMPTY_REQUEST_ITEMS : [...this.#preparationRemovals];
+    const preparationChanged = preparation.changed || removals.length !== 0;
+    // Requested summaries stay current; unqueried text needs only durable layout preparation.
+    if (!preparationChanged && (!includeMeasurement || state.measurement !== undefined)) {
+      if (state.measurement !== undefined) {
+        state.measurement = withTextAnchor(state.measurement, state.desired.source.constraints?.anchor);
+      }
+      this.#markPrepared(state);
+      return false;
+    }
+    // The engine is about to move this paragraph, and any it removes, past the preparation their summaries measured.
+    // A removed paragraph's facts are answered now; this one's ride on the read itself.
+    const priorFacts = preparationChanged && state.deferredFacts?.pending === true;
+    if (preparationChanged) for (const removed of removals) this.#settleGlyphFacts(removed);
+    const geometry = preparation.geometryChanged
+      ? compileGeometry(state, 0, 0, preparation.geometryRevision)
+      : undefined;
+    // A read that creates its paragraph creates every sibling the engine has not seen too. The lifecycle is then
+    // settled for the whole root, and the reads that follow carry no lifecycle rows at all.
+    const creations = state.created ? EMPTY_REQUEST_ITEMS : this.#uncreatedTexts();
+    const paragraphMutations: readonly PlannerParagraphMutation[] =
+      state.created && removals.length === 0
+        ? EMPTY_REQUEST_ITEMS
+        : [
+            ...removals.map((removed) => ({ opcode: 'remove' as const, paragraphId: removed.paragraphId })),
+            ...(state.created ? [state] : creations).map((created) => ({
+              opcode: 'upsert' as const,
+              paragraphId: created.paragraphId,
+              order: created.preparedOrder,
+            })),
+          ];
+    // A read that changes nothing only serializes: it positions now rather than return facts for later.
+    const answerFacts = glyphFacts || !preparationChanged;
+    // So does a read whose caller read the glyph facts of the summary before, which saves that caller a second call;
+    // its summary still observes whether they are read, so a caller that stops reading them stops paying for them.
+    const observeFacts = !answerFacts && includeMeasurement && state.observedFacts?.read === true;
+    const request: PlannerFrameUpdate = {
+      ...this.#preparationRequestHeader(includeMeasurement, answerFacts || observeFacts, priorFacts),
+      paragraphMutations,
+      paragraphOrderMutations: EMPTY_REQUEST_ITEMS,
+      textMutations: preparation.text === undefined ? EMPTY_REQUEST_ITEMS : [preparation.text],
+      styleMutations: preparation.styles,
+      constraints: geometry === undefined ? EMPTY_REQUEST_ITEMS : [geometry.constraint],
+      regions: geometry === undefined ? EMPTY_REQUEST_ITEMS : geometry.regions,
+      exclusions: geometry === undefined ? EMPTY_REQUEST_ITEMS : geometry.exclusions,
+      inlineObjects: preparation.geometryChanged
+        ? compileInlineObjects(state, preparation.geometryRevision)
+        : EMPTY_REQUEST_ITEMS,
+    };
+    let measurement: ParagraphLayoutSummary | undefined;
+    let prior: ReadonlyMap<number, GlyphFacts> | undefined;
+    try {
+      this.#transport.prepareParagraph(
+        request,
+        state.paragraphId,
+        includeMeasurement || priorFacts
+          ? (publication) => {
+              if (includeMeasurement) {
+                measurement = readPlannerMeasurements(publication, observeFacts).get(state.paragraphId);
+              }
+              if (priorFacts) prior = readPlannerGlyphFacts(publication, true);
+            }
+          : undefined,
+      );
+    } catch (error) {
+      if (!this.#transport.failureRefusedParagraph) throw error;
+      // The engine emptied this paragraph and committed the rest of the request, lifecycle included.
+      for (const created of creations) created.created = true;
+      this.#adoptPreparedRemovals(removals);
+      this.#markRefused(state, error);
+      throw error;
+    }
+    if (includeMeasurement && measurement === undefined)
+      throw new Error('text engine returned no measurement for prepared text');
+    const inspection = state.inspection;
+    for (const created of creations) created.created = true;
+    if (priorFacts) this.#settlePriorGlyphFacts(state, prior);
+    this.#adoptParagraphPreparation(preparation, measurement);
+    if (!preparationChanged) state.inspection = inspection;
+    this.#adoptPreparedRemovals(removals);
+    return preparationChanged;
   }
 
   #compileFrame(options: NormalizedPublishOptions, checkpointGeneration: number): PlannerFrameUpdate {
     this.#assertUniqueBaseOrders();
-    // A measured but never published text only ever existed as the engine's speculative candidate,
-    // which the frame drops on its own; only a committed paragraph has something to remove.
-    const paragraphMutations = [
-      ...[...this.#removed]
-        .filter((state) => state.published)
-        .map((state) => ({ opcode: 'remove' as const, paragraphId: state.paragraphId })),
-      ...[...this.#texts]
-        .filter((state) => !state.removed && state.lifecycleDirty)
-        .map((state) => ({
-          opcode: 'upsert' as const,
+    const pendingTexts = [...this.#pendingTexts];
+    // Semantic text, styles, and geometry were committed by a read or by the batch preparation. Publication
+    // carries only renderer lifecycle/order work and compiles that exact preparation revision.
+    let paragraphMutations: PlannerParagraphMutation[] | undefined;
+    for (const state of this.#preparationRemovals) {
+      (paragraphMutations ??= []).push({ opcode: 'remove', paragraphId: state.paragraphId });
+    }
+    let paragraphOrderMutations: PlannerParagraphOrderMutation[] | undefined;
+    for (const state of pendingTexts) {
+      if (this.#unprepared.has(state)) continue;
+      if (state.lifecycleDirty) {
+        (paragraphMutations ??= []).push({
+          opcode: 'upsert',
           paragraphId: state.paragraphId,
           order: state.metrics.order,
-        })),
-    ];
-    const paragraphOrderMutations = [...this.#texts]
-      .filter((state) => !state.removed && state.orderDirty)
-      .map((state) => ({
-        paragraphId: state.paragraphId,
-        orderScope: state.orderScope,
-        orderRank: state.orderRank,
-      }));
-    // Content is keyed by paragraph id; order is separate Rust lifecycle input, so retaining
-    // insertion order here avoids a second adapter-side sort.
-    const contentStates = [...this.#texts].filter((state) => !state.removed && state.semanticDirty);
-    const textMutations = contentStates.flatMap((state) => {
-      const mutation = minimalTextMutation(state.publishedText, state.desired.text);
-      return mutation === undefined ? [] : [{ paragraphId: state.paragraphId, ...mutation }];
-    });
-    const styleMutations: PlannerStyleMutation[] = [];
-    const constraints: PlannerConstraint[] = [];
-    const regions: PlannerRegion[] = [];
-    const exclusions: PlannerExclusion[] = [];
-    const inlineObjects: PlannerInlineObject[] = [];
-    for (const state of contentStates) {
-      if (state.styleChanges.length !== 0) {
-        const styles = compileStyles(this.#handleState, state);
-        styleMutations.push(...styles);
+        });
       }
-      if (state.geometryDirty) {
-        const geometry = compileGeometry(this.#handleState, state, regions.length, exclusions.length);
-        prepareFlowEntityRevisions(state, geometry.regions, geometry.exclusions);
-        constraints.push(geometry.constraint);
-        regions.push(...geometry.regions);
-        exclusions.push(...geometry.exclusions);
-        inlineObjects.push(...compileInlineObjects(this.#handleState, state));
+      if (state.orderDirty) {
+        (paragraphOrderMutations ??= []).push({
+          paragraphId: state.paragraphId,
+          orderScope: state.orderScope,
+          orderRank: state.orderRank,
+        });
       }
     }
     return {
@@ -1144,14 +1954,14 @@ class RenderPlannerImpl {
       // callers express ordering between paragraphs through the Three scene adapter.
       compositingIndependent: true,
       limits: this.#limits,
-      paragraphMutations,
-      paragraphOrderMutations,
-      textMutations,
-      styleMutations,
-      constraints,
-      regions,
-      exclusions,
-      inlineObjects,
+      paragraphMutations: paragraphMutations ?? EMPTY_REQUEST_ITEMS,
+      paragraphOrderMutations: paragraphOrderMutations ?? EMPTY_REQUEST_ITEMS,
+      textMutations: EMPTY_REQUEST_ITEMS,
+      styleMutations: EMPTY_REQUEST_ITEMS,
+      constraints: EMPTY_REQUEST_ITEMS,
+      regions: EMPTY_REQUEST_ITEMS,
+      exclusions: EMPTY_REQUEST_ITEMS,
+      inlineObjects: EMPTY_REQUEST_ITEMS,
     };
   }
 
@@ -1164,12 +1974,8 @@ class RenderPlannerImpl {
       this.#liveExclusionCount - (previous?.exclusionCount ?? 0) + candidate.metrics.exclusionCount;
     const inlineObjectCount =
       this.#liveInlineObjectCount - (previous?.inlineObjectCount ?? 0) + candidate.metrics.inlineObjectCount;
-    const pendingParagraphCount = this.#pendingParagraphCount - Number(replacing?.dirty ?? false) + 1;
-    const pendingContentCount = this.#pendingContentCount - Number(replacing?.semanticDirty ?? false) + 1;
-    const pendingStyleCount =
-      this.#pendingStyleCount -
-      (replacing?.dirty ? pendingStyleMutationCount(replacing) : 0) +
-      pendingStyleMutationCount(candidate);
+    const pendingParagraphCount =
+      this.#pendingTexts.size - Number(replacing !== undefined && this.#pendingTexts.has(replacing)) + 1;
     if (liveTextCount > this.#limits.maxParagraphs) {
       throw new RangeError('retained texts exceed limits.maxParagraphs');
     }
@@ -1190,10 +1996,7 @@ class RenderPlannerImpl {
     if (this.#removed.size + pendingParagraphCount > this.#limits.maxParagraphs * 2) {
       throw new RangeError('pending paragraph mutations exceed limits.maxParagraphs');
     }
-    if (pendingContentCount > this.#limits.maxClusters) {
-      throw new RangeError('pending text mutations exceed limits.maxClusters');
-    }
-    if (pendingStyleCount > this.#limits.maxClusters) {
+    if (pendingStyleMutationCount(candidate) > this.#limits.maxClusters) {
       throw new RangeError('pending style mutations exceed limits.maxClusters');
     }
   }
@@ -1204,26 +2007,13 @@ class RenderPlannerImpl {
     this.#liveRegionCount += state.metrics.regionCount;
     this.#liveExclusionCount += state.metrics.exclusionCount;
     this.#liveInlineObjectCount += state.metrics.inlineObjectCount;
-    this.#pendingParagraphCount += Number(state.dirty);
-    this.#pendingContentCount += Number(state.semanticDirty);
-    if (state.dirty) this.#pendingStyleCount += pendingStyleMutationCount(state);
   }
 
-  #replaceLiveState(
-    state: RetainedTextState,
-    metrics: RetainedTextMetrics,
-    styleChanges: readonly RetainedStyleChange[],
-  ): void {
+  #replaceLiveState(state: RetainedTextState, metrics: RetainedTextMetrics): void {
     this.#liveStyleCount += metrics.styleCount - state.metrics.styleCount;
     this.#liveRegionCount += metrics.regionCount - state.metrics.regionCount;
     this.#liveExclusionCount += metrics.exclusionCount - state.metrics.exclusionCount;
     this.#liveInlineObjectCount += metrics.inlineObjectCount - state.metrics.inlineObjectCount;
-    const hadPendingContent = state.semanticDirty;
-    if (state.dirty) this.#pendingStyleCount -= pendingStyleMutationCount(state);
-    const candidate = { ...state, metrics, dirty: true, semanticDirty: true, styleChanges };
-    this.#pendingParagraphCount += Number(!state.dirty);
-    this.#pendingContentCount += Number(!hadPendingContent);
-    this.#pendingStyleCount += pendingStyleMutationCount(candidate);
   }
 
   #removeLiveState(state: RetainedTextState): void {
@@ -1232,55 +2022,47 @@ class RenderPlannerImpl {
     this.#liveRegionCount -= state.metrics.regionCount;
     this.#liveExclusionCount -= state.metrics.exclusionCount;
     this.#liveInlineObjectCount -= state.metrics.inlineObjectCount;
-    this.#pendingParagraphCount -= Number(state.dirty);
-    this.#pendingContentCount -= Number(state.semanticDirty);
-    if (state.dirty) this.#pendingStyleCount -= pendingStyleMutationCount(state);
+    this.#pendingTexts.delete(state);
   }
 
-  #commitDesiredState(semanticViewMask: number): void {
-    try {
-      for (const state of this.#removed) {
-        this.#texts.delete(state);
-        if (!state.desiredReleased) releaseResolvedText(state.desired);
-        state.desiredReleased = true;
-        if (state.committed !== undefined) releaseResolvedText(state.committed);
-        state.committed = undefined;
-      }
-      this.#removed.clear();
-      for (const state of this.#texts) {
-        if (!state.dirty) continue;
-        // Displaced speculative identities cannot index the accepted renderer records.
-        if (
-          state.semanticDirty &&
-          (semanticViewMask & textShaperAbi.engine.semanticViewMasks.layoutInspection) === 0 &&
-          (this.#measuredStructureRevision !== this.#structureRevision || this.#measured.get(state) !== state.desired)
-        )
-          state.inspection = undefined;
-        if (state.geometryDirty) commitFlowEntityRevisions(state);
-        if (state.committed !== state.desired) {
-          retainResolvedText(state.desired);
-          if (state.committed !== undefined) releaseResolvedText(state.committed);
-          state.committed = state.desired;
-        }
-        state.published = true;
-        if (state.semanticDirty) {
-          state.publishedText = state.desired.text;
-        }
-        if (state.geometryDirty) state.geometryRevision += 1;
-        this.#pendingParagraphCount -= 1;
-        this.#pendingContentCount -= Number(state.semanticDirty);
-        this.#pendingStyleCount -= pendingStyleMutationCount(state);
-        state.dirty = false;
-        state.semanticDirty = false;
-        state.lifecycleDirty = false;
-        state.styleChanges = noRetainedStyleChanges;
-        state.geometryDirty = false;
-        state.orderDirty = false;
-      }
-      this.#baseOrderValidationPending = false;
-    } finally {
-      this.#clearMeasuredBindings();
+  /** Forgets a removed text nothing references any more: neither the engine nor a publication the renderer holds. */
+  #retireRemoved(state: RetainedTextState): void {
+    this.#releasePreparedOrder(state);
+    this.#texts.delete(state);
+    if (!state.desiredReleased) releaseResolvedText(state.desired);
+    state.desiredReleased = true;
+    if (state.committed !== undefined) releaseResolvedText(state.committed);
+    state.committed = undefined;
+    if (state.preparedDesired !== undefined) releaseResolvedText(state.preparedDesired);
+    state.preparedDesired = undefined;
+    state.idScope.dispose();
+  }
+
+  #commitDesiredState(): void {
+    for (const state of this.#removed) this.#retireRemoved(state);
+    this.#removed.clear();
+    this.#preparationRemovals.clear();
+    for (const state of this.#pendingTexts) {
+      if (this.#unprepared.has(state)) continue;
+      if (state.preparedOrder !== state.metrics.order) this.#releasePreparedOrder(state);
     }
+    for (const state of this.#pendingTexts) {
+      // Held for the next frame: nothing of its new value reached this publication.
+      if (this.#unprepared.has(state)) continue;
+      if (state.committed !== state.desired) {
+        retainResolvedText(state.desired);
+        if (state.committed !== undefined) releaseResolvedText(state.committed);
+        state.committed = state.desired;
+      }
+      state.published = true;
+      state.preparedOrder = state.metrics.order;
+      this.#claimPreparedOrder(state);
+      state.dirty = false;
+      state.lifecycleDirty = false;
+      state.orderDirty = false;
+      this.#pendingTexts.delete(state);
+    }
+    this.#baseOrderValidationPending = this.#unprepared.size !== 0;
   }
 
   #candidate(lease: BorrowedPlanLease, resolved = this.#resolvedTransforms()): PlanCandidate {
@@ -1329,7 +2111,7 @@ class RenderPlannerImpl {
     if (typeof target !== 'object' || target === null || target.delivery !== 'borrowed') {
       throw new TypeError('detached plan copies require a synchronous borrowed plan target');
     }
-    this.#queryInspection(state);
+    requirePreparedMeasurement(state);
   }
 
   #capabilitySetId(): number {
@@ -1368,6 +2150,20 @@ class RenderPlannerImpl {
 
   #resolvedTransforms(): ResolvedPublicationTransforms {
     let retainedHostTopology = this.#removed.size === 0;
+    for (const state of this.#pendingTexts) {
+      const committed = state.committed;
+      retainedHostTopology &&=
+        committed !== undefined &&
+        !state.removed &&
+        !state.lifecycleDirty &&
+        !state.orderDirty &&
+        state.desired.transform.handle === committed.transform.handle &&
+        state.desired.flowTransforms.length === committed.flowTransforms.length;
+      for (const [index, transform] of state.desired.flowTransforms.entries()) {
+        retainedHostTopology &&= committed?.flowTransforms[index]?.handle === transform.handle;
+      }
+    }
+    if (this.#transforms !== undefined) return { transforms: this.#transforms, retainedHostTopology };
     const transforms = new Map<
       RenderPlanTransformId,
       { readonly binding: HandleTransformBinding; readonly instanceIds: ParagraphId[] }
@@ -1385,61 +2181,28 @@ class RenderPlannerImpl {
       if (instanceId !== undefined) retained.instanceIds.push(instanceId);
     };
     for (const state of this.#texts) {
-      if (state.removed) {
-        retainedHostTopology = false;
-        continue;
-      }
-      const committed = state.committed;
-      retainedHostTopology &&=
-        committed !== undefined &&
-        !state.lifecycleDirty &&
-        !state.orderDirty &&
-        state.desired.transform.handle === committed.transform.handle &&
-        state.desired.flowTransforms.length === committed.flowTransforms.length;
+      if (state.removed) continue;
       const rootIndex = state.desired.transform.handle;
       retain(
         rootIndex,
         this.#handleState._resolveOpaqueBinding('transform', state.desired.transform.handle),
         state.paragraphId,
       );
-      for (const [index, transform] of state.desired.flowTransforms.entries()) {
-        retainedHostTopology &&= committed?.flowTransforms[index]?.handle === transform.handle;
+      for (const transform of state.desired.flowTransforms) {
         const transformIndex = transform.handle;
         retain(transformIndex, this.#handleState._resolveOpaqueBinding('transform', transform.handle));
       }
     }
-    const records = [...transforms].map(([transformIndex, { binding, instanceIds }]) =>
-      Object.freeze({
-        transformIndex,
-        ...(instanceIds.length === 0 ? {} : { instanceIds: Object.freeze(instanceIds) }),
-        binding,
-      }),
+    this.#transforms = Object.freeze(
+      [...transforms].map(([transformIndex, { binding, instanceIds }]) =>
+        Object.freeze({
+          transformIndex,
+          ...(instanceIds.length === 0 ? {} : { instanceIds: Object.freeze(instanceIds) }),
+          binding,
+        }),
+      ),
     );
-    return { transforms: Object.freeze(records), retainedHostTopology };
-  }
-
-  #measurementParagraphMutations(state: RetainedTextState): PlannerParagraphMutation[] {
-    const mutations: PlannerParagraphMutation[] = [...this.#removed]
-      .filter((removed) => removed.published)
-      .map((removed) => ({ opcode: 'remove' as const, paragraphId: removed.paragraphId }));
-    // Pending creations need lifecycle rows even when the queried paragraph is already published.
-    if (!state.published || this.#baseOrderValidationPending) {
-      for (const candidate of this.#texts) {
-        if (candidate.removed) continue;
-        mutations.push({ opcode: 'upsert', paragraphId: candidate.paragraphId, order: candidate.metrics.order });
-      }
-    }
-    return mutations;
-  }
-
-  #measurementParagraphOrderMutations(): PlannerParagraphOrderMutation[] {
-    return [...this.#texts]
-      .filter((state) => !state.removed && state.orderDirty)
-      .map((state) => ({
-        paragraphId: state.paragraphId,
-        orderScope: state.orderScope,
-        orderRank: state.orderRank,
-      }));
+    return { transforms: this.#transforms, retainedHostTopology };
   }
 
   #assertUniqueBaseOrders(): void {
@@ -1455,37 +2218,35 @@ class RenderPlannerImpl {
     }
   }
 
-  #adoptMeasuredBindings(state: RetainedTextState): void {
-    if (this.#measuredStructureRevision !== this.#structureRevision) this.#clearMeasuredBindings();
-    const previous = this.#measured.get(state);
-    if (previous !== state.desired) {
-      retainResolvedText(state.desired);
-      this.#measured.set(state, state.desired);
-      if (previous !== undefined) releaseResolvedText(previous);
-    }
-    this.#measuredStructureRevision = this.#structureRevision;
-    for (const removed of [...this.#removed]) {
-      if (removed.committed !== undefined || this.#measured.has(removed)) continue;
-      this.#removed.delete(removed);
-      this.#texts.delete(removed);
+  #preparationOrderForCreation(desiredOrder: number): number {
+    const desiredOwner = this.#preparedOrderOwners.get(desiredOrder);
+    if (desiredOwner === undefined || desiredOwner.removed) return desiredOrder;
+    let candidate = this.#nextTemporaryPreparationOrder;
+    for (;;) {
+      const owner = this.#preparedOrderOwners.get(candidate);
+      if (owner === undefined || owner.removed) return candidate;
+      if (candidate === 0) throw new RangeError('retained text preparation orders are exhausted');
+      candidate -= 1;
     }
   }
 
-  #clearMeasuredBindings(): void {
-    let failure: unknown;
-    for (const bindings of this.#measured.values()) {
-      try {
-        releaseResolvedText(bindings);
-      } catch (error) {
-        failure ??= error;
-      }
+  #claimPreparedOrder(state: RetainedTextState): void {
+    this.#preparedOrderOwners.set(state.preparedOrder, state);
+    if (state.preparedOrder !== state.metrics.order) {
+      this.#nextTemporaryPreparationOrder = state.preparedOrder === 0 ? MAX_U32 : state.preparedOrder - 1;
     }
-    this.#measured.clear();
-    this.#measuredStructureRevision = -1;
-    if (failure !== undefined) throw failure;
+  }
+
+  #releasePreparedOrder(state: RetainedTextState): void {
+    if (this.#preparedOrderOwners.get(state.preparedOrder) === state) {
+      this.#preparedOrderOwners.delete(state.preparedOrder);
+    }
   }
 
   #accept({ publication, checkpointGeneration }: PendingPublication): void {
+    this.#automaticRetries = 0;
+    // Whatever was held out of this publication still needs a frame.
+    if (this.#unprepared.size !== 0) this.#dirtyListener?.();
     this.#revision = publication.revision;
     this.#acknowledgedGeneration = publication.publicationGeneration;
     this.#acceptedCheckpointGeneration = checkpointGeneration;
@@ -1496,14 +2257,312 @@ class RenderPlannerImpl {
     this.#handleState._assertEngineMutationAllowed();
   }
 
-  #assertTextQueryable(state: RetainedTextState): void {
+  #assertPublicationMutationAllowed(): void {
     this.#assertMutable();
+    this.#transport.assertMutationAllowed();
+  }
+
+  /** `glyphFacts`: the caller reads positions, so the read positions now instead of leaving glyph facts deferred. */
+  #assertTextQueryable(state: RetainedTextState, glyphFacts = false): void {
+    this.#assertMutable();
+    this.#ensureEngineRebuilt();
     if (state.disposed) throw new Error('text engine text has been disposed');
+    // A withheld paragraph has no layout to read: preparing it would put it back into the publication it broke.
+    if (this.#withheld.has(state)) throw this.#withheld.get(state);
+    // A read is never stale: it prepares this paragraph, and only this one, when a setter left it dirty.
+    if (this.#unprepared.has(state) || state.measurement === undefined) this.#prepareForRead(state, glyphFacts);
+    else if (glyphFacts) this.#settleGlyphFacts(state);
+    // Every query reads the summary, so the next preparation keeps it current for a caller that alternates.
+    state.measurementRead = true;
+  }
+
+  /** Live paragraphs the engine does not hold yet. */
+  #uncreatedTexts(): readonly RetainedTextState[] {
+    const uncreated: RetainedTextState[] = [];
+    for (const state of this.#unprepared) if (!state.created) uncreated.push(state);
+    return uncreated;
+  }
+
+  /**
+   * Prepares the paragraph a read asks about. If the engine traps, it was replaced and knows nothing, so the
+   * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold.
+   */
+  #prepareForRead(state: RetainedTextState, glyphFacts = false): void {
+    try {
+      this.#prepareAlone(state, true, glyphFacts);
+    } catch (error) {
+      if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
+      try {
+        this.#prepareAlone(state, true, glyphFacts);
+      } catch (again) {
+        if (again instanceof GlyphEngineRestartError && again.restarted) {
+          state.refusal = textRefusal(state.desired.text, again);
+          this.#unprepared.delete(state);
+        }
+        throw again;
+      }
+    }
+  }
+
+  /** Prepares one paragraph by its own request and adopts the result. */
+  #prepareAlone(state: RetainedTextState, includeMeasurement: boolean, glyphFacts = false): void {
+    try {
+      this.#prepareTextCandidate(state, includeMeasurement, glyphFacts);
+      this.#transport.acceptPreparedMutation();
+    } catch (error) {
+      this.#invalidateUnadoptedPreparation();
+      throw error;
+    }
+  }
+
+  /**
+   * Re-derives glyph facts an engine restart orphaned by preparing the desired state they measured, which gives the
+   * layout that preparation had (incremental equals cold). A text edited since is prepared at its measured value for
+   * this one request and restated at its desired value by its next preparation.
+   */
+  #rederiveOrphanedFacts(state: RetainedTextState): GlyphFacts {
+    this.#assertMutable();
+    this.#ensureEngineRebuilt();
+    // A withheld paragraph is never restated: preparing it would put it back into the publication it broke.
+    if (this.#withheld.has(state)) throw this.#withheld.get(state);
+    const { facts, measured } = state.orphanedFacts!;
+    state.orphanedFacts = undefined;
+    const desired = state.desired;
+    const observed = state.observedFacts;
+    const edited = measured !== desired;
+    try {
+      if (edited) {
+        state.desired = measured;
+        state.geometryDirty = true;
+      }
+      this.#prepareAlone(state, true, true);
+      return glyphFactsOf(requirePreparedMeasurement(state));
+    } catch (error) {
+      // Nothing holds the measured state any more, so a later read reports this failure.
+      facts.lose(error instanceof Error ? error : new Error(String(error)));
+      throw error;
+    } finally {
+      if (edited) {
+        state.desired = desired;
+        state.geometryDirty = true;
+        state.measurement = undefined;
+        state.inspection = undefined;
+        // A refusal of the measured state is not one of the desired state.
+        state.refusal = undefined;
+        state.dirty = true;
+        this.#pendingTexts.add(state);
+        this.#unprepared.add(state);
+        this.#dirtyListener?.();
+      }
+      state.observedFacts = observed;
+      releaseResolvedText(measured);
+    }
+  }
+
+  /** Re-derives the orphaned glyph facts of every unprepared paragraph by their own requests, before a batch. */
+  #settleUnpreparedOrphanedFacts(): void {
+    for (const state of [...this.#unprepared]) this.#settleOrphanedFacts(state);
+  }
+
+  /** Re-derives orphaned glyph facts before the paragraph is prepared again or retired; a failure is kept for them. */
+  #settleOrphanedFacts(state: RetainedTextState): void {
+    const orphaned = state.orphanedFacts;
+    if (orphaned === undefined) return;
+    try {
+      orphaned.facts.resolve();
+    } catch (error) {
+      // Refused before it took the measured state (a withheld paragraph): nothing can re-derive them now.
+      if (state.orphanedFacts === undefined) return;
+      state.orphanedFacts = undefined;
+      orphaned.facts.lose(error instanceof Error ? error : new Error(String(error)));
+      releaseResolvedText(orphaned.measured);
+    }
+  }
+
+  /** Answers deferred summaries from the summaries a publication returned for the paragraphs it positioned. */
+  #settlePublishedGlyphFacts(publication: PlanPublication): void {
+    const published = readPlannerGlyphFacts(publication, false);
+    for (const state of this.#deferredFactTexts) {
+      const facts = published.get(state.paragraphId);
+      if (facts === undefined || state.deferredFacts === undefined) continue;
+      state.deferredFacts.settle(facts);
+      state.deferredFacts = undefined;
+      this.#deferredFactTexts.delete(state);
+    }
+  }
+
+  /** Whether an adopted summary still owes glyph facts; forgets the texts whose facts are answered. */
+  #glyphFactsWanted(): boolean {
+    for (const state of this.#deferredFactTexts) {
+      if (state.deferredFacts?.pending !== true || state.disposed) this.#deferredFactTexts.delete(state);
+    }
+    return this.#deferredFactTexts.size !== 0;
+  }
+
+  /** Answers a deferred summary from the prior glyph facts the preparation that replaced it returned. */
+  #settlePriorGlyphFacts(state: RetainedTextState, prior: ReadonlyMap<number, GlyphFacts> | undefined): void {
+    const facts = state.deferredFacts;
+    if (facts === undefined) return;
+    const answered = prior?.get(state.paragraphId);
+    if (answered !== undefined) {
+      state.deferredFacts = undefined;
+      facts.settle(answered);
+    } else if (facts.pending) {
+      this.#loseGlyphFacts(state, new Error('text engine returned no prior glyph facts for a deferred summary'));
+    }
+  }
+
+  /**
+   * The preparation a deferred summary measured can no longer be read: its facts report why when read. A failure
+   * that invalidates the root rebinds them instead (`#forgetEngineState`); a refusal emptied the paragraph.
+   */
+  #loseGlyphFacts(state: RetainedTextState, error: unknown): void {
+    const facts = state.deferredFacts;
+    if (facts === undefined) return;
+    state.deferredFacts = undefined;
+    facts.lose(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  /**
+   * Resolves the glyph facts a summary-only read left deferred, while the engine still holds the preparation they
+   * describe. A failure is kept for the summary to report when read; the caller's own work proceeds.
+   */
+  #settleGlyphFacts(state: RetainedTextState): void {
+    const facts = state.deferredFacts;
+    if (facts === undefined) return;
+    state.deferredFacts = undefined;
+    if (!facts.pending) return;
+    try {
+      facts.resolve();
+    } catch (error) {
+      facts.lose(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /**
+   * Positions the paragraph's current preparation, if a read left it owed, and returns its glyph facts. Runs only
+   * while that preparation is the one the deferred summary measured (`#settleGlyphFacts` runs before any other).
+   */
+  #resolveGlyphFacts(state: RetainedTextState): GlyphFacts {
+    if (this.#disposed || state.disposed || this.#engineNeedsRebuild) {
+      throw new Error('the engine no longer holds the preparation this layout summary measured');
+    }
+    const request: PlannerFrameUpdate = {
+      ...this.#preparationRequestHeader(true, true),
+      paragraphMutations: EMPTY_REQUEST_ITEMS,
+      paragraphOrderMutations: EMPTY_REQUEST_ITEMS,
+      textMutations: EMPTY_REQUEST_ITEMS,
+      styleMutations: EMPTY_REQUEST_ITEMS,
+      constraints: EMPTY_REQUEST_ITEMS,
+      regions: EMPTY_REQUEST_ITEMS,
+      exclusions: EMPTY_REQUEST_ITEMS,
+      inlineObjects: EMPTY_REQUEST_ITEMS,
+    };
+    let facts: GlyphFacts | undefined;
+    try {
+      this.#transport.prepareParagraph(request, state.paragraphId, (publication) => {
+        facts = readPlannerGlyphFacts(publication, false).get(state.paragraphId);
+      });
+      this.#transport.acceptPreparedMutation();
+    } catch (error) {
+      this.#invalidateUnadoptedPreparation();
+      throw error;
+    }
+    if (facts === undefined) throw new Error('text engine returned no measurement for prepared text');
+    return facts;
+  }
+
+  #invalidateUnadoptedPreparation(): void {
+    if (this.#transport.invalidateUnadoptedMutation()) this.#engineNeedsRebuild = true;
+  }
+
+  /**
+   * Discards the engine's derived root after a failure and marks every live paragraph unprepared. Nothing is
+   * replayed here: the next read or batch preparation restates each paragraph from its current desired value, so
+   * a value assigned after the failure is the one the engine sees.
+   */
+  #ensureEngineRebuilt(): void {
+    if (!this.#engineNeedsRebuild) return;
+    this.#transport.resetDerivedRoot();
+    this.#forgetEngineState();
+  }
+
+  /**
+   * @internal A trap replaced the engine instance and the transport created this root again, empty. Everything
+   * staged is void and the fresh root has acknowledged nothing. The next preparation isolates each paragraph in
+   * its own request, so one whose input makes the engine trap is refused alone instead of trapping every frame.
+   */
+  _engineRestarted(): void {
+    if (this.#disposed) return;
+    this.#stagedBatch = undefined;
+    this.#stagedPreparation = undefined;
+    this.#stagedPublication = undefined;
+    this.#stagedAcceptance = undefined;
+    this.#stagedRequestLength = 0;
+    this.#acknowledgedGeneration = 0;
+    this.#isolateNextPreparation = true;
+    this.#forgetEngineState();
+  }
+
+  /** Marks every live text unseen by the engine and asks the renderer for a complete checkpoint. */
+  #forgetEngineState(): void {
+    this.#engineRevision = 0;
+    this.#revision = 0;
+    this.#checkpointGeneration = checkedNextCheckpointGeneration(this.#checkpointGeneration);
+    this.#preparationRemovals.clear();
+    for (const state of this.#texts) {
+      if (state.removed || state.disposed) continue;
+      const prepared = state.preparedDesired;
+      state.preparedDesired = undefined;
+      state.created = false;
+      state.prepared = false;
+      state.refusal = undefined;
+      state.committedFlowRegions = new Map();
+      state.committedFlowExclusions = new Map();
+      state.pendingFlowRegions = new Map();
+      state.pendingFlowExclusions = new Map();
+      state.measurement = undefined;
+      state.inspection = undefined;
+      // The restarted engine holds nothing of the measured preparation: the facts keep its desired state, and the
+      // lease on it, to re-derive them from.
+      const facts = state.deferredFacts;
+      state.deferredFacts = undefined;
+      const orphaned = facts?.pending === true && prepared !== undefined;
+      if (orphaned) {
+        state.orphanedFacts = { facts, measured: prepared };
+        facts.bind(() => this.#rederiveOrphanedFacts(state));
+      }
+      state.dirty = true;
+      state.lifecycleDirty = true;
+      state.geometryDirty = true;
+      state.orderDirty = true;
+      if (prepared !== undefined && !orphaned) releaseResolvedText(prepared);
+      if (this.#withheld.has(state)) {
+        // Never restated: the engine does not hold it, and no preparation or publication names it.
+        state.refusal = this.#withheld.get(state);
+        this.#pendingTexts.delete(state);
+        this.#unprepared.delete(state);
+        continue;
+      }
+      this.#pendingTexts.add(state);
+      this.#unprepared.add(state);
+    }
+    this.#transforms = undefined;
+    this.#baseOrderValidationPending = true;
+    this.#engineNeedsRebuild = false;
+    this.#dirtyListener?.();
+  }
+
+  /** Whether a publication now would change anything: a prepared paragraph, a removal or a checkpoint. */
+  #hasPublishableChange(): boolean {
+    if (this.#removed.size !== 0 || this.#checkpointGeneration !== this.#acceptedCheckpointGeneration) return true;
+    for (const state of this.#pendingTexts) if (!this.#unprepared.has(state)) return true;
+    return false;
   }
 
   #isDirty(): boolean {
     return (
-      this.#pendingParagraphCount !== 0 ||
+      this.#pendingTexts.size !== 0 ||
       this.#removed.size !== 0 ||
       this.#checkpointGeneration !== this.#acceptedCheckpointGeneration
     );
@@ -1512,8 +2571,6 @@ class RenderPlannerImpl {
   #assertActive(): void {
     if (this.#disposed) throw new RenderPlannerDisposedError();
   }
-
-  readonly #discardMeasuredPreparation = (): void => this.#clearMeasuredBindings();
 }
 
 class RetainedTextImpl implements RetainedText {
@@ -1529,8 +2586,29 @@ class RetainedTextImpl implements RetainedText {
     return this.#state.disposed;
   }
 
+  get refusal(): unknown {
+    return this.#state.refusal;
+  }
+
+  get keepMeasured(): boolean {
+    return this.#state.keepMeasured;
+  }
+
+  set keepMeasured(value: boolean) {
+    this.#state.keepMeasured = value;
+  }
+
+  preparedMeasurement(): ParagraphLayoutSummary | undefined {
+    return this.#planner._preparedMeasurement(this.#state);
+  }
+
+  get awaitsPreparation(): boolean {
+    return this.#planner._awaitsPreparation(this.#state);
+  }
+
   update(update: RetainedTextUpdate): void {
-    this.#planner._updateText(this.#state, update);
+    const failure = this.#planner._updateText(this.#state, update);
+    if (failure !== undefined) throw failure.error;
   }
 
   updateOrder(order: number, orderScope: number, orderRank: number): void {
@@ -1542,7 +2620,7 @@ class RetainedTextImpl implements RetainedText {
   }
 
   measureInk(): ParagraphLayoutSummary {
-    return this.#planner._layoutTextInk(this.#state);
+    return this.#planner._layoutTextWithInk(this.#state);
   }
 
   glyphs(): GlyphLayoutInspection {
@@ -1551,6 +2629,14 @@ class RetainedTextImpl implements RetainedText {
 
   readGlyphs<Result>(read: (glyphs: BorrowedGlyphLayout) => Result): Result {
     return this.#planner._readGlyphs(this.#state, read);
+  }
+
+  textQuery<Result>(query: TextQuery<Result>): Result {
+    return this.#planner._textQuery(this.#state, query);
+  }
+
+  stateReplacement(replacement: TextRangeReplacement): void {
+    this.#state.statedReplacement = replacement;
   }
 
   copyGlyphs(stableIds: ArrayLike<number>, target: PlanTarget): PlanAcceptance {
@@ -1662,33 +2748,46 @@ function resolveTextOptions(
 ): ResolvedTextOptions {
   if (!isNonArrayObject(value)) throw new TypeError('text engine text options must be an object');
   validateTextScalarOptions(value);
-  const formattedText = normalizeTextInput(value.text, previous);
+  const previousInput = typeof previous?.source.text === 'object' ? previous.source.text : undefined;
+  const ownedText = ownTextInput(value.text, previousInput);
+  // Lone surrogates are data, not a caller error: every integration reaches the engine with well-formed text.
+  // A text this planner already holds was made well formed when it arrived and is not scanned again.
+  const formattedText =
+    ownedText.text === previous?.text || ownedText.text.isWellFormed()
+      ? ownedText
+      : Object.freeze({ text: ownedText.text.toWellFormed(), spans: ownedText.spans });
   validateInlineObjects(value.inlineObjects, formattedText.text.length);
-  const style = value.style ?? {};
+  const style =
+    value.style === undefined ? {} : reuseOrCreateTextStyleSnapshot(previous?.source.style, value.style, 'text style');
   const layout = value.layout ?? {};
   const constraints = value.constraints ?? {};
-  assertTextStyle(style, 'text style');
-  assertTextStyleFeatureRanges(style, 0, formattedText.text.length, 'text style');
+  if (style !== previous?.source.style || formattedText.text.length !== previous.text.length) {
+    assertTextStyleFeatureRanges(style, 0, formattedText.text.length, 'text style');
+  }
   assertParagraphLayout(layout, 'text layout');
   assertConstraints(constraints, 'text constraints');
   normalizedColumns(layout, constraints);
+  const materialLeases = new Map<HandleMaterialBinding, HandleBindingLease<HandleMaterialBinding>>();
   const font = handleState._retainFontStackBinding(value.font);
   const leases: Array<{ dispose(): void }> = [font];
   try {
+    const retainMaterial = (binding: HandleMaterialBinding): HandleBindingLease<HandleMaterialBinding> => {
+      let retained = materialLeases.get(binding);
+      if (retained === undefined) {
+        retained = handleState._retainOpaqueBinding(binding, 'material');
+        materialLeases.set(binding, retained);
+        leases.push(retained);
+      }
+      return retained;
+    };
     assertTextEffectsSupported(style, font.formats, 'text engine text style');
-    const material =
-      value.material === undefined ? undefined : handleState._retainOpaqueBinding(value.material, 'material');
-    if (material !== undefined) leases.push(material);
+    const material = value.material === undefined ? undefined : retainMaterial(value.material);
     const createdTransform = value.transform === undefined;
     const transformBinding = value.transform ?? handleState.createTransformBinding();
     const transform = handleState._retainOpaqueBinding(transformBinding, 'transform');
     leases.push(transform);
     if (createdTransform) transformBinding.dispose();
-    const spans = formattedText.spans.map((span) => {
-      if (span.style !== undefined) {
-        assertTextStyle(span.style, `text span style [${span.start}, ${span.end})`);
-        assertTextStyleFeatureRanges(span.style, span.start, span.end, `text span style [${span.start}, ${span.end})`);
-      }
+    const spans = formattedText.spans.map((span, spanIndex) => {
       const spanFont = span.font === undefined ? undefined : handleState._retainFontStackBinding(span.font);
       if (spanFont !== undefined) leases.push(spanFont);
       if (span.style !== undefined) {
@@ -1697,10 +2796,14 @@ function resolveTextOptions(
           spanFont?.formats ?? font.formats,
           `text engine span [${span.start}, ${span.end}) style`,
         );
+        assertLayoutFeaturesBaked(span.style, (spanFont ?? font).layoutFeatureGaps, [
+          'text',
+          'spans',
+          spanIndex,
+          'style',
+        ]);
       }
-      const spanMaterial =
-        span.material === undefined ? undefined : handleState._retainOpaqueBinding(span.material, 'material');
-      if (spanMaterial !== undefined) leases.push(spanMaterial);
+      const spanMaterial = span.material === undefined ? undefined : retainMaterial(span.material);
       return Object.freeze({
         start: span.start,
         end: span.end,
@@ -1709,6 +2812,12 @@ function resolveTextOptions(
         style: span.style,
       });
     });
+    // The paragraph style reaches every span, so it is checked against every font a run can resolve to.
+    assertLayoutFeaturesBaked(
+      style,
+      [font, ...spans.flatMap((span) => span.font ?? [])].flatMap((binding) => binding.layoutFeatureGaps),
+      ['style'],
+    );
     const flowTransforms: HandleBindingLease<HandleTransformBinding>[] = [];
     for (const flowRegion of value.flow?.regions ?? []) {
       const retained = handleState._retainOpaqueBinding(flowRegion.region.transform, 'transform');
@@ -1718,16 +2827,15 @@ function resolveTextOptions(
     const inlineMaterials: HandleBindingLease<HandleMaterialBinding>[] = [];
     const inlineResources: HandleBindingLease<HandleResourceBinding>[] = [];
     for (const object of value.inlineObjects ?? []) {
-      const retainedMaterial = handleState._retainOpaqueBinding(object.material, 'material');
-      leases.push(retainedMaterial);
+      const retainedMaterial = retainMaterial(object.material);
       inlineMaterials.push(retainedMaterial);
       const retainedResource = handleState._retainOpaqueBinding(object.resource, 'resource');
       leases.push(retainedResource);
       inlineResources.push(retainedResource);
     }
-    return ownResolvedText({
+    return {
       source: snapshotTextOptions(
-        value,
+        value.style === undefined ? value : { ...value, style },
         formattedText,
         font,
         material,
@@ -1735,8 +2843,10 @@ function resolveTextOptions(
         flowTransforms,
         inlineMaterials,
         inlineResources,
+        style,
         previous,
       ),
+      ownership: { references: 1, leases },
       text: formattedText.text,
       spans: Object.freeze(spans),
       font,
@@ -1745,7 +2855,7 @@ function resolveTextOptions(
       flowTransforms: Object.freeze(flowTransforms),
       inlineMaterials: Object.freeze(inlineMaterials),
       inlineResources: Object.freeze(inlineResources),
-    });
+    };
   } catch (error) {
     for (const lease of leases.reverse()) lease.dispose();
     throw error;
@@ -1771,95 +2881,6 @@ function validateInlineObjects(
   }
 }
 
-function normalizeTextInput(value: unknown, previous?: ResolvedTextOptions): RetainedFormattedText {
-  if (typeof value === 'string') return Object.freeze({ text: value, spans: Object.freeze([]) });
-  if (!isNonArrayObject(value) || typeof value.text !== 'string' || !Array.isArray(value.spans)) {
-    throw new TypeError('text must be a string or formatted text value');
-  }
-  const text = value.text;
-  const previousInput = typeof previous?.source.text === 'object' ? previous.source.text : undefined;
-  const inputSpans = value.spans as readonly unknown[];
-  const ownedAligned = areOwnedSpansClusterAligned(text, inputSpans as readonly { start: number; end: number }[]);
-  const checked = inputSpans.map((span, index) => {
-    if (!isNonArrayObject(span)) throw new TypeError(`text span ${index} must be an object`);
-    if (!Number.isSafeInteger(span.start) || !Number.isSafeInteger(span.end)) {
-      throw new TypeError(`text span ${index} bounds must be safe integers`);
-    }
-    if (
-      (span.start as number) < 0 ||
-      (span.end as number) < (span.start as number) ||
-      (span.end as number) > text.length
-    ) {
-      throw new RangeError(`text span ${index} is outside the text`);
-    }
-    const style =
-      span.style === undefined
-        ? undefined
-        : reuseOrCreateTextPropertySnapshot(
-            previousInput?.spans[index]?.style,
-            span.style as TextStyle,
-            `text span ${index} style`,
-          );
-    if (ownedAligned && (span.style === undefined || style === span.style)) {
-      return span as unknown as RetainedTextSpan;
-    }
-    return Object.freeze({
-      start: span.start as number,
-      end: span.end as number,
-      ...(span.font === undefined ? {} : { font: span.font as HandleFontStackBinding }),
-      ...(span.material === undefined ? {} : { material: span.material as HandleMaterialBinding }),
-      ...(style === undefined ? {} : { style }),
-    });
-  });
-  const previousSpans = previous?.text === text ? previousInput?.spans : undefined;
-  const alignmentReused = previousSpans !== undefined && haveEqualSpanBoundaries(previousSpans, checked);
-  const aligned = ownedAligned || alignmentReused ? checked : alignSpansToClusters(text, checked);
-  const reconciled = reuseOrCreateRetainedTextSpans(previousSpans, aligned);
-  const spans = areOwnedSpansClusterAligned(text, reconciled)
-    ? reconciled
-    : ownedAligned
-      ? inheritClusterAlignedSpans(text, inputSpans as readonly RetainedTextSpan[], reconciled)
-      : alignmentReused
-        ? inheritClusterAlignedSpans(text, previousSpans, reconciled)
-        : ownClusterAlignedSpans(text, reconciled);
-  if (spans === value.spans && Object.isFrozen(value)) return value as unknown as RetainedFormattedText;
-  return Object.freeze({ text, spans });
-}
-
-function haveEqualSpanBoundaries(
-  previous: readonly { readonly start: number; readonly end: number }[],
-  next: readonly { readonly start: number; readonly end: number }[],
-): boolean {
-  return (
-    previous.length === next.length &&
-    previous.every((span, index) => span.start === next[index]!.start && span.end === next[index]!.end)
-  );
-}
-
-function reuseOrCreateRetainedTextSpans(
-  previous: readonly RetainedTextSpan[] | undefined,
-  spans: readonly RetainedTextSpan[],
-): readonly RetainedTextSpan[] {
-  let snapshot: RetainedTextSpan[] | undefined = previous?.length === spans.length ? undefined : [];
-  for (const [index, span] of spans.entries()) {
-    const prior = previous?.[index];
-    if (
-      prior !== undefined &&
-      prior.start === span.start &&
-      prior.end === span.end &&
-      prior.font === span.font &&
-      prior.material === span.material &&
-      prior.style === span.style
-    ) {
-      snapshot?.push(prior);
-      continue;
-    }
-    if (snapshot === undefined) snapshot = previous!.slice(0, index);
-    snapshot.push(span);
-  }
-  return snapshot === undefined ? previous! : snapshot;
-}
-
 function snapshotTextOptions(
   value: RetainedTextOptions,
   input: RetainedFormattedText,
@@ -1869,6 +2890,7 @@ function snapshotTextOptions(
   flowTransforms: readonly HandleBindingLease<HandleTransformBinding>[],
   inlineMaterials: readonly HandleBindingLease<HandleMaterialBinding>[],
   inlineResources: readonly HandleBindingLease<HandleResourceBinding>[],
+  style: TextStyle,
   previous?: ResolvedTextOptions,
 ): RetainedTextOptions {
   return Object.freeze({
@@ -1878,9 +2900,7 @@ function snapshotTextOptions(
     transform: transform.binding,
     ...(value.order === undefined ? {} : { order: value.order }),
     ...(value.rasterPixelRatio === undefined ? {} : { rasterPixelRatio: value.rasterPixelRatio }),
-    ...(value.style === undefined
-      ? {}
-      : { style: reuseOrCreateTextPropertySnapshot(previous?.source.style, value.style, 'text style') }),
+    ...(value.style === undefined ? {} : { style }),
     ...(value.layout === undefined
       ? {}
       : { layout: reuseOrCreateTextPropertySnapshot(previous?.source.layout, value.layout, 'text layout') }),
@@ -1971,29 +2991,72 @@ function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOption
     return undefined;
   }
   validateInlineObjects(previous.source.inlineObjects, update.text.length);
-  assertTextStyleFeatureRanges(previous.source.style ?? {}, 0, update.text.length, 'text style');
-  return update.text;
+  if (update.text.length !== previous.text.length) {
+    assertTextStyleFeatureRanges(previous.source.style ?? {}, 0, update.text.length, 'text style');
+  }
+  return update.text.isWellFormed() ? update.text : update.text.toWellFormed();
 }
 
-function updateChangesStyle(
+/** Style keys that change what a glyph looks like and never where it sits or how large it is. */
+
+/**
+ * Whether `next` differs from `previous` in a layout input: anything other than colour, opacity, material and
+ * the transform. This is the write a layout callback may not make.
+ */
+function changesLayoutInput(previous: ResolvedTextOptions, next: ResolvedTextOptions): boolean {
+  const left = previous.source;
+  const right = next.source;
+  return (
+    previous.text !== next.text ||
+    previous.font.handle !== next.font.handle ||
+    left.layout !== right.layout ||
+    left.flow !== right.flow ||
+    left.inlineObjects !== right.inlineObjects ||
+    left.constraints?.anchor !== right.constraints?.anchor ||
+    !sameConstraintSizes(left.constraints, right.constraints) ||
+    !Object.is(left.rasterPixelRatio ?? 1, right.rasterPixelRatio ?? 1) ||
+    changesLayoutStyle(left.style, right.style) ||
+    previous.spans.length !== next.spans.length ||
+    previous.spans.some((span, index) => {
+      const other = next.spans[index]!;
+      return (
+        span.start !== other.start ||
+        span.end !== other.end ||
+        span.font?.handle !== other.font?.handle ||
+        changesLayoutStyle(span.style, other.style)
+      );
+    })
+  );
+}
+
+/** Whether an update restates the paragraph's constraint, flow or inline-object geometry. */
+function updateChangesGeometry(
   update: RetainedTextUpdate,
   previous: ResolvedTextOptions,
-  desired: ResolvedTextOptions,
+  next: ResolvedTextOptions,
 ): boolean {
   return (
-    Object.hasOwn(update, 'font') ||
-    Object.hasOwn(update, 'material') ||
-    Object.hasOwn(update, 'rasterPixelRatio') ||
-    Object.hasOwn(update, 'style') ||
-    (Object.hasOwn(update, 'text') && (previous.spans.length !== 0 || desired.spans.length !== 0))
+    next.transform.handle !== previous.transform.handle ||
+    next.source.layout !== previous.source.layout ||
+    !sameConstraintSizes(next.source.constraints, previous.source.constraints) ||
+    (Object.hasOwn(update, 'flow') && (update.flow !== undefined || previous.source.flow !== undefined)) ||
+    (Object.hasOwn(update, 'inlineObjects') &&
+      (update.inlineObjects !== undefined || previous.source.inlineObjects !== undefined))
   );
 }
 
 function sameTextExceptAnchor(previous: ResolvedTextOptions, next: ResolvedTextOptions, ordinal: number): boolean {
-  const beforeAnchor = previous.source.constraints?.anchor;
-  const afterAnchor = next.source.constraints?.anchor;
-  if (beforeAnchor === afterAnchor) return false;
+  return (
+    previous.source.constraints?.anchor !== next.source.constraints?.anchor &&
+    sameEngineInputExceptAnchor(previous, next, ordinal)
+  );
+}
 
+function sameEngineInputExceptAnchor(
+  previous: ResolvedTextOptions,
+  next: ResolvedTextOptions,
+  ordinal: number,
+): boolean {
   const left = previous.source;
   const right = next.source;
   return (
@@ -2013,25 +3076,46 @@ function sameTextExceptAnchor(previous: ResolvedTextOptions, next: ResolvedTextO
   );
 }
 
-function updateChangesGeometry(update: RetainedTextUpdate): boolean {
+/** Whether two resolved values state the same engine input, anchor included. */
+function sameEngineInput(previous: ResolvedTextOptions, next: ResolvedTextOptions, ordinal: number): boolean {
   return (
-    Object.hasOwn(update, 'transform') ||
-    Object.hasOwn(update, 'layout') ||
-    Object.hasOwn(update, 'constraints') ||
-    Object.hasOwn(update, 'flow') ||
-    Object.hasOwn(update, 'inlineObjects')
+    previous === next ||
+    (previous.source.constraints?.anchor === next.source.constraints?.anchor &&
+      sameEngineInputExceptAnchor(previous, next, ordinal))
+  );
+}
+
+/**
+ * After a frame's layout phase, a text whose owner reads every new summary waits for the next frame's phase: it is
+ * published only at a layout its callback has seen. Colour and opacity change no layout, and a drawn text the engine
+ * no longer holds has nothing older to keep drawing, so neither is held.
+ */
+function heldForObservedLayout(state: RetainedTextState): boolean {
+  return (
+    state.keepMeasured &&
+    (state.prepared
+      ? state.preparedDesired === undefined || changesLayoutInput(state.preparedDesired, state.desired)
+      : !state.published)
+  );
+}
+
+/** A summary is produced for an anchor that needs it, or for a caller that read the last one. */
+function wantsMeasurement(state: RetainedTextState): boolean {
+  return (
+    state.keepMeasured ||
+    (state.measurement !== undefined && state.measurementRead) ||
+    state.desired.source.constraints?.anchor !== undefined
   );
 }
 
 function forkResolvedTextWithText(previous: ResolvedTextOptions, text: string, order: number): ResolvedTextOptions {
-  return shareResolvedText(
-    {
-      ...previous,
-      source: Object.freeze({ ...previous.source, text, order }),
-      text,
-    },
-    previous,
-  );
+  const value = {
+    ...previous,
+    source: Object.freeze({ ...previous.source, text, order }),
+    text,
+  };
+  retainResolvedText(value);
+  return value;
 }
 
 function retainedStyleChanges(
@@ -2087,22 +3171,33 @@ function sameSpanEngineStyle(left: ResolvedSpan, right: ResolvedSpan): boolean {
   );
 }
 
-function compileStyles(handleState: GlyphHandleState, state: RetainedTextState): readonly PlannerStyleMutation[] {
+function textIds(state: RetainedTextState): HandleIdFactory {
+  // The planner asserts it is live before it compiles; a retired text's disposed scope refuses to mint.
+  return (state.ids ??= createHandleIdFactory(state.idScope, () => undefined));
+}
+
+function compileStyles(
+  state: RetainedTextState,
+  changes: readonly RetainedStyleChange[],
+): readonly PlannerStyleMutation[] {
+  if (changes.length === 0) return EMPTY_REQUEST_ITEMS;
   const desired = state.desired;
   const source = desired.source;
-  return state.styleChanges.map((change): PlannerStyleMutation => {
+  return changes.map((change): PlannerStyleMutation => {
+    const styleIndex = change.kind === 'root' ? 1 : change.styleIndex;
+    const styleId = (state.styleIds[styleIndex] ??= engineStyleId(textIds(state), state.paragraphId, styleIndex));
     if (change.kind === 'remove') {
       return {
         opcode: 'remove',
         paragraphId: state.paragraphId,
-        styleId: engineStyleId(handleState.id, state.paragraphId, change.styleIndex),
+        styleId,
       };
     }
     if (change.kind === 'root') {
       return {
         opcode: 'upsert',
         paragraphId: state.paragraphId,
-        styleId: engineStyleId(handleState.id, state.paragraphId, 1),
+        styleId,
         cascadeOrder: 0,
         start: 0,
         end: desired.text.length,
@@ -2119,7 +3214,7 @@ function compileStyles(handleState: GlyphHandleState, state: RetainedTextState):
     return {
       opcode: 'upsert',
       paragraphId: state.paragraphId,
-      styleId: engineStyleId(handleState.id, state.paragraphId, change.styleIndex),
+      styleId,
       cascadeOrder: change.cascadeOrder,
       start: span.start,
       end: span.end,
@@ -2149,18 +3244,18 @@ function pendingStyleMutationCount(state: RetainedTextLimitState): number {
 }
 
 function compileGeometry(
-  handleState: GlyphHandleState,
   state: RetainedTextState,
   regionStart: number,
   exclusionStart: number,
+  revision = state.geometryRevision + 1,
 ): Readonly<{
   constraint: PlannerConstraint;
   regions: readonly PlannerRegion[];
   exclusions: readonly PlannerExclusion[];
 }> {
-  const revision = state.geometryRevision + 1;
+  const ids = textIds(state);
   const ordinary = compileEngineGeometry(
-    handleState.id,
+    ids,
     state.paragraphId,
     state.desired.transform.handle,
     revision,
@@ -2169,6 +3264,10 @@ function compileGeometry(
     regionStart,
   );
   const flow = state.desired.source.flow;
+  const pendingRegions = state.pendingFlowRegions;
+  const pendingExclusions = state.pendingFlowExclusions;
+  pendingRegions.clear();
+  pendingExclusions.clear();
   if (flow === undefined) return { ...ordinary, exclusions: [] };
   const regions: PlannerRegion[] = [];
   const exclusions: PlannerExclusion[] = [];
@@ -2176,7 +3275,7 @@ function compileGeometry(
     const transform = state.desired.flowTransforms[regionIndex]!;
     const firstExclusion = exclusionStart + exclusions.length;
     const { key: regionKey, ...region } = input.region;
-    const regionId = handleState.id('region', keyedFlowIdentity(state.paragraphId, 'region', regionKey));
+    const regionId = ids('region', keyedFlowIdentity(state.paragraphId, 'region', regionKey));
     const committedRegion = state.committedFlowRegions.get(regionKey);
     const regionRevision =
       committedRegion !== undefined &&
@@ -2192,19 +3291,26 @@ function compileGeometry(
       exclusionStart: firstExclusion,
       exclusionCount: input.exclusions?.length ?? 0,
     });
+    pendingRegions.set(regionKey, {
+      input: input.region,
+      transformHandle: transform.handle,
+      revision: regionRevision,
+    });
     for (const exclusion of input.exclusions ?? []) {
       const { key: exclusionKey, ...record } = exclusion;
       const entityKey = flowExclusionIdentity(regionKey, exclusionKey);
       const committedExclusion = state.committedFlowExclusions.get(entityKey);
+      const exclusionRevision =
+        committedExclusion !== undefined && sameFlowExclusion(committedExclusion.input, exclusion)
+          ? committedExclusion.revision
+          : revision;
       exclusions.push({
         ...record,
-        id: handleState.id('exclusion', keyedFlowIdentity(state.paragraphId, 'exclusion', regionKey, exclusionKey)),
+        id: ids('exclusion', keyedFlowIdentity(state.paragraphId, 'exclusion', regionKey, exclusionKey)),
         regionId,
-        geometryRevision:
-          committedExclusion !== undefined && sameFlowExclusion(committedExclusion.input, exclusion)
-            ? committedExclusion.revision
-            : revision,
+        geometryRevision: exclusionRevision,
       });
+      pendingExclusions.set(entityKey, { input: exclusion, revision: exclusionRevision });
     }
   }
   return {
@@ -2212,44 +3318,6 @@ function compileGeometry(
     regions,
     exclusions,
   };
-}
-
-function prepareFlowEntityRevisions(
-  state: RetainedTextState,
-  compiledRegions: readonly PlannerRegion[],
-  compiledExclusions: readonly PlannerExclusion[],
-): void {
-  const regions = state.pendingFlowRegions;
-  const exclusions = state.pendingFlowExclusions;
-  regions.clear();
-  exclusions.clear();
-  if (state.desired.source.flow === undefined) return;
-  let exclusionIndex = 0;
-  for (const [regionIndex, input] of state.desired.source.flow.regions.entries()) {
-    const compiledRegion = compiledRegions[regionIndex];
-    if (compiledRegion === undefined) throw new Error('compiled flow region count does not match the retained source');
-    const transformHandle = state.desired.flowTransforms[regionIndex]!.handle;
-    regions.set(input.region.key, {
-      input: input.region,
-      transformHandle,
-      revision: compiledRegion.geometryRevision,
-    });
-    for (const exclusion of input.exclusions ?? []) {
-      const key = flowExclusionIdentity(input.region.key, exclusion.key);
-      const compiledExclusion = compiledExclusions[exclusionIndex];
-      if (compiledExclusion === undefined) {
-        throw new Error('compiled flow exclusion count does not match the retained source');
-      }
-      exclusions.set(key, {
-        input: exclusion,
-        revision: compiledExclusion.geometryRevision,
-      });
-      exclusionIndex += 1;
-    }
-  }
-  if (compiledRegions.length !== regions.size || compiledExclusions.length !== exclusionIndex) {
-    throw new Error('compiled flow geometry does not match the retained source');
-  }
 }
 
 function commitFlowEntityRevisions(state: RetainedTextState): void {
@@ -2317,12 +3385,15 @@ function flowExclusionIdentity(regionKey: string, exclusionKey: string): string 
   return `${regionKey.length}:${regionKey}/${exclusionKey.length}:${exclusionKey}`;
 }
 
-function compileInlineObjects(handleState: GlyphHandleState, state: RetainedTextState): readonly PlannerInlineObject[] {
+function compileInlineObjects(
+  state: RetainedTextState,
+  contentRevision = state.geometryRevision + 1,
+): readonly PlannerInlineObject[] {
   return (state.desired.source.inlineObjects ?? []).map((object, index) => ({
     ...object,
     paragraphId: state.paragraphId,
-    id: handleState.id('inline-object', `paragraph/${state.paragraphId}/inline/${index}`),
-    contentRevision: state.geometryRevision + 1,
+    id: textIds(state)('inline-object', `paragraph/${state.paragraphId}/inline/${index}`),
+    contentRevision,
     materialId: state.desired.inlineMaterials[index]!.handle,
     resourceId: state.desired.inlineResources[index]!.handle,
     resourceGeneration: 1,
@@ -2334,45 +3405,16 @@ interface ResolvedTextOwnership {
   readonly leases: readonly { dispose(): void }[];
 }
 
-interface ResolvedTextReference {
-  references: number;
-  readonly ownership: ResolvedTextOwnership;
-}
-
-const resolvedTextReferences = new WeakMap<ResolvedTextOptions, ResolvedTextReference>();
-
-function ownResolvedText(value: ResolvedTextOptions): ResolvedTextOptions {
-  resolvedTextReferences.set(value, {
-    references: 1,
-    ownership: {
-      references: 1,
-      leases: resolvedTextLeases(value),
-    },
-  });
-  return value;
-}
-
-function shareResolvedText(value: ResolvedTextOptions, source: ResolvedTextOptions): ResolvedTextOptions {
-  const ownership = resolvedTextReferences.get(source)!.ownership;
-  ownership.references += 1;
-  resolvedTextReferences.set(value, { references: 1, ownership });
-  return value;
-}
-
 function retainResolvedText(value: ResolvedTextOptions): void {
-  const retained = resolvedTextReferences.get(value)!;
-  retained.references += 1;
-  retained.ownership.references += 1;
+  value.ownership.references += 1;
 }
 
 function releaseResolvedText(value: ResolvedTextOptions): void {
-  const retained = resolvedTextReferences.get(value)!;
-  retained.references -= 1;
-  retained.ownership.references -= 1;
-  if (retained.references === 0) resolvedTextReferences.delete(value);
-  if (retained.ownership.references !== 0) return;
+  const ownership = value.ownership;
+  ownership.references -= 1;
+  if (ownership.references !== 0) return;
   let failure: unknown;
-  for (const lease of [...retained.ownership.leases].reverse()) {
+  for (const lease of [...ownership.leases].reverse()) {
     try {
       lease.dispose();
     } catch (error) {
@@ -2380,21 +3422,6 @@ function releaseResolvedText(value: ResolvedTextOptions): void {
     }
   }
   if (failure !== undefined) throw failure;
-}
-
-function resolvedTextLeases(value: ResolvedTextOptions): readonly { dispose(): void }[] {
-  return [
-    value.font,
-    ...(value.material === undefined ? [] : [value.material]),
-    value.transform,
-    ...value.flowTransforms,
-    ...value.inlineMaterials,
-    ...value.inlineResources,
-    ...value.spans.flatMap((span) => [
-      ...(span.font === undefined ? [] : [span.font]),
-      ...(span.material === undefined ? [] : [span.material]),
-    ]),
-  ];
 }
 
 function assertRenderPlannerOptions(value: unknown): asserts value is RenderPlannerOptions {
@@ -2477,6 +3504,13 @@ function checkedNextOrdinal(value: number): number {
   return value + 1;
 }
 
+function requirePreparedMeasurement(state: RetainedTextState): ParagraphLayoutSummary {
+  if (!state.prepared || state.measurement === undefined) {
+    throw new Error('retained text has no current prepared measurement');
+  }
+  return state.measurement;
+}
+
 function checkedNextCheckpointGeneration(value: number): number {
   if (value >= MAX_U32) throw new RangeError('plan target checkpoint generation is exhausted');
   return value + 1;
@@ -2484,13 +3518,6 @@ function checkedNextCheckpointGeneration(value: number): number {
 
 function publicationIsCheckpoint(publication: PlanPublication): boolean {
   return (publication.flags & textShaperAbi.engine.resultFlags.checkpoint) !== 0;
-}
-
-function checkedNextStructureRevision(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 0 || value >= Number.MAX_SAFE_INTEGER) {
-    throw new RangeError('retained text structure revision is exhausted');
-  }
-  return value + 1;
 }
 
 function positiveU32(value: unknown, label: string): asserts value is number {

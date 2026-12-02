@@ -122,8 +122,6 @@ dependencies = [
 [[package]]
 name = "harfrust"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
 dependencies = [
  "bitflags",
  "bytemuck",
@@ -204,7 +202,9 @@ dependencies = [
  "core_maths",
  "flate2",
  "harfrust",
+ "pmndrs-glyph-outline",
  "pmndrs-glyph-raster-artifact",
+ "pmndrs-glyph-wasm-abi",
  "read-fonts 0.42.1",
  "serde",
  "serde_json",
@@ -212,6 +212,15 @@ dependencies = [
  "skrifa",
  "talc",
  "thiserror",
+ "write-fonts",
+]
+
+[[package]]
+name = "pmndrs-glyph-outline"
+version = "0.0.0"
+dependencies = [
+ "pmndrs-glyph-slug-core",
+ "read-fonts 0.42.1",
 ]
 
 [[package]]
@@ -222,6 +231,17 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "pmndrs-glyph-slug-core"
+version = "0.0.0"
+dependencies = [
+ "core_maths",
+]
+
+[[package]]
+name = "pmndrs-glyph-wasm-abi"
+version = "0.0.0"
 
 [[package]]
 name = "proc-macro2"

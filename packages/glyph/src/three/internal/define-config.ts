@@ -1,4 +1,5 @@
 import { defineGlyphConfig, resourceLease, type RendererContext } from '../../config/glyph.js';
+import { normalizeBitmapFilter } from '../../raster/bitmap.js';
 import { normalizeGlyphBufferCapacity } from '../../text-properties.js';
 import { threeCodecDescriptor } from '../codec.js';
 import type { ThreePublicationBoundary } from './publication-boundary.js';
@@ -22,6 +23,11 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
   }
   const transformMode = options.transformMode ?? 'indexed';
   const defaultFontFormat = options.defaultFontFormat ?? 'msdf';
+  const msdfAtlas = options.msdfAtlas ?? 'msdf';
+  if (msdfAtlas !== 'msdf' && msdfAtlas !== 'sdf') throw new TypeError('ThreeConfig msdfAtlas must be "msdf" or "sdf"');
+  const bitmapFilter = normalizeBitmapFilter(options.bitmapFilter, 'ThreeConfig');
+  const glyphFacts = options.glyphFacts ?? false;
+  if (typeof glyphFacts !== 'boolean') throw new TypeError('ThreeConfig glyphFacts must be a boolean');
   const capacity =
     options.capacity === undefined ? undefined : normalizeGlyphBufferCapacity(options.capacity, 'ThreeConfig capacity');
   const config = defineGlyphConfig({
@@ -36,9 +42,12 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
             ids,
             transformMode,
             programs.map((program) => program.codec),
+            glyphFacts,
           ),
         options.material,
         shaders,
+        msdfAtlas === 'sdf',
+        bitmapFilter,
       ),
     resolve: ({ format, resourceName, resources }) =>
       resourceLease(
@@ -69,6 +78,7 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
       requestBytes: 64 * 1024,
       resultBytes: 256 * 1024,
       textUnits: 64,
+      ...(options.maxTextUnits === undefined ? {} : { maxTextUnits: options.maxTextUnits }),
     },
     root: {
       create: (context) => {
@@ -89,8 +99,12 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
           defaultRenderer: root.renderer,
           shape: {
             prepare: () => root.prepareShape(),
+            prepared: () => root.resolvePreparedAnchors(),
+            layout: () => root.runLayoutPhase(),
+            invalidated: () => root.notifyInvalidated(),
+            unchanged: () => root.acceptShape(),
             accepted: () => root.acceptShape(),
-            rejected: (error) => root.rejectShape(error),
+            rejected: () => root.rejectShape(),
           },
           dispose: () => root.disposeHost(),
         });

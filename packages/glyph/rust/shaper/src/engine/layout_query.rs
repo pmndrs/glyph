@@ -3,23 +3,26 @@
 //! These records share the immutable frame publication for lifetime and transport only. They are
 //! not render-plan commands and render executors must not consume them.
 
+use crate::cold_growth::ColdGrowth as _;
+
 use alloc::vec::Vec;
+use core::iter::{Copied, Enumerate};
 
 use super::{
     EngineError,
     cluster_state::{CLUSTER_HARD_BREAK, ClusterArena},
-    flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine, NO_BOUNDARY},
+    flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
     flow_geometry::FlowGeometryArena,
     frame::{AXIS_AT_MOST, AXIS_EXACT, AXIS_UNCONSTRAINED},
     placement_state::SegmentTranslation,
     positioning::{
-        PositionedSemanticGlyph, ThreadTypography, constraint_typography,
+        LineInk, LineInkState, PositionedSemanticGlyph, ThreadTypography, constraint_typography,
         positioned_fragment_advance,
     },
+    retained_rope::{RopeCursor, RopeCursorRange, RopeIter},
     semantic_view::{
         SEMANTIC_GLYPH, SEMANTIC_LINE, SEMANTIC_PARAGRAPH_MEASUREMENT, SemanticRecord,
     },
-    shaping_state::BoundaryShapeArena,
 };
 
 pub(crate) const MEASUREMENT_FLAG_OVERFLOWED: u16 = 1;
@@ -27,6 +30,13 @@ pub(crate) const MEASUREMENT_FLAG_OVERFLOWED: u16 = 1;
 /// this query did not position glyphs, so the ink box is absent rather than empty — a paragraph
 /// that positioned zero glyphs still sets the bit and reports a degenerate box.
 pub(crate) const MEASUREMENT_FLAG_INK_BOUNDS: u16 = 2;
+/// The read answered from flow layout and left positioning owed: the glyph count, the missing
+/// glyph count, every line's glyph span and the ink are not in this record. They are the
+/// positioned values a later read with glyph facts returns for the same preparation.
+pub(crate) const MEASUREMENT_FLAG_GLYPHS_DEFERRED: u16 = 4;
+/// This summary, with its lines, describes the paragraph as prepared before the request's input:
+/// the glyph facts a deferred summary of that preparation answers with.
+pub(crate) const MEASUREMENT_FLAG_PRIOR_GLYPH_FACTS: u16 = 8;
 
 /// Union of glyph ink boxes in positioned space.
 ///
@@ -49,6 +59,8 @@ impl InkBounds {
         translation: SegmentTranslation,
     ) -> Result<(), EngineError> {
         let glyph = glyph.placed(translation)?;
+        #[cfg(test)]
+        super::work_attribution::record(|work| work.measurement_ink_glyph_visits += 1);
         let inline_min = f64::from(glyph.ink_inline_start);
         let block_min = f64::from(glyph.ink_block_start);
         let inline_max = inline_min + f64::from(glyph.ink_inline_extent);
@@ -66,6 +78,17 @@ impl InkBounds {
             self.joined = true;
         }
         Ok(())
+    }
+
+    /// A line's ink as positioning measured it.
+    fn from_line(line: LineInk) -> Self {
+        Self {
+            inline_min: line.inline_min,
+            block_min: line.block_min,
+            inline_max: line.inline_max,
+            block_max: line.block_max,
+            joined: line.state == LineInkState::Joined,
+        }
     }
 
     fn join(&mut self, other: Self) {
@@ -111,7 +134,8 @@ fn semantic_line_record(
     ink: InkBounds,
 ) -> Result<SemanticRecord, EngineError> {
     let mut record = SemanticRecord {
-        id: u32::try_from(index.saturating_add(1)).map_err(|_| EngineError::ResultTooLarge)?,
+        id: u32::try_from(index.checked_add(1).ok_or(EngineError::ResultTooLarge)?)
+            .map_err(|_| EngineError::ResultTooLarge)?,
         kind: SEMANTIC_LINE,
         flags: u16::from(line.typography.height_fallbacks),
         parent_id: paragraph_id,
@@ -120,7 +144,9 @@ fn semantic_line_record(
         item_start,
         item_count,
         block_start: finite_f32(line.block_start + line.baseline)?,
-        inline_extent: finite_nonnegative_f32(advance)?,
+        // Negative letter spacing can pull a line's pen back past its start (a lone combining
+        // mark draws nothing and is charged the spacing); its box is then empty, not negative.
+        inline_extent: finite_nonnegative_f32(if advance < 0.0 { 0.0 } else { advance })?,
         block_extent: finite_nonnegative_f32(line.height)?,
         ascent: finite_nonnegative_f32(line.baseline)?,
         inline_start: finite_nonnegative_f32(line.typography.ascent)?,
@@ -154,139 +180,6 @@ fn semantic_line_record(
     Ok(record)
 }
 
-/// The ink box of one line's glyph span. An out-of-range or absent span yields an unjoined box,
-/// which is the same answer a query that skipped positioning gives.
-fn line_ink_bounds(
-    positioned_glyphs: &[PositionedSemanticGlyph],
-    placement_translations: &[SegmentTranslation],
-    starts: &[u32],
-    counts: &[u32],
-    index: usize,
-) -> Result<InkBounds, EngineError> {
-    let mut bounds = InkBounds::default();
-    let (Some(start), Some(count)) = (starts.get(index), counts.get(index)) else {
-        return Ok(bounds);
-    };
-    let (Ok(start), Ok(count)) = (usize::try_from(*start), usize::try_from(*count)) else {
-        return Ok(bounds);
-    };
-    let Some(span) = start
-        .checked_add(count)
-        .and_then(|end| positioned_glyphs.get(start..end))
-    else {
-        return Ok(bounds);
-    };
-    for glyph in span.iter().copied() {
-        let translation = placement_translations
-            .get(
-                usize::try_from(glyph.placement_segment)
-                    .map_err(|_| EngineError::InvalidRequest)?,
-            )
-            .copied()
-            .ok_or(EngineError::InvalidRequest)?;
-        bounds.join_glyph(glyph, translation)?;
-    }
-    Ok(bounds)
-}
-
-/// The visible glyph totals of a composed flow, derived at line level from the
-/// cluster arena's adjacency stream and the boundary records — the same set
-/// positioning emits, so a measurement-only query (which skips the positioning
-/// tail) reports identical counts to a positioned frame.
-pub(crate) fn visible_glyph_counts(
-    flow: &FlowLayoutArena,
-    clusters: &ClusterArena,
-    boundary_shape: &BoundaryShapeArena,
-) -> Result<(usize, usize), EngineError> {
-    fn range_counts(ids: &[u16], start: u32, count: u32) -> Result<(usize, usize), EngineError> {
-        let start = usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?;
-        let end = start
-            .checked_add(usize::try_from(count).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?;
-        let range = ids.get(start..end).ok_or(EngineError::InvalidRequest)?;
-        Ok((range.len(), range.iter().filter(|id| **id == 0).count()))
-    }
-    let mut total = 0_usize;
-    let mut missing = 0_usize;
-    for cap in &flow.drop_caps {
-        for cluster in usize::try_from(cap.fragment.line.cluster_start)
-            .map_err(|_| EngineError::InvalidRequest)?
-            ..usize::try_from(cap.fragment.line.cluster_end)
-                .map_err(|_| EngineError::InvalidRequest)?
-        {
-            let (count, zeros) = range_counts(
-                &clusters.glyph_ids,
-                clusters.glyph_starts[cluster],
-                clusters.glyph_counts[cluster],
-            )?;
-            total = total
-                .checked_add(count)
-                .ok_or(EngineError::ResultTooLarge)?;
-            missing += zeros;
-        }
-    }
-    for line in flow.lines.iter().copied() {
-        for fragment in line_fragments(flow, line)?.iter().copied() {
-            let cluster_start = usize::try_from(fragment.line.cluster_start)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let cluster_end = usize::try_from(fragment.line.cluster_end)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let record = |index: u32| {
-                (index != NO_BOUNDARY)
-                    .then(|| {
-                        boundary_shape
-                            .record(index)
-                            .ok_or(EngineError::InvalidRequest)
-                    })
-                    .transpose()
-            };
-            let (boundary, lead, tail) = (
-                record(fragment.boundary_index)?,
-                record(fragment.lead_index)?,
-                record(fragment.tail_index)?,
-            );
-            let body_start = lead.map_or(cluster_start, |lead| lead.cluster_end as usize);
-            let retained_end = boundary.or(tail).map_or(cluster_end, |boundary| {
-                usize::try_from(boundary.cluster_start).unwrap_or(usize::MAX)
-            });
-            if retained_end > cluster_end {
-                return Err(EngineError::InvalidRequest);
-            }
-            // A boundary cutting at or before the fragment start leaves an
-            // empty retained range — positioning walks the same empty range
-            // without erroring, and the count mirrors that.
-            for cluster in body_start..retained_end {
-                // Positioning skips hard-break clusters before its glyph walk;
-                // the count mirrors that exactly.
-                if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-                    continue;
-                }
-                let (count, zeros) = range_counts(
-                    &clusters.glyph_ids,
-                    clusters.glyph_starts[cluster],
-                    clusters.glyph_counts[cluster],
-                )?;
-                total = total
-                    .checked_add(count)
-                    .ok_or(EngineError::ResultTooLarge)?;
-                missing += zeros;
-            }
-            for boundary in lead.into_iter().chain(boundary).chain(tail) {
-                for (start, count) in [
-                    (boundary.source_glyph_start, boundary.source_glyph_count),
-                    (boundary.ellipsis_glyph_start, boundary.ellipsis_glyph_count),
-                ] {
-                    let (span, zeros) =
-                        range_counts(&boundary_shape.shape.glyph_ids, start, count)?;
-                    total = total.checked_add(span).ok_or(EngineError::ResultTooLarge)?;
-                    missing += zeros;
-                }
-            }
-        }
-    }
-    Ok((total, missing))
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct LayoutExtents {
     pub width: f64,
@@ -294,16 +187,196 @@ pub(crate) struct LayoutExtents {
     pub consumed_clusters: usize,
 }
 
+/// The query serializer consumes already prepared layout facts. General retains its rope
+/// traversal and cluster-derived fallback width; an admitted Inline leaf owns exactly one
+/// ordinary line and its precomputed semantic width.
+#[derive(Clone, Copy)]
+enum MeasurementSource<'a> {
+    General {
+        flow: &'a FlowLayoutArena,
+        clusters: &'a ClusterArena,
+    },
+    Inline {
+        line: &'a FlowLine,
+        fragment: &'a FlowFragment,
+        line_inline_extent: f64,
+    },
+}
+
+// Keeping the rope iterator inline avoids allocating on every measurement query.
+#[allow(clippy::large_enum_variant)]
+enum MeasurementLines<'a> {
+    General(Enumerate<Copied<RopeIter<'a, FlowLine>>>),
+    Inline(Option<(usize, FlowLine)>),
+}
+
+impl Iterator for MeasurementLines<'_> {
+    type Item = (usize, FlowLine);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::General(lines) => lines.next(),
+            Self::Inline(line) => line.take(),
+        }
+    }
+}
+
+// The general rope cursor is borrowed scratch; boxing it would add a query allocation.
+#[allow(clippy::large_enum_variant)]
+enum MeasurementFragmentCursor<'a> {
+    General(RopeCursor<'a, FlowFragment>),
+    Inline(Option<&'a FlowFragment>),
+}
+
+enum MeasurementFragments<'a> {
+    General(RopeCursorRange<'a, FlowFragment>),
+    Inline(&'a FlowFragment),
+}
+
+impl MeasurementFragments<'_> {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::General(fragments) => fragments.is_empty(),
+            Self::Inline(_) => false,
+        }
+    }
+
+    fn first(&self) -> Option<&FlowFragment> {
+        match self {
+            Self::General(fragments) => fragments.first(),
+            Self::Inline(fragment) => Some(*fragment),
+        }
+    }
+
+    fn last(&self) -> Option<&FlowFragment> {
+        match self {
+            Self::General(fragments) => fragments.last(),
+            Self::Inline(fragment) => Some(*fragment),
+        }
+    }
+}
+
+impl<'a> MeasurementFragmentCursor<'a> {
+    fn take(&mut self, line: FlowLine) -> Result<MeasurementFragments<'a>, EngineError> {
+        match self {
+            Self::General(cursor) => {
+                next_line_fragments(line, cursor).map(MeasurementFragments::General)
+            }
+            Self::Inline(fragment) => {
+                if line.fragment_count != 1 {
+                    return Err(EngineError::InvalidRequest);
+                }
+                fragment
+                    .take()
+                    .map(MeasurementFragments::Inline)
+                    .ok_or(EngineError::InvalidRequest)
+            }
+        }
+    }
+
+    fn require_complete(&self) -> Result<(), EngineError> {
+        match self {
+            Self::General(cursor) => require_complete_fragment_traversal(cursor),
+            Self::Inline(fragment) => fragment
+                .is_none()
+                .then_some(())
+                .ok_or(EngineError::InvalidRequest),
+        }
+    }
+}
+
+impl<'a> MeasurementSource<'a> {
+    fn line_len(self) -> usize {
+        match self {
+            Self::General { flow, .. } => flow.lines.len(),
+            Self::Inline { .. } => 1,
+        }
+    }
+
+    fn lines(self) -> MeasurementLines<'a> {
+        match self {
+            Self::General { flow, .. } => {
+                MeasurementLines::General(flow.lines.iter().copied().enumerate())
+            }
+            Self::Inline { line, .. } => MeasurementLines::Inline(Some((0, *line))),
+        }
+    }
+
+    fn fragment_cursor(self) -> Result<MeasurementFragmentCursor<'a>, EngineError> {
+        match self {
+            Self::General { flow, .. } => flow
+                .fragments
+                .cursor_from(0)
+                .map(MeasurementFragmentCursor::General)
+                .ok_or(EngineError::InvalidRequest),
+            Self::Inline { fragment, .. } => Ok(MeasurementFragmentCursor::Inline(Some(fragment))),
+        }
+    }
+
+    fn line_advance(
+        self,
+        line: FlowLine,
+        fragments: &MeasurementFragments<'_>,
+        first_thread_line: bool,
+        final_line: bool,
+        constraint: &super::semantic_wire::FlowConstraint,
+    ) -> Result<f64, EngineError> {
+        match (self, fragments) {
+            (Self::General { flow, clusters }, MeasurementFragments::General(fragments)) => {
+                line_inline_extent(
+                    flow,
+                    line,
+                    fragments,
+                    first_thread_line,
+                    final_line,
+                    clusters,
+                    constraint_typography(constraint),
+                )
+            }
+            (
+                Self::Inline {
+                    line_inline_extent, ..
+                },
+                MeasurementFragments::Inline(_),
+            ) => Ok(line_inline_extent),
+            _ => Err(EngineError::InvalidRequest),
+        }
+    }
+
+    /// No drawable cluster (empty, or hard breaks alone): no glyph any query could position.
+    fn nothing_to_draw(self, cluster_count: usize) -> bool {
+        match self {
+            MeasurementSource::General { clusters, .. } => (0..cluster_count).all(|cluster| {
+                clusters
+                    .flags
+                    .get(cluster)
+                    .is_some_and(|flags| flags & CLUSTER_HARD_BREAK != 0)
+            }),
+            MeasurementSource::Inline { .. } => cluster_count == 0,
+        }
+    }
+
+    fn drop_cap(self, flow_thread_id: u32) -> Option<&'a FlowDropCap> {
+        match self {
+            Self::General { flow, .. } => flow
+                .drop_caps
+                .iter()
+                .find(|cap| cap.line.flow_thread_id == flow_thread_id),
+            Self::Inline { .. } => None,
+        }
+    }
+}
+
 // Stage aggregation: each argument is one explicit input threaded through the
 // pipeline rather than hidden mutable state, and D-244 measured outlining these
 // bodies as size-neutral. Arity is the shape, not a smell.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn append_measurement(
+fn append_measurement(
     target: &mut Vec<SemanticRecord>,
     paragraph_id: u32,
     text_length: usize,
     cluster_count: usize,
-    visible_glyphs: (usize, usize),
     geometry: &FlowGeometryArena,
     flow: &FlowLayoutArena,
     positioned_glyphs: &[PositionedSemanticGlyph],
@@ -314,8 +387,193 @@ pub(crate) fn append_measurement(
     clusters: &ClusterArena,
     intrinsic_extents: Option<LayoutExtents>,
     intrinsics: super::cluster_state::IntrinsicWidths,
+    empty_ink_authoritative: bool,
     include_glyphs: bool,
 ) -> Result<(), EngineError> {
+    // Flat hand-authored rows are test inputs to the one production serializer.
+    let derived_starts = semantic_line_glyph_starts
+        .is_empty()
+        .then(|| alloc::vec![0; flow.lines.len()]);
+    let derived_counts = semantic_line_glyph_counts
+        .is_empty()
+        .then(|| alloc::vec![0; flow.lines.len()]);
+    let starts = derived_starts
+        .as_deref()
+        .unwrap_or(semantic_line_glyph_starts);
+    let counts = derived_counts
+        .as_deref()
+        .unwrap_or(semantic_line_glyph_counts);
+    let mut rows = positioned_glyphs.iter().copied();
+    append_measurement_from_occurrences(
+        target,
+        paragraph_id,
+        text_length,
+        cluster_count,
+        geometry,
+        flow,
+        positioned_glyphs.len(),
+        || rows.next().ok_or(EngineError::InvalidRequest),
+        placement_translations,
+        None,
+        starts,
+        counts,
+        semantic_line_inline_extents,
+        clusters,
+        intrinsic_extents,
+        intrinsics,
+        empty_ink_authoritative,
+        include_glyphs,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_measurement_from_occurrences(
+    target: &mut Vec<SemanticRecord>,
+    paragraph_id: u32,
+    text_length: usize,
+    cluster_count: usize,
+    geometry: &FlowGeometryArena,
+    flow: &FlowLayoutArena,
+    positioned_count: usize,
+    mut next_glyph: impl FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
+    placement_translations: &[SegmentTranslation],
+    line_ink: Option<(&[LineInk], &[u32])>,
+    semantic_line_glyph_starts: &[u32],
+    semantic_line_glyph_counts: &[u32],
+    semantic_line_inline_extents: Option<&[f64]>,
+    clusters: &ClusterArena,
+    intrinsic_extents: Option<LayoutExtents>,
+    intrinsics: super::cluster_state::IntrinsicWidths,
+    empty_ink_authoritative: bool,
+    include_glyphs: bool,
+) -> Result<(), EngineError> {
+    append_measurement_from_occurrences_source(
+        target,
+        paragraph_id,
+        text_length,
+        cluster_count,
+        geometry,
+        MeasurementSource::General { flow, clusters },
+        positioned_count,
+        &mut next_glyph,
+        placement_translations,
+        line_ink,
+        Some((semantic_line_glyph_starts, semantic_line_glyph_counts)),
+        semantic_line_inline_extents,
+        intrinsic_extents,
+        intrinsics,
+        empty_ink_authoritative,
+        include_glyphs,
+    )
+}
+
+/// Serializes a measurement from flow layout alone, for a read that left positioning owed: every
+/// line metric and the paragraph box, with line advances from the flow, and no glyph facts.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_measurement_from_flow(
+    target: &mut Vec<SemanticRecord>,
+    paragraph_id: u32,
+    text_length: usize,
+    cluster_count: usize,
+    geometry: &FlowGeometryArena,
+    flow: &FlowLayoutArena,
+    clusters: &ClusterArena,
+    intrinsic_extents: Option<LayoutExtents>,
+    intrinsics: super::cluster_state::IntrinsicWidths,
+) -> Result<(), EngineError> {
+    append_measurement_from_occurrences_source(
+        target,
+        paragraph_id,
+        text_length,
+        cluster_count,
+        geometry,
+        MeasurementSource::General { flow, clusters },
+        0,
+        &mut || Err(EngineError::InvalidRequest),
+        &[],
+        None,
+        None,
+        None,
+        intrinsic_extents,
+        intrinsics,
+        false,
+        false,
+    )
+}
+
+/// Serialize an admitted single-line Inline leaf with the same record writer as General.
+/// The caller supplies the final semantic line width computed synchronously by preparation.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_measurement_from_inline_occurrences(
+    target: &mut Vec<SemanticRecord>,
+    paragraph_id: u32,
+    text_length: usize,
+    cluster_count: usize,
+    geometry: &FlowGeometryArena,
+    line: &FlowLine,
+    fragment: &FlowFragment,
+    line_inline_extent: f64,
+    positioned_count: usize,
+    mut next_glyph: impl FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
+    placement_translations: &[SegmentTranslation],
+    // `None`: the read asked for no glyph facts (`GLYPHS_DEFERRED`).
+    line_glyph_spans: Option<(&[u32], &[u32])>,
+    intrinsic_extents: Option<LayoutExtents>,
+    intrinsics: super::cluster_state::IntrinsicWidths,
+    empty_ink_authoritative: bool,
+    include_glyphs: bool,
+) -> Result<(), EngineError> {
+    append_measurement_from_occurrences_source(
+        target,
+        paragraph_id,
+        text_length,
+        cluster_count,
+        geometry,
+        MeasurementSource::Inline {
+            line,
+            fragment,
+            line_inline_extent,
+        },
+        positioned_count,
+        &mut next_glyph,
+        placement_translations,
+        None,
+        line_glyph_spans,
+        None,
+        intrinsic_extents,
+        intrinsics,
+        empty_ink_authoritative,
+        include_glyphs,
+    )
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn append_measurement_from_occurrences_source(
+    target: &mut Vec<SemanticRecord>,
+    paragraph_id: u32,
+    text_length: usize,
+    cluster_count: usize,
+    geometry: &FlowGeometryArena,
+    source: MeasurementSource<'_>,
+    positioned_count: usize,
+    // One body serves both sources; the glyph source is the only part that differs.
+    next_glyph: &mut dyn FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
+    placement_translations: &[SegmentTranslation],
+    line_ink: Option<(&[LineInk], &[u32])>,
+    // `None`: positioning is owed, so the record carries no glyph facts (`GLYPHS_DEFERRED`).
+    line_glyph_spans: Option<(&[u32], &[u32])>,
+    semantic_line_inline_extents: Option<&[f64]>,
+    intrinsic_extents: Option<LayoutExtents>,
+    intrinsics: super::cluster_state::IntrinsicWidths,
+    empty_ink_authoritative: bool,
+    include_glyphs: bool,
+) -> Result<(), EngineError> {
+    #[cfg(feature = "stage-bench")]
+    let _clock = super::state::oracle::stage_bench::clock::MEASUREMENT.guard();
     let constraint = geometry
         .constraints
         .first()
@@ -323,220 +581,418 @@ pub(crate) fn append_measurement(
     if constraint.paragraph_id != paragraph_id {
         return Err(EngineError::InvalidRequest);
     }
-    if include_glyphs
-        && (semantic_line_glyph_starts.len() != flow.lines.len()
-            || semantic_line_glyph_counts.len() != flow.lines.len())
-        || semantic_line_inline_extents.is_some_and(|extents| extents.len() != flow.lines.len())
+    let glyphs_deferred = line_glyph_spans.is_none();
+    if line_glyph_spans.is_some_and(|(starts, counts)| {
+        starts.len() != source.line_len() || counts.len() != source.line_len()
+    }) || semantic_line_inline_extents.is_some_and(|extents| extents.len() != source.line_len())
+        || (glyphs_deferred && (include_glyphs || positioned_count != 0))
     {
         return Err(EngineError::InvalidRequest);
     }
-    let mut line_count = 0_usize;
-    for line in flow.lines.iter().copied() {
-        if line.flow_thread_id == constraint.flow_thread_id
-            && !line_fragments(flow, line)?.is_empty()
-        {
-            line_count = line_count
-                .checked_add(1)
-                .ok_or(EngineError::ResultTooLarge)?;
-        }
-    }
+    // Glyph records need every glyph; a measurement alone unions the lines positioning measured.
+    let line_ink_lanes = line_ink.filter(|(ink, missing)| {
+        !include_glyphs && ink.len() == source.line_len() && missing.len() == source.line_len()
+    });
+    let line_count = count_measured_lines(source, constraint)?;
     let reserve = line_count
-        .saturating_add(1)
-        .saturating_add(if include_glyphs {
-            positioned_glyphs.len()
-        } else {
-            0
-        });
+        .checked_add(1)
+        .and_then(|count| count.checked_add(if include_glyphs { positioned_count } else { 0 }))
+        .ok_or(EngineError::ResultTooLarge)?;
     target
-        .try_reserve(reserve)
+        .try_reserve_cold(reserve)
         .map_err(|_| EngineError::ResultTooLarge)?;
 
     let summary_index = target.len();
-    let line_start =
-        u32::try_from(summary_index.saturating_add(1)).map_err(|_| EngineError::ResultTooLarge)?;
+    let line_start = u32::try_from(
+        summary_index
+            .checked_add(1)
+            .ok_or(EngineError::ResultTooLarge)?,
+    )
+    .map_err(|_| EngineError::ResultTooLarge)?;
     let glyph_record_start = summary_index
         .checked_add(1)
         .and_then(|value| value.checked_add(line_count))
         .ok_or(EngineError::ResultTooLarge)?;
-    target.push(SemanticRecord::default());
-    let mut content_width = 0.0_f64;
-    let mut content_height = 0.0_f64;
-    let mut paragraph_ink = InkBounds::default();
-    let mut first_ascent = 0.0_f64;
-    let mut line_count_emitted = 0_usize;
-    let mut consumed_clusters =
-        usize::try_from(constraint.resume_cluster).map_err(|_| EngineError::InvalidRequest)?;
+    target.resize(glyph_record_start, SemanticRecord::default());
+    let mut totals = MeasurementTotals {
+        glyph_cursor: 0,
+        missing_glyph_count: 0,
+        content_width: 0.0,
+        content_height: 0.0,
+        paragraph_ink: InkBounds::default(),
+        first_ascent: 0.0,
+        line_count_emitted: 0,
+        consumed_clusters: usize::try_from(constraint.resume_cluster)
+            .map_err(|_| EngineError::InvalidRequest)?,
+    };
+    let mut glyphs = GlyphMeasurement {
+        paragraph_id,
+        next_glyph,
+        placement_translations,
+        include_glyphs,
+    };
 
-    for (index, line) in flow.lines.iter().copied().enumerate() {
+    let lines_writer = LineRecordWriter {
+        source,
+        constraint,
+        paragraph_id,
+        semantic_line_inline_extents,
+        glyph_record_start,
+    };
+    let mut fragment_cursor = source.fragment_cursor()?;
+    let mut lines = source.lines().peekable();
+    let mut previous_flow_thread_id = None;
+    while let Some((index, line)) = lines.next() {
+        let next_line = lines.peek().map(|(_, line)| line);
+        let fragments = fragment_cursor.take(line)?;
+        let first_thread_line = previous_flow_thread_id != Some(line.flow_thread_id);
+        previous_flow_thread_id = Some(line.flow_thread_id);
+        let (line_glyph_start, line_glyph_count) = match line_glyph_spans {
+            Some((starts, counts)) => (
+                *starts.get(index).ok_or(EngineError::InvalidRequest)?,
+                *counts.get(index).ok_or(EngineError::InvalidRequest)?,
+            ),
+            None => (0, 0),
+        };
+        let span_start =
+            usize::try_from(line_glyph_start).map_err(|_| EngineError::InvalidRequest)?;
+        let span_count =
+            usize::try_from(line_glyph_count).map_err(|_| EngineError::InvalidRequest)?;
+        if span_start != totals.glyph_cursor {
+            return Err(EngineError::InvalidRequest);
+        }
+        let measured_line =
+            line.flow_thread_id == constraint.flow_thread_id && !fragments.is_empty();
+        let line_ink = if let Some((ink, missing)) = line_ink_lanes {
+            totals.missing_glyph_count += missing[index] as usize;
+            totals.glyph_cursor += span_count;
+            if measured_line {
+                InkBounds::from_line(ink[index])
+            } else {
+                InkBounds::default()
+            }
+        } else {
+            glyphs.measure_line(target, span_count, measured_line, &mut totals)?
+        };
         if line.flow_thread_id != constraint.flow_thread_id {
             continue;
         }
-        let fragments = line_fragments(flow, line)?;
-        let Some(first) = fragments.first() else {
-            continue;
-        };
-        let Some(last) = fragments.last() else {
-            continue;
-        };
-        let advance = if let Some(extents) = semantic_line_inline_extents {
-            extents[index]
-        } else {
-            line_inline_extent(
-                flow,
-                line,
-                index,
-                clusters,
-                constraint_typography(constraint),
-            )?
-        };
-        content_width = content_width.max(advance);
-        content_height = content_height.max(line.block_start + line.height);
-        let drop_cap = (index == 0 || flow.lines[index - 1].flow_thread_id != line.flow_thread_id)
-            .then(|| {
-                flow.drop_caps
-                    .iter()
-                    .find(|cap| cap.line.flow_thread_id == line.flow_thread_id)
-            })
-            .flatten();
-        if let Some(cap) = drop_cap {
-            content_height = content_height.max(cap.line.block_start + cap.line.height);
-        }
-        consumed_clusters = consumed_clusters
-            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
-        let item_start = if include_glyphs {
-            u32::try_from(glyph_record_start)
-                .map_err(|_| EngineError::ResultTooLarge)?
-                .checked_add(semantic_line_glyph_starts[index])
-                .ok_or(EngineError::ResultTooLarge)?
-        } else {
-            0
-        };
-        let item_count = if include_glyphs {
-            semantic_line_glyph_counts[index]
-        } else {
-            0
-        };
-        let line_ink = line_ink_bounds(
-            positioned_glyphs,
-            placement_translations,
-            semantic_line_glyph_starts,
-            semantic_line_glyph_counts,
+        let record = MeasuredLine {
             index,
-        )?;
-        target.push(semantic_line_record(
-            paragraph_id,
-            index,
-            drop_cap.map_or(first.line.text_start, |cap| cap.fragment.line.text_start),
-            last.line.text_end,
-            item_start,
-            item_count,
             line,
-            drop_cap,
-            advance,
-            line_ink,
-        )?);
+            first_thread_line,
+            final_thread_line: next_line
+                .is_none_or(|next| next.flow_thread_id != line.flow_thread_id),
+            glyph_span: (line_glyph_start, line_glyph_count),
+            ink: line_ink,
+        };
+        let Some(record) = lines_writer.line_record(record, &fragments, &mut totals)? else {
+            continue;
+        };
+        target[summary_index + 1 + totals.line_count_emitted] = record;
         // The paragraph's ascent is the distance from its box top to the FIRST baseline, which is
         // the first emitted line's absolute baseline, not that line's own ascent.
-        if line_count_emitted == 0 {
-            first_ascent = line.block_start + line.baseline;
+        if totals.line_count_emitted == 0 {
+            totals.first_ascent = line.block_start + line.baseline;
         }
-        line_count_emitted += 1;
-        paragraph_ink.join(line_ink);
+        totals.line_count_emitted += 1;
+        totals.paragraph_ink.join(line_ink);
     }
+    fragment_cursor.require_complete()?;
 
-    if include_glyphs {
-        if target.len() != glyph_record_start {
-            return Err(EngineError::InvalidRequest);
-        }
-        for glyph in positioned_glyphs.iter().copied() {
-            let translation = placement_translations
-                .get(
-                    usize::try_from(glyph.placement_segment)
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .copied()
-                .ok_or(EngineError::InvalidRequest)?;
-            let glyph = glyph.placed(translation)?;
-            target.push(SemanticRecord {
-                id: glyph.stable_id,
-                kind: SEMANTIC_GLYPH,
-                flags: glyph.flags,
-                parent_id: paragraph_id,
-                text_start: glyph.cluster,
-                text_end: glyph.font_handle,
-                item_start: u32::from(glyph.glyph_id),
-                item_count: u32::from(glyph.bidi_level),
-                inline_start: glyph.inline_origin,
-                block_start: glyph.block_origin,
-                inline_extent: glyph.font_size,
-                inline_advance: glyph.inline_advance,
-                ink_inline_start: glyph.ink_inline_start,
-                ink_block_start: glyph.ink_block_start,
-                ink_inline_extent: glyph.ink_inline_extent,
-                ink_block_extent: glyph.ink_block_extent,
-                ..SemanticRecord::default()
-            });
-        }
+    let expected_record_count = glyph_record_start
+        .checked_add(if include_glyphs { positioned_count } else { 0 })
+        .ok_or(EngineError::ResultTooLarge)?;
+    if totals.glyph_cursor != positioned_count || target.len() != expected_record_count {
+        return Err(EngineError::InvalidRequest);
     }
 
     // A composed paragraph carries its trailing space-after in every block
     // measurement, so consumers stack paragraphs from the reported extents.
     if line_count > 0 {
-        content_height += f64::from(constraint.space_after);
+        totals.content_height += f64::from(constraint.space_after);
     }
-    let intrinsic = intrinsic_extents.unwrap_or(LayoutExtents {
+    // Ink is authoritative exactly when this query positioned the glyphs it measured. A paragraph
+    // that positioned zero glyphs still reports authoritatively — its ink box is genuinely empty —
+    // so the bit tracks whether positioning ran, not whether any ink was found. A paragraph with no
+    // drawable cluster (empty, or hard breaks alone) has no glyph any query could position: its
+    // ink is known to be empty under every view.
+    let ink_measured = !glyphs_deferred
+        && (positioned_count != 0
+            || (empty_ink_authoritative && line_count == 0)
+            || source.nothing_to_draw(cluster_count));
+    target[summary_index] = paragraph_measurement_record(
+        constraint,
+        &totals,
+        MeasurementSummary {
+            paragraph_id,
+            text_length,
+            cluster_count,
+            line_start,
+            line_count,
+            // Totals and ink derive from the same positioned result supplied by preparation.
+            visible_glyph_count: positioned_count,
+            ink_measured,
+            glyphs_deferred,
+            intrinsic_extents,
+            intrinsics,
+        },
+    )?;
+    totals.paragraph_ink.write(&mut target[summary_index])?;
+    Ok(())
+}
+
+/// One measured-thread line as the measurement walk reached it.
+struct MeasuredLine {
+    index: usize,
+    line: FlowLine,
+    first_thread_line: bool,
+    final_thread_line: bool,
+    /// The line's glyphs: first index and count.
+    glyph_span: (u32, u32),
+    ink: InkBounds,
+}
+
+/// What every line record of one measurement shares.
+struct LineRecordWriter<'a> {
+    source: MeasurementSource<'a>,
+    constraint: &'a super::semantic_wire::FlowConstraint,
+    paragraph_id: u32,
+    semantic_line_inline_extents: Option<&'a [f64]>,
+    glyph_record_start: usize,
+}
+
+impl LineRecordWriter<'_> {
+    /// The line's record, folding its extent into `totals`; `None` for a line without
+    /// fragments.
+    fn line_record(
+        &self,
+        measured: MeasuredLine,
+        fragments: &MeasurementFragments<'_>,
+        totals: &mut MeasurementTotals,
+    ) -> Result<Option<SemanticRecord>, EngineError> {
+        let MeasuredLine {
+            index,
+            line,
+            first_thread_line,
+            final_thread_line,
+            glyph_span: (line_glyph_start, line_glyph_count),
+            ink,
+        } = measured;
+        let Some(first) = fragments.first() else {
+            return Ok(None);
+        };
+        let Some(last) = fragments.last() else {
+            return Ok(None);
+        };
+        let advance = if let Some(extents) = self.semantic_line_inline_extents {
+            extents[index]
+        } else {
+            self.source.line_advance(
+                line,
+                fragments,
+                first_thread_line,
+                final_thread_line,
+                self.constraint,
+            )?
+        };
+        totals.content_width = totals.content_width.max(advance);
+        totals.content_height = totals.content_height.max(line.block_start + line.height);
+        let drop_cap = first_thread_line
+            .then(|| self.source.drop_cap(line.flow_thread_id))
+            .flatten();
+        if let Some(cap) = drop_cap {
+            totals.content_height = totals
+                .content_height
+                .max(cap.line.block_start + cap.line.height);
+        }
+        totals.consumed_clusters = totals
+            .consumed_clusters
+            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
+        // Every measurement carries its lines' glyph spans, based at the record index where glyph
+        // records would begin, so a view without glyph records reports the same spans as one with them.
+        let item_start = u32::try_from(self.glyph_record_start)
+            .map_err(|_| EngineError::ResultTooLarge)?
+            .checked_add(line_glyph_start)
+            .ok_or(EngineError::ResultTooLarge)?;
+        semantic_line_record(
+            self.paragraph_id,
+            index,
+            drop_cap.map_or(first.line.text_start, |cap| cap.fragment.line.text_start),
+            last.line.text_end,
+            item_start,
+            line_glyph_count,
+            line,
+            drop_cap,
+            advance,
+            ink,
+        )
+        .map(Some)
+    }
+}
+
+/// Lines of the measured thread that hold fragments; the fragment cursor must end exactly.
+fn count_measured_lines(
+    source: MeasurementSource<'_>,
+    constraint: &super::semantic_wire::FlowConstraint,
+) -> Result<usize, EngineError> {
+    let mut line_count = 0_usize;
+    let mut fragment_cursor = source.fragment_cursor()?;
+    for (_, line) in source.lines() {
+        let fragments = fragment_cursor.take(line)?;
+        if line.flow_thread_id == constraint.flow_thread_id && !fragments.is_empty() {
+            line_count = line_count
+                .checked_add(1)
+                .ok_or(EngineError::ResultTooLarge)?;
+        }
+    }
+    fragment_cursor.require_complete()?;
+    Ok(line_count)
+}
+
+/// What a measurement accumulates over its lines.
+struct MeasurementTotals {
+    glyph_cursor: usize,
+    missing_glyph_count: usize,
+    content_width: f64,
+    content_height: f64,
+    paragraph_ink: InkBounds,
+    first_ascent: f64,
+    line_count_emitted: usize,
+    consumed_clusters: usize,
+}
+
+/// The per-glyph half of a measurement: one positioned glyph at a time from the source.
+struct GlyphMeasurement<'a> {
+    paragraph_id: u32,
+    next_glyph: &'a mut dyn FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
+    placement_translations: &'a [SegmentTranslation],
+    include_glyphs: bool,
+}
+
+impl GlyphMeasurement<'_> {
+    /// Reads one line's `count` glyphs, counting missing ones, joining their ink when the line
+    /// is measured, and appending a glyph record each when glyphs are included. Returns the
+    /// line's ink.
+    fn measure_line(
+        &mut self,
+        target: &mut Vec<SemanticRecord>,
+        count: usize,
+        measured_line: bool,
+        totals: &mut MeasurementTotals,
+    ) -> Result<InkBounds, EngineError> {
+        let mut line_ink = InkBounds::default();
+        for _ in 0..count {
+            let glyph = (self.next_glyph)()?;
+            totals.missing_glyph_count += usize::from(glyph.glyph_id == 0);
+            let translation = *self
+                .placement_translations
+                .get(
+                    usize::try_from(glyph.placement_segment)
+                        .map_err(|_| EngineError::InvalidRequest)?,
+                )
+                .ok_or(EngineError::InvalidRequest)?;
+            if measured_line {
+                line_ink.join_glyph(glyph, translation)?;
+            }
+            if self.include_glyphs {
+                target.push(glyph_record(self.paragraph_id, glyph.placed(translation)?));
+            }
+            totals.glyph_cursor += 1;
+        }
+        Ok(line_ink)
+    }
+}
+
+fn glyph_record(paragraph_id: u32, glyph: super::positioning::SemanticGlyph) -> SemanticRecord {
+    SemanticRecord {
+        id: glyph.stable_id,
+        kind: SEMANTIC_GLYPH,
+        flags: glyph.flags,
+        parent_id: paragraph_id,
+        text_start: glyph.cluster,
+        text_end: glyph.font_handle,
+        item_start: u32::from(glyph.glyph_id),
+        item_count: u32::from(glyph.bidi_level),
+        inline_start: glyph.inline_origin,
+        block_start: glyph.block_origin,
+        inline_extent: glyph.font_size,
+        inline_advance: glyph.inline_advance,
+        ink_inline_start: glyph.ink_inline_start,
+        ink_block_start: glyph.ink_block_start,
+        ink_inline_extent: glyph.ink_inline_extent,
+        ink_block_extent: glyph.ink_block_extent,
+        ..SemanticRecord::default()
+    }
+}
+
+/// The paragraph facts a measurement record states besides its accumulated totals.
+struct MeasurementSummary {
+    paragraph_id: u32,
+    text_length: usize,
+    cluster_count: usize,
+    line_start: u32,
+    line_count: usize,
+    visible_glyph_count: usize,
+    ink_measured: bool,
+    glyphs_deferred: bool,
+    intrinsic_extents: Option<LayoutExtents>,
+    intrinsics: super::cluster_state::IntrinsicWidths,
+}
+
+fn paragraph_measurement_record(
+    constraint: &super::semantic_wire::FlowConstraint,
+    totals: &MeasurementTotals,
+    summary: MeasurementSummary,
+) -> Result<SemanticRecord, EngineError> {
+    let (content_width, content_height) = (totals.content_width, totals.content_height);
+    let intrinsic = summary.intrinsic_extents.unwrap_or(LayoutExtents {
         width: content_width,
         height: content_height,
-        consumed_clusters,
+        consumed_clusters: totals.consumed_clusters,
     });
     let full_content_width = content_width.max(intrinsic.width);
     let full_content_height = content_height.max(intrinsic.height);
     let width = resolve_axis(constraint.width_mode, constraint.width, content_width)?;
     let height = resolve_axis(constraint.height_mode, constraint.height, content_height)?;
-    let overflowed = consumed_clusters < cluster_count
-        || intrinsic.consumed_clusters < cluster_count
+    let overflowed = totals.consumed_clusters < summary.cluster_count
+        || intrinsic.consumed_clusters < summary.cluster_count
         || axis_overflowed(constraint.width_mode, constraint.width, full_content_width)?
         || axis_overflowed(
             constraint.height_mode,
             constraint.height,
             full_content_height,
         )?;
-    // Glyph totals come from the flow-level derivation, not the positioned
-    // arena, so a measurement-only query (which skips the positioning tail)
-    // reports the same counts a positioned frame reports.
-    let (visible_glyph_count, missing_glyph_count) = visible_glyphs;
-    // Ink is authoritative exactly when this query positioned the glyphs it measured. A paragraph
-    // that positioned zero glyphs still reports authoritatively — its ink box is genuinely empty —
-    // so the bit tracks whether positioning ran, not whether any ink was found.
-    let ink_measured = !positioned_glyphs.is_empty() || (include_glyphs && line_count == 0);
-    target[summary_index] = SemanticRecord {
-        id: paragraph_id,
+    let mut flags = 0;
+    if overflowed {
+        flags |= MEASUREMENT_FLAG_OVERFLOWED;
+    }
+    if summary.ink_measured {
+        flags |= MEASUREMENT_FLAG_INK_BOUNDS;
+    }
+    if summary.glyphs_deferred {
+        flags |= MEASUREMENT_FLAG_GLYPHS_DEFERRED;
+    }
+    Ok(SemanticRecord {
+        id: summary.paragraph_id,
         kind: SEMANTIC_PARAGRAPH_MEASUREMENT,
-        flags: if overflowed {
-            MEASUREMENT_FLAG_OVERFLOWED
-        } else {
-            0
-        } | if ink_measured {
-            MEASUREMENT_FLAG_INK_BOUNDS
-        } else {
-            0
-        },
-        parent_id: u32::try_from(visible_glyph_count).map_err(|_| EngineError::ResultTooLarge)?,
-        text_start: u32::try_from(missing_glyph_count).map_err(|_| EngineError::ResultTooLarge)?,
-        text_end: u32::try_from(text_length).map_err(|_| EngineError::ResultTooLarge)?,
-        item_start: line_start,
-        item_count: u32::try_from(line_count).map_err(|_| EngineError::ResultTooLarge)?,
+        flags,
+        parent_id: u32::try_from(summary.visible_glyph_count)
+            .map_err(|_| EngineError::ResultTooLarge)?,
+        text_start: u32::try_from(totals.missing_glyph_count)
+            .map_err(|_| EngineError::ResultTooLarge)?,
+        text_end: u32::try_from(summary.text_length).map_err(|_| EngineError::ResultTooLarge)?,
+        item_start: summary.line_start,
+        item_count: u32::try_from(summary.line_count).map_err(|_| EngineError::ResultTooLarge)?,
         inline_start: width,
         block_start: height,
         inline_extent: finite_nonnegative_measure_f32(full_content_width)?,
         block_extent: finite_nonnegative_measure_f32(full_content_height)?,
-        ascent: finite_nonnegative_f32(first_ascent)?,
-        min_content_width: finite_nonnegative_measure_f32(intrinsics.min_content_width)?,
-        max_content_width: finite_nonnegative_measure_f32(intrinsics.max_content_width)?,
+        ascent: finite_nonnegative_f32(totals.first_ascent)?,
+        min_content_width: finite_nonnegative_measure_f32(summary.intrinsics.min_content_width)?,
+        max_content_width: finite_nonnegative_measure_f32(summary.intrinsics.max_content_width)?,
         ..SemanticRecord::default()
-    };
-    paragraph_ink.write(&mut target[summary_index])?;
-    Ok(())
+    })
 }
 
 pub(crate) fn flow_extents(
@@ -546,22 +1002,37 @@ pub(crate) fn flow_extents(
     typography: ThreadTypography,
 ) -> Result<LayoutExtents, EngineError> {
     let mut extents = LayoutExtents::default();
-    for (index, line) in flow.lines.iter().copied().enumerate() {
+    let mut fragment_cursor = flow
+        .fragments
+        .cursor_from(0)
+        .ok_or(EngineError::InvalidRequest)?;
+    let mut lines = flow.lines.iter().copied().peekable();
+    let mut previous_flow_thread_id = None;
+    while let Some(line) = lines.next() {
+        let next_line = lines.peek();
+        let fragments = next_line_fragments(line, &mut fragment_cursor)?;
+        let first_thread_line = previous_flow_thread_id != Some(line.flow_thread_id);
+        previous_flow_thread_id = Some(line.flow_thread_id);
         if line.flow_thread_id != flow_thread_id {
             continue;
         }
-        let fragments = line_fragments(flow, line)?;
         if fragments.is_empty() {
             continue;
         }
         let Some(last) = fragments.last() else {
             continue;
         };
-        extents.width = extents
-            .width
-            .max(line_inline_extent(flow, line, index, clusters, typography)?);
+        extents.width = extents.width.max(line_inline_extent(
+            flow,
+            line,
+            &fragments,
+            first_thread_line,
+            next_line.is_none_or(|next| next.flow_thread_id != line.flow_thread_id),
+            clusters,
+            typography,
+        )?);
         extents.height = extents.height.max(line.block_start + line.height);
-        if (index == 0 || flow.lines[index - 1].flow_thread_id != line.flow_thread_id)
+        if first_thread_line
             && let Some(cap) = flow
                 .drop_caps
                 .iter()
@@ -573,30 +1044,55 @@ pub(crate) fn flow_extents(
             .consumed_clusters
             .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
     }
+    require_complete_fragment_traversal(&fragment_cursor)?;
     Ok(extents)
+}
+
+/// The clusters the lines of `flow_thread_id` consume: the `consumed_clusters` of
+/// [`flow_extents`] alone, without measuring a line. A measurement needs it to decide whether the
+/// visible layout fell short of the text before it measures the lines it writes.
+pub(crate) fn flow_consumed_clusters(
+    flow_thread_id: u32,
+    flow: &FlowLayoutArena,
+) -> Result<usize, EngineError> {
+    let mut consumed = 0_usize;
+    let mut fragment_cursor = flow
+        .fragments
+        .cursor_from(0)
+        .ok_or(EngineError::InvalidRequest)?;
+    for line in flow.lines.iter().copied() {
+        let fragments = next_line_fragments(line, &mut fragment_cursor)?;
+        if line.flow_thread_id != flow_thread_id {
+            continue;
+        }
+        let Some(last) = fragments.last() else {
+            continue;
+        };
+        consumed = consumed
+            .max(usize::try_from(last.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?);
+    }
+    require_complete_fragment_traversal(&fragment_cursor)?;
+    Ok(consumed)
 }
 
 fn line_inline_extent(
     flow: &FlowLayoutArena,
     line: FlowLine,
-    index: usize,
+    fragments: &RopeCursorRange<'_, FlowFragment>,
+    first_thread_line: bool,
+    final_line: bool,
     clusters: &ClusterArena,
     typography: ThreadTypography,
 ) -> Result<f64, EngineError> {
-    let fragments = line_fragments(flow, line)?;
     if fragments.is_empty() {
         return Ok(0.0);
     }
-    let final_line = flow
-        .lines
-        .get(index + 1)
-        .is_none_or(|next| next.flow_thread_id != line.flow_thread_id);
     let mut inline_start = fragments
         .iter()
         .map(|fragment| fragment.slot_start)
         .fold(f64::INFINITY, f64::min);
     let mut inline_end = f64::NEG_INFINITY;
-    if (index == 0 || flow.lines[index - 1].flow_thread_id != line.flow_thread_id)
+    if first_thread_line
         && let Some(cap) = flow
             .drop_caps
             .iter()
@@ -626,13 +1122,21 @@ fn line_inline_extent(
     Ok((inline_end - inline_start).max(0.0))
 }
 
-fn line_fragments(flow: &FlowLayoutArena, line: FlowLine) -> Result<&[FlowFragment], EngineError> {
-    let start = usize::try_from(line.fragment_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(usize::from(line.fragment_count))
-        .ok_or(EngineError::InvalidRequest)?;
-    flow.fragments
-        .get(start..end)
+fn next_line_fragments<'a>(
+    line: FlowLine,
+    cursor: &mut RopeCursor<'a, FlowFragment>,
+) -> Result<RopeCursorRange<'a, FlowFragment>, EngineError> {
+    cursor
+        .take(usize::from(line.fragment_count))
+        .ok_or(EngineError::InvalidRequest)
+}
+
+fn require_complete_fragment_traversal(
+    cursor: &RopeCursor<'_, FlowFragment>,
+) -> Result<(), EngineError> {
+    cursor
+        .is_empty()
+        .then_some(())
         .ok_or(EngineError::InvalidRequest)
 }
 
@@ -706,13 +1210,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 4.0,
                 height: 5.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -731,7 +1235,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut records = vec![];
@@ -740,7 +1245,6 @@ mod tests {
             7,
             2,
             2,
-            (2, 1),
             &geometry,
             &flow,
             &[layout_glyph(3), layout_glyph(0)],
@@ -751,14 +1255,53 @@ mod tests {
             &ClusterArena::default(),
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            true,
             false,
         )
         .unwrap();
         // The first line occupies indent + advance inline, and the paragraph's
         // block extent carries the trailing space-after.
         assert_eq!(records[1].inline_extent, 11.0);
+        assert_eq!(
+            records.len(),
+            2,
+            "line spans do not require serialized glyph records"
+        );
+        assert_eq!(records[1].item_start, 2);
+        assert_eq!(records[1].item_count, 2);
         assert_eq!(records[0].inline_extent, 11.0);
         assert_eq!(records[0].block_extent, 11.0);
+        super::super::work_attribution::reset();
+        let extents = flow_extents(
+            11,
+            &flow,
+            &ClusterArena::default(),
+            constraint_typography(&spaced),
+        )
+        .unwrap();
+        assert_eq!(extents.width, 11.0);
+        assert_eq!(extents.height, 5.0);
+        assert_eq!(extents.consumed_clusters, 2);
+        assert_eq!(
+            super::super::work_attribution::snapshot().rope_iterator_starts,
+            4,
+            "one line traversal, one fragment cursor, and two fragment extent scans",
+        );
+        super::super::work_attribution::reset();
+        assert_eq!(
+            flow_consumed_clusters(11, &flow).unwrap(),
+            extents.consumed_clusters
+        );
+        assert_eq!(
+            super::super::work_attribution::snapshot().rope_iterator_starts,
+            2,
+            "the consumed clusters need one line traversal and one fragment cursor, no extent scan",
+        );
+        assert_eq!(
+            flow_consumed_clusters(12, &flow).unwrap(),
+            0,
+            "another thread consumes none"
+        );
     }
 
     #[test]
@@ -774,13 +1317,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 4.0,
                 height: 5.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -799,7 +1342,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut records = vec![];
@@ -809,7 +1353,6 @@ mod tests {
             7,
             2,
             2,
-            (2, 1),
             &geometry,
             &flow,
             &positioned,
@@ -820,6 +1363,7 @@ mod tests {
             &ClusterArena::default(),
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            false,
             false,
         )
         .unwrap();
@@ -842,6 +1386,9 @@ mod tests {
         assert_eq!(records[1].parent_id, 7);
         assert_eq!(records[1].block_start, 4.0);
         assert_eq!(records[1].inline_extent, 7.0);
+        // The line's glyph span is reported without glyph records, based where they would begin.
+        assert_eq!(records[1].item_start, 2);
+        assert_eq!(records[1].item_count, 2);
 
         let mut inspected = vec![];
         append_measurement(
@@ -849,7 +1396,6 @@ mod tests {
             7,
             2,
             2,
-            (2, 1),
             &geometry,
             &flow,
             &positioned,
@@ -861,6 +1407,7 @@ mod tests {
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
             true,
+            true,
         )
         .unwrap();
         assert_eq!(inspected.len(), 4);
@@ -870,6 +1417,38 @@ mod tests {
         assert_eq!(inspected[2].item_start, 3);
         assert_eq!(inspected[3].kind, SEMANTIC_GLYPH);
         assert_eq!(inspected[3].item_start, 0);
+
+        // A leaf supplies the identical prepared facts without a FlowLayoutArena or ClusterArena.
+        // Compare both the compact measurement and the demanded glyph stream, including the
+        // missing-glyph count, line span indices, summary flags, and all published glyph fields.
+        let line = *flow.lines.iter().next().unwrap();
+        let fragment = *flow.fragments.iter().next().unwrap();
+        for (include_spans, include_glyphs, expected) in
+            [(false, false, &records), (true, true, &inspected)]
+        {
+            let mut inline_records = vec![];
+            let mut rows = positioned.iter().copied();
+            append_measurement_from_inline_occurrences(
+                &mut inline_records,
+                7,
+                2,
+                2,
+                &geometry,
+                &line,
+                &fragment,
+                7.0,
+                positioned.len(),
+                || rows.next().ok_or(EngineError::InvalidRequest),
+                &[SegmentTranslation::default()],
+                Some((&[0], &[2])),
+                None,
+                crate::engine::cluster_state::IntrinsicWidths::default(),
+                include_spans,
+                include_glyphs,
+            )
+            .unwrap();
+            assert_eq!(&inline_records, expected);
+        }
     }
 
     #[test]
@@ -885,13 +1464,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 4.0,
                 height: 5.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -910,7 +1489,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut records = vec![];
@@ -919,7 +1499,6 @@ mod tests {
             7,
             2,
             2,
-            (0, 0),
             &geometry,
             &flow,
             &[],
@@ -934,6 +1513,7 @@ mod tests {
                 consumed_clusters: 2,
             }),
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            false,
             false,
         )
         .unwrap();
@@ -958,13 +1538,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 100.0,
                 height: 140.64,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -983,7 +1563,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut records = vec![];
@@ -992,7 +1573,6 @@ mod tests {
             7,
             1,
             1,
-            (0, 0),
             &geometry,
             &flow,
             &[],
@@ -1003,6 +1583,7 @@ mod tests {
             &ClusterArena::default(),
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            false,
             false,
         )
         .unwrap();
@@ -1116,13 +1697,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 4.0,
                 height: 5.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -1141,7 +1722,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         // The second glyph overhangs the first on both axes, which is the case an advance-derived
@@ -1157,7 +1739,6 @@ mod tests {
             7,
             2,
             2,
-            (2, 0),
             &geometry,
             &flow,
             &positioned,
@@ -1168,6 +1749,7 @@ mod tests {
             &ClusterArena::default(),
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            true,
             true,
         )
         .unwrap();
@@ -1216,13 +1798,13 @@ mod tests {
                 region_id: 3,
                 transform_index: 1,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: 1,
                 block_start: 0.0,
                 baseline: 4.0,
                 height: 5.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -1241,7 +1823,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut records = vec![];
@@ -1250,7 +1833,6 @@ mod tests {
             7,
             2,
             2,
-            (2, 0),
             &geometry,
             &flow,
             &[],
@@ -1261,6 +1843,7 @@ mod tests {
             &ClusterArena::default(),
             None,
             crate::engine::cluster_state::IntrinsicWidths::default(),
+            false,
             false,
         )
         .unwrap();

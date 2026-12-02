@@ -1,7 +1,7 @@
 /* @workflow { "name": "benchmark:workflow-check", "summary": "Verify benchmark workflow discovery, command forwarding, and isolated loopback ports.", "requirements": "Workspace Node toolchain.", "writes": "stdout" } */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,19 +15,29 @@ import { hasVitexecFailure } from './workflow-output.mts';
 import { acceptLabsResult, assertLabsResultHasNoErrors, timingModeMismatches } from './support/labs-result.mts';
 import { parseLabsComparison, renderLabsSummary, writeLabsSummary } from './support/labs-summary.mts';
 import { LOOPBACK_HOST, selectLoopbackPort } from './support/loopback-port.mts';
-import { installedCoreDependencies, installedPackageDependencies } from './support/package-labs-dependencies.mts';
-import { packageLabsComparesWithCanary, selectPackageLabsSuite } from './support/package-labs-suite.mts';
+import {
+  installedAdapterDependencies,
+  installedCoreDependencies,
+  installedPackageDependencies,
+} from './support/package-labs-dependencies.mts';
+import {
+  fullSuiteBenchFiles,
+  packageLabsComparesWithCanary,
+  selectPackageLabsSuite,
+} from './support/package-labs-suite.mts';
 import { packedArchiveDependency } from './support/packed-archive.mts';
 
 const execute = promisify(execFile);
 const workflowScript = fileURLToPath(new URL('workflows.mts', import.meta.url));
+const editProfileScript = fileURLToPath(new URL('profile-edit-sized-publication.mts', import.meta.url));
 
 test('indexes current specialized workflows from source metadata', async () => {
   const { stdout } = await execute(process.execPath, [workflowScript, 'list']);
 
   assert.match(stdout, /benchmark:presentation\n/);
   assert.match(stdout, /benchmark:labs-package\n/);
-  assert.match(stdout, /fixture:harfbuzz:provision\n/);
+  assert.match(stdout, /fixture:japanese-showcase:check\n/);
+  assert.doesNotMatch(stdout, /harfbuzz/);
   assert.match(stdout, /release:size:generate\n/);
   assert.doesNotMatch(stdout, /advanced-shaping-performance/);
   assert.doesNotMatch(stdout, /slug-fixed32-performance/);
@@ -39,6 +49,50 @@ test('describes requirements, writes, and source for one workflow', async () => 
   assert.match(stdout, /Requires: GPU-enabled Chromium and authenticated benchmark fixtures\./);
   assert.match(stdout, /Writes: Ignored browser caches only\./);
   assert.match(stdout, /Source: benches\/scripts\/run-presentation-workload-matrix\.mts/);
+});
+
+test('limits bulk profile reads option to measure or none', async () => {
+  const runProfile = async (arguments_: readonly string[]) => {
+    try {
+      await execute(process.execPath, [editProfileScript, '--artifact', 'missing.tgz', ...arguments_]);
+      return '';
+    } catch (error) {
+      return String((error as { stderr?: string }).stderr ?? error);
+    }
+  };
+
+  assert.match(await runProfile(['--case', 'bulk-write', '--reads', 'invalid']), /--reads must be none or measure/u);
+  assert.match(
+    await runProfile(['--case', 'same-length', '--reads', 'none']),
+    /--reads only applies to --case bulk-write/u,
+  );
+  assert.match(
+    await runProfile(['--case', 'bulk-write', '--reads', 'none']),
+    /missing\.tgz/u,
+    'none is accepted and proceeds to the artifact check',
+  );
+  assert.match(
+    await runProfile(['--case', 'bulk-write', '--publication-path', 'invalid']),
+    /--publication-path must be engine or scene/u,
+  );
+  assert.match(
+    await runProfile(['--case', 'same-length', '--publication-path', 'scene']),
+    /--publication-path only applies to --case bulk-write/u,
+  );
+  assert.match(
+    await runProfile(['--case', 'bulk-write', '--publication-path', 'scene']),
+    /missing\.tgz/u,
+    'scene is accepted and proceeds to the artifact check',
+  );
+
+  const { stdout } = await execute(process.execPath, [
+    workflowScript,
+    'show',
+    'benchmark:edit-sized-publication-profile',
+  ]);
+  assert.match(stdout, /--reads none\|measure/u);
+  assert.match(stdout, /--publication-path engine\|scene/u);
+  assert.match(stdout, /Post-timing correctness reads are counted separately/u);
 });
 
 test('treats Vitexec browser and injected-module errors as workflow failures', () => {
@@ -119,6 +173,9 @@ test('routes package Labs by event and one explicit pull-request label', () => {
   assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:assignment'] }), 'assignment');
   assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:spans'] }), 'spans');
   assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:edit-sized'] }), 'edit-sized');
+  assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:multi-owner'] }), 'multi-owner');
+  assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:frontier'] }), 'frontier');
+  assert.equal(selectPackageLabsSuite({ eventName: 'pull_request', labels: ['benchmark:adapters'] }), 'adapters');
   assert.equal(
     selectPackageLabsSuite({
       eventName: 'pull_request',
@@ -192,6 +249,57 @@ test('installs the optional peers exercised by installed-package Labs', () => {
     three: '0.185.1',
     typegpu: '0.12.5',
   });
+});
+
+test('installs the adapter peers the benchmark workspace pins, plus the declared Fiber 9 minimum', async () => {
+  const installedVersion = async (name: string) =>
+    (
+      JSON.parse(
+        await readFile(fileURLToPath(new URL(`../node_modules/${name}/package.json`, import.meta.url)), 'utf8'),
+      ) as { version: string }
+    ).version;
+  const pinned = installedAdapterDependencies('file:archives/glyph.tgz', 'pinned');
+  for (const name of [
+    '@react-three/fiber',
+    '@react-three/test-renderer',
+    'vue',
+    '@tresjs/core',
+    'happy-dom',
+  ] as const) {
+    assert.equal(pinned[name], await installedVersion(name), `${name} must match the benchmark workspace pin`);
+  }
+  assert.deepEqual(installedAdapterDependencies('file:archives/glyph.tgz', 'v9'), {
+    ...installedPackageDependencies('file:archives/glyph.tgz'),
+    '@react-three/fiber': '9.7.0',
+    '@react-three/test-renderer': '9.1.1',
+  });
+  const glyphManifest = JSON.parse(
+    await readFile(fileURLToPath(new URL('../../packages/glyph/package.json', import.meta.url)), 'utf8'),
+  ) as { peerDependencies: Record<string, string> };
+  assert.match(
+    glyphManifest.peerDependencies['@react-three/fiber']!,
+    /^>=9\.7\.0 /u,
+    'v9 rows run the declared minimum',
+  );
+});
+
+test('leaves the standalone adapters suite out of full', async () => {
+  assert.deepEqual(
+    fullSuiteBenchFiles([
+      { label: 'package/common.bench.ts', source: "group('common @smoke', () => {});" },
+      { label: 'package/adapters.bench.ts', source: "group('React @adapters', () => {});" },
+    ]),
+    ['package/common.bench.ts'],
+  );
+  const labs = fileURLToPath(new URL('../labs/', import.meta.url));
+  const labels = (await readdir(labs, { recursive: true })).filter((label) => label.endsWith('.bench.ts')).sort();
+  const files = await Promise.all(
+    labels.map(async (label) => ({ label, source: await readFile(join(labs, label), 'utf8') })),
+  );
+  assert.deepEqual(
+    fullSuiteBenchFiles(files),
+    labels.filter((label) => label !== join('package', 'adapters.bench.ts')),
+  );
 });
 
 test('selects and releases an available loopback port for private Vite servers', async () => {

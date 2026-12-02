@@ -2,15 +2,16 @@
 
 import type { MsdfOptions } from '../internal/msdf-contract.js';
 import type { SlugOptions } from '../internal/slug-contract.js';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { RasterBakePlan } from '../bake.js';
 import type { UnicodeRange } from '../font-baker/index.js';
-import { normalizeUnicodeRanges } from '../internal/font-selection.js';
-import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
+import { GlyphError } from '../glyph-error.js';
+import { normalizeLayoutFeatures, normalizeUnicodeRanges } from '../internal/font-selection.js';
+import { assertDistinctInputOutputs, isMissing, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import {
   bakeFont,
@@ -63,13 +64,21 @@ export async function runCli(
     return 0;
   }
   try {
-    if (parsed.direct !== undefined) {
-      const report = await bakeDirect(parsed.direct, io);
+    const { direct } = parsed;
+    if (direct !== undefined) {
+      const report = await bakeDirect(direct, io).catch((error: unknown) => {
+        throw outputFailure(error, direct) ?? error;
+      });
       if (report === undefined) return 0;
       if (parsed.json) io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
       else {
-        io.stdout.write(`${parsed.direct.input} -> ${parsed.direct.output}\n`);
+        io.stdout.write(`${direct.input} -> ${direct.output}\n`);
         io.stdout.write(`Baked 1 font in ${report.execution.timingsMs.total.toFixed(2)} ms.\n`);
+      }
+      for (const warning of report.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}\n`);
+      const missing = report.preparation?.missingLayoutFeatures;
+      if (missing !== undefined) {
+        io.stderr.write(`--layout-features the font does not have, ignored: ${missing.join(', ')}\n`);
       }
       return 0;
     }
@@ -151,16 +160,16 @@ function parseGlyphArguments(argv: readonly string[]): GlyphArguments {
   let json = false;
   let unicodeSet = false;
   let help = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]!;
+  const cursor = new ArgumentCursor(argv);
+  for (let argument = cursor.next(); argument !== undefined; argument = cursor.next()) {
     if (argument === '--help' || argument === '-h') {
       help = true;
     } else if (argument === '--font-face-index') {
       if (fontFaceIndexSet) throw new TypeError('--font-face-index may be provided only once');
       fontFaceIndexSet = true;
-      fontFaceIndex = nonnegativeInteger(valueAfter(argv, ++index, argument), argument);
+      fontFaceIndex = nonnegativeInteger(cursor.value(argument), argument);
     } else if (argument === '--name') {
-      names.push(valueAfter(argv, ++index, argument));
+      names.push(cursor.value(argument));
     } else if (argument === '--json') {
       json = true;
     } else if (argument === '--unicode-set') {
@@ -177,6 +186,7 @@ function parseGlyphArguments(argv: readonly string[]): GlyphArguments {
 }
 
 async function inspectGlyphs(options: GlyphArguments): Promise<readonly GlyphRecord[]> {
+  await assertReadableInput(options.input);
   let inspection;
   try {
     inspection = await inspectFont({ input: options.input, fontFaceIndex: options.fontFaceIndex });
@@ -255,10 +265,10 @@ interface DirectBakeArguments {
   readonly slug: boolean;
   readonly slugOptions?: SlugOptions;
   readonly unicodeRanges?: readonly UnicodeRange[];
+  readonly layoutFeatures?: readonly string[];
   readonly check: boolean;
   readonly split: boolean;
   readonly force: boolean;
-  readonly yes: boolean;
 }
 
 /** Derives a URL-safe core name such as `My Font.ttf` -> `my-font.glb`. */
@@ -288,75 +298,72 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
   let outlines = false;
   let split = false;
   let force = false;
-  let yes = false;
   let bitmapStrikes: readonly [number, ...number[]] | undefined;
   let msdf = false;
   let msdfOptions: MsdfOptions | undefined;
   let slug = false;
   let slugOptions: SlugOptions | undefined;
   let unicodeRanges: readonly UnicodeRange[] | undefined;
+  let layoutFeaturesSet = false;
+  let layoutFeatures: readonly string[] | undefined;
   let check = false;
   let json = false;
   let help = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]!;
+  const cursor = new ArgumentCursor(argv);
+  for (let argument = cursor.next(); argument !== undefined; argument = cursor.next()) {
     if (argument === '--help' || argument === '-h') {
       help = true;
     } else if (argument === '--json') {
       json = true;
     } else if (argument === '--project-root') {
-      projectRoot = valueAfter(argv, ++index, argument);
+      projectRoot = cursor.value(argument);
     } else if (argument === '--output-root') {
-      outputRoot = valueAfter(argv, ++index, argument);
+      outputRoot = cursor.value(argument);
     } else if (argument === '--entry') {
-      entries.push(valueAfter(argv, ++index, argument));
+      entries.push(cursor.value(argument));
     } else if (argument === '--asset-root') {
-      assetRoots.push(valueAfter(argv, ++index, argument));
+      assetRoots.push(cursor.value(argument));
     } else if (argument === '--input') {
-      input = uniqueValue(input, valueAfter(argv, ++index, argument), argument);
+      input = uniqueValue(input, cursor.value(argument), argument);
     } else if (argument === '--output') {
-      output = uniqueValue(output, valueAfter(argv, ++index, argument), argument);
+      output = uniqueValue(output, cursor.value(argument), argument);
     } else if (argument === '--glyph-map') {
-      glyphMap = uniqueValue(glyphMap, valueAfter(argv, ++index, argument), argument);
+      glyphMap = uniqueValue(glyphMap, cursor.value(argument), argument);
     } else if (argument === '--font-face-index') {
       if (fontFaceIndexSet) throw new TypeError('--font-face-index may be provided only once');
       fontFaceIndexSet = true;
-      fontFaceIndex = nonnegativeInteger(valueAfter(argv, ++index, argument), argument);
+      fontFaceIndex = nonnegativeInteger(cursor.value(argument), argument);
     } else if (argument === '--outlines') {
       if (outlines) throw new TypeError('--outlines may be provided only once');
       outlines = true;
     } else if (argument === '--bitmap') {
       if (bitmapStrikes !== undefined) throw new TypeError('--bitmap may be provided only once');
-      bitmapStrikes = bitmapStrikeList(valueAfter(argv, ++index, argument));
+      bitmapStrikes = bitmapStrikeList(cursor.value(argument));
     } else if (argument === '--msdf') {
       if (msdf) throw new TypeError('--msdf may be provided only once');
       msdf = true;
-      // The settings are optional and follow the flag, the way --bitmap's
-      // strike list does. Anything beginning with a dash is the next flag, so a
-      // bare --msdf keeps meaning "the defaults".
-      const next = argv[index + 1];
-      if (next !== undefined && !next.startsWith('-')) {
-        msdfOptions = parseMsdfOptions(argv[++index]!);
-      }
+      // A bare --msdf keeps meaning "the defaults".
+      const settings = cursor.optionalValue();
+      if (settings !== undefined) msdfOptions = parseMsdfOptions(settings);
     } else if (argument === '--slug') {
       if (slug) throw new TypeError('--slug may be provided only once');
       slug = true;
-      // Optional settings follow the flag exactly as --msdf's do.
-      const nextSlugArgument = argv[index + 1];
-      if (nextSlugArgument !== undefined && !nextSlugArgument.startsWith('-')) {
-        slugOptions = parseSlugOptions(argv[++index]!);
-      }
+      const settings = cursor.optionalValue();
+      if (settings !== undefined) slugOptions = parseSlugOptions(settings);
     } else if (argument === '--unicodes') {
       if (unicodeRanges !== undefined) throw new TypeError('--unicodes may be provided only once');
-      unicodeRanges = parseUnicodeSet(valueAfter(argv, ++index, argument));
+      unicodeRanges = parseUnicodeSet(cursor.value(argument));
+    } else if (argument === '--layout-features') {
+      if (layoutFeaturesSet) throw new TypeError('--layout-features may be provided only once');
+      layoutFeaturesSet = true;
+      // A removal token such as `-liga` starts with a dash; only another `--` option ends a separate value.
+      layoutFeatures = parseLayoutFeatures(cursor.value(argument, 'single-dash'));
     } else if (argument === '--check') {
       check = true;
     } else if (argument === '--split') {
       split = true;
     } else if (argument === '--force') {
       force = true;
-    } else if (argument === '--yes') {
-      yes = true;
     } else {
       throw new TypeError(`Unknown argument: ${argument}`);
     }
@@ -370,10 +377,10 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
     msdf ||
     slug ||
     unicodeRanges !== undefined ||
+    layoutFeaturesSet ||
     check ||
     split ||
     force ||
-    yes ||
     fontFaceIndexSet;
   const projectSelected =
     projectRoot !== undefined || outputRoot !== undefined || entries.length !== 0 || assetRoots.length !== 0;
@@ -403,10 +410,10 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
             slug,
             ...(slugOptions === undefined ? {} : { slugOptions }),
             ...(unicodeRanges === undefined ? {} : { unicodeRanges }),
+            ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
             check,
             split,
             force,
-            yes,
           },
         }
       : {}),
@@ -448,11 +455,23 @@ function parseUnicodeSet(value: string): readonly UnicodeRange[] {
   return normalizeUnicodeRanges(ranges);
 }
 
+function parseLayoutFeatures(value: string): readonly string[] {
+  return normalizeLayoutFeatures(value.split(','), '--layout-features');
+}
+
 async function bakeDirect(
   options: DirectBakeArguments,
   io: { readonly stdout: { write(text: string): unknown } },
 ): Promise<NodeFontBakeReport | undefined> {
+  await assertReadableInput(options.input);
   const { plans, resolved } = await directRasterPlans(options);
+  if (options.check) {
+    // Nothing to compare against is a stale result, and a bake could not change that.
+    await assertCheckedFile(options.output, 'STALE_OUTPUT', 'no font exists at the requested output');
+    if (options.glyphMap !== undefined) {
+      await assertCheckedFile(options.glyphMap, 'STALE_GLYPH_MAP', 'no glyph map exists at the requested path');
+    }
+  }
   if (!options.check && !options.force) {
     const freshness = await fontIsUpToDate({
       output: options.output,
@@ -460,6 +479,7 @@ async function bakeDirect(
       fontFaceIndex: options.fontFaceIndex,
       outlines: options.outlines,
       ...(options.unicodeRanges === undefined ? {} : { unicodeRanges: options.unicodeRanges }),
+      ...(options.layoutFeatures === undefined ? {} : { layoutFeatures: options.layoutFeatures }),
       rasters: resolved.map((plan) => ({
         rasterKey: plan.rasterKey,
         kind: plan.baker.kind,
@@ -486,6 +506,7 @@ async function bakeDirect(
       output,
       font: { fontFaceIndex: options.fontFaceIndex, outlines: options.outlines },
       ...(options.unicodeRanges === undefined ? {} : { unicodeRanges: options.unicodeRanges }),
+      ...(options.layoutFeatures === undefined ? {} : { layoutFeatures: options.layoutFeatures }),
       rasters: plans,
     });
     if (options.check) {
@@ -519,6 +540,90 @@ async function bakeDirect(
     return staged ? reportWithPublishedOutput(report, output, options.output, 0) : report;
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });
+  }
+}
+
+/**
+ * Opens the font named by `--input` before any bake work, so a missing, unreadable or directory path is reported as
+ * the caller's mistake on one line instead of surfacing as a file-system stack from deep inside the bake.
+ */
+async function assertReadableInput(input: string): Promise<void> {
+  let handle;
+  try {
+    handle = await open(input, 'r');
+  } catch (error) {
+    const problem = fileSystemProblem(error);
+    if (problem === undefined) throw error;
+    throw new NodeBakeError('INPUT_UNREADABLE', `cannot read the font input: ${problem}`, input, { cause: error });
+  }
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new NodeBakeError('INPUT_UNREADABLE', 'cannot read the font input: it is not a file', input);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Reports a file-system failure writing a caller-named output (or creating its directory or its temporary sibling) as
+ * `OUTPUT_UNWRITABLE` on that output. Any other failure, including one at a path the caller did not name, is returned
+ * as `undefined` and keeps its stack.
+ */
+function outputFailure(error: unknown, options: DirectBakeArguments): NodeBakeError | undefined {
+  const problem = fileSystemProblem(error);
+  const failedPath = (error as { readonly path?: unknown }).path;
+  if (problem === undefined || typeof failedPath !== 'string') return undefined;
+  const failed = resolve(failedPath);
+  if (failed === resolve(options.input)) return undefined;
+  for (const output of [options.output, options.glyphMap]) {
+    if (output === undefined) continue;
+    const directory = dirname(resolve(output));
+    // The output itself, a temporary or backup file beside it, or a directory on the way to it (named, as the
+    // others are not worth naming).
+    const beside = dirname(failed) === directory;
+    if (beside || directory === failed || directory.startsWith(`${failed}${sep}`)) {
+      const at = beside ? '' : ` at ${failedPath}`;
+      return new NodeBakeError('OUTPUT_UNWRITABLE', `cannot write the output: ${problem}${at}`, output, {
+        cause: error,
+      });
+    }
+  }
+  return undefined;
+}
+
+/** Describes the file-system error codes a caller's path can cause; anything else is not the caller's to fix. */
+function fileSystemProblem(error: unknown): string | undefined {
+  if (!(error instanceof Error) || !('code' in error)) return undefined;
+  switch (error.code) {
+    case 'ENOENT':
+      return 'no such file or directory';
+    case 'ENOTDIR':
+      return 'a parent path is not a directory';
+    case 'EISDIR':
+      return 'it is a directory';
+    case 'EACCES':
+    case 'EPERM':
+      return 'permission denied';
+    case 'EROFS':
+      return 'read-only file system';
+    case 'ENOSPC':
+      return 'no space left on device';
+    default:
+      return undefined;
+  }
+}
+
+async function assertCheckedFile(
+  path: string,
+  reason: 'STALE_OUTPUT' | 'STALE_GLYPH_MAP',
+  message: string,
+): Promise<void> {
+  try {
+    await access(path);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+    throw new NodeBakeError(reason, `${message}; run without --check to create it`, path);
   }
 }
 
@@ -662,12 +767,65 @@ function positiveInteger(value: string, label: string): number {
   return parsed;
 }
 
-function valueAfter(argv: readonly string[], index: number, option: string): string {
-  const value = argv[index];
-  if (value === undefined || value.startsWith('-')) {
-    throw new TypeError(`${option} requires a value`);
+/**
+ * Walks one command's arguments. Every option that takes a value accepts it as the next argument (`--input font.ttf`)
+ * or after `=` in the same argument (`--input=font.ttf`). An inline value is taken verbatim, so it may begin with a
+ * dash; a separate value must not look like the next option. A flag given an inline value is rejected.
+ */
+class ArgumentCursor {
+  readonly #argv: readonly string[];
+  #index = -1;
+  #option: string | undefined;
+  #inline: string | undefined;
+
+  constructor(argv: readonly string[]) {
+    this.#argv = argv;
   }
-  return value;
+
+  /** Moves to the next argument and returns it, without any inline `=value`; `undefined` once all are read. */
+  next(): string | undefined {
+    if (this.#inline !== undefined) throw new TypeError(`${this.#option} does not take a value`);
+    this.#index += 1;
+    const argument = this.#argv[this.#index];
+    const separator = argument?.startsWith('--') === true ? argument.indexOf('=') : -1;
+    this.#option = separator < 0 ? argument : argument!.slice(0, separator);
+    this.#inline = separator < 0 ? undefined : argument!.slice(separator + 1);
+    return this.#option;
+  }
+
+  /**
+   * The current option's required value. A separate value starting with `-` is the next option, unless `dashes` is
+   * `'single-dash'`, for values such as `-liga` where only a `--` argument is.
+   */
+  value(option: string, dashes: 'none' | 'single-dash' = 'none'): string {
+    const inline = this.#takeInline();
+    if (inline !== undefined) {
+      if (inline === '') throw new TypeError(`${option} requires a value`);
+      return inline;
+    }
+    const value = this.#argv[this.#index + 1];
+    if (value === undefined || value.startsWith(dashes === 'none' ? '-' : '--')) {
+      throw new TypeError(`${option} requires a value`);
+    }
+    this.#index += 1;
+    return value;
+  }
+
+  /** The current option's optional value: inline, or a following argument that does not start with `-`. */
+  optionalValue(): string | undefined {
+    const inline = this.#takeInline();
+    if (inline !== undefined) return inline;
+    const value = this.#argv[this.#index + 1];
+    if (value === undefined || value.startsWith('-')) return undefined;
+    this.#index += 1;
+    return value;
+  }
+
+  #takeInline(): string | undefined {
+    const inline = this.#inline;
+    this.#inline = undefined;
+    return inline;
+  }
 }
 
 async function packageVersion(): Promise<string> {
@@ -683,11 +841,24 @@ async function packageVersion(): Promise<string> {
 }
 
 function writeFailure(io: CliIo, error: unknown): void {
-  if (error instanceof NodeBakeError) {
-    io.stderr.write(`${error.reason}: ${error.message}${error.path === undefined ? '' : ` (${error.path})`}\n`);
+  const failure = bakeFailure(error);
+  if (failure !== undefined) {
+    io.stderr.write(`${failure.reason}: ${failure.message}${failure.path === undefined ? '' : ` (${failure.path})`}\n`);
   } else {
     io.stderr.write(`${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
   }
+}
+
+/**
+ * Every bake error class (`NodeBakeError`, the portable `FontBakeError`, the raster bakers' errors) is a `bake-failed`
+ * `GlyphError` carrying a `reason` code and, when one applies, a `path`. Those print as one `REASON: message (path)`
+ * line; anything else is unexpected and keeps its stack.
+ */
+function bakeFailure(error: unknown): { reason: string; message: string; path: string | undefined } | undefined {
+  if (!(error instanceof GlyphError) || error.code !== 'bake-failed') return undefined;
+  const { reason, path } = error as { readonly reason?: unknown; readonly path?: unknown };
+  if (typeof reason !== 'string') return undefined;
+  return { reason, message: error.message, path: typeof path === 'string' ? path : undefined };
 }
 
 function topLevelUsage(): string {
@@ -720,6 +891,8 @@ Options:
   --unicode-set          Emit a compressed set for glyph bake --unicodes
   -h, --help             Show this help
 
+An option's value may follow it as the next argument or after "=": --name=globe.
+
 Examples:
   glyph glyphs fa-solid-900.ttf --name globe --json
   glyph glyphs fa-solid-900.ttf --name globe --name earth-americas --unicode-set
@@ -733,7 +906,8 @@ function bakeUsage(): string {
 
 Bake one known font directly, or discover glyph.fontFace() declarations in a project.
 Direct options and discovery options cannot be mixed. With no bake options, discovery
-scans the current project and writes beside each source asset.
+scans the current project and writes beside each source asset. An option's value may
+follow it as the next argument or after "=": --layout-features=-liga.
 
 Direct font options:
   --input <path>         Source TTF, OTF, TTC, or OTC font
@@ -744,6 +918,16 @@ Direct font options:
   --unicodes <set>       Unicode set used to prepare a smaller source font
                         Example: U+0020-007E,U+00A0-00FF,U+4E00-9FFF
                         Selects code points, not raw glyph IDs
+  --layout-features <tokens>
+                        OpenType features to keep, comma-separated, with or without --unicodes
+                        Default: the common set (liga, kern, calt, frac, ccmp, locl, mark,
+                        vertical and complex-script features, ...); discretionary features such
+                        as smcp, onum, tnum, zero, ssXX and cvXX are dropped
+                        smcp or +smcp adds, -liga removes, * (first only) starts from every feature
+                        Examples: smcp,onum  *  *,-ss01,-ss02  -liga
+                        Features script shaping needs (ccmp, locl, rvrn, mark, mkmk, curs, rlig,
+                        rclt, complex-script features) cannot be removed. Text that enables a
+                        dropped feature throws where it is bound to the font
   --outlines             Also keep every glyph's outline, read with outlineAt() on glyphs() or readGlyphs()
 
 Raster options:
@@ -760,7 +944,6 @@ Packaging options:
   --split                Write each raster beside the core as <name>.<technique>.glb
                         Default packs every raster into the one output file
   --force                Always bake, skipping the up-to-date check
-  --yes                  Do not prompt before replacing an existing font
 
 Discovery options:
   --project-root <path>  Project root (default: current directory)
@@ -776,6 +959,7 @@ Output options:
 Examples:
   glyph bake --input Inter-Regular.ttf --output inter.font.glb --bitmap 16,32 --msdf --slug
   glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --msdf
+  glyph bake --input Inter-Regular.ttf --output inter-latin.font.glb --unicodes U+0020-007E --layout-features tnum,zero --msdf
   glyph bake --input fa-solid-900.ttf --output icons.font.glb --unicodes U+F000-F8FF --glyph-map icons.json --msdf
   glyph bake --input Inter-Regular.ttf --output inter-small.font.glb --msdf em-size=32
   glyph bake --project-root . --output-root public/generated

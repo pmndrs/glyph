@@ -66,7 +66,7 @@ export function realizeGeometry(drawGeometry: DrawGeometry, recordCount: number)
   return geometry;
 }
 
-/** Storage a draw geometry exposes by name but does not own: Codec buffers, transform tables, host glyph storage. */
+/** Storage a draw geometry exposes by name but does not own: Codec lanes, the transform table, detached glyph storage. */
 const sharedStorage = new WeakMap<THREE.BufferGeometry, [name: string, attribute: THREE.BufferAttribute][]>();
 
 export function attachSharedStorage(
@@ -81,7 +81,7 @@ export function attachSharedStorage(
 }
 
 /**
- * Three r186+ destroys the GPU buffer of every attribute on a disposed geometry, so a retired draw first detaches the
+ * Three r186+ releases the GPU buffer of every attribute on a disposed geometry, so a retiring draw first detaches the
  * shared storage that outlives it; storage retiring in the same publication stays attached and is released with it.
  */
 export function disposeDrawGeometry(
@@ -191,10 +191,12 @@ function typedGeometryArray(
 
 function unitQuad(): THREE.InstancedBufferGeometry {
   const geometry = new THREE.InstancedBufferGeometry();
+  // Shaders place the unit square with y pointing down and then negate y for Three, which mirrors it. The
+  // triangles are therefore wound clockwise here so the placed quads face the viewer (`FrontSide` draws them).
   geometry.setAttribute(
     'position',
-    new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0], 3),
+    new THREE.Float32BufferAttribute([0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0], 3),
   );
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1], 2));
   return geometry;
 }

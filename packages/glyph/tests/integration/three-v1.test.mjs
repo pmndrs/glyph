@@ -7,14 +7,17 @@ import {
   Constraints,
   createFontStack,
   glyph,
+  GlyphFontError,
   ParagraphLayout,
   TextStyle,
   txt,
   bitmap,
   msdf,
   slug,
+  span as semanticSpan,
 } from '@pmndrs/glyph';
 import { createFontLibrary, loadFont } from '../../dist/loader.js';
+import { FontFaceHandleStore } from '../../dist/font-face.js';
 import { GlyphHandleState } from '../../dist/internal/handle-state.js';
 import {
   defineThreeConfig,
@@ -32,10 +35,15 @@ import { decorationSchema, threeSystemBuffers } from '../../dist/three/codec.js'
 import { ThreeCommandBufferRenderer } from '../../dist/three/command-buffer-renderer.js';
 import { textShaperAbi } from '../../dist/text-shaper-abi.js';
 import { compileNodeMaterial } from '../support/node-material-shaders.mjs';
+import { assertCommitted, endRender, renderScene } from '../support/three-render.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const densityFontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url);
 const amiriFontUrl = new URL('../../../../benches/fixtures/rendering/amiri-bitmap-16.font.glb', import.meta.url);
+const crossSpaceFontUrl = new URL(
+  '../../../../benches/fixtures/rendering/cross-space-bitmap-16.font.glb',
+  import.meta.url,
+);
 const sourceSerifFontUrl = new URL(
   '../../../../benches/fixtures/rendering/source-serif-4-bitmap-16.font.glb',
   import.meta.url,
@@ -58,7 +66,57 @@ async function createThreeTestHandle(t, config = ThreeConfig) {
   return handle;
 }
 
-test('failed Glyph initialization retains one rejected operation until the module is replaced', async () => {
+function observeThreeRootPreparation(observe) {
+  return {
+    ...ThreeConfig,
+    root: {
+      create(context) {
+        return ThreeConfig.root.create({
+          ...context,
+          create(extension, options) {
+            const prepare = options.shape?.prepare;
+            return context.create(extension, {
+              ...options,
+              shape: {
+                ...options.shape,
+                prepare() {
+                  const prepared = prepare?.();
+                  observe(context.name);
+                  return prepared;
+                },
+              },
+            });
+          },
+        });
+      },
+    },
+  };
+}
+
+test('a failed root recipe preserves its error and can be retried before creating a planner', async (t) => {
+  const failure = new Error('deliberate root recipe failure');
+  let reject = true;
+  const three = await createThreeTestHandle(t, {
+    ...ThreeConfig,
+    root: {
+      create(context) {
+        if (context.name === 'recipe-failure' && reject) throw failure;
+        return ThreeConfig.root.create(context);
+      },
+    },
+  });
+  assert.throws(
+    () => three('recipe-failure'),
+    (error) => error === failure,
+  );
+  reject = false;
+  const root = three('recipe-failure');
+  assert.equal(root, three('recipe-failure'), 'retry interns the successfully constructed root');
+  root.dispose();
+  root.dispose();
+});
+
+test('a failed Glyph initialization is shared while in flight and retried by the next explicit call', async () => {
   const isolatedModule = await import(new URL('../../dist/glyph.js?failed-initialization', import.meta.url));
   const isolatedGlyph = isolatedModule.glyph;
   const invalidWasm = new Uint8Array([0]);
@@ -68,8 +126,10 @@ test('failed Glyph initialization retains one rejected operation until the modul
   await assert.rejects(firstInit, WebAssembly.CompileError);
 
   const repeatedInit = isolatedGlyph.init({ wasm: invalidWasm });
-  assert.equal(repeatedInit, firstInit, 'a rejected initialization cannot start another Wasm engine implicitly');
+  assert.notEqual(repeatedInit, firstInit, 'an explicit call after a rejection starts a new attempt');
   await assert.rejects(repeatedInit, WebAssembly.CompileError);
+  await assert.rejects(firstInit, WebAssembly.CompileError, 'the first promise stays rejected');
+  assert.equal(isolatedGlyph.initialized, false);
 });
 
 test('one initialized Glyph runtime creates independent named Three handles over immutable root fonts', async () => {
@@ -243,10 +303,40 @@ test('host topology authority refreshes metadata and rejects changed scope or st
   try {
     scene.updateMatrixWorld(true);
     assert.equal(frames.at(-1).retained, undefined, 'cold publication has no accepted topology');
+    const initialDraw = rootDraws(scene)[0];
+    const initialOrigin = initialDraw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id));
+    const initialOriginValues = Array.from(initialOrigin.array);
+    const initialColor = initialDraw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.color.id));
+    const initialPage = initialDraw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.page.id));
+    const initialColorValues = Array.from(initialColor.array);
+    const initialPageValues = Array.from(initialPage.array);
+    initialColor.clearUpdateRanges();
+    initialPage.clearUpdateRanges();
+    let originDisposals = 0;
+    initialOrigin.addEventListener('dispose', () => {
+      originDisposals += 1;
+    });
     const calls = spanCalls;
     label.text = '12,345';
     scene.updateMatrixWorld(true);
     assert.deepEqual(frames.at(-1), { kind: 'replace', retained: true });
+    assert.equal(rootDraws(scene)[0], initialDraw, 'retained publication keeps the accepted draw');
+    assert.equal(
+      rootDraws(scene)[0].geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id)),
+      initialOrigin,
+      'retained publication keeps the accepted origin storage',
+    );
+    assert.notDeepEqual(
+      Array.from(initialOrigin.array),
+      initialOriginValues,
+      'retained patches update accepted host bytes',
+    );
+    assert.ok(initialOrigin.updateRanges.length > 0, 'retained patches offer updated host bytes for upload');
+    assert.deepEqual(Array.from(initialColor.array), initialColorValues, 'digit replacement preserves color bytes');
+    assert.deepEqual(Array.from(initialPage.array), initialPageValues, 'digit replacement preserves page bytes');
+    assert.equal(initialColor.updateRanges.length, 0, 'equal color bytes need no retained upload range');
+    assert.equal(initialPage.updateRanges.length, 0, 'equal page bytes need no retained upload range');
+    assert.equal(originDisposals, 0, 'retained publication does not retire accepted storage');
     assert.ok(spanCalls > calls, 'complete fresh metadata still passes through custom schema callbacks');
     const acceptedDraw = rootDraws(scene)[0];
     acceptedDraw.removeFromParent();
@@ -254,6 +344,7 @@ test('host topology authority refreshes metadata and rejects changed scope or st
     scene.updateMatrixWorld(true);
     assert.equal(frames.at(-1).retained, true);
     assert.equal(rootDraws(scene)[0], acceptedDraw, 'metadata update restores a detached accepted host mesh');
+    assert.equal(originDisposals, 0, 'another retained publication keeps the accepted storage live');
     const acceptedCount = frames.length;
     assert.throws(() => {
       label.constraints = { width: { mode: 'exact', size: NaN } };
@@ -270,6 +361,12 @@ test('host topology authority refreshes metadata and rejects changed scope or st
     label.text = 'a long paragraph that forces larger instance storage '.repeat(16);
     scene.updateMatrixWorld(true);
     assert.equal(frames.at(-1).retained, undefined, 'count and storage replacement revoke topology authority');
+    assert.notEqual(
+      rootDraws(scene)[0].geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id)),
+      initialOrigin,
+      'storage replacement installs a new origin binding',
+    );
+    assert.equal(originDisposals, 1, 'storage replacement retires the superseded origin exactly once');
   } finally {
     label.dispose();
     group.dispose();
@@ -566,6 +663,761 @@ test('Text renderOrder ranks grouped paragraphs while standalone Text keeps Thre
   font.dispose();
 });
 
+test('last Text removal retains its prepared font stack until publication or root teardown', async (t) => {
+  for (const published of [false, true]) {
+    for (const publishRemoval of [false, true]) {
+      await t.test(
+        `${published ? 'published' : 'unpublished'} / ${publishRemoval ? 'publish removal' : 'teardown'}`,
+        async (caseContext) => {
+          const three = await createThreeTestHandle(caseContext);
+          const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+          const text = three.createText({ font, text: 'retained font owner' });
+          const scene = new THREE.Scene();
+          scene.add(text);
+          assert.ok(text.measure().glyphCount > 0, 'the paragraph is prepared before disposal');
+          if (published) scene.updateMatrixWorld(true);
+          const disposeFontStack = GlyphHandleState.prototype.disposeFontStack;
+          let releases = 0;
+          GlyphHandleState.prototype.disposeFontStack = function (...args) {
+            const result = disposeFontStack.apply(this, args);
+            releases += 1;
+            return result;
+          };
+          try {
+            text.dispose();
+            font.dispose();
+            assert.equal(text.disposed, true);
+            assert.throws(() => text.measure(), /disposed/u);
+            assert.equal(releases, 0, 'queued Rust removal still protects the font stack');
+            text.dispose();
+            assert.equal(releases, 0, 'repeated Text disposal does not release the pending claim');
+            if (publishRemoval) {
+              glyph.shape();
+              assert.equal(rootDraws(scene).length, 0, 'the accepted empty frame removes the last label');
+              assert.ok(releases > 0, 'publication retires the registration before root teardown');
+            }
+            three.dispose();
+            assert.ok(releases > 0, 'publication or teardown releases the actual Rust registration');
+            const terminalReleases = releases;
+            three.dispose();
+            assert.equal(releases, terminalReleases, 'repeated teardown releases no second claim');
+          } finally {
+            GlyphHandleState.prototype.disposeFontStack = disposeFontStack;
+            three.dispose();
+            font.dispose();
+          }
+        },
+      );
+    }
+  }
+});
+
+test('Three sibling rank changes publish complete order transactions over prepared content', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const first = three.createText({ font, text: 'A' });
+  const second = three.createText({ font, text: 'B' });
+  const third = three.createText({ font, text: 'C' });
+  first.position.x = 10;
+  second.position.x = 20;
+  third.position.x = 30;
+  group.add(first, second);
+  scene.add(group);
+  const coldScene = new THREE.Scene();
+  const coldGroup = coldThree.createTextGroup();
+  const coldTexts = [];
+  coldScene.add(coldGroup);
+
+  const renderedParagraphXs = (targetScene) => {
+    const draws = rootDraws(targetScene);
+    assert.equal(draws.length, 1, 'the fixture keeps one compatible aggregate draw');
+    const draw = draws[0];
+    const start = draw.userData.pmndrsGlyphRunStart;
+    const transformIndices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
+    const transforms = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
+    const result = [];
+    for (let index = 0; index < draw.geometry.instanceCount; index += 1) {
+      const transform = transformIndices.getX(start + index);
+      const x = transforms.array[transform * 16 + 12];
+      if (!Object.is(result.at(-1), x)) result.push(x);
+    }
+    return result;
+  };
+  const compareWithCold = (entries, context) => {
+    for (const [index, entry] of entries.entries()) entry.text.renderOrder = index;
+    scene.updateMatrixWorld(true);
+    coldGroup.remove(...coldTexts);
+    for (const cold of coldTexts.splice(0)) cold.dispose();
+    for (const [index, { text, x, material }] of entries.entries()) {
+      const cold = coldThree.createText({
+        font,
+        text: text.text,
+        style: text.style,
+        ...(material === undefined ? {} : { material }),
+      });
+      cold.position.x = x;
+      cold.renderOrder = index;
+      coldGroup.add(cold);
+      coldTexts.push(cold);
+    }
+    coldScene.updateMatrixWorld(true);
+    assertCommitted(group, `${context} retained publication succeeds`);
+    assertCommitted(coldGroup, `${context} cold publication succeeds`);
+    assert.deepEqual(
+      renderedParagraphXs(scene),
+      entries.map(({ x }) => x),
+      `${context} renderer order follows complete explicit child ranks`,
+    );
+    assert.deepEqual(renderedParagraphXs(scene), renderedParagraphXs(coldScene), `${context} renderer matches cold`);
+    const renderedColors = (targetScene) =>
+      rootDraws(targetScene).map((draw) => {
+        const color = draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.color.id));
+        const start = draw.userData.pmndrsGlyphRunStart * color.itemSize;
+        return Array.from(color.array.subarray(start, start + draw.geometry.instanceCount * color.itemSize));
+      });
+    assert.deepEqual(renderedColors(scene), renderedColors(coldScene), `${context} published paint matches cold`);
+    for (const [index, entry] of entries.entries()) {
+      assert.equal(entry.text.text, coldTexts[index].text, `${context} text ${String(index)}`);
+      assertPublicSemanticLayoutEqual(entry.text, coldTexts[index], `${context} layout ${String(index)}`);
+    }
+  };
+
+  try {
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: first, x: 10 },
+        { text: second, x: 20 },
+      ],
+      'initial A/B',
+    );
+
+    group.remove(first, second);
+    group.add(second, first);
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: second, x: 20 },
+        { text: first, x: 10 },
+      ],
+      'reused A/B swap',
+    );
+
+    group.remove(second, first);
+    group.add(third, second, first);
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: third, x: 30 },
+        { text: second, x: 20 },
+        { text: first, x: 10 },
+      ],
+      'insert at beginning',
+    );
+
+    group.remove(second);
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: third, x: 30 },
+        { text: first, x: 10 },
+      ],
+      'middle removal',
+    );
+    group.remove(third, first);
+    group.add(second, third, first);
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: second, x: 20 },
+        { text: third, x: 30 },
+        { text: first, x: 10 },
+      ],
+      'removed sibling reinserted at beginning',
+    );
+
+    first.text = 'Alpha edited';
+    group.remove(second, third, first);
+    group.add(first, second, third);
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: first, x: 10 },
+        { text: second, x: 20 },
+        { text: third, x: 30 },
+      ],
+      'mixed text edit and swap',
+    );
+
+    first.style = { color: '#00ff00', fontSize: 24 };
+    compareWithCold(
+      [
+        { text: third, x: 30 },
+        { text: first, x: 10 },
+        { text: second, x: 20 },
+      ],
+      'prepared paint and metrics with sibling rank changes',
+    );
+
+    compareWithCold(
+      [
+        { text: first, x: 10 },
+        { text: second, x: 20 },
+        { text: third, x: 30 },
+      ],
+      'painted sibling order restored before rejection',
+    );
+
+    let rejectMaterial = true;
+    const rejection = new Error('deliberate reordered publication rejection');
+    const material = defineTextMaterial((context) => {
+      if (rejectMaterial) throw rejection;
+      return context.createDefaultMaterial();
+    });
+    first.set({ material, text: 'Alpha recovered' });
+    group.remove(first, second, third);
+    group.add(third, first, second);
+    scene.updateMatrixWorld(true);
+    assert.throws(
+      () => endRender(scene),
+      (error) => error === rejection,
+      'the render throws the raw renderer error',
+    );
+    assert.deepEqual(renderedParagraphXs(scene), [10, 20, 30], 'rejection preserves the last accepted renderer order');
+    assert.equal(first.measure().glyphCount, 15, 'rejection retains the setter-prepared semantic revision');
+
+    rejectMaterial = false;
+    first.set({ material: undefined });
+    scene.updateMatrixWorld(true);
+    compareWithCold(
+      [
+        { text: third, x: 30 },
+        { text: first, x: 10 },
+        { text: second, x: 20 },
+      ],
+      'reorder recovery',
+    );
+  } finally {
+    scene.remove(group);
+    group.remove(first, second, third);
+    first.dispose();
+    second.dispose();
+    third.dispose();
+    group.dispose();
+    coldGroup.remove(...coldTexts);
+    for (const cold of coldTexts) cold.dispose();
+    coldGroup.dispose();
+    font.dispose();
+  }
+});
+
+test('a staged Three root rejects later-root assignment and disposal until its frame is consumed', async (t) => {
+  let onLaterRootPrepare;
+  const three = await createThreeTestHandle(
+    t,
+    observeThreeRootPreparation((name) => {
+      if (name === 'staged-owner-b') onLaterRootPrepare?.();
+    }),
+  );
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const disposedFont = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  disposedFont.dispose();
+  t.after(() => font.dispose());
+  const rootA = three('staged-owner-a');
+  const rootB = three('staged-owner-b');
+  const coldRoot = coldThree('staged-owner-a');
+  const scene = new THREE.Scene();
+  const coldScene = new THREE.Scene();
+  const first = rootA.createText({ font, text: 'alpha staged' });
+  const survivor = rootA.createText({ font, text: 'survivor staged' });
+  const trigger = rootB.createText({ font, text: 'later root' });
+  const coldFirst = coldRoot.createText({ font, text: 'alpha staged' });
+  const coldSurvivor = coldRoot.createText({ font, text: 'survivor staged' });
+  first.position.x = coldFirst.position.x = 10;
+  survivor.position.x = coldSurvivor.position.x = 20;
+  scene.add(first, survivor, trigger);
+  coldScene.add(coldFirst, coldSurvivor);
+  const rendererSnapshot = (targetScene) =>
+    rootDraws(targetScene, 'staged-owner-a').map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+  const compareAcceptedWithCold = (context) => {
+    scene.updateMatrixWorld(true);
+    coldScene.updateMatrixWorld(true);
+    assert.deepEqual(rendererSnapshot(scene), rendererSnapshot(coldScene), `${context} renderer output`);
+    assertPublicSemanticLayoutEqual(survivor, coldSurvivor, `${context} survivor layout`);
+    if (!first.disposed) assertPublicSemanticLayoutEqual(first, coldFirst, `${context} first layout`);
+  };
+
+  try {
+    const stagedMeasurement = first.measure();
+    let assignmentError;
+    let assignmentRead;
+    onLaterRootPrepare = () => {
+      try {
+        first.text = 'late assignment';
+      } catch (error) {
+        assignmentError = error;
+      }
+      assignmentRead = first.measure();
+    };
+    glyph.shape();
+    assert.match(String(assignmentError), /renderer publication is staged/u);
+    assert.equal(first.text, 'alpha staged', 'the rejected setter preserves authored state');
+    assert.equal(assignmentRead, stagedMeasurement, 'the rejected setter preserves the prepared measurement');
+    compareAcceptedWithCold('staged assignment rejection');
+
+    onLaterRootPrepare = undefined;
+    first.text = 'late assignment';
+    coldFirst.text = 'late assignment';
+    assertPublicSemanticLayoutEqual(first, coldFirst, 'assignment retry immediate prepared read');
+    glyph.shape();
+    compareAcceptedWithCold('assignment retry');
+
+    survivor.text = 'survivor before invalid font';
+    coldSurvivor.text = 'survivor before invalid font';
+    trigger.text = 'later root invalid font trigger';
+    const beforeInvalidFont = first.measure();
+    let invalidFontError;
+    onLaterRootPrepare = () => {
+      try {
+        first.set({ font: disposedFont });
+      } catch (error) {
+        invalidFontError = error;
+      }
+    };
+    glyph.shape();
+    assert.match(String(invalidFontError), /renderer publication is staged/u);
+    assert.equal(first.measure(), beforeInvalidFont, 'the ownership gate runs before invalid-font normalization');
+    onLaterRootPrepare = undefined;
+    assert.throws(
+      () => first.set({ font: disposedFont }),
+      /font has been disposed/u,
+      'after settlement the same assignment reaches its ordinary font boundary',
+    );
+    compareAcceptedWithCold('staged invalid-font rejection');
+
+    survivor.text = 'survivor before disposal';
+    coldSurvivor.text = 'survivor before disposal';
+    trigger.text = 'later root disposal trigger';
+    const beforeDisposal = first.measure();
+    let disposalError;
+    let disposalRead;
+    onLaterRootPrepare = () => {
+      try {
+        first.dispose();
+      } catch (error) {
+        disposalError = error;
+      }
+      disposalRead = first.measure();
+    };
+    glyph.shape();
+    assert.match(String(disposalError), /renderer publication is staged/u);
+    assert.equal(first.disposed, false, 'the rejected disposal leaves the public Text live');
+    assert.equal(disposalRead, beforeDisposal, 'the rejected disposal preserves immediate prepared reads');
+    compareAcceptedWithCold('staged disposal rejection');
+
+    onLaterRootPrepare = undefined;
+    first.dispose();
+    coldFirst.dispose();
+    assert.equal(first.disposed, true, 'disposal retries after the staged frame is consumed');
+    glyph.shape();
+    compareAcceptedWithCold('disposal retry removal');
+  } finally {
+    onLaterRootPrepare = undefined;
+    first.dispose();
+    survivor.dispose();
+    trigger.dispose();
+    coldFirst.dispose();
+    coldSurvivor.dispose();
+  }
+});
+
+test('TextGroup batching rejects before desired state changes while its root publication is staged', async (t) => {
+  let onLaterRootPrepare;
+  const three = await createThreeTestHandle(
+    t,
+    observeThreeRootPreparation((name) => {
+      if (name === 'staged-batching-b') onLaterRootPrepare?.();
+    }),
+  );
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const rootA = three('staged-batching-a');
+  const rootB = three('staged-batching-b');
+  const coldRoot = coldThree('staged-batching-a');
+  const scene = new THREE.Scene();
+  const coldScene = new THREE.Scene();
+  const group = rootA.createTextGroup({ batching: 'shared' });
+  const coldGroup = coldRoot.createTextGroup({ batching: 'shared' });
+  const grouped = rootA.createText({ font, text: 'grouped accepted' });
+  const standalone = rootA.createText({ font, text: 'standalone accepted' });
+  const trigger = rootB.createText({ font, text: 'later batching root' });
+  const coldGrouped = coldRoot.createText({ font, text: 'grouped accepted' });
+  const coldStandalone = coldRoot.createText({ font, text: 'standalone accepted' });
+  group.add(grouped);
+  coldGroup.add(coldGrouped);
+  scene.add(group, standalone, trigger);
+  coldScene.add(coldGroup, coldStandalone);
+  scene.updateMatrixWorld(true);
+  coldScene.updateMatrixWorld(true);
+  const rendererSnapshot = (targetScene) =>
+    rootDraws(targetScene, 'staged-batching-a').map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+  const assertCold = (context) => {
+    scene.updateMatrixWorld(true);
+    coldScene.updateMatrixWorld(true);
+    assert.deepEqual(rendererSnapshot(scene), rendererSnapshot(coldScene), `${context} renderer output`);
+    assertPublicSemanticLayoutEqual(grouped, coldGrouped, `${context} grouped layout`);
+    assertPublicSemanticLayoutEqual(standalone, coldStandalone, `${context} standalone layout`);
+  };
+
+  try {
+    grouped.text = 'grouped prepared replacement';
+    coldGrouped.text = 'grouped prepared replacement';
+    trigger.text = 'later batching trigger';
+    let batchingError;
+    onLaterRootPrepare = () => {
+      try {
+        group.batching = 'group';
+      } catch (error) {
+        batchingError = error;
+      }
+    };
+    glyph.shape();
+    assert.match(String(batchingError), /renderer publication is staged/u);
+    assert.equal(group.batching, 'shared', 'the rejected setter preserves its prior desired batching policy');
+    assertCold('staged batching rejection');
+
+    onLaterRootPrepare = undefined;
+    group.batching = 'group';
+    coldGroup.batching = 'group';
+    glyph.shape();
+    assert.equal(group.batching, 'group', 'the same batching change succeeds after publication settlement');
+    assertCold('batching retry');
+  } finally {
+    onLaterRootPrepare = undefined;
+    grouped.dispose();
+    standalone.dispose();
+    trigger.dispose();
+    coldGrouped.dispose();
+    coldStandalone.dispose();
+    group.dispose();
+    coldGroup.dispose();
+  }
+});
+
+test('Three Text creation gates before font selection and FontFace lease acquisition on a staged root', async (t) => {
+  let onLaterRootPrepare;
+  const three = await createThreeTestHandle(
+    t,
+    observeThreeRootPreparation((name) => {
+      if (name === 'staged-create-b') onLaterRootPrepare?.();
+    }),
+  );
+  const coldThree = await createThreeTestHandle(t);
+  const fontBytes = await readFile(fontUrl);
+  const font = await loadFont({ baked: { bytes: fontBytes } }, bitmap({ strikes: [16] }));
+  const face = glyph.fontFace(new Blob([fontBytes], { type: 'model/gltf-binary' }), {
+    family: 'StagedCreationFace',
+    format: bitmap({ strikes: [16] }),
+  });
+  await face.load();
+  t.after(() => {
+    face.dispose();
+    font.dispose();
+  });
+  const acquire = FontFaceHandleStore.prototype.acquire;
+  let acquisitions = 0;
+  FontFaceHandleStore.prototype.acquire = function (...args) {
+    acquisitions += 1;
+    return acquire.apply(this, args);
+  };
+  t.after(() => {
+    FontFaceHandleStore.prototype.acquire = acquire;
+  });
+  const rootA = three('staged-create-a');
+  const rootB = three('staged-create-b');
+  const coldRoot = coldThree('staged-create-a');
+  const scene = new THREE.Scene();
+  const coldScene = new THREE.Scene();
+  const anchor = rootA.createText({ font, text: 'creation anchor' });
+  const trigger = rootB.createText({ font, text: 'later creation root' });
+  const coldAnchor = coldRoot.createText({ font, text: 'creation anchor' });
+  scene.add(anchor, trigger);
+  coldScene.add(coldAnchor);
+  scene.updateMatrixWorld(true);
+  coldScene.updateMatrixWorld(true);
+  const rendererSnapshot = (targetScene) =>
+    rootDraws(targetScene, 'staged-create-a').map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+  const assertCold = (context) => {
+    scene.updateMatrixWorld(true);
+    coldScene.updateMatrixWorld(true);
+    assert.deepEqual(rendererSnapshot(scene), rendererSnapshot(coldScene), `${context} renderer output`);
+    assertPublicSemanticLayoutEqual(anchor, coldAnchor, `${context} anchor layout`);
+  };
+  let created;
+  let coldCreated;
+
+  try {
+    anchor.text = 'creation anchor missing-face frame';
+    coldAnchor.text = 'creation anchor missing-face frame';
+    trigger.text = 'missing-face trigger';
+    const acquisitionsBeforeMissing = acquisitions;
+    let missingError;
+    onLaterRootPrepare = () => {
+      try {
+        rootA.createText({ font: 'MissingStagedCreationFace', text: 'must not be created' });
+      } catch (error) {
+        missingError = error;
+      }
+    };
+    glyph.shape();
+    assert.match(String(missingError), /renderer publication is staged/u);
+    assert.equal(acquisitions, acquisitionsBeforeMissing, 'staged precedence performs no FontFace acquisition');
+    onLaterRootPrepare = undefined;
+    assert.throws(
+      () => rootA.createText({ font: 'MissingStagedCreationFace', text: 'ordinary missing face' }),
+      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_NOT_FOUND',
+      'after settlement the same wrapper reaches its ordinary font-selection error',
+    );
+    assertCold('missing FontFace staged rejection');
+
+    anchor.text = 'creation anchor loaded-face frame';
+    coldAnchor.text = 'creation anchor loaded-face frame';
+    trigger.text = 'loaded-face trigger';
+    const acquisitionsBeforeLoaded = acquisitions;
+    let loadedError;
+    onLaterRootPrepare = () => {
+      try {
+        rootA.createText({ font: face, text: 'must not acquire a staged lease' });
+      } catch (error) {
+        loadedError = error;
+      }
+    };
+    glyph.shape();
+    assert.match(String(loadedError), /renderer publication is staged/u);
+    assert.equal(
+      acquisitions,
+      acquisitionsBeforeLoaded,
+      'rejected loaded-face creation acquires and releases no lease',
+    );
+    onLaterRootPrepare = undefined;
+    assertCold('loaded FontFace staged rejection');
+
+    created = rootA.createText({ font: face, text: 'created after settlement' });
+    coldCreated = coldRoot.createText({ font: face, text: 'created after settlement' });
+    assert.equal(
+      acquisitions,
+      acquisitionsBeforeLoaded + 2,
+      'successful warm and cold creation each acquire one lease',
+    );
+    const createdFont = created.font;
+    const coldCreatedFont = coldCreated.font;
+    scene.add(created);
+    coldScene.add(coldCreated);
+    glyph.shape();
+    assertCold('loaded FontFace creation retry');
+    assertPublicSemanticLayoutEqual(created, coldCreated, 'loaded FontFace created layout');
+    created.dispose();
+    coldCreated.dispose();
+    assert.equal(createdFont.disposed, true, 'successful retry releases its acquired lease on disposal');
+    assert.equal(coldCreatedFont.disposed, true, 'cold oracle releases its acquired lease on disposal');
+    created = undefined;
+    coldCreated = undefined;
+  } finally {
+    onLaterRootPrepare = undefined;
+    created?.dispose();
+    coldCreated?.dispose();
+    anchor.dispose();
+    trigger.dispose();
+    coldAnchor.dispose();
+  }
+});
+
+async function assertStagedPublicDisposalRollback(t, target) {
+  let onLaterRootPrepare;
+  const three = await createThreeTestHandle(
+    t,
+    observeThreeRootPreparation((name) => {
+      if (name === `${target}-dispose-b`) onLaterRootPrepare?.();
+    }),
+  );
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const rootAName = `${target}-dispose-a`;
+  const rootBName = `${target}-dispose-b`;
+  const siblingName = `${target}-dispose-unstaged`;
+  const siblingRoot = target === 'handle' ? three(siblingName) : undefined;
+  const rootA = three(rootAName);
+  const rootB = three(rootBName);
+  const selectedSiblingRoot = siblingRoot ?? three(siblingName);
+  const coldRootA = coldThree(rootAName);
+  const coldSiblingRoot = coldThree(siblingName);
+  const scene = new THREE.Scene();
+  const coldScene = new THREE.Scene();
+  const first = rootA.createText({ font, text: 'first accepted' });
+  const survivor = rootA.createText({ font, text: 'survivor accepted' });
+  // Left unread before the frame, so the frame stages root A's preparation ahead of the later root's hook.
+  const unread = rootA.createText({ font, text: 'unread accepted' });
+  const trigger = rootB.createText({ font, text: 'later root' });
+  const sibling = selectedSiblingRoot.createText({ font, text: 'unstaged sibling' });
+  const coldFirst = coldRootA.createText({ font, text: 'first accepted' });
+  const coldSurvivor = coldRootA.createText({ font, text: 'survivor accepted' });
+  const coldUnread = coldRootA.createText({ font, text: 'unread accepted' });
+  const coldSibling = coldSiblingRoot.createText({ font, text: 'unstaged sibling' });
+  scene.add(first, survivor, unread, trigger, sibling);
+  coldScene.add(coldFirst, coldSurvivor, coldUnread, coldSibling);
+  scene.updateMatrixWorld(true);
+  coldScene.updateMatrixWorld(true);
+
+  const disposeFontStack = GlyphHandleState.prototype.disposeFontStack;
+  let fontStackDisposals = 0;
+  GlyphHandleState.prototype.disposeFontStack = function (...args) {
+    fontStackDisposals += 1;
+    return disposeFontStack.apply(this, args);
+  };
+  t.after(() => {
+    GlyphHandleState.prototype.disposeFontStack = disposeFontStack;
+  });
+  const rendererSnapshot = (targetScene, name) =>
+    rootDraws(targetScene, name).map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+  const assertLiveAgainstCold = (context) => {
+    scene.updateMatrixWorld(true);
+    coldScene.updateMatrixWorld(true);
+    assert.deepEqual(rendererSnapshot(scene, rootAName), rendererSnapshot(coldScene, rootAName), `${context} root A`);
+    assert.deepEqual(
+      rendererSnapshot(scene, siblingName),
+      rendererSnapshot(coldScene, siblingName),
+      `${context} unstaged sibling`,
+    );
+    assertPublicSemanticLayoutEqual(first, coldFirst, `${context} first`);
+    assertPublicSemanticLayoutEqual(survivor, coldSurvivor, `${context} survivor`);
+    assertPublicSemanticLayoutEqual(unread, coldUnread, `${context} unread`);
+    assertPublicSemanticLayoutEqual(sibling, coldSibling, `${context} unstaged sibling`);
+  };
+
+  try {
+    glyph.shape();
+    assertLiveAgainstCold('initial accepted state');
+
+    first.text = 'first prepared replacement';
+    survivor.text = 'survivor prepared replacement';
+    coldFirst.text = 'first prepared replacement';
+    coldSurvivor.text = 'survivor prepared replacement';
+    unread.text = 'unread staged replacement';
+    coldUnread.text = 'unread staged replacement';
+    trigger.text = 'later root disposal trigger';
+    const firstMeasurement = first.measure();
+    const survivorMeasurement = survivor.measure();
+    const siblingMeasurement = sibling.measure();
+    const disposalsBeforeAttempt = fontStackDisposals;
+    let disposalError;
+    let callbackReturned = false;
+    let callbackMeasurements;
+    onLaterRootPrepare = () => {
+      try {
+        if (target === 'root') rootA.dispose();
+        else three.dispose();
+      } catch (error) {
+        disposalError = error;
+      }
+      callbackMeasurements = [first.measure(), survivor.measure(), sibling.measure()];
+      callbackReturned = true;
+    };
+
+    glyph.shape();
+    assert.equal(callbackReturned, true, `${target} disposal runs in the later root prepare callback`);
+    assert.match(String(disposalError), /renderer publication is staged/u);
+    assert.equal(three.disposed, false, 'the handle remains live after rejected disposal');
+    assert.equal(rootA.disposed, false, 'the staged root remains live after rejected disposal');
+    assert.equal(selectedSiblingRoot.disposed, false, 'the unstaged sibling root remains live after rejected disposal');
+    assert.deepEqual(
+      [first.disposed, survivor.disposed, sibling.disposed],
+      [false, false, false],
+      'rejected disposal leaves public Text lifecycles unchanged',
+    );
+    assert.equal(callbackMeasurements[0], firstMeasurement, 'first prepared measurement remains readable in callback');
+    assert.equal(
+      callbackMeasurements[1],
+      survivorMeasurement,
+      'survivor prepared measurement remains readable in callback',
+    );
+    assert.equal(
+      callbackMeasurements[2],
+      siblingMeasurement,
+      'unstaged sibling measurement remains readable in callback',
+    );
+    assert.equal(fontStackDisposals, disposalsBeforeAttempt, 'rejected disposal releases no root font-stack lease');
+    assert.equal(font.disposed, false, 'rejected disposal preserves the caller-owned font lease');
+    assert.equal(
+      unread.commitState().status,
+      'committed',
+      'the frame that rejected disposal still prepares and publishes the staged paragraph',
+    );
+    onLaterRootPrepare = undefined;
+    assertLiveAgainstCold(`staged ${target} disposal rollback`);
+
+    const beforeRetry = fontStackDisposals;
+    if (target === 'root') rootA.dispose();
+    else three.dispose();
+    assert.equal(rootA.disposed, true, `${target} disposal retry makes the staged root terminal`);
+    assert.equal(three.disposed, target === 'handle', 'only handle disposal makes the handle terminal');
+    assert.equal(
+      selectedSiblingRoot.disposed,
+      target === 'handle',
+      'handle disposal includes the unstaged sibling while root disposal preserves it',
+    );
+    assert.equal(rootDraws(scene, rootAName).length, 0, 'terminal retry removes the staged root renderer output');
+    assert.equal(
+      rootDraws(scene, siblingName).length === 0,
+      target === 'handle',
+      'terminal retry removes exactly the roots owned by its public lifecycle target',
+    );
+    assert.ok(fontStackDisposals > beforeRetry, 'terminal retry releases retained font-stack leases');
+    const afterRetry = fontStackDisposals;
+    if (target === 'root') rootA.dispose();
+    else three.dispose();
+    assert.equal(fontStackDisposals, afterRetry, 'repeated terminal disposal is idempotent');
+    assert.throws(() => first.measure(), /disposed/u, 'a terminally disposed root no longer answers reads');
+    if (target === 'root') assertPublicSemanticLayoutEqual(sibling, coldSibling, 'root retry preserves sibling layout');
+  } finally {
+    onLaterRootPrepare = undefined;
+    first.dispose();
+    survivor.dispose();
+    unread.dispose();
+    trigger.dispose();
+    sibling.dispose();
+    coldFirst.dispose();
+    coldSurvivor.dispose();
+    coldUnread.dispose();
+    coldSibling.dispose();
+  }
+}
+
+test('public Three root disposal rolls back above a staged owner and retries terminally', async (t) => {
+  await assertStagedPublicDisposalRollback(t, 'root');
+});
+
+test('public Three handle disposal preflights staged and unstaged roots before terminal teardown', async (t) => {
+  await assertStagedPublicDisposalRollback(t, 'handle');
+});
+
 test('rank-only updates republish bindings when one storage batch has multiple materials', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
@@ -659,24 +1511,49 @@ test('patch-only publications retain direct transform synchronization', async (t
 
   try {
     const draw = rootDraws(scene)[0];
+    const color = draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.color.id));
+    const initialColorValues = Array.from(color.array);
+    const attributeDisposals = new Map();
+    for (const [name, attribute] of Object.entries(draw.geometry.attributes)) {
+      if (!name.startsWith('_pmndrsGlyph')) continue;
+      attributeDisposals.set(attribute, 0);
+      attribute.addEventListener('dispose', () => {
+        attributeDisposals.set(attribute, attributeDisposals.get(attribute) + 1);
+      });
+    }
     label.position.x = 42;
-    label.constraints = { ...label.constraints, width: { mode: 'exact', size: 60 } };
+    label.style = { ...label.style, color: '#00ff00' };
     instrumentedGlyph.reset();
     scene.updateMatrixWorld(true);
-    assert.equal(rootDraws(scene)[0], draw, 'a width-only reflow keeps the direct draw');
-    assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'the width-only reflow remains patch-only');
+    assert.equal(rootDraws(scene)[0], draw, 'a paint update keeps the direct draw');
+    assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'the paint update remains patch-only');
+    assert.ok(instrumentedGlyph.latestPlanCounts().patches > 0, 'the paint update publishes mutable data');
+    assert.equal(draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.color.id)), color);
+    assert.notDeepEqual(Array.from(color.array), initialColorValues, 'patch-only paint updates accepted host bytes');
+    assert.ok(color.updateRanges.length > 0, 'patch-only paint offers an upload range');
+    assert.ok(
+      [...attributeDisposals.values()].every((count) => count === 0),
+      'patch-only commit retires no attributes',
+    );
     assert.equal(draw.matrix.elements[12], 42, 'the direct draw receives the transform changed in the same frame');
 
     label.visible = false;
-    label.constraints = { ...label.constraints, width: { mode: 'exact', size: 80 } };
+    label.style = { ...label.style, color: '#0000ff' };
     instrumentedGlyph.reset();
     scene.updateMatrixWorld(true);
-    assert.equal(
-      instrumentedGlyph.latestPlanCounts().draws,
-      0,
-      'visibility with a width-only reflow remains patch-only',
-    );
+    assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'visibility with a paint update remains patch-only');
     assert.equal(draw.visible, false, 'the retained direct draw receives visibility changed in the same frame');
+    assert.ok(
+      [...attributeDisposals.values()].every((count) => count === 0),
+      'another patch-only commit keeps storage live',
+    );
+
+    label.constraints = { ...label.constraints, width: { mode: 'exact', size: 60 } };
+    instrumentedGlyph.reset();
+    scene.updateMatrixWorld(true);
+    assert.ok(instrumentedGlyph.latestPlanCounts().primitives > 0, 'reflow republishes changed primitive bounds');
+    assert.equal(rootDraws(scene)[0], draw, 'bounds publication preserves the host draw');
+    assert.equal(draw.visible, false, 'bounds publication preserves current visibility');
   } finally {
     label.dispose();
     font.dispose();
@@ -726,11 +1603,12 @@ test('patch-only publications refresh a standalone Text added after the publicat
           }
 
           late.position.x = 42;
-          late.constraints = { ...late.constraints, width: { mode: 'exact', size: 60 } };
+          late.style = { ...late.style, color: '#00ff00' };
           instrumentedGlyph.reset();
           scene.updateMatrixWorld(true);
 
-          assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'the width-only reflow remains patch-only');
+          assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'the paint update remains patch-only');
+          assert.ok(instrumentedGlyph.latestPlanCounts().patches > 0, 'the paint update publishes mutable data');
           assert.equal(visibleX(), 42, 'the late Text transform becomes visible in the accepting scene traversal');
 
           const renderObject = scene.getObjectByName('@pmndrs/glyph:anonymous');
@@ -741,15 +1619,17 @@ test('patch-only publications refresh a standalone Text added after the publicat
             'the late-added Text must now precede the private publication root',
           );
           late.position.x = 84;
-          late.constraints = { ...late.constraints, width: { mode: 'exact', size: 80 } };
+          late.style = { ...late.style, color: '#0000ff' };
           instrumentedGlyph.reset();
           scene.updateMatrixWorld(true);
-          assert.equal(
-            instrumentedGlyph.latestPlanCounts().draws,
-            0,
-            'the second width-only reflow remains patch-only',
-          );
+          assert.equal(instrumentedGlyph.latestPlanCounts().draws, 0, 'the second paint update remains patch-only');
           assert.equal(visibleX(), 84, 'a late-added Text before the private root keeps same-frame transforms');
+
+          late.constraints = { ...late.constraints, width: { mode: 'exact', size: 60 } };
+          instrumentedGlyph.reset();
+          scene.updateMatrixWorld(true);
+          assert.ok(instrumentedGlyph.latestPlanCounts().primitives > 0, 'reflow republishes changed primitive bounds');
+          assert.equal(visibleX(), 84, 'bounds publication preserves the late Text transform');
         } finally {
           late.dispose();
           first.dispose();
@@ -851,8 +1731,13 @@ test('Rust ranks interleaved TextGroup scopes only within their stable root slot
   instrumentedGlyph.reset();
   firstA.text = 'E';
   firstB.text = 'F';
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings],
+    [0, 0, 0],
+    'content setters only mark their paragraphs dirty',
+  );
   scene.updateMatrixWorld(true);
-  assert.equal(firstGroup.error, undefined);
+  assertCommitted(firstGroup);
   assert.deepEqual(
     instrumentedGlyph.latestParagraphOrderMutations(),
     [],
@@ -863,6 +1748,25 @@ test('Rust ranks interleaved TextGroup scopes only within their stable root slot
     {
       paragraph: 0,
       paragraphOrder: 0,
+      text: 0,
+      style: 0,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'content publication consumes the batch preparation without replaying semantic input',
+  );
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings],
+    [0, 1, 1],
+    'the frame prepares both dirty paragraphs in one batch crossing and publishes in one more',
+  );
+  assert.deepEqual(
+    instrumentedGlyph.latestPreparationRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
       text: 2,
       style: 1,
       constraint: 0,
@@ -870,8 +1774,19 @@ test('Rust ranks interleaved TextGroup scopes only within their stable root slot
       exclusion: 0,
       inlineObject: 0,
     },
-    'variable-length content edits publish text and root-style coverage without unchanged lifecycle or geometry',
+    'the batch preparation carries the two content edits and the one style range whose length changed',
   );
+  assert.deepEqual(
+    instrumentedGlyph.latestPreparationTextMutations().sort((left, right) => left.insert.localeCompare(right.insert)),
+    [
+      { start: 0, deleteCount: 2, insert: 'E' },
+      { start: 0, deleteCount: 1, insert: 'F' },
+    ],
+    'each edit is one range replacement against the prepared text',
+  );
+  const preparedParagraphIds = instrumentedGlyph.latestPreparationTextMutationParagraphIds();
+  assert.equal(preparedParagraphIds.length, 2);
+  assert.ok(preparedParagraphIds[0] < preparedParagraphIds[1], 'the batch request orders records by paragraph id');
   assert.deepEqual(
     sequence(),
     [authored[2], authored[1], authored[0], authored[3]],
@@ -882,7 +1797,7 @@ test('Rust ranks interleaved TextGroup scopes only within their stable root slot
   scene.updateMatrixWorld(true);
   firstGroup.add(firstA);
   scene.updateMatrixWorld(true);
-  assert.equal(firstGroup.error, undefined);
+  assertCommitted(firstGroup);
   assert.deepEqual(
     sequence(),
     [authored[2], authored[1], authored[0], authored[3]],
@@ -892,8 +1807,8 @@ test('Rust ranks interleaved TextGroup scopes only within their stable root slot
   firstGroup.material = restagedMaterial;
   secondGroup.material = restagedMaterial;
   scene.updateMatrixWorld(true);
-  assert.equal(firstGroup.error, undefined, 'a shared restage accepts reattached planner insertion order');
-  assert.equal(secondGroup.error, undefined);
+  assertCommitted(firstGroup, 'a shared restage accepts reattached planner insertion order');
+  assertCommitted(secondGroup);
   assert.deepEqual(
     sequence(),
     [authored[2], authored[1], authored[0], authored[3]],
@@ -1454,7 +2369,7 @@ test('deterministic retained renderer mutations match cold checkpoints in indexe
             batching: 'auto',
             color: '#ffffff',
             renderOrder: 0,
-            text: `label ${String(id)}`,
+            text: `retained first line ${String(id)}\nretained middle line\nlabel ${String(id)}`,
             visible: true,
             x: id * 3,
           };
@@ -1494,6 +2409,9 @@ test('deterministic retained renderer mutations match cold checkpoints in indexe
               case 2: {
                 selected.color = (random() & 1) === 0 ? '#00ff00' : '#ff00ff';
                 live.label.style = { ...live.label.style, color: selected.color };
+                // Earlier lines converge while the last line changes; keep their unpublished paint deltas.
+                live.label.text = `${selected.text} transient`;
+                live.label.text = selected.text;
                 break;
               }
               case 3: {
@@ -1514,7 +2432,8 @@ test('deterministic retained renderer mutations match cold checkpoints in indexe
                 break;
               }
               case 6: {
-                selected.text = selected.text.length === 0 ? `restored ${String(selected.id)}` : '';
+                selected.text =
+                  selected.text.length === 0 ? `retained first line\nrestored ${String(selected.id)}` : '';
                 live.label.text = selected.text;
                 break;
               }
@@ -1650,7 +2569,7 @@ test('a reused hidden boundary draw becomes visible after joining the shared poo
   }
 });
 
-test('a root releases its renderer publication when its final Text is disposed', async (t) => {
+test('an empty root retains its publication until explicit teardown and can publish again', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const root = three('transient');
@@ -1668,13 +2587,18 @@ test('a root releases its renderer publication when its final Text is disposed',
     undefined,
     'the empty root no longer retains its Scene',
   );
-  assert.equal(root.gpuBytes, 0, 'the empty root releases its planner and renderer resources');
+  assert.ok(root.gpuBytes > 0, 'an empty root retains reusable publication resources');
+  glyph.shape();
+  assert.equal(rootDraws(scene, 'transient').length, 0, 'empty publication settles removal without reattaching a draw');
 
   const second = root.createText({ font, text: 'second' });
   scene.add(second);
   scene.updateMatrixWorld(true);
   assert.ok(scene.getObjectByName('@pmndrs/glyph:transient'), 'the same idempotent root can publish again');
+  assert.ok(rootDraws(scene, 'transient').length > 0, 'the retained publisher renders new content');
   second.dispose();
+  root.dispose();
+  assert.equal(root.gpuBytes, 0, 'explicit teardown releases publication resources');
   font.dispose();
 });
 
@@ -1682,24 +2606,40 @@ test('a root restores its draw object when the host clears and reattaches the au
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
-  const text = three.createText({ font, text: 'reattached' });
-  scene.add(text);
-  scene.updateMatrixWorld(true);
-  assert.ok(scene.getObjectByName('@pmndrs/glyph:anonymous'));
-  assert.ok(rootDraws(scene).length > 0);
+  const ancestor = new THREE.Group();
+  const texts = ['A', 'B', 'C'].map((text) => three.createText({ font, text }));
+  const sentinel = three.createText({ font, text: 'D' });
+  const glyphCount = () => rootDraws(scene).reduce((count, draw) => count + draw.geometry.instanceCount, 0);
+  ancestor.add(...texts);
+  scene.add(ancestor, sentinel);
+  try {
+    scene.updateMatrixWorld(true);
+    assert.equal(glyphCount(), 4);
 
-  scene.clear();
-  assert.equal(scene.getObjectByName('@pmndrs/glyph:anonymous'), undefined);
-  scene.add(text);
-  scene.updateMatrixWorld(true);
-  assert.ok(
-    scene.getObjectByName('@pmndrs/glyph:anonymous'),
-    'the stable scene identity must not hide a detached draw object',
-  );
-  assert.ok(rootDraws(scene).length > 0);
+    scene.remove(ancestor);
+    scene.updateMatrixWorld(true);
+    assert.equal(glyphCount(), 1, 'ancestor removal retires every consecutive entry, retaining the sibling');
+    assert.equal(texts[0].measure().glyphCount, 1, 'detached text remains synchronously measurable');
+    glyph.shape();
+    assert.equal(glyphCount(), 1, 'a detached query does not restore removed scene membership');
 
-  text.dispose();
-  font.dispose();
+    scene.add(ancestor);
+    scene.updateMatrixWorld(true);
+    assert.equal(glyphCount(), 4, 'reattachment restores all retired entries');
+
+    scene.clear();
+    assert.equal(scene.getObjectByName('@pmndrs/glyph:anonymous'), undefined);
+    scene.add(ancestor, sentinel);
+    scene.updateMatrixWorld(true);
+    assert.ok(
+      scene.getObjectByName('@pmndrs/glyph:anonymous'),
+      'the stable scene identity must not hide a detached draw object',
+    );
+    assert.equal(glyphCount(), 4);
+  } finally {
+    for (const text of [...texts, sentinel]) text.dispose();
+    font.dispose();
+  }
 });
 
 test('TextGroup ancestry cannot smuggle a Text across Glyph roots', async (t) => {
@@ -1773,6 +2713,7 @@ test('public 2D flow accepts keyed polygons and composes around multiple exclusi
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
+  instrumentedGlyph.reset();
   const text = three.createText({
     font,
     text: 'iiiiiiiiiiiiiiiiiiii',
@@ -1804,17 +2745,29 @@ test('public 2D flow accepts keyed polygons and composes around multiple exclusi
   });
   t.after(() => text.dispose());
 
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings],
+    [0, 0, 0],
+    'construction validates the flow configuration without entering the engine',
+  );
   const layout = text.glyphs();
-  assert.deepEqual(instrumentedGlyph.latestMeasurementRequestCounts(), {
-    paragraph: 1,
-    paragraphOrder: 0,
-    text: 1,
-    style: 1,
-    constraint: 1,
-    region: 1,
-    exclusion: 2,
-    inlineObject: 0,
-  });
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'the first read prepares the paragraph in one crossing');
+  assert.deepEqual(
+    instrumentedGlyph.latestMeasurementRequestCounts(),
+    {
+      paragraph: 1,
+      paragraphOrder: 0,
+      text: 1,
+      style: 1,
+      constraint: 1,
+      region: 1,
+      exclusion: 2,
+      inlineObject: 0,
+    },
+    'the read request carries the authored flow configuration',
+  );
+  assert.deepEqual(text.glyphs(), layout, 'a second read of the prepared paragraph answers the same columns');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'a second read replays no flow configuration');
   assert.equal(layout.lineCount, 1, 'the three disjoint slots remain one logical line');
   const inlineJumps = [...layout.x]
     .slice(1)
@@ -1963,8 +2916,6 @@ test('moving multiple exclusions matches cold LTR, RTL, and mixed-direction flow
     const cold = three.createText({ ...properties, flow: flowAt(true) });
     const rebuilt = cold.glyphs();
     try {
-      assert.equal(retained.error, undefined, `${fixture.name} retained flow must publish`);
-      assert.equal(cold.error, undefined, `${fixture.name} cold flow must publish`);
       assert.ok(incremental.lineCount > 2, `${fixture.name} must exercise multiple exclusion bands`);
       assert.ok(
         incremental.lineBaselines.some((baseline) => baseline >= 20 && baseline < 80),
@@ -2049,7 +3000,7 @@ test('same-source drop caps preserve source ownership and flow body lines beside
   });
 
   const measurement = label.measure();
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   assert.ok(measurement.lineCount > 0, 'the combined flow must compose at least one body line');
   const layout = label.glyphs();
   assert.equal(layout.glyphCount, source.length, 'the source glyph stream has no duplicated or omitted unit');
@@ -2139,7 +3090,7 @@ test('same-source drop caps compose through an explicit multi-line flow region',
   });
 
   const layout = label.glyphs();
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   assert.ok(layout.lineCount > 3);
   assert.equal(layout.glyphCount, source.length);
 
@@ -2165,17 +3116,12 @@ test('same-source drop caps compose through an explicit multi-line flow region',
     const bodyLine = 3;
     const bodyGlyph = inspected.lineGlyphStarts[bodyLine];
     const caret = (glyphIndex, line) => {
-      const result = text.caretAt(inspected.x[glyphIndex], inspected.lineBaselines[line]);
-      return result === undefined
-        ? undefined
-        : {
-            offset: result.offset,
-            leading: result.leading,
-            rect: [result.rect.x, result.rect.y, result.rect.width, result.rect.height],
-          };
+      const position = text.hitTest({ x: inspected.x[glyphIndex], y: inspected.lineBaselines[line] });
+      const { rect } = text.caret(position);
+      return { ...position, rect: [rect.x, rect.y, rect.width, rect.height] };
     };
     const selection = (start, end) =>
-      text.selectionRects(start, end)?.map((rect) => [rect.x, rect.y, rect.width, rect.height]);
+      text.rangeRects(start, end).map((rect) => [rect.x, rect.y, rect.width, rect.height]);
     return {
       capCaret: caret(0, 0),
       bodyCaret: caret(bodyGlyph, bodyLine),
@@ -2427,6 +3373,61 @@ test('Text.split imports a planner-assisted copy with exact world alignment and 
   }
 });
 
+test('a clean anchor edit retains accepted drawn origins and drawable split membership', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const label = three.createText({ font, text: 'Glyphs move', style: { fontSize: 16 } });
+  scene.add(label);
+  scene.updateMatrixWorld(true);
+
+  let beforeCopy;
+  let afterCopy;
+  try {
+    assert.equal(label.commitState().status, 'committed');
+    const before = label.measureGlyphs();
+    const caret = label.caret({ offset: 1, affinity: 'downstream' });
+    const selection = label.rangeRects(0, 2);
+    [beforeCopy] = label.split();
+    assert.ok(beforeCopy.count < label.glyphs().glyphCount, 'the published space has no drawable record');
+    assert.ok(beforeCopy.count > 0);
+
+    instrumentedGlyph.reset();
+    label.constraints = { anchor: { x: 'center', y: 'first-baseline' } };
+    const offset = label.measure().anchorOffset;
+    scene.updateMatrixWorld(true);
+    assert.equal(label.commitState().status, 'committed');
+    assert.equal(instrumentedGlyph.crossings, 0, 'the anchor edit reuses the accepted native publication');
+
+    const translation = new THREE.Vector3(offset.x, -offset.y, 0);
+    const anchoredGlyphs = label.measureGlyphs();
+    assert.equal(anchoredGlyphs.length, before.length);
+    for (let index = 0; index < anchoredGlyphs.length; index += 1) {
+      assert.ok(anchoredGlyphs[index].drawnOrigin.equals(before[index].drawnOrigin.clone().add(translation)));
+    }
+    const anchoredCaret = label.caret({ offset: 1, affinity: 'downstream' });
+    assert.equal(anchoredCaret.line, caret.line);
+    assert.ok(Math.abs(anchoredCaret.rect.x - caret.rect.x - offset.x) < 1e-5);
+    assert.ok(Math.abs(anchoredCaret.rect.y - caret.rect.y - offset.y) < 1e-5);
+    const anchoredSelection = label.rangeRects(0, 2);
+    assert.equal(anchoredSelection.length, selection.length);
+    for (let index = 0; index < selection.length; index += 1) {
+      assert.ok(Math.abs(anchoredSelection[index].x - selection[index].x - offset.x) < 1e-5);
+      assert.ok(Math.abs(anchoredSelection[index].y - selection[index].y - offset.y) < 1e-5);
+      assert.equal(anchoredSelection[index].width, selection[index].width);
+      assert.equal(anchoredSelection[index].height, selection[index].height);
+    }
+    [afterCopy] = label.split();
+    assert.equal(afterCopy.count, beforeCopy.count, 'semantic-only spaces stay excluded after the anchor edit');
+    assert.equal(instrumentedGlyph.crossings, 0, 'queries and split do not republish glyphs');
+  } finally {
+    afterCopy?.dispose();
+    beforeCopy?.dispose();
+    label.dispose();
+    font.dispose();
+  }
+});
+
 test('detached glyphs retain their engine domain after the source and font owners are disposed', async (t) => {
   for (const published of [false, true]) {
     const three = await createThreeTestHandle(t);
@@ -2642,11 +3643,23 @@ test('Text.split preserves per-span material routing with independently owned in
   const accent = namedMaterial('detached-accent');
   const accented = textSpan(accent);
   const scene = new THREE.Scene();
-  const label = three.createText({
-    font,
-    text: txt`A${accented`B`}`,
-    material: base,
-  });
+  const retainOpaqueBinding = GlyphHandleState.prototype._retainOpaqueBinding;
+  const materialAcquisitions = [];
+  GlyphHandleState.prototype._retainOpaqueBinding = function (binding, kind) {
+    if (kind === 'material') materialAcquisitions.push(binding);
+    return retainOpaqueBinding.call(this, binding, kind);
+  };
+  let label;
+  try {
+    label = three.createText({
+      font,
+      text: txt`A${accented`B`}C${accented`D`}`,
+      material: base,
+    });
+  } finally {
+    GlyphHandleState.prototype._retainOpaqueBinding = retainOpaqueBinding;
+  }
+  assert.equal(materialAcquisitions.length, 4, 'both retained owners acquire once per distinct material input');
   scene.add(label);
 
   let detached;
@@ -2663,6 +3676,7 @@ test('Text.split preserves per-span material routing with independently owned in
       new Set(['detached-base', 'detached-accent']),
       'the detached plan must resolve each copied material id rather than substituting the root material',
     );
+    assert.equal(detached.materials.length, 2, 'repeated spans retain one detached material per distinct binding');
     for (const material of detached.materials) {
       assert.ok(
         !label.children.some((child) => child.isMesh && child.material === material),
@@ -2722,11 +3736,11 @@ test('Three carries supported text effects into MSDF lanes and rejects them for 
     group.add(label);
     scene.add(group);
     scene.updateMatrixWorld(true);
-    assert.equal(label.error, undefined);
+    assertCommitted(label);
     const draw = rootDraws(scene)[0];
     assert.ok(draw, 'MSDF effect text must publish a draw');
     const effects = draw.geometry.getAttribute(glyphAttribute(msdfSchema.buffers.effectColor.id)).array;
-    const page = draw.geometry.getAttribute(glyphAttribute(msdfSchema.buffers.page.id)).array;
+    const page = draw.geometry.getAttribute(glyphAttribute(msdfSchema.buffers.effect.id)).array;
     const color = draw.geometry.getAttribute(glyphAttribute(msdfSchema.buffers.color.id)).array;
     assert.deepEqual([...color.slice(0, 3)], [0, 1, 0], 'a typography-only span must inherit foreground');
     assert.deepEqual([...effects.slice(0, 2)], [0x400000ff, 0x40ff0000]);
@@ -2748,6 +3762,46 @@ test('Three carries supported text effects into MSDF lanes and rejects them for 
       [0x40ffff00, 0x40ff0000],
       'a retained color-only edit must rewrite the packed effect buffer',
     );
+    assert.ok(Number.isInteger(page[3]) && page[3] > 0, 'the fourth effect lane addresses the glyph table row');
+
+    // Shaders negate the unit quad's y, so its triangles must be clockwise in the unit square to face +z.
+    const corners = draw.geometry.getAttribute('position').array;
+    for (const first of [0, 9]) {
+      const [ax, ay, , bx, by, , cx, cy] = corners.subarray(first, first + 9);
+      const placedArea = (bx - ax) * (-cy + ay) - (-by + ay) * (cx - ax);
+      assert.ok(placedArea > 0, 'a placed glyph quad is front-facing');
+    }
+
+    // A draw renders with the graph that composes exactly the effects its instances use.
+    const complete = rootDraws(scene)[0].material;
+    label.style = { fontSize: 32, color: '#00ff00' };
+    scene.updateMatrixWorld(true);
+    const fillOnly = rootDraws(scene)[0].material;
+    assert.notEqual(fillOnly, complete, 'text without effects leaves the outline-and-shadow graph');
+    label.style = { fontSize: 32, color: '#00ff00', shadow: { color: '#0000ff80', offset: [3, 4] } };
+    scene.updateMatrixWorld(true);
+    const shadowed = rootDraws(scene)[0].material;
+    assert.notEqual(shadowed, fillOnly, 'a paint change that adds a shadow selects a graph that composes it');
+    assert.notEqual(shadowed, complete, 'a shadow alone does not compose an outline');
+    label.style = { fontSize: 32, color: '#00ff00' };
+    scene.updateMatrixWorld(true);
+    assert.equal(rootDraws(scene)[0].material, fillOnly, 'each effect combination keeps one material');
+    label.style = effectStyle;
+    scene.updateMatrixWorld(true);
+    assert.equal(rootDraws(scene)[0].material, complete, 'both effects return to the complete graph');
+
+    // A caller's material is never exchanged, whatever effects its instances use.
+    label.style = { fontSize: 32, color: '#00ff00' };
+    scene.updateMatrixWorld(true);
+    const authored = [];
+    label.material = defineTextMaterial((context) => {
+      const material = context.createDefaultMaterial();
+      authored.push(material);
+      return material;
+    });
+    scene.updateMatrixWorld(true);
+    assert.equal(authored.length > 0, true, 'the factory realizes the MSDF draw');
+    assert.equal(rootDraws(scene)[0].material, authored.at(-1), 'a custom material stays on its draw');
   } finally {
     group.dispose();
     label.dispose();
@@ -2809,13 +3863,25 @@ test('Three balances resolved font-stack ownership across measurement, updates, 
 
     scene.add(label);
     scene.updateMatrixWorld(true);
-    assert.equal(label.error, undefined);
+    assertCommitted(label);
     assert.deepEqual([registrations, disposals], [2, 1], 'publication shares the current resolved state');
+
+    label.text = 'الثالث';
+    assert.ok(label.measure().glyphCount > 0);
+    assert.deepEqual([registrations, disposals], [2, 1], 'a text-only edit retains the published font stack');
+    scene.updateMatrixWorld(true);
+    assertCommitted(label);
+    assert.deepEqual([registrations, disposals], [2, 1], 'publishing a text-only fork keeps its shared font stack');
 
     label.font = first;
     label.text = 'published replacement';
+    assert.deepEqual(
+      [registrations, disposals],
+      [3, 1],
+      'the prior font stack stays live until replacement publication',
+    );
     scene.updateMatrixWorld(true);
-    assert.equal(label.error, undefined);
+    assertCommitted(label);
     assert.deepEqual([registrations, disposals], [3, 2], 'publication releases the previously committed state');
 
     label.dispose();
@@ -2840,10 +3906,10 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
   const initiallyEmpty = three.createText({ font, text: '' });
   emptyScene.add(initiallyEmpty);
   emptyScene.updateMatrixWorld(true);
-  assert.equal(initiallyEmpty.error, undefined, 'an empty paragraph must publish without a no-op text mutation');
+  assertCommitted(initiallyEmpty, 'an empty paragraph must publish without a no-op text mutation');
   initiallyEmpty.text = 'A';
   emptyScene.updateMatrixWorld(true);
-  assert.equal(initiallyEmpty.error, undefined, 'an initially empty paragraph must accept its first text edit');
+  assertCommitted(initiallyEmpty, 'an initially empty paragraph must accept its first text edit');
   assert.equal(initiallyEmpty.measure().glyphCount, 1);
   initiallyEmpty.dispose();
 
@@ -2879,13 +3945,13 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
   assert.equal(label.bound, true);
   assert.equal(label.textGroup, group);
   assert.equal(group.textCount, 1);
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   const firstDraws = rootDraws(scene);
   assert.ok(firstDraws.length > 0);
   assert.equal(firstDraws[0].geometry.instanceCount, 10, 'the GPU plan omits the non-rendering space glyph');
   assert.equal(firstDraws[0].renderOrder, 12);
   const measurement = label.measure();
-  assert.ok(measurement, 'layout measurement must be available through an explicit Rust query');
+  assert.ok(measurement, 'layout measurement must be available from the current Rust preparation');
   assert.equal(measurement.width, measurement.contentWidth);
   assert.equal(measurement.height, measurement.contentHeight);
   assert.ok(measurement.firstBaseline > 0);
@@ -2896,7 +3962,7 @@ test('Three Text and TextGroup late-bind, synchronize, reparent, and dispose thr
   assert.equal(measurement.missingGlyphCount, 0);
   assert.equal(label.measure(), measurement, 'an unchanged committed layout must reuse its queried measurement');
   const inspection = label.glyphs();
-  assert.ok(inspection, 'per-glyph layout must be available only through an explicit Rust inspection query');
+  assert.ok(inspection, 'per-glyph layout must be copied from the current Rust preparation');
   assert.equal(inspection.glyphIds.length, measurement.glyphCount);
   assert.equal(inspection.glyphStableIds.length, inspection.glyphIds.length);
   assert.equal(inspection.lineGlyphCounts.length, measurement.lineCount);
@@ -3138,18 +4204,17 @@ test('pending copy survives a rejected publication followed by a sibling query',
   const group = three.createTextGroup();
   const first = three.createText({ font, material, text: 'ABCDEFGH' });
   const second = three.createText({ font, text: 'second label' });
-  group.onError = () => {};
   group.add(first, second);
   scene.add(group);
   let copy;
   try {
     const before = first.measureGlyphs();
     scene.updateMatrixWorld(true);
-    assert.match(String(group.error), /copy retry material failure/u);
+    assert.throws(() => endRender(scene), /copy retry material failure/u);
     reject = false;
     second.measureGlyphs();
     [copy] = first.split();
-    assert.equal(first.commitState().status, 'failed');
+    assert.equal(first.commitState().status, 'pending');
     const snapshot = (measurements) =>
       measurements.map(({ key, shapedOrigin, drawnOrigin, originalMatrix }) => ({
         key,
@@ -3166,6 +4231,116 @@ test('pending copy survives a rejected publication followed by a sibling query',
     group.dispose();
     font.dispose();
     three.dispose();
+  }
+});
+
+test('cached Three presentation still rejects nonfinite child and draw order', async (t) => {
+  for (const grouped of [false, true]) {
+    await t.test(grouped ? 'grouped child rank' : 'standalone draw order', async (caseContext) => {
+      const three = await createThreeTestHandle(caseContext);
+      const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+      const scene = new THREE.Scene();
+      const label = three.createText({ font, text: 'Cached presentation' });
+      const group = grouped ? three.createTextGroup() : undefined;
+      if (group === undefined) scene.add(label);
+      else {
+        group.add(label);
+        scene.add(group);
+      }
+      try {
+        scene.updateMatrixWorld(true);
+        const [acceptedDraw] = rootDraws(scene);
+        assert.ok(acceptedDraw);
+        scene.updateMatrixWorld(true);
+        assert.equal(rootDraws(scene)[0], acceptedDraw, 'unchanged presentation retains its accepted draw');
+
+        label.renderOrder = Number.POSITIVE_INFINITY;
+        scene.updateMatrixWorld(true);
+        assert.throws(() => endRender(scene), /renderOrder must be finite/u);
+        assert.equal(rootDraws(scene)[0], acceptedDraw, 'invalid presentation preserves the accepted draw');
+
+        label.renderOrder = 0;
+        label.text = 'Recovered presentation';
+        scene.updateMatrixWorld(true);
+        assertCommitted(label, 'a valid authored update recovers the same retained label');
+        assert.equal(rootDraws(scene)[0], acceptedDraw);
+      } finally {
+        label.dispose();
+        group?.dispose();
+        font.dispose();
+      }
+    });
+  }
+});
+
+test('an already queued Three root observes presentation only during preparation', async (t) => {
+  let services;
+  let materialReads = 0;
+  let readsBeforePrepare;
+  const config = {
+    ...ThreeConfig,
+    root: {
+      create(context) {
+        services = context.services;
+        return ThreeConfig.root.create({
+          ...context,
+          create(extension, options) {
+            const prepare = options.shape.prepare;
+            return context.create(extension, {
+              ...options,
+              shape: {
+                ...options.shape,
+                prepare() {
+                  readsBeforePrepare = materialReads;
+                  return prepare();
+                },
+              },
+            });
+          },
+        });
+      },
+    },
+  };
+  const three = await createThreeTestHandle(t, config);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const label = three.createText({ font, text: 'Before' });
+  const material = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(group), 'material');
+  Object.defineProperty(group, 'material', {
+    configurable: true,
+    get() {
+      materialReads += 1;
+      return material.get.call(this);
+    },
+  });
+  try {
+    group.add(label);
+    scene.add(group);
+    scene.updateMatrixWorld(true);
+    assert.equal(services._isShapeQueued(), false);
+    label.text = 'After';
+    assert.equal(services._isShapeQueued(), true, 'the setter queues the existing engine registration');
+    materialReads = 0;
+    readsBeforePrepare = undefined;
+    scene.updateMatrixWorld(true);
+    assert.equal(readsBeforePrepare, 0, 'a queued root must not repeat presentation preflight before preparation');
+    assert.equal(materialReads, 0, 'the setter already staged this presentation, so preparation does not re-read it');
+    assert.equal(services._isShapeQueued(), false);
+    assert.equal(label.commitState().status, 'committed');
+
+    const crossings = instrumentedGlyph.crossings;
+    materialReads = 0;
+    scene.updateMatrixWorld(true);
+    assert.equal(materialReads, 0, 'an unchanged unqueued traversal resolves no presentation');
+    assert.equal(instrumentedGlyph.crossings, crossings, 'an unchanged unqueued traversal must not publish');
+    group.renderOrder = 8;
+    scene.updateMatrixWorld(true);
+    assert.equal(rootDraws(scene)[0].renderOrder, 8, 'unqueued raw presentation changes still reach publication');
+  } finally {
+    label.dispose();
+    group.dispose();
+    font.dispose();
   }
 });
 
@@ -3186,21 +4361,16 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
   label = three.createText({ font, material, text: 'Retry me' });
-  const errors = [];
-  group.onError = (error) => errors.push(error);
   group.add(label);
   scene.add(group);
 
-  scene.updateMatrixWorld();
-  assert.match(String(group.error), /deliberate material realization failure/u);
-  assert.equal(label.error, group.error, 'group-owned failures must remain visible from the child Text');
+  assert.throws(() => renderScene(scene), /deliberate material realization failure/u, 'the render throws it');
+  assert.equal(label.commitState().status, 'pending', 'the rejected publication drew nothing');
   assert.equal(instrumented.crossings, 1);
   const rejectedGeneration = instrumented.latestUpdateGeneration;
   assert.equal(rootDraws(scene).length, 0);
-  assert.equal(errors.length, 1);
   assert.ok(label.measure().glyphCount > 0, 'measurement remains independent of material realization');
   assert.equal(instrumented.crossings, 1, 'measurement must not retry or consume renderer publication');
-  assert.match(String(group.error), /deliberate material realization failure/u);
   assert.ok(label.glyphs().glyphCount > 0, 'renderer-free positioned inspection survives renderer rejection');
   assert.ok(
     label.measureGlyphs().length > 0,
@@ -3215,22 +4385,19 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
 
   failMaterial = false;
   group.visible = false;
-  scene.updateMatrixWorld();
-  assert.match(String(group.error), /deliberate material realization failure/u);
+  assert.doesNotThrow(() => renderScene(scene), 'a rejection is thrown once');
   assert.equal(instrumented.crossings, 1, 'an unchanged frame must not retry a renderer implementation failure');
   assert.equal(rootDraws(scene).length, 0);
 
   label.material = material;
-  scene.updateMatrixWorld();
-  assert.equal(group.error, undefined);
-  assert.equal(label.error, undefined);
+  assert.doesNotThrow(() => renderScene(scene), 'a successful checkpoint must not repeat the old failure');
+  assertCommitted(group);
   assert.equal(instrumented.crossings, 2, 'explicit material invalidation must request a checkpoint from the engine');
   assert.equal(
     instrumented.latestAcknowledgedGeneration,
     rejectedGeneration - 1,
     'measurement must not acknowledge the renderer-rejected publication',
   );
-  assert.equal(errors.length, 1, 'a successful checkpoint must not repeat the old failure');
   assert.equal(rootDraws(scene).length, 1);
   assert.equal(rootDraws(scene)[0].visible, false, 'retry must publish the current hidden batch scope');
 
@@ -3240,8 +4407,7 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
 
   label.text = 'New input after recovery';
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined);
-  assert.equal(label.error, undefined);
+  assertCommitted(group);
   assert.equal(instrumented.crossings, 3, 'new input after recovery must publish normally');
   assert.equal(rootDraws(scene).length, 1);
 
@@ -3266,12 +4432,29 @@ test('rejected draw replacement retains the accepted scope index and retry match
   scene.updateMatrixWorld(true);
   const accepted = rootDraws(scene)[0];
   assert.ok(accepted);
+  const acceptedOrigin = accepted.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id));
+  const acceptedOriginValues = Array.from(acceptedOrigin.array);
+  let acceptedOriginDisposals = 0;
+  acceptedOrigin.addEventListener('dispose', () => {
+    acceptedOriginDisposals += 1;
+  });
 
   failReplacement = true;
   label.material = replacementMaterial;
   scene.updateMatrixWorld(true);
-  assert.match(String(label.error), /deliberate replacement failure/u);
+  assert.throws(() => endRender(scene), /deliberate replacement failure/u);
   assert.equal(rootDraws(scene)[0], accepted, 'rejection must keep the accepted draw branch');
+  assert.equal(
+    accepted.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.origin.id)),
+    acceptedOrigin,
+    'rejection keeps the accepted origin binding',
+  );
+  assert.deepEqual(
+    Array.from(acceptedOrigin.array),
+    acceptedOriginValues,
+    'rejection leaves accepted host bytes usable',
+  );
+  assert.equal(acceptedOriginDisposals, 0, 'rejection does not dispose accepted origin storage');
 
   group.visible = false;
   scene.updateMatrixWorld(true);
@@ -3279,11 +4462,12 @@ test('rejected draw replacement retains the accepted scope index and retry match
   group.visible = true;
   scene.updateMatrixWorld(true);
   assert.equal(accepted.visible, true, 'the accepted scope can be restored before retry');
+  assert.equal(acceptedOriginDisposals, 0, 'accepted storage remains live during recovery traversal');
 
   failReplacement = false;
   label.material = replacementMaterial;
   scene.updateMatrixWorld(true);
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
 
   const entry = {
     id: 0,
@@ -3350,7 +4534,11 @@ test('material preparation rejection preserves the last accepted Three branch an
     'the material factory failure must reject before host publication',
   );
   assert.equal(rootDraws(scene)[0], acceptedDraw, 'preparation failure must retain the accepted draw branch');
-  assert.deepEqual(label.commitState(), { status: 'failed', error: preparationError });
+  assert.deepEqual(
+    label.commitState(),
+    { status: 'committed', revision: 0 },
+    'the label input did not change; the accepted revision stays drawn',
+  );
 
   group.visible = false;
   scene.updateMatrixWorld(true);
@@ -3365,14 +4553,13 @@ test('material preparation rejection preserves the last accepted Three branch an
     { status: 'committed', revision: 0 },
     'retry keeps the accepted core revision paired with the newly accepted renderer branch',
   );
-  assert.equal(label.error, undefined);
 
   label.dispose();
   group.dispose();
   font.dispose();
 });
 
-test('a rejected fixed-capacity candidate releases its provisional font-stack lease', async (t) => {
+test('a rejected fixed-capacity candidate holds its font-stack lease past disposal only once a read prepared it', async (t) => {
   const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'fixed' } }));
   const registerFontStack = GlyphHandleState.prototype.registerFontStack;
   const disposeFontStack = GlyphHandleState.prototype.disposeFontStack;
@@ -3395,14 +4582,72 @@ test('a rejected fixed-capacity candidate releases its provisional font-stack le
   const font = await fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
   const label = three.createText({ font, text: 'over budget' });
+  let prepared;
   try {
+    const engineCrossings = () => [
+      instrumentedGlyph.measureCrossings,
+      instrumentedGlyph.prepareBatchCrossings,
+      instrumentedGlyph.crossings,
+    ];
+    instrumentedGlyph.reset();
     scene.add(label);
     scene.updateMatrixWorld();
     assert.deepEqual(label.commitState(), { status: 'pending' });
+    assert.equal(registrations, 1, 'the rejected candidate holds one font-stack registration');
+    assert.deepEqual(engineCrossings(), [0, 0, 0], 'a candidate the adapter rejects is never prepared or published');
     label.dispose();
-    assert.equal(disposals, registrations, 'a skipped candidate must not retain its compiled font stack');
+    assert.equal(disposals, registrations, 'a paragraph the engine never prepared releases its stack on disposal');
+    glyph.shape();
+    assert.deepEqual(engineCrossings(), [0, 0, 0], 'removing a never-prepared paragraph sends the engine nothing');
+
+    prepared = three.createText({ font, text: 'over budget' });
+    scene.add(prepared);
+    scene.updateMatrixWorld();
+    assert.deepEqual(prepared.commitState(), { status: 'pending' });
+    assert.ok(prepared.measure().glyphCount > 0, 'a rejected candidate still answers reads');
+    assert.deepEqual(
+      engineCrossings(),
+      [2, 0, 0],
+      'the read prepares the rejected candidate in one crossing; its glyph count positions it in one more',
+    );
+    const disposalsBeforePreparedRemoval = disposals;
+    prepared.dispose();
+    assert.equal(
+      disposals,
+      disposalsBeforePreparedRemoval,
+      'the prepared paragraph protects its stack until Rust consumes removal',
+    );
+    glyph.shape();
+    assert.equal(disposals, registrations, 'empty publication retires the rejected candidate stack');
+    const replacement = three.createText({ font, text: 'A' });
+    try {
+      scene.add(replacement);
+      scene.updateMatrixWorld(true);
+      assert.equal(replacement.commitState().status, 'committed', 'removed text releases the adapter capacity');
+      const accepted = replacement.commitState();
+      assert.throws(
+        () =>
+          replacement.set({
+            text: 'invalid length must not count',
+            constraints: { width: { mode: 'exact', size: NaN } },
+          }),
+        /width/u,
+      );
+      assert.equal(replacement.text, 'A');
+      scene.updateMatrixWorld(true);
+      assert.deepEqual(replacement.commitState(), accepted, 'a failed setter preserves the capacity contribution');
+      replacement.text = 'A😀';
+      scene.updateMatrixWorld(true);
+      assert.equal(replacement.commitState().status, 'pending', 'capacity counts authored UTF-16 units');
+      replacement.text = 'B';
+      scene.updateMatrixWorld(true);
+      assert.equal(replacement.commitState().status, 'committed', 'shrinking the same owner repairs capacity');
+    } finally {
+      replacement.dispose();
+    }
   } finally {
     label.dispose();
+    prepared?.dispose();
     font.dispose();
     fontDomain.dispose();
   }
@@ -3435,7 +4680,7 @@ test('TextGroup drops disposed descendants and reuses their committed transform 
       () => scene.updateMatrixWorld(),
       'a disposed child may remain attached until its host removes it',
     );
-    assert.equal(group.error, undefined);
+    assertCommitted(group);
     assert.equal(group.textCount, 1);
     transient.removeFromParent();
   }
@@ -3487,8 +4732,28 @@ test('Three disposes superseded and final indexed-transform storage', async (t) 
   fontDomain.dispose();
 });
 
-test('Three retires materials bound to a replaced buffer generation', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 2, policy: 'grow' } }));
+test('Three keeps a material across a replaced buffer generation and binds it to the successors', async (t) => {
+  const spanAndDrawBuffers = [];
+  const config = defineThreeConfig({ capacity: { size: 2, policy: 'grow' } });
+  const three = await createThreeTestHandle(t, {
+    ...config,
+    renderer(context) {
+      const renderer = config.renderer(context);
+      const decode = renderer.decode.bind(renderer);
+      renderer.decode = (frame) => {
+        if (frame.displayList.kind === 'replace') {
+          const draw = frame.displayList.value.children.at(0);
+          assert.equal(draw?.kind, 'batch');
+          // Consume the span before the draw's lazy buffer list, as a configured renderer may do.
+          const spanBuffer = draw.instances.at(0).value.input.buffer;
+          const drawBuffer = draw.value.input.buffers.at(0);
+          spanAndDrawBuffers.push({ spanBuffer, drawBuffer });
+        }
+        return decode(frame);
+      };
+      return renderer;
+    },
+  });
   const fontDomain = createThreeFontDomain();
   const font = await fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   const materials = [];
@@ -3507,11 +4772,48 @@ test('Three retires materials bound to a replaced buffer generation', async (t) 
   scene.updateMatrixWorld();
   const initialMaterial = rootDraws(scene)[0]?.material;
   assert.equal(initialMaterial, materials[0]);
+  const initialAttributes = new Set(Object.values(rootDraws(scene)[0].geometry.attributes));
+  const initialBuffer = spanAndDrawBuffers.at(-1)?.drawBuffer;
+  assert.ok(initialBuffer);
+  assert.equal(spanAndDrawBuffers.at(-1).spanBuffer, initialBuffer);
 
   label.text = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   scene.updateMatrixWorld();
-  assert.ok(materials.length > 1, 'growing physical buffers must realize a material for the new generation');
-  assert.ok(disposed.has(initialMaterial), 'the material retaining the retired generation must be disposed');
+  assert.ok(spanAndDrawBuffers.length > 1, 'growth publishes a replacement command tree');
+  const grownBuffers = spanAndDrawBuffers.at(-1);
+  assert.notEqual(grownBuffers.drawBuffer, initialBuffer, 'capacity growth installs a new canonical draw buffer');
+  assert.equal(
+    grownBuffers.spanBuffer,
+    grownBuffers.drawBuffer,
+    'the span binds the new generation before draw lookup',
+  );
+  // Capacity growth must not rebuild the shader graph: the same material reads the successor buffers.
+  const grownDraw = rootDraws(scene)[0];
+  assert.equal(materials.length, 1, 'growing physical buffers realizes no new material');
+  assert.equal(grownDraw.material, initialMaterial, 'the grown draw renders with the material it had');
+  assert.equal(disposed.size, 0, 'the surviving material is not retired with the buffers it used to read');
+  const storageNodes = [];
+  const seen = new Set();
+  const visit = (node) => {
+    if (node === null || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if (node.isStorageBufferNode === true) storageNodes.push(node);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value?.isNode === true) visit(value);
+    }
+  };
+  for (const root of [initialMaterial.positionNode, initialMaterial.colorNode, initialMaterial.opacityNode])
+    visit(root);
+  assert.ok(storageNodes.length > 0, 'the material graph reads instance storage');
+  const drawn = new Set(Object.values(grownDraw.geometry.attributes));
+  assert.ok(
+    storageNodes.some((node) => drawn.has(node.value) && !initialAttributes.has(node.value)),
+    'storage nodes read the successor buffers',
+  );
+  for (const node of storageNodes) {
+    assert.ok(drawn.has(node.value) || !initialAttributes.has(node.value), 'no storage node reads a retired buffer');
+  }
 
   group.dispose();
   label.dispose();
@@ -3519,7 +4821,77 @@ test('Three retires materials bound to a replaced buffer generation', async (t) 
   fontDomain.dispose();
 });
 
-// Three r186+ destroys the GPU buffer of every attribute still attached to a geometry when it is disposed.
+// Three caches a parent's child count before visiting its children, so a root that leaves its Scene mid-traversal must
+// not shorten that list: the traversal would visit `undefined` or skip the objects after the root's.
+for (const attached of [false, true]) {
+  const variant = attached ? 'an attached root' : 'a discovered root';
+  for (const [path, unbind] of [
+    ['before the traversal', (context) => context.group.removeFromParent()],
+    ['from an onLayout callback', (context) => context.duringLayout(() => context.group.removeFromParent())],
+    [
+      'by disposing the root from an onLayout callback',
+      (context) => context.duringLayout(() => context.root.dispose()),
+    ],
+  ]) {
+    test(`Three keeps the Scene traversal intact when ${variant} loses its last text ${path}`, async (t) => {
+      const three = await createThreeTestHandle(t);
+      const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+      t.after(() => font.dispose());
+      const root = three('scene-unbind');
+      const scene = new THREE.Scene();
+      if (attached) root.attach(scene);
+      const group = root.createTextGroup();
+      const label = root.createText({ font, text: 'Leaving' });
+      group.add(label);
+      // Under a holder, a callback that runs before the holder is visited may remove the group: Three's own rule.
+      const holder = new THREE.Object3D();
+      holder.add(group);
+      scene.add(holder);
+      const trailing = new THREE.Object3D();
+      scene.add(trailing);
+      scene.updateMatrixWorld();
+      assert.ok(rootDraws(scene, 'scene-unbind').length > 0, 'the root publishes before it leaves');
+      const context = {
+        group,
+        root,
+        duringLayout(run) {
+          label.onLayout = () => {
+            label.onLayout = undefined;
+            run();
+          };
+          label.text = 'Leaving now';
+        },
+      };
+
+      unbind(context);
+      trailing.position.x = 7;
+      scene.updateMatrixWorld();
+      assert.equal(trailing.matrixWorld.elements[12], 7, 'objects after the root are still traversed');
+      // Until that traversal returns to the event loop, objects left behind stay inert and draw nothing.
+      scene.updateMatrixWorld();
+      assert.deepEqual(rootDraws(scene, 'scene-unbind'), [], 'an unbound root publishes no draw');
+      await Promise.resolve();
+      // An attached root stays at the front of its Scene while empty; a discovered or disposed root leaves it.
+      assert.equal(
+        scene.children.filter((child) => child.name.startsWith('@pmndrs/glyph')).length,
+        attached && !root.disposed ? 2 : 0,
+        'the root leaves the Scene once the traversal that unbound it has returned',
+      );
+      scene.updateMatrixWorld();
+
+      if (!root.disposed) {
+        holder.add(group);
+        scene.updateMatrixWorld();
+        assert.ok(rootDraws(scene, 'scene-unbind').length > 0, 'the root publishes again when its text returns');
+      }
+      label.dispose();
+      group.dispose();
+      root.dispose();
+    });
+  }
+}
+
+// Three r186+ releases the GPU buffer of every attribute still attached to a geometry when it is disposed (#317).
 test('Three retires a removed group draw without releasing storage its sibling still binds', async (t) => {
   const three = await createThreeTestHandle(t);
   const fontDomain = createThreeFontDomain();
@@ -3547,6 +4919,10 @@ test('Three retires a removed group draw without releasing storage its sibling s
   const retired = initialDraws.filter((draw) => !survivors.includes(draw));
   assert.ok(retired.length > 0, 'removing the second group retires its draw');
   const liveStorage = new Set(survivors.flatMap((draw) => Object.values(draw.geometry.attributes)));
+  assert.ok(
+    survivors.every((draw) => liveStorage.has(draw.geometry.getAttribute('_pmndrsGlyphTransforms'))),
+    'the surviving draw binds the shared transform table',
+  );
   for (const draw of retired) {
     assert.ok(
       releases.attachedBefore.get(draw.geometry).some((attribute) => liveStorage.has(attribute)),
@@ -3601,6 +4977,249 @@ test('Three releases a retired storage generation with the draw geometry that re
   label.dispose();
   font.dispose();
   fontDomain.dispose();
+});
+
+test('a root that empties and revives reuses or releases its storage instead of growing', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const label = three.createText({ font, text: 'Storage lifetime' });
+  group.add(label);
+  scene.add(group);
+  scene.updateMatrixWorld();
+  const { renderer, deleted } = storageReleaseRenderer();
+  const bound = new Set();
+  const draw = () => {
+    const draws = rootDraws(scene);
+    drawWith(renderer, draws);
+    for (const attribute of draws.flatMap((each) => sharedStorageOf(each))) bound.add(attribute);
+  };
+  const live = () => [...bound].filter((attribute) => !deleted.includes(attribute)).length;
+  draw();
+  const baseline = { live: live(), gpuBytes: three.gpuBytes };
+  assert.ok(baseline.live > 0);
+
+  for (let cycle = 0; cycle < 5; cycle += 1) {
+    group.removeFromParent();
+    scene.updateMatrixWorld();
+    glyph.shape();
+    assert.equal(rootDraws(scene).length, 0, `cycle ${cycle}: the empty root draws nothing`);
+    scene.add(group);
+    scene.updateMatrixWorld();
+    draw();
+    assert.equal(live(), baseline.live, `cycle ${cycle}: the revived root binds as much storage as the first draw`);
+    assert.equal(three.gpuBytes, baseline.gpuBytes, `cycle ${cycle}: the root holds as many bytes as the first draw`);
+  }
+
+  group.dispose();
+  label.dispose();
+  three.dispose();
+  assert.equal(live(), 0, 'teardown releases every storage attribute the root ever drew');
+});
+
+// Three r185/r186 `compileAsync` calls `Scene.onBeforeRender` with the renderer, draws nothing, and never calls
+// `Scene.onAfterRender`.
+// `compileAsync` alone holds an array in `_compilationPromises` while it runs.
+function compileWith(renderer, scene) {
+  scene.updateMatrixWorld();
+  renderer._compilationPromises = [];
+  scene.onBeforeRender(renderer, scene, new THREE.Camera(), null);
+  renderer._compilationPromises = null;
+}
+
+// Three/text.ts recognizes a compile only by `_compilationPromises`, an array while `compileAsync` runs and `null`
+// otherwise. If an upgrade renames it, a compile is counted as a render that never ends and the root stops
+// publishing; fail here instead.
+test('the installed Three still marks compileAsync the way the root recognizes it', () => {
+  const constructor = THREE.Renderer.toString();
+  const compile = THREE.Renderer.prototype.compileAsync.toString();
+  assert.match(constructor, /this\._compilationPromises\s*=\s*null/, 'a renderer starts with no compilation');
+  assert.match(
+    compile,
+    /this\._compilationPromises\s*=\s*compilationPromises/,
+    'compileAsync holds its compilations in _compilationPromises',
+  );
+  assert.match(compile, /onBeforeRender\(/, 'compileAsync calls Scene.onBeforeRender');
+  assert.doesNotMatch(compile, /onAfterRender\(/, 'compileAsync does not call Scene.onAfterRender');
+  assert.doesNotMatch(
+    THREE.Renderer.prototype.render.toString() + THREE.Renderer.prototype.renderAsync.toString(),
+    /_compilationPromises\s*=\s*\[/,
+    'a render never marks itself as a compile',
+  );
+});
+
+test('a draw compiled and never rendered releases its storage through the compiling renderer', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const label = three.createText({ font, text: 'Compiled only' });
+  group.add(label);
+  scene.add(group);
+  const { renderer, deleted } = storageReleaseRenderer();
+  compileWith(renderer, scene);
+  const storage = new Set(rootDraws(scene).flatMap((draw) => sharedStorageOf(draw)));
+  assert.ok(storage.size > 0);
+
+  label.text = 'x';
+  scene.updateMatrixWorld();
+  assert.equal(
+    rootDraws(scene).reduce((count, draw) => count + draw.geometry.instanceCount, 0),
+    1,
+    'a traversal after a compile still publishes',
+  );
+  group.dispose();
+  label.dispose();
+  three.dispose();
+  for (const attribute of storage) {
+    assert.ok(deleted.includes(attribute), 'storage a compile registered is released through that renderer');
+  }
+});
+
+test('a split copy compiled and never rendered releases its storage through the compiling renderer', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const label = three.createText({ font, text: 'Compiled copy' });
+  group.add(label);
+  scene.add(group);
+  scene.updateMatrixWorld();
+  // The copy sits outside the root, below an ordinary Group, and is compiled before its first render.
+  const [detached] = label.split();
+  const holder = new THREE.Group();
+  holder.add(detached);
+  scene.add(holder);
+  const { renderer, deleted } = storageReleaseRenderer();
+  compileWith(renderer, scene);
+  const detachedDraws = detached.children.filter((child) => child.isMesh);
+  const storage = new Set(detachedDraws.flatMap((draw) => sharedStorageOf(draw)));
+  const transforms = detachedDraws.map((draw) => draw.geometry.getAttribute('_pmndrsGlyphInstanceTransforms'));
+  assert.ok(transforms.length > 0 && transforms.every((attribute) => storage.has(attribute)));
+
+  detached.dispose();
+  for (const attribute of transforms) {
+    assert.ok(deleted.includes(attribute), "the copy's transform storage is released through the compiling renderer");
+  }
+  group.dispose();
+  label.dispose();
+  three.dispose();
+  for (const attribute of storage) {
+    assert.ok(deleted.includes(attribute), 'every storage attribute the compile could allocate is released');
+  }
+});
+
+// Three r185/r186 free storage only through the renderer's attribute manager; BufferAttribute.dispose alone leaks (#317).
+test('Three releases every storage kind a drawn text binds through each renderer, once its last owner retires', async (t) => {
+  assert.ok(['185', '186'].includes(THREE.REVISION), 'the installed Three needs the attribute-manager bridge');
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const scene = new THREE.Scene();
+  const first = three.createTextGroup();
+  const second = three.createTextGroup();
+  const firstLabel = three.createText({ font, text: 'First label' });
+  const secondLabel = three.createText({ font, text: 'Second label' });
+  first.add(firstLabel);
+  second.add(secondLabel);
+  scene.add(first, second);
+  scene.updateMatrixWorld();
+  const renderers = [storageReleaseRenderer(), storageReleaseRenderer()];
+  const draws = rootDraws(scene);
+  for (const { renderer } of renderers) drawWith(renderer, draws);
+  const geometryStorage = new Set(draws.flatMap((draw) => sharedStorageOf(draw)));
+  assert.ok(geometryStorage.size > 0);
+
+  second.removeFromParent();
+  scene.updateMatrixWorld();
+  for (const { deleted } of renderers) {
+    assert.deepEqual(deleted, [], 'retiring a sibling draw releases no storage the session still owns');
+  }
+
+  const [detached] = firstLabel.split();
+  scene.add(detached);
+  scene.updateMatrixWorld();
+  const detachedDraws = detached.children.filter((child) => child.isMesh);
+  const glyphStorage = detachedDraws.map((draw) => draw.geometry.getAttribute('_pmndrsGlyphInstanceTransforms'));
+  assert.ok(glyphStorage.length > 0 && glyphStorage.every((attribute) => attribute?.isStorageInstancedBufferAttribute));
+  drawWith(renderers[0].renderer, detachedDraws);
+  detached.dispose();
+  assert.deepEqual(
+    renderers[0].deleted.filter((attribute) => glyphStorage.includes(attribute)).length,
+    new Set(glyphStorage).size,
+    'disposing detached Glyphs releases its per-glyph transform storage through the renderer that drew it',
+  );
+  assert.deepEqual(renderers[1].deleted, [], 'a renderer that never drew the detached copy is not asked to release it');
+  renderers[0].deleted.length = 0;
+
+  first.dispose();
+  second.dispose();
+  firstLabel.dispose();
+  secondLabel.dispose();
+  three.dispose();
+  for (const { deleted } of renderers) {
+    assert.equal(new Set(deleted).size, deleted.length, 'each attribute is released once per renderer');
+    for (const attribute of geometryStorage) {
+      assert.ok(deleted.includes(attribute), 'every drawn geometry storage attribute is released with its owner');
+    }
+    const materialOnly = deleted.filter((attribute) => !geometryStorage.has(attribute));
+    assert.equal(materialOnly.length, 1, 'the material-only placement table is released with its owner');
+    assert.ok(materialOnly[0].array instanceof Float32Array && materialOnly[0].itemSize === 2);
+  }
+});
+
+test('Three keeps MSDF and Slug residency textures for a surviving sibling and releases them with their last owner', async (t) => {
+  const fonts = await loadFont({ baked: { bytes: await readFile(multiTechniqueFontUrl) } }, [msdf, slug]);
+  t.after(() => fonts.forEach((font) => font.dispose()));
+  for (const font of fonts) {
+    const three = await createThreeTestHandle(t);
+    const scene = new THREE.Scene();
+    const first = three.createTextGroup();
+    const second = three.createTextGroup();
+    const firstLabel = three.createText({ font, text: 'First label', style: { fontSize: 32 } });
+    const secondLabel = three.createText({ font, text: 'Second words', style: { fontSize: 32 } });
+    first.add(firstLabel);
+    second.add(secondLabel);
+    scene.add(first, second);
+    scene.updateMatrixWorld();
+    const draws = rootDraws(scene);
+    const textures = new Set(draws.flatMap((draw) => residencyTextures(draw)));
+    assert.equal(textures.size, font.raster === msdf ? 2 : 3, `${font.raster.id} draws share one residency set`);
+    const disposals = new Map([...textures].map((texture) => [texture, 0]));
+    for (const texture of textures) {
+      texture.addEventListener('dispose', () => disposals.set(texture, disposals.get(texture) + 1));
+    }
+
+    second.removeFromParent();
+    scene.updateMatrixWorld();
+    assert.ok(rootDraws(scene).length > 0, 'the first group keeps a draw');
+    assert.deepEqual(
+      [...disposals.values()],
+      [...textures].map(() => 0),
+      'sibling retirement keeps residency',
+    );
+    secondLabel.text = 'Second words grown';
+    scene.add(second);
+    scene.updateMatrixWorld();
+    for (const draw of rootDraws(scene)) {
+      for (const texture of residencyTextures(draw)) assert.ok(textures.has(texture), 'the revived sibling reuses it');
+    }
+
+    first.dispose();
+    second.dispose();
+    firstLabel.dispose();
+    secondLabel.dispose();
+    three.dispose();
+    assert.deepEqual(
+      [...disposals.values()],
+      [...textures].map(() => 1),
+      `${font.raster.id} residency is released exactly once with its last owner`,
+    );
+  }
 });
 
 test('throwing Three retirement callbacks preserve the accepted publication', async (t) => {
@@ -3683,7 +5302,6 @@ test('throwing Three retirement callbacks preserve the accepted publication', as
         { status: 'committed', revision: 2 },
         'core and Three must accept the same publication before surfacing cleanup failure',
       );
-      assert.equal(label.error, disposalError, 'scene-owned error reporting retains the caller failure');
 
       const entry = {
         id: 0,
@@ -3714,7 +5332,6 @@ test('throwing Three retirement callbacks preserve the accepted publication', as
       scene.updateMatrixWorld(true);
       coldScene.updateMatrixWorld(true);
       assertMatchesCold('later transforms must match a cold full preparation');
-      assert.equal(label.error, disposalError, 'transform synchronization does not erase the attributed failure');
 
       group.visible = false;
       coldGroup.visible = false;
@@ -3728,7 +5345,7 @@ test('throwing Three retirement callbacks preserve the accepted publication', as
       coldGroup.renderOrder = 17;
       scene.updateMatrixWorld(true);
       coldScene.updateMatrixWorld(true);
-      assert.equal(label.error, undefined, 'a later accepted publication clears the attributed cleanup error');
+      assertCommitted(label, 'a later accepted publication keeps the label committed');
       assertMatchesCold('the recovered publication must match a cold full preparation');
 
       coldLabel.dispose();
@@ -3739,7 +5356,7 @@ test('throwing Three retirement callbacks preserve the accepted publication', as
   }
 });
 
-test('irreversible Three callback windows preserve primary notification precedence', async (t) => {
+test('irreversible Three callback windows preserve primary failure precedence', async (t) => {
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
 
@@ -3794,8 +5411,6 @@ test('irreversible Three callback windows preserve primary notification preceden
         'the publication object must traverse before the authored group',
       );
 
-      const notifications = [];
-      label.onError = (error) => notifications.push(error);
       let callbackInvocations = 0;
       runRetirementCallback = () => {
         callbackInvocations += 1;
@@ -3824,10 +5439,7 @@ test('irreversible Three callback windows preserve primary notification preceden
       assert.ok(Object.is(publicationThrow.error, primaryFailure));
       assert.equal(callbackInvocations, 1, 'the selected irreversible callback window must run once');
       assert.ok(failingTransformUpdates > 0, 'callback traversal must enter the throwing updateWorldMatrix override');
-      assert.equal(notifications.length, 1);
-      assert.ok(Object.is(notifications[0], primaryFailure), 'only the raw primary failure may be notified');
       assert.deepEqual(label.commitState(), { status: 'committed', revision: 1 });
-      assert.ok(Object.is(label.error, primaryFailure));
       assert.equal(rootDraws(scene).length, 1, 'the accepted candidate draw must remain published');
 
       const successfulUpdatesBeforeRecovery = successfulTransformUpdates;
@@ -3837,8 +5449,6 @@ test('irreversible Three callback windows preserve primary notification preceden
       scene.updateMatrixWorld(true);
       assert.ok(successfulTransformUpdates > successfulUpdatesBeforeRecovery);
       assert.deepEqual(label.commitState(), { status: 'committed', revision: 2 });
-      assert.equal(label.error, undefined);
-      assert.equal(notifications.length, 1);
 
       label.dispose();
       group.dispose();
@@ -3883,8 +5493,6 @@ test('a traversal failure deferred during successful retirement commit surfaces 
   scene.add(group);
   scene.updateMatrixWorld(true);
 
-  const notifications = [];
-  label.onError = (error) => notifications.push(error);
   let callbackInvocations = 0;
   runRetirementCallback = () => {
     callbackInvocations += 1;
@@ -3897,9 +5505,7 @@ test('a traversal failure deferred during successful retirement commit surfaces 
   assert.deepEqual(publicationThrow, { present: true, error: deferredFailure });
   assert.equal(callbackInvocations, 1);
   assert.ok(failingTransformUpdates > 0, 'the successful disposer must encounter the deferred transform failure');
-  assert.deepEqual(notifications, [deferredFailure]);
   assert.deepEqual(label.commitState(), { status: 'committed', revision: 1 });
-  assert.equal(label.error, deferredFailure);
   assert.equal(rootDraws(scene).length, 1, 'the renderer commit itself must remain accepted');
 
   const successfulUpdatesBeforeRecovery = successfulTransformUpdates;
@@ -3909,8 +5515,6 @@ test('a traversal failure deferred during successful retirement commit surfaces 
   scene.updateMatrixWorld(true);
   assert.ok(successfulTransformUpdates > successfulUpdatesBeforeRecovery);
   assert.deepEqual(label.commitState(), { status: 'committed', revision: 2 });
-  assert.equal(label.error, undefined);
-  assert.deepEqual(notifications, [deferredFailure]);
 
   label.dispose();
   group.dispose();
@@ -3989,12 +5593,11 @@ test('retirement callbacks reject reentrant Text and root disposal before lifecy
       label.material = rejectingMaterial;
       const rejectionThrow = captureThrown(() => glyph.shape());
       assert.deepEqual(rejectionThrow, { present: true, error: rejectionError });
-      assert.deepEqual(label.commitState(), { status: 'failed', error: rejectionError });
+      assert.deepEqual(label.commitState(), { status: 'pending' });
 
       label.material = replacementMaterial;
       glyph.shape();
       assert.deepEqual(label.commitState(), { status: 'committed', revision: 4 });
-      assert.equal(label.error, undefined);
 
       label.dispose();
       group.dispose();
@@ -4062,13 +5665,12 @@ test('one root cannot unregister another root during borrowed retirement', async
   font.dispose();
 });
 
-test('accepted cleanup attribution snapshots participants before guarded onError callbacks', async (t) => {
+test('an accepted cleanup failure is thrown and leaves every participant committed', async (t) => {
   const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
   const primaryError = new Error('primary retirement failure');
-  const notificationError = new Error('secondary onError failure');
   const retiringMaterial = defineTextMaterial((context) => {
     const material = context.createDefaultMaterial();
     material.addEventListener('dispose', () => {
@@ -4079,14 +5681,6 @@ test('accepted cleanup attribution snapshots participants before guarded onError
   const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
   const first = three.createText({ font, material: retiringMaterial, text: 'first' });
   const second = three.createText({ font, material: retiringMaterial, text: 'second' });
-  const notifications = [];
-  first.onError = (error) => {
-    notifications.push(['first', error]);
-    scene.add(second);
-    throw notificationError;
-  };
-  second.onError = (error) => notifications.push(['second', error]);
-  group.onError = (error) => notifications.push(['group', error]);
   group.add(first, second);
   scene.add(group);
   scene.updateMatrixWorld(true);
@@ -4097,25 +5691,10 @@ test('accepted cleanup attribution snapshots participants before guarded onError
   second.text = 'second replacement grows retained storage';
   const publicationThrow = captureThrown(() => glyph.shape());
   assert.deepEqual(publicationThrow, { present: true, error: primaryError });
-  assert.equal(second.parent, scene, 'the first callback may reparent after ownership was snapshotted');
   assert.deepEqual(first.commitState(), { status: 'committed', revision: 2 });
   assert.deepEqual(second.commitState(), { status: 'committed', revision: 2 });
-  assert.equal(first.error, primaryError);
-  assert.equal(second.error, primaryError);
-  assert.equal(group.error, primaryError, 'the original group must retain attribution after reparenting');
-  assert.deepEqual(
-    notifications,
-    [
-      ['first', primaryError],
-      ['second', primaryError],
-      ['group', primaryError],
-    ],
-    'one throwing notification cannot interrupt or duplicate the attribution pass',
-  );
+  scene.add(second);
 
-  first.onError = undefined;
-  second.onError = undefined;
-  group.onError = undefined;
   const rejectionError = new Error('ordinary renderer rejection after accepted cleanup failure');
   const rejectingMaterial = defineTextMaterial(() => {
     throw rejectionError;
@@ -4123,15 +5702,13 @@ test('accepted cleanup attribution snapshots participants before guarded onError
   first.material = rejectingMaterial;
   const rejectionThrow = captureThrown(() => glyph.shape());
   assert.deepEqual(rejectionThrow, { present: true, error: rejectionError });
-  assert.deepEqual(first.commitState(), { status: 'failed', error: rejectionError });
-  assert.deepEqual(second.commitState(), { status: 'failed', error: rejectionError });
+  assert.deepEqual(first.commitState(), { status: 'pending' });
+  assert.deepEqual(second.commitState(), { status: 'committed', revision: 2 }, 'its own input was drawn');
 
   first.material = replacementMaterial;
   glyph.shape();
   assert.deepEqual(first.commitState(), { status: 'committed', revision: 4 });
   assert.deepEqual(second.commitState(), { status: 'committed', revision: 2 });
-  assert.equal(first.error, undefined);
-  assert.equal(second.error, undefined);
 
   first.dispose();
   second.dispose();
@@ -4139,7 +5716,7 @@ test('accepted cleanup attribution snapshots participants before guarded onError
   font.dispose();
 });
 
-test('accepted cleanup preserves arbitrary thrown values through notification and shape', async (t) => {
+test('accepted cleanup preserves arbitrary thrown values through shape', async (t) => {
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
 
@@ -4161,8 +5738,6 @@ test('accepted cleanup preserves arbitrary thrown values through notification an
       });
       const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
       const label = three.createText({ font, material: retiringMaterial, text: name });
-      const notifications = [];
-      label.onError = (error) => notifications.push(error);
       group.add(label);
       scene.add(group);
       scene.updateMatrixWorld(true);
@@ -4172,29 +5747,20 @@ test('accepted cleanup preserves arbitrary thrown values through notification an
       const cleanupThrow = captureThrown(() => glyph.shape());
       assert.equal(cleanupThrow.present, true);
       assert.ok(Object.is(cleanupThrow.error, thrownValue), 'glyph.shape() must throw the exact callback value');
-      assert.equal(notifications.length, 1);
-      assert.ok(Object.is(notifications[0], thrownValue), 'onError must receive the exact callback value');
       assert.deepEqual(label.commitState(), { status: 'committed', revision: 2 });
-      if (thrownValue === undefined) {
-        assert.equal(label.error, undefined, 'the public getter reserves undefined for its historical no-error shape');
-      } else {
-        assert.ok(Object.is(label.error, thrownValue));
-      }
 
       const rejectionError = new Error(`rejection after ${name}`);
       const rejectingMaterial = defineTextMaterial(() => {
         throw rejectionError;
       });
-      label.onError = undefined;
       label.material = rejectingMaterial;
       const rejectionThrow = captureThrown(() => glyph.shape());
       assert.deepEqual(rejectionThrow, { present: true, error: rejectionError });
-      assert.deepEqual(label.commitState(), { status: 'failed', error: rejectionError });
+      assert.deepEqual(label.commitState(), { status: 'pending' });
 
       label.material = replacementMaterial;
       glyph.shape();
       assert.deepEqual(label.commitState(), { status: 'committed', revision: 4 });
-      assert.equal(label.error, undefined);
 
       label.dispose();
       group.dispose();
@@ -4202,13 +5768,12 @@ test('accepted cleanup preserves arbitrary thrown values through notification an
   }
 });
 
-test('two-root cleanup failures settle every root despite a throwing notification', async (t) => {
+test('two-root cleanup failures settle every root and aggregate their raw values', async (t) => {
   const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   const roots = [three('arbitrary-left'), three('arbitrary-right')];
   const scenes = [new THREE.Scene(), new THREE.Scene()];
   const values = [undefined, 0];
-  const notifications = [];
   const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
   const groups = [];
   const labels = [];
@@ -4223,10 +5788,6 @@ test('two-root cleanup failures settle every root despite a throwing notificatio
     });
     const group = roots[index].createTextGroup();
     const label = roots[index].createText({ font, material: retiringMaterial, text: String(index) });
-    label.onError = (error) => {
-      notifications.push([index, error]);
-      if (index === 0) throw new Error('secondary two-root notification failure');
-    };
     group.add(label);
     scenes[index].add(group);
     scenes[index].updateMatrixWorld(true);
@@ -4244,117 +5805,8 @@ test('two-root cleanup failures settle every root despite a throwing notificatio
   assert.equal(cleanupThrow.error.errors.length, 2);
   assert.ok(Object.is(cleanupThrow.error.errors[0], undefined));
   assert.ok(Object.is(cleanupThrow.error.errors[1], 0));
-  assert.deepEqual(notifications, [
-    [0, undefined],
-    [1, 0],
-  ]);
   assert.deepEqual(labels[0].commitState(), { status: 'committed', revision: 2 });
   assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 2 });
-
-  for (const label of labels) label.dispose();
-  for (const group of groups) group.dispose();
-  for (const root of roots) root.dispose();
-  font.dispose();
-});
-
-test('accepted retirement failures outrank reentrant notification traversal and transform synchronization', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
-  const thrownValues = [undefined, null, 0];
-  const roots = thrownValues.map((_, index) => three(`transform-precedence-${String(index)}`));
-  const initialScenes = roots.map(() => new THREE.Scene());
-  const movedScene = new THREE.Scene();
-  const groups = roots.map((root) => root.createTextGroup());
-  const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-  const transformFailure = new Error('secondary initial transform synchronization failure');
-  let transformMustFail = true;
-  let successfulTransformUpdates = 0;
-  class ThrowingTransformParent extends THREE.Object3D {
-    updateWorldMatrix(updateParents, updateChildren) {
-      if (transformMustFail) throw transformFailure;
-      successfulTransformUpdates += 1;
-      return super.updateWorldMatrix(updateParents, updateChildren);
-    }
-  }
-  const throwingParent = new ThrowingTransformParent();
-  movedScene.add(throwingParent);
-  const notifications = [];
-  let notificationTraversalStarted = false;
-  let notificationTraversalCompleted = false;
-  const labels = thrownValues.map((thrownValue, index) => {
-    const retiringMaterial = defineTextMaterial((context) => {
-      const material = context.createDefaultMaterial();
-      material.addEventListener('dispose', () => {
-        throw thrownValue;
-      });
-      return material;
-    });
-    const label = roots[index].createText({ font, material: retiringMaterial, text: String(index) });
-    label.onError = (error) => {
-      notifications.push([index, error]);
-      if (index === 0 && !notificationTraversalStarted) {
-        notificationTraversalStarted = true;
-        throwingParent.add(label);
-        movedScene.updateMatrixWorld(true);
-        notificationTraversalCompleted = true;
-      }
-    };
-    groups[index].add(label);
-    return label;
-  });
-  for (const [index, scene] of initialScenes.entries()) {
-    scene.add(groups[index]);
-    scene.updateMatrixWorld(true);
-  }
-
-  movedScene.add(groups[0]);
-  for (const [index, label] of labels.entries()) {
-    label.material = replacementMaterial;
-    label.text = `transform precedence replacement ${String(index)} grows retained storage`;
-  }
-  const cleanupThrow = captureThrown(() => glyph.shape());
-  assert.equal(cleanupThrow.present, true);
-  assert.ok(cleanupThrow.error instanceof AggregateError);
-  assert.equal(cleanupThrow.error.errors.length, 3);
-  assert.ok(Object.is(cleanupThrow.error.errors[0], undefined));
-  assert.ok(Object.is(cleanupThrow.error.errors[1], null));
-  assert.ok(Object.is(cleanupThrow.error.errors[2], 0));
-  assert.equal(cleanupThrow.error.errors.includes(transformFailure), false);
-  assert.deepEqual(notifications, [
-    [0, undefined],
-    [1, null],
-    [2, 0],
-  ]);
-  assert.equal(notificationTraversalCompleted, true, 'the first public onError callback must traverse the moved scene');
-  assert.equal(labels[0].parent, throwingParent, 'the first notification must install the throwing parent');
-  for (const [index, label] of labels.entries()) {
-    assert.deepEqual(label.commitState(), { status: 'committed', revision: 2 });
-    assert.ok(Object.is(label.error, thrownValues[index]), 'Text must retain its exact accepted retirement value');
-    assert.ok(Object.is(groups[index].error, thrownValues[index]), 'TextGroup must retain the same attributed value');
-  }
-  for (const [index, root] of roots.entries()) {
-    assert.equal(root.disposed, false);
-    assert.equal(root.textCount, 1);
-    assert.equal(labels[index].disposed, false);
-    assert.equal(labels[index].bound, true);
-  }
-
-  transformMustFail = false;
-  for (const [index, label] of labels.entries()) {
-    label.text = `transform precedence recovery ${String(index)}`;
-  }
-  glyph.shape();
-  assert.ok(successfulTransformUpdates > 0, 'the pending transform synchronization must recover deterministically');
-  for (let index = 0; index < labels.length; index += 1) {
-    assert.deepEqual(labels[index].commitState(), { status: 'committed', revision: 3 });
-    assert.equal(labels[index].error, undefined);
-    assert.equal(groups[index].error, undefined);
-  }
-  assert.deepEqual(notifications, [
-    [0, undefined],
-    [1, null],
-    [2, 0],
-  ]);
 
   for (const label of labels) label.dispose();
   for (const group of groups) group.dispose();
@@ -4429,8 +5881,6 @@ test('a captured later root defers callback traversal until its own retirement o
         'the later publication object must traverse before its authored group',
       );
 
-      const laterNotifications = [];
-      labels[1].onError = (error) => laterNotifications.push(error);
       let earlierCallbackInvocations = 0;
       runEarlierRetirement = () => {
         earlierCallbackInvocations += 1;
@@ -4461,295 +5911,21 @@ test('a captured later root defers callback traversal until its own retirement o
       const expectedLaterFailure = laterOutcome.present ? laterOutcome.error : secondaryFailure;
       assert.deepEqual(publicationThrow.error.errors, [primaryFailure, expectedLaterFailure]);
       assert.equal(laterCommitCallbackStarted, true, 'the later renderer commit must reach its public callback');
-      assert.equal(laterNotifications.length, 1, 'the later root must notify only its final owned failure');
-      assert.ok(Object.is(laterNotifications[0], expectedLaterFailure));
       assert.deepEqual(labels[0].commitState(), { status: 'committed', revision: 1 });
       assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 1 });
-      assert.ok(Object.is(labels[1].error, expectedLaterFailure));
-      assert.ok(Object.is(groups[1].error, expectedLaterFailure));
 
       transformMustFail = false;
       labels[1].text = `recovered ${laterOutcome.name}`;
       glyph.shape();
       scenes[1].updateMatrixWorld(true);
       assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 2 });
-      assert.equal(labels[1].error, undefined);
-      assert.equal(groups[1].error, undefined);
-      assert.deepEqual(laterNotifications, [expectedLaterFailure]);
+      assertCommitted(groups[1]);
 
       for (const label of labels) label.dispose();
       for (const group of groups) group.dispose();
       for (const root of roots) root.dispose();
     });
   }
-});
-
-test('a committed later root defers onError traversal until its accepted hook', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
-  const rootNames = ['post-commit-left', 'post-commit-right'];
-  const roots = rootNames.map((name) => three(name));
-  const scenes = roots.map(() => new THREE.Scene());
-  const groups = roots.map((root) => root.createTextGroup());
-  const primaryFailure = new Error('earlier accepted retirement failure');
-  const secondaryFailure = new Error('later post-commit traversal failure');
-  let transformMustFail = false;
-  let failingTransformUpdates = 0;
-  let laterCommitCallbackCompleted = false;
-  let traversalObservedLaterCommit = false;
-  class ThrowingTransformParent extends THREE.Object3D {
-    updateWorldMatrix(updateParents, updateChildren) {
-      if (transformMustFail) {
-        failingTransformUpdates += 1;
-        traversalObservedLaterCommit ||= laterCommitCallbackCompleted;
-        throw secondaryFailure;
-      }
-      return super.updateWorldMatrix(updateParents, updateChildren);
-    }
-  }
-  const throwingParent = new ThrowingTransformParent();
-  groups[1].add(throwingParent);
-  const earlierMaterial = defineTextMaterial((context) => {
-    const material = context.createDefaultMaterial();
-    material.addEventListener('dispose', () => {
-      throw primaryFailure;
-    });
-    return material;
-  });
-  const laterMaterial = defineTextMaterial((context) => {
-    const material = context.createDefaultMaterial();
-    material.addEventListener('dispose', () => {
-      laterCommitCallbackCompleted = true;
-    });
-    return material;
-  });
-  const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-  const labels = [
-    roots[0].createText({ font, material: earlierMaterial, text: 'A' }),
-    roots[1].createText({ font, material: laterMaterial, text: 'B' }),
-  ];
-  groups[0].add(labels[0]);
-  groups[1].add(labels[1]);
-  scenes[0].add(groups[0]);
-  scenes[1].add(groups[1]);
-  for (const scene of scenes) scene.updateMatrixWorld(true);
-  const laterPublicationObject = rootDraws(scenes[1], rootNames[1])[0]?.parent;
-  assert.ok(laterPublicationObject);
-  scenes[1].add(groups[1]);
-  scenes[1].updateMatrixWorld(true);
-
-  const laterNotifications = [];
-  labels[0].onError = () => {
-    throwingParent.add(labels[1]);
-    transformMustFail = true;
-    scenes[1].updateMatrixWorld(true);
-  };
-  labels[1].onError = (error) => laterNotifications.push(error);
-  labels[0].set({
-    material: replacementMaterial,
-    text: 'post-commit candidate 0 forces retained storage growth for retirement',
-  });
-  labels[1].set({
-    material: replacementMaterial,
-    text: 'post-commit candidate 1 forces retained storage growth for retirement',
-  });
-
-  const publicationThrow = captureThrown(() => glyph.shape());
-  assert.equal(
-    laterCommitCallbackCompleted,
-    true,
-    'the later renderer commit must finish before the earlier onError hook',
-  );
-  assert.ok(failingTransformUpdates > 0, 'the earlier onError hook must enter the later throwing transform override');
-  assert.equal(traversalObservedLaterCommit, true, 'the traversal must occur after the later renderer commit');
-  assert.equal(publicationThrow.present, true);
-  assert.ok(publicationThrow.error instanceof AggregateError);
-  assert.deepEqual(publicationThrow.error.errors, [primaryFailure, secondaryFailure]);
-  assert.deepEqual(laterNotifications, [secondaryFailure]);
-  assert.deepEqual(labels[0].commitState(), { status: 'committed', revision: 1 });
-  assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 1 });
-  assert.equal(labels[1].error, secondaryFailure);
-  assert.equal(groups[1].error, secondaryFailure);
-
-  transformMustFail = false;
-  labels[1].text = 'post-commit recovery';
-  glyph.shape();
-  scenes[1].updateMatrixWorld(true);
-  assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 2 });
-  assert.equal(labels[1].error, undefined);
-  assert.equal(groups[1].error, undefined);
-  assert.deepEqual(laterNotifications, [secondaryFailure]);
-
-  for (const label of labels) label.dispose();
-  for (const group of groups) group.dispose();
-  for (const root of roots) root.dispose();
-  font.dispose();
-});
-
-test('a later root keeps its prepared revision and primary retirement failure through cross-root traversal', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
-  const rootNames = ['cross-root-left', 'cross-root-right'];
-  const roots = rootNames.map((name) => three(name));
-  const scenes = roots.map(() => new THREE.Scene());
-  const groups = roots.map((root) => root.createTextGroup());
-  const primaryFailures = [undefined, 0];
-  const candidateText = 'candidate publication';
-  const callbackText = 'callback update remains pending until the next shape';
-  const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-  const transformFailure = new Error('secondary cross-root transform failure');
-  let transformMustFail = false;
-  let failedTransformUpdates = 0;
-  let successfulTransformUpdates = 0;
-  class ThrowingTransformParent extends THREE.Object3D {
-    updateWorldMatrix(updateParents, updateChildren) {
-      if (transformMustFail) {
-        failedTransformUpdates += 1;
-        throw transformFailure;
-      }
-      successfulTransformUpdates += 1;
-      return super.updateWorldMatrix(updateParents, updateChildren);
-    }
-  }
-  const throwingParent = new ThrowingTransformParent();
-  groups[1].add(throwingParent);
-  const labels = primaryFailures.map((primaryFailure, index) => {
-    const retiringMaterial = defineTextMaterial((context) => {
-      const material = context.createDefaultMaterial();
-      material.addEventListener('dispose', () => {
-        throw primaryFailure;
-      });
-      return material;
-    });
-    const label = roots[index].createText({ font, material: retiringMaterial, text: `initial ${String(index)}` });
-    groups[index].add(label);
-    scenes[index].add(groups[index]);
-    return label;
-  });
-  for (const scene of scenes) scene.updateMatrixWorld(true);
-  scenes[1].add(groups[1]);
-  scenes[1].updateMatrixWorld(true);
-
-  const candidateEntry = {
-    id: 0,
-    batching: 'auto',
-    color: '#ffffff',
-    material: replacementMaterial,
-    renderOrder: 0,
-    text: candidateText,
-    visible: true,
-    x: 0,
-  };
-  const callbackEntry = { ...candidateEntry, text: callbackText };
-  const coldCandidateName = 'cross-root-candidate-cold';
-  const coldCandidate = three(coldCandidateName);
-  const coldCandidateScene = new THREE.Scene();
-  const coldCandidateMounted = new Map([
-    [candidateEntry.id, mountRendererDifferentialEntry(coldCandidate, font, coldCandidateScene, candidateEntry)],
-  ]);
-  coldCandidateScene.updateMatrixWorld(true);
-  const candidateSnapshot = rendererDifferentialSnapshot(
-    coldCandidateScene,
-    coldCandidateName,
-    [candidateEntry],
-    coldCandidateMounted,
-  );
-  const coldCallbackName = 'cross-root-callback-cold';
-  const coldCallback = three(coldCallbackName);
-  const coldCallbackScene = new THREE.Scene();
-  const coldCallbackMounted = new Map([
-    [callbackEntry.id, mountRendererDifferentialEntry(coldCallback, font, coldCallbackScene, callbackEntry)],
-  ]);
-  coldCallbackScene.updateMatrixWorld(true);
-  const callbackSnapshot = rendererDifferentialSnapshot(
-    coldCallbackScene,
-    coldCallbackName,
-    [callbackEntry],
-    coldCallbackMounted,
-  );
-  assert.notDeepEqual(candidateSnapshot.draws, callbackSnapshot.draws, 'the cold renderer oracles must discriminate');
-
-  const notifications = [];
-  let callbackTraversalCompleted = false;
-  labels[0].onError = (error) => {
-    notifications.push([0, error]);
-    labels[1].text = callbackText;
-    throwingParent.add(labels[1]);
-    transformMustFail = true;
-    scenes[1].updateMatrixWorld(true);
-    callbackTraversalCompleted = true;
-  };
-  labels[1].onError = (error) => notifications.push([1, error]);
-  for (const label of labels) label.set({ material: replacementMaterial, text: candidateText });
-
-  const publicationThrow = captureThrown(() => glyph.shape());
-  assert.equal(publicationThrow.present, true);
-  assert.ok(publicationThrow.error instanceof AggregateError);
-  assert.equal(publicationThrow.error.errors.length, 2);
-  assert.ok(Object.is(publicationThrow.error.errors[0], undefined));
-  assert.ok(Object.is(publicationThrow.error.errors[1], 0));
-  assert.equal(publicationThrow.error.errors.includes(transformFailure), false);
-  assert.equal(callbackTraversalCompleted, true, 'the first root callback must traverse the later root');
-  assert.ok(failedTransformUpdates > 0, 'the callback traversal must enter the throwing updateWorldMatrix override');
-  assert.equal(labels[1].parent, throwingParent, 'the callback must install the throwing transform ancestor');
-  assert.deepEqual(notifications, [
-    [0, undefined],
-    [1, 0],
-  ]);
-  assert.deepEqual(labels[0].commitState(), { status: 'committed', revision: 1 });
-  assert.deepEqual(labels[1].commitState(), { status: 'pending' });
-  for (const [index, label] of labels.entries()) {
-    assert.ok(Object.is(label.error, primaryFailures[index]));
-    assert.ok(Object.is(groups[index].error, primaryFailures[index]));
-  }
-  const acceptedDrawSnapshot = rendererDifferentialSnapshot(scenes[1], rootNames[1], [], new Map()).draws;
-  assert.deepEqual(
-    acceptedDrawSnapshot,
-    candidateSnapshot.draws,
-    'the later root renderer must retain the exact prepared candidate while its callback update stays pending',
-  );
-  assert.notDeepEqual(acceptedDrawSnapshot, callbackSnapshot.draws);
-
-  const successfulUpdatesBeforeRecovery = successfulTransformUpdates;
-  transformMustFail = false;
-  glyph.shape();
-  assert.deepEqual(labels[1].commitState(), { status: 'committed', revision: 2 });
-  assert.equal(labels[1].error, undefined);
-  assert.equal(groups[1].error, undefined);
-  const recoveredSnapshot = rendererDifferentialSnapshot(
-    scenes[1],
-    rootNames[1],
-    [callbackEntry],
-    new Map([[callbackEntry.id, { group: groups[1], label: labels[1] }]]),
-  );
-  assert.deepEqual(
-    recoveredSnapshot,
-    callbackSnapshot,
-    'the later callback update must recover to the full cold renderer',
-  );
-  assert.ok(
-    successfulTransformUpdates > successfulUpdatesBeforeRecovery,
-    'the guarded transform traversal must recover deterministically',
-  );
-  assert.deepEqual(notifications, [
-    [0, undefined],
-    [1, 0],
-  ]);
-
-  for (const label of labels) label.dispose();
-  for (const group of groups) group.dispose();
-  for (const root of roots) root.dispose();
-  for (const { label, group } of coldCandidateMounted.values()) {
-    label.dispose();
-    group.dispose();
-  }
-  for (const { label, group } of coldCallbackMounted.values()) {
-    label.dispose();
-    group.dispose();
-  }
-  coldCandidate.dispose();
-  coldCallback.dispose();
-  font.dispose();
 });
 
 test('shape settlement rejects lifecycle disposal until every captured root consumes its failure', async (t) => {
@@ -4764,9 +5940,14 @@ test('shape settlement rejects lifecycle disposal until every captured root cons
       const groups = [];
       const labels = [];
       const thrownValues = [undefined, 0];
-      const notifications = [];
       const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-      let disposalAttempt = { present: false };
+      // Root 0 moves to a new Scene, so its accepted hook synchronizes every transform: application code in a
+      // matrix override runs while the roots settle, as well as earlier, while the render plan is borrowed.
+      const disposalAttempts = [];
+      const disposingParent = new VisitingParent(() =>
+        disposalAttempts.push(captureThrown(() => (target === 'second root' ? roots[1].dispose() : three.dispose()))),
+      );
+      new THREE.Scene().add(disposingParent);
 
       for (let index = 0; index < roots.length; index += 1) {
         const thrownValue = thrownValues[index];
@@ -4779,16 +5960,6 @@ test('shape settlement rejects lifecycle disposal until every captured root cons
         });
         const group = roots[index].createTextGroup();
         const label = roots[index].createText({ font, material: retiringMaterial, text: String(index) });
-        label.onError = (error) => {
-          notifications.push([index, error]);
-          if (index !== 0) return;
-          try {
-            if (target === 'second root') roots[1].dispose();
-            else three.dispose();
-          } catch (disposalError) {
-            disposalAttempt = { present: true, error: disposalError };
-          }
-        };
         group.add(label);
         scenes[index].add(group);
         scenes[index].updateMatrixWorld(true);
@@ -4800,18 +5971,23 @@ test('shape settlement rejects lifecycle disposal until every captured root cons
         label.material = replacementMaterial;
         label.text = `settlement replacement ${String(index)} grows retained storage`;
       }
+      disposingParent.add(groups[0]);
+      disposingParent.armed = true;
       const cleanupThrow = captureThrown(() => glyph.shape());
-      assert.equal(disposalAttempt.present, true, 'lifecycle mutation must reject during participant settlement');
-      assert.match(String(disposalAttempt.error), /shape participants are settling/u);
+      disposingParent.armed = false;
+      assert.ok(
+        disposalAttempts.every((attempt) => attempt.present),
+        'no lifecycle mutation succeeds inside glyph.shape()',
+      );
+      assert.ok(
+        disposalAttempts.some((attempt) => /shape participants are settling/u.test(String(attempt.error))),
+        'lifecycle mutation must reject during participant settlement',
+      );
       assert.equal(cleanupThrow.present, true);
       assert.ok(cleanupThrow.error instanceof AggregateError);
       assert.equal(cleanupThrow.error.errors.length, 2);
       assert.ok(Object.is(cleanupThrow.error.errors[0], undefined));
       assert.ok(Object.is(cleanupThrow.error.errors[1], 0));
-      assert.deepEqual(notifications, [
-        [0, undefined],
-        [1, 0],
-      ]);
       assert.equal(three.disposed, false);
       assert.equal(roots[0].disposed, false);
       assert.equal(roots[1].disposed, false);
@@ -4848,10 +6024,10 @@ test('shape settlement rejects disposal of a detached unbound Text before local 
   const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
   const active = three.createText({ font, material: retiringMaterial, text: 'active' });
   const detached = three.createText({ font: face.bitmap, text: 'detached' });
-  let disposalAttempt = { present: false };
-  active.onError = () => {
-    disposalAttempt = captureThrown(() => detached.dispose());
-  };
+  // Moved to a new Scene, the root synchronizes every transform in its accepted hook, running this override.
+  const disposalAttempts = [];
+  const disposingParent = new VisitingParent(() => disposalAttempts.push(captureThrown(() => detached.dispose())));
+  new THREE.Scene().add(disposingParent);
   group.add(active);
   scene.add(group);
   scene.updateMatrixWorld(true);
@@ -4860,9 +6036,18 @@ test('shape settlement rejects disposal of a detached unbound Text before local 
 
   active.material = replacementMaterial;
   active.text = 'active replacement grows retained storage';
+  disposingParent.add(group);
+  disposingParent.armed = true;
   const cleanupThrow = captureThrown(() => glyph.shape());
-  assert.equal(disposalAttempt.present, true, 'detached lifecycle mutation must use the settlement gate');
-  assert.match(String(disposalAttempt.error), /shape participants are settling/u);
+  disposingParent.armed = false;
+  assert.ok(
+    disposalAttempts.every((attempt) => attempt.present),
+    'no disposal succeeds inside glyph.shape()',
+  );
+  assert.ok(
+    disposalAttempts.some((attempt) => /shape participants are settling/u.test(String(attempt.error))),
+    'detached lifecycle mutation must use the settlement gate',
+  );
   assert.equal(detached.disposed, false, 'rejected disposal must not set the public disposed flag');
   assert.equal(detached.bound, false, 'rejected disposal must not create a publication entry');
   assert.equal(three.textCount, 2, 'rejected disposal must preserve root membership');
@@ -4877,148 +6062,6 @@ test('shape settlement rejects disposal of a detached unbound Text before local 
   active.dispose();
   group.dispose();
   face.dispose();
-  font.dispose();
-});
-
-test('accepted group attribution follows the snapshotted owner until replacement or clear', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
-  const scene = new THREE.Scene();
-  const group = three.createTextGroup();
-  const primaryError = new Error('sole-member accepted retirement failure');
-  const retiringMaterial = defineTextMaterial((context) => {
-    const material = context.createDefaultMaterial();
-    material.addEventListener('dispose', () => {
-      throw primaryError;
-    });
-    return material;
-  });
-  const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-  const original = three.createText({ font, material: retiringMaterial, text: 'original' });
-  const fresh = three.createText({ font, material: replacementMaterial, text: 'fresh' });
-  const notifications = [];
-  original.onError = (error) => {
-    notifications.push(['original', error]);
-    scene.add(original);
-    group.add(fresh);
-  };
-  fresh.onError = (error) => notifications.push(['fresh', error]);
-  group.onError = (error) => notifications.push(['group', error]);
-  group.add(original);
-  scene.add(group);
-  scene.updateMatrixWorld(true);
-
-  original.material = replacementMaterial;
-  original.text = 'original replacement grows retained storage';
-  const cleanupThrow = captureThrown(() => glyph.shape());
-  assert.deepEqual(cleanupThrow, { present: true, error: primaryError });
-  assert.equal(original.parent, scene);
-  assert.equal(fresh.parent, group);
-  fresh.measure();
-  assert.equal(group.error, primaryError);
-  assert.equal(fresh.error, primaryError);
-  assert.deepEqual(fresh.commitState(), { status: 'pending' }, 'a new member must inherit accepted attribution');
-  assert.deepEqual(notifications, [
-    ['original', primaryError],
-    ['group', primaryError],
-  ]);
-
-  scene.add(fresh);
-  original.text = 'successful publication clears snapshotted ownership';
-  glyph.shape();
-  assert.equal(group.error, undefined, 'success clears the group retained by the error snapshot');
-  assert.equal(original.error, undefined);
-  assert.equal(fresh.error, undefined);
-  assert.deepEqual(original.commitState(), { status: 'committed', revision: 3 });
-  assert.deepEqual(fresh.commitState(), { status: 'committed', revision: 0 });
-
-  original.onError = undefined;
-  fresh.onError = undefined;
-  group.onError = undefined;
-  group.add(fresh);
-  const rejectionError = new Error('ordinary rejection after accepted group attribution');
-  fresh.material = defineTextMaterial(() => {
-    throw rejectionError;
-  });
-  const rejectionThrow = captureThrown(() => glyph.shape());
-  assert.deepEqual(rejectionThrow, { present: true, error: rejectionError });
-  assert.deepEqual(original.commitState(), { status: 'failed', error: rejectionError });
-  assert.deepEqual(fresh.commitState(), { status: 'failed', error: rejectionError });
-  assert.equal(group.error, rejectionError);
-
-  original.dispose();
-  fresh.dispose();
-  group.dispose();
-  font.dispose();
-});
-
-test('disposing an attributed TextGroup releases root-owned error state', async (t) => {
-  const three = await createThreeTestHandle(t, defineThreeConfig({ capacity: { size: 1, policy: 'grow' } }));
-  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
-  const scene = new THREE.Scene();
-  const replacementMaterial = defineTextMaterial((context) => context.createDefaultMaterial());
-  const firstError = new Error('disposed group accepted retirement failure');
-  const firstRetiringMaterial = defineTextMaterial((context) => {
-    const material = context.createDefaultMaterial();
-    material.addEventListener('dispose', () => {
-      throw firstError;
-    });
-    return material;
-  });
-  const firstGroup = three.createTextGroup();
-  const first = three.createText({ font, material: firstRetiringMaterial, text: 'first' });
-  firstGroup.add(first);
-  scene.add(firstGroup);
-  scene.updateMatrixWorld(true);
-
-  first.material = replacementMaterial;
-  first.text = 'first replacement grows retained storage';
-  assert.deepEqual(
-    captureThrown(() => glyph.shape()),
-    { present: true, error: firstError },
-  );
-  assert.equal(firstGroup.error, firstError);
-
-  scene.remove(firstGroup);
-  firstGroup.dispose();
-  assert.equal(firstGroup.disposed, true);
-  assert.equal(firstGroup.error, undefined, 'disposal clears the terminal group state and releases root ownership');
-  let disposedGroupNotifications = 0;
-  firstGroup.onError = () => {
-    disposedGroupNotifications += 1;
-  };
-  scene.add(firstGroup);
-  first.measure();
-
-  const secondError = new Error('unrelated group preparation failure');
-  const rejectingMaterial = defineTextMaterial(() => {
-    throw secondError;
-  });
-  const secondGroup = three.createTextGroup();
-  const second = three.createText({ font, material: replacementMaterial, text: 'second' });
-  secondGroup.add(second);
-  scene.add(secondGroup);
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(second.commitState(), { status: 'committed', revision: 0 });
-
-  second.material = rejectingMaterial;
-  assert.deepEqual(
-    captureThrown(() => glyph.shape()),
-    { present: true, error: secondError },
-  );
-  assert.equal(secondGroup.error, secondError);
-  assert.equal(firstGroup.error, undefined, 'a later attribution cannot mutate disposed group state');
-  assert.equal(disposedGroupNotifications, 0, 'a disposed group cannot be reacquired for error notification');
-
-  second.material = replacementMaterial;
-  glyph.shape();
-  assert.equal(secondGroup.error, undefined);
-  assert.equal(firstGroup.error, undefined, 'a later clear cannot mutate disposed group state');
-  assert.equal(disposedGroupNotifications, 0);
-
-  first.dispose();
-  second.dispose();
-  secondGroup.dispose();
   font.dispose();
 });
 
@@ -5091,7 +6134,7 @@ test('one Rust plan partitions a mixed Bitmap to Slug fallback stack', async (t)
   scene.updateMatrixWorld();
 
   const draws = rootDraws(scene);
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   assert.equal(draws.length, 2, 'Rust must partition fallback glyphs by renderer program and resource');
   assert.equal(
     draws.reduce((count, draw) => count + draw.geometry.instanceCount, 0),
@@ -5109,14 +6152,14 @@ test('one Rust plan partitions a mixed Bitmap to Slug fallback stack', async (t)
       .map(
         (draw) =>
           draw.geometry.getAttribute(glyphAttribute(bitmapSchema.buffers.size.id)) ??
-          draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.planeRect.id)),
+          draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.rect.id)),
       )
       .map((attribute) => attribute.itemSize)
       .sort(),
     [2, 4],
     'Bitmap vec2 and Slug vec4 records must coexist without a user technique selector',
   );
-  const slugDraw = draws.find((draw) => draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.planeRect.id)));
+  const slugDraw = draws.find((draw) => draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.rect.id)));
   assert.ok(slugDraw);
   const slugVertex = compileNodeMaterial(slugDraw).vertex;
   const slugStorageBindings = slugVertex.match(/var<storage/g) ?? [];
@@ -5132,7 +6175,7 @@ test('one Rust plan partitions a mixed Bitmap to Slug fallback stack', async (t)
   const detachedDraws = detached.children.filter((child) => child.isMesh);
   assert.equal(detachedDraws.length, 2, 'the detached copy must preserve both renderer-program batches');
   const detachedSlugDraw = detachedDraws.find((draw) =>
-    draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.planeRect.id)),
+    draw.geometry.getAttribute(glyphAttribute(slugSchema.buffers.rect.id)),
   );
   assert.ok(detachedSlugDraw);
   const detachedSlugVertex = compileNodeMaterial(detachedSlugDraw).vertex;
@@ -5259,38 +6302,52 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   right.position.x = 5;
   group.add(left, right);
   scene.add(group);
+  const engineCrossings = () => ({
+    read: instrumented.measureCrossings,
+    batch: instrumented.prepareBatchCrossings,
+    publish: instrumented.crossings,
+  });
+  assert.deepEqual(
+    engineCrossings(),
+    { read: 0, batch: 0, publish: 0 },
+    'construction, grouping, and attachment only mark paragraphs dirty',
+  );
   scene.updateMatrixWorld();
 
-  assert.equal(group.error, undefined);
-  const paragraphMutations = instrumented.latestParagraphMutations();
-  assert.equal(paragraphMutations.length, 2);
-  assert.equal(new Set(paragraphMutations.map(({ paragraphId }) => paragraphId)).size, 2);
-  assert.ok(paragraphMutations.every(({ paragraphId }) => paragraphId !== 0));
+  assertCommitted(group);
   assert.deepEqual(
-    paragraphMutations.map(({ order }) => order),
-    [0, 1],
-    'the retained planner must publish each paragraph once in scene order',
+    engineCrossings(),
+    { read: 0, batch: 1, publish: 1 },
+    'the first frame prepares both paragraphs in one batch crossing and publishes them in one more',
   );
-  const constraints = instrumented.latestConstraints();
   assert.deepEqual(
-    constraints.map(({ paragraphId }) => paragraphId),
-    paragraphMutations.map(({ paragraphId }) => paragraphId),
-    'each planner-owned paragraph must produce exactly one matching constraint',
+    instrumented.latestRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 2,
+      text: 0,
+      style: 0,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'publication consumes the batch preparation without replaying semantic input; grouping supplies two order records',
   );
-  assert.equal(new Set(constraints.map(({ flowThreadId }) => flowThreadId)).size, 2);
-  assert.ok(constraints.every(({ flowThreadId }) => flowThreadId !== 0));
   assert.deepEqual(
-    constraints.map(({ regionStart, regionCount, resumeRegion }) => ({ regionStart, regionCount, resumeRegion })),
-    [
-      { regionStart: 0, regionCount: 1, resumeRegion: 0 },
-      { regionStart: 1, regionCount: 2, resumeRegion: 0 },
-    ],
-    'planner geometry must publish one contiguous region partition per paragraph',
+    instrumented.latestPreparationRequestCounts(),
+    {
+      paragraph: 2,
+      paragraphOrder: 0,
+      text: 2,
+      style: 2,
+      constraint: 2,
+      region: 3,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'one batch request states both paragraphs once: lifecycle, text, style, and geometry with the two column regions',
   );
-  const regions = instrumented.latestRegions();
-  assert.equal(regions.length, 3);
-  assert.equal(new Set(regions.map(({ id }) => id)).size, 3);
-  assert.ok(regions.every(({ id, transformIndex }) => id !== 0 && transformIndex !== 0));
   const draws = rootDraws(scene);
   assert.equal(draws.length, 1, 'compatible paragraphs must batch in Rust before Three sees the plan');
   assert.equal(draws[0].geometry.instanceCount, 4);
@@ -5306,6 +6363,7 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
 
   const initialLeftMeasurement = left.measure();
   const initialRightMeasurement = right.measure();
+  const initialRightCommit = right.commitState();
   assert.ok(initialLeftMeasurement);
   assert.ok(initialRightMeasurement);
 
@@ -5320,6 +6378,8 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   assert.equal(instrumented.crossings, 0, 'a cached paragraph measurement must remain local to its retained entry');
   group.remove(pendingSibling);
   pendingSibling.dispose();
+  scene.updateMatrixWorld();
+  assert.equal(rootDraws(scene)[0].geometry.instanceCount, 4, 'pending sibling removal settles before no-op checks');
 
   instrumented.reset();
   left.set({});
@@ -5348,27 +6408,38 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   assert.equal(instrumented.crossings, 0, 'equivalent normalized properties must not cross into Rust');
   assert.deepEqual(left.commitState(), unchangedCommit, 'a semantic no-op must preserve the committed revision');
 
-  // Assigning `text` states the desired string. Publication derives the narrowest scalar-aligned
-  // replacement from the last published string, coalescing intermediate desired states.
+  // Assigning `text` only marks the paragraph dirty. The frame's batch preparation sends one minimal
+  // range replacement against the text the engine last prepared; publication replays no text input.
+  instrumented.reset();
   left.text = 'A';
+  assert.deepEqual(engineCrossings(), { read: 0, batch: 0, publish: 0 }, 'a text setter does not enter the engine');
   scene.updateMatrixWorld();
-  assert.deepEqual(instrumented.latestTextMutations(), [{ start: 1, deleteCount: 1, insert: '' }]);
+  assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
+  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 1, deleteCount: 1, insert: '' }]);
+  assert.deepEqual(instrumented.latestTextMutations(), []);
   assert.equal(left.text, 'A');
+  assert.deepEqual(
+    right.commitState(),
+    initialRightCommit,
+    'settling one dirty owner preserves its clean sibling revision',
+  );
+  assert.equal(right.measure(), initialRightMeasurement, 'settlement preserves the clean sibling measurement identity');
 
   left.text = 'AB';
   scene.updateMatrixWorld();
-  assert.deepEqual(instrumented.latestTextMutations(), [{ start: 1, deleteCount: 0, insert: 'B' }]);
+  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 1, deleteCount: 0, insert: 'B' }]);
+  assert.deepEqual(instrumented.latestTextMutations(), []);
   assert.equal(left.text, 'AB');
 
   left.text = 'AY';
   scene.updateMatrixWorld();
   assert.deepEqual(
-    instrumented.latestTextMutations(),
+    instrumented.latestPreparationTextMutations(),
     [{ start: 1, deleteCount: 1, insert: 'Y' }],
-    'declarative assignment must serialize its smallest scalar-aligned replacement',
+    'declarative assignment sends only the range that differs from the prepared text',
   );
   assert.deepEqual(
-    instrumented.latestRequestCounts(),
+    instrumented.latestPreparationRequestCounts(),
     {
       paragraph: 0,
       paragraphOrder: 0,
@@ -5379,26 +6450,42 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
       exclusion: 0,
       inlineObject: 0,
     },
-    'equal-length plain content publishes no unchanged retained state',
+    'the batch preparation encodes changed text while Rust retains the current geometry',
   );
+  assert.deepEqual(instrumented.latestTextMutations(), []);
 
+  instrumented.reset();
   left.text = 'AZ';
   left.text = 'Z';
   left.text = 'AZ';
   scene.updateMatrixWorld();
   assert.deepEqual(
-    instrumented.latestTextMutations(),
-    [{ start: 1, deleteCount: 1, insert: 'Z' }],
-    'retained authoring coalesces desired state into one minimal edit from the published string',
+    engineCrossings(),
+    { read: 0, batch: 1, publish: 1 },
+    'three setters before one frame cost one preparation and one publication',
   );
+  assert.deepEqual(
+    instrumented.latestPreparationTextMutations(),
+    [{ start: 1, deleteCount: 1, insert: 'Z' }],
+    'values overwritten before the frame never reach the engine: only the final text is diffed against the prepared one',
+  );
+  assert.deepEqual(instrumented.latestTextMutations(), []);
   assert.equal(left.text, 'AZ');
 
-  // A whole-string assignment cannot address the inside of a scalar, so the replacement derived
-  // from it is scalar-aligned by construction rather than by a range check.
+  // The replacement is derived in UTF-16 units and never splits a surrogate pair.
   left.text = '🌍';
   scene.updateMatrixWorld();
-  assert.deepEqual(instrumented.latestTextMutations(), [{ start: 0, deleteCount: 2, insert: '🌍' }]);
+  assert.deepEqual(instrumented.latestPreparationTextMutations(), [{ start: 0, deleteCount: 2, insert: '🌍' }]);
+  assert.deepEqual(instrumented.latestTextMutations(), []);
   assert.equal(left.text, '🌍');
+  left.text = '🌎';
+  scene.updateMatrixWorld();
+  assert.deepEqual(
+    instrumented.latestPreparationTextMutations(),
+    [{ start: 0, deleteCount: 2, insert: '🌎' }],
+    'two astral scalars sharing a high surrogate are replaced whole',
+  );
+  assert.equal(left.text, '🌎');
   left.text = 'AB';
   scene.updateMatrixWorld();
 
@@ -5414,7 +6501,11 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
     'one requested semantic publication must populate every retained paragraph',
   );
   scene.updateMatrixWorld();
-  assert.equal(instrumented.crossings, 1, 'mutation, render plan, and demanded measurement must share one text_update');
+  assert.deepEqual(
+    engineCrossings(),
+    { read: 1, batch: 0, publish: 1 },
+    'the read prepares both assignments in one crossing, the clean sibling answers from cache, and the frame only publishes',
+  );
 
   const version = transforms.version;
   let forcedTextWorldUpdates = 0;
@@ -5467,21 +6558,16 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
       paragraph: 0,
       paragraphOrder: 0,
       text: 0,
-      style: 1,
+      style: 0,
       constraint: 0,
       region: 0,
       exclusion: 0,
       inlineObject: 0,
     },
-    'paint-only style updates publish no unchanged lifecycle, text, or geometry',
+    'paint-only publication replays no semantic input',
   );
-
-  instrumented.reset();
-  right.style = { ...right.style, fontSize: 20 };
-  scene.updateMatrixWorld();
-  assert.equal(right.glyphs().glyphFontSizes[0], 20);
   assert.deepEqual(
-    instrumented.latestRequestCounts(),
+    instrumented.latestPreparationRequestCounts(),
     {
       paragraph: 0,
       paragraphOrder: 0,
@@ -5492,7 +6578,44 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
       exclusion: 0,
       inlineObject: 0,
     },
-    'font-size updates publish only style while Rust derives shaping and layout invalidation',
+    'the frame prepares the paint assignment as one style record without resending geometry',
+  );
+  assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
+
+  instrumented.reset();
+  right.style = { ...right.style, fontSize: 20 };
+  scene.updateMatrixWorld();
+  // Captured before the read below, which produces the summary nobody had asked this revision for.
+  const fontSizeSetterRequest = instrumented.latestPreparationRequestCounts();
+  assert.deepEqual(engineCrossings(), { read: 0, batch: 1, publish: 1 });
+  assert.equal(right.glyphs().glyphFontSizes[0], 20);
+  assert.deepEqual(
+    instrumented.latestRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 0,
+      style: 0,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'font-size publication replays no semantic input',
+  );
+  assert.deepEqual(
+    fontSizeSetterRequest,
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 0,
+      style: 1,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'Rust derives shaping and layout invalidation from the one style record the frame prepares',
   );
 
   const mutableWidth = { mode: 'exact', size: 120 };
@@ -5516,20 +6639,89 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
       paragraphOrder: 0,
       text: 0,
       style: 0,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'a nested constraint publication replays no geometry',
+  );
+  assert.deepEqual(
+    instrumented.latestMeasurementRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 0,
+      style: 0,
       constraint: 1,
       region: 2,
       exclusion: 0,
       inlineObject: 0,
     },
-    'a nested constraint change publishes geometry without unchanged semantic sections',
+    'the read prepares the nested constraint snapshot taken at assignment',
   );
+  assert.deepEqual(engineCrossings(), { read: 1, batch: 0, publish: 1 });
+
+  mutableWidth.size = 300;
+  assert.throws(() => right.set({ constraints: { width: { mode: 'exact', size: NaN } } }), {
+    name: 'GlyphInputError',
+    code: 'invalid-input',
+    path: ['constraints'],
+  });
+  instrumented.reset();
+  right.text = 'DC';
+  right.style = { ...right.style, fontSize: 21 };
+  assert.deepEqual(engineCrossings(), { read: 0, batch: 0, publish: 0 });
+  const retainedColumns = right.glyphs();
+  assert.deepEqual(engineCrossings(), { read: 1, batch: 0, publish: 0 }, 'one read prepares both assignments');
+  assert.deepEqual(
+    instrumented.latestMeasurementRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 1,
+      style: 1,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'text retains the owned width snapshot and metrics reflow uses retained column regions',
+  );
+  const coldRoot = await createThreeTestHandle(t);
+  const coldColumns = coldRoot.createText({
+    font,
+    text: 'DC',
+    style: right.style,
+    layout: right.layout,
+    constraints: { width: { mode: 'exact', size: 60 }, height: { mode: 'exact', size: 100 } },
+  });
+  try {
+    const coldInspection = coldColumns.glyphs();
+    for (const field of ['glyphIds', 'clusters', 'x', 'y', 'glyphAdvances', 'lineGlyphStarts', 'lineGlyphCounts']) {
+      assert.deepEqual(
+        retainedColumns[field],
+        coldInspection[field],
+        `${field} retains cold geometry after measured SETs`,
+      );
+    }
+    scene.updateMatrixWorld(true);
+    assertCommitted(group, 'publication adopts the omitted-geometry preparations');
+  } finally {
+    coldColumns.dispose();
+  }
 
   instrumented.reset();
   left.text = 'ABC';
   const replacedMeasurement = left.measure();
   assert.equal(replacedMeasurement?.glyphCount, 3);
   scene.updateMatrixWorld();
-  assert.equal(instrumented.crossings, 1, 'text replacement and demanded measurement must share one text_update');
+  assert.deepEqual(
+    engineCrossings(),
+    // The read prepares; reading its glyph count positions that preparation through one more read.
+    { read: 2, batch: 0, publish: 1 },
+    'the read owns the only preparation crossing and the render traversal publishes that preparation once',
+  );
   const replacedDraws = rootDraws(scene);
   assert.equal(replacedDraws.length, 1);
   assert.equal(replacedDraws[0].geometry.instanceCount, 5, 'the published command buffer must include the new glyph');
@@ -5567,7 +6759,7 @@ test('one Three root realizes two public Text objects as one indexed Rust draw',
   font.dispose();
 });
 
-test('full assignments publish one replacement spanning distant character edits', async (t) => {
+test('a full assignment prepares one range replacement spanning its distant edits', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
@@ -5575,12 +6767,40 @@ test('full assignments publish one replacement spanning distant character edits'
   const text = three.createText({ font, text: 'alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|juliet' });
   scene.add(text);
   scene.updateMatrixWorld();
+  instrumentedGlyph.reset();
   text.set({ text: 'Alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|JulieT' });
+  assert.equal(instrumentedGlyph.measureCrossings, 0, 'the assignment does not enter the engine');
+  const assigned = text.measure();
+  const assignedMutations = instrumentedGlyph.latestPreparationTextMutations();
+  assert.equal(assigned.glyphCount, 62, 'the read prepares the assigned revision before publication');
+  assert.equal(instrumentedGlyph.measureCrossings, 2, 'the read prepares in one crossing; its glyph count in one more');
+  assert.deepEqual(
+    assignedMutations,
+    [{ start: 0, deleteCount: 62, insert: 'Alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|JulieT' }],
+    'edits at both ends leave no common prefix or suffix, so one replacement spans the whole text',
+  );
   scene.updateMatrixWorld();
   assert.equal(text.commitState().status, 'committed');
-  assert.deepEqual(instrumentedGlyph.latestTextMutations(), [
-    { start: 0, deleteCount: 62, insert: 'Alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|JulieT' },
-  ]);
+  assert.deepEqual(instrumentedGlyph.latestTextMutations(), [], 'publication does not replay the assignment');
+  assert.equal(instrumentedGlyph.prepareBatchCrossings, 0, 'the frame prepares nothing the read prepared');
+
+  text.set({ text: 'Alpha|Bravo|charlie|delta|echo|foxtrot|golf|hotel|indiA|JulieT' });
+  scene.updateMatrixWorld();
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
+    [2, 1],
+    'an unread assignment is prepared by the frame batch',
+  );
+  assert.deepEqual(
+    instrumentedGlyph.latestPreparationTextMutations(),
+    [{ start: 6, deleteCount: 49, insert: 'Bravo|charlie|delta|echo|foxtrot|golf|hotel|indiA' }],
+    'the common prefix and suffix are stripped; Rust discovers the unchanged middle between the distant edits',
+  );
+  assert.equal(text.commitState().status, 'committed');
+  assert.deepEqual(instrumentedGlyph.latestTextMutations(), [], 'publication does not replay the assignment');
+  const cold = three.createText({ font, text: text.text });
+  t.after(() => cold.dispose());
+  assertPublicSemanticLayoutEqual(text, cold, 'range replacements leave the cold layout');
 });
 
 test('sibling measurement terminates after expansion sparse replacement and shrink assignments', async (t) => {
@@ -5624,7 +6844,7 @@ test('sibling measurement terminates after expansion sparse replacement and shri
   scene.updateMatrixWorld(true);
   assert.equal(left.commitState().status, 'committed');
   assert.equal(right.commitState().status, 'committed');
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   assert.equal(rootDraws(scene).length, 1);
 
   group.dispose();
@@ -5637,15 +6857,23 @@ function instrumentNextGlyphEngine() {
   const originalInstantiate = WebAssembly.instantiate;
   let crossings = 0;
   let measureCrossings = 0;
+  let prepareBatchCrossings = 0;
+  let arenaQueries = 0;
   let latestRequest;
   let latestMeasurementRequest;
+  // The request of the latest preparation by either route: one read, or the last root of a frame's batch.
+  let latestPreparationRequest;
   let latestUpdateFlags = 0;
   let latestUpdateGeneration = 0;
   let latestSemanticByteLength = 0;
   let latestSemanticRecordCount = 0;
   let latestSemanticParagraphCount = 0;
   let latestPlanCounts;
-  let borrowedGlyphReads = 0;
+  let borrowedGlyphRangeCalls = 0;
+  let borrowedLayoutCalls = 0;
+  let borrowedGlyphRangeCounts = [];
+  let latestBorrowedLayout;
+  let rawBorrowGlyphs;
   let latestBatchCount = 0;
   let latestBatchRootIds = [];
   WebAssembly.instantiate = async (source, imports) => {
@@ -5690,6 +6918,13 @@ function instrumentNextGlyphEngine() {
     const requestPointer = exports[abi.functions.requestPointer];
     assert.equal(typeof updateBatch, 'function', 'instrumented shaper must export text_update_batch');
     assert.equal(typeof requestPointer, 'function', 'instrumented shaper must export request_ptr');
+    for (const name of [abi.functions.requestPointer, abi.functions.requestCapacity]) {
+      const query = exports[name];
+      exports[name] = (...arguments_) => {
+        arenaQueries += 1;
+        return query(...arguments_);
+      };
+    }
     exports[abi.functions.textUpdateBatch] = (pointer, count) => {
       crossings += 1;
       latestBatchCount = count;
@@ -5713,21 +6948,54 @@ function instrumentNextGlyphEngine() {
       }
       return status;
     };
+    const prepareBatch = exports[abi.functions.prepareBatch];
+    assert.equal(typeof prepareBatch, 'function', 'instrumented shaper must export prepare_batch');
+    exports[abi.functions.prepareBatch] = (pointer, count) => {
+      prepareBatchCrossings += 1;
+      const entry = abi.layouts.engineUpdateBatchEntry;
+      const entries = new DataView(exports.memory.buffer, pointer, count * entry.size);
+      for (let index = 0; index < count; index += 1) {
+        const offset = index * entry.size;
+        const rootId = entries.getUint32(offset + entry.rootId, true);
+        const length = entries.getUint32(offset + entry.requestLength, true);
+        latestPreparationRequest = new Uint8Array(exports.memory.buffer, requestPointer(rootId), length).slice();
+      }
+      return prepareBatch(pointer, count);
+    };
     const measure = exports[abi.functions.measureParagraph];
     if (typeof measure === 'function') {
       exports[abi.functions.measureParagraph] = (...arguments_) => {
         measureCrossings += 1;
         const [, pointer, length] = arguments_;
         latestMeasurementRequest = new Uint8Array(exports.memory.buffer, pointer, length).slice();
+        latestPreparationRequest = latestMeasurementRequest;
         const resultPointer = measure(...arguments_);
         if (resultPointer !== 0) captureResult(resultPointer);
         return resultPointer;
       };
     }
-    const borrowGlyph = exports[abi.functions.borrowParagraphGlyph];
-    exports[abi.functions.borrowParagraphGlyph] = (...arguments_) => {
-      borrowedGlyphReads += 1;
-      return borrowGlyph(...arguments_);
+    const borrowLayout = exports[abi.functions.borrowParagraphLayout];
+    exports[abi.functions.borrowParagraphLayout] = (...arguments_) => {
+      borrowedLayoutCalls += 1;
+      const pointer = borrowLayout(...arguments_);
+      if (pointer !== 0) {
+        const layout = abi.layouts.borrowedLayoutDescriptor;
+        const view = new DataView(exports.memory.buffer, pointer, layout.size);
+        latestBorrowedLayout = {
+          generation: view.getUint32(layout.generation, true),
+          rootId: view.getUint32(layout.rootId, true),
+          paragraphId: view.getUint32(layout.paragraphId, true),
+          glyphCount: view.getUint32(layout.glyphCount, true),
+        };
+      }
+      return pointer;
+    };
+    const borrowGlyphs = exports[abi.functions.borrowParagraphGlyphs];
+    rawBorrowGlyphs = borrowGlyphs;
+    exports[abi.functions.borrowParagraphGlyphs] = (...arguments_) => {
+      borrowedGlyphRangeCalls += 1;
+      borrowedGlyphRangeCounts.push(arguments_[4]);
+      return borrowGlyphs(...arguments_);
     };
     return { exports };
   };
@@ -5745,6 +7013,13 @@ function instrumentNextGlyphEngine() {
     get measureCrossings() {
       return measureCrossings;
     },
+    /** Calls to `prepare_batch`: one per frame or `glyph.prepare()` that found a dirty paragraph. */
+    get prepareBatchCrossings() {
+      return prepareBatchCrossings;
+    },
+    get arenaQueries() {
+      return arenaQueries;
+    },
     get latestUpdateFlags() {
       return latestUpdateFlags;
     },
@@ -5759,6 +7034,33 @@ function instrumentNextGlyphEngine() {
         true,
       );
     },
+    get latestRequestSemanticViewMask() {
+      assert.ok(latestRequest, 'a text update request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      return new DataView(latestRequest.buffer, latestRequest.byteOffset, latestRequest.byteLength).getUint32(
+        request.semanticViewMask,
+        true,
+      );
+    },
+    get latestMeasurementRequestSemanticViewMask() {
+      assert.ok(latestMeasurementRequest, 'a paragraph measurement request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      return new DataView(
+        latestMeasurementRequest.buffer,
+        latestMeasurementRequest.byteOffset,
+        latestMeasurementRequest.byteLength,
+      ).getUint32(request.semanticViewMask, true);
+    },
+    /** The semantic view mask of the latest preparation request, from a read or from a frame's batch. */
+    get latestPreparationRequestSemanticViewMask() {
+      assert.ok(latestPreparationRequest, 'a paragraph preparation request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      return new DataView(
+        latestPreparationRequest.buffer,
+        latestPreparationRequest.byteOffset,
+        latestPreparationRequest.byteLength,
+      ).getUint32(request.semanticViewMask, true);
+    },
     get latestSemanticByteLength() {
       return latestSemanticByteLength;
     },
@@ -5768,8 +7070,22 @@ function instrumentNextGlyphEngine() {
     get latestSemanticParagraphCount() {
       return latestSemanticParagraphCount;
     },
-    get borrowedGlyphReads() {
-      return borrowedGlyphReads;
+    get borrowedGlyphRangeCalls() {
+      return borrowedGlyphRangeCalls;
+    },
+    get borrowedLayoutCalls() {
+      return borrowedLayoutCalls;
+    },
+    get borrowedGlyphRangeCounts() {
+      return [...borrowedGlyphRangeCounts];
+    },
+    get latestBorrowedLayout() {
+      assert.ok(latestBorrowedLayout, 'a borrowed layout descriptor must have been captured');
+      return { ...latestBorrowedLayout };
+    },
+    rawBorrowGlyphs(rootId, paragraphId, generation, start, count) {
+      assert.equal(typeof rawBorrowGlyphs, 'function');
+      return rawBorrowGlyphs(rootId, paragraphId, generation, start, count);
     },
     get latestBatchCount() {
       return latestBatchCount;
@@ -5823,12 +7139,37 @@ function instrumentNextGlyphEngine() {
         inlineObject: view.getUint32(request.inlineObjectCount, true),
       };
     },
+    /** Record counts of the latest preparation request, from a read or from a frame's batch. */
+    latestPreparationRequestCounts() {
+      assert.ok(latestPreparationRequest, 'a paragraph preparation request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      const view = new DataView(
+        latestPreparationRequest.buffer,
+        latestPreparationRequest.byteOffset,
+        latestPreparationRequest.byteLength,
+      );
+      return {
+        paragraph: view.getUint32(request.paragraphMutationCount, true),
+        paragraphOrder: view.getUint32(request.paragraphOrderMutationCount, true),
+        text: view.getUint32(request.textMutationCount, true),
+        style: view.getUint32(request.styleMutationCount, true),
+        constraint: view.getUint32(request.constraintCount, true),
+        region: view.getUint32(request.regionCount, true),
+        exclusion: view.getUint32(request.exclusionCount, true),
+        inlineObject: view.getUint32(request.inlineObjectCount, true),
+      };
+    },
     reset() {
       crossings = 0;
       measureCrossings = 0;
-      borrowedGlyphReads = 0;
+      prepareBatchCrossings = 0;
+      arenaQueries = 0;
+      borrowedGlyphRangeCalls = 0;
+      borrowedLayoutCalls = 0;
+      borrowedGlyphRangeCounts = [];
       latestBatchRootIds = [];
       latestMeasurementRequest = undefined;
+      latestPreparationRequest = undefined;
     },
     latestParagraphMutations() {
       assert.ok(latestRequest, 'a text update request must have been captured');
@@ -5938,6 +7279,47 @@ function instrumentNextGlyphEngine() {
         };
       });
     },
+    /** Paragraph ids of the text records of the latest preparation request, in wire order. */
+    latestPreparationTextMutationParagraphIds() {
+      assert.ok(latestPreparationRequest, 'a paragraph preparation request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      const mutation = abi.layouts.engineTextMutation;
+      const view = new DataView(
+        latestPreparationRequest.buffer,
+        latestPreparationRequest.byteOffset,
+        latestPreparationRequest.byteLength,
+      );
+      const offset = view.getUint32(request.textMutationsOffset, true);
+      const count = view.getUint32(request.textMutationCount, true);
+      return Array.from({ length: count }, (_recordValue, index) =>
+        view.getUint32(offset + index * mutation.size + mutation.paragraphId, true),
+      );
+    },
+    latestPreparationTextMutations() {
+      assert.ok(latestPreparationRequest, 'a paragraph preparation request must have been captured');
+      const request = abi.layouts.engineUpdateRequest;
+      const mutation = abi.layouts.engineTextMutation;
+      const view = new DataView(
+        latestPreparationRequest.buffer,
+        latestPreparationRequest.byteOffset,
+        latestPreparationRequest.byteLength,
+      );
+      const offset = view.getUint32(request.textMutationsOffset, true);
+      const count = view.getUint32(request.textMutationCount, true);
+      return Array.from({ length: count }, (_recordValue, index) => {
+        const record = offset + index * mutation.size;
+        const insertOffset = view.getUint32(record + mutation.insertOffset, true);
+        const insertCount = view.getUint32(record + mutation.insertCount, true);
+        const insert = String.fromCharCode(
+          ...Array.from({ length: insertCount }, (_unitValue, unit) => view.getUint16(insertOffset + unit * 2, true)),
+        );
+        return {
+          start: view.getUint32(record + mutation.textStart, true),
+          deleteCount: view.getUint32(record + mutation.deleteCount, true),
+          insert,
+        };
+      });
+    },
   };
 }
 
@@ -6005,13 +7387,39 @@ test('repeated public Text.set assignments match freshly published semantic glyp
       for (const [index, value] of fixture.values.slice(1).entries()) {
         warm.set({ text: value });
         scene.updateMatrixWorld(true);
-        assert.equal(warm.error, undefined, `${fixture.name} warm publication ${String(index)} must succeed`);
+        assertCommitted(warm, `${fixture.name} warm publication ${String(index)} must succeed`);
 
         const fresh = three.createText({ ...properties, text: value });
         scene.add(fresh);
         scene.updateMatrixWorld(true);
         try {
-          assert.equal(fresh.error, undefined, `${fixture.name} fresh publication ${String(index)} must succeed`);
+          assertCommitted(fresh, `${fixture.name} fresh publication ${String(index)} must succeed`);
+          const scalarGlyphs = warm.readGlyphs((layout) =>
+            Array.from({ length: layout.glyphCount }, (_unused, ordinal) => layout.glyphAt(ordinal)),
+          );
+          const columns = warm.glyphs();
+          scalarGlyphs.forEach((glyphRecord, ordinal) => {
+            assert.deepEqual(
+              glyphRecord,
+              {
+                stableId: columns.glyphStableIds[ordinal],
+                fontHandle: columns.fontHandles[columns.glyphFontSlots[ordinal]],
+                glyphId: columns.glyphIds[ordinal],
+                cluster: columns.clusters[ordinal],
+                bidiLevel: columns.glyphBidiLevels[ordinal],
+                fontSize: columns.glyphFontSizes[ordinal],
+                x: columns.x[ordinal],
+                y: columns.y[ordinal],
+                advance: columns.glyphAdvances[ordinal],
+                inkX: columns.glyphInkX[ordinal],
+                inkY: columns.glyphInkY[ordinal],
+                inkWidth: columns.glyphInkWidths[ordinal],
+                inkHeight: columns.glyphInkHeights[ordinal],
+                flags: columns.glyphFlags[ordinal],
+              },
+              `${fixture.name} scalar/range glyph ${String(ordinal)}`,
+            );
+          });
           assertPublicSemanticLayoutEqual(warm, fresh, `${fixture.name} assignment ${String(index)}`);
           fixture.verify?.(warm.glyphs());
           if (fixture.expectedFontCounts !== undefined) {
@@ -6033,53 +7441,173 @@ test('repeated public Text.set assignments match freshly published semantic glyp
   }
 });
 
-test('renderer rejection preserves Text.set semantic output through explicit retry', async (t) => {
+test('renderer rejection preserves raw falsy values and Text.set output through explicit retry', async (t) => {
   const warmThree = await createThreeTestHandle(t);
   const freshThree = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
-  let rejectMaterial = true;
-  const material = defineTextMaterial((context) => {
-    if (rejectMaterial) throw new Error('deliberate sparse assignment publication rejection');
-    return context.createDefaultMaterial();
-  });
-  const warmScene = new THREE.Scene();
-  const freshScene = new THREE.Scene();
-  const group = warmThree.createTextGroup();
-  const warm = warmThree.createText({
-    font,
-    text: 'alpha|bravo|charlie|delta|echo|foxtrot',
-    constraints: { width: { mode: 'exact', size: 220 } },
-    layout: { wrap: 'word' },
-  });
-  group.add(warm);
-  warmScene.add(group);
-  warmScene.updateMatrixWorld(true);
   const next = 'Alpha|bravo|charlie|delta|echo|foxtroT';
-  warm.set({ text: next, material });
+  const rendererSnapshot = (scene, rootName) =>
+    rootDraws(scene, rootName).map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+
+  for (const [index, rejection] of [0, false, '', null, undefined].entries()) {
+    const rootName = `raw-rejection-${String(index)}`;
+    const warmRoot = warmThree(rootName);
+    const freshRoot = freshThree(rootName);
+    let rejectMaterial = true;
+    const material = defineTextMaterial((context) => {
+      if (rejectMaterial) throw rejection;
+      return context.createDefaultMaterial();
+    });
+    const warmScene = new THREE.Scene();
+    const freshScene = new THREE.Scene();
+    const group = warmRoot.createTextGroup();
+    const freshGroup = freshRoot.createTextGroup();
+    const warm = warmRoot.createText({
+      font,
+      text: next,
+      material,
+      constraints: { width: { mode: 'exact', size: 220 } },
+      layout: { wrap: 'word' },
+    });
+    const fresh = freshRoot.createText({
+      font,
+      text: next,
+      constraints: { width: { mode: 'exact', size: 220 } },
+      layout: { wrap: 'word' },
+    });
+    group.add(warm);
+    freshGroup.add(fresh);
+    warmScene.add(group);
+    freshScene.add(freshGroup);
+
+    try {
+      let caught = false;
+      let caughtValue;
+      try {
+        glyph.shape();
+      } catch (error) {
+        caught = true;
+        caughtValue = error;
+      }
+      assert.equal(caught, true, `case ${String(index)} must reject the top-level shape call`);
+      assert.equal(Object.is(caughtValue, rejection), true, `case ${String(index)} preserves the thrown identity`);
+      assert.equal(warm.commitState().status, 'pending', `case ${String(index)} draws nothing of the rejection`);
+      assertPublicSemanticLayoutEqual(warm, fresh, `raw rejection ${String(index)}`);
+
+      rejectMaterial = false;
+      warm.set({ material });
+      glyph.shape();
+      warmScene.updateMatrixWorld(true);
+      freshScene.updateMatrixWorld(true);
+      assert.equal(warm.commitState().status, 'committed', `case ${String(index)} commits after retry`);
+      assert.deepEqual(
+        rendererSnapshot(warmScene, rootName),
+        rendererSnapshot(freshScene, rootName),
+        `case ${String(index)} accepted renderer output matches cold construction`,
+      );
+      assertPublicSemanticLayoutEqual(warm, fresh, `raw rejection retry ${String(index)}`);
+    } finally {
+      warm.dispose();
+      fresh.dispose();
+      group.dispose();
+      freshGroup.dispose();
+    }
+  }
+});
+
+test('two real roots aggregate distinct raw renderer rejections in participant order and retry cold', async (t) => {
+  const warmThree = await createThreeTestHandle(t);
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const rootNames = ['aggregate-raw-a', 'aggregate-raw-b'];
+  const warmRoots = rootNames.map((name) => warmThree(name));
+  const coldRoots = rootNames.map((name) => coldThree(name));
+  const warmScene = new THREE.Scene();
+  const coldScene = new THREE.Scene();
+  const warmGroups = warmRoots.map((root) => root.createTextGroup());
+  const coldGroups = coldRoots.map((root) => root.createTextGroup());
+  const baselineTexts = ['first accepted root', 'second accepted root'];
+  const desiredTexts = ['first prepared root with replacement', 'second prepared root with replacement'];
+  const warmTexts = warmRoots.map((root, index) => root.createText({ font, text: baselineTexts[index] }));
+  const coldTexts = coldRoots.map((root, index) => root.createText({ font, text: desiredTexts[index] }));
+  for (let index = 0; index < warmGroups.length; index += 1) {
+    warmGroups[index].add(warmTexts[index]);
+    coldGroups[index].add(coldTexts[index]);
+    warmScene.add(warmGroups[index]);
+    coldScene.add(coldGroups[index]);
+  }
   warmScene.updateMatrixWorld(true);
-  assert.match(String(group.error), /deliberate sparse assignment publication rejection/u);
+  coldScene.updateMatrixWorld(true);
 
-  const fresh = freshThree.createText({
-    font,
-    text: next,
-    constraints: { width: { mode: 'exact', size: 220 } },
-    layout: { wrap: 'word' },
-  });
-  freshScene.add(fresh);
-  freshScene.updateMatrixWorld(true);
-  assertPublicSemanticLayoutEqual(warm, fresh, 'renderer-rejected assignment');
+  const rendererSnapshot = (scene, rootName) =>
+    rootDraws(scene, rootName).map((draw) => ({
+      instanceCount: draw.geometry.instanceCount,
+      renderOrder: draw.renderOrder,
+    }));
+  const acceptedBefore = rootNames.map((name) => rendererSnapshot(warmScene, name));
+  const rejectionValues = [undefined, false];
+  const reject = [true, true];
+  const materials = rejectionValues.map((value, index) =>
+    defineTextMaterial((context) => {
+      if (reject[index]) throw value;
+      return context.createDefaultMaterial();
+    }),
+  );
 
-  rejectMaterial = false;
-  warm.set({ material });
-  warmScene.updateMatrixWorld(true);
-  assert.equal(group.error, undefined, 'explicit material invalidation must retry the rejected publication');
-  assert.equal(rootDraws(warmScene).length, 1, 'the successful retry must realize the retained paragraph');
-  assertPublicSemanticLayoutEqual(warm, fresh, 'explicit retry');
+  try {
+    for (let index = 0; index < warmTexts.length; index += 1) {
+      warmTexts[index].set({ text: desiredTexts[index], material: materials[index] });
+    }
+    let caught = false;
+    let caughtValue;
+    try {
+      glyph.shape();
+    } catch (error) {
+      caught = true;
+      caughtValue = error;
+    }
+    assert.equal(caught, true, 'two rejecting roots throw from the explicit shape boundary');
+    assert.equal(caughtValue instanceof AggregateError, true, 'multiple roots use AggregateError only at aggregation');
+    assert.equal(caughtValue.errors.length, 2, 'exactly one raw error is retained for each rejecting root');
+    assert.equal(Object.is(caughtValue.errors[0], rejectionValues[0]), true, 'first participant retains undefined');
+    assert.equal(Object.is(caughtValue.errors[1], rejectionValues[1]), true, 'second participant retains false');
+    for (let index = 0; index < warmTexts.length; index += 1) {
+      assert.equal(warmTexts[index].commitState().status, 'pending', `root ${String(index)} draws nothing of it`);
+      assert.deepEqual(
+        rendererSnapshot(warmScene, rootNames[index]),
+        acceptedBefore[index],
+        `root ${String(index)} retains its last accepted renderer output`,
+      );
+      assertPublicSemanticLayoutEqual(warmTexts[index], coldTexts[index], `root ${String(index)} prepared semantics`);
+    }
 
-  group.dispose();
-  warm.dispose();
-  fresh.dispose();
+    reject.fill(false);
+    for (let index = 0; index < warmTexts.length; index += 1) {
+      warmTexts[index].set({ material: materials[index] });
+    }
+    glyph.shape();
+    warmScene.updateMatrixWorld(true);
+    coldScene.updateMatrixWorld(true);
+    for (let index = 0; index < warmTexts.length; index += 1) {
+      assert.equal(warmTexts[index].commitState().status, 'committed', `root ${String(index)} accepts explicit retry`);
+      assert.deepEqual(
+        rendererSnapshot(warmScene, rootNames[index]),
+        rendererSnapshot(coldScene, rootNames[index]),
+        `root ${String(index)} retry renderer output matches cold construction`,
+      );
+      assertPublicSemanticLayoutEqual(warmTexts[index], coldTexts[index], `root ${String(index)} retry semantics`);
+    }
+  } finally {
+    warmTexts.forEach((text) => text.dispose());
+    coldTexts.forEach((text) => text.dispose());
+    warmGroups.forEach((group) => group.dispose());
+    coldGroups.forEach((group) => group.dispose());
+  }
 });
 
 test('placement reads retain their scoped inspection cache through matching publication', async (t) => {
@@ -6093,16 +7621,16 @@ test('placement reads retain their scoped inspection cache through matching publ
     const before = label.measureGlyphs();
     assert.ok(before.length > 0);
     const queries = instrumentedGlyph.measureCrossings;
-    assert.equal(queries, 1);
-    label.caretAt(0, 0);
-    label.caretForOffset(label.text.length);
-    label.selectionRects(0, label.text.length);
+    assert.equal(queries, 1, 'the first placement read materializes the missing summary');
+    label.hitTest({ x: 0, y: 0 });
+    label.caret({ offset: label.text.length, affinity: 'upstream' });
+    label.rangeRects(0, label.text.length);
     assert.equal(instrumentedGlyph.measureCrossings, queries, 'all placement helpers share one inspection');
     assert.equal(instrumentedGlyph.crossings, 0, 'placement reads do not publish');
     scene.updateMatrixWorld(true);
     assert.equal(instrumentedGlyph.crossings, 1);
     label.measureGlyphs();
-    label.caretAt(0, 0);
+    label.hitTest({ x: 0, y: 0 });
     assert.equal(instrumentedGlyph.measureCrossings, queries, 'matching publication preserves the query cache');
     label.text = 'edited placement';
     label.measureGlyphs();
@@ -6140,9 +7668,14 @@ test('Text.measure answers attached first-frame state without traversing matrice
   const secondMeasurement = second.measure();
   assert.ok(firstMeasurement.lineCount > 0);
   assert.ok(secondMeasurement.glyphCount > 0);
-  assert.equal(firstMeasurement.inkBounds, undefined, 'the fast measurement path does not position glyph ink');
+  assert.ok(firstMeasurement.inkBounds, 'read-first measurement includes authoritative positioned ink');
   assert.equal(instrumentedGlyph.crossings, 0, 'measurement must not publish a full engine frame');
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'each new paragraph uses one scoped query');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    2,
+    'attachment leaves the detached read current, so only the unread sibling is prepared by its first read; reading its glyph facts positions it',
+  );
+  assert.equal(instrumentedGlyph.prepareBatchCrossings, 0, 'reads prepare one paragraph each, never a batch');
   assert.equal(group.gpuBytes, 0, 'measurement must not realize renderer buffers');
   assert.equal(group.children.length, 2, 'measurement must not add renderer draw objects');
   for (const [index, object] of [first, second, group, scene].entries()) {
@@ -6152,14 +7685,39 @@ test('Text.measure answers attached first-frame state without traversing matrice
   assert.deepEqual(second.commitState(), { status: 'pending' });
 
   scene.updateMatrixWorld(true);
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   assert.equal(instrumentedGlyph.crossings, 1, 'the first traversal publishes exactly one full frame');
   assert.equal(
     instrumentedGlyph.latestUpdateFlags & textShaperAbi.engine.resultFlags.checkpoint,
     textShaperAbi.engine.resultFlags.checkpoint,
     "the planner's first render plan is necessarily its initial checkpoint",
   );
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'publication must not repeat the host measurement query');
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
+    [2, 1],
+    'the frame restates both paragraphs in one batch crossing and no read crossing',
+  );
+  assert.deepEqual(
+    instrumentedGlyph.latestPreparationRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 0,
+      style: 2,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'attachment updates presentation without replaying already prepared text, geometry, or lifecycle',
+  );
+  assert.deepEqual(first.measure(), firstMeasurement, 'the requested summary remains current through publication');
+  assert.deepEqual(second.measure(), secondMeasurement, 'the sibling summary remains current through publication');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    2,
+    'the batch returns the summaries their callers had read, so reading them again costs no crossing',
+  );
   assert.equal(first.commitState().status, 'committed');
   assert.equal(second.commitState().status, 'committed');
   assert.equal(first.boundingBox.isEmpty(), false, 'the first positioned publication must install ink bounds');
@@ -6168,7 +7726,7 @@ test('Text.measure answers attached first-frame state without traversing matrice
   assert.equal(
     instrumentedGlyph.measureCrossings,
     2,
-    'reading first-frame bounds must reuse the measurement published beside the render plan',
+    'the bounds read answers from the summary the first read produced',
   );
 
   group.dispose();
@@ -6178,45 +7736,216 @@ test('Text.measure answers attached first-frame state without traversing matrice
   fontDomain.dispose();
 });
 
+test('unqueried text omits summary records and the first query materializes a reusable summary', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const fontDomain = createThreeFontDomain();
+  const font = await fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  instrumentedGlyph.reset();
+  const label = three.createText({
+    font,
+    text: 'defer only the paragraph summary',
+    constraints: { width: { mode: 'exact', size: 180 } },
+  });
+
+  const summaryMask =
+    textShaperAbi.engine.semanticViewMasks.measurement | textShaperAbi.engine.semanticViewMasks.borrowedLayout;
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
+    [0, 0],
+    'construction does not enter the engine',
+  );
+  assert.deepEqual(label.commitState(), { status: 'unbound' });
+  group.add(label);
+  scene.add(group);
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
+    [0, 1],
+    'the first frame prepares the unread paragraph in its batch',
+  );
+  assert.equal(
+    instrumentedGlyph.latestPreparationRequestSemanticViewMask,
+    0,
+    'batch preparation of unqueried text does not request measurement records',
+  );
+  assert.equal(
+    instrumentedGlyph.latestRequestSemanticViewMask,
+    0,
+    'unqueried renderer publication does not request measurement records',
+  );
+  assert.equal(label.commitState().status, 'committed');
+  const crossingsBeforeQuery = instrumentedGlyph.measureCrossings;
+
+  const measurement = label.measure();
+  assert.ok(measurement.lineCount > 0);
+  assert.ok(measurement.inkBounds);
+  // The paragraph is prepared and unchanged, so the read only serializes, and positions now for its glyph facts.
+  assert.equal(
+    instrumentedGlyph.latestMeasurementRequestSemanticViewMask,
+    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphFacts,
+    'the first explicit query requests current measurement and borrowed-layout records',
+  );
+  assert.deepEqual(
+    instrumentedGlyph.latestMeasurementRequestCounts(),
+    {
+      paragraph: 0,
+      paragraphOrder: 0,
+      text: 0,
+      style: 0,
+      constraint: 0,
+      region: 0,
+      exclusion: 0,
+      inlineObject: 0,
+    },
+    'the query only serializes the summary of the already prepared paragraph',
+  );
+  const crossingsAfterQuery = instrumentedGlyph.measureCrossings;
+  assert.equal(crossingsAfterQuery - crossingsBeforeQuery, 1, 'the first query materializes the missing summary once');
+  assert.strictEqual(label.measure(), measurement, 'a warmed summary remains current and stable');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    crossingsAfterQuery,
+    'repeated reads reuse the materialized summary',
+  );
+
+  const previousGlyphCount = measurement.glyphCount;
+  label.text = 'tiny';
+  assert.equal(instrumentedGlyph.measureCrossings, crossingsAfterQuery, 'the edit does not enter the engine');
+  const batchesBeforeEdit = instrumentedGlyph.prepareBatchCrossings;
+  scene.updateMatrixWorld(true);
+  assert.equal(label.commitState().status, 'committed');
+  assert.equal(instrumentedGlyph.prepareBatchCrossings, batchesBeforeEdit + 1, 'the frame prepares the unread edit');
+  assert.equal(
+    instrumentedGlyph.latestPreparationRequestSemanticViewMask,
+    summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphFacts,
+    'a previously requested summary stays current: the batch requests it, with any glyph facts that cost nothing, for the caller that read the last one',
+  );
+  const crossingsAfterEdit = instrumentedGlyph.measureCrossings;
+  assert.equal(crossingsAfterEdit, crossingsAfterQuery, 'the frame makes no read crossing');
+  const editedMeasurement = label.measure();
+  const editedGlyphCount = label.glyphs().glyphCount;
+  assert.equal(editedMeasurement.glyphCount, editedGlyphCount, 'the edited summary matches current positioned glyphs');
+  assert.notEqual(editedGlyphCount, previousGlyphCount, 'the edit changes the current glyph content');
+  assert.strictEqual(label.measure(), editedMeasurement, 'repeated reads reuse the edited summary');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    crossingsAfterEdit,
+    'reading the summary the batch refreshed performs no crossing',
+  );
+
+  label.text = 'tiny again';
+  const rereadMeasurement = label.measure();
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    crossingsAfterEdit + 1,
+    'a read of an unprepared edit prepares it and returns its summary in one crossing',
+  );
+  // The caller read the last summary's glyph facts, so this read answers them up front.
+  assert.equal(
+    instrumentedGlyph.latestMeasurementRequestSemanticViewMask,
+    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphFacts,
+  );
+  assert.notEqual(rereadMeasurement.glyphCount, editedGlyphCount, 'the read answers for the new value');
+  const batchesBeforePublication = instrumentedGlyph.prepareBatchCrossings;
+  scene.updateMatrixWorld(true);
+  assert.equal(label.commitState().status, 'committed');
+  assert.equal(
+    instrumentedGlyph.prepareBatchCrossings,
+    batchesBeforePublication,
+    'publication prepares nothing the read prepared',
+  );
+  assert.strictEqual(label.measure(), rereadMeasurement, 'publication reuses the current requested summary');
+  assert.equal(label.boundingBox.isEmpty(), false, 'publication preserves requested ink bounds');
+  assert.equal(instrumentedGlyph.measureCrossings, crossingsAfterEdit + 1, 'accepted bounds are already current');
+
+  group.dispose();
+  label.dispose();
+  font.dispose();
+  fontDomain.dispose();
+});
+
 test('Text.measure retains unpublished lifecycle but skips published paragraph upserts', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
-  const first = three.createText({ font, text: 'first query' });
-  const second = three.createText({ font, text: 'second query' });
+  const first = three.createText({ font, text: 'first preparation' });
+  const second = three.createText({ font, text: 'second preparation' });
   group.add(first, second);
   scene.add(group);
   scene.updateMatrixWorld(true);
 
-  first.text = 'first unchanged-order query';
   instrumentedGlyph.reset();
-  assert.ok(first.measure().glyphCount > 0);
-  const semanticQueryCounts = instrumentedGlyph.latestMeasurementRequestCounts();
-  assert.equal(semanticQueryCounts.paragraph, 0, 'a published target needs no repeated paragraph lifecycle rows');
-  assert.equal(semanticQueryCounts.paragraphOrder, 0, 'a semantic query does not resend stable rank rows');
+  first.text = 'first unchanged-order preparation';
+  assert.equal(instrumentedGlyph.measureCrossings, 0, 'the setter does not enter the engine');
+  const firstMeasurement = first.measure();
+  const semanticPreparationCounts = instrumentedGlyph.latestMeasurementRequestCounts();
+  assert.ok(firstMeasurement.glyphCount > 0);
+  assert.equal(semanticPreparationCounts.text, 1, 'the read carries the edit the setter left dirty');
+  assert.equal(semanticPreparationCounts.paragraph, 0, 'a published target needs no repeated paragraph lifecycle rows');
+  assert.equal(semanticPreparationCounts.paragraphOrder, 0, 'semantic preparation does not resend stable rank rows');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    2,
+    'the read prepares and returns the summary in one crossing; its glyph count positions in one more',
+  );
 
   first.renderOrder = 2;
   second.renderOrder = 1;
-  first.text = 'first ranked query';
-  second.text = 'second ranked query';
   instrumentedGlyph.reset();
+  first.text = 'first ranked preparation';
+  second.text = 'second ranked preparation';
   assert.ok(first.measure().glyphCount > 0);
-  assert.deepEqual(
-    instrumentedGlyph.latestMeasurementParagraphOrderMutations().map(({ orderRank }) => orderRank),
-    [2, 1],
-    'a scoped query serializes every rank still pending publication',
-  );
   assert.ok(second.measure().glyphCount > 0);
   assert.deepEqual(
     instrumentedGlyph.latestMeasurementParagraphOrderMutations().map(({ orderRank }) => orderRank),
-    [2, 1],
-    'successive speculative queries retain the same pending rank transaction',
+    [],
+    'read preparation leaves renderer rank changes for publication',
   );
-  assert.equal(instrumentedGlyph.crossings, 0, 'queries do not publish a full frame');
-  assert.equal(instrumentedGlyph.measureCrossings, 2);
+  assert.equal(instrumentedGlyph.crossings, 0, 'preparation and reads do not publish a full frame');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    3,
+    'each changed Text is prepared by its own read, once; only the first, a General paragraph, positions once more for its glyph count',
+  );
+
+  const unpublished = three.createText({ font, text: 'unpublished preparation' });
+  group.add(unpublished);
+  const unpublishedMeasurement = unpublished.measure();
+  const unpublishedCounts = instrumentedGlyph.latestMeasurementRequestCounts();
+  assert.ok(unpublishedMeasurement.glyphCount > 0);
+  assert.equal(instrumentedGlyph.measureCrossings, 5, 'a one-line leaf answers its glyph count with the read');
+  assert.equal(
+    unpublishedCounts.paragraph,
+    1,
+    'the first read of an unpublished paragraph states its lifecycle to the engine',
+  );
+  unpublished.text = 'unpublished preparation, edited';
+  const editedMeasurement = unpublished.measure();
+  const editedCounts = instrumentedGlyph.latestMeasurementRequestCounts();
+  assert.ok(editedMeasurement.glyphCount > 0);
+  assert.equal(instrumentedGlyph.measureCrossings, 6);
+  assert.equal(editedCounts.paragraph, 0, 'a prepared paragraph is not upserted again before it is published');
 
   scene.updateMatrixWorld(true);
+  assert.equal(instrumentedGlyph.crossings, 1);
+  assert.equal(
+    instrumentedGlyph.latestRequestCounts().paragraph,
+    0,
+    'publication replays no lifecycle row a read already stated',
+  );
+  assert.deepEqual(
+    instrumentedGlyph
+      .latestParagraphOrderMutations()
+      .map(({ orderRank }) => orderRank)
+      .sort(),
+    [0, 1, 2],
+    'publication carries the rank changes the reads left behind and the rank of the new paragraph',
+  );
+  assert.equal(unpublished.commitState().status, 'committed');
+  unpublished.dispose();
   group.dispose();
   first.dispose();
   second.dispose();
@@ -6228,6 +7957,7 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const label = three.createText({ font, text: 'Borrowed glyph records wrap across two lines' });
   label.constraints = { width: { mode: 'exact', size: 140 } };
+  const preparedSemanticRecords = instrumentedGlyph.latestSemanticRecordCount;
   instrumentedGlyph.reset();
   let escaped;
   let glyphCount = 0;
@@ -6248,9 +7978,19 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   });
 
   assert.equal(returned, answer, 'the callback result retains its identity');
-  assert.equal(instrumentedGlyph.latestSemanticRecordCount, 0, 'borrow setup serializes no semantic records');
-  assert.equal(instrumentedGlyph.borrowedGlyphReads, 2, 'only explicitly selected glyphs cross the Wasm ABI');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'borrow setup materializes the missing summary once');
+  assert.equal(instrumentedGlyph.crossings, 0, 'borrow setup does not publish');
+  assert.ok(
+    instrumentedGlyph.latestSemanticRecordCount > preparedSemanticRecords,
+    'the first borrow materializes the missing sidecar before exposing scalar records',
+  );
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 2, 'only explicitly selected glyphs cross the Wasm ABI');
+  assert.deepEqual(instrumentedGlyph.borrowedGlyphRangeCounts, [1, 1]);
   const owned = label.glyphs();
+  assert.equal(
+    instrumentedGlyph.borrowedGlyphRangeCalls,
+    2 + Math.ceil(glyphCount / textShaperAbi.engine.borrowedGlyphCapacity),
+  );
   assert.equal(glyphCount, owned.glyphCount);
   for (const [index, glyphRecord] of selected) {
     assert.equal(glyphRecord.stableId, owned.glyphStableIds[index]);
@@ -6290,7 +8030,7 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   font.dispose();
 });
 
-test('Text.readGlyphs promotes repeated reads to a cached callback-scoped inspection', async (t) => {
+test('Text.readGlyphs prepares an edit once and later borrows reuse it without a promotion pass', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
@@ -6305,38 +8045,51 @@ test('Text.readGlyphs promotes repeated reads to a cached callback-scoped inspec
   const firstGlyphId = label.readGlyphs((layout) => layout.glyphAt(0).glyphId);
   const secondGlyphId = label.readGlyphs((layout) => layout.glyphAt(0).glyphId);
   assert.equal(firstGlyphId, secondGlyphId);
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'the second borrow promotes one canonical inspection');
-  assert.equal(instrumentedGlyph.borrowedGlyphReads, 1, 'the promoted borrow reads its scalar from cached columns');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    1,
+    'the first borrow materializes a summary that unchanged borrows reuse',
+  );
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 2, 'each selected scalar is read from the prepared arena');
 
   instrumentedGlyph.reset();
   assert.equal(
     label.readGlyphs((layout) => layout.glyphAt(0).glyphId),
     firstGlyphId,
   );
-  assert.equal(instrumentedGlyph.measureCrossings, 0, 'unchanged promoted borrows stay inside JS');
-  assert.equal(instrumentedGlyph.borrowedGlyphReads, 0);
+  assert.equal(instrumentedGlyph.measureCrossings, 0, 'unchanged borrows reuse the already materialized summary');
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 1);
 
-  label.text = 'Dirty';
   instrumentedGlyph.reset();
+  label.text = 'Dirty';
+  assert.equal(instrumentedGlyph.measureCrossings, 0, 'the setter only marks the paragraph dirty');
   assert.equal(
     label.readGlyphs((layout) => layout.glyphCount),
     5,
   );
-  assert.equal(instrumentedGlyph.measureCrossings, 1, 'the first borrow after an edit remains sparse');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'the first borrow after an edit prepares the revision once');
   assert.equal(
     label.readGlyphs((layout) => layout.glyphCount),
     5,
   );
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'the second unchanged borrow promotes the new revision');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'the second unchanged borrow still does not prepare');
   assert.equal(
     label.readGlyphs((layout) => layout.glyphCount),
     5,
   );
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'the promoted revision stays cached');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'all unchanged reads consume one read-owned revision');
 
   const measurement = label.measure();
   assert.equal(measurement.x, undefined, 'measure does not expose the canonical inspection columns');
   assert.equal(measurement.glyphIds, undefined, 'measure cannot mutate the private glyph cache');
+  assert.equal(instrumentedGlyph.measureCrossings, 1, 'measure reuses the summary the borrow produced');
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(
+    [instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings],
+    [0, 1],
+    'the frame publishes the revision the borrow prepared without preparing it again',
+  );
+  assert.equal(label.commitState().status, 'committed');
 
   label.renderOrder = 7;
   instrumentedGlyph.reset();
@@ -6351,7 +8104,374 @@ test('Text.readGlyphs promotes repeated reads to a cached callback-scoped inspec
   font.dispose();
 });
 
-test('Text.readGlyphs keeps sparse borrowing when canonical inspection exceeds the output limit', async (t) => {
+test('Text.readGlyphs promotes actual dense demand before the next callback and invalidates on successful edits', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const label = three.createText({ font, text: 'Dense borrowed demand' });
+  const count = label.measure().glyphCount;
+  assert.ok(count > 4);
+  instrumentedGlyph.reset();
+  for (let read = 0; read < count * 2; read += 1) {
+    label.readGlyphs((layout) => {
+      assert.equal(layout.glyphCount, count);
+      assert.throws(() => layout.glyphAt(-1), RangeError);
+      assert.throws(() => layout.outlineAt(count), RangeError);
+    });
+  }
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 0, 'descriptor and rejected reads create no dense demand');
+  let escaped;
+  assert.throws(
+    () =>
+      label.readGlyphs((layout) => {
+        escaped = layout;
+        layout.glyphAt(0);
+        throw new Error('after successful record');
+      }),
+    /after successful record/,
+  );
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 1);
+  assert.throws(() => escaped.glyphAt(0), /expired/);
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 1, 'expired reads create no demand');
+  const records = label.readGlyphs((layout) => {
+    const result = [];
+    for (let index = 1; index < count; index += 1) result.push(layout.glyphAt(index));
+    return result;
+  });
+  assert.equal(
+    instrumentedGlyph.borrowedGlyphRangeCalls,
+    3,
+    'a sequential scan crosses for its first record and then for the rest as one range',
+  );
+  label.readGlyphs((layout) => {
+    assert.equal(
+      instrumentedGlyph.borrowedGlyphRangeCalls,
+      3 + Math.ceil(count / textShaperAbi.engine.borrowedGlyphCapacity),
+      'range promotion completes before the next caller callback',
+    );
+    records.forEach((record, index) => assert.deepEqual(layout.glyphAt(index + 1), record));
+    assert.throws(() => label.set({ text: 'inside owned borrow' }), /cannot be reentered/);
+  });
+  assert.equal(
+    instrumentedGlyph.borrowedGlyphRangeCalls,
+    3 + Math.ceil(count / textShaperAbi.engine.borrowedGlyphCapacity),
+    'owned callbacks cross no record ABI',
+  );
+  assert.throws(() => label.set({ constraints: { width: { mode: 'exact', size: NaN } } }), {
+    name: 'GlyphInputError',
+    code: 'invalid-input',
+    path: ['constraints'],
+  });
+  instrumentedGlyph.reset();
+  assert.deepEqual(
+    label.readGlyphs((layout) => layout.glyphAt(1)),
+    records[0],
+  );
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 0, 'a rejected setter preserves owned columns');
+  const copy = label.glyphs();
+  copy.glyphIds.fill(0);
+  assert.ok(label.readGlyphs((layout) => layout.glyphAt(0).glyphId) > 0, 'caller copies cannot modify owned columns');
+  for (const text of ['Sparse edited demand', 'Sparse edited again']) {
+    label.text = text;
+    instrumentedGlyph.reset();
+    label.readGlyphs((layout) => layout.glyphAt(0));
+    assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 1, 'each successful edit resets dense demand');
+  }
+  label.dispose();
+  assert.throws(() => label.readGlyphs(() => undefined), /disposed/);
+  font.dispose();
+});
+
+test('seeded inspection demand remains equal to cold recomputation across edits and rejected callbacks', async (t) => {
+  const warmThree = await createThreeTestHandle(t);
+  const coldThree = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const warm = warmThree.createText({ font, text: 'seeded inspection initial' });
+  let seed = 0x247_1d;
+  let text = warm.text;
+  let style = { fontSize: 16, color: '#ff0000' };
+  let constraints = { width: { mode: 'exact', size: 220 } };
+  try {
+    for (let step = 0; step < 12; step += 1) {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      if (step % 3 === 0) text = `seeded ${String(seed)} inspection text`;
+      else if (step % 3 === 1) constraints = { width: { mode: 'exact', size: 90 + (seed % 160) } };
+      else style = { fontSize: 16 + (seed % 4), color: (seed & 1) === 0 ? '#00ff00' : '#0000ff' };
+      warm.set({ text, style, constraints });
+      const cold = coldThree.createText({ font, text, style, constraints });
+      try {
+        const expected = cold.glyphs();
+        const index = seed % expected.glyphCount;
+        let escaped;
+        const callbackFailure = new Error(`inspection callback ${String(step)}`);
+        assert.throws(
+          () =>
+            warm.readGlyphs((layout) => {
+              escaped = layout;
+              assert.equal(layout.glyphAt(index).glyphId, expected.glyphIds[index]);
+              throw callbackFailure;
+            }),
+          (error) => error === callbackFailure,
+        );
+        assert.throws(() => escaped.glyphAt(index), /expired/);
+        assert.throws(
+          () => warm.set({ text: 'rejected candidate', constraints: { width: { mode: 'exact', size: NaN } } }),
+          { name: 'GlyphInputError', code: 'invalid-input', path: ['constraints'] },
+        );
+        assert.equal(warm.text, text, 'a rejected setter preserves the inspected preparation');
+        warm.readGlyphs((layout) => {
+          for (let ordinal = 0; ordinal < layout.glyphCount; ordinal += 1) {
+            assert.equal(layout.glyphAt(ordinal).glyphId, expected.glyphIds[ordinal]);
+          }
+        });
+        const warmOutline = captureThrown(() => warm.readGlyphs((layout) => layout.outlineAt(index)));
+        const coldOutline = captureThrown(() => cold.readGlyphs((layout) => layout.outlineAt(index)));
+        assert.equal(warmOutline.present, true, 'the bitmap fixture intentionally omits optional outlines');
+        assert.equal(coldOutline.present, true);
+        assert.equal(warmOutline.error.constructor, coldOutline.error.constructor);
+        assert.equal(String(warmOutline.error), String(coldOutline.error), `step ${String(step)} missing outline`);
+        assertPublicSemanticLayoutEqual(warm, cold, `inspection sequence ${String(step)}`);
+        const copy = warm.glyphs();
+        copy.glyphIds.fill(0);
+        copy.x.fill(12345);
+        assertPublicSemanticLayoutEqual(warm, cold, `copy independence ${String(step)}`);
+      } finally {
+        cold.dispose();
+      }
+    }
+  } finally {
+    warm.dispose();
+    font.dispose();
+  }
+});
+
+test('a setter crosses into the engine once and reuses its request arena views', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const label = three.createText({ font, text: 'first' });
+  scene.add(label);
+  try {
+    scene.updateMatrixWorld();
+    label.measure();
+    instrumentedGlyph.reset();
+    for (const text of ['a', 'a much longer replacement', 'mid', '']) {
+      label.text = text;
+      assert.equal(label.measure().glyphCount, text.length);
+    }
+    assert.equal(
+      instrumentedGlyph.measureCrossings,
+      5,
+      'each setter prepares in one crossing; only the first glyph count read takes one more, then reads answer it',
+    );
+    assert.equal(instrumentedGlyph.arenaQueries, 0, 'a request that fits the arena asks the engine nothing first');
+
+    // A request larger than the arena reserves once, resolves the moved arena once, and then settles again.
+    const long = 'long paragraph '.repeat(4_000);
+    label.text = long;
+    assert.equal(label.measure().glyphCount, long.length);
+    const afterGrowth = instrumentedGlyph.arenaQueries;
+    assert.ok(afterGrowth <= 1, `growing the arena resolves it at most once (${String(afterGrowth)})`);
+    label.text = `${long}!`;
+    label.text = 'short again';
+    assert.equal(label.measure().glyphCount, 11);
+    assert.equal(instrumentedGlyph.arenaQueries, afterGrowth);
+    scene.updateMatrixWorld();
+    assert.equal(label.commitState().status, 'committed');
+  } finally {
+    label.dispose();
+    font.dispose();
+  }
+});
+
+test('a frame keeps the summary current only for a caller that read the previous one', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const label = three.createText({ font, text: 'first' });
+  const scene = new THREE.Scene();
+  const summaryMask =
+    textShaperAbi.engine.semanticViewMasks.measurement | textShaperAbi.engine.semanticViewMasks.borrowedLayout;
+  const emptyRequest = {
+    paragraph: 0,
+    paragraphOrder: 0,
+    text: 0,
+    style: 0,
+    constraint: 0,
+    region: 0,
+    exclusion: 0,
+    inlineObject: 0,
+  };
+  try {
+    label.measure();
+    instrumentedGlyph.reset();
+    for (const text of ['one', 'two', 'three']) {
+      label.text = text;
+      assert.equal(label.measure().glyphCount, text.length);
+    }
+    assert.equal(
+      instrumentedGlyph.measureCrossings,
+      4,
+      'alternating edits and reads cross once per edit; only the first glyph count read takes one more',
+    );
+
+    instrumentedGlyph.reset();
+    for (const text of ['four', 'five', 'six', 'seven']) label.text = text;
+    assert.equal(instrumentedGlyph.measureCrossings, 0, 'setters nobody reads between do not enter the engine');
+    const final = label.measure();
+    const finalMutations = instrumentedGlyph.latestPreparationTextMutations();
+    assert.equal(final.glyphCount, 5, 'the read prepares the final value');
+    assert.equal(instrumentedGlyph.measureCrossings, 1, 'the read answers the glyph count its caller reads');
+    assert.deepEqual(
+      finalMutations,
+      [{ start: 0, deleteCount: 5, insert: 'seven' }],
+      'the overwritten values never reach the engine',
+    );
+    assert.equal(label.measure().glyphCount, 5);
+    assert.equal(instrumentedGlyph.measureCrossings, 1, 'the produced summary is cached');
+
+    scene.add(label);
+    scene.updateMatrixWorld(true);
+    assert.equal(label.measure().glyphCount, 5, 'the caller reads the published summary');
+    instrumentedGlyph.reset();
+    label.text = 'eight';
+    scene.updateMatrixWorld(true);
+    assert.deepEqual([instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings], [1, 1]);
+    assert.equal(
+      instrumentedGlyph.latestPreparationRequestSemanticViewMask,
+      summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphFacts,
+      'the batch returns the summary of a text whose previous summary was read',
+    );
+    label.text = 'nine';
+    scene.updateMatrixWorld(true);
+    assert.deepEqual([instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings], [2, 2]);
+    assert.equal(
+      instrumentedGlyph.latestPreparationRequestSemanticViewMask,
+      0,
+      'the batch stops returning a summary nobody read',
+    );
+    assert.equal(instrumentedGlyph.measureCrossings, 0, 'neither frame makes a read crossing');
+    assert.equal(label.measure().glyphCount, 4, 'the read after the frame answers for the published value');
+    assert.equal(instrumentedGlyph.measureCrossings, 1, 'the unkept summary costs one crossing');
+    assert.deepEqual(
+      instrumentedGlyph.latestMeasurementRequestCounts(),
+      emptyRequest,
+      'that crossing only serializes the summary of the already prepared paragraph',
+    );
+    assert.equal(label.measure().glyphCount, 4);
+    assert.equal(instrumentedGlyph.measureCrossings, 1, 'the produced summary is cached');
+  } finally {
+    label.dispose();
+    font.dispose();
+  }
+});
+
+test('borrowed reads fetch one record in isolation and growing ranges in sequence', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const count = 700;
+  const label = three.createText({ font, text: 'x'.repeat(count) });
+  const other = three.createText({ font, text: 'other paragraph' });
+  try {
+    instrumentedGlyph.reset();
+    const scanned = label.readGlyphs((layout) => {
+      const records = [];
+      for (let index = 0; index < layout.glyphCount; index += 1) records.push(layout.glyphAt(index));
+      return records;
+    });
+    assert.deepEqual(
+      instrumentedGlyph.borrowedGlyphRangeCounts,
+      [1, 32, 128, 512, 27],
+      'a full scan crosses a logarithmic number of times',
+    );
+    const owned = label.glyphs();
+    assert.equal(scanned.length, owned.glyphCount);
+    scanned.forEach((record, index) => {
+      assert.equal(record.stableId, owned.glyphStableIds[index]);
+      assert.equal(record.x, owned.x[index]);
+      assert.equal(record.advance, owned.glyphAdvances[index]);
+    });
+
+    label.constraints = { width: { mode: 'exact', size: 300 } };
+    const wrapped = label.glyphs();
+    label.constraints = { width: { mode: 'exact', size: 301 } };
+    instrumentedGlyph.reset();
+    const sparse = label.readGlyphs((layout) => [650, 3, 400, 401, 2].map((index) => layout.glyphAt(index).x));
+    assert.deepEqual(
+      instrumentedGlyph.borrowedGlyphRangeCounts,
+      [1, 1, 1, 32, 1],
+      'isolated reads fetch single records; only a read continuing the previous one widens',
+    );
+    assert.equal(sparse.length, 5);
+    assert.equal(wrapped.glyphCount, count);
+
+    label.constraints = { width: { mode: 'exact', size: 302 } };
+    const expected = label.glyphs();
+    label.constraints = { width: { mode: 'exact', size: 303 } };
+    label.constraints = { width: { mode: 'exact', size: 302 } };
+    label.readGlyphs((layout) => {
+      assert.equal(layout.glyphAt(10).x, expected.x[10]);
+      assert.equal(layout.glyphAt(11).x, expected.x[11]);
+      // No other engine call can run inside a borrow, so nothing can rewrite the fetched range.
+      assert.throws(() => other.readGlyphs((inner) => inner.glyphAt(0)), /cannot be reentered/u);
+      assert.equal(layout.glyphAt(12).x, expected.x[12]);
+      assert.equal(layout.glyphAt(600).x, expected.x[600]);
+    });
+    let escaped;
+    label.readGlyphs((layout) => {
+      layout.glyphAt(0);
+      escaped = layout;
+    });
+    assert.throws(() => escaped.glyphAt(0), /expired/u, 'a fetched range does not outlive its callback');
+  } finally {
+    label.dispose();
+    other.dispose();
+    font.dispose();
+  }
+});
+
+test('owned inspection borrows complete bounded ranges and a final tail', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const capacity = textShaperAbi.engine.borrowedGlyphCapacity;
+  let previousDescriptor;
+  for (const count of [0, 1, 31, 32, 33, 65]) {
+    const label = three.createText({ font, text: 'x'.repeat(count) });
+    instrumentedGlyph.reset();
+    const owned = label.glyphs();
+    assert.equal(owned.glyphCount, count);
+    const expected = [];
+    for (let remaining = count; remaining > 0; remaining -= capacity) {
+      expected.push(Math.min(capacity, remaining));
+    }
+    assert.deepEqual(instrumentedGlyph.borrowedGlyphRangeCounts, expected);
+    assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, Math.ceil(count / capacity));
+    assert.equal(instrumentedGlyph.borrowedLayoutCalls, 1);
+    const descriptor = instrumentedGlyph.latestBorrowedLayout;
+    assert.equal(descriptor.glyphCount, count);
+    const raw = (root, paragraph, generation, start, length) =>
+      instrumentedGlyph.rawBorrowGlyphs(root, paragraph, generation, start, length);
+    assert.equal(raw(descriptor.rootId, descriptor.paragraphId, descriptor.generation, 0, 0), 0);
+    assert.equal(raw(descriptor.rootId, descriptor.paragraphId, descriptor.generation, 0, capacity + 1), 0);
+    assert.equal(raw(descriptor.rootId, descriptor.paragraphId, descriptor.generation, count, 1), 0);
+    assert.equal(raw(descriptor.rootId, descriptor.paragraphId, descriptor.generation, 0xffff_ffff, 2), 0);
+    assert.equal(raw(descriptor.rootId + 1, descriptor.paragraphId, descriptor.generation, 0, 1), 0);
+    assert.equal(raw(descriptor.rootId, descriptor.paragraphId + 1, descriptor.generation, 0, 1), 0);
+    if (previousDescriptor) {
+      assert.equal(
+        raw(previousDescriptor.rootId, previousDescriptor.paragraphId, previousDescriptor.generation, 0, 1),
+        0,
+        'a later descriptor expires the previous generation',
+      );
+    }
+    previousDescriptor = descriptor;
+    instrumentedGlyph.reset();
+    assert.equal(label.glyphs().glyphCount, count);
+    assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 0);
+    label.dispose();
+  }
+  font.dispose();
+});
+
+test('Text.readGlyphs and owned inspection remain available beyond the publication output limit', async (t) => {
   const three = await createThreeTestHandle(t, {
     ...ThreeConfig,
     commands: {
@@ -6368,11 +8488,20 @@ test('Text.readGlyphs keeps sparse borrowing when canonical inspection exceeds t
   const third = label.readGlyphs((layout) => layout.glyphAt(0).glyphId);
   assert.equal(first, second);
   assert.equal(second, third);
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 3, 'three sparse reads each use a count-one range export');
+  assert.deepEqual(instrumentedGlyph.borrowedGlyphRangeCounts, [1, 1, 1]);
+  const owned = label.glyphs();
+  assert.equal(owned.glyphCount, label.measure().glyphCount);
+  assert.ok(owned.glyphCount > 32, 'the paragraph is larger than one sequential window');
   assert.equal(
-    instrumentedGlyph.borrowedGlyphReads,
-    3,
-    'a capacity-limited canonical inspection falls back once and remains on sparse scalar reads',
+    instrumentedGlyph.borrowedGlyphRangeCalls,
+    3 + Math.ceil(owned.glyphCount / textShaperAbi.engine.borrowedGlyphCapacity),
+    'owned copy reads the whole paragraph in one range export even when the semantic publication budget is small',
   );
+  assert.equal(instrumentedGlyph.borrowedLayoutCalls, 4, 'three sparse descriptors and one owned descriptor');
+  instrumentedGlyph.reset();
+  assert.equal(label.glyphs().glyphCount, owned.glyphCount);
+  assert.equal(instrumentedGlyph.borrowedGlyphRangeCalls, 0, 'cached owned columns need no Wasm borrow');
 
   label.dispose();
   font.dispose();
@@ -6386,7 +8515,11 @@ test('empty Text bounding boxes cache their valid measurement', async (t) => {
 
   assert.equal(label.computeBoundingBox().isEmpty(), true);
   assert.equal(label.computeBoundingBox().isEmpty(), true);
-  assert.equal(instrumentedGlyph.measureCrossings, 1, 'a valid empty box stays current');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    1,
+    'the first empty-box query materializes a summary that the next query reuses',
+  );
 
   label.dispose();
   font.dispose();
@@ -6418,13 +8551,9 @@ test('Three Box3 measures transformed Text and TextGroup ink without adding scen
     const preRenderBox = new THREE.Box3().setFromObject(first);
     const preRenderMeasurement = first.measure();
     assert.equal(preRenderBox.isEmpty(), false, 'Box3 positions ink before the first rendered frame');
-    assert.ok(preRenderMeasurement.inkBounds, 'the pre-render query caches authoritative ink bounds');
-    assert.equal(instrumentedGlyph.measureCrossings, 1, 'Box3 uses one positioned measurement query');
-    assert.equal(
-      instrumentedGlyph.latestSemanticRecordCount,
-      preRenderMeasurement.lineCount + 1,
-      'Box3 does not serialize per-glyph inspection records',
-    );
+    assert.ok(preRenderMeasurement.inkBounds, 'the pre-render preparation caches authoritative ink bounds');
+    assert.equal(instrumentedGlyph.measureCrossings, 1, 'Box3 materializes positioned ink on first demand');
+    assert.equal(instrumentedGlyph.crossings, 0, 'pre-render Box3 does not publish');
     assertSameBox(preRenderBox, expectedWorldBox(first), 'pre-render Text');
 
     scene.updateMatrixWorld(true);
@@ -6485,7 +8614,7 @@ test('Three Box3 measures transformed Text and TextGroup ink without adding scen
   }
 });
 
-test('root-owned Text.measure creates only its implicit measurement batch before traversal', async (t) => {
+test('root-owned Text.measure reads its setter preparation before traversal', async (t) => {
   const three = await createThreeTestHandle(t);
   const fontDomain = createThreeFontDomain();
   const font = await fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
@@ -6498,10 +8627,14 @@ test('root-owned Text.measure creates only its implicit measurement batch before
 
   assert.ok(label.measure().glyphCount > 0);
   assert.equal(instrumentedGlyph.crossings, 0);
-  assert.equal(instrumentedGlyph.measureCrossings, 1);
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    2,
+    'the first measure materializes the missing summary; its glyph count positions it',
+  );
   const inspection = label.glyphs();
   assert.ok(inspection.inkBounds, 'explicit positioned inspection provides pre-frame ink bounds');
-  assert.equal(instrumentedGlyph.measureCrossings, 2);
+  assert.equal(instrumentedGlyph.measureCrossings, 2, 'glyph inspection reuses the materialized summary');
   assert.equal(label.boundingBox.isEmpty(), false);
   assert.equal(instrumentedGlyph.measureCrossings, 2, 'the Three box reuses the positioned inspection');
   assert.equal(label.gpuBytes, 0);
@@ -6516,7 +8649,7 @@ test('root-owned Text.measure creates only its implicit measurement batch before
   assert.equal(
     instrumentedGlyph.measureCrossings,
     2,
-    'publication adopts the explicit queries instead of repeating them',
+    'publication consumes the bound preparation instead of repeating it',
   );
   assert.equal(label.commitState().status, 'committed');
 
@@ -6525,13 +8658,13 @@ test('root-owned Text.measure creates only its implicit measurement batch before
   fontDomain.dispose();
 });
 
-test('layout queries do not retain unrelated detached Texts', async (t) => {
+test('measurement bindings do not retain unrelated detached Texts', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
   const group = three.createTextGroup();
   const detached = three.createText({ font, text: 'detached sibling' });
-  const attached = three.createText({ font, text: 'attached query target' });
+  const attached = three.createText({ font, text: 'attached preparation target' });
   group.add(detached, attached);
   scene.add(group);
   scene.updateMatrixWorld(true);
@@ -6548,10 +8681,10 @@ test('layout queries do not retain unrelated detached Texts', async (t) => {
   assert.ok(attached.glyphs().glyphCount > 0);
   assert.equal(detached.bound, false, 'inspecting a sibling cannot retain an unrelated detached Text');
 
-  assert.ok(detached.measure().glyphCount > 0, 'the explicitly queried detached Text remains measurable');
+  assert.ok(detached.measure().glyphCount > 0, 'the explicitly rebound detached Text remains measurable');
   assert.equal(detached.bound, true);
   scene.updateMatrixWorld(true);
-  assert.equal(detached.bound, false, 'the next draw removes only the explicitly queried detached Text');
+  assert.equal(detached.bound, false, 'the next draw removes only the explicitly rebound detached Text');
   assert.equal(attached.bound, true);
 
   detached.dispose();
@@ -6560,9 +8693,10 @@ test('layout queries do not retain unrelated detached Texts', async (t) => {
   font.dispose();
 });
 
-test('alternating detached measurements retire one bounded speculative lifecycle', async (t) => {
+test('alternating detached measurements retain one bounded prepared lifecycle', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const amiri = await loadFont({ baked: { bytes: await readFile(amiriFontUrl) } }, bitmap({ strikes: [16] }));
   const first = three.createText({ font, text: 'first detached query' });
   const second = three.createText({ font, text: 'second detached query' });
   const scene = new THREE.Scene();
@@ -6571,82 +8705,117 @@ test('alternating detached measurements retire one bounded speculative lifecycle
   scene.remove(first, second);
   first.style = { ...first.style, fontSize: 17 };
   second.style = { ...second.style, fontSize: 17 };
+  const initialRequestCounts = instrumentedGlyph.latestMeasurementRequestCounts();
   instrumentedGlyph.reset();
 
   const firstMeasurement = first.measure();
   assert.equal(firstMeasurement.glyphCount, 20);
-  assert.equal(second.bound, false, 'querying the first Text must not bind its detached sibling');
+  assert.equal(second.bound, true, 'the sibling keeps its setter-prepared binding');
   assert.equal(second.measure().glyphCount, 21);
-  assert.equal(first.bound, false, 'querying the second Text must not bind its detached sibling');
-  const initialRequestCounts = instrumentedGlyph.latestMeasurementRequestCounts();
-  assert.ok(initialRequestCounts.paragraph <= 2, 'the speculative lifecycle stays bounded to the two query targets');
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'each paragraph incurs one initial query');
+  assert.equal(first.bound, true, 'reads retain the first setter-prepared binding');
+  assert.ok(initialRequestCounts.paragraph <= 2, 'the prepared lifecycle stays bounded to the two query targets');
+  const warmedSummaryCrossings = instrumentedGlyph.measureCrossings;
+  assert.equal(
+    warmedSummaryCrossings,
+    4,
+    'the first reads materialize one summary and one glyph count for each setter-prepared Text',
+  );
   assert.equal(first.measure(), firstMeasurement, 'returning to the first Text must reuse its controller measurement');
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'alternation must not recreate the first paragraph');
+  assert.equal(instrumentedGlyph.measureCrossings, 4, 'alternation must not recreate the first paragraph');
 
   for (let iteration = 0; iteration < 8_193; iteration += 1) {
     const target = iteration % 2 === 0 ? first : second;
     const unrelated = target === first ? second : first;
     assert.equal(target.measure().glyphCount, target === first ? 20 : 21);
-    assert.equal(target.bound, true, 'the explicitly queried Text remains bound to its query controller');
-    assert.equal(unrelated.bound, false, 'an alternating query must leave its detached sibling unbound');
+    assert.equal(target.bound, true, 'the explicitly measured Text remains bound to its measurement controller');
+    assert.equal(unrelated.bound, true, 'an alternating measurement preserves the prepared sibling');
   }
 
-  assert.equal(instrumentedGlyph.crossings, 0, 'queries must not publish renderer work');
-  assert.equal(instrumentedGlyph.measureCrossings, 2, 'cached siblings must not be destroyed and remeasured');
+  assert.equal(instrumentedGlyph.crossings, 0, 'measurements must not publish renderer work');
+  assert.equal(instrumentedGlyph.measureCrossings, 4, 'cached siblings must not be destroyed and remeasured');
 
   for (let iteration = 0; iteration < 8_193; iteration += 1) {
     const target = iteration % 2 === 0 ? first : second;
     const unrelated = target === first ? second : first;
     assert.equal(target.glyphs().glyphCount, target === first ? 20 : 21);
-    assert.equal(target.bound, true, 'the explicitly inspected Text remains bound to its query controller');
-    assert.equal(unrelated.bound, false, 'an alternating inspection must leave its detached sibling unbound');
+    assert.equal(target.bound, true, 'the explicitly inspected Text remains bound to its measurement controller');
+    assert.equal(unrelated.bound, true, 'an alternating inspection preserves the prepared sibling');
   }
 
-  assert.equal(instrumentedGlyph.measureCrossings, 4, 'each controller performs one positioning upgrade');
-  assert.deepEqual(
-    instrumentedGlyph.latestMeasurementRequestCounts(),
-    initialRequestCounts,
-    'alternation beyond the paragraph-mutation limit must not accumulate lifecycle rows',
-  );
-  assert.equal(three.textCount, 2, 'query alternation must preserve both root-owned Text lifetimes');
+  assert.equal(instrumentedGlyph.measureCrossings, 4, 'glyph reads reuse each materialized summary');
+  assert.equal(instrumentedGlyph.crossings, 0, 'alternation beyond the mutation limit performs no publication');
+  assert.equal(three.textCount, 2, 'measurement alternation must preserve both root-owned Text lifetimes');
 
   first.text = 'first detached query changed';
   assert.equal(first.measure().glyphCount, 28, 'a semantic mutation invalidates the controller measurement');
-  assert.equal(instrumentedGlyph.measureCrossings, 5, 'the changed paragraph incurs exactly one new query');
-  assert.equal(second.bound, false);
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    warmedSummaryCrossings + 1,
+    'the changed paragraph incurs exactly one new preparation, which answers the glyph count its caller reads',
+  );
+  assert.equal(second.bound, true);
 
   first.style = { ...first.style, fontSize: 20 };
   assert.equal(first.measure().glyphCount, 28, 'a style mutation invalidates the controller measurement');
-  assert.equal(instrumentedGlyph.measureCrossings, 6, 'the changed style incurs exactly one new query');
-  first.font = font;
-  assert.equal(first.measure().glyphCount, 28, 'a font mutation invalidates the controller measurement');
-  assert.equal(instrumentedGlyph.measureCrossings, 7, 'the changed font selection incurs exactly one new query');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    warmedSummaryCrossings + 2,
+    'the changed style incurs exactly one new preparation, which answers the glyph count its caller reads',
+  );
 
-  scene.add(first, second);
+  const styledMeasurement = first.measure();
+  first.font = font;
+  assert.equal(first.measure(), styledMeasurement, 'an equal font selection retains the prepared measurement');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    warmedSummaryCrossings + 2,
+    'an equal font selection reuses its prepared revision',
+  );
+  scene.add(first);
+  scene.updateMatrixWorld(true);
+  assert.equal(instrumentedGlyph.crossings, 1, 'an explicit equal font selection still publishes its accepted update');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    warmedSummaryCrossings + 2,
+    'publishing an equal font selection does not prepare layout',
+  );
+  assert.equal(first.commitState().status, 'committed');
+
+  first.font = amiri;
+  assert.ok(first.measure().glyphCount > 0, 'a distinct font selection keeps the paragraph measurable');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    warmedSummaryCrossings + 3,
+    'a changed font binding incurs exactly one new preparation, which answers the glyph count its caller reads',
+  );
+
+  const coldThree = await createThreeTestHandle(t);
+  const cold = coldThree.createText({ font: amiri, text: first.text, style: first.style });
+  assertPublicSemanticLayoutEqual(first, cold, 'changed detached font selection matches a cold paragraph');
+  cold.dispose();
+  coldThree.dispose();
+  instrumentedGlyph.reset();
+
+  scene.add(second);
   scene.updateMatrixWorld(true);
   assert.equal(instrumentedGlyph.crossings, 1, 'later attachment publishes both Texts in one frame');
-  assert.ok(instrumentedGlyph.latestRequestCounts().paragraph <= 3, 'publication retires at most one query paragraph');
+  assert.equal(
+    instrumentedGlyph.latestRequestCounts().paragraph,
+    0,
+    'binding preparations retire the detached paragraph and create both attached paragraphs before publication',
+  );
   const paragraphMutations = instrumentedGlyph.latestParagraphMutations();
-  const opcodes = textShaperAbi.engine.paragraphMutationOpcodes;
-  assert.equal(
-    paragraphMutations.filter(({ opcode }) => opcode === opcodes.remove).length,
-    1,
-    'attachment evicts exactly the one detached query-cache paragraph',
-  );
-  assert.equal(
-    paragraphMutations.filter(({ opcode }) => opcode === opcodes.upsert).length,
-    2,
-    'attachment publishes exactly the two authored paragraphs',
-  );
+  assert.deepEqual(paragraphMutations, [], 'renderer publication replays no prepared lifecycle rows');
   assert.equal(first.bound, true);
   assert.equal(second.bound, true);
   assert.equal(first.commitState().status, 'committed');
   assert.equal(second.commitState().status, 'committed');
+  assert.equal(second.measure().glyphCount, 21, 'restored detached preparation settles with its own measurement');
 
   first.dispose();
   second.dispose();
   font.dispose();
+  amiri.dispose();
 });
 
 test('synchronous Three scene events cannot replace a live member traversal with query members', async (t) => {
@@ -6702,7 +8871,7 @@ test('Bitmap strike changes fully initialize a replacement indexed batch', async
   group.add(label);
   scene.add(group);
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   const initialDraw = rootDraws(scene)[0];
   assert.ok(initialDraw);
   const initialStart = initialDraw.userData.pmndrsGlyphRunStart;
@@ -6711,7 +8880,7 @@ test('Bitmap strike changes fully initialize a replacement indexed batch', async
 
   label.style = { ...label.style, fontSize: 16 };
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined, 'crossing from the 16 ppem strike to 32 ppem must publish successfully');
+  assertCommitted(group, 'crossing from the 16 ppem strike to 32 ppem must publish successfully');
   const draw = rootDraws(scene)[0];
   assert.ok(draw);
   const start = draw.userData.pmndrsGlyphRunStart;
@@ -6729,7 +8898,7 @@ test('Bitmap strike changes fully initialize a replacement indexed batch', async
 
   label.constraints = { ...label.constraints, width: { mode: 'exact', size: 40 } };
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined, 'width-only reflow must retain the initialized transform stream');
+  assertCommitted(group, 'width-only reflow must retain the initialized transform stream');
 
   group.dispose();
   label.dispose();
@@ -6757,7 +8926,7 @@ test('multi-page Bitmap strikes remain one ordered texture-array draw', async (t
   group.add(label);
   scene.add(group);
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   const draws = rootDraws(scene);
   assert.equal(draws.length, 1, 'atlas page changes must select texture-array layers without fragmenting draws');
   assert.ok(
@@ -6791,7 +8960,7 @@ test('large inspection queries grow the result arena to the reported requirement
   scene.add(group);
   scene.updateMatrixWorld(true);
 
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   const inspection = label.glyphs();
   assert.ok(inspection.glyphCount > 6_000);
   assert.equal(inspection.glyphIds.length, inspection.glyphCount);
@@ -6818,15 +8987,16 @@ test('Rust ellipsis reshapes only the narrowed unsafe line boundary', async (t) 
   });
   scene.add(label);
   scene.updateMatrixWorld();
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   const inspection = label.glyphs();
   assert.ok(inspection);
   assert.equal(inspection.lineTextEnds[0], 3, 'the fixed width must preserve the unsafe-boundary fixture');
-  assert.equal(inspection.clusters.at(-1), 3, 'the ellipsis is anchored at the truncation boundary');
-  assert.deepEqual([...inspection.glyphIds], [61, 2613, 2598, 6597]);
-  assert.deepEqual([...inspection.clusters], [2, 1, 0, 3]);
+  // Glyphs are in visual order: in a right-to-left paragraph the ellipsis ends the line at its left edge.
+  assert.equal(inspection.clusters.at(0), 3, 'the ellipsis is anchored at the truncation boundary');
+  assert.deepEqual([...inspection.glyphIds], [6597, 61, 2613, 2598]);
+  assert.deepEqual([...inspection.clusters], [3, 2, 1, 0]);
   // CPU inspection and the renderer share the declared local-plus-offset f32 placement authority.
-  assert.deepEqual([...inspection.x], [0.2320079803466797, 10.808008193969727, 18.376007080078125, 23.91200828552246]);
+  assert.deepEqual([...inspection.x], [0.2320079803466797, 13.32000732421875, 23.896007537841797, 31.464008331298828]);
 
   label.dispose();
   font.dispose();
@@ -6849,19 +9019,13 @@ test('one Three root atomically replaces child paragraphs without multiplying re
   group.remove(...first);
   group.add(...second);
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined);
-  const paragraphMutations = instrumentedGlyph.latestParagraphMutations();
-  const opcodes = textShaperAbi.engine.paragraphMutationOpcodes;
-  assert.equal(paragraphMutations.filter(({ opcode }) => opcode === opcodes.remove).length, 2);
-  assert.equal(paragraphMutations.filter(({ opcode }) => opcode === opcodes.upsert).length, 3);
-  assert.ok(
-    paragraphMutations.every(({ flags, reserved0 }) => flags === 0 && reserved0 === 0),
-    'the retained planner owns zeroed paragraph mutation reserved fields',
+  assertCommitted(group);
+  assert.deepEqual(
+    instrumentedGlyph.latestParagraphMutations().map(({ opcode, order }) => ({ opcode, order })),
+    [0, 1, 2].map((order) => ({ opcode: textShaperAbi.engine.paragraphMutationOpcodes.upsert, order })),
+    'preparation settles removals while publication installs the complete replacement order',
   );
-  assert.ok(
-    paragraphMutations.filter(({ opcode }) => opcode === opcodes.remove).every(({ order }) => order === 0),
-    'the retained planner owns the canonical zero order for paragraph removals',
-  );
+  assert.equal(instrumentedGlyph.latestSemanticRecordCount, 0, 'publication does not replay prepared summaries');
   assert.equal(rootDraws(scene).length, 1);
   assert.equal(rootDraws(scene)[0].geometry.instanceCount, 3);
 
@@ -6869,7 +9033,7 @@ test('one Three root atomically replaces child paragraphs without multiplying re
   group.remove(...second);
   group.add(...third);
   scene.updateMatrixWorld();
-  assert.equal(group.error, undefined, 'a recycled Rust paragraph must not retain its previous semantic contents');
+  assertCommitted(group, 'a recycled Rust paragraph must not retain its previous semantic contents');
   assert.equal(rootDraws(scene).length, 1);
   assert.equal(rootDraws(scene)[0].geometry.instanceCount, 2);
 
@@ -6890,11 +9054,10 @@ test('one Three root grows aggregate glyph storage without reserving one aggrega
   scene.add(group);
   scene.updateMatrixWorld();
 
-  assert.equal(group.error, undefined);
+  assertCommitted(group);
   assert.equal(group.textCount, labels.length);
   assert.equal(rootDraws(scene).length, 1);
-  assert.equal(instrumentedGlyph.latestSemanticParagraphCount, labels.length);
-  const initialSemanticByteLength = instrumentedGlyph.latestSemanticByteLength;
+  assert.equal(instrumentedGlyph.latestSemanticRecordCount, 0, 'initial publication consumes setter summaries');
   const measurements = labels.map((label) => label.measure());
   assert.equal(labels[48].measure(), measurements[48], 'an unchanged attached Text reuses its measurement');
   let measurementPublications = 0;
@@ -6914,25 +9077,16 @@ test('one Three root grows aggregate glyph storage without reserving one aggrega
       labels[index].text = `recycled-${String(cycle)}-${String(index)}`;
     }
     scene.updateMatrixWorld();
-    assert.equal(group.error, undefined, `recycling cycle ${String(cycle)} must remain publishable`);
-    assert.equal(
-      instrumentedGlyph.latestSemanticParagraphCount,
-      48,
-      `recycling cycle ${String(cycle)} emits only dirty paragraph measurements`,
-    );
-    assert.equal(
-      instrumentedGlyph.latestSemanticRecordCount,
-      96,
-      `recycling cycle ${String(cycle)} emits one summary and line per dirty paragraph`,
-    );
+    assertCommitted(group, `recycling cycle ${String(cycle)} must remain publishable`);
+    // The relabeled Texts' earlier summaries owe glyph facts; the publication answers them, once each.
     assert.ok(
-      instrumentedGlyph.latestSemanticByteLength < initialSemanticByteLength,
-      `recycling cycle ${String(cycle)} keeps the semantic publication smaller than first publication`,
+      instrumentedGlyph.latestSemanticParagraphCount <= 48,
+      `recycling cycle ${String(cycle)} publishes no duplicate semantic records`,
     );
     assert.equal(
       measurementPublications,
       48,
-      `recycling cycle ${String(cycle)} republishes bounds only for dirty Text objects`,
+      `recycling cycle ${String(cycle)} republishes bounds for previously requested Text objects`,
     );
     if (cycle !== 0) continue;
     let publishedMeasurements = 0;
@@ -6950,8 +9104,8 @@ test('one Three root grows aggregate glyph storage without reserving one aggrega
   fontDomain.dispose();
 });
 
-/** A geometry-only constraint change routes to the paragraph-scoped synchronous engine query — no full planner update, no publication flip — and the next ordinary frame adopts the speculative work without a checkpoint rebuild. */
-test('repeated layout under changing constraints stays on the paragraph query path', async (t) => {
+/** A geometry-only constraint setter commits paragraph-scoped preparation with no renderer publication flip; the next ordinary frame publishes the final prepared revision. */
+test('repeated layout under changing constraints stays on the paragraph preparation path', async (t) => {
   const abi = textShaperAbi;
   const three = await createThreeTestHandle(t);
   const fontDomain = createThreeFontDomain();
@@ -6964,7 +9118,7 @@ test('repeated layout under changing constraints stays on the paragraph query pa
   });
   scene.add(label);
   scene.updateMatrixWorld(true);
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   const committedGeneration = instrumentedGlyph.latestUpdateGeneration;
   instrumentedGlyph.reset();
 
@@ -6982,7 +9136,12 @@ test('repeated layout under changing constraints stays on the paragraph query pa
     assert.ok(measurement.lineCount >= 1, 'layout reports laid-out lines');
   }
   assert.equal(instrumentedGlyph.crossings, 0, 'measurement never drives a full engine update');
-  assert.equal(instrumentedGlyph.measureCrossings, widths.length, 'each constraint change measures through one query');
+  assert.equal(
+    instrumentedGlyph.measureCrossings,
+    widths.length,
+    'each constraint query prepares its assignment and returns the summary in one crossing',
+  );
+  assert.equal(instrumentedGlyph.prepareBatchCrossings, 0, 'queries prepare one paragraph, never a batch');
   assert.equal(
     instrumentedGlyph.latestUpdateGeneration,
     committedGeneration,
@@ -6990,8 +9149,13 @@ test('repeated layout under changing constraints stays on the paragraph query pa
   );
 
   scene.updateMatrixWorld(true);
-  assert.equal(label.error, undefined);
+  assertCommitted(label);
   assert.equal(instrumentedGlyph.crossings, 1, 'one ordinary frame commits the final constraint');
+  assert.deepEqual(
+    [instrumentedGlyph.measureCrossings, instrumentedGlyph.prepareBatchCrossings],
+    [widths.length, 0],
+    'the committing frame prepares nothing the last query prepared',
+  );
   assert.equal(
     instrumentedGlyph.latestUpdateFlags & abi.engine.resultFlags.checkpoint,
     0,
@@ -7002,6 +9166,305 @@ test('repeated layout under changing constraints stays on the paragraph query pa
   font.dispose();
   fontDomain.dispose();
 });
+
+test('measurement and ink line spans agree with independently positioned glyph columns', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const [inter, amiri, crossSpace] = await Promise.all([
+    loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] })),
+    loadFont({ baked: dataUrl(await readFile(amiriFontUrl)) }, bitmap({ strikes: [16] })),
+    loadFont({ baked: dataUrl(await readFile(crossSpaceFontUrl)) }, bitmap({ strikes: [16] })),
+  ]);
+  t.after(() => {
+    inter.dispose();
+    amiri.dispose();
+    crossSpace.dispose();
+  });
+
+  const rtl = semanticSpan({ direction: 'rtl' });
+  const crossSpaceSource =
+    'the apple ate a banana while the eagle and the ape made a cake at the lake; a bee came and ate a pear';
+
+  const cases = [
+    {
+      name: 'UTF-16, missing glyph, and wrapped lines',
+      properties: {
+        font: inter,
+        text: 'alpha 😀 beta\ngamma delta',
+        style: { fontSize: 16 },
+        constraints: { width: { mode: 'exact', size: 90 } },
+        layout: { wrap: 'word' },
+      },
+    },
+    {
+      name: 'RTL ligatures and corrected ellipsis boundary',
+      properties: {
+        font: amiri,
+        text: 'مرحبا بالعالم',
+        style: { fontSize: 16 },
+        constraints: { width: { mode: 'exact', size: 37 } },
+        layout: { maxLines: 1, wrap: 'none', overflow: 'ellipsis' },
+      },
+    },
+    {
+      name: 'Latin standard ligature with absorbed graphemes',
+      properties: {
+        font: amiri,
+        text: 'meet office',
+        style: { fontSize: 20, lineHeight: 1.25 },
+        constraints: { width: { mode: 'exact', size: 150 } },
+        layout: { wrap: 'word' },
+      },
+    },
+    {
+      name: 'CrossSpace RTL corrected line edge',
+      properties: {
+        font: crossSpace,
+        text: txt`${rtl`${crossSpaceSource}`}`,
+        style: { fontSize: 24 },
+        constraints: { width: { mode: 'exact', size: 200 } },
+        layout: { wrap: 'word' },
+      },
+    },
+    {
+      name: 'drop cap and combining mark',
+      properties: {
+        font: inter,
+        text: 'f́ollow brown fox jumps over the lazy dog and keeps running',
+        style: { fontSize: 16, lineHeight: 20 },
+        constraints: { width: { mode: 'exact', size: 150 } },
+        layout: { wrap: 'word', dropCap: { lines: 3, marginInline: 4 } },
+      },
+    },
+  ];
+
+  for (const { name, properties } of cases) {
+    const measuredText = three.createText(properties);
+    const coldText = three.createText(properties);
+    try {
+      const measured = measuredText.measure();
+      const cold = coldText.glyphs();
+      if (name === 'UTF-16, missing glyph, and wrapped lines')
+        assert.ok(measured.missingGlyphCount > 0, 'the fixture reaches the missing-glyph count path');
+      if (name === 'Latin standard ligature with absorbed graphemes')
+        assert.ok(measured.glyphCount < properties.text.length, 'the fixture shapes fewer glyphs than UTF-16 units');
+      assertLineGlyphSpans(measured, cold, `${name} measurement`);
+      measuredText.computeBoundingBox();
+      const withInk = measuredText.measure();
+      assert.notEqual(withInk.inkBounds, undefined, `${name} has positioned ink`);
+      assertLineGlyphSpans(withInk, cold, `${name} ink measurement`);
+      assertLineGlyphSpans(measuredText.glyphs(), cold, `${name} inspection`);
+    } finally {
+      measuredText.dispose();
+      coldText.dispose();
+    }
+  }
+});
+
+// `inkBounds` is undefined only when this query did not position glyphs, never for empty ink. A paragraph with no
+// drawable cluster has no glyph to position, so its ink is known to be empty whichever view was asked for.
+test('a paragraph with nothing to draw reports an empty ink box, not unknown ink', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  for (const value of ['', '\n', '\n\n']) {
+    const text = three.createText({ font, text: value });
+    try {
+      for (const [view, read] of [
+        ['measurement', () => text.measure()],
+        ['inspection', () => text.glyphs()],
+      ]) {
+        const { inkBounds, lines } = read();
+        assert.notEqual(inkBounds, undefined, `${JSON.stringify(value)} ${view}: the paragraph's ink is known`);
+        assert.equal(inkBounds.width, 0, `${JSON.stringify(value)} ${view}: and empty`);
+        assert.equal(inkBounds.height, 0, `${JSON.stringify(value)} ${view}: and empty`);
+        for (const line of lines) assert.notEqual(line.inkBounds, undefined, `${view}: each empty line's ink is known`);
+      }
+    } finally {
+      text.dispose();
+    }
+  }
+});
+
+test('a measurement publication preserves another paragraph’s inspected line spans', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const target = three.createText({
+    font,
+    text: 'alpha beta gamma delta epsilon zeta eta theta',
+    constraints: { width: { mode: 'exact', size: 160 } },
+    layout: { wrap: 'word' },
+  });
+  group.add(target);
+  scene.add(group);
+  scene.updateMatrixWorld(true);
+  const resized = { width: { mode: 'exact', size: 90 } };
+  target.set({ constraints: resized });
+  const inspected = target.glyphs();
+  const cold = three.createText({
+    font,
+    text: target.text,
+    constraints: resized,
+    layout: { wrap: 'word' },
+  });
+  const expected = cold.glyphs();
+  assertLineGlyphSpans(inspected, expected, 'resized inspection');
+
+  const other = three.createText({ font, text: 'a newly published paragraph' });
+  group.add(other);
+  scene.updateMatrixWorld(true);
+  try {
+    assertCommitted(group);
+    assertLineGlyphSpans(target.measure(), expected, 'after another paragraph publishes');
+    assertLineGlyphSpans(target.glyphs(), expected, 'inspection retained after publication');
+  } finally {
+    other.dispose();
+    cold.dispose();
+    target.dispose();
+    group.dispose();
+    font.dispose();
+  }
+});
+
+test('measured line spans survive edits, reflow, and publication without glyph inspection', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const layout = { wrap: 'word' };
+  const wide = { width: { mode: 'exact', size: 160 } };
+  const narrow = { width: { mode: 'exact', size: 90 } };
+  const first = 'alpha beta gamma delta\n\nepsilon zeta eta theta\niota kappa';
+  const edited = 'alpha beta gamma delta\n\nepsilon zeta and more eta theta\niota kappa';
+  const coldSpans = (text, constraints) => {
+    const cold = three.createText({ font, text, constraints, layout });
+    try {
+      return cold.glyphs();
+    } finally {
+      cold.dispose();
+    }
+  };
+
+  // Never inspected and never attached: every read below is a measurement-only preparation.
+  const detached = three.createText({ font, text: first, constraints: wide, layout });
+  t.after(() => detached.dispose());
+  assertLineGlyphSpans(detached.measure(), coldSpans(first, wide), 'multi-paragraph measurement');
+  detached.set({ text: edited });
+  assertLineGlyphSpans(detached.measure(), coldSpans(edited, wide), 'measurement after an edit');
+  detached.set({ constraints: narrow });
+  assertLineGlyphSpans(detached.measure(), coldSpans(edited, narrow), 'measurement after a width change');
+
+  // Attached texts publish through the renderer; the published measurement carries the same spans.
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const published = three.createText({ font, text: first, constraints: wide, layout });
+  const sibling = three.createText({ font, text: 'a second paragraph in the same group', constraints: narrow, layout });
+  t.after(() => {
+    published.dispose();
+    sibling.dispose();
+    group.dispose();
+  });
+  group.add(published, sibling);
+  scene.add(group);
+  scene.updateMatrixWorld(true);
+  assertCommitted(group);
+  assertLineGlyphSpans(published.measure(), coldSpans(first, wide), 'measurement after publication');
+  assertLineGlyphSpans(
+    sibling.measure(),
+    coldSpans('a second paragraph in the same group', narrow),
+    'sibling measurement after publication',
+  );
+  published.set({ text: edited });
+  scene.updateMatrixWorld(true);
+  assertLineGlyphSpans(published.measure(), coldSpans(edited, wide), 'measurement after a published edit');
+  published.set({ constraints: narrow });
+  assertLineGlyphSpans(published.measure(), coldSpans(edited, narrow), 'measurement before a width change publishes');
+  scene.updateMatrixWorld(true);
+  assertLineGlyphSpans(published.measure(), coldSpans(edited, narrow), 'measurement after a width change publishes');
+});
+
+test('a publication that requests the measurement view reports line glyph spans', async (t) => {
+  // `GlyphShapeOptions.semanticViews` is the integrator's request; the built-in Three root asks for none and
+  // measures on demand, so a root that asks for the summary with its publication is the path under test.
+  const three = await createThreeTestHandle(t, {
+    ...ThreeConfig,
+    root: {
+      create(context) {
+        return ThreeConfig.root.create({
+          ...context,
+          create(extension, options) {
+            const prepare = options.shape?.prepare;
+            return context.create(extension, {
+              ...options,
+              shape: {
+                ...options.shape,
+                prepare() {
+                  const prepared = prepare?.();
+                  return prepared === false || prepared === undefined ? prepared : { semanticViews: 'measurement' };
+                },
+              },
+            });
+          },
+        });
+      },
+    },
+  });
+  const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  t.after(() => font.dispose());
+  const layout = { wrap: 'word' };
+  const wide = { width: { mode: 'exact', size: 160 } };
+  const narrow = { width: { mode: 'exact', size: 90 } };
+  const first = 'alpha beta gamma delta\n\nepsilon zeta eta theta\niota kappa';
+  const edited = 'alpha beta gamma delta\n\nepsilon zeta and more eta theta\niota kappa';
+  const siblingText = 'a second paragraph in the same group';
+  const cold = await createThreeTestHandle(t);
+  const coldSpans = (text, constraints) => {
+    const reference = cold.createText({ font, text, constraints, layout });
+    try {
+      return reference.glyphs();
+    } finally {
+      reference.dispose();
+    }
+  };
+
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const published = three.createText({ font, text: first, constraints: wide, layout });
+  const sibling = three.createText({ font, text: siblingText, constraints: narrow, layout });
+  t.after(() => {
+    published.dispose();
+    sibling.dispose();
+    group.dispose();
+  });
+  group.add(published, sibling);
+  scene.add(group);
+  scene.updateMatrixWorld(true);
+  assertCommitted(group);
+  assertLineGlyphSpans(published.measure(), coldSpans(first, wide), 'published measurement');
+  assertLineGlyphSpans(sibling.measure(), coldSpans(siblingText, narrow), 'second paragraph of the publication');
+  published.set({ text: edited });
+  scene.updateMatrixWorld(true);
+  assertLineGlyphSpans(published.measure(), coldSpans(edited, wide), 'published measurement after an edit');
+  published.set({ constraints: narrow });
+  scene.updateMatrixWorld(true);
+  assertLineGlyphSpans(published.measure(), coldSpans(edited, narrow), 'published measurement after a width change');
+  assertLineGlyphSpans(published.glyphs(), coldSpans(edited, narrow), 'inspection after measured publications');
+});
+
+function assertLineGlyphSpans(actual, positioned, context) {
+  assert.equal(actual.lineCount, positioned.lineCount, `${context}: line count`);
+  assert.equal(actual.glyphCount, positioned.glyphCount, `${context}: glyph count`);
+  assert.deepEqual(
+    actual.lines.map(({ glyphStart, glyphCount }) => [glyphStart, glyphCount]),
+    Array.from(positioned.lineGlyphStarts, (glyphStart, index) => [glyphStart, positioned.lineGlyphCounts[index]]),
+    `${context}: line glyph spans`,
+  );
+  assert.equal(
+    actual.lines.reduce((count, line) => count + line.glyphCount, 0),
+    actual.glyphCount,
+    `${context}: all positioned glyphs belong to one line`,
+  );
+}
 
 test('a standard ligature that absorbs a grapheme publishes and keeps typing', async (t) => {
   // A ligature's absorbed grapheme owns no glyph, but the cluster arena still records the
@@ -7025,7 +9488,7 @@ test('a standard ligature that absorbs a grapheme publishes and keeps typing', a
   for (let length = 1; length <= typed.length; length += 1) {
     text.text = typed.slice(0, length);
     scene.updateMatrixWorld(true);
-    assert.equal(text.error, undefined, `typing "${typed.slice(0, length)}" must publish`);
+    assertCommitted(text, `typing "${typed.slice(0, length)}" must publish`);
   }
   const ligated = text.measure();
   assert.equal(ligated?.missingGlyphCount, 0, 'the ligature resolves to a real glyph');
@@ -7034,7 +9497,7 @@ test('a standard ligature that absorbs a grapheme publishes and keeps typing', a
   // glyphs, which is what makes the glyph-less trailing cluster reachable at all.
   text.style = { fontSize: 20, lineHeight: 1.25, features: [{ tag: 'liga', value: 0 }] };
   scene.updateMatrixWorld(true);
-  assert.equal(text.error, undefined);
+  assertCommitted(text);
   const unligated = text.measure();
   assert.ok(
     unligated !== undefined && ligated !== undefined && unligated.glyphCount > ligated.glyphCount,
@@ -7107,7 +9570,7 @@ function rootDraws(scene, name = undefined) {
   return renderObject?.children.filter((child) => child.isMesh) ?? [];
 }
 
-/** Records each draw geometry's attributes now and at its dispose event, when Three r186+ destroys them. */
+/** Records each draw geometry's attributes now and at its dispose event, when Three r186+ releases them. */
 function observeGeometryReleases(draws) {
   const attachedBefore = new Map();
   const atDispose = new Map();
@@ -7116,6 +9579,42 @@ function observeGeometryReleases(draws) {
     geometry.addEventListener('dispose', () => atDispose.set(geometry, Object.values(geometry.attributes)));
   }
   return { attachedBefore, atDispose };
+}
+
+/** A renderer stand-in exposing only the Three r185/r186 attribute manager whose delete path frees GPU storage. */
+function storageReleaseRenderer() {
+  const deleted = [];
+  return {
+    deleted,
+    renderer: {
+      _attributes: {
+        has: () => true,
+        delete: (attribute) => deleted.push(attribute),
+      },
+    },
+  };
+}
+
+/** Invokes the per-object hook Three calls before drawing each mesh. */
+function drawWith(renderer, draws) {
+  for (const draw of draws) {
+    draw.onBeforeRender(renderer, undefined, undefined, draw.geometry, draw.material, null);
+    draw.onBeforeRender(renderer, undefined, undefined, draw.geometry, draw.material, null);
+  }
+}
+
+function sharedStorageOf(draw) {
+  return Object.values(draw.geometry.attributes).filter((attribute) => attribute.isStorageInstancedBufferAttribute);
+}
+
+function residencyTextures(draw) {
+  const msdfState = draw.userData.pmndrsGlyphMsdf;
+  if (msdfState !== undefined) return [msdfState.atlas.texture, msdfState.atlas.glyphs];
+  const slugState = draw.userData.pmndrsGlyphSlug;
+  if (slugState !== undefined) {
+    return [slugState.page.headerTexture, slugState.page.bandCurveTexture, slugState.page.glyphTable.texture];
+  }
+  return [];
 }
 
 function singleDrawAffectedByGroupVisibility(scene, group) {
@@ -7279,6 +9778,22 @@ function rendererDifferentialSnapshot(scene, rootName, entries, mounted) {
     };
   });
   return { draws, layouts, visibilityByEntry };
+}
+
+/** An ancestor whose `updateWorldMatrix` runs `visit` while armed: application code inside a root's transform sync. */
+class VisitingParent extends THREE.Object3D {
+  armed = false;
+  #visit;
+
+  constructor(visit) {
+    super();
+    this.#visit = visit;
+  }
+
+  updateWorldMatrix(updateParents, updateChildren) {
+    if (this.armed) this.#visit();
+    return super.updateWorldMatrix(updateParents, updateChildren);
+  }
 }
 
 function captureThrown(call) {

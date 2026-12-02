@@ -33,7 +33,7 @@ required-features = ["fuzzing"]
 [features]
 default = ["compression"]
 std = ["read-fonts/std", "serde/std", "serde_json/std", "skrifa/std"]
-subsetting = ["std", "dep:skera"]
+subsetting = ["std", "dep:skera", "dep:write-fonts"]
 compression = ["std", "dep:brotli", "dep:flate2"]
 fuzzing = ["std"]
 oracle = ["std", "dep:harfrust"]
@@ -42,19 +42,22 @@ oracle = ["std", "dep:harfrust"]
 brotli = { version = "8.0.4", optional = true }
 core_maths = "0.1.1"
 flate2 = { version = "1.1.9", default-features = false, features = ["rust_backend"], optional = true }
-harfrust = { version = "0.12.0", default-features = false, features = ["libm"], optional = true }
+harfrust = { version = "0.12.0", default-features = false, features = ["libm", "language-tags"], optional = true }
 read-fonts = { version = "0.42.1", default-features = false, features = ["libm"] }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 pmndrs-glyph-raster-artifact = { path = "../raster-artifact", default-features = false }
+pmndrs-glyph-outline = { path = "../glyph-outline" }
 skera = { version = "=0.5.1", default-features = false, optional = true }
 skrifa = { version = "0.45.1", default-features = false, features = ["libm"] }
 thiserror = { version = "2.0.19", default-features = false }
+write-fonts = { version = "0.51.0", default-features = false, features = ["read"], optional = true }
 
 [build-dependencies]
 serde_json = "1.0.145"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+pmndrs-glyph-wasm-abi = { path = "../wasm-abi" }
 talc = "=5.0.4"
 
 [profile.release]
@@ -63,3 +66,19 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# HarfRust is forked in-tree (vendor/harfrust, see GLYPH-FORK.md there). The fork adds default-on
+# `aat` and `rand` cargo features; the dependency above leaves both off.
+[patch.crates-io]
+harfrust = { path = "../../../../vendor/harfrust" }
+
+# Outline decoding runs over every glyph when an outline font loads; at `z` it decoded a
+# 65,535-glyph CFF font about 2x slower than at 3.
+[profile.release.package.pmndrs-glyph-outline]
+opt-level = 3
+
+[profile.release.package.read-fonts]
+opt-level = 3
+
+[profile.release.package.pmndrs-glyph-slug-core]
+opt-level = 3

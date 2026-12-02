@@ -1,6 +1,8 @@
+use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use crate::FontMetrics;
+use crate::{FontMetrics, bidi::BidiAnalysis};
 
 use super::{
     EngineError, FrameFault,
@@ -11,16 +13,41 @@ use super::{
     frame::{
         ALIGN_JUSTIFY, ALIGN_START, AXIS_AT_MOST, AXIS_EXACT, DROP_CAP_ALIGN_BASELINE,
         DROP_CAP_ALIGN_TEXT_TOP, DROP_CAP_SIDE_INLINE_START, EXCLUSION_WRAP_INLINE_END,
-        EXCLUSION_WRAP_INLINE_START, OVERFLOW_CLIP, OVERFLOW_ELLIPSIS, WRAP_WORD,
+        EXCLUSION_WRAP_INLINE_START, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE, WRAP_WORD,
         WRITING_HORIZONTAL_TB,
     },
+    layout_units::scaled_from_layout_units,
     line_composition::{
-        BreakCorrections, ComposedLine, Correction, LineCursor, layout_next_line_integer,
+        BreakCorrections, ClusterLineFacts, ComposedLine, Correction, FitWitness, LineCursor,
+        layout_next_line_witnessed, repeat_line,
+    },
+    positioning::paragraph_level_at,
+    retained_rope::{
+        RetainedRope, RopeCursorRange, RopeEditError, RopeRange, RopeRecord, RopeSummary,
     },
     semantic_wire::FlowConstraint,
     shaping_state::ShapingRun,
-    style_state::StyleSegment,
+    style_state::{ResolvedStyle, StyleSegment},
 };
+
+mod band;
+mod build;
+mod convergence;
+mod drop_cap;
+mod ellipsis;
+mod exclusion;
+mod extents;
+mod threads;
+use convergence::*;
+use drop_cap::*;
+pub(crate) use extents::inline_line_extents;
+use extents::*;
+pub(crate) use threads::constraint_word_space_shrink;
+use threads::*;
+
+/// The block end of an unbounded height (the intrinsic layout, an unconstrained box), and how
+/// far a `visible` thread's straddling last line may reach. Finite, so a walk always ends.
+pub(crate) const UNBOUNDED_BLOCK_END: f32 = 16_777_216.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FlowLine {
@@ -28,13 +55,22 @@ pub(crate) struct FlowLine {
     pub region_id: u32,
     pub transform_index: u32,
     pub clip_id: u32,
-    pub fragment_start: u32,
     pub fragment_count: u16,
     pub align: u8,
     pub block_start: f64,
     pub baseline: f64,
     pub height: f64,
     pub typography: LineTypography,
+}
+
+impl RopeRecord for FlowLine {
+    fn rope_summary(&self) -> RopeSummary {
+        RopeSummary {
+            records: 1,
+            fragments: usize::from(self.fragment_count),
+            ..RopeSummary::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -50,6 +86,21 @@ pub(crate) struct FlowFragment {
     pub lead_index: u32,
     /// The record shaping the island this fragment ends, when a break correction moved its glyphs.
     pub tail_index: u32,
+}
+
+impl RopeRecord for FlowFragment {
+    fn rope_summary(&self) -> RopeSummary {
+        RopeSummary {
+            records: 1,
+            fragments: 1,
+            source_start: self.line.text_start,
+            source_end: self
+                .line
+                .text_end
+                .max(self.line.text_start.saturating_add(1)),
+            has_source: true,
+        }
+    }
 }
 
 pub(crate) const NO_BOUNDARY: u32 = u32::MAX;
@@ -71,58 +122,6 @@ pub(crate) struct FlowDropCap {
     margin_block: f64,
     contour_start: u32,
     contour_count: u16,
-}
-
-impl FlowDropCap {
-    fn cut_for_band(
-        self,
-        geometry: &FlowGeometryArena,
-        line_ordinal: usize,
-        block_start: f64,
-        block_end: f64,
-    ) -> Result<Option<InlineCut>, EngineError> {
-        if line_ordinal >= usize::from(self.lines)
-            && (self.cut_block_start >= block_end || block_start >= self.cut_block_end)
-        {
-            return Ok(None);
-        }
-        if self.contour_count == 0 {
-            return Ok(Some(self.cut));
-        }
-        let block_extent = self.cut_block_end - self.cut_block_start;
-        if !block_extent.is_finite() || block_extent <= 0.0 {
-            return Err(EngineError::InvalidRequest);
-        }
-        let normalized_start =
-            ((block_start - self.cut_block_start) / block_extent).clamp(0.0, 1.0);
-        let normalized_end = ((block_end - self.cut_block_start) / block_extent).clamp(0.0, 1.0);
-        if normalized_start >= normalized_end {
-            return Ok(None);
-        }
-        let contour = geometry.retained_vertices(self.contour_start, self.contour_count)?;
-        let Some(projection) = polygon_projection(contour, normalized_start, normalized_end)?
-        else {
-            return Ok(None);
-        };
-        let inline_extent = self.cut.end - self.cut.start;
-        Ok(Some(InlineCut {
-            start: self.cut.start + projection.start * inline_extent,
-            end: self.cut.start + projection.end * inline_extent,
-            wrap_side: self.cut.wrap_side,
-        }))
-    }
-
-    fn align_to_body_baseline(&mut self, baseline: f64) {
-        if self.alignment != DROP_CAP_ALIGN_BASELINE {
-            return;
-        }
-        self.line.block_start = baseline + self.ink_block_start;
-        self.line.baseline = -self.ink_block_start;
-        self.cut_block_start = baseline + self.ink_block_start - self.margin_block;
-        self.cut_block_end = self
-            .cut_block_end
-            .max(baseline + self.ink_block_end + self.margin_block);
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,30 +152,11 @@ pub(crate) struct LineTypography {
     present: bool,
 }
 
-impl LineTypography {
-    fn include(&mut self, other: Self) {
-        if !other.present {
-            return;
-        }
-        if !self.present {
-            *self = other;
-            return;
-        }
-        self.ascent = self.ascent.max(other.ascent);
-        self.descent = self.descent.max(other.descent);
-        self.cap_height = self.cap_height.max(other.cap_height);
-        self.x_height = self.x_height.max(other.x_height);
-        self.cap_over = self.cap_over.max(other.cap_over);
-        self.x_over = self.x_over.max(other.x_over);
-        self.height_fallbacks |= other.height_fallbacks;
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct LineExtents {
-    above: f64,
-    below: f64,
-    typography: LineTypography,
+pub(crate) struct LineExtents {
+    pub above: f64,
+    pub below: f64,
+    pub typography: LineTypography,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -186,1284 +166,61 @@ struct ClusterLineMetrics {
     baseline_shift: f64,
 }
 
-impl LineExtents {
-    fn height(self) -> f64 {
-        self.above + self.below
-    }
-
-    fn include(&mut self, other: Self) {
-        self.above = self.above.max(other.above);
-        self.below = self.below.max(other.below);
-        self.typography.include(other.typography);
-    }
-}
-
-#[derive(Clone, Copy)]
-struct DropCapEnvelope {
-    inline_start: f64,
-    inline_end: f64,
-    block_start: f64,
-    block_end: f64,
-    advance: f64,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn prepare_drop_cap(
-    constraint: FlowConstraint,
-    region: super::semantic_wire::FlowRegion,
-    clusters: &ClusterArena,
-    runs: &[ShapingRun],
-    paragraph_level: u8,
-    body_block_start: f64,
-    styles: &[StyleSegment],
-    metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-    first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-) -> Result<Option<FlowDropCap>, EngineError> {
-    if constraint.drop_cap_lines == 0
-        || constraint.resume_cluster != 0
-        || constraint.resume_region != 0
-        || clusters.starts.len() < 2
-        || clusters.flags[0] & (CLUSTER_HARD_BREAK | CLUSTER_SPACE) != 0
-        || region.writing_mode != WRITING_HORIZONTAL_TB
-    {
-        return Ok(None);
-    }
-    let search_end = clusters
-        .starts
-        .len()
-        .saturating_sub(1)
-        .min(DROP_CAP_MAX_CLUSTERS);
-    let Some(cluster_end) =
-        (1..=search_end).find(|cluster| clusters.flags[*cluster] & CLUSTER_SAFE_BEFORE != 0)
-    else {
-        return Ok(None);
-    };
-    if clusters.flags[..cluster_end]
-        .iter()
-        .any(|flags| flags & CLUSTER_HARD_BREAK != 0)
-    {
-        return Ok(None);
-    }
-    let envelope = drop_cap_envelope(clusters, runs, cluster_end)?;
-    if envelope.advance <= 0.0 {
-        return Ok(None);
-    }
-    let body_metrics = line_metrics_for_cluster(
-        clusters,
-        styles,
-        cluster_end,
-        metrics_for,
-        first_font_for_stack,
-    )?;
-    let body_extents = positive_extents(body_metrics.extents, styles, clusters, cluster_end)?;
-    let cap_over = cap_over_alignment_for_cluster(clusters, styles, 0, metrics_for)?;
-    let inline_start = f64::from(region.inline_start);
-    let inline_end = f64::from(region.inline_end);
-    let margin_inline = f64::from(constraint.drop_cap_margin_inline);
-    let margin_block = f64::from(constraint.drop_cap_margin_block);
-    let logical_start = constraint.drop_cap_side == DROP_CAP_SIDE_INLINE_START;
-    let physical_start = logical_start == (paragraph_level & 1 == 0);
-    let pen = if physical_start {
-        inline_start - envelope.inline_start
-    } else {
-        inline_end - envelope.inline_end
-    };
-    let cut = if physical_start {
-        InlineCut {
-            start: inline_start,
-            end: pen + envelope.inline_end + margin_inline,
-            wrap_side: EXCLUSION_WRAP_INLINE_END,
-        }
-    } else {
-        InlineCut {
-            start: pen + envelope.inline_start - margin_inline,
-            end: inline_end,
-            wrap_side: EXCLUSION_WRAP_INLINE_START,
-        }
-    };
-    if !pen.is_finite()
-        || !cut.start.is_finite()
-        || !cut.end.is_finite()
-        || cut.start >= cut.end
-        || cut.end - cut.start >= inline_end - inline_start
-    {
-        return Ok(None);
-    }
-    let baseline = match constraint.drop_cap_alignment {
-        DROP_CAP_ALIGN_TEXT_TOP => {
-            let body_cap_start = body_block_start + body_extents.above
-                - body_metrics.baseline_shift
-                - body_metrics.cap_height;
-            body_cap_start + cap_over
-        }
-        DROP_CAP_ALIGN_BASELINE => body_block_start + body_extents.above,
-        _ => return Err(EngineError::InvalidRequest),
-    };
-    let line_height = envelope.block_end - envelope.block_start;
-    let minimum_block_end =
-        body_block_start + body_extents.height() * f64::from(constraint.drop_cap_lines);
-    let line = FlowLine {
-        flow_thread_id: constraint.flow_thread_id,
-        region_id: region.id,
-        transform_index: region.transform_index,
-        clip_id: if constraint.overflow == OVERFLOW_CLIP {
-            region.id
-        } else {
-            0
-        },
-        fragment_start: 0,
-        fragment_count: 1,
-        align: ALIGN_START,
-        block_start: baseline + envelope.block_start,
-        baseline: -envelope.block_start,
-        height: line_height,
-        typography: line_metrics_for_cluster(
-            clusters,
-            styles,
-            0,
-            metrics_for,
-            first_font_for_stack,
-        )?
-        .extents
-        .typography,
-    };
-    let fragment = FlowFragment {
-        line: ComposedLine {
-            cluster_start: 0,
-            cluster_end: u32::try_from(cluster_end).map_err(|_| EngineError::ResultTooLarge)?,
-            text_start: clusters.starts[0],
-            text_end: clusters.ends[cluster_end - 1],
-            advance: envelope.advance,
-            hung_advance: 0.0,
-            hard_break: false,
-            start_correction: Correction::ZERO,
-            end_correction: Correction::ZERO,
-        },
-        slot_start: pen,
-        slot_end: pen + envelope.advance,
-        flexible_end: false,
-        boundary_index: NO_BOUNDARY,
-        lead_index: NO_BOUNDARY,
-        tail_index: NO_BOUNDARY,
-    };
-    Ok(Some(FlowDropCap {
-        body_resume_cluster: fragment.line.cluster_end,
-        line,
-        fragment,
-        cut,
-        cut_block_start: line.block_start - margin_block,
-        cut_block_end: (line.block_start + line.height + margin_block).max(minimum_block_end),
-        lines: constraint.drop_cap_lines,
-        alignment: constraint.drop_cap_alignment,
-        ink_block_start: envelope.block_start,
-        ink_block_end: envelope.block_end,
-        margin_block,
-        contour_start: constraint.drop_cap_vertices_offset,
-        contour_count: constraint.drop_cap_vertex_count,
-    }))
-}
-
-fn drop_cap_envelope(
-    clusters: &ClusterArena,
-    runs: &[ShapingRun],
-    cluster_end: usize,
-) -> Result<DropCapEnvelope, EngineError> {
-    let mut inline_start = 0.0_f64;
-    let mut inline_end = 0.0_f64;
-    let mut block_start = f64::INFINITY;
-    let mut block_end = f64::NEG_INFINITY;
-    let mut negative_prefix = 0.0_f64;
-    let mut positive_prefix = 0.0_f64;
-    let layout_runs = clusters.layout_runs();
-    for cluster in 0..cluster_end {
-        let run_index = layout_runs.partition_point(|run| run.cluster_end <= cluster as u32);
-        let run = *layout_runs
-            .get(run_index)
-            .filter(|run| run.cluster_start <= cluster as u32)
-            .ok_or(EngineError::InvalidRequest)?;
-        let direction = runs
-            .get(usize::try_from(run.source_run).map_err(|_| EngineError::InvalidRequest)?)
-            .map(|run| run.direction)
-            .ok_or(EngineError::InvalidRequest)?;
-        let placement = clusters.placement_cluster(run, direction, cluster)?;
-        let advance = clusters.advances[cluster];
-        let mut cluster_inline_start = 0.0_f64.min(advance);
-        let mut cluster_inline_end = 0.0_f64.max(advance);
-        let glyph_start = usize::try_from(clusters.glyph_starts[cluster])
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let glyph_end = glyph_start
-            .checked_add(
-                usize::try_from(clusters.glyph_counts[cluster])
-                    .map_err(|_| EngineError::InvalidRequest)?,
-            )
-            .ok_or(EngineError::ResultTooLarge)?;
-        for source_glyph in glyph_start..glyph_end {
-            let row = clusters
-                .run_local()
-                .row_for_source_glyph(
-                    u32::try_from(source_glyph).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .ok_or(EngineError::InvalidRequest)?;
-            let origin = f64::from(row.inline_origin) + placement.block_anchor_inline
-                - placement.block_local_prefix;
-            cluster_inline_start = cluster_inline_start.min(origin);
-            cluster_inline_end = cluster_inline_end.max(origin + f64::from(row.inline_advance));
-            let origin_block = f64::from(row.block_origin) + placement.block_anchor_block;
-            block_start = block_start.min(origin_block);
-            block_end = block_end.max(origin_block);
-            if row.has_outline {
-                let ink_inline = f64::from(row.ink_inline_start) + placement.block_anchor_inline
-                    - placement.block_local_prefix;
-                cluster_inline_start = cluster_inline_start.min(ink_inline);
-                cluster_inline_end =
-                    cluster_inline_end.max(ink_inline + f64::from(row.ink_inline_extent));
-                let ink_block = f64::from(row.ink_block_start) + placement.block_anchor_block;
-                block_start = block_start.min(ink_block);
-                block_end = block_end.max(ink_block + f64::from(row.ink_block_extent));
-            }
-        }
-        inline_start = inline_start.min(negative_prefix + cluster_inline_start);
-        inline_end = inline_end.max(positive_prefix + cluster_inline_end);
-        negative_prefix += advance.min(0.0);
-        positive_prefix += advance.max(0.0);
-    }
-    let advance = clusters.advances[..cluster_end]
-        .iter()
-        .copied()
-        .sum::<f64>();
-    if !inline_start.is_finite()
-        || !inline_end.is_finite()
-        || !block_start.is_finite()
-        || !block_end.is_finite()
-        || !advance.is_finite()
-        || inline_start > inline_end
-        || block_start > block_end
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(DropCapEnvelope {
-        inline_start,
-        inline_end,
-        block_start,
-        block_end,
-        advance,
-    })
-}
-
 #[derive(Default)]
 pub(crate) struct FlowLayoutArena {
-    pub lines: Vec<FlowLine>,
-    pub fragments: Vec<FlowFragment>,
+    pub lines: RetainedRope<FlowLine>,
+    pub fragments: RetainedRope<FlowFragment>,
     pub drop_caps: Vec<FlowDropCap>,
     pub(crate) ellipsis_threads: Vec<u32>,
-    pub(crate) recomposed_lines: Option<(usize, usize)>,
+    // Candidate-owned scratch; retained=false revokes authority without dropping capacity.
+    pub(crate) recomposed_lines: Vec<Range<usize>>,
+    pub(crate) recomposed_lines_retained: bool,
+    /// Every fit this flow ran, in the order it ran them, with the line each composed. They
+    /// are facts about the fitter over this flow's clusters, not about the fragments, which
+    /// later stages may truncate or retarget.
+    pub(crate) fit_witnesses: Vec<(ComposedLine, FitWitness)>,
+}
+
+/// A flow's fits, offered to a new build over the same clusters. The new build asks in
+/// cluster order, as the old one fitted, so one forward walk answers every line.
+struct FitReuse<'a> {
+    witnesses: &'a [(ComposedLine, FitWitness)],
+    next: usize,
 }
 
 impl FlowLayoutArena {
     pub(crate) fn reserve(
         &mut self,
         line_capacity: usize,
-        fragment_capacity: usize,
+        _fragment_capacity: usize,
     ) -> Result<(), EngineError> {
-        reserve(&mut self.lines, line_capacity)?;
-        reserve(&mut self.fragments, fragment_capacity)?;
         reserve(&mut self.drop_caps, 1)?;
         reserve(&mut self.ellipsis_threads, line_capacity)
     }
 
-    fn append_reconciled_drop_caps(
-        &mut self,
-        previous: &Self,
-        geometry: &FlowGeometryArena,
-        flow_thread_id: u32,
-        replacement: Option<FlowDropCap>,
-    ) -> Result<(), EngineError> {
-        if !self.drop_caps.is_empty() {
-            return Err(EngineError::InvalidRequest);
-        }
-        let previous_has_replacement = previous
-            .drop_caps
-            .iter()
-            .any(|cap| cap.line.flow_thread_id == flow_thread_id);
-        let capacity = previous
-            .drop_caps
-            .len()
-            .checked_add(usize::from(
-                replacement.is_some() && !previous_has_replacement,
-            ))
-            .ok_or(EngineError::ResultTooLarge)?;
-        reserve(&mut self.drop_caps, capacity)?;
-
-        let mut previous_index = 0;
-        for constraint in &geometry.constraints {
-            let previous_cap = previous
-                .drop_caps
-                .get(previous_index)
-                .copied()
-                .filter(|cap| cap.line.flow_thread_id == constraint.flow_thread_id);
-            if constraint.flow_thread_id == flow_thread_id {
-                previous_index += usize::from(previous_cap.is_some());
-                if let Some(cap) = replacement {
-                    self.drop_caps.push(cap);
-                }
-            } else if let Some(cap) = previous_cap {
-                self.drop_caps.push(cap);
-                previous_index += 1;
-            }
-        }
-        if previous_index != previous.drop_caps.len() {
-            return Err(EngineError::InvalidRequest);
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build(
-        &mut self,
-        geometry: &FlowGeometryArena,
-        clusters: &ClusterArena,
-        styles: &[StyleSegment],
-        slots: &mut InlineSlotArena,
-        max_lines: usize,
-        max_slots_per_band: usize,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-    ) -> Result<(), EngineError> {
-        self.build_with_drop_cap_context(
-            geometry,
-            clusters,
-            &[],
-            styles,
-            slots,
-            0,
-            max_lines,
-            max_slots_per_band,
-            metrics_for,
-            first_font_for_stack,
-            &mut super::line_composition::NoCorrections,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build_with_drop_cap_context(
-        &mut self,
-        geometry: &FlowGeometryArena,
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        slots: &mut InlineSlotArena,
-        paragraph_level: u8,
-        max_lines: usize,
-        max_slots_per_band: usize,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-        corrections: &mut impl BreakCorrections,
-    ) -> Result<(), EngineError> {
-        self.clear();
-        if clusters.starts.is_empty() || geometry.constraints.is_empty() {
-            return Ok(());
-        }
-        // Limits reject excess work; they are not allocation requests. A line consumes at
-        // least one cluster, and ordinary lines need one fragment. Exceptional flows grow.
-        let likely_lines = clusters.starts.len().min(max_lines);
-        self.reserve(likely_lines, likely_lines)?;
-        for constraint in geometry.constraints.iter().copied() {
-            let region_start = usize::try_from(constraint.region_start)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let first_region = region_start
-                .checked_add(usize::from(constraint.resume_region))
-                .ok_or(EngineError::InvalidRequest)?;
-            let region_end = region_start
-                .checked_add(usize::from(constraint.region_count))
-                .ok_or(EngineError::InvalidRequest)?;
-            let first_region_record = geometry
-                .regions
-                .get(first_region)
-                .ok_or(EngineError::InvalidRequest)?
-                .record;
-            let mut first_block = f64::from(first_region_record.block_start);
-            first_block += f64::from(constraint.resume_block_offset);
-            if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-                first_block += f64::from(constraint.space_before);
-            }
-            let mut drop_cap = prepare_drop_cap(
-                constraint,
-                first_region_record,
-                clusters,
-                runs,
-                paragraph_level,
-                first_block,
-                styles,
-                metrics_for,
-                first_font_for_stack,
-            )?;
-            let resume = if let Some(cap) = drop_cap.as_ref() {
-                usize::try_from(cap.body_resume_cluster).map_err(|_| EngineError::InvalidRequest)?
-            } else {
-                cluster_for_offset(clusters, constraint.resume_cluster)?
-            };
-            let mut cursor = LineCursor::at_cluster(resume);
-            if constraint.wrap == WRAP_WORD {
-                cursor.start_correction = corrections.right(resume)?;
-            }
-            let constraint_line_limit = if constraint.max_lines == 0 {
-                max_lines
-            } else {
-                usize::try_from(constraint.max_lines)
-                    .map_err(|_| EngineError::ResultTooLarge)?
-                    .min(max_lines)
-            };
-            let thread_line_start = self.lines.len();
-            for region_index in first_region..region_end {
-                if cursor.is_complete(clusters.starts.len())
-                    || self.lines.len().saturating_sub(thread_line_start) >= constraint_line_limit
-                {
-                    break;
-                }
-                let region = geometry
-                    .regions
-                    .get(region_index)
-                    .ok_or(EngineError::InvalidRequest)?;
-                if region.record.writing_mode != WRITING_HORIZONTAL_TB {
-                    return Err(EngineError::InvalidRequest);
-                }
-                let mut block = f64::from(region.record.block_start);
-                if region_index == first_region {
-                    block += f64::from(constraint.resume_block_offset);
-                    // Paragraph space-before applies once, where the thread truly
-                    // starts; a resumed thread or a region break swallows it.
-                    if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-                        block += f64::from(constraint.space_before);
-                    }
-                }
-                let block_end = f64::from(region.record.block_end);
-                while !cursor.is_complete(clusters.starts.len())
-                    && self.lines.len().saturating_sub(thread_line_start) < constraint_line_limit
-                    && self.lines.len() < max_lines
-                    && block < block_end
-                {
-                    let estimate = extents_for_cluster(
-                        clusters,
-                        styles,
-                        cursor
-                            .cluster()
-                            .min(clusters.starts.len().saturating_sub(1)),
-                        metrics_for,
-                        first_font_for_stack,
-                    )?;
-                    let estimate = positive_extents(estimate, styles, clusters, cursor.cluster())?;
-                    match self.compose_band(
-                        geometry,
-                        region_index,
-                        constraint.flow_thread_id,
-                        region.record.id,
-                        region.record.transform_index,
-                        if constraint.overflow == OVERFLOW_CLIP {
-                            region.record.id
-                        } else {
-                            0
-                        },
-                        clusters,
-                        styles,
-                        slots,
-                        &mut cursor,
-                        block,
-                        block_end,
-                        estimate,
-                        match drop_cap.as_ref() {
-                            Some(cap) => cap.cut_for_band(
-                                geometry,
-                                self.lines.len().saturating_sub(thread_line_start),
-                                block,
-                                block + estimate.height(),
-                            )?,
-                            None => None,
-                        },
-                        constraint.wrap,
-                        constraint.align,
-                        constraint.width_mode != AXIS_EXACT,
-                        f64::from(constraint.first_line_indent),
-                        constraint_word_space_shrink(&constraint),
-                        max_slots_per_band,
-                        metrics_for,
-                        first_font_for_stack,
-                        corrections,
-                    )? {
-                        Some(height) => {
-                            if self.lines.len() == thread_line_start + 1
-                                && let (Some(cap), Some(line)) =
-                                    (drop_cap.as_mut(), self.lines.last())
-                            {
-                                cap.align_to_body_baseline(line.block_start + line.baseline);
-                            }
-                            block += height;
-                        }
-                        None => block += estimate.height(),
-                    }
-                }
-            }
-            if constraint.overflow == OVERFLOW_ELLIPSIS {
-                let final_fragment_overflows = self.lines.last().is_some_and(|line| {
-                    line.flow_thread_id == constraint.flow_thread_id
-                        && usize::try_from(line.fragment_start)
-                            .ok()
-                            .and_then(|start| start.checked_add(usize::from(line.fragment_count)))
-                            .and_then(|end| end.checked_sub(1))
-                            .and_then(|index| self.fragments.get(index))
-                            .is_some_and(|fragment| {
-                                fragment.line.advance > fragment.slot_end - fragment.slot_start
-                            })
-                });
-                if (!cursor.is_complete(clusters.starts.len()) || final_fragment_overflows)
-                    && self.lines.len() > thread_line_start
-                {
-                    self.ellipsis_threads.push(constraint.flow_thread_id);
-                }
-            }
-            if constraint.width_mode != AXIS_EXACT {
-                self.resolve_flexible_inline_end(
-                    constraint.flow_thread_id,
-                    f64::from(constraint.first_line_indent),
-                    flexible_inline_limit(&constraint),
-                )?;
-            }
-            if self.lines.len() > thread_line_start
-                && let Some(cap) = drop_cap
-            {
-                self.drop_caps.push(cap);
-            }
-        }
-        Ok(())
-    }
-
-    fn supports_local_convergence(
-        previous: &Self,
-        max_lines: usize,
-        max_slots_per_band: usize,
-    ) -> bool {
-        previous.ellipsis_threads.is_empty()
-            && !previous.lines.is_empty()
-            && previous.lines.len() <= max_lines
-            && previous
-                .lines
-                .iter()
-                .all(|line| usize::from(line.fragment_count) <= max_slots_per_band)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn convergence_context(
-        previous: &Self,
-        geometry: &FlowGeometryArena,
-        constraint: FlowConstraint,
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        paragraph_level: u8,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-    ) -> Result<(Option<FlowDropCap>, Option<FlowDropCap>, usize), EngineError> {
-        let region_start =
-            usize::try_from(constraint.region_start).map_err(|_| EngineError::InvalidRequest)?;
-        let first_region_index = region_start
-            .checked_add(usize::from(constraint.resume_region))
-            .ok_or(EngineError::InvalidRequest)?;
-        let first_region = geometry
-            .regions
-            .get(first_region_index)
-            .ok_or(EngineError::InvalidRequest)?
-            .record;
-        let mut first_block =
-            f64::from(first_region.block_start) + f64::from(constraint.resume_block_offset);
-        if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-            first_block += f64::from(constraint.space_before);
-        }
-        let drop_cap = prepare_drop_cap(
-            constraint,
-            first_region,
-            clusters,
-            runs,
-            paragraph_level,
-            first_block,
-            styles,
-            metrics_for,
-            first_font_for_stack,
-        )?;
-        let previous_cap = previous
-            .drop_caps
-            .iter()
-            .copied()
-            .find(|cap| cap.line.flow_thread_id == constraint.flow_thread_id);
-        let thread_line_start = previous
-            .lines
-            .iter()
-            .position(|line| line.flow_thread_id == constraint.flow_thread_id)
-            .ok_or(EngineError::InvalidRequest)?;
-        Ok((drop_cap, previous_cap, thread_line_start))
-    }
-
-    fn append_converged_suffix(
-        &mut self,
-        previous: &Self,
-        geometry: &FlowGeometryArena,
-        flow_thread_id: u32,
-        replacement_cap: Option<FlowDropCap>,
-        converged_line: usize,
-    ) -> Result<(), EngineError> {
-        for suffix in converged_line + 1..previous.lines.len() {
-            self.append_retained_line(previous, suffix)?;
-        }
-        self.append_reconciled_drop_caps(previous, geometry, flow_thread_id, replacement_cap)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn rebuild_until_state_converges(
-        &mut self,
-        previous: &Self,
-        geometry: &FlowGeometryArena,
-        previous_clusters: &ClusterArena,
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        slots: &mut InlineSlotArena,
-        edit_offset: u32,
-        paragraph_level: u8,
-        max_lines: usize,
-        max_slots_per_band: usize,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-        corrections: &mut impl BreakCorrections,
-    ) -> Result<bool, EngineError> {
-        self.clear();
-        if !Self::supports_local_convergence(previous, max_lines, max_slots_per_band)
-            || previous_clusters.starts.len() != clusters.starts.len()
-        {
-            return Ok(false);
-        }
-        let edited_cap = previous.drop_caps.iter().copied().find(|cap| {
-            cap.fragment.line.text_start <= edit_offset
-                && edit_offset
-                    < cap
-                        .fragment
-                        .line
-                        .text_end
-                        .max(cap.fragment.line.text_start.saturating_add(1))
-        });
-        let edited_line = previous.lines.iter().position(|line| {
-            line_fragments(previous, *line).is_ok_and(|fragments| {
-                fragments.iter().any(|fragment| {
-                    fragment.line.text_start <= edit_offset
-                        && edit_offset
-                            < fragment
-                                .line
-                                .text_end
-                                .max(fragment.line.text_start.saturating_add(1))
-                })
-            })
-        });
-        let Some(mut line_index) = edited_cap
-            .and_then(|cap| {
-                previous
-                    .lines
-                    .iter()
-                    .position(|line| line.flow_thread_id == cap.line.flow_thread_id)
-            })
-            .or(edited_line)
-        else {
-            return Ok(false);
-        };
-        let flow_thread_id = edited_cap
-            .map(|cap| cap.line.flow_thread_id)
-            .unwrap_or(previous.lines[line_index].flow_thread_id);
-        let constraint = *geometry
-            .constraints
-            .iter()
-            .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-            .ok_or(EngineError::InvalidRequest)?;
-        let (mut drop_cap, previous_cap, thread_line_start) = Self::convergence_context(
-            previous,
-            geometry,
-            constraint,
-            clusters,
-            runs,
-            styles,
-            paragraph_level,
-            metrics_for,
-            first_font_for_stack,
-        )?;
-        if edited_cap.is_some() || previous_cap != drop_cap {
-            line_index = thread_line_start;
-        }
-        let first_line = previous.lines[line_index];
-        let old_fragments = line_fragments(previous, first_line)?;
-        let Some(first_fragment) = old_fragments.first() else {
-            return Ok(false);
-        };
-        let cluster_start = if line_index == thread_line_start {
-            match drop_cap.as_ref() {
-                Some(cap) => usize::try_from(cap.body_resume_cluster)
-                    .map_err(|_| EngineError::InvalidRequest)?,
-                None => cluster_for_offset(clusters, constraint.resume_cluster)?,
-            }
-        } else {
-            usize::try_from(first_fragment.line.cluster_start)
-                .map_err(|_| EngineError::InvalidRequest)?
-        };
-        if previous_cap == drop_cap
-            && previous_clusters.stable_ids.get(cluster_start)
-                != clusters.stable_ids.get(cluster_start)
-        {
-            return Ok(false);
-        }
-        for prefix in 0..line_index {
-            self.append_retained_line(previous, prefix)?;
-        }
-        let mut cursor = LineCursor::at_cluster(cluster_start);
-        if constraint.wrap == WRAP_WORD {
-            cursor.start_correction = corrections.right(cluster_start)?;
-        }
-        for candidate in line_index..previous.lines.len() {
-            let old_line = previous.lines[candidate];
-            let old_fragments = line_fragments(previous, old_line)?;
-            let old_cluster_end = old_fragments
-                .last()
-                .and_then(|fragment| usize::try_from(fragment.line.cluster_end).ok())
-                .ok_or(EngineError::InvalidRequest)?;
-            let Some(region_index) = geometry
-                .regions
-                .iter()
-                .position(|region| region.record.id == old_line.region_id)
-            else {
-                self.clear();
-                return Ok(false);
-            };
-            let region = geometry
-                .regions
-                .get(region_index)
-                .ok_or(EngineError::InvalidRequest)?;
-            let Some(height) = self.compose_band(
-                geometry,
-                region_index,
-                old_line.flow_thread_id,
-                old_line.region_id,
-                old_line.transform_index,
-                old_line.clip_id,
-                clusters,
-                styles,
-                slots,
-                &mut cursor,
-                old_line.block_start,
-                f64::from(region.record.block_end),
-                LineExtents {
-                    above: old_line.baseline,
-                    below: old_line.height - old_line.baseline,
-                    typography: old_line.typography,
-                },
-                match drop_cap.as_ref() {
-                    Some(cap) => cap.cut_for_band(
-                        geometry,
-                        candidate.saturating_sub(thread_line_start),
-                        old_line.block_start,
-                        old_line.block_start + old_line.height,
-                    )?,
-                    None => None,
-                },
-                wrapping_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                old_line.align,
-                flexible_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                indent_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                shrink_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                max_slots_per_band,
-                metrics_for,
-                first_font_for_stack,
-                corrections,
-            )?
-            else {
-                self.clear();
-                return Ok(false);
-            };
-            let new_line = *self.lines.last().ok_or(EngineError::InvalidRequest)?;
-            if candidate == thread_line_start
-                && let Some(cap) = drop_cap.as_mut()
-            {
-                cap.align_to_body_baseline(new_line.block_start + new_line.baseline);
-            }
-            let metrics_stable =
-                height == old_line.height && new_line.baseline == old_line.baseline;
-            let next_cap_affected = if let Some(next) = previous.lines.get(candidate + 1) {
-                let ordinal = candidate + 1 - thread_line_start;
-                let previous_affected = if let Some(cap) = previous_cap {
-                    cap.cut_for_band(
-                        geometry,
-                        ordinal,
-                        next.block_start,
-                        next.block_start + next.height,
-                    )?
-                    .is_some()
-                } else {
-                    false
-                };
-                let pending_affected = if let Some(cap) = drop_cap {
-                    cap.cut_for_band(
-                        geometry,
-                        ordinal,
-                        next.block_start,
-                        next.block_start + next.height,
-                    )?
-                    .is_some()
-                } else {
-                    false
-                };
-                previous_affected || pending_affected
-            } else {
-                false
-            };
-            let old_start = previous_clusters
-                .break_corrections
-                .get(old_cluster_end.wrapping_sub(1));
-            let unmoved =
-                cursor.start_correction == old_start.and_then(|s| s[1].get()).unwrap_or_default();
-            if metrics_stable
-                && cursor.cluster() == old_cluster_end
-                && unmoved
-                && !next_cap_affected
-            {
-                self.append_converged_suffix(
-                    previous,
-                    geometry,
-                    flow_thread_id,
-                    drop_cap,
-                    candidate,
-                )?;
-                let previous_flexible_end = previous.flexible_inline_end(old_line.flow_thread_id);
-                let next_flexible_end =
-                    if flexible_for_flow_thread(geometry, old_line.flow_thread_id)? {
-                        self.resolve_flexible_inline_end(
-                            old_line.flow_thread_id,
-                            indent_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                            inline_limit_for_flow_thread(geometry, old_line.flow_thread_id)?,
-                        )?
-                    } else {
-                        None
-                    };
-                self.recomposed_lines = if previous_flexible_end.map(f64::to_bits)
-                    != next_flexible_end.map(f64::to_bits)
-                {
-                    self.flow_thread_line_range(old_line.flow_thread_id)
-                } else {
-                    Some((line_index, candidate + 1))
-                };
-                return Ok(true);
-            }
-            if !metrics_stable {
-                self.clear();
-                return Ok(false);
-            }
-        }
-        self.clear();
-        Ok(false)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn rebuild_after_exclusion_change_until_state_converges(
-        &mut self,
-        previous: &Self,
-        geometry: &FlowGeometryArena,
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        slots: &mut InlineSlotArena,
-        dirty: ExclusionDirtyBand,
-        paragraph_level: u8,
-        max_lines: usize,
-        max_slots_per_band: usize,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-        corrections: &mut impl BreakCorrections,
-    ) -> Result<bool, EngineError> {
-        self.clear();
-        if !Self::supports_local_convergence(previous, max_lines, max_slots_per_band) {
-            return Ok(false);
-        }
-        let Some(region_index) = geometry
-            .regions
-            .iter()
-            .position(|region| region.record.id == dirty.region_id)
-        else {
-            return Ok(false);
-        };
-        let region = geometry
-            .regions
-            .get(region_index)
-            .ok_or(EngineError::InvalidRequest)?;
-        let Some(constraint) = geometry.constraints.iter().copied().find(|constraint| {
-            let Ok(start) = usize::try_from(constraint.region_start) else {
-                return false;
-            };
-            start <= region_index
-                && region_index < start.saturating_add(usize::from(constraint.region_count))
-        }) else {
-            return Ok(false);
-        };
-        if constraint.width_mode != AXIS_EXACT || constraint.overflow == OVERFLOW_ELLIPSIS {
-            return Ok(false);
-        }
-        let (mut drop_cap, _, thread_line_start) = Self::convergence_context(
-            previous,
-            geometry,
-            constraint,
-            clusters,
-            runs,
-            styles,
-            paragraph_level,
-            metrics_for,
-            first_font_for_stack,
-        )?;
-        let Some(region_line_start) = previous
-            .lines
-            .iter()
-            .position(|line| line.region_id == dirty.region_id)
-        else {
-            return Ok(false);
-        };
-        let region_line_end = previous
-            .lines
-            .iter()
-            .rposition(|line| line.region_id == dirty.region_id)
-            .ok_or(EngineError::InvalidRequest)?
-            .checked_add(1)
-            .ok_or(EngineError::ResultTooLarge)?;
-        if previous.lines[region_line_start..region_line_end]
-            .iter()
-            .any(|line| {
-                line.region_id != dirty.region_id
-                    || line.flow_thread_id != constraint.flow_thread_id
-            })
-        {
-            return Ok(false);
-        }
-        let mut prefix_end = region_line_start;
-        while let Some(line) = previous.lines.get(prefix_end).copied() {
-            if line.region_id != dirty.region_id
-                || line.block_start + line.height > dirty.block_start
-            {
-                break;
-            }
-            prefix_end += 1;
-        }
-        self.reserve(previous.lines.len(), previous.fragments.len())?;
-        reserve(&mut self.drop_caps, previous.drop_caps.len().max(1))?;
-        for line_index in 0..prefix_end {
-            self.append_retained_line(previous, line_index)?;
-        }
-        if let Some(cap) = drop_cap.as_mut()
-            && let Some(first_line) = self
-                .lines
-                .iter()
-                .find(|line| line.flow_thread_id == constraint.flow_thread_id)
-        {
-            cap.align_to_body_baseline(first_line.block_start + first_line.baseline);
-        }
-        let previous_thread_line = previous.lines[..prefix_end]
-            .iter()
-            .rposition(|line| line.flow_thread_id == constraint.flow_thread_id);
-        let cursor_start = if let Some(line_index) = previous_thread_line {
-            line_fragments(previous, previous.lines[line_index])?
-                .last()
-                .and_then(|fragment| usize::try_from(fragment.line.cluster_end).ok())
-                .ok_or(EngineError::InvalidRequest)?
-        } else {
-            if let Some(cap) = drop_cap.as_ref() {
-                usize::try_from(cap.body_resume_cluster).map_err(|_| EngineError::InvalidRequest)?
-            } else {
-                cluster_for_offset(clusters, constraint.resume_cluster)?
-            }
-        };
-        let mut cursor = LineCursor::at_cluster(cursor_start);
-        if constraint.wrap == WRAP_WORD {
-            cursor.start_correction = corrections.right(cursor_start)?;
-        }
-        let mut block = if prefix_end > region_line_start {
-            let line = previous.lines[prefix_end - 1];
-            line.block_start + line.height
-        } else {
-            let constraint_region_start = usize::try_from(constraint.region_start)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let first_region = constraint_region_start
-                .checked_add(usize::from(constraint.resume_region))
-                .ok_or(EngineError::InvalidRequest)?;
-            let mut start = f64::from(region.record.block_start);
-            if region_index == first_region {
-                start += f64::from(constraint.resume_block_offset);
-                if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-                    start += f64::from(constraint.space_before);
-                }
-            }
-            start
-        };
-        let constraint_line_limit = if constraint.max_lines == 0 {
-            max_lines
-        } else {
-            usize::try_from(constraint.max_lines)
-                .map_err(|_| EngineError::ResultTooLarge)?
-                .min(max_lines)
-        };
-        let mut old_search = prefix_end;
-        let block_end = f64::from(region.record.block_end);
-        while !cursor.is_complete(clusters.starts.len())
-            && self.lines.len().saturating_sub(thread_line_start) < constraint_line_limit
-            && self.lines.len() < max_lines
-            && block < block_end
-        {
-            let estimate = extents_for_cluster(
-                clusters,
-                styles,
-                cursor
-                    .cluster()
-                    .min(clusters.starts.len().saturating_sub(1)),
-                metrics_for,
-                first_font_for_stack,
-            )?;
-            let estimate = positive_extents(estimate, styles, clusters, cursor.cluster())?;
-            let composed_block = block;
-            let Some(height) = self.compose_band(
-                geometry,
-                region_index,
-                constraint.flow_thread_id,
-                region.record.id,
-                region.record.transform_index,
-                if constraint.overflow == OVERFLOW_CLIP {
-                    region.record.id
-                } else {
-                    0
-                },
-                clusters,
-                styles,
-                slots,
-                &mut cursor,
-                block,
-                block_end,
-                estimate,
-                match drop_cap.as_ref() {
-                    Some(cap) => cap.cut_for_band(
-                        geometry,
-                        self.lines.len().saturating_sub(thread_line_start),
-                        block,
-                        block + estimate.height(),
-                    )?,
-                    None => None,
-                },
-                constraint.wrap,
-                constraint.align,
-                false,
-                f64::from(constraint.first_line_indent),
-                constraint_word_space_shrink(&constraint),
-                max_slots_per_band,
-                metrics_for,
-                first_font_for_stack,
-                corrections,
-            )?
-            else {
-                block += estimate.height();
-                continue;
-            };
-            if self.lines.len() == thread_line_start + 1
-                && let (Some(cap), Some(line)) = (drop_cap.as_mut(), self.lines.last())
-            {
-                cap.align_to_body_baseline(line.block_start + line.baseline);
-            }
-            block += height;
-            if composed_block < dirty.block_end {
-                continue;
-            }
-            while old_search < region_line_end
-                && previous.lines[old_search].block_start < composed_block
-            {
-                old_search += 1;
-            }
-            let new_line_index = self.lines.len() - 1;
-            if old_search >= region_line_end
-                || old_search != new_line_index
-                || !same_flow_line_state(self, new_line_index, previous, old_search)?
-            {
-                continue;
-            }
-            self.append_converged_suffix(
-                previous,
-                geometry,
-                constraint.flow_thread_id,
-                drop_cap,
-                old_search,
-            )?;
-            self.recomposed_lines = Some((prefix_end, old_search + 1));
-            return Ok(true);
-        }
-        self.clear();
-        Ok(false)
-    }
-
-    fn append_retained_line(
+    fn append_retained_range(
         &mut self,
         source: &Self,
-        line_index: usize,
+        lines: core::ops::Range<usize>,
     ) -> Result<(), EngineError> {
-        let mut line = *source
-            .lines
-            .get(line_index)
+        let fragment_start = source
+            .line_fragment_start(lines.start)
             .ok_or(EngineError::InvalidRequest)?;
-        let fragments = line_fragments(source, line)?;
-        line.fragment_start =
-            u32::try_from(self.fragments.len()).map_err(|_| EngineError::ResultTooLarge)?;
-        self.fragments.extend_from_slice(fragments);
-        self.lines.push(line);
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn compose_band(
-        &mut self,
-        geometry: &FlowGeometryArena,
-        region_index: usize,
-        flow_thread_id: u32,
-        region_id: u32,
-        transform_index: u32,
-        clip_id: u32,
-        clusters: &ClusterArena,
-        styles: &[StyleSegment],
-        slot_arena: &mut InlineSlotArena,
-        cursor: &mut LineCursor,
-        block_start: f64,
-        region_block_end: f64,
-        initial_extents: LineExtents,
-        extra_cut: Option<InlineCut>,
-        wrap: u8,
-        align: u8,
-        flexible_width: bool,
-        first_line_indent: f64,
-        word_space_shrink: f64,
-        max_slots: usize,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-        corrections: &mut impl BreakCorrections,
-    ) -> Result<Option<f64>, EngineError> {
-        let saved_cursor = *cursor;
-        let fragment_start = self.fragments.len();
-        let mut extents = initial_extents;
-        for attempt in 0..2 {
-            let height = extents.height();
-            if block_start + height > region_block_end {
-                self.fragments.truncate(fragment_start);
-                *cursor = saved_cursor;
-                return Ok(None);
-            }
-            let available = slot_arena.resolve_band_with_cut(
-                geometry,
-                region_index,
-                block_start,
-                block_start + height,
-                max_slots,
-                extra_cut,
-            )?;
-            let region_inline_end = f64::from(
-                geometry
-                    .regions
-                    .get(region_index)
-                    .ok_or(EngineError::InvalidRequest)?
-                    .record
-                    .inline_end,
-            );
-            if available.is_empty() {
-                self.fragments.truncate(fragment_start);
-                *cursor = saved_cursor;
-                return Ok(None);
-            }
-            // Seed from the estimate so valid negative half-leading is not clamped against zero.
-            let mut measured = LineExtents {
-                typography: LineTypography::default(),
-                ..initial_extents
-            };
-            let mut composed = false;
-            for slot in available.iter().copied() {
-                // The paragraph's first line composes against an indented width;
-                // positioning shifts the pen by the same amount on the
-                // paragraph-direction side.
-                let indent = if cursor.cluster() == 0 {
-                    first_line_indent
-                } else {
-                    0.0
-                };
-                // Slice 2b of the integer-layout-units plan: the available width
-                // quantizes to F16.16 once at this boundary and the integer fit is
-                // authoritative; the f64 twin remains only as the parity reference.
-                let Some(line) = layout_next_line_integer(
-                    clusters,
-                    cursor,
-                    Some(super::layout_units::layout_units_from_scaled(
-                        (slot.end - slot.start - indent).max(0.0),
-                    )),
-                    wrap,
-                    word_space_shrink,
-                    &mut *corrections,
-                )?
-                else {
-                    break;
-                };
-                include_range_extents(
-                    &mut measured,
-                    clusters,
-                    styles,
-                    line,
-                    metrics_for,
-                    first_font_for_stack,
-                )?;
-                self.fragments.push(FlowFragment {
-                    line,
-                    slot_start: slot.start,
-                    slot_end: slot.end,
-                    flexible_end: flexible_width && slot.end == region_inline_end,
-                    boundary_index: NO_BOUNDARY,
-                    lead_index: NO_BOUNDARY,
-                    tail_index: NO_BOUNDARY,
-                });
-                composed = true;
-                if line.hard_break || cursor.is_complete(clusters.starts.len()) {
-                    break;
-                }
-            }
-            if !composed {
-                self.fragments.truncate(fragment_start);
-                *cursor = saved_cursor;
-                return Ok(None);
-            }
-            if attempt == 0 && measured.height() > height {
-                self.fragments.truncate(fragment_start);
-                *cursor = saved_cursor;
-                extents = measured;
-                continue;
-            }
-            // A line containing only a hard break still inherits its authored font's strut.
-            if !measured.typography.present {
-                measured.typography = initial_extents.typography;
-            }
-            let fragment_count = self.fragments.len() - fragment_start;
-            self.lines.push(FlowLine {
-                flow_thread_id,
-                region_id,
-                transform_index,
-                clip_id,
-                fragment_start: u32::try_from(fragment_start)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                fragment_count: u16::try_from(fragment_count)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                align,
-                block_start,
-                baseline: extents.above,
-                height: extents.height(),
-                typography: measured.typography,
-            });
-            return Ok(Some(extents.height()));
+        let fragment_end = source
+            .line_fragment_start(lines.end)
+            .ok_or(EngineError::InvalidRequest)?;
+        if !self
+            .lines
+            .append_shared_range(&source.lines, lines.clone())
+            .map_err(|()| EngineError::ResultTooLarge)?
+            || !self
+                .fragments
+                .append_shared_range(&source.fragments, fragment_start..fragment_end)
+                .map_err(|()| EngineError::ResultTooLarge)?
+        {
+            return Err(EngineError::InvalidRequest);
         }
-        Err(EngineError::InvalidRequest)
+        Ok(())
     }
 
     fn resolve_flexible_inline_end(
@@ -1474,13 +231,18 @@ impl FlowLayoutArena {
     ) -> Result<Option<f64>, EngineError> {
         let mut content_end = f64::NEG_INFINITY;
         let mut found = false;
-        for line in self
-            .lines
-            .iter()
-            .copied()
-            .filter(|line| line.flow_thread_id == flow_thread_id)
-        {
-            for fragment in line_fragments(self, line)? {
+        let mut fragment_cursor = self
+            .fragments
+            .cursor_from(0)
+            .ok_or(EngineError::InvalidRequest)?;
+        for line in self.lines.iter().copied() {
+            let fragments = fragment_cursor
+                .take(usize::from(line.fragment_count))
+                .ok_or(EngineError::InvalidRequest)?;
+            if line.flow_thread_id != flow_thread_id {
+                continue;
+            }
+            for fragment in fragments.iter() {
                 found |= fragment.flexible_end;
                 let indent = if fragment.line.cluster_start == 0 {
                     first_line_indent
@@ -1490,47 +252,59 @@ impl FlowLayoutArena {
                 content_end = content_end.max(fragment.slot_start + indent + fragment.line.advance);
             }
         }
+        if !fragment_cursor.is_empty() {
+            return Err(EngineError::InvalidRequest);
+        }
         if !found || !content_end.is_finite() {
             return Ok(None);
         }
         let resolved_end = inline_limit.map_or(content_end, |limit| content_end.min(limit));
-        for line in self
-            .lines
-            .iter()
-            .copied()
-            .filter(|line| line.flow_thread_id == flow_thread_id)
-        {
-            let start =
-                usize::try_from(line.fragment_start).map_err(|_| EngineError::InvalidRequest)?;
-            let end = start
-                .checked_add(usize::from(line.fragment_count))
-                .ok_or(EngineError::InvalidRequest)?;
-            for fragment in self
-                .fragments
-                .get_mut(start..end)
-                .ok_or(EngineError::InvalidRequest)?
-            {
-                if fragment.flexible_end {
-                    fragment.slot_end = resolved_end.max(fragment.slot_start);
+        let mut fragment_lines = self.lines.iter().copied().flat_map(|line| {
+            core::iter::repeat_n(line.flow_thread_id, usize::from(line.fragment_count))
+        });
+        let fragment_count = self.fragments.len();
+        self.fragments
+            .update_ordered(0..fragment_count, |_, fragment| {
+                let fragment_thread = fragment_lines.next().ok_or(EngineError::InvalidRequest)?;
+                if fragment_thread != flow_thread_id || !fragment.flexible_end {
+                    return Ok(super::retained_rope::RopeUpdate::Keep);
                 }
-            }
+                let slot_end = resolved_end.max(fragment.slot_start);
+                if slot_end.to_bits() == fragment.slot_end.to_bits() {
+                    return Ok(super::retained_rope::RopeUpdate::Keep);
+                }
+                Ok(super::retained_rope::RopeUpdate::Replace(FlowFragment {
+                    slot_end,
+                    ..*fragment
+                }))
+            })
+            .map_err(|error| match error {
+                RopeEditError::Storage => EngineError::ResultTooLarge,
+                RopeEditError::Callback(error) => error,
+            })?;
+        if fragment_lines.next().is_some() {
+            return Err(EngineError::InvalidRequest);
         }
         Ok(Some(resolved_end))
     }
 
     fn flexible_inline_end(&self, flow_thread_id: u32) -> Option<f64> {
-        for line in self
-            .lines
-            .iter()
-            .copied()
-            .filter(|line| line.flow_thread_id == flow_thread_id)
-        {
-            let fragments = line_fragments(self, line).ok()?;
+        let mut fragment_cursor = self.fragments.cursor_from(0)?;
+        let mut inline_end = None;
+        for line in self.lines.iter().copied() {
+            let fragments = fragment_cursor.take(usize::from(line.fragment_count))?;
+            if line.flow_thread_id != flow_thread_id {
+                continue;
+            }
             if let Some(fragment) = fragments.iter().find(|fragment| fragment.flexible_end) {
-                return Some(fragment.slot_end);
+                inline_end.get_or_insert(fragment.slot_end);
             }
         }
-        None
+        if fragment_cursor.is_empty() {
+            inline_end
+        } else {
+            None
+        }
     }
 
     fn flow_thread_line_range(&self, flow_thread_id: u32) -> Option<(usize, usize)> {
@@ -1551,468 +325,106 @@ impl FlowLayoutArena {
         self.fragments.clear();
         self.drop_caps.clear();
         self.ellipsis_threads.clear();
-        self.recomposed_lines = None;
+        self.recomposed_lines.clear();
+        self.recomposed_lines_retained = false;
+        self.fit_witnesses.clear();
     }
 
-    pub(crate) fn recomposed_line_range(&self) -> Option<(usize, usize)> {
-        self.recomposed_lines
+    pub(crate) fn recomposed_line_ranges(&self) -> Option<&[Range<usize>]> {
+        self.recomposed_lines_retained
+            .then_some(self.recomposed_lines.as_slice())
+    }
+
+    fn mark_recomposed_lines(&mut self, range: Range<usize>) -> Result<(), EngineError> {
+        let ranges = &mut self.recomposed_lines;
+        if let Some(last) = ranges.last_mut()
+            && last.end >= range.start
+        {
+            last.end = last.end.max(range.end);
+        } else {
+            ranges
+                .try_reserve_cold(1)
+                .map_err(|_| EngineError::ResultTooLarge)?;
+            ranges.push(range);
+        }
+        self.recomposed_lines_retained = true;
+        Ok(())
     }
 
     pub(crate) fn ellipsis_threads(&self) -> &[u32] {
         &self.ellipsis_threads
     }
 
-    pub(crate) fn truncate_for_ellipsis(
-        &mut self,
-        flow_thread_id: u32,
-        clusters: &ClusterArena,
-        mut replacement_at: impl FnMut(usize, u32) -> Result<EllipsisReplacement, EngineError>,
-    ) -> Result<Option<EllipsisTarget>, EngineError> {
-        let Some(line) = self
-            .lines
-            .iter()
-            .rev()
-            .find(|line| line.flow_thread_id == flow_thread_id)
-            .copied()
-        else {
-            return Ok(None);
+    pub(crate) fn line_fragment_start(&self, line_index: usize) -> Option<usize> {
+        self.lines
+            .prefix_summary(line_index)
+            .map(|summary| summary.fragments)
+    }
+
+    fn source_restart_line(&self, offset: u32) -> Option<usize> {
+        let containing = self
+            .fragments
+            .find_source(offset, |fragment, offset| {
+                fragment.line.text_start <= offset
+                    && offset
+                        < fragment
+                            .line
+                            .text_end
+                            .max(fragment.line.text_start.saturating_add(1))
+            })
+            .and_then(|fragment| self.lines.index_for_fragment(fragment))?;
+        let flow_thread_id = self.lines.get(containing)?.flow_thread_id;
+        let Some(previous) = containing.checked_sub(1) else {
+            return Some(containing);
         };
-        let fragment_start =
-            usize::try_from(line.fragment_start).map_err(|_| EngineError::InvalidRequest)?;
-        let fragment_end = fragment_start
+        if self.lines.get(previous)?.flow_thread_id == flow_thread_id {
+            // A narrower first cluster can move backward across its old line boundary.
+            Some(previous)
+        } else {
+            Some(containing)
+        }
+    }
+
+    pub(crate) fn line_fragments(
+        &self,
+        line_index: usize,
+    ) -> Result<RopeRange<'_, FlowFragment>, EngineError> {
+        let line = self
+            .lines
+            .get(line_index)
+            .ok_or(EngineError::InvalidRequest)?;
+        let start = self
+            .line_fragment_start(line_index)
+            .ok_or(EngineError::InvalidRequest)?;
+        let end = start
             .checked_add(usize::from(line.fragment_count))
             .ok_or(EngineError::InvalidRequest)?;
-        let fragment_index = fragment_end
-            .checked_sub(1)
-            .ok_or(EngineError::InvalidRequest)?;
-        let fragment = self
-            .fragments
-            .get_mut(fragment_index)
-            .ok_or(EngineError::InvalidRequest)?;
-        let cluster_count = clusters.starts.len();
-        let consumed =
-            usize::try_from(fragment.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        let available = fragment.slot_end - fragment.slot_start;
-        if consumed >= cluster_count && fragment.line.advance <= available {
-            return Ok(None);
-        }
-        let cluster_start = usize::try_from(fragment.line.cluster_start)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let mut cluster_end = consumed.min(cluster_count);
-        let mut source_advance = fragment.line.advance;
-        while cluster_end > cluster_start
-            && clusters.flags[cluster_end - 1] & CLUSTER_HARD_BREAK != 0
-        {
-            cluster_end -= 1;
-            source_advance -= clusters.advances[cluster_end];
-        }
-        let mut text_end = cluster_text_end(clusters, cluster_end);
-        let mut replacement = replacement_at(cluster_end, text_end)?;
-        if replacement.cluster_start < cluster_start
-            || replacement.cluster_start > cluster_end
-            || !replacement.advance_adjustment.is_finite()
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        while cluster_end > cluster_start
-            && source_advance + replacement.advance_adjustment > available
-        {
-            cluster_end -= 1;
-            source_advance -= clusters.advances[cluster_end];
-            text_end = cluster_text_end(clusters, cluster_end);
-            replacement = replacement_at(cluster_end, text_end)?;
-            if replacement.cluster_start < cluster_start
-                || replacement.cluster_start > cluster_end
-                || !replacement.advance_adjustment.is_finite()
-            {
-                return Err(EngineError::InvalidRequest);
-            }
-        }
-        fragment.line.cluster_end =
-            u32::try_from(cluster_end).map_err(|_| EngineError::ResultTooLarge)?;
-        fragment.line.text_end = text_end;
-        fragment.line.advance = (source_advance + replacement.advance_adjustment).max(0.0);
-        // The replacement now terminates the line, so nothing hangs off its end any more:
-        // whatever the fit trimmed is either gone with the truncated suffix or interior to
-        // the ellipsis. Leaving the fitted value here would make RTL positioning discount a
-        // space the retained range no longer contains.
-        fragment.line.hung_advance = 0.0;
-        fragment.line.hard_break = false;
-        Ok(Some(EllipsisTarget {
-            fragment_index: u32::try_from(fragment_index)
-                .map_err(|_| EngineError::ResultTooLarge)?,
-            line_cluster_start: u32::try_from(cluster_start)
-                .map_err(|_| EngineError::ResultTooLarge)?,
-            boundary_cluster_start: u32::try_from(replacement.cluster_start)
-                .map_err(|_| EngineError::ResultTooLarge)?,
-            cluster_end: u32::try_from(cluster_end).map_err(|_| EngineError::ResultTooLarge)?,
-            text_end,
-        }))
+        self.fragments
+            .range(start..end)
+            .ok_or(EngineError::InvalidRequest)
     }
 }
 
-fn wrapping_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<u8, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| constraint.wrap)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn flexible_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<bool, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| constraint.width_mode != AXIS_EXACT)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn inline_limit_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<Option<f64>, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(flexible_inline_limit)
-        .ok_or(EngineError::InvalidRequest)
+/// The level of the text's first paragraph: the side a drop cap's inline start is on.
+fn first_paragraph_level(bidi: &BidiAnalysis) -> u8 {
+    bidi.paragraph_levels.first().copied().unwrap_or(0)
 }
 
 fn flexible_inline_limit(constraint: &FlowConstraint) -> Option<f64> {
     (constraint.width_mode == AXIS_AT_MOST).then(|| f64::from(constraint.width))
 }
 
-fn indent_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<f64, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(|constraint| f64::from(constraint.first_line_indent))
-        .ok_or(EngineError::InvalidRequest)
-}
-
-/// The breaker's shrink fraction: only a justified thread with a declared
-/// minimum word-space ratio may compress spaces to admit one more word.
-fn constraint_word_space_shrink(constraint: &FlowConstraint) -> f64 {
-    if constraint.align == ALIGN_JUSTIFY && constraint.justify_min_word_space_ratio > 0.0 {
-        1.0 - f64::from(constraint.justify_min_word_space_ratio)
-    } else {
-        0.0
-    }
-}
-
-fn shrink_for_flow_thread(
-    geometry: &FlowGeometryArena,
-    flow_thread_id: u32,
-) -> Result<f64, EngineError> {
-    geometry
-        .constraints
-        .iter()
-        .find(|constraint| constraint.flow_thread_id == flow_thread_id)
-        .map(constraint_word_space_shrink)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn line_fragments(flow: &FlowLayoutArena, line: FlowLine) -> Result<&[FlowFragment], EngineError> {
-    let start = usize::try_from(line.fragment_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(usize::from(line.fragment_count))
-        .ok_or(EngineError::InvalidRequest)?;
-    flow.fragments
-        .get(start..end)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn same_flow_line_state(
-    left: &FlowLayoutArena,
-    left_index: usize,
-    right: &FlowLayoutArena,
-    right_index: usize,
-) -> Result<bool, EngineError> {
-    let left_line = *left
-        .lines
-        .get(left_index)
-        .ok_or(EngineError::InvalidRequest)?;
-    let right_line = *right
-        .lines
-        .get(right_index)
-        .ok_or(EngineError::InvalidRequest)?;
-    if left_line.flow_thread_id != right_line.flow_thread_id
-        || left_line.region_id != right_line.region_id
-        || left_line.transform_index != right_line.transform_index
-        || left_line.clip_id != right_line.clip_id
-        || left_line.fragment_count != right_line.fragment_count
-        || left_line.align != right_line.align
-        || left_line.block_start.to_bits() != right_line.block_start.to_bits()
-        || left_line.baseline.to_bits() != right_line.baseline.to_bits()
-        || left_line.height.to_bits() != right_line.height.to_bits()
-    {
-        return Ok(false);
-    }
-    let left_fragments = line_fragments(left, left_line)?;
-    let right_fragments = line_fragments(right, right_line)?;
-    Ok(left_fragments.len() == right_fragments.len()
-        && left_fragments
-            .iter()
-            .zip(right_fragments)
-            .all(|(left, right)| same_flow_fragment_state(*left, *right)))
-}
-
-fn same_flow_fragment_state(left: FlowFragment, right: FlowFragment) -> bool {
-    left.line.cluster_start == right.line.cluster_start
-        && left.line.cluster_end == right.line.cluster_end
-        && left.line.text_start == right.line.text_start
-        && left.line.text_end == right.line.text_end
-        && left.line.advance.to_bits() == right.line.advance.to_bits()
-        && left.line.hung_advance.to_bits() == right.line.hung_advance.to_bits()
-        && left.line.hard_break == right.line.hard_break
-        && left.slot_start.to_bits() == right.slot_start.to_bits()
-        && left.slot_end.to_bits() == right.slot_end.to_bits()
-        && left.flexible_end == right.flexible_end
-        && left.boundary_index == right.boundary_index
-}
-
-fn cluster_text_end(clusters: &ClusterArena, cluster_end: usize) -> u32 {
-    clusters
-        .starts
-        .get(cluster_end)
-        .copied()
-        .or_else(|| clusters.ends.last().copied())
-        .unwrap_or(0)
-}
-
-fn cluster_for_offset(clusters: &ClusterArena, offset: u32) -> Result<usize, EngineError> {
-    let offset = usize::try_from(offset).map_err(|_| EngineError::InvalidRequest)?;
-    let index = usize::try_from(
-        *clusters
-            .index_at
-            .get(offset)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    if offset != 0
-        && index < clusters.starts.len()
-        && clusters.starts[index]
-            != u32::try_from(offset).map_err(|_| EngineError::InvalidRequest)?
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(index)
-}
-
-fn include_range_extents(
-    target: &mut LineExtents,
-    clusters: &ClusterArena,
-    styles: &[StyleSegment],
-    line: ComposedLine,
-    metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-    first_font_for_stack: impl Fn(u32) -> Option<u32> + Copy,
-) -> Result<(), EngineError> {
-    let start = usize::try_from(line.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = usize::try_from(line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-    if start == end {
-        let fallback = start
-            .saturating_sub(1)
-            .min(clusters.starts.len().saturating_sub(1));
-        target.include(extents_for_cluster(
-            clusters,
-            styles,
-            fallback,
-            metrics_for,
-            first_font_for_stack,
-        )?);
-        return Ok(());
-    }
-    let runs = clusters.layout_runs();
-    let first = runs.partition_point(|run| run.cluster_end <= line.cluster_start);
-    let mut covered = start;
-    for run in &runs[first..] {
-        let run_start =
-            usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        if run_start >= end {
-            break;
-        }
-        let run_end = usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        let overlap_start = run_start.max(start);
-        let overlap_end = run_end.min(end);
-        if overlap_start != covered || overlap_start >= overlap_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        if let Some(index) = (overlap_start..overlap_end)
-            .find(|index| clusters.flags[*index] & CLUSTER_HARD_BREAK == 0)
-        {
-            target.include(extents_for_cluster(
-                clusters,
-                styles,
-                index,
-                metrics_for,
-                first_font_for_stack,
-            )?);
-        }
-        covered = overlap_end;
-    }
-    if covered != end {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(())
-}
-
-fn extents_for_cluster(
-    clusters: &ClusterArena,
-    styles: &[StyleSegment],
-    index: usize,
-    metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-    first_font_for_stack: impl Fn(u32) -> Option<u32>,
-) -> Result<LineExtents, EngineError> {
-    Ok(
-        line_metrics_for_cluster(clusters, styles, index, metrics_for, first_font_for_stack)?
-            .extents,
-    )
-}
-
-fn line_metrics_for_cluster(
-    clusters: &ClusterArena,
-    styles: &[StyleSegment],
-    index: usize,
-    metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-    first_font_for_stack: impl Fn(u32) -> Option<u32>,
-) -> Result<ClusterLineMetrics, EngineError> {
-    let style_index = usize::try_from(
-        *clusters
-            .style_indexes
-            .get(index)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let style = styles
-        .get(style_index)
-        .ok_or(EngineError::InvalidRequest)?
-        .style;
-    // Line boxes belong to the authored stack, not whichever fallback face happened to draw one
-    // cluster. Using the primary face removes mixed-script leading jitter.
-    let font_handle =
-        first_font_for_stack(style.font_stack_handle).ok_or(EngineError::FontStackMissing)?;
-    let metrics =
-        metrics_for(font_handle).ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-    if metrics.units_per_em == 0 {
-        return Err(EngineError::InvalidRequest);
-    }
-    let scale = f64::from(style.font_size) / f64::from(metrics.units_per_em);
-    let ascent = (f64::from(metrics.ascender) * scale).max(0.0);
-    let descent = (-f64::from(metrics.descender) * scale).max(0.0);
-    let natural = (f64::from(metrics.ascender) - f64::from(metrics.descender)
-        + f64::from(metrics.line_gap))
-        * scale;
-    let leading = if style.has_line_height {
-        // Explicit line height is authoritative, including tight values whose half-leading is
-        // negative. Ink may exceed that box just as it can in CSS.
-        f64::from(style.font_size * style.line_height) - ascent - descent
-    } else {
-        (natural - ascent - descent).max(0.0)
-    };
-    let shift = f64::from(style.baseline_shift);
-    Ok(ClusterLineMetrics {
-        extents: LineExtents {
-            // Preserve negative half-leading; clamping either side makes tight line boxes too tall.
-            above: ascent + leading * 0.5 + shift,
-            below: descent + leading * 0.5 - shift,
-            typography: LineTypography {
-                ascent,
-                descent,
-                cap_height: f64::from(metrics.cap_height) * scale,
-                x_height: f64::from(metrics.x_height) * scale,
-                cap_over: f64::from(metrics.cap_height) * scale + shift,
-                x_over: f64::from(metrics.x_height) * scale + shift,
-                height_fallbacks: metrics.height_fallbacks,
-                present: true,
-            },
-        },
-        cap_height: f64::from(metrics.cap_height) * scale,
-        baseline_shift: shift,
-    })
-}
-
-fn cap_over_alignment_for_cluster(
-    clusters: &ClusterArena,
-    styles: &[StyleSegment],
-    index: usize,
-    metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-) -> Result<f64, EngineError> {
-    let style_index = usize::try_from(
-        *clusters
-            .style_indexes
-            .get(index)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let style = styles
-        .get(style_index)
-        .ok_or(EngineError::InvalidRequest)?
-        .style;
-    // Initial-letter alignment follows the face that actually shaped the cap, unlike the body
-    // line box, whose metrics intentionally come from the authored stack's primary face.
-    let font_handle = *clusters
-        .font_handles
-        .get(index)
-        .ok_or(EngineError::InvalidRequest)?;
-    let metrics =
-        metrics_for(font_handle).ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-    if metrics.units_per_em == 0 {
-        return Err(EngineError::InvalidRequest);
-    }
-    let scale = f64::from(style.font_size) / f64::from(metrics.units_per_em);
-    Ok(f64::from(style.baseline_shift) + f64::from(metrics.cap_height) * scale)
-}
-
-fn positive_extents(
-    extents: LineExtents,
-    styles: &[StyleSegment],
-    clusters: &ClusterArena,
-    index: usize,
-) -> Result<LineExtents, EngineError> {
-    if extents.height().is_finite() && extents.height() > 0.0 {
-        return Ok(extents);
-    }
-    let style_index = usize::try_from(
-        *clusters
-            .style_indexes
-            .get(index.min(clusters.starts.len().saturating_sub(1)))
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let fallback = f64::from(
-        styles
-            .get(style_index)
-            .ok_or(EngineError::InvalidRequest)?
-            .style
-            .font_size,
-    );
-    if !fallback.is_finite() || fallback <= 0.0 {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(LineExtents {
-        above: fallback,
-        below: 0.0,
-        typography: extents.typography,
-    })
+/// Room for one more record, growing geometrically.
+fn reserve_amortized<T>(values: &mut Vec<T>) -> Result<(), EngineError> {
+    values
+        .try_reserve_cold(1)
+        .map_err(|_| EngineError::ResultTooLarge)
 }
 
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), EngineError> {
     if values.capacity().saturating_sub(values.len()) < additional {
         values
-            .try_reserve_exact(additional)
+            .try_reserve_exact_cold(additional)
             .map_err(|_| EngineError::ResultTooLarge)?;
     }
     Ok(())
@@ -2300,12 +712,13 @@ mod tests {
         let mut layout = FlowLayoutArena::default();
         layout
             .build_with_drop_cap_context(
+                None,
                 &geometry,
                 &clusters,
                 &runs,
                 &styles,
                 &mut InlineSlotArena::default(),
-                0,
+                &BidiAnalysis::default(),
                 8,
                 4,
                 fixture_metrics,
@@ -2469,12 +882,13 @@ mod tests {
         let mut combined = FlowLayoutArena::default();
         combined
             .build_with_drop_cap_context(
+                None,
                 &combined_geometry,
                 &clusters,
                 &runs,
                 &styles,
                 &mut InlineSlotArena::default(),
-                0,
+                &BidiAnalysis::default(),
                 8,
                 4,
                 fixture_metrics,
@@ -2717,6 +1131,113 @@ mod tests {
         assert_eq!(layout.fragments[1].line.cluster_end, 4);
     }
 
+    /// A hole from 4 to 6 leaves two slots, 0..4 and 6..10, and four clusters of advance 2
+    /// fill them two apiece. Reading order is the paragraph's: a left-to-right paragraph
+    /// begins in the left slot and a right-to-left one in the right slot, whatever the
+    /// direction of the text inside it. Each line asks the paragraph it begins in.
+    #[test]
+    fn a_line_fills_the_slots_around_a_hole_in_its_paragraphs_reading_order() {
+        fn slots_in_reading_order(bidi: &BidiAnalysis) -> Vec<(f64, f64, u32, u32)> {
+            // Eight clusters in two paragraphs of four; the fourth is a hard break.
+            let mut flags = vec![CLUSTER_SAFE_BEFORE; 8];
+            flags[3] |= CLUSTER_HARD_BREAK | super::super::cluster_state::CLUSTER_REQUIRED_BREAK;
+            let mut advances = vec![2.0; 8];
+            advances[3] = 0.0;
+            let clusters = quantized(ClusterArena {
+                starts: (0..8).collect(),
+                ends: (1..=8).collect(),
+                advances,
+                flags,
+                style_indexes: vec![0; 8],
+                source_runs: vec![0; 8],
+                font_handles: vec![1; 8],
+                index_at: (0..=8).collect(),
+                ..ClusterArena::default()
+            });
+            let styles = [uniform_style(8)];
+            let geometry = FlowGeometryArena {
+                constraints: vec![constraint()],
+                regions: vec![RetainedRegion {
+                    record: region(),
+                    vertex_start: 0,
+                }],
+                exclusions: vec![RetainedExclusion {
+                    record: exclusion(),
+                    vertex_start: 0,
+                }],
+                vertices: vec![],
+            };
+            let mut layout = FlowLayoutArena::default();
+            layout
+                .build_with_drop_cap_context(
+                    None,
+                    &geometry,
+                    &clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    bidi,
+                    8,
+                    4,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut super::super::line_composition::NoCorrections,
+                )
+                .unwrap();
+            assert_eq!(
+                layout
+                    .lines
+                    .iter()
+                    .map(|line| line.fragment_count)
+                    .collect::<Vec<_>>(),
+                [2, 2]
+            );
+            layout
+                .fragments
+                .iter()
+                .map(|fragment| {
+                    (
+                        fragment.slot_start,
+                        fragment.slot_end,
+                        fragment.line.cluster_start,
+                        fragment.line.cluster_end,
+                    )
+                })
+                .collect()
+        }
+        let paragraphs = |levels: [u8; 2]| BidiAnalysis {
+            paragraph_starts: vec![0, 4],
+            paragraph_ends: vec![4, 8],
+            paragraph_levels: levels.to_vec(),
+            ..BidiAnalysis::default()
+        };
+        let (left, right) = ((0.0, 4.0), (6.0, 10.0));
+        let line = |first: (f64, f64), second: (f64, f64), start: u32, middle: u32, end: u32| {
+            [
+                (first.0, first.1, start, middle),
+                (second.0, second.1, middle, end),
+            ]
+        };
+        // The first paragraph's line holds clusters 0..2 and 2..4, ending at the break; the
+        // second paragraph's holds 4..6 and 6..8.
+        assert_eq!(
+            slots_in_reading_order(&paragraphs([0, 0])),
+            [line(left, right, 0, 2, 4), line(left, right, 4, 6, 8)].concat()
+        );
+        assert_eq!(
+            slots_in_reading_order(&paragraphs([1, 1])),
+            [line(right, left, 0, 2, 4), line(right, left, 4, 6, 8)].concat()
+        );
+        assert_eq!(
+            slots_in_reading_order(&paragraphs([0, 1])),
+            [line(left, right, 0, 2, 4), line(right, left, 4, 6, 8)].concat()
+        );
+        assert_eq!(
+            slots_in_reading_order(&paragraphs([1, 0])),
+            [line(right, left, 0, 2, 4), line(left, right, 4, 6, 8)].concat()
+        );
+    }
+
     #[test]
     fn space_before_shifts_the_first_line_and_never_repeats_on_resume() {
         let clusters = uniform_clusters(4, 1.0);
@@ -2747,6 +1268,63 @@ mod tests {
         assert_eq!(layout.lines.len(), 2);
         assert_eq!(layout.fragments[0].line.cluster_end, 6);
         assert_eq!(layout.fragments[1].line.cluster_end, 10);
+    }
+
+    #[test]
+    fn flexible_inline_end_updates_shared_multileaf_storage_in_one_ordered_walk() {
+        let mut lines = Vec::new();
+        let mut fragments = Vec::new();
+        for index in 0..257u32 {
+            lines.push(FlowLine {
+                flow_thread_id: 1,
+                region_id: 7,
+                transform_index: 0,
+                clip_id: 0,
+                fragment_count: 1,
+                align: ALIGN_START,
+                block_start: f64::from(index),
+                baseline: 1.0,
+                height: 1.0,
+                typography: LineTypography::default(),
+            });
+            fragments.push(FlowFragment {
+                line: ComposedLine {
+                    advance: f64::from(index % 11 + 1),
+                    ..composed_range(index, index + 1)
+                },
+                slot_start: 0.0,
+                slot_end: 100.0,
+                flexible_end: true,
+                boundary_index: NO_BOUNDARY,
+                lead_index: NO_BOUNDARY,
+                tail_index: NO_BOUNDARY,
+            });
+        }
+        let committed_fragments = RetainedRope::from(fragments.clone());
+        let mut layout = FlowLayoutArena {
+            lines: RetainedRope::from(lines),
+            fragments: committed_fragments.clone(),
+            ..FlowLayoutArena::default()
+        };
+
+        crate::engine::retained_rope::reset_work_counters();
+        assert_eq!(
+            layout.resolve_flexible_inline_end(1, 0.0, None),
+            Ok(Some(11.0))
+        );
+        let (traversals, leaf_visits, record_visits) =
+            crate::engine::retained_rope::ordered_work_counters();
+        assert_eq!(crate::engine::retained_rope::index_lookups(), 0);
+        assert_eq!(traversals, 1);
+        assert_eq!(record_visits, fragments.len());
+        assert!(leaf_visits < record_visits / 4);
+        assert_eq!(committed_fragments, RetainedRope::from(fragments));
+        assert!(
+            layout
+                .fragments
+                .iter()
+                .all(|fragment| fragment.slot_end == 11.0)
+        );
     }
 
     #[test]
@@ -2782,8 +1360,8 @@ mod tests {
             )
             .unwrap();
 
-        assert!(layout.lines.capacity() < 64);
-        assert!(layout.fragments.capacity() < 64);
+        assert!(layout.lines.retained_capacity() < 64);
+        assert!(layout.fragments.retained_capacity() < 64);
         assert!(layout.ellipsis_threads.capacity() < 64);
     }
 
@@ -2957,6 +1535,91 @@ mod tests {
         layout
     }
 
+    /// A text with no cluster is one paragraph and so one line; each hard break ends a line
+    /// and the paragraph after the last one is a line too. None of these lines has a glyph,
+    /// so each is zero wide and takes its box from the authored face: at size 10 an ascender
+    /// of 800 and a descender of 200 in a 1000-unit em are a baseline at 8 and a height of 10.
+    #[test]
+    fn empty_text_and_newline_only_text_compose_empty_lines_with_the_font_strut() {
+        /// A line's block start, baseline and height.
+        type LineBox = (f64, f64, f64);
+        /// A line's cluster range, its text range, and whether a hard break ends it.
+        type LineSpan = (u32, u32, u32, u32, bool);
+        fn lines_of(hard_breaks: u32) -> (Vec<LineBox>, Vec<LineSpan>) {
+            let count = hard_breaks as usize;
+            let clusters = quantized(ClusterArena {
+                starts: (0..hard_breaks).collect(),
+                ends: (1..=hard_breaks).collect(),
+                advances: vec![0.0; count],
+                flags: vec![
+                    CLUSTER_HARD_BREAK | super::super::cluster_state::CLUSTER_REQUIRED_BREAK;
+                    count
+                ],
+                style_indexes: vec![0; count],
+                source_runs: vec![0; count],
+                font_handles: vec![1; count],
+                index_at: (0..=hard_breaks).collect(),
+                ..ClusterArena::default()
+            });
+            let layout = composed(
+                &plain_geometry(constraint()),
+                &clusters,
+                &[uniform_style(hard_breaks)],
+            );
+            assert!(
+                layout.fragments.iter().all(|fragment| {
+                    fragment.line.advance == 0.0
+                        && fragment.line.hung_advance == 0.0
+                        && fragment.slot_start == 0.0
+                        && fragment.slot_end == 10.0
+                }),
+                "an empty line is zero wide in the whole slot"
+            );
+            assert!(layout.lines.iter().all(|line| line.fragment_count == 1));
+            (
+                layout
+                    .lines
+                    .iter()
+                    .map(|line| (line.block_start, line.baseline, line.height))
+                    .collect(),
+                layout
+                    .fragments
+                    .iter()
+                    .map(|fragment| {
+                        (
+                            fragment.line.cluster_start,
+                            fragment.line.cluster_end,
+                            fragment.line.text_start,
+                            fragment.line.text_end,
+                            fragment.line.hard_break,
+                        )
+                    })
+                    .collect(),
+            )
+        }
+        // "": one line.
+        assert_eq!(
+            lines_of(0),
+            (vec![(0.0, 8.0, 10.0)], vec![(0, 0, 0, 0, false)])
+        );
+        // "\n": the line the break ends, and the empty paragraph after it.
+        assert_eq!(
+            lines_of(1),
+            (
+                vec![(0.0, 8.0, 10.0), (10.0, 8.0, 10.0)],
+                vec![(0, 1, 0, 0, true), (1, 1, 1, 1, false)]
+            )
+        );
+        // "\n\n": three.
+        assert_eq!(
+            lines_of(2),
+            (
+                vec![(0.0, 8.0, 10.0), (10.0, 8.0, 10.0), (20.0, 8.0, 10.0)],
+                vec![(0, 1, 0, 0, true), (1, 2, 1, 1, true), (2, 2, 2, 2, false)]
+            )
+        );
+    }
+
     #[test]
     fn overflowing_text_continues_through_ordered_regions_without_balancing() {
         let clusters = quantized(ClusterArena {
@@ -3038,74 +1701,142 @@ mod tests {
                 .collect::<Vec<_>>(),
             [1, 2, 2, 2]
         );
-        assert_eq!(layout.fragments.last().unwrap().line.cluster_end, 4);
+        assert_eq!(
+            layout
+                .fragments
+                .iter()
+                .next_back()
+                .unwrap()
+                .line
+                .cluster_end,
+            4
+        );
     }
 
-    #[test]
-    fn only_clip_overflow_assigns_a_clip_id_to_lines() {
+    /// Six one-cluster lines, 10 high, into regions 25 high: lines at 0 and 10 fit whole, the
+    /// line at 20 straddles the foot, and the lines at 30 and later lie wholly outside.
+    fn overflow_layout(overflow: u8, region_count: u16, block_end: f32) -> FlowLayoutArena {
         let clusters = quantized(ClusterArena {
-            starts: vec![0, 1, 2],
-            ends: vec![1, 2, 3],
-            advances: vec![2.0; 3],
-            flags: vec![CLUSTER_SAFE_BEFORE; 3],
-            style_indexes: vec![0; 3],
-            source_runs: vec![0; 3],
-            font_handles: vec![1; 3],
-            index_at: vec![0, 1, 2, 3],
+            starts: vec![0, 1, 2, 3, 4, 5],
+            ends: vec![1, 2, 3, 4, 5, 6],
+            advances: vec![3.0; 6],
+            flags: vec![CLUSTER_SAFE_BEFORE; 6],
+            style_indexes: vec![0; 6],
+            source_runs: vec![0; 6],
+            font_handles: vec![1; 6],
+            index_at: vec![0, 1, 2, 3, 4, 5, 6],
             ..ClusterArena::default()
         });
         let styles = [StyleSegment {
             text_start: 0,
-            text_end: 3,
+            text_end: 6,
             style: ResolvedStyle::test_typography(10.0, 0.0, 0.0),
         }];
-        let metrics = |_| {
-            Some(FontMetrics {
-                units_per_em: 1_000,
-                ascender: 800,
-                cap_height: 700,
-                x_height: 500,
-                height_fallbacks: 0,
-                descender: -200,
-                line_gap: 0,
-                underline_position: -100,
-                underline_thickness: 50,
-                strikeout_position: 300,
-                strikeout_size: 50,
-            })
-        };
-
-        for (overflow, expected_clip_id) in [
-            (OVERFLOW_VISIBLE, 0),
-            (OVERFLOW_ELLIPSIS, 0),
-            (OVERFLOW_CLIP, 7),
-        ] {
-            let mut flow = constraint();
-            flow.overflow = overflow;
-            let mut flow_region = region();
-            flow_region.exclusion_count = 0;
-            let geometry = FlowGeometryArena {
-                constraints: vec![flow],
-                regions: vec![RetainedRegion {
-                    record: flow_region,
+        let mut flow = constraint();
+        flow.overflow = overflow;
+        flow.region_count = region_count;
+        let regions = (0..region_count)
+            .map(|index| {
+                let mut record = region();
+                record.id = u32::from(index) + 1;
+                record.inline_end = 4.0;
+                record.clip_inline_end = 4.0;
+                record.block_end = block_end;
+                record.clip_block_end = block_end;
+                record.exclusion_count = 0;
+                RetainedRegion {
+                    record,
                     vertex_start: 0,
-                }],
-                ..FlowGeometryArena::default()
-            };
-            let mut layout = FlowLayoutArena::default();
-            layout
-                .build(
-                    &geometry,
-                    &clusters,
-                    &styles,
-                    &mut InlineSlotArena::default(),
-                    8,
-                    1,
-                    metrics,
-                    |_| Some(1),
-                )
-                .unwrap();
-            assert_eq!(layout.lines[0].clip_id, expected_clip_id);
+                }
+            })
+            .collect();
+        let geometry = FlowGeometryArena {
+            constraints: vec![flow],
+            regions,
+            ..FlowGeometryArena::default()
+        };
+        let mut layout = FlowLayoutArena::default();
+        layout
+            .build(
+                &geometry,
+                &clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                16,
+                1,
+                |_| {
+                    Some(FontMetrics {
+                        units_per_em: 1_000,
+                        ascender: 800,
+                        cap_height: 700,
+                        x_height: 500,
+                        height_fallbacks: 0,
+                        descender: -200,
+                        line_gap: 0,
+                        underline_position: -100,
+                        underline_thickness: 50,
+                        strikeout_position: 300,
+                        strikeout_size: 50,
+                    })
+                },
+                |_| Some(1),
+            )
+            .unwrap();
+        layout
+    }
+
+    fn line_places(layout: &FlowLayoutArena) -> Vec<(u32, f64)> {
+        layout
+            .lines
+            .iter()
+            .map(|line| (line.region_id, line.block_start))
+            .collect()
+    }
+
+    #[test]
+    fn visible_keeps_the_straddling_line_and_clip_drops_it() {
+        let fitting = [(1, 0.0), (1, 10.0)];
+        let straddling = [(1, 0.0), (1, 10.0), (1, 20.0)];
+        assert_eq!(
+            line_places(&overflow_layout(OVERFLOW_VISIBLE, 1, 25.0)),
+            straddling
+        );
+        assert_eq!(
+            line_places(&overflow_layout(OVERFLOW_CLIP, 1, 25.0)),
+            fitting
+        );
+        assert_eq!(
+            line_places(&overflow_layout(OVERFLOW_ELLIPSIS, 1, 25.0)),
+            fitting
+        );
+        // A line box ending exactly at the foot fits; one starting exactly there is outside.
+        for overflow in [OVERFLOW_VISIBLE, OVERFLOW_CLIP] {
+            assert_eq!(
+                line_places(&overflow_layout(overflow, 1, 20.0)),
+                fitting,
+                "overflow {overflow}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_last_region_keeps_a_straddling_line() {
+        // An earlier column's straddling line moves to the next column in every mode.
+        assert_eq!(
+            line_places(&overflow_layout(OVERFLOW_VISIBLE, 2, 25.0)),
+            [(1, 0.0), (1, 10.0), (2, 0.0), (2, 10.0), (2, 20.0)]
+        );
+        assert_eq!(
+            line_places(&overflow_layout(OVERFLOW_CLIP, 2, 25.0)),
+            [(1, 0.0), (1, 10.0), (2, 0.0), (2, 10.0)]
+        );
+    }
+
+    #[test]
+    fn no_overflow_mode_assigns_a_clip_id_to_lines() {
+        for overflow in [OVERFLOW_VISIBLE, OVERFLOW_CLIP, OVERFLOW_ELLIPSIS] {
+            let layout = overflow_layout(overflow, 2, 25.0);
+            assert!(layout.lines.iter().all(|line| line.clip_id == 0));
         }
     }
 
@@ -3185,8 +1916,8 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    2,
-                    0,
+                    core::iter::once(2..3),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
                     metrics,
@@ -3199,6 +1930,408 @@ mod tests {
         assert_eq!(changed.fragments[0], retained_prefix);
         assert_eq!(changed.fragments[1].line.advance, 3.0);
         assert_eq!(changed.fragments[2], retained_suffix);
+
+        // Change only the primary face's cap/x references on the middle line. Its line box and
+        // baseline remain identical, so retained convergence must still publish fresh references.
+        let mut reference_clusters = make_clusters(vec![2.0, 2.0, 1.0, 2.0, 2.0, 2.0]);
+        reference_clusters.style_indexes[2] = 1;
+        reference_clusters.style_indexes[3] = 1;
+        reference_clusters.style_indexes[4] = 2;
+        reference_clusters.style_indexes[5] = 2;
+        let mut alternate_style = styles[0].style;
+        alternate_style.font_stack_handle = 2;
+        let reference_styles = [
+            StyleSegment {
+                text_start: 0,
+                text_end: 2,
+                style: styles[0].style,
+            },
+            StyleSegment {
+                text_start: 2,
+                text_end: 4,
+                style: alternate_style,
+            },
+            StyleSegment {
+                text_start: 4,
+                text_end: 6,
+                style: styles[0].style,
+            },
+        ];
+        let reference_metrics = |font_handle| {
+            metrics(font_handle).map(|mut value| {
+                if font_handle == 2 {
+                    value.cap_height = 600;
+                    value.x_height = 400;
+                    value.height_fallbacks = 3;
+                }
+                value
+            })
+        };
+        let first_font = |stack| Some(if stack == 2 { 2 } else { 1 });
+        let mut cold = FlowLayoutArena::default();
+        cold.build(
+            &geometry,
+            &reference_clusters,
+            &reference_styles,
+            &mut InlineSlotArena::default(),
+            8,
+            1,
+            reference_metrics,
+            first_font,
+        )
+        .unwrap();
+        let mut incremental = FlowLayoutArena::default();
+        assert!(
+            incremental
+                .rebuild_until_state_converges(
+                    &changed,
+                    &geometry,
+                    &changed_clusters,
+                    &reference_clusters,
+                    &[],
+                    &reference_styles,
+                    &mut InlineSlotArena::default(),
+                    core::iter::once(2..3),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    8,
+                    1,
+                    reference_metrics,
+                    first_font,
+                    &mut NoCorrections,
+                )
+                .unwrap()
+        );
+        let cold_lines: Vec<_> = cold.lines.iter().copied().collect();
+        let incremental_lines: Vec<_> = incremental.lines.iter().copied().collect();
+        assert_eq!(incremental_lines, cold_lines);
+        assert_eq!(incremental_lines[1].height, changed.lines[1].height);
+        assert_eq!(incremental_lines[1].baseline, changed.lines[1].baseline);
+        assert_eq!(incremental_lines[1].typography.cap_height, 6.0);
+        assert_eq!(incremental_lines[1].typography.x_height, 4.0);
+        assert_eq!(incremental_lines[1].typography.height_fallbacks, 3);
+        assert_eq!(incremental.fragments[2], retained_suffix);
+    }
+
+    #[test]
+    fn localized_edit_splices_a_long_suffix_without_walking_or_copying_its_records() {
+        let previous_clusters = uniform_clusters(8_192, 1.0);
+        let mut changed_clusters = uniform_clusters(8_192, 1.0);
+        changed_clusters.advances[4] = 0.75;
+        changed_clusters.refresh_layout_units().unwrap();
+        let styles = [uniform_style(8_192)];
+        let mut flow_constraint = constraint();
+        flow_constraint.max_lines = 2_048;
+        let mut flow_region = region();
+        flow_region.inline_end = 8.0;
+        flow_region.clip_inline_end = 8.0;
+        flow_region.block_end = 20_000.0;
+        flow_region.clip_block_end = 20_000.0;
+        flow_region.exclusion_count = 0;
+        let geometry = FlowGeometryArena {
+            constraints: vec![flow_constraint],
+            regions: vec![RetainedRegion {
+                record: flow_region,
+                vertex_start: 0,
+            }],
+            ..FlowGeometryArena::default()
+        };
+        let build = |clusters: &ClusterArena| {
+            let mut flow = FlowLayoutArena::default();
+            flow.build(
+                &geometry,
+                clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                2_048,
+                1,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+            flow
+        };
+        let previous = build(&previous_clusters);
+        let cold = build(&changed_clusters);
+        assert!(previous.lines.len() > 1_000);
+
+        crate::engine::retained_rope::reset_work_counters();
+        let mut incremental = FlowLayoutArena::default();
+        assert!(
+            incremental
+                .rebuild_until_state_converges(
+                    &previous,
+                    &geometry,
+                    &previous_clusters,
+                    &changed_clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    core::iter::once(4..5),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    2_048,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap()
+        );
+        let (copied_records, source_records_visited) =
+            crate::engine::retained_rope::work_counters();
+        let index_lookups = crate::engine::retained_rope::index_lookups();
+        assert_eq!(incremental.lines, cold.lines);
+        assert_eq!(incremental.fragments, cold.fragments);
+        assert_eq!(
+            incremental.recomposed_line_ranges(),
+            Some(core::slice::from_ref(&(0..1)))
+        );
+        assert!(
+            copied_records < previous.lines.len() / 4,
+            "copied {copied_records} records for {} retained lines",
+            previous.lines.len()
+        );
+        assert!(
+            source_records_visited <= 32,
+            "visited {source_records_visited} source fragments"
+        );
+        assert!(
+            index_lookups <= 32,
+            "performed {index_lookups} root index lookups"
+        );
+    }
+
+    #[test]
+    fn scattered_edits_reconverge_between_islands_and_retain_middle_chunks() {
+        let previous_clusters = uniform_clusters(8_192, 1.0);
+        let mut changed_clusters = uniform_clusters(8_192, 1.0);
+        let edited = [4usize, 4_096, 8_004];
+        for cluster in edited {
+            changed_clusters.advances[cluster] = 0.75;
+        }
+        changed_clusters.refresh_layout_units().unwrap();
+        let styles = [uniform_style(8_192)];
+        let mut flow_constraint = constraint();
+        flow_constraint.max_lines = 2_048;
+        let mut flow_region = region();
+        flow_region.inline_end = 8.0;
+        flow_region.clip_inline_end = 8.0;
+        flow_region.block_end = 20_000.0;
+        flow_region.clip_block_end = 20_000.0;
+        flow_region.exclusion_count = 0;
+        let geometry = FlowGeometryArena {
+            constraints: vec![flow_constraint],
+            regions: vec![RetainedRegion {
+                record: flow_region,
+                vertex_start: 0,
+            }],
+            ..FlowGeometryArena::default()
+        };
+        let build = |clusters: &ClusterArena| {
+            let mut flow = FlowLayoutArena::default();
+            flow.build(
+                &geometry,
+                clusters,
+                &styles,
+                &mut InlineSlotArena::default(),
+                2_048,
+                1,
+                fixture_metrics,
+                |_| Some(1),
+            )
+            .unwrap();
+            flow
+        };
+        let previous = build(&previous_clusters);
+        let cold = build(&changed_clusters);
+        crate::engine::retained_rope::reset_work_counters();
+        let mut incremental = FlowLayoutArena::default();
+        assert!(
+            incremental
+                .rebuild_until_state_converges(
+                    &previous,
+                    &geometry,
+                    &previous_clusters,
+                    &changed_clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    edited.map(|cluster| {
+                        let start = u32::try_from(cluster).unwrap();
+                        start..start + 1
+                    }),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    2_048,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap()
+        );
+        let (copied_records, source_records_visited) =
+            crate::engine::retained_rope::work_counters();
+        let index_lookups = crate::engine::retained_rope::index_lookups();
+        assert_eq!(incremental.lines, cold.lines);
+        assert_eq!(incremental.fragments, cold.fragments);
+        let ranges = incremental.recomposed_line_ranges().unwrap();
+        assert_eq!(ranges.len(), 3);
+        assert!(ranges.windows(2).all(|pair| pair[0].end < pair[1].start));
+        assert!(ranges.iter().map(|range| range.len()).sum::<usize>() < previous.lines.len() / 8);
+        let capacity = incremental.recomposed_lines.capacity();
+        incremental.clear();
+        assert!(incremental.recomposed_line_ranges().is_none());
+        assert_eq!(incremental.recomposed_lines.capacity(), capacity);
+
+        assert!(
+            copied_records <= 32 * 24,
+            "copied {copied_records} records across three dirty islands"
+        );
+        assert!(
+            source_records_visited <= edited.len() * 32,
+            "visited {source_records_visited} source fragments"
+        );
+        assert!(
+            index_lookups <= edited.len() * 32,
+            "performed {index_lookups} root index lookups across three dirty islands"
+        );
+    }
+
+    #[test]
+    fn seeded_unicode_and_hard_break_edits_match_complete_recomposition() {
+        let make_clusters = |seed: u32| {
+            let mut starts = Vec::new();
+            let mut ends = Vec::new();
+            let mut advances = Vec::new();
+            let mut flags = Vec::new();
+            let mut offset = 0u32;
+            for cluster in 0..256u32 {
+                starts.push(offset);
+                let units = if cluster % 17 == 0 || cluster % 23 == 0 {
+                    2
+                } else {
+                    1
+                };
+                offset += units;
+                ends.push(offset);
+                let hard_break = cluster % 31 == 30;
+                advances.push(if hard_break {
+                    0.0
+                } else {
+                    0.75 + f64::from((cluster.wrapping_add(seed)) % 5) * 0.25
+                });
+                flags.push(CLUSTER_SAFE_BEFORE | if hard_break { CLUSTER_HARD_BREAK } else { 0 });
+            }
+            let mut index_at = vec![0u32; usize::try_from(offset).unwrap() + 1];
+            for (cluster, (&start, &end)) in starts.iter().zip(&ends).enumerate() {
+                for text_offset in start..end {
+                    index_at[usize::try_from(text_offset).unwrap()] =
+                        u32::try_from(cluster).unwrap();
+                }
+                index_at[usize::try_from(end).unwrap()] = u32::try_from(cluster + 1).unwrap();
+            }
+            quantized(ClusterArena {
+                starts,
+                ends,
+                advances,
+                flags,
+                style_indexes: vec![0; 256],
+                source_runs: vec![0; 256],
+                font_handles: vec![1; 256],
+                stable_ids: (1..=256).collect(),
+                index_at,
+                ..ClusterArena::default()
+            })
+        };
+        let mut reused = 0usize;
+        let mut seed = 0x91e1_0da5u32;
+        for case in 0..64u32 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let previous_clusters = make_clusters(case);
+            let mut changed_clusters = make_clusters(case);
+            let styles = [uniform_style(
+                previous_clusters.ends.last().copied().unwrap_or_default(),
+            )];
+            let first = usize::try_from(seed % 180 + 8).unwrap();
+            let last = (first + usize::try_from((seed >> 24) % 48).unwrap()).min(247);
+            changed_clusters.advances[first] += 0.25;
+            changed_clusters.advances[last] = (changed_clusters.advances[last] - 0.25).max(0.0);
+            if case % 7 == 0 {
+                changed_clusters.flags[last] ^= CLUSTER_HARD_BREAK;
+            }
+            changed_clusters.refresh_layout_units().unwrap();
+
+            let mut flow_constraint = constraint();
+            flow_constraint.max_lines = 512;
+            let mut flow_region = region();
+            flow_region.inline_end = 7.0 + (case % 5) as f32;
+            flow_region.clip_inline_end = flow_region.inline_end;
+            flow_region.block_end = 5_000.0;
+            flow_region.clip_block_end = 5_000.0;
+            flow_region.exclusion_count = 0;
+            let geometry = FlowGeometryArena {
+                constraints: vec![flow_constraint],
+                regions: vec![RetainedRegion {
+                    record: flow_region,
+                    vertex_start: 0,
+                }],
+                ..FlowGeometryArena::default()
+            };
+            let build = |clusters: &ClusterArena| {
+                let mut flow = FlowLayoutArena::default();
+                flow.build(
+                    &geometry,
+                    clusters,
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    512,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                )
+                .unwrap();
+                flow
+            };
+            let previous = build(&previous_clusters);
+            let cold = build(&changed_clusters);
+            let mut incremental = FlowLayoutArena::default();
+            let mut dirty = Vec::with_capacity(usize::from(first != last) + 1);
+            dirty.push(previous_clusters.starts[first]..previous_clusters.ends[first]);
+            if first != last {
+                dirty.push(previous_clusters.starts[last]..previous_clusters.ends[last]);
+            }
+            if incremental
+                .rebuild_until_state_converges(
+                    &previous,
+                    &geometry,
+                    &previous_clusters,
+                    &changed_clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    dirty,
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
+                    512,
+                    1,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap()
+            {
+                reused += 1;
+            } else {
+                incremental = build(&changed_clusters);
+            }
+            assert_eq!(incremental.lines, cold.lines, "case {case} lines");
+            assert_eq!(
+                incremental.fragments, cold.fragments,
+                "case {case} fragments"
+            );
+        }
+        assert!(
+            reused > 0,
+            "the seeded corpus must exercise retained splicing"
+        );
     }
 
     #[test]
@@ -3280,12 +2413,13 @@ mod tests {
             let mut layout = FlowLayoutArena::default();
             layout
                 .build_with_drop_cap_context(
+                    None,
                     &geometry,
                     clusters,
                     &runs,
                     &styles,
                     &mut InlineSlotArena::default(),
-                    0,
+                    &BidiAnalysis::default(),
                     8,
                     4,
                     fixture_metrics,
@@ -3308,8 +2442,8 @@ mod tests {
                     &runs,
                     &styles,
                     &mut InlineSlotArena::default(),
-                    0,
-                    0,
+                    core::iter::once(0..1),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     4,
                     fixture_metrics,
@@ -3323,12 +2457,23 @@ mod tests {
         assert_eq!(changed.fragments, cold.fragments);
         assert_eq!(changed.drop_caps, cold.drop_caps);
         assert_eq!(
-            changed.recomposed_line_range(),
-            Some((0, usize::from(flow_constraint.drop_cap_lines)))
+            changed.recomposed_line_ranges(),
+            Some(core::slice::from_ref(
+                &(0..usize::from(flow_constraint.drop_cap_lines))
+            ))
         );
-        assert_eq!(
-            &changed.lines[usize::from(flow_constraint.drop_cap_lines)..],
-            &previous.lines[usize::from(flow_constraint.drop_cap_lines)..]
+        let suffix_start = usize::from(flow_constraint.drop_cap_lines);
+        assert!(
+            changed
+                .lines
+                .range(suffix_start..changed.lines.len())
+                .unwrap()
+                .iter()
+                .eq(previous
+                    .lines
+                    .range(suffix_start..previous.lines.len())
+                    .unwrap()
+                    .iter())
         );
     }
 
@@ -3416,8 +2561,8 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    3,
-                    0,
+                    core::iter::once(3..7),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
                     metrics,
@@ -3435,7 +2580,13 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(0, 3), (3, 5), (5, 9)]
         );
-        assert_eq!(changed.recomposed_line_range(), Some((1, 3)));
+        // The dirty range begins at an old line boundary. Rewind one line because a
+        // replacement may become narrow enough to move across that boundary; the
+        // continuation proof may then reconverge and retain the remaining suffix.
+        assert_eq!(
+            changed.recomposed_line_ranges(),
+            Some(core::slice::from_ref(&(0..3)))
+        );
     }
 
     #[test]
@@ -3512,8 +2663,8 @@ mod tests {
                     &[],
                     &styles,
                     &mut InlineSlotArena::default(),
-                    2,
-                    0,
+                    core::iter::once(2..3),
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     8,
                     1,
                     metrics,
@@ -3524,7 +2675,7 @@ mod tests {
         );
         assert!(changed.lines.is_empty());
         assert!(changed.fragments.is_empty());
-        assert_eq!(changed.recomposed_line_range(), None);
+        assert_eq!(changed.recomposed_line_ranges(), None);
     }
 
     #[test]
@@ -3602,9 +2753,14 @@ mod tests {
         )
         .unwrap();
         let retained_prefix = previous.fragments[0];
-        let retained_suffix = previous.fragments[5..].to_vec();
+        let retained_suffix = previous
+            .fragments
+            .range(5..previous.fragments.len())
+            .unwrap()
+            .to_vec();
 
         let mut incremental = FlowLayoutArena::default();
+        crate::engine::retained_rope::reset_work_counters();
         assert!(
             incremental
                 .rebuild_after_exclusion_change_until_state_converges(
@@ -3615,7 +2771,7 @@ mod tests {
                     &styles,
                     &mut InlineSlotArena::default(),
                     dirty,
-                    0,
+                    (&BidiAnalysis::default(), &BidiAnalysis::default()),
                     16,
                     4,
                     metrics,
@@ -3624,12 +2780,134 @@ mod tests {
                 )
                 .unwrap()
         );
+        assert!(
+            crate::engine::retained_rope::index_lookups() <= 4,
+            "exclusion convergence must carry ordered cursors instead of indexing old lines"
+        );
 
         assert_eq!(incremental.lines, cold.lines);
         assert_eq!(incremental.fragments, cold.fragments);
         assert_eq!(incremental.fragments[0], retained_prefix);
-        assert_eq!(incremental.fragments[5..], retained_suffix);
-        assert_eq!(incremental.recomposed_line_range(), Some((1, 4)));
+        assert_eq!(
+            incremental
+                .fragments
+                .range(5..incremental.fragments.len())
+                .unwrap()
+                .to_vec(),
+            retained_suffix
+        );
+        assert_eq!(
+            incremental.recomposed_line_ranges(),
+            Some(core::slice::from_ref(&(1..4)))
+        );
+    }
+
+    /// Lines kept across a localized recomposition were composed in the old reading order.
+    /// Where a band can hold several slots they are kept only while every paragraph reads
+    /// the way it did; otherwise the caller composes the flow whole.
+    #[test]
+    fn a_changed_reading_order_recomposes_a_flow_with_exclusions_whole() {
+        let clusters = uniform_clusters(30, 2.0);
+        let styles = [uniform_style(30)];
+        let geometry_at = |block_start: f32, revision: u32| {
+            let mut record = exclusion();
+            record.geometry_revision = revision;
+            record.block_start = block_start;
+            record.block_end = block_start + 10.0;
+            FlowGeometryArena {
+                constraints: vec![constraint()],
+                regions: vec![RetainedRegion {
+                    record: region(),
+                    vertex_start: 0,
+                }],
+                exclusions: vec![RetainedExclusion {
+                    record,
+                    vertex_start: 0,
+                }],
+                vertices: vec![],
+            }
+        };
+        let previous_geometry = geometry_at(10.0, 1);
+        let next_geometry = geometry_at(20.0, 2);
+        let LocalizedGeometryChange::ExclusionBand(dirty) = next_geometry
+            .localized_change_from(&previous_geometry)
+            .unwrap()
+        else {
+            panic!("moving one retained exclusion must yield one dirty band");
+        };
+        let paragraph = |level: u8| BidiAnalysis {
+            paragraph_starts: vec![0],
+            paragraph_ends: vec![30],
+            paragraph_levels: vec![level],
+            ..BidiAnalysis::default()
+        };
+        let cold = |geometry: &FlowGeometryArena, bidi: &BidiAnalysis| {
+            let mut flow = FlowLayoutArena::default();
+            flow.build_with_drop_cap_context(
+                None,
+                geometry,
+                &clusters,
+                &[],
+                &styles,
+                &mut InlineSlotArena::default(),
+                bidi,
+                16,
+                4,
+                fixture_metrics,
+                |_| Some(1),
+                &mut NoCorrections,
+            )
+            .unwrap();
+            flow
+        };
+        let incremental = |previous: &FlowLayoutArena, bidi: (&BidiAnalysis, &BidiAnalysis)| {
+            let mut flow = FlowLayoutArena::default();
+            let converged = flow
+                .rebuild_after_exclusion_change_until_state_converges(
+                    previous,
+                    &next_geometry,
+                    &clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    dirty,
+                    bidi,
+                    16,
+                    4,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap();
+            (converged, flow)
+        };
+        let (ltr, rtl) = (paragraph(0), paragraph(1));
+
+        // Right-to-left before and after: the kept lines are right-first, as cold composes them.
+        let previous = cold(&previous_geometry, &rtl);
+        let (converged, flow) = incremental(&previous, (&rtl, &rtl));
+        assert!(converged);
+        let expected = cold(&next_geometry, &rtl);
+        assert_eq!(flow.lines, expected.lines);
+        assert_eq!(flow.fragments, expected.fragments);
+        assert!(
+            flow.fragments
+                .iter()
+                .any(|fragment| fragment.slot_start == 6.0 && fragment.line.cluster_start == 5),
+            "the first line beside the hole begins in the right slot"
+        );
+
+        // The base direction changed under the kept lines: nothing is reused.
+        let (converged, flow) = incremental(&previous, (&ltr, &rtl));
+        assert!(!converged);
+        assert!(flow.lines.is_empty());
+        let mixed = BidiAnalysis {
+            paragraph_starts: vec![0, 10],
+            paragraph_ends: vec![10, 30],
+            paragraph_levels: vec![1, 0],
+            ..BidiAnalysis::default()
+        };
+        assert!(!incremental(&previous, (&mixed, &mixed)).0);
     }
 
     #[test]
@@ -3701,12 +2979,13 @@ mod tests {
         let build = |geometry: &FlowGeometryArena| {
             let mut flow = FlowLayoutArena::default();
             flow.build_with_drop_cap_context(
+                None,
                 geometry,
                 &clusters,
                 &runs,
                 &styles,
                 &mut InlineSlotArena::default(),
-                0,
+                &BidiAnalysis::default(),
                 64,
                 4,
                 fixture_metrics,
@@ -3728,7 +3007,7 @@ mod tests {
                 &styles,
                 &mut InlineSlotArena::default(),
                 dirty,
-                0,
+                (&BidiAnalysis::default(), &BidiAnalysis::default()),
                 64,
                 4,
                 fixture_metrics,
@@ -3744,11 +3023,15 @@ mod tests {
         assert_eq!(incremental.lines, cold.lines);
         assert_eq!(incremental.fragments, cold.fragments);
         assert_eq!(incremental.drop_caps, cold.drop_caps);
-        assert!(incremental.recomposed_line_range().is_some());
+        assert!(incremental.recomposed_line_ranges().is_some());
     }
 
     #[test]
     fn ellipsis_truncation_reuses_the_final_slot_and_removes_only_required_clusters() {
+        // Three clusters of advance 3; the third is the space the fitted line hung, so the
+        // line is charged 6 for all three. With a marker costing 5 in a slot of 10 the whole
+        // line would be 9 + 5, without the space 6 + 5, and one cluster and the marker fit
+        // at 3 + 5 = 8.
         let clusters = quantized(ClusterArena {
             starts: vec![0, 1, 2, 3],
             ends: vec![1, 2, 3, 4],
@@ -3756,62 +3039,69 @@ mod tests {
             flags: vec![CLUSTER_SAFE_BEFORE; 4],
             ..ClusterArena::default()
         });
-        let mut layout = FlowLayoutArena {
+        let line = |hung_advance: f64, slot_end: f64| FlowLayoutArena {
             lines: vec![FlowLine {
                 typography: Default::default(),
                 flow_thread_id: 7,
                 region_id: 1,
                 transform_index: 0,
                 clip_id: 1,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_START,
                 block_start: 0.0,
                 baseline: 8.0,
                 height: 10.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
-                    cluster_end: 2,
+                    cluster_end: 3,
                     text_start: 0,
-                    text_end: 2,
-                    advance: 6.0,
-                    hung_advance: 3.0,
+                    text_end: 3,
+                    advance: 9.0 - hung_advance,
+                    hung_advance,
                     hard_break: false,
                     start_correction: Correction::ZERO,
                     end_correction: Correction::ZERO,
                 },
                 slot_start: 0.0,
-                slot_end: 10.0,
+                slot_end,
                 flexible_end: false,
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
-
-        let target = layout
-            .truncate_for_ellipsis(7, &clusters, |cluster_end, _| {
-                Ok(EllipsisReplacement {
-                    cluster_start: cluster_end,
-                    advance_adjustment: 5.0,
+        let truncated = |mut layout: FlowLayoutArena| {
+            let target = layout
+                .truncate_for_ellipsis(7, &clusters, |cluster_end, _| {
+                    Ok(EllipsisReplacement {
+                        cluster_start: cluster_end,
+                        advance_adjustment: 5.0,
+                    })
                 })
-            })
-            .unwrap()
-            .unwrap();
-        assert_eq!(target.line_cluster_start, 0);
-        assert_eq!(target.boundary_cluster_start, 1);
-        assert_eq!(target.cluster_end, 1);
-        assert_eq!(target.text_end, 1);
-        assert_eq!(layout.fragments[0].line.cluster_end, 1);
-        assert_eq!(layout.fragments[0].line.text_end, 1);
-        assert_eq!(layout.fragments[0].line.advance, 8.0);
-        assert_eq!(
-            layout.fragments[0].line.hung_advance, 0.0,
-            "the ellipsis terminates the line, so nothing hangs off its end",
-        );
+                .unwrap()
+                .unwrap();
+            assert_eq!(target.line_cluster_start, 0);
+            assert_eq!(target.boundary_cluster_start, target.cluster_end);
+            assert_eq!(layout.fragments[0].line.cluster_end, target.cluster_end);
+            assert_eq!(layout.fragments[0].line.text_end, target.text_end);
+            assert_eq!(
+                layout.fragments[0].line.hung_advance, 0.0,
+                "the ellipsis terminates the line, so nothing hangs off its end",
+            );
+            (target.cluster_end, layout.fragments[0].line.advance)
+        };
+        assert_eq!(truncated(line(3.0, 10.0)), (1, 8.0));
+        // The space is charged whether or not the fit hung it.
+        assert_eq!(truncated(line(0.0, 10.0)), (1, 8.0));
+        // A slot of 11 holds two clusters and the marker, and still not the space.
+        assert_eq!(truncated(line(3.0, 11.0)), (2, 11.0));
+        // A slot of 14 holds the space too, drawn ahead of the marker and charged for.
+        assert_eq!(truncated(line(3.0, 14.0)), (3, 14.0));
     }
 
     #[test]
@@ -3877,6 +3167,101 @@ mod tests {
         assert_eq!(layout.fragments[0].line.cluster_end, 3);
         assert_eq!(layout.lines[0].clip_id, 0);
         assert_eq!(layout.ellipsis_threads(), [constraint.flow_thread_id]);
+    }
+
+    /// One cluster per character at advance 1: a space is a soft break that hangs, a newline
+    /// a hard break.
+    fn prose_clusters(text: &str) -> ClusterArena {
+        use crate::engine::cluster_state::{
+            CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SPACE,
+        };
+        let count = text.len();
+        let mut clusters = quantized(ClusterArena {
+            starts: (0..count as u32).collect(),
+            ends: (1..=count as u32).collect(),
+            advances: text
+                .bytes()
+                .map(|byte| if byte == b'\n' { 0.0 } else { 1.0 })
+                .collect(),
+            flags: text
+                .bytes()
+                .map(|byte| match byte {
+                    b' ' => CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_ALLOWED_BREAK,
+                    b'\n' => CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK,
+                    _ => CLUSTER_SAFE_BEFORE,
+                })
+                .collect(),
+            style_indexes: vec![0; count],
+            source_runs: vec![0; count],
+            font_handles: vec![1; count],
+            index_at: (0..=count as u32).collect(),
+            ..ClusterArena::default()
+        });
+        clusters.ensure_word_breaks().unwrap();
+        clusters
+    }
+
+    /// A width change reuses every line whose fit the new measure cannot change, runs the
+    /// fitter for the rest, and composes exactly the flow a build without the old one does.
+    #[test]
+    fn a_width_change_reuses_the_fits_it_cannot_change_and_matches_a_whole_build() {
+        use crate::engine::{frame::WRAP_WORD, line_composition::fits_run};
+        let text = "aaaa bbb cc dddd eee ff\nggg hhhh ii jjj kkkk l mm\nnnn ooo pppp qq rrr ssss tt uuu\n\nvv wwww xxx yy zzzz\n";
+        let clusters = prose_clusters(text);
+        let styles = [uniform_style(text.len() as u32)];
+        let build = |width: f32, wrap: u8, previous: Option<&FlowLayoutArena>| {
+            let mut geometry = plain_geometry(FlowConstraint {
+                width,
+                height: 1_000.0,
+                viewport_block_end: 1_000.0,
+                max_lines: 0,
+                wrap,
+                ..constraint()
+            });
+            let region = &mut geometry.regions[0].record;
+            (region.inline_end, region.clip_inline_end) = (width, width);
+            (region.block_end, region.clip_block_end) = (1_000.0, 1_000.0);
+            let mut layout = FlowLayoutArena::default();
+            let fits = fits_run();
+            layout
+                .build_with_drop_cap_context(
+                    previous,
+                    &geometry,
+                    &clusters,
+                    &[],
+                    &styles,
+                    &mut InlineSlotArena::default(),
+                    &BidiAnalysis::default(),
+                    64,
+                    4,
+                    fixture_metrics,
+                    |_| Some(1),
+                    &mut NoCorrections,
+                )
+                .unwrap();
+            (layout, fits_run() - fits)
+        };
+        for wrap in [WRAP_WORD, WRAP_CHARACTER] {
+            let (mut previous, _) = build(12.0, wrap, None);
+            let mut reused = 0_usize;
+            for width in [
+                12.5, 12.0, 11.0, 10.5, 7.0, 7.25, 20.0, 19.0, 3.0, 40.0, 12.0,
+            ] {
+                let (whole, whole_fits) = build(width, wrap, None);
+                let (next, fits) = build(width, wrap, Some(&previous));
+                assert_eq!(next.lines, whole.lines, "wrap {wrap} width {width}");
+                assert_eq!(next.fragments, whole.fragments, "wrap {wrap} width {width}");
+                assert_eq!(next.fit_witnesses.len(), whole.fit_witnesses.len());
+                assert!(fits <= whole_fits, "wrap {wrap} width {width}");
+                reused += whole_fits - fits;
+                previous = next;
+            }
+            // 12 to 12.5 moves no break, so no line is fitted at all there; the narrower and
+            // wider steps keep the lines a hard break ends early.
+            let (_, unchanged_fits) = build(12.5, wrap, Some(&build(12.0, wrap, None).0));
+            assert_eq!(unchanged_fits, 0, "wrap {wrap}");
+            assert!(reused > 20, "wrap {wrap} reused {reused}");
+        }
     }
 
     fn constraint() -> FlowConstraint {

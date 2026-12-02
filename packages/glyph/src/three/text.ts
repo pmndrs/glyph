@@ -1,28 +1,32 @@
 import { sameConstraintSizes } from '../text-anchor.js';
 import * as THREE from 'three/webgpu';
 
-import {
-  alignSpansToClusters,
-  areOwnedSpansClusterAligned,
-  inheritClusterAlignedSpans,
-  ownClusterAlignedSpans,
-  type FormattedText,
-  type ParagraphSpan,
-  type TextInput,
-} from '../formatted-text.js';
+import { type FormattedText, type ParagraphSpan, type TextInput } from '../formatted-text.js';
 import type { Font } from '../font.js';
 import { isFontFaceSelection, resolveFontFace, type FontFaceSelection, type FontFaceRasterOf } from '../font-face.js';
-import { createGlyphPlacements, type GlyphCaret, type GlyphPlacements } from '../glyph-placement.js';
+import { createGlyphPlacements, type GlyphPlacements } from '../glyph-placement.js';
 import {
+  replaceInText,
+  type TextCaret,
+  type TextDirection,
+  type TextEditingQueries,
+  type TextMovement,
+  type TextPosition,
+  type TextRange,
+  type TextUnit,
+} from '../text-editing.js';
+import {
+  copyGlyphLayoutInspection,
   type BorrowedGlyphLayout,
   type LayoutBox,
   type LayoutPoint,
+  type GlyphLayoutColumns,
   type GlyphLayoutInspection,
   type ParagraphLayoutSummary,
 } from '../layout.js';
 import { immutableFontSelectionFonts, type FontSelection } from '../loaded-font.js';
 import { GlyphFontError } from '../loader.js';
-import { glyph } from '../glyph.js';
+import { configuredTextInspection, prepareGlyphFrame, publishGlyphFrame } from '../glyph.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
 import { mergePropertyList } from '../property-list.js';
 import type {
@@ -37,31 +41,39 @@ import type {
 import {
   assertConstraints,
   assertParagraphLayout,
-  assertTextStyle,
   assertTextStyleFeatureRanges,
   normalizeGlyphBufferCapacity,
   normalizeTextFlow,
 } from '../text-properties.js';
 import { assertTextEffectsSupported, normalizedColumns, replacedContent } from '../engine-encoding.js';
-import type { GlyphCopy, GlyphRoot, GlyphRootServices, GlyphTextController } from '../config/glyph.js';
+import type { GlyphCopy, GlyphRoot, GlyphRootServices, GlyphTextController, TransformUpdate } from '../config/glyph.js';
 import {
   equalTextPropertySnapshots,
   isOwnedTextPropertySnapshot,
   reuseOrCreateTextPropertySnapshot,
+  reuseOrCreateTextStyleSnapshot,
 } from '../config/text-property.js';
 import { ThreeCommandBufferRenderer } from './command-buffer-renderer.js';
 import type { ThreeRootContext, ThreeTextMaterial } from './material.js';
 import type { ThreeBindings, ThreeMaterialBinding } from './schema.js';
 import { setThreeBatchScope } from './internal/batch-scope.js';
+import { cullingScopeChanged, cullingTreeChanged, registerCullingScope } from './internal/culling-scope.js';
+import { trackDrawRenderer } from './internal/draw-realizer.js';
+import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';
-import {
-  measureGlyphPlacements,
-  type ThreeGlyphGeometrySource,
-  type ThreeGlyphMeasurement,
-} from './glyph-measurement.js';
+import { measureGlyphLayout, type ThreeGlyphGeometrySource, type ThreeGlyphMeasurement } from './glyph-measurement.js';
 import { createGlyphs, setGlyphDrawOrder, type Glyphs } from './glyphs.js';
 import { createDecorations, decorationDraws, type Decorations } from './decorations.js';
+import {
+  GlyphInputError,
+  glyphInputError,
+  GlyphLayoutPhaseError,
+  PostCommitError,
+  validatingInput,
+} from '../glyph-error.js';
+import { changesLayoutStyle, LAYOUT_PHASE_WRITE_MESSAGE } from '../text-mutation.js';
+import { layoutCallbackFailure, RenderFailures } from '../render-failures.js';
 
 /** Package-private construction capability used by the Three handle and R3F adapter. */
 export const threeTextConstructionToken: unique symbol = Symbol('pmndrs.glyph.three.construct');
@@ -77,7 +89,8 @@ const textBoundsGeometry = new THREE.BufferGeometry();
 export type TextSpan<Format extends RasterFormatMetadata> = Omit<ParagraphSpan<Format>, 'font'> &
   Readonly<{ font?: FontSelection<Format>; material?: ThreeTextMaterial }>;
 
-type TextBaseProperties<Format extends RasterFormatMetadata> = Omit<ParagraphBaseProperties<Format>, 'font'> &
+// Three orders paint by the scene graph and `renderOrder`; the core paragraph `order` is derived from traversal.
+type TextBaseProperties<Format extends RasterFormatMetadata> = Omit<ParagraphBaseProperties<Format>, 'font' | 'order'> &
   Readonly<{ font: FontSelection<Format> }>;
 
 type TextContentProperties<Format extends RasterFormatMetadata> = Readonly<{ text: TextInput<Format> }>;
@@ -119,12 +132,14 @@ export interface TextGroupOptions {
  */
 export type TextGroupBatching = 'auto' | 'shared' | 'group';
 
-/** Observable publication state of one Three text instance. */
+/**
+ * Observable publication state of one Three text instance. A text whose current input is not drawn is `pending`,
+ * including one the engine refused: it draws nothing until its input changes, and the render threw the refusal.
+ */
 export type TextCommitState =
   | Readonly<{ status: 'unbound' }>
   | Readonly<{ status: 'pending' }>
-  | Readonly<{ status: 'committed'; revision: number }>
-  | Readonly<{ status: 'failed'; error: unknown }>;
+  | Readonly<{ status: 'committed'; revision: number }>;
 
 interface DesiredTextState<Format extends RasterFormatMetadata> {
   readonly font: FontSelection<Format>;
@@ -139,14 +154,20 @@ interface DesiredTextState<Format extends RasterFormatMetadata> {
 }
 
 const emptyTextSpans: readonly never[] = Object.freeze([]);
+const noIncompleteGlyphs: readonly number[] = Object.freeze([]);
 
-type AttributedErrorState =
-  | Readonly<{ present: false }>
-  | Readonly<{ present: true; error: unknown; publicationAccepted: boolean }>;
+/** Desired inspection columns with the origin each glyph is currently drawn at. */
+interface GlyphOrigins {
+  readonly layout: GlyphLayoutInspection;
+  readonly drawnX: Float32Array;
+  readonly drawnY: Float32Array;
+  readonly incomplete: readonly number[];
+}
 
 type PublicationFailure = Readonly<{ error: unknown }>;
 
-const noAttributedError: AttributedErrorState = Object.freeze({ present: false });
+const unstagedUpdate = Object.freeze({ staged: false, failure: undefined });
+const stagedUpdate = Object.freeze({ staged: true, failure: undefined });
 
 interface TextReconciler {
   desired<Format extends RasterFormatMetadata>(text: Text<Format>): DesiredTextState<Format>;
@@ -154,42 +175,80 @@ interface TextReconciler {
   update<Format extends RasterFormatMetadata>(text: Text<Format>, update: TextUpdate<Format>): boolean;
   root(text: Text<RasterFormatMetadata>): ThreeRootHost;
   markCommitted(text: Text<RasterFormatMetadata>, revision: number): void;
+  boundsRequested(text: Text<RasterFormatMetadata>): boolean;
   publishMeasurement(text: Text<RasterFormatMetadata>, measurement: ParagraphLayoutSummary): void;
   bind(text: Text<RasterFormatMetadata>, binding: ThreeRootPublication, group: TextGroup | undefined): void;
   unbindFrom(text: Text<RasterFormatMetadata>, binding: ThreeRootPublication): void;
-  setError(text: Text<RasterFormatMetadata>, error: unknown, publicationAccepted: boolean): boolean;
-  notifyError(text: Text<RasterFormatMetadata>, error: unknown): void;
-  clearError(text: Text<RasterFormatMetadata>): void;
+  transformFlushed(text: THREE.Object3D): void;
+  transformSynchronized(text: Text<RasterFormatMetadata>): void;
 }
 
 let reconciler!: TextReconciler;
 
-interface TextGroupErrorReconciler {
-  state(group: TextGroup): AttributedErrorState;
-  setError(group: TextGroup, error: unknown, publicationAccepted: boolean): boolean;
-  notifyError(group: TextGroup, error: unknown): void;
-  clearError(group: TextGroup): void;
+/** One registered Text or ancestor, resolved when root membership was last read. */
+interface TrackedNode {
+  readonly node: THREE.Object3D;
+  readonly scene: THREE.Scene | undefined;
+  /** Last `visible` value the transform table was synchronized against; polled only for ancestors. */
+  visible: boolean;
+  ancestor: boolean;
 }
 
-let textGroupErrors!: TextGroupErrorReconciler;
+/**
+ * Glyph-owned matrix updates in progress. Three caches a parent's child count before visiting its children, so while
+ * one runs no root may remove its private objects from a Scene; the removal waits until the traversal returns.
+ */
+let sceneTraversalDepth = 0;
+
+function duringSceneTraversal(visit: () => void): void {
+  sceneTraversalDepth += 1;
+  try {
+    visit();
+  } finally {
+    sceneTraversalDepth -= 1;
+  }
+}
 
 class ThreePublicationObject extends THREE.Object3D {
-  readonly #commit: (worldMatricesCurrent: boolean) => void;
+  readonly #commit: () => void;
 
-  constructor(commit: (worldMatricesCurrent: boolean) => void) {
+  constructor(commit: () => void) {
     super();
     this.#commit = commit;
   }
 
   override updateMatrixWorld(force?: boolean): void {
     super.updateMatrixWorld(force);
-    this.#commit(true);
+    duringSceneTraversal(this.#commit);
   }
 
   updateMatrixWorldWithoutCommit(force?: boolean): void {
     super.updateMatrixWorld(force);
   }
 }
+
+/**
+ * The first child of a Scene that holds Glyph text. Three visits it before any other object computes its matrix,
+ * so this is where a frame prepares its dirty text and runs layout callbacks: a callback that moves another
+ * object is seen by that same traversal.
+ */
+class ThreePrepareObject extends THREE.Object3D {
+  readonly #prepare: () => void;
+
+  constructor(prepare: () => void) {
+    super();
+    this.#prepare = prepare;
+    this.name = '@pmndrs/glyph-prepare';
+    this.matrixAutoUpdate = false;
+  }
+
+  override updateMatrixWorld(): void {
+    duringSceneTraversal(this.#prepare);
+  }
+}
+
+/** A layout callback: the Text and what its `measure()` returns. */
+export type TextLayoutCallback = (text: Text<RasterFormatMetadata>, layout: ParagraphLayoutSummary) => void;
 
 /** Public terminal root selected from a Three handle. */
 export interface ThreeRoot extends GlyphRoot {
@@ -202,6 +261,14 @@ export interface ThreeRoot extends GlyphRoot {
     properties: Omit<StandaloneTextProperties<FontFaceRasterOf<Selection>>, 'font'> & { readonly font: Selection },
   ): Text<FontFaceRasterOf<Selection>>;
   createTextGroup(options?: TextGroupOptions): TextGroup;
+  /** Runs when a setter leaves this root needing a frame; an on-demand render loop requests one here. */
+  onInvalidate: (() => void) | undefined;
+  /**
+   * Tells the root which Scene its text lives in before the first traversal finds out, so the first frame is
+   * prepared at the front of that Scene like every later one. Optional: without it the first frame is still
+   * exact, at the cost of computing the Scene's matrices twice when a layout callback runs in it.
+   */
+  attach(scene: THREE.Scene): void;
 }
 
 /** @internal Resolve the package-owned host behind a public root or its lifecycle proxy. */
@@ -240,6 +307,18 @@ class ThreePublicRoot implements ThreeRoot {
 
   dispose(): void {
     this.#host.dispose();
+  }
+
+  get onInvalidate(): (() => void) | undefined {
+    return this.#host.onInvalidate;
+  }
+
+  set onInvalidate(value: (() => void) | undefined) {
+    this.#host.onInvalidate = value;
+  }
+
+  attach(scene: THREE.Scene): void {
+    this.#host.attach(scene);
   }
 
   get textCount(): number {
@@ -284,6 +363,38 @@ export class ThreeRootHost {
   readonly #renderer: ThreeCommandBufferRenderer;
   readonly #texts = new Set<THREE.Object3D>();
   readonly #renderObject: ThreePublicationObject;
+  readonly #prepareObject: ThreePrepareObject;
+  /** A Scene named by `attach()` before any traversal discovered it. */
+  #attachedScene: THREE.Scene | undefined;
+  /**
+   * How many `renderer.render` calls are inside one another on this root's Scene; above zero is a nested pass.
+   * A render is a synchronous call, so the count is only meaningful until the code that began it returns.
+   */
+  #renderDepth = 0;
+  #renderDepthExpires = false;
+  /**
+   * Runs once the call stack that began a render has unwound, when no render can still be in progress. Three
+   * calls `onAfterRender` last and outside any `finally`, so a render that threw never ended the count it began.
+   */
+  readonly #expireRenderDepth = (): void => {
+    this.#renderDepthExpires = false;
+    this.#renderDepth = 0;
+  };
+  #restoreSceneHooks: (() => void) | undefined;
+  /** The private objects wait for a traversal to return before they move to the bound Scene or leave the old one. */
+  #placementPending = false;
+  /** A layout callback ran since the last point at which every matrix of the Scene was still to be computed. */
+  #layoutCallbacksRan = false;
+  /** The Scene's matrices are being recomputed after layout callbacks moved objects mid-traversal. */
+  #resynchronizing = false;
+  #capacityReported = false;
+  /**
+   * Failures found since this root's Scene last finished rendering, thrown from the end of the next render: a
+   * refused paragraph, a fixed capacity exceeded, an exception from a layout callback, and whatever the engine
+   * calls made by a traversal threw (a rejected publication, an engine restart).
+   */
+  readonly #renderFailures = new RenderFailures();
+  onInvalidate: (() => void) | undefined;
   readonly #materialRootContext: ThreeRootContext;
   #publicRoot: ThreeRoot | undefined;
   #scene: THREE.Scene | undefined;
@@ -291,9 +402,35 @@ export class ThreeRootHost {
   #needsInitialTransformSync = false;
   #publicationCycleActive = false;
   #deferredTraversalFailure: PublicationFailure | undefined;
-  #errorAttributionActive = false;
-  readonly #renderMemberScratch: Text<RasterFormatMetadata>[] = [];
-  readonly #attributedErrorGroups = new Set<TextGroup>();
+  /** Registered members currently attached to a Scene, in registration order; rebuilt only after a tree change. */
+  #renderMemberCache: readonly Text<RasterFormatMetadata>[] = [];
+  /** Every registered Text and each of its ancestors, with the nearest Scene resolved when membership was read. */
+  #tracked = new Map<THREE.Object3D, TrackedNode>();
+  /** Proper ancestors whose `visible` flag Three exposes only as a plain property. */
+  #trackedAncestors: TrackedNode[] = [];
+  #memberScene: THREE.Scene | undefined;
+  #memberSceneConflict = false;
+  /** Registration or ancestry changed since members were last read. */
+  #membersDirty = true;
+  /** A reconciliation input changed since the last traversal that found the binding current. */
+  #reconcileDirty = true;
+  readonly #dirtyTransforms: THREE.Object3D[] = [];
+  #fullTransformSync = true;
+  /** The publication object is not the last child of its Scene, so some Texts are traversed after it. */
+  #publishesBeforeLateTexts = false;
+  /**
+   * A Scene traversal has reached the publication object, so every member traversed before it has reported its
+   * current world matrix and every member after it will; outside that window a publication recomputes each row.
+   */
+  #traversalPublishing = false;
+  readonly #renderObjectWorld = new Float64Array(16);
+  /** Texts whose preparation the engine refused, with the refusal already deferred for each. */
+  readonly #refusedTexts = new Map<Text<RasterFormatMetadata>, unknown>();
+  readonly #onTreeChange = (): void => {
+    this.#membersDirty = true;
+    this.#reconcileDirty = true;
+    cullingTreeChanged();
+  };
   #capacity: GlyphBufferCapacity;
   #material: ThreeTextMaterial | undefined;
   #disposed = false;
@@ -323,11 +460,11 @@ export class ThreeRootHost {
       options.capacity ?? { size: 4_096, policy: 'chunk' },
       'Three root capacity',
     );
-    this.#renderObject = new ThreePublicationObject((worldMatricesCurrent) =>
-      this.#commitTraversal(worldMatricesCurrent),
-    );
+    this.#renderObject = new ThreePublicationObject(() => this.#commitTraversal(true, true));
+    this.#prepareObject = new ThreePrepareObject(() => this.#prepareTraversal());
     this.#renderObject.name = name === undefined ? '@pmndrs/glyph:anonymous' : `@pmndrs/glyph:${name}`;
     this.#renderObject.matrixAutoUpdate = false;
+    this.#renderObject.addEventListener('removed', this.#onTreeChange);
     const implementation = this;
     this.#materialRootContext = Object.freeze({
       name,
@@ -342,6 +479,9 @@ export class ThreeRootHost {
       root: this,
       visibleObject: (object) => this.visible(object),
       anchorOffset: (object, preparing) => this.#binding?.anchorOffset(object, preparing),
+      get retainsSynchronizedTransforms(): boolean {
+        return implementation.#traversalPublishing;
+      },
     });
   }
 
@@ -367,8 +507,9 @@ export class ThreeRootHost {
   setMaterial(value: ThreeTextMaterial | undefined): void {
     this.#assertActive();
     if (this.#material === value) return;
+    this.assertMutationAllowed();
     this.#material = value;
-    this.#binding?.invalidateMaterial();
+    this.invalidateMaterial();
   }
 
   createText<Format extends RasterFormatMetadata>(
@@ -377,6 +518,7 @@ export class ThreeRootHost {
       | (Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: FontFaceSelection | string }),
   ): Text<Format> {
     this.#assertActive();
+    this.assertMutationAllowed();
     const selection = this.#resolveFontSelection(properties.font);
     if (!isFontFaceSelection(selection)) {
       return new Text(threeTextConstructionToken, properties as StandaloneTextProperties<Format>, [], this);
@@ -410,14 +552,18 @@ export class ThreeRootHost {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#finishPublicationCycle();
+    this.#renderFailures.clear();
     try {
       this.#binding?.dispose();
       this.#binding = undefined;
     } finally {
-      this.#clearAttributedErrorGroups();
       threeRootHosts.delete(this);
-      this.#renderObject.removeFromParent();
+      this.#renderObject.removeEventListener('removed', this.#onTreeChange);
+      this.#untrackAll();
+      this.#restoreSceneHooks?.();
+      this.#restoreSceneHooks = undefined;
       this.#scene = undefined;
+      this.#placeSceneObjects();
     }
   }
 
@@ -485,9 +631,13 @@ export class ThreeRootHost {
   /** @internal Register one retained leaf with this publication root. */
   register(text: THREE.Object3D): void {
     this.#assertActive();
+    this.assertMutationAllowed();
     this.#texts.add(text);
+    this.#onTreeChange();
     try {
-      this.#rootBinding().reconcile(this.members());
+      // Later members keep their staged order: the reconcile every publication runs first restates the whole
+      // render order, so mounting stages only the entering Text instead of rescanning every member.
+      if (text instanceof Text) this.#rootBinding().appendText(text, this.#texts.size - 1);
     } catch (error) {
       this.#texts.delete(text);
       if (this.#texts.size === 0) {
@@ -501,29 +651,40 @@ export class ThreeRootHost {
   /** @internal Remove one retained leaf from this publication root. */
   unregister(text: THREE.Object3D): void {
     if (!this.#disposed) this.preflightLifecycleMutation();
-    if (text instanceof Text) this.#binding?.removeText(text);
-    this.#texts.delete(text);
-    if (this.#texts.size !== 0 || this.#binding === undefined) return;
-    const binding = this.#binding;
-    this.#binding = undefined;
-    try {
-      binding.dispose();
-    } finally {
-      this.#renderObject.removeFromParent();
-      this.#scene = undefined;
+    if (text instanceof Text) {
+      this.#binding?.removeText(text);
+      this.#refusedTexts.delete(text);
     }
+    this.#texts.delete(text);
+    this.#onTreeChange();
+    if (this.#texts.size === 0) this.#untrackAll();
+    if (this.#texts.size !== 0 || this.#binding === undefined) return;
+    // Keep the root publisher alive until its queued Rust removals can settle.
+    // The empty adapter is reusable; root teardown remains its terminal owner.
+    this.#restoreSceneHooks?.();
+    this.#restoreSceneHooks = undefined;
+    this.#scene = undefined;
+    this.#placeSceneObjects();
   }
 
-  /** @internal Invalidate inherited material state after a TextGroup change. */
+  /** @internal Invalidate inherited material state after a root or TextGroup change; only setters call this. */
   invalidateMaterial(): void {
+    this.#reconcileDirty = true;
     this.#binding?.invalidateMaterial();
+    // A forced re-shape does not pass the planner's dirty observer, so ask the host for the frame here.
+    this.notifyInvalidated();
   }
 
-  /** @internal Release one retiring group from presentation and attributed-error ownership. */
-  retireGroup(group: TextGroup): void {
+  /** @internal Reject host-side mutation while this root owns a staged publication. */
+  assertMutationAllowed(): void {
+    this.#assertActive();
+    this.#services.assertMutationAllowed();
+  }
+
+  /** @internal Release one retiring group from presentation. */
+  retireGroup(): void {
     this.preflightLifecycleMutation();
     this.invalidateMaterial();
-    this.#attributedErrorGroups.delete(group);
   }
 
   /** @internal Measure one root member through the root-owned planner. */
@@ -551,10 +712,23 @@ export class ThreeRootHost {
     return this.#rootBinding().glyphPlacements(text);
   }
 
+  /** @internal Query desired columns and their drawn origins without building placement objects. */
+  glyphOrigins(text: THREE.Object3D): GlyphOrigins | undefined {
+    if (this.#disposed) return undefined;
+    this.#assertMember(text);
+    return this.#rootBinding().glyphOrigins(text);
+  }
+
   /** @internal Borrow one root member's positioned layout for a synchronous callback. */
   readGlyphs<Result>(text: THREE.Object3D, read: (glyphs: BorrowedGlyphLayout) => Result): Result {
     this.#assertMember(text);
     return this.#rootBinding().readGlyphs(text, read);
+  }
+
+  /** @internal The editing queries of one root member. */
+  editing(text: THREE.Object3D): TextEditingQueries {
+    this.#assertMember(text);
+    return this.#rootBinding().editing(text);
   }
 
   /** @internal Return the publication-facing view after authenticating root membership. */
@@ -569,8 +743,50 @@ export class ThreeRootHost {
     const scene = nearestScene(text);
     if (scene === this.#scene && (scene === undefined || this.#renderObject.parent === scene)) return;
     this.#services.invalidate();
-    const texts = this.#renderMembers();
-    if (this.#bindScene(texts)) this.#commitTraversal(false);
+    if (this.#bindScene()) this.#commitTraversal(false);
+  }
+
+  /** @internal Whether a traversed Text must re-observe its host tree before the next publication. */
+  get reconcileDirty(): boolean {
+    return this.#reconcileDirty;
+  }
+
+  /** @internal A reconciliation input that Three exposes only as a plain property changed. */
+  markReconcileDirty(): void {
+    this.#reconcileDirty = true;
+  }
+
+  /** @internal A Text or one of its ancestors was reparented without a registration change. */
+  markTreeDirty(): void {
+    this.#onTreeChange();
+  }
+
+  /** @internal A committed placement moved one Text without a renderer publication of its transform. */
+  queueTransform(text: THREE.Object3D): void {
+    if (this.#scene === undefined) this.#fullTransformSync = true;
+    else this.#dirtyTransforms.push(text);
+  }
+
+  /** @internal One traversed Text observed a new world matrix or own visibility. */
+  transformChanged(text: THREE.Object3D): void {
+    if (this.#scene === undefined) {
+      // No traversal will flush a list; the next bound publication synchronizes every transform.
+      this.#fullTransformSync = true;
+      reconciler.transformFlushed(text);
+      return;
+    }
+    if (!this.#publishesBeforeLateTexts) {
+      this.#dirtyTransforms.push(text);
+      return;
+    }
+    // This Text may be traversed after the publication object, whose flush has then already run this frame.
+    reconciler.transformFlushed(text);
+    try {
+      this.#binding?.syncTransforms(true, [{ transform: text }]);
+    } catch {
+      // The next traversal repeats the synchronization for every member and attributes its failure.
+      this.#fullTransformSync = true;
+    }
   }
 
   /** @internal Publish directly observed TextGroup presentation and synchronize its retained draw scope. */
@@ -596,7 +812,7 @@ export class ThreeRootHost {
   /** @internal Render-active members plus the one Text whose detached layout is being queried. */
   queryMembers(text: Text<RasterFormatMetadata>): readonly Text<RasterFormatMetadata>[] {
     // Queries may reenter from synchronous Three event listeners while a live traversal borrows the shared scratch.
-    const members = this.#renderMembers([]);
+    const members = [...this.#renderMembers()];
     if (nearestScene(text) === undefined) members.push(text);
     return members;
   }
@@ -607,36 +823,109 @@ export class ThreeRootHost {
     this.#publicationCycleActive = true;
     this.#deferredTraversalFailure = undefined;
     const texts = this.#renderMembers();
-    this.#needsInitialTransformSync ||= this.#bindScene(texts);
+    this.#needsInitialTransformSync ||= this.#bindScene();
     if (texts.length === 0) {
       if (this.#binding === undefined) {
         this.#finishPublicationCycle();
         return false;
       }
-      this.#binding.reconcile([]);
-    } else {
+      if (this.#reconcileDirty) this.#binding.reconcile([]);
+    } else if (this.#reconcileDirty || this.#binding === undefined) {
+      // A clean root already staged every member through its setter; only a changed input needs the full pass.
       this.#rootBinding().reconcile(texts);
     }
+    // The binding now restates every input this pass observed; a later change marks the root again.
+    this.#reconcileDirty = false;
     const prepared = this.#binding?.prepareShape() ?? false;
     if (prepared === false) this.#finishPublicationCycle();
+    const exceeded = this.#binding?.capacityExceeded;
+    if (exceeded === undefined) this.#capacityReported = false;
+    else if (!this.#capacityReported) {
+      // A fixed capacity is a policy the author chose, not a failure of any text: say so once, at the root.
+      this.#capacityReported = true;
+      this.#deferRenderFailure(
+        new RangeError(
+          `Three root ${this.name === undefined ? '(unnamed)' : JSON.stringify(this.name)} capacity is fixed at ${String(exceeded.size)} text units and ${String(exceeded.required)} are needed; nothing new is drawn until it fits`,
+        ),
+      );
+    }
     return prepared;
+  }
+
+  /** @internal Resolve anchors once this root's paragraphs are prepared, before its publication is staged. */
+  resolvePreparedAnchors(): void {
+    const binding = this.#binding;
+    if (binding === undefined) return;
+    binding.resolvePreparedAnchors();
+    this.#reportRefusals(binding.refusals());
+  }
+
+  /**
+   * Defers each refused preparation once: the text draws nothing, its siblings publish as usual, and the refusal,
+   * whose message quotes the text, is thrown from the end of the render. A refusal ends when the text's input
+   * changes; refused again after that, it is a new failure.
+   */
+  #reportRefusals(refusals: ReadonlyMap<Text<RasterFormatMetadata>, unknown>): void {
+    for (const text of this.#refusedTexts.keys()) {
+      if (!refusals.has(text)) this.#refusedTexts.delete(text);
+    }
+    for (const [text, refusal] of refusals) {
+      if (Object.is(this.#refusedTexts.get(text), refusal)) continue;
+      this.#refusedTexts.set(text, refusal);
+      this.#deferRenderFailure(refusal);
+    }
+  }
+
+  /**
+   * @internal Runs each text's `onLayout` whose summary is new, after every root is prepared and before any is
+   * published. Every due callback runs and the frame publishes; an exception a callback threw is the
+   * application's own and is thrown from the end of the render, after the frame was drawn.
+   */
+  runLayoutPhase(): void {
+    const binding = this.#binding;
+    if (binding === undefined) return;
+    for (const [text, layout] of binding.layoutsToNotify()) {
+      if (text.disposed) continue;
+      this.#layoutCallbacksRan = true;
+      try {
+        text.onLayout?.(text, layout);
+      } catch (error) {
+        this.#deferRenderFailure(layoutCallbackFailure(text.text, error));
+      }
+    }
+  }
+
+  /** @internal Makes the next frame run its layout phase although no text changed. */
+  requestLayoutPhase(): void {
+    try {
+      this.#services.invalidate();
+    } catch {
+      // Inside a publication or the layout phase the root cannot be invalidated; the next change runs the phase.
+    }
+  }
+
+  /** @internal A setter left this root needing a frame. */
+  notifyInvalidated(): void {
+    try {
+      this.onInvalidate?.();
+    } catch {
+      // A frame request that fails must not turn a setter into a throw.
+    }
   }
 
   /** @internal Apply adapter bookkeeping after this root's renderer accepts its command buffer. */
   acceptShape(): void {
     try {
       this.#binding?.acceptShape();
-      const texts = this.#renderMembers();
+      // The failure is thrown from this settlement, so the engine call that published reports it.
       const publicationFailure = this.#renderer.takePublicationFailure() ?? this.#deferredTraversalFailure;
-      if (publicationFailure === undefined) this.#clearErrors(texts);
-      else this.#reportError(publicationFailure.error, texts, true);
       if (this.#needsInitialTransformSync) {
         try {
-          this.#syncTransforms(false, texts);
+          this.#syncTransforms(false);
           this.#needsInitialTransformSync = false;
         } catch (error) {
           if (publicationFailure === undefined) throw error;
-          // Initial synchronization cannot replace the accepted publication failure already attributed above.
+          // Initial synchronization cannot replace the accepted publication failure thrown below.
         }
       }
       if (publicationFailure !== undefined) throw publicationFailure.error;
@@ -645,21 +934,22 @@ export class ThreeRootHost {
     }
   }
 
-  /** @internal Preserve the last accepted draw state and attribute this root's rejected shape. */
-  rejectShape(error: unknown): void {
+  /** @internal Preserve the last accepted draw state after this root's rejected shape; the engine throws it. */
+  rejectShape(): void {
     try {
       this.#renderer.takePublicationFailure();
       this.#binding?.rejectShape();
-      this.#reportError(error, this.#renderMembers());
     } finally {
       this.#finishPublicationCycle();
     }
   }
 
+  /** Synchronizes every retained transform; the per-frame path is {@link #flushTransforms}. */
   #syncTransforms(
     worldMatricesCurrent: boolean,
     texts: readonly Text<RasterFormatMetadata>[] = this.#renderMembers(),
   ): void {
+    this.#fullTransformSync = true;
     const traversalParent = worldMatricesCurrent ? this.#renderObject.parent : null;
     const pendingBranches =
       traversalParent === null ? undefined : followingSiblingBranches(this.#renderObject, traversalParent);
@@ -675,88 +965,115 @@ export class ThreeRootHost {
     }
     this.#renderObject.updateMatrixWorldWithoutCommit(true);
     this.#binding?.syncTransforms(worldMatricesCurrent);
+    this.#clearDirtyTransforms();
+    // Every member was just synchronized from its current world matrix, so its next visit has nothing to report.
+    for (let index = 0; index < texts.length; index += 1) reconciler.transformSynchronized(texts[index]!);
+    this.#fullTransformSync = false;
   }
 
-  #commitTraversal(worldMatricesCurrent: boolean): void {
-    if (this.#disposed) return;
-    const texts = this.#renderMembers();
-    try {
-      if (this.#binding?.needsReconcile(texts) === true) this.#services.invalidate();
-    } catch (error) {
-      if (!this.#ownsTraversalFailure(error)) this.#reportError(error, texts);
+  /** Synchronizes only what a traversal observed changing; an unchanged frame touches no Text. */
+  #flushTransforms(worldMatricesCurrent: boolean, texts: readonly Text<RasterFormatMetadata>[]): void {
+    const ancestorsChanged = this.#observeAncestors();
+    const binding = this.#binding;
+    if (worldMatricesCurrent) {
+      const parent = this.#renderObject.parent;
+      this.#publishesBeforeLateTexts =
+        parent !== null && parent.children[parent.children.length - 1] !== this.#renderObject;
+    }
+    if (!worldMatricesCurrent || this.#fullTransformSync || ancestorsChanged || binding?.pollsTransforms === true) {
+      this.#syncTransforms(worldMatricesCurrent, texts);
       return;
     }
+    const dirty = this.#dirtyTransforms;
+    if (dirty.length === 0) return;
+    this.#fullTransformSync = true;
+    binding?.syncTransforms(
+      true,
+      dirty.map((transform) => ({ transform })),
+    );
+    this.#clearDirtyTransforms();
+    this.#fullTransformSync = false;
+  }
+
+  #clearDirtyTransforms(): void {
+    const dirty = this.#dirtyTransforms;
+    for (let index = 0; index < dirty.length; index += 1) reconciler.transformFlushed(dirty[index]!);
+    dirty.length = 0;
+  }
+
+  /** Polls the plain-property inputs shared by every member: ancestor visibility and the publication frame. */
+  #observeAncestors(): boolean {
+    let changed = false;
+    const ancestors = this.#trackedAncestors;
+    for (let index = 0; index < ancestors.length; index += 1) {
+      const tracked = ancestors[index]!;
+      const visible = tracked.node.visible;
+      if (tracked.visible === visible) continue;
+      tracked.visible = visible;
+      changed = true;
+    }
+    return observeMatrix(this.#renderObject.matrixWorld.elements, this.#renderObjectWorld) || changed;
+  }
+
+  #commitTraversal(worldMatricesCurrent: boolean, sceneTraversal = false): void {
+    if (this.#disposed || (this.#resynchronizing && !sceneTraversal)) return;
+    // Left behind in a Scene this root no longer draws into, the publication object waits to leave and publishes nothing.
+    if (sceneTraversal && !this.#placedInScene()) return;
+    const texts = this.#renderMembers();
+    if (this.#reconcileDirty) {
+      try {
+        if (!this.#services._isShapeQueued()) {
+          if (this.#binding?.needsReconcile(texts) === true) this.#services.invalidate();
+          // The binding matches every observed input; later traversals skip the scan until one changes.
+          else this.#reconcileDirty = this.#membersDirty;
+        }
+      } catch (error) {
+        this.#traversalFailed(error);
+        return;
+      }
+    }
+    // A nested shadow or pass render only needs current transforms; the frame was published by the outer one.
+    if (sceneTraversal && this.#renderDepth > 0) {
+      try {
+        this.#flushTransforms(worldMatricesCurrent, texts);
+      } catch (error) {
+        this.#traversalFailed(error);
+      }
+      return;
+    }
+    this.#traversalPublishing = sceneTraversal;
     try {
-      glyph.shape();
-    } catch {
-      // Every participating root received its attributed error before the global call threw.
+      publishGlyphFrame();
+    } catch (error) {
+      // Every participating root has settled its failure; the render that published throws it.
+      this.#deferRenderFailure(error);
+    } finally {
+      this.#traversalPublishing = false;
     }
     try {
-      this.#syncTransforms(worldMatricesCurrent, texts);
+      this.#resynchronizeAfterLayout();
+      this.#flushTransforms(worldMatricesCurrent, texts);
     } catch (error) {
-      if (!this.#ownsTraversalFailure(error)) this.#reportError(error, texts);
+      this.#traversalFailed(error);
     }
   }
 
-  #ownsTraversalFailure(error: unknown): boolean {
-    if (!this.#publicationCycleActive) return false;
-    this.#deferredTraversalFailure ??= { error };
-    return true;
+  /** A traversal failure inside a publication cycle is that publication's; outside one, the render throws it. */
+  #traversalFailed(error: unknown): void {
+    if (this.#publicationCycleActive) {
+      this.#deferredTraversalFailure ??= { error };
+      return;
+    }
+    this.#deferRenderFailure(error);
+  }
+
+  #deferRenderFailure(error: unknown): void {
+    this.#renderFailures.defer(error);
   }
 
   #finishPublicationCycle(): void {
     this.#publicationCycleActive = false;
     this.#deferredTraversalFailure = undefined;
-  }
-
-  #reportError(error: unknown, texts: readonly Text<RasterFormatMetadata>[], publicationAccepted = false): void {
-    // The outer failure owns state and notifications until its attribution finishes.
-    if (this.#errorAttributionActive) return;
-    this.#errorAttributionActive = true;
-    try {
-      const participants = [...texts];
-      const groups = new Set<TextGroup>();
-      for (const text of participants) {
-        for (let parent = text.parent; parent !== null; parent = parent.parent) {
-          if (parent instanceof TextGroup && !parent.disposed) groups.add(parent);
-        }
-      }
-      for (const group of this.#attributedErrorGroups) {
-        if (!groups.has(group)) textGroupErrors.clearError(group);
-      }
-      const textNotifications = participants.filter((text) => reconciler.setError(text, error, publicationAccepted));
-      const groupNotifications = [...groups].filter((group) =>
-        textGroupErrors.setError(group, error, publicationAccepted),
-      );
-      this.#attributedErrorGroups.clear();
-      for (const group of groups) this.#attributedErrorGroups.add(group);
-      for (const text of textNotifications) {
-        try {
-          reconciler.notifyError(text, error);
-        } catch {
-          // Error notification cannot replace the renderer failure it reports.
-        }
-      }
-      for (const group of groupNotifications) {
-        try {
-          textGroupErrors.notifyError(group, error);
-        } catch {
-          // Error notification cannot replace the renderer failure it reports.
-        }
-      }
-    } finally {
-      this.#errorAttributionActive = false;
-    }
-  }
-
-  #clearErrors(texts: readonly Text<RasterFormatMetadata>[]): void {
-    for (const text of texts) reconciler.clearError(text);
-    this.#clearAttributedErrorGroups();
-  }
-
-  #clearAttributedErrorGroups(): void {
-    for (const group of this.#attributedErrorGroups) textGroupErrors.clearError(group);
-    this.#attributedErrorGroups.clear();
   }
 
   #rootBinding(): ThreeRootPublication {
@@ -786,33 +1103,235 @@ export class ThreeRootHost {
     return current === scene && scene.visible;
   }
 
-  #bindScene(texts: readonly Text<RasterFormatMetadata>[]): boolean {
-    let scene: THREE.Scene | undefined;
-    for (const text of texts) {
-      const candidate = nearestScene(text);
-      if (candidate === undefined) continue;
-      if (scene !== undefined && candidate !== scene) {
-        throw new Error(
-          `Three root ${JSON.stringify(this.name)} spans more than one Scene; select a different handle root for each Scene`,
-        );
-      }
-      scene = candidate;
+  #bindScene(): boolean {
+    this.#renderMembers();
+    if (this.#memberSceneConflict) {
+      throw new Error(
+        `Three root ${JSON.stringify(this.name)} spans more than one Scene; select a different handle root for each Scene`,
+      );
     }
+    const scene = this.#memberScene ?? this.#attachedScene;
     if (scene === this.#scene && (scene === undefined || this.#renderObject.parent === scene)) return false;
-    this.#renderObject.removeFromParent();
+    // Moving the private publication and preparation objects is not a member change.
+    const membersDirty = this.#membersDirty;
+    this.#restoreSceneHooks?.();
+    this.#restoreSceneHooks = undefined;
     this.#scene = scene;
-    if (scene !== undefined) {
-      scene.add(this.#renderObject);
-    }
+    this.#placeSceneObjects();
+    if (scene !== undefined) this.#restoreSceneHooks = this.#countRenders(scene);
+    this.#membersDirty = membersDirty;
     return scene !== undefined;
   }
 
-  #renderMembers(members: Text<RasterFormatMetadata>[] = this.#renderMemberScratch): Text<RasterFormatMetadata>[] {
-    members.length = 0;
-    for (const text of this.#texts) {
-      if (text instanceof Text && !text.disposed && nearestScene(text) !== undefined) members.push(text);
+  /**
+   * Puts the publication and preparation objects under the bound Scene. Both are appended, which never moves a child a
+   * traversal has yet to visit. Removing them shortens the list a traversal may be iterating, so during one they stay
+   * where they are, inert because they are no longer under the bound Scene, and leave once it has returned.
+   */
+  #placeSceneObjects(): void {
+    const scene = this.#scene ?? null;
+    let deferred = false;
+    for (const object of [this.#renderObject, this.#prepareObject]) {
+      if (object.parent === scene) continue;
+      if (object.parent !== null) {
+        if (sceneTraversalDepth > 0) {
+          deferred = true;
+          continue;
+        }
+        object.removeFromParent();
+      }
+      scene?.add(object);
     }
-    return members;
+    if (!deferred || this.#placementPending) {
+      this.#placementPending = deferred;
+      return;
+    }
+    this.#placementPending = true;
+    queueMicrotask(() => {
+      if (!this.#placementPending) return;
+      this.#placementPending = false;
+      this.#placeSceneObjects();
+    });
+  }
+
+  /** Whether the private objects sit under the bound Scene, rather than waiting to leave a Scene the root left. */
+  #placedInScene(): boolean {
+    return this.#scene !== undefined && this.#renderObject.parent === this.#scene;
+  }
+
+  /** @internal Names the Scene before a traversal discovers it, so the first frame is prepared at its front. */
+  attach(scene: THREE.Scene): void {
+    this.#assertActive();
+    this.#attachedScene = scene;
+    if (this.#scene === undefined) this.#bindScene();
+    this.#keepPrepareObjectFirst();
+  }
+
+  /**
+   * `Scene.add` appends, and sorting or re-parenting can move a child; the preparation object belongs at index 0.
+   * It moves only outside a traversal or while it is the child being visited, because moving it then shifts no
+   * child the traversal has yet to reach.
+   */
+  #keepPrepareObjectFirst(): boolean {
+    const children = this.#scene?.children;
+    if (children === undefined || children[0] === this.#prepareObject) return false;
+    const index = children.indexOf(this.#prepareObject);
+    if (index === -1) return false;
+    const followedPublication = children.indexOf(this.#renderObject) < index;
+    children.splice(index, 1);
+    children.unshift(this.#prepareObject);
+    return followedPublication;
+  }
+
+  /**
+   * Counts the renders in progress on a Scene. A renderer traverses the Scene before `onBeforeRender` and runs
+   * shadow and pass renders between it and `onAfterRender`, so a traversal seen at depth above zero belongs to
+   * a nested render: it synchronizes transforms and neither prepares nor publishes. The outermost
+   * `onAfterRender` is where this root throws what the render found: Three calls it after restoring its render
+   * target and drawing the frame, where a throw from inside the traversal would leave the renderer drawing into
+   * its internal output target.
+   *
+   * Three does not call `onAfterRender` when a render throws after `onBeforeRender` (a draw's own
+   * `onBeforeRender`, a material that fails to build, another hook on this Scene), so the count is not trusted
+   * past the synchronous call that raised it: the first `onBeforeRender` of a task queues a microtask that
+   * returns it to zero. A microtask cannot run inside a render, so it never ends a nesting still in progress.
+   *
+   * `compileAsync` also calls `onBeforeRender`, after its traversal, but never `onAfterRender` and never a draw's
+   * `onBeforeRender`. It is not counted, as it renders nothing a traversal could be nested in; and the compiling
+   * renderer is registered as a holder of the storage of every draw in the compiled object, since compiling may
+   * allocate it. That includes draws outside this root, such as a `split()` copy, which no root's draws would
+   * otherwise name.
+   */
+  #countRenders(scene: THREE.Scene): () => void {
+    const before = scene.onBeforeRender;
+    const after = scene.onAfterRender;
+    const host = this;
+    const counted = {
+      onBeforeRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
+        const [renderer, compiled] = parameters;
+        if (compiling(renderer)) {
+          compiled.traverse((object) => trackDrawRenderer(object, renderer));
+        } else {
+          host.#renderDepth += 1;
+          if (!host.#renderDepthExpires) {
+            host.#renderDepthExpires = true;
+            queueMicrotask(host.#expireRenderDepth);
+          }
+        }
+        before.apply(this, parameters);
+      },
+      onAfterRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onAfterRender']>): void {
+        host.#renderDepth = Math.max(0, host.#renderDepth - 1);
+        after.apply(this, parameters);
+        // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
+        if (host.#renderDepth === 0) host.#renderFailures.throwFound();
+      },
+    };
+    scene.onBeforeRender = counted.onBeforeRender;
+    scene.onAfterRender = counted.onAfterRender;
+    return () => {
+      if (scene.onBeforeRender === counted.onBeforeRender) scene.onBeforeRender = before;
+      if (scene.onAfterRender === counted.onAfterRender) scene.onAfterRender = after;
+      host.#renderDepth = 0;
+    };
+  }
+
+  /** The front of a traversal: prepare every dirty text and run layout callbacks before any matrix is computed. */
+  #prepareTraversal(): void {
+    if (this.#disposed || !this.#placedInScene()) return;
+    // Visited after the publication object, this traversal has already prepared and published its frame.
+    if (this.#keepPrepareObjectFirst() || this.#renderDepth > 0) return;
+    this.prepareFrame();
+    // No matrix of this traversal is computed yet, so whatever the callbacks moved is seen as it goes.
+    this.#layoutCallbacksRan = false;
+  }
+
+  /** @internal Prepares for a frame this root will render; the render throws what preparation found. */
+  prepareFrame(): void {
+    try {
+      prepareGlyphFrame();
+    } catch (error) {
+      // Every participating root has settled its failure; it stays dirty and is prepared again by the next frame.
+      this.#deferRenderFailure(error);
+    }
+  }
+
+  /**
+   * Layout callbacks that ran after the traversal began (the first frame of a Scene nobody named with `attach`,
+   * or a preparation object that is not first) may have moved objects whose matrices this traversal already
+   * computed. The Scene's matrices are computed once more, so the frame draws what the callbacks wrote.
+   */
+  #resynchronizeAfterLayout(): void {
+    if (!this.#layoutCallbacksRan) return;
+    this.#layoutCallbacksRan = false;
+    const scene = this.#scene;
+    if (scene === undefined || this.#resynchronizing) return;
+    this.#resynchronizing = true;
+    this.#renderDepth += 1;
+    try {
+      scene.updateMatrixWorld(true);
+    } finally {
+      this.#renderDepth -= 1;
+      this.#resynchronizing = false;
+    }
+  }
+
+  #renderMembers(): readonly Text<RasterFormatMetadata>[] {
+    if (this.#membersDirty) this.#refreshMembers();
+    return this.#renderMemberCache;
+  }
+
+  /**
+   * Re-reads which registered Texts sit beneath a Scene and listens on every node of their ancestor chains.
+   * Three reports each reparenting as `added`/`removed` on the moved node, so a quiet tree keeps this result.
+   */
+  #refreshMembers(): void {
+    const previous = this.#tracked;
+    const tracked = new Map<THREE.Object3D, TrackedNode>();
+    const ancestors: TrackedNode[] = [];
+    const members: Text<RasterFormatMetadata>[] = [];
+    let scene: THREE.Scene | undefined;
+    let conflict = false;
+    for (const text of this.#texts) {
+      if (!(text instanceof Text) || text.disposed) continue;
+      const memberScene = trackAncestry(text, tracked, ancestors);
+      if (memberScene === undefined) continue;
+      members.push(text);
+      if (scene !== undefined && memberScene !== scene) conflict = true;
+      scene = memberScene;
+    }
+    for (const node of tracked.keys()) {
+      if (previous.has(node)) continue;
+      node.addEventListener('added', this.#onTreeChange);
+      node.addEventListener('removed', this.#onTreeChange);
+    }
+    for (const node of previous.keys()) {
+      if (!tracked.has(node)) this.#unlisten(node);
+    }
+    this.#tracked = tracked;
+    this.#trackedAncestors = ancestors;
+    this.#renderMemberCache = members;
+    this.#memberScene = scene;
+    this.#memberSceneConflict = conflict;
+    this.#membersDirty = false;
+    // Visibility baselines restart with the new chains.
+    this.#fullTransformSync = true;
+  }
+
+  #unlisten(node: THREE.Object3D): void {
+    node.removeEventListener('added', this.#onTreeChange);
+    node.removeEventListener('removed', this.#onTreeChange);
+  }
+
+  #untrackAll(): void {
+    for (const node of this.#tracked.keys()) this.#unlisten(node);
+    this.#tracked = new Map();
+    this.#trackedAncestors = [];
+    this.#renderMemberCache = [];
+    this.#memberScene = undefined;
+    this.#memberSceneConflict = false;
+    this.#clearDirtyTransforms();
+    this.#membersDirty = true;
   }
 
   #assertMember(text: THREE.Object3D): asserts text is Text<RasterFormatMetadata> {
@@ -844,12 +1363,20 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       update: (text, update) => text.#applyUpdate(update, false),
       root: (text) => text.#root,
       markCommitted: (text, revision) => text.#markCommitted(revision),
-      publishMeasurement: (text, measurement) => text.#setBoundingBox(measurement),
+      boundsRequested: (text) => text.#boundingBoxState !== 'unrequested',
+      publishMeasurement: (text, measurement) => {
+        // Only a Text whose bounding box was read keeps it current; measuring alone does not ask for bounds.
+        if (text.#boundingBoxState !== 'unrequested') text.#setBoundingBox(measurement);
+      },
       bind: (text, binding, group) => text.#bind(binding, group),
       unbindFrom: (text, binding) => text.#unbindFrom(binding),
-      setError: (text, error, publicationAccepted) => text.#setError(error, publicationAccepted),
-      notifyError: (text, error) => text.#notifyError(error),
-      clearError: (text) => text.#clearError(),
+      transformFlushed: (text) => {
+        if (#transformQueued in text) text.#transformQueued = false;
+      },
+      transformSynchronized: (text) => {
+        observeMatrix(text.matrixWorld.elements, text.#observedWorld);
+        text.#observedVisible = text.visible;
+      },
     };
   }
 
@@ -862,10 +1389,36 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #textGroup: TextGroup | undefined;
   #desiredRevision = 0;
   #committedRevision = -1;
-  #boundingBoxCurrent = false;
+  #boundingBoxState: 'unrequested' | 'dirty' | 'current' = 'unrequested';
   #disposed = false;
-  #errorState: AttributedErrorState = noAttributedError;
-  onError: ((error: unknown) => void) | undefined;
+  /** World matrix, own visibility, parent and render order as of the last traversal that reported them. */
+  readonly #observedWorld = new Float64Array(16);
+  #observedVisible = true;
+  #observedParent: THREE.Object3D | null = null;
+  #observedRenderOrder = 0;
+  #observedFrustumCulled = true;
+  #transformQueued = false;
+  #onLayout: TextLayoutCallback | undefined;
+
+  /**
+   * Called with this text and what `measure()` returns, after the text is first prepared and whenever that
+   * summary changes, before the frame that draws it: position other objects from it here and the first frame is
+   * exact. It runs in the frame or in `glyph.prepare()`, never from a read, and not for a change of colour or
+   * transform. It may read anything and write transforms, visibility, colour, opacity and material; writing a
+   * layout input of any text throws `GlyphLayoutPhaseError` from that setter.
+   */
+  get onLayout(): TextLayoutCallback | undefined {
+    return this.#onLayout;
+  }
+
+  set onLayout(value: TextLayoutCallback | undefined) {
+    if (value !== undefined && typeof value !== 'function') throw new TypeError('Text onLayout must be a function');
+    const began = this.#onLayout === undefined && value !== undefined;
+    this.#onLayout = value;
+    this.#binding?.observeLayout(this.#root.member(this), value !== undefined);
+    // A callback installed on text that is already drawn is told its current layout by the next frame.
+    if (began && this.#binding !== undefined) this.#root.requestLayoutPhase();
+  }
 
   /** Ordinary applications construct Text through `handle.createText()`. */
   constructor(
@@ -878,12 +1431,15 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     if (token !== threeTextConstructionToken) {
       throw new TypeError('Three Text must be created with handle.createText() or an R3F Text component');
     }
+    registerCullingScope(this);
     const host = threeRootHosts.get(root);
     if (host === undefined) {
       throw new TypeError('Three Text must be created by a Glyph Three root');
     }
+    host.assertMutationAllowed();
     assertNoRawSpans(properties, 'Text properties');
-    const desired = normalizeDesired(properties);
+    const desired = validatingInput([], () => normalizeDesired(properties));
+    validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
     this.#ownedFonts = ownedFonts;
     this.#desired = desired;
     this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
@@ -903,10 +1459,6 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   get disposed(): boolean {
     return this.#disposed;
   }
-  get error(): unknown {
-    const state = this.#effectiveErrorState();
-    return state.present ? state.error : undefined;
-  }
   get gpuBytes(): number {
     return this.#binding?.gpuBytes ?? 0;
   }
@@ -923,6 +1475,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   set font(value: FontSelection<Format>) {
     this.set({ font: value });
   }
+  /** The text exactly as it was assigned. A lone surrogate in it is drawn as U+FFFD. */
   get text(): string {
     return this.#desired.text;
   }
@@ -972,7 +1525,17 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     this.#applyUpdate(update, true);
   }
 
+  /** Every value a setter refuses is a `GlyphInputError`; one the validators did not place names the property written. */
   #applyUpdate(update: TextUpdate<Format>, preserveExplicitPublication: boolean): boolean {
+    try {
+      return this.#applyValidUpdate(update, preserveExplicitPublication);
+    } catch (error) {
+      const keys = typeof update === 'object' && update !== null ? Object.keys(update) : [];
+      throw glyphInputError(keys.length === 1 ? keys : [], error);
+    }
+  }
+
+  #applyValidUpdate(update: TextUpdate<Format>, preserveExplicitPublication: boolean): boolean {
     this.#assertActive();
     if (typeof update !== 'object' || update === null || Array.isArray(update)) {
       throw new TypeError('Text update must be an object');
@@ -989,41 +1552,47 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     ) {
       return false;
     }
+    this.#root.assertMutationAllowed();
     const next =
       updateKeys.length === 1 && updateKeys[0] === 'text' && typeof update.text === 'string'
         ? replaceDesiredString(this.#desired, update.text)
         : normalizeDesired({ ...this.#desired, ...replacedContent(update) } as TextProperties<Format>, this.#desired);
+    if (next.text !== this.#desired.text) {
+      validatingInput(['text'], () => this.#root.services.assertTextUnits(next.text));
+    }
     if (
       (!preserveExplicitPublication || (!Object.hasOwn(update, 'font') && !Object.hasOwn(update, 'material'))) &&
       sameDesiredTextState(this.#desired, next)
     ) {
       return false;
     }
+    // Refused before anything is recorded: the text keeps the value its layout callback was told about.
+    if (this.#root.services.layoutPhaseActive && changesDesiredLayout(this.#desired, next)) {
+      throw new GlyphLayoutPhaseError(LAYOUT_PHASE_WRITE_MESSAGE);
+    }
     const nextRevision = checkedNextRevision(this.#desiredRevision);
-    this.#binding?.stageUpdate(this.#root.member(this), next, nextRevision);
+    const staged = this.#binding?.stageUpdate(this.#root.member(this), next, nextRevision);
+    const failure = staged?.failure;
     this.#desired = next;
     this.#desiredRevision = nextRevision;
+    // An update its binding did not stage waits for the next reconciliation.
+    if (staged?.staged !== true) this.#root.markReconcileDirty();
     this.#boundingBox.makeEmpty();
-    this.#boundingBoxCurrent = false;
+    if (this.#boundingBoxState !== 'unrequested') this.#boundingBoxState = 'dirty';
+    if (failure !== undefined) throw failure.error;
     return true;
   }
 
-  /** Measures desired paragraph-local layout (+X right, +Y down), unanchored; `anchorOffset` is separate metadata. A cache miss may synchronously incur font/measure lookup work. */
+  /** Measures the desired layout, preparing this paragraph first when a setter left it dirty, in unanchored paragraph-local coordinates (+X right, +Y down); `anchorOffset` is separate metadata. */
   measure(): ParagraphLayoutSummary {
     this.#assertActive();
-    const text = this;
-    const measurement = this.#root.measurement(text);
-    this.#setBoundingBox(measurement);
-    return measurement;
+    return this.#root.measurement(this);
   }
 
-  /** Copies desired glyph/line columns on every call in unanchored paragraph-local coordinates (+X right, +Y down). No render is required; a cache miss may incur lookup work. */
+  /** Copies desired glyph and line columns from current preparation in unanchored paragraph-local coordinates (+X right, +Y down). */
   glyphs(): GlyphLayoutInspection {
     this.#assertActive();
-    const text = this;
-    const inspection = this.#root.inspection(text);
-    this.#setBoundingBox(inspection);
-    return inspection;
+    return this.#root.inspection(this);
   }
 
   /** Reads desired unanchored paragraph-local glyphs (+X right, +Y down) without copying the full layout. The view expires on callback return. */
@@ -1034,9 +1603,12 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   commitState(): TextCommitState {
     if (this.#disposed || this.parent === null) return { status: 'unbound' };
-    const error = this.#effectiveErrorState();
-    if (error.present && !error.publicationAccepted) return { status: 'failed', error: error.error };
-    if (this.#binding === undefined || this.#committedRevision !== this.#desiredRevision) {
+    const binding = this.#binding;
+    if (
+      binding === undefined ||
+      this.#committedRevision !== this.#desiredRevision ||
+      binding.refused(this.#root.member(this))
+    ) {
       return { status: 'pending' };
     }
     return { status: 'committed', revision: this.#committedRevision };
@@ -1044,7 +1616,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   /** Returns desired ink bounds in Text-local Three coordinates (+X right, +Y up), anchor included; excludes owner/ancestor transforms. */
   computeBoundingBox(): THREE.Box3 {
-    if (!this.#boundingBoxCurrent) this.#setBoundingBox(this.#root.measurementWithInk(this));
+    if (this.#boundingBoxState !== 'current') this.#setBoundingBox(this.#root.measurementWithInk(this));
     return this.#boundingBox;
   }
 
@@ -1055,9 +1627,11 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   /** Synchronously measures desired glyphs in Text-local Three coordinates (+X right, +Y up), anchor included. Uses accepted source geometry when current. */
   measureGlyphs(): readonly ThreeGlyphMeasurement[] | undefined {
-    const placements = this.#glyphPlacements();
-    if (placements === undefined) return undefined;
-    return measureGlyphPlacements(placements, this.#glyphGeometry(placements), placements.layout.anchorOffset);
+    this.#assertActive();
+    const origins = this.#root.glyphOrigins(this);
+    if (origins === undefined) return undefined;
+    const { layout } = origins;
+    return measureGlyphLayout(layout, origins.drawnX, origins.drawnY, this.#glyphGeometry(layout), layout.anchorOffset);
   }
 
   /** Independently copies desired drawable content (excluding blanks) into the same Text-local Three frame (+X right, +Y up), anchor included once. Detached roots keep this object's local transform/pivot. */
@@ -1082,7 +1656,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       text: this.text,
       source,
       anchorOffset: placements.layout.anchorOffset,
-      placements: () => binding.glyphPlacements(source, true)!,
+      layout: copyGlyphLayoutInspection(placements.layout, placements.layout.outlineAt),
       resources: this.#root.rendererResources,
       renderOrderBase: glyphRenderOrderBase,
       copy: (renderer, boundary) => binding.copyGlyphs(source, stableIds, renderer, boundary),
@@ -1119,49 +1693,89 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     }
   }
 
-  #glyphGeometry(placements: GlyphPlacements): ReadonlyMap<number, ThreeGlyphGeometrySource> {
+  #glyphGeometry(layout: GlyphLayoutColumns): ReadonlyMap<number, ThreeGlyphGeometrySource> {
     if (this.commitState().status !== 'committed') return new Map();
-    const sourceByStableId = this.#binding?.glyphGeometry(placements.layout.glyphStableIds);
-    if (sourceByStableId === undefined) return new Map();
+    const sourceByStableId = this.#binding?.glyphGeometry(layout.glyphStableIds);
+    if (sourceByStableId === undefined || sourceByStableId.size === 0) return new Map();
     const sourceByIndex = new Map<number, ThreeGlyphGeometrySource>();
-    for (let index = 0; index < placements.glyphs.length; index += 1) {
-      const stableId = placements.layout.glyphStableIds[index];
+    for (let index = 0; index < layout.glyphCount; index += 1) {
+      const stableId = layout.glyphStableIds[index];
       const source = stableId === undefined ? undefined : sourceByStableId.get(stableId);
       if (source !== undefined) sourceByIndex.set(index, source);
     }
     return sourceByIndex;
   }
 
-  /** Finds the nearest desired caret to logical Text-local coordinates (+X right, +Y down), anchor included; does not publish a frame. */
-  caretAt(x: number, y: number): GlyphCaret | undefined {
-    const placements = this.#glyphPlacements();
-    if (placements === undefined) return undefined;
-    const offset = placements.layout.anchorOffset;
-    return anchoredCaret(placements.caretAt(x - offset.x, y - offset.y), offset);
+  #editing(): TextEditingQueries {
+    this.#assertActive();
+    return this.#root.editing(this);
   }
 
-  /** Resolves a UTF-16 offset to a desired caret in logical Text-local coordinates (+X right, +Y down), anchor included. */
-  caretForOffset(offset: number): GlyphCaret | undefined {
-    const placements = this.#glyphPlacements();
-    return placements === undefined
-      ? undefined
-      : anchoredCaret(placements.caretForOffset(offset), placements.layout.anchorOffset);
+  /** Where the caret of a position is drawn, in logical Text-local coordinates (+X right, +Y down), anchor included. Prepares this paragraph first when a setter left it dirty; does not publish a frame. Throws `TextOffsetError` for an offset that is not on a grapheme boundary of the text. */
+  caret(position: TextPosition): TextCaret {
+    return this.#editing().caret(position);
   }
 
-  /** Returns desired selection rectangles in logical Text-local coordinates (+X right, +Y down), anchor included; does not publish a frame. */
-  selectionRects(start: number, end: number): readonly LayoutBox[] | undefined {
-    const placements = this.#glyphPlacements();
-    return placements === undefined
-      ? undefined
-      : Object.freeze(
-          placements.selectionRects(start, end).map((box) => anchoredBox(box, placements.layout.anchorOffset)),
-        );
+  /** The caret stop nearest a point in logical Text-local coordinates; the point may be between lines or outside the text. */
+  hitTest(point: LayoutPoint): TextPosition {
+    return this.#editing().hitTest(point);
   }
 
+  /** Moves a position one unit: `forward`/`backward` logically, `left`/`right` visually across bidi runs, `up`/`down` by line toward `goalX`. Pass the returned `goalX` to the next vertical move. */
+  move(position: TextPosition, direction: TextDirection, unit: TextUnit, goalX?: number): TextMovement {
+    return this.#editing().move(position, direction, unit, goalX);
+  }
+
+  /** The grapheme, word, sentence or line that contains a position. */
+  boundary(position: TextPosition, unit: TextUnit): TextRange {
+    return this.#editing().boundary(position, unit);
+  }
+
+  /** The rectangles covering `[start, end)` in logical Text-local coordinates: one per run of the range that is contiguous on its line. */
+  rangeRects(start: number, end: number): readonly LayoutBox[] {
+    return this.#editing().rangeRects(start, end);
+  }
+
+  /**
+   * Replaces UTF-16 code units `[start, end)` of the text with `insert`. Both offsets must be grapheme
+   * boundaries of the current text, or `TextOffsetError` is thrown and nothing changes. Spans follow the edit:
+   * inserted text takes the style of the grapheme before it.
+   */
+  replace(start: number, end: number, insert: string): void {
+    if (typeof insert !== 'string') throw new GlyphInputError(['insert'], 'replace() insert must be a string');
+    const range = this.#editing().beginReplace(start, end, insert);
+    const next = replaceInText(this.#desired.text, this.#desired.spans, range, insert);
+    this.set({ text: next.spans.length === 0 ? next.text : next } as unknown as TextUpdate<Format>);
+  }
+
+  /**
+   * Three visits every scene object once per frame, so this is where a Text reports what changed since its last
+   * visit; an unchanged Text does a fixed number of comparisons and no tree walk.
+   */
   override updateMatrixWorld(force?: boolean): void {
     super.updateMatrixWorld(force);
     if (this.#disposed) return;
-    this.#root.observeHostTree(this);
+    const root = this.#root;
+    if (this.parent !== this.#observedParent) {
+      this.#observedParent = this.parent;
+      root.markTreeDirty();
+    }
+    if (this.renderOrder !== this.#observedRenderOrder) {
+      this.#observedRenderOrder = this.renderOrder;
+      root.markReconcileDirty();
+    }
+    if (this.frustumCulled !== this.#observedFrustumCulled) {
+      this.#observedFrustumCulled = this.frustumCulled;
+      cullingScopeChanged(this.frustumCulled);
+    }
+    if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
+    const visible = this.visible;
+    if (observeMatrix(this.matrixWorld.elements, this.#observedWorld) || visible !== this.#observedVisible) {
+      this.#observedVisible = visible;
+      if (this.#transformQueued) return;
+      this.#transformQueued = true;
+      root.transformChanged(this);
+    }
   }
 
   dispose(): void {
@@ -1177,18 +1791,19 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   #setBoundingBox(measurement: ParagraphLayoutSummary): void {
     const bounds = measurement.inkBounds;
+    if (measurement.glyphCount === 0) {
+      this.#boundingBox.makeEmpty();
+      this.#boundingBoxState = 'current';
+      return;
+    }
     if (bounds === undefined) {
-      // Layout-only queries leave ink unknown; only zero glyphs prove an empty box.
-      if (measurement.glyphCount === 0) {
-        this.#boundingBox.makeEmpty();
-        this.#boundingBoxCurrent = true;
-      }
+      // Layout-only queries leave positioned ink unknown.
       return;
     }
     const offset = measurement.anchorOffset;
     this.#boundingBox.min.set(bounds.x + offset.x, -(bounds.y + offset.y + bounds.height), 0);
     this.#boundingBox.max.set(bounds.x + offset.x + bounds.width, -(bounds.y + offset.y), 0);
-    this.#boundingBoxCurrent = true;
+    this.#boundingBoxState = 'current';
   }
 
   #bind(binding: ThreeRootPublication, group: TextGroup | undefined): void {
@@ -1208,25 +1823,6 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     this.#binding = undefined;
     this.#textGroup = undefined;
     binding?.removeText(this.#root.member(this));
-  }
-
-  #effectiveErrorState(): AttributedErrorState {
-    if (this.#errorState.present) return this.#errorState;
-    return this.#textGroup === undefined ? noAttributedError : textGroupErrors.state(this.#textGroup);
-  }
-
-  #setError(error: unknown, publicationAccepted: boolean): boolean {
-    const notify = !this.#errorState.present || !Object.is(this.#errorState.error, error);
-    this.#errorState = { present: true, error, publicationAccepted };
-    return notify;
-  }
-
-  #notifyError(error: unknown): void {
-    this.onError?.(error);
-  }
-
-  #clearError(): void {
-    this.#errorState = noAttributedError;
   }
 
   #assertActive(): void {
@@ -1253,22 +1849,13 @@ const textGroupRoots = new WeakMap<TextGroup, ThreeRootHost>();
 const textPresentations = new WeakMap<Text<RasterFormatMetadata>, TextPresentation>();
 
 export class TextGroup extends THREE.Object3D {
-  static {
-    textGroupErrors = {
-      state: (group) => group.#errorState,
-      setError: (group, error, publicationAccepted) => group.#setError(error, publicationAccepted),
-      notifyError: (group, error) => group.#notifyError(error),
-      clearError: (group) => group.#clearError(),
-    };
-  }
   readonly #pixelSnapping: boolean | undefined;
   readonly #root: ThreeRootHost;
   #batching: TextGroupBatching;
   #material: ThreeTextMaterial | undefined;
   readonly #texts: Text<RasterFormatMetadata>[] = [];
   #disposed = false;
-  #errorState: AttributedErrorState = noAttributedError;
-  onError: ((error: unknown) => void) | undefined;
+  #observedFrustumCulled = true;
 
   /** Ordinary applications construct TextGroup through `handle.createTextGroup()`. */
   constructor(token: typeof threeTextConstructionToken, options: TextGroupOptions, root: object) {
@@ -1278,6 +1865,7 @@ export class TextGroup extends THREE.Object3D {
         'Three TextGroup must be created with handle.createTextGroup() or an R3F TextGroup component',
       );
     }
+    registerCullingScope(this);
     const host = threeRootHosts.get(root);
     if (host === undefined) {
       throw new TypeError('Three TextGroup must be created by a Glyph Three root');
@@ -1315,14 +1903,12 @@ export class TextGroup extends THREE.Object3D {
     this.#assertActive();
     const batching = normalizeTextGroupBatching(value);
     if (this.#batching === batching) return;
+    this.#root.assertMutationAllowed();
     this.#batching = batching;
     this.#root.invalidateMaterial();
   }
   get disposed(): boolean {
     return this.#disposed;
-  }
-  get error(): unknown {
-    return this.#errorState.present ? this.#errorState.error : undefined;
   }
   get gpuBytes(): number {
     return this.#root.gpuBytes;
@@ -1332,6 +1918,7 @@ export class TextGroup extends THREE.Object3D {
   }
   set material(value: ThreeTextMaterial | undefined) {
     this.#assertActive();
+    this.#root.assertMutationAllowed();
     this.#material = value;
     this.#root.invalidateMaterial();
   }
@@ -1357,30 +1944,19 @@ export class TextGroup extends THREE.Object3D {
   override updateMatrixWorld(force?: boolean): void {
     super.updateMatrixWorld(force);
     if (this.#disposed) return;
-    this.#root.observeGroupPresentation(this);
+    if (this.frustumCulled !== this.#observedFrustumCulled) {
+      this.#observedFrustumCulled = this.frustumCulled;
+      cullingScopeChanged(this.frustumCulled);
+    }
+    duringSceneTraversal(() => this.#root.observeGroupPresentation(this));
   }
 
   dispose(): void {
     if (this.#disposed) return;
-    if (!this.#root.disposed) this.#root.retireGroup(this);
-    this.#clearError();
+    if (!this.#root.disposed) this.#root.retireGroup();
     this.#disposed = true;
     textGroupObservations.delete(this);
     textGroupRoots.delete(this);
-  }
-
-  #setError(error: unknown, publicationAccepted: boolean): boolean {
-    const notify = !this.#errorState.present || !Object.is(this.#errorState.error, error);
-    this.#errorState = { present: true, error, publicationAccepted };
-    return notify;
-  }
-
-  #notifyError(error: unknown): void {
-    this.onError?.(error);
-  }
-
-  #clearError(): void {
-    this.#errorState = noAttributedError;
   }
 
   #assertActive(): void {
@@ -1398,6 +1974,9 @@ export class TextGroup extends THREE.Object3D {
 
 interface BoundTextEntry {
   readonly handle: GlyphTextController<RasterFormatMetadata, ThreeMaterialBinding, THREE.Object3D>;
+  textUnits: number;
+  /** Whether the staged state carries flow regions, whose transform objects are polled rather than observed. */
+  flows: boolean;
   stagedRevision: number;
   preparedRevision: number | undefined;
   stagedOrder: number;
@@ -1408,15 +1987,19 @@ interface BoundTextEntry {
   committedRenderOrder: number | undefined;
   committedPresentation: TextPresentation | undefined;
   committedOrder: number | undefined;
+  committedOrderScope: TextGroup | undefined;
   committedOrderRank: number | undefined;
   stagedDesired: DesiredTextState<RasterFormatMetadata>;
   stagedAnchorOffset: LayoutPoint | undefined;
   committedAnchorOffset: LayoutPoint | undefined;
+  /** The summary last handed to this text's layout callback. */
+  notifiedLayout: ParagraphLayoutSummary | undefined;
 }
 
 interface DetachedQueryEntry {
   readonly text: Text<RasterFormatMetadata>;
   readonly entry: BoundTextEntry;
+  readonly pendingMeasurement: boolean;
 }
 
 interface TextPresentation {
@@ -1428,23 +2011,22 @@ interface TextPresentation {
   readonly renderOrder: number;
 }
 
-interface CanonicalInspection {
-  readonly revision: number;
-  readonly value: GlyphLayoutInspection;
-}
-
 class ThreeRootPublication {
   readonly #services: GlyphRootServices<ThreeBindings, void, ThreePublicationBoundary>;
   readonly #root: ThreeRootHost;
   readonly #target: ThreeCommandBufferRenderer;
   readonly #entries = new Map<Text<RasterFormatMetadata>, BoundTextEntry>();
-  readonly #inspections = new Map<Text<RasterFormatMetadata>, CanonicalInspection>();
   readonly #materialBindings = new ThreeMaterialBindingCache();
   #capacity: GlyphBufferCapacity;
+  #textUnits = 0;
   #rendererUpdateRejected = false;
   #capacityExceeded: { readonly required: number; readonly size: number } | undefined;
   #materialInvalidated = false;
   readonly #pendingMeasurements = new Set<Text<RasterFormatMetadata>>();
+  /** Bound texts that have a layout callback. */
+  readonly #layoutTexts = new Set<Text<RasterFormatMetadata>>();
+  /** Entries whose flow regions bring transform objects no Text traversal observes. */
+  #flowEntryCount = 0;
   #detachedQuery: Text<RasterFormatMetadata> | undefined;
   #detachedQueryCache: DetachedQueryEntry | undefined;
   #disposed = false;
@@ -1478,6 +2060,11 @@ class ThreeRootPublication {
     this.#materialInvalidated = true;
   }
 
+  /** Whether every retained transform must be compared each frame instead of only the Texts that reported a change. */
+  get pollsTransforms(): boolean {
+    return this.#flowEntryCount !== 0;
+  }
+
   reconcile(texts: readonly Text<RasterFormatMetadata>[]): void {
     this.#assertActive();
     this.#evictDetachedQueryCache();
@@ -1485,11 +2072,28 @@ class ThreeRootPublication {
     this.#reconcileEntries(texts);
   }
 
+  /** Stages one entering Text after the current members without restating their order. */
+  appendText(text: Text<RasterFormatMetadata>, order: number): void {
+    this.#assertActive();
+    const presentation = resolveTextPresentation(text);
+    const orderScope = presentation.group;
+    this.#stage(
+      text,
+      reconciler.desired(text),
+      reconciler.desiredRevision(text),
+      order,
+      orderScope,
+      orderScope === undefined ? 0 : paragraphOrderRank(text),
+      presentation,
+    );
+    reconciler.bind(text, this, presentation.group);
+  }
+
   #reconcileEntries(
     texts: readonly Text<RasterFormatMetadata>[],
     desired: ReadonlySet<Text<RasterFormatMetadata>> = new Set(texts),
   ): void {
-    for (const text of [...this.#entries.keys()]) {
+    for (const text of this.#entries.keys()) {
       if (!desired.has(text)) this.removeText(text);
     }
     for (let order = 0; order < texts.length; order += 1) {
@@ -1502,7 +2106,14 @@ class ThreeRootPublication {
       if (
         entry === undefined ||
         entry.stagedRevision !== revision ||
-        !sameTextPresentation(entry.stagedPresentation, presentation) ||
+        !sameTextPresentation(
+          entry.stagedPresentation,
+          presentation.group,
+          presentation.batchGroup,
+          presentation.material,
+          presentation.pixelSnapping,
+          presentation.renderOrder,
+        ) ||
         this.#materialInvalidated
       ) {
         this.#stage(text, reconciler.desired(text), revision, order, orderScope, orderRank, presentation);
@@ -1540,7 +2151,14 @@ class ThreeRootPublication {
         entry.stagedOrder !== order ||
         entry.stagedOrderScope !== orderScope ||
         !Object.is(entry.stagedOrderRank, orderRank) ||
-        !sameTextPresentation(entry.stagedPresentation, presentation)
+        !sameTextPresentation(
+          entry.stagedPresentation,
+          presentation.group,
+          presentation.batchGroup,
+          presentation.material,
+          presentation.pixelSnapping,
+          presentation.renderOrder,
+        )
       ) {
         return true;
       }
@@ -1552,13 +2170,13 @@ class ThreeRootPublication {
     text: Text<RasterFormatMetadata>,
     desired: DesiredTextState<RasterFormatMetadata>,
     revision: number,
-  ): void {
+  ): Readonly<{ staged: boolean; failure: { error: unknown } | undefined }> {
     this.#assertActive();
     const entry = this.#entries.get(text);
-    if (entry === undefined) return;
+    if (entry === undefined) return unstagedUpdate;
     const presentation = resolveTextPresentation(text);
     const orderScope = presentation.group;
-    this.#stage(
+    const failure = this.#stage(
       text,
       desired,
       revision,
@@ -1566,7 +2184,9 @@ class ThreeRootPublication {
       orderScope,
       orderScope === undefined ? 0 : paragraphOrderRank(text),
       presentation,
+      true,
     );
+    return failure === undefined ? stagedUpdate : { staged: true, failure };
   }
 
   removeText(text: Text<RasterFormatMetadata>): void {
@@ -1575,7 +2195,6 @@ class ThreeRootPublication {
       if (this.#detachedQuery === text) this.#detachedQuery = undefined;
       this.#pendingMeasurements.delete(text);
       this.#detachedQueryCache = undefined;
-      this.#inspections.delete(text);
       reconciler.unbindFrom(text, this);
       return;
     }
@@ -1590,7 +2209,8 @@ class ThreeRootPublication {
     if (this.#detachedQuery === text) this.#detachedQuery = undefined;
     this.#pendingMeasurements.delete(text);
     this.#entries.delete(text);
-    this.#inspections.delete(text);
+    this.#textUnits -= entry.textUnits;
+    this.#flowEntryCount -= Number(entry.flows);
     reconciler.unbindFrom(text, this);
   }
 
@@ -1628,20 +2248,29 @@ class ThreeRootPublication {
     return result;
   }
 
+  editing(text: Text<RasterFormatMetadata>): TextEditingQueries {
+    this.#assertActive();
+    const entry = this.#queryEntry(text, false);
+    this.#detachedQuery = nearestScene(text) === undefined ? text : undefined;
+    return entry.handle.editing;
+  }
+
   #queryEntry(text: Text<RasterFormatMetadata>, presentationRequired = true): BoundTextEntry {
     const current = this.#entries.get(text);
-    if (
-      current !== undefined &&
-      current.committedRevision >= 0 &&
-      current.stagedRevision === reconciler.desiredRevision(text) &&
-      nearestScene(text) !== undefined
-    ) {
+    if (current !== undefined && current.stagedRevision === reconciler.desiredRevision(text)) {
       // Semantic columns do not depend on renderer material or batching presentation.
       if (!presentationRequired) return current;
       const presentation = resolveTextPresentation(text);
       if (
         !this.#materialInvalidated &&
-        sameTextPresentation(current.stagedPresentation, presentation) &&
+        sameTextPresentation(
+          current.stagedPresentation,
+          presentation.group,
+          presentation.batchGroup,
+          presentation.material,
+          presentation.pixelSnapping,
+          presentation.renderOrder,
+        ) &&
         Object.is(current.stagedOrderRank, presentation.group === undefined ? 0 : paragraphOrderRank(text))
       )
         return current;
@@ -1654,6 +2283,8 @@ class ThreeRootPublication {
   }
 
   #reconcileQuery(texts: readonly Text<RasterFormatMetadata>[], text: Text<RasterFormatMetadata>): void {
+    // A query-time reconcile can retain a detached entry the next publication has to restate.
+    this.#root.markReconcileDirty();
     const desired = new Set(texts);
     if (nearestScene(text) !== undefined) {
       this.#evictDetachedQueryCache();
@@ -1665,6 +2296,9 @@ class ThreeRootPublication {
     if (cached?.text === text && !this.#entries.has(text)) {
       this.#detachedQueryCache = undefined;
       this.#entries.set(text, cached.entry);
+      this.#textUnits += cached.entry.textUnits;
+      this.#flowEntryCount += Number(cached.entry.flows);
+      if (cached.pendingMeasurement) this.#pendingMeasurements.add(text);
     }
     const previous = this.#detachedQuery;
     let retired = previous !== undefined && previous !== text && !desired.has(previous) ? previous : undefined;
@@ -1681,10 +2315,11 @@ class ThreeRootPublication {
       entry.handle.updateParagraphOrder(detachedQueryOrder, entry.stagedOrderScope, entry.stagedOrderRank);
       entry.stagedOrder = detachedQueryOrder;
       this.#entries.delete(retired);
-      this.#inspections.delete(retired);
-      this.#pendingMeasurements.delete(retired);
+      this.#textUnits -= entry.textUnits;
+      this.#flowEntryCount -= Number(entry.flows);
+      const pendingMeasurement = this.#pendingMeasurements.delete(retired);
       reconciler.unbindFrom(retired, this);
-      this.#detachedQueryCache = { text: retired, entry };
+      this.#detachedQueryCache = { text: retired, entry, pendingMeasurement };
     }
     this.#reconcileEntries(texts, desired);
   }
@@ -1694,20 +2329,23 @@ class ThreeRootPublication {
     if (cached === undefined) return;
     this.#detachedQueryCache = undefined;
     cached.entry.handle.dispose();
-    this.#inspections.delete(cached.text);
     this.#pendingMeasurements.delete(cached.text);
   }
 
-  glyphPlacements(text: Text<RasterFormatMetadata>, refresh = false): GlyphPlacements | undefined {
-    const layout = this.#canonicalInspection(text, refresh);
-    if (layout === undefined) return undefined;
-    const committed =
-      !this.#rendererUpdateRejected && this.#entries.get(text)?.committedRevision === reconciler.desiredRevision(text);
-    const drawn = committed
-      ? this.#target.snapshotGlyphOrigins(layout.glyphStableIds, layout.x, layout.y)
-      : { drawnX: layout.x, drawnY: layout.y, incomplete: [] };
-    const placements = createGlyphPlacements(layout, text.text, drawn.drawnX, drawn.drawnY, drawn.incomplete);
-    return placements;
+  glyphPlacements(text: Text<RasterFormatMetadata>): GlyphPlacements {
+    const { layout, drawnX, drawnY, incomplete } = this.glyphOrigins(text);
+    return createGlyphPlacements(layout, text.text, drawnX, drawnY, incomplete);
+  }
+
+  glyphOrigins(text: Text<RasterFormatMetadata>): GlyphOrigins {
+    const entry = this.#queryEntry(text);
+    const inspection = configuredTextInspection(entry.handle);
+    const layout = inspection.columns;
+    const drawn =
+      inspection.readyToDraw && !this.#rendererUpdateRejected
+        ? this.#target.snapshotGlyphOrigins(layout.glyphStableIds, layout.x, layout.y)
+        : { drawnX: layout.x, drawnY: layout.y, incomplete: noIncompleteGlyphs };
+    return { layout, drawnX: drawn.drawnX, drawnY: drawn.drawnY, incomplete: drawn.incomplete };
   }
 
   glyphGeometry(stableIds: Uint32Array): ReadonlyMap<number, ThreeGlyphGeometrySource> {
@@ -1751,23 +2389,90 @@ class ThreeRootPublication {
 
   prepareShape(): import('../config/glyph.js').GlyphShapeOptions | false {
     this.#assertActive();
-    let required = 0;
-    for (const [text, entry] of this.#entries) {
-      required += text.text.length;
+    for (const text of this.#pendingMeasurements) {
+      const entry = this.#entries.get(text)!;
       entry.preparedRevision = entry.stagedRevision;
     }
+    const required = this.#textUnits;
     if (this.#capacity.policy === 'fixed' && required > this.#capacity.size) {
       this.#capacityExceeded = Object.freeze({ required, size: this.#capacity.size });
       return false;
     }
     this.#capacityExceeded = undefined;
-    return Object.freeze({ semanticViews: this.#pendingMeasurements.size === 0 ? 'none' : 'measurement' });
+    return Object.freeze({ semanticViews: 'none' });
+  }
+
+  /**
+   * Settles which texts this publication carries, and resolves the anchor of each from the layout the batch
+   * just prepared.
+   */
+  resolvePreparedAnchors(): void {
+    this.#assertActive();
+    for (const text of this.#pendingMeasurements) {
+      const entry = this.#entries.get(text)!;
+      // A text held for the next frame's layout phase is not part of this publication, and reading it here
+      // would prepare it unobserved.
+      if (entry.handle.awaitsPreparation) {
+        entry.preparedRevision = undefined;
+        continue;
+      }
+      // A text the engine refused has no layout to anchor; it draws nothing until its input changes.
+      if (entry.handle.refusal === undefined && entry.stagedDesired.constraints.anchor !== undefined) {
+        entry.stagedAnchorOffset = entry.handle.measure().anchorOffset;
+      }
+    }
+  }
+
+  /** Keeps the summaries of texts with a layout callback current and remembers which callbacks are due. */
+  observeLayout(text: Text<RasterFormatMetadata>, observed: boolean): void {
+    const entry = this.#entries.get(text);
+    if (entry === undefined) return;
+    entry.handle.keepMeasured = observed;
+    if (observed) this.#layoutTexts.add(text);
+    else {
+      this.#layoutTexts.delete(text);
+      entry.notifiedLayout = undefined;
+    }
+  }
+
+  /**
+   * The texts whose layout callback is due, with the summary to hand it: prepared texts whose summary differs
+   * from the one last handed over. Marks each as handed over.
+   */
+  layoutsToNotify(): readonly (readonly [Text<RasterFormatMetadata>, ParagraphLayoutSummary])[] {
+    const due: (readonly [Text<RasterFormatMetadata>, ParagraphLayoutSummary])[] = [];
+    for (const text of this.#layoutTexts) {
+      const entry = this.#entries.get(text);
+      if (entry === undefined || entry.handle.refusal !== undefined) continue;
+      if (entry.stagedRevision !== reconciler.desiredRevision(text)) continue;
+      const layout = entry.handle.preparedMeasurement();
+      if (layout === undefined || sameLayoutSummary(entry.notifiedLayout, layout)) continue;
+      entry.notifiedLayout = layout;
+      due.push([text, layout]);
+    }
+    return due;
+  }
+
+  /** Whether the engine refused this text's last preparation, so it draws nothing until its input changes. */
+  refused(text: Text<RasterFormatMetadata>): boolean {
+    return this.#entries.get(text)?.handle.refusal !== undefined;
+  }
+
+  /** The error that refused each retained text's last preparation, for the texts that have one. */
+  refusals(): ReadonlyMap<Text<RasterFormatMetadata>, unknown> {
+    const refusals = new Map<Text<RasterFormatMetadata>, unknown>();
+    for (const [text, entry] of this.#entries) {
+      const refusal = entry.handle.refusal;
+      if (refusal !== undefined) refusals.set(text, refusal);
+    }
+    return refusals;
   }
 
   acceptShape(): void {
     this.#assertActive();
     this.#rendererUpdateRejected = false;
-    for (const [text, entry] of this.#entries) {
+    for (const text of this.#pendingMeasurements) {
+      const entry = this.#entries.get(text)!;
       const acceptedRevision = entry.preparedRevision;
       entry.preparedRevision = undefined;
       if (acceptedRevision === undefined) continue;
@@ -1775,10 +2480,17 @@ class ThreeRootPublication {
       entry.committedRenderOrder = entry.stagedPresentation.renderOrder;
       entry.committedPresentation = entry.stagedPresentation;
       entry.committedOrder = entry.stagedOrder;
+      entry.committedOrderScope = entry.stagedOrderScope;
       entry.committedOrderRank = entry.stagedOrderRank;
+      if (!sameAnchorOffset(entry.committedAnchorOffset, entry.stagedAnchorOffset)) this.#root.queueTransform(text);
       entry.committedAnchorOffset = entry.stagedAnchorOffset;
       reconciler.markCommitted(text, acceptedRevision);
-      if (entry.stagedRevision === acceptedRevision && this.#pendingMeasurements.delete(text)) {
+      if (
+        entry.stagedRevision === acceptedRevision &&
+        this.#pendingMeasurements.delete(text) &&
+        entry.handle.refusal === undefined &&
+        reconciler.boundsRequested(text)
+      ) {
         reconciler.publishMeasurement(text, entry.handle.measure());
       }
     }
@@ -1787,24 +2499,29 @@ class ThreeRootPublication {
   rejectShape(): void {
     this.#assertActive();
     this.#rendererUpdateRejected = true;
-    for (const entry of this.#entries.values()) entry.preparedRevision = undefined;
+    for (const text of this.#pendingMeasurements) this.#entries.get(text)!.preparedRevision = undefined;
   }
 
-  syncTransforms(worldMatricesCurrent: boolean): void {
+  /** Synchronizes the given Texts' transforms, or every retained transform when none are named. */
+  syncTransforms(worldMatricesCurrent: boolean, updates?: readonly TransformUpdate<THREE.Object3D>[]): void {
     this.#assertActive();
-    this.#target.synchronizeTransforms(worldMatricesCurrent, () => this.#services.syncTransforms());
+    this.#target.synchronizeTransforms(worldMatricesCurrent, () => this.#services.syncTransforms(updates));
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#detachedQuery = undefined;
+    let failurePresent = false;
     let failure: unknown;
     for (const [text, entry] of this.#entries) {
       try {
         entry.handle.dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
       reconciler.unbindFrom(text, this);
     }
@@ -1814,12 +2531,17 @@ class ThreeRootPublication {
       try {
         cached.entry.handle.dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
     }
     this.#entries.clear();
+    this.#textUnits = 0;
+    this.#flowEntryCount = 0;
     this.#pendingMeasurements.clear();
-    if (failure !== undefined) throw failure;
+    if (failurePresent) throw failure;
   }
 
   #stage(
@@ -1830,18 +2552,29 @@ class ThreeRootPublication {
     orderScope: TextGroup | undefined,
     orderRank: number,
     presentation: TextPresentation,
-  ): void {
+    deferPostCommitFailure = false,
+  ): { error: unknown } | undefined {
     const previous = this.#entries.get(text);
+    let postCommitFailure: { error: unknown } | undefined;
     // Inherited presentation and scoped order can change without advancing this Text's desired revision.
     const placementOnly =
       previous !== undefined &&
       previous.stagedDesired.constraints.anchor !== desired.constraints.anchor &&
       previous.stagedRevision === previous.committedRevision &&
+      !this.#pendingMeasurements.has(text) &&
       !this.#materialInvalidated &&
       !this.#rendererUpdateRejected &&
       previous.committedPresentation !== undefined &&
-      sameTextPresentation(previous.committedPresentation, presentation) &&
+      sameTextPresentation(
+        previous.committedPresentation,
+        presentation.group,
+        presentation.batchGroup,
+        presentation.material,
+        presentation.pixelSnapping,
+        presentation.renderOrder,
+      ) &&
       previous.committedOrder === order &&
+      previous.committedOrderScope === orderScope &&
       Object.is(previous.committedOrderRank, orderRank) &&
       sameDesiredExceptAnchor(previous.stagedDesired, desired);
     const state = coreTextState(
@@ -1857,6 +2590,8 @@ class ThreeRootPublication {
       if (orderScope !== undefined) handle.updateParagraphOrder(order, orderScope, orderRank);
       this.#entries.set(text, {
         handle,
+        textUnits: desired.text.length,
+        flows: desired.flow !== undefined,
         stagedRevision: revision,
         preparedRevision: undefined,
         stagedOrder: order,
@@ -1867,46 +2602,63 @@ class ThreeRootPublication {
         committedRenderOrder: undefined,
         committedPresentation: undefined,
         committedOrder: undefined,
+        committedOrderScope: undefined,
         committedOrderRank: undefined,
         stagedDesired: desired,
         stagedAnchorOffset: undefined,
         committedAnchorOffset: undefined,
+        notifiedLayout: undefined,
       });
+      if (text.onLayout !== undefined) this.observeLayout(text, true);
+      this.#textUnits += desired.text.length;
+      this.#flowEntryCount += Number(desired.flow !== undefined);
     } else {
       const scopedOrderChanged =
         previous.stagedOrderScope !== orderScope || !Object.is(previous.stagedOrderRank, orderRank);
-      previous.handle.update(state);
+      let failure: { error: unknown } | undefined;
+      try {
+        previous.handle.update(state);
+      } catch (error) {
+        if (!(error instanceof PostCommitError)) throw error;
+        failure = { error };
+      }
       if (scopedOrderChanged) previous.handle.updateParagraphOrder(order, orderScope, orderRank);
+      this.#textUnits += desired.text.length - previous.textUnits;
+      previous.textUnits = desired.text.length;
+      this.#flowEntryCount += Number(desired.flow !== undefined) - Number(previous.flows);
+      previous.flows = desired.flow !== undefined;
       previous.stagedRevision = revision;
       previous.stagedOrder = order;
       previous.stagedOrderScope = orderScope;
       previous.stagedOrderRank = orderRank;
       previous.stagedPresentation = presentation;
+      this.#pendingMeasurements.add(text);
+      postCommitFailure = failure;
     }
     const entry = this.#entries.get(text)!;
-    entry.stagedAnchorOffset =
-      desired.constraints.anchor === undefined ? undefined : entry.handle.measure().anchorOffset;
     entry.stagedDesired = desired;
+    // Re-anchoring published text places it at once from its prepared layout. Every other anchor is resolved
+    // after the batch preparation, so a setter never lays out.
+    entry.stagedAnchorOffset =
+      desired.constraints.anchor === undefined || !placementOnly ? undefined : entry.handle.measure().anchorOffset;
     if (placementOnly) {
       entry.committedAnchorOffset = entry.stagedAnchorOffset;
+      this.#root.queueTransform(text);
       entry.committedRevision = revision;
       reconciler.markCommitted(text, revision);
       this.#pendingMeasurements.delete(text);
-      this.#inspections.delete(text);
-      return;
+      if (postCommitFailure !== undefined) {
+        if (deferPostCommitFailure) return postCommitFailure;
+        throw postCommitFailure.error;
+      }
+      return undefined;
     }
     this.#pendingMeasurements.add(text);
-    this.#inspections.delete(text);
-  }
-
-  #canonicalInspection(text: Text<RasterFormatMetadata>, refresh = false): GlyphLayoutInspection {
-    const entry = this.#queryEntry(text);
-    const revision = reconciler.desiredRevision(text);
-    const cached = this.#inspections.get(text);
-    if (!refresh && entry.committedRevision === revision && cached?.revision === revision) return cached.value;
-    const inspection = entry.handle.inspect();
-    if (entry.committedRevision === revision) this.#inspections.set(text, { revision, value: inspection });
-    return inspection;
+    if (postCommitFailure !== undefined) {
+      if (deferPostCommitFailure) return postCommitFailure;
+      throw postCommitFailure.error;
+    }
+    return undefined;
   }
 
   #assertActive(): void {
@@ -1928,21 +2680,10 @@ function coreTextState(
 ) {
   const { batchGroup, pixelSnapping, renderOrder } = presentation;
   const material = materialBinding(desired.material ?? presentation.material, pixelSnapping, renderOrder, batchGroup);
-  const mappedSpans = desired.spans.map((span) => {
-    const spanMaterial: ThreeMaterialBinding | undefined =
-      span.material === undefined ? undefined : materialBinding(span.material, pixelSnapping, renderOrder, batchGroup);
-    return Object.freeze({
-      start: span.start,
-      end: span.end,
-      ...(span.font === undefined ? {} : { font: span.font }),
-      ...(spanMaterial === undefined ? {} : { material: spanMaterial }),
-      ...(span.style === undefined ? {} : { style: span.style }),
-    });
+  const spans = mapTextSpanBindings(desired.spans, {
+    font: (font) => font,
+    material: (spanMaterial) => materialBinding(spanMaterial, pixelSnapping, renderOrder, batchGroup),
   });
-  const spans =
-    mappedSpans.length !== 0 && areOwnedSpansClusterAligned(desired.text, desired.spans)
-      ? inheritClusterAlignedSpans(desired.text, desired.spans, mappedSpans)
-      : Object.freeze(mappedSpans);
   return {
     font: desired.font,
     text: spans.length === 0 ? desired.text : Object.freeze({ text: desired.text, spans }),
@@ -2025,39 +2766,57 @@ function normalizeDesired<Format extends RasterFormatMetadata>(
   const flowReused = previous !== undefined && properties.flow === previous.flow;
   const style = styleReused
     ? previous.style
-    : isOwnedTextPropertySnapshot(properties.style)
-      ? (properties.style as TextStyle)
-      : mergePropertyList(properties.style, 'Text style');
+    : validatingInput(['style'], () =>
+        reuseOrCreateTextStyleSnapshot(
+          previous?.style,
+          isOwnedTextPropertySnapshot(properties.style)
+            ? (properties.style as TextStyle)
+            : mergePropertyList(properties.style, 'Text style'),
+          'Text style',
+        ),
+      );
   const layout = layoutReused
     ? previous.layout
-    : isOwnedTextPropertySnapshot(properties.layout)
-      ? (properties.layout as ParagraphLayout)
-      : mergePropertyList(properties.layout, 'Text layout');
+    : validatingInput(['layout'], () => {
+        const merged = isOwnedTextPropertySnapshot(properties.layout)
+          ? (properties.layout as ParagraphLayout)
+          : mergePropertyList(properties.layout, 'Text layout');
+        assertParagraphLayout(merged, 'Text layout');
+        return merged;
+      });
   const constraints = constraintsReused
     ? previous.constraints
-    : isOwnedTextPropertySnapshot(properties.constraints)
-      ? (properties.constraints as Constraints)
-      : mergePropertyList(properties.constraints, 'Text constraints');
-  if (!styleReused) assertTextStyle(style, 'Text style');
-  if (!layoutReused) assertParagraphLayout(layout, 'Text layout');
-  if (!constraintsReused) assertConstraints(constraints, 'Text constraints');
+    : validatingInput(['constraints'], () => {
+        const merged = isOwnedTextPropertySnapshot(properties.constraints)
+          ? (properties.constraints as Constraints)
+          : mergePropertyList(properties.constraints, 'Text constraints');
+        assertConstraints(merged, 'Text constraints');
+        return merged;
+      });
   const normalizedFlow = flowReused
     ? previous.flow
     : properties.flow === undefined
       ? undefined
-      : normalizeTextFlow(properties.flow, 'Text flow');
+      : validatingInput(['flow'], () => normalizeTextFlow(properties.flow!, 'Text flow'));
   const flow =
     !flowReused && previous?.flow !== undefined && normalizedFlow !== undefined
       ? equalTextPropertySnapshots(previous.flow, normalizedFlow)
         ? previous.flow
         : normalizedFlow
       : normalizedFlow;
-  if (!layoutReused || !constraintsReused) normalizedColumns(layout, constraints);
+  if (!layoutReused || !constraintsReused) {
+    validatingInput(layoutReused ? ['constraints'] : ['layout'], () => normalizedColumns(layout, constraints));
+  }
   const formatted = typeof properties.text === 'string' ? undefined : properties.text;
-  if (formatted !== undefined && !isFormattedText(formatted)) throw new TypeError('Text content is invalid');
-  const text = formatted?.text ?? (properties.text as string);
-  if (typeof text !== 'string') throw new TypeError('Text content must be a string or formatted text');
-  assertTextStyleFeatureRanges(style, 0, text.length, 'Text style');
+  const text = validatingInput(['text'], () => {
+    if (formatted !== undefined && !isFormattedText(formatted)) throw new TypeError('Text content is invalid');
+    const content = formatted?.text ?? (properties.text as string);
+    if (typeof content !== 'string') throw new TypeError('Text content must be a string or formatted text');
+    return content;
+  });
+  if (style !== previous?.style || text.length !== previous.text.length) {
+    validatingInput(['style'], () => assertTextStyleFeatureRanges(style, 0, text.length, 'Text style'));
+  }
   const stated =
     (formatted?.spans as readonly TextSpan<Format>[] | undefined) ??
     (properties as DesiredTextState<Format>).spans ??
@@ -2066,50 +2825,41 @@ function normalizeDesired<Format extends RasterFormatMetadata>(
   if (previous !== undefined && previous.text === text && previous.spans === stated) {
     spans = stated;
   } else {
-    const checked = assertSpanRanges(text, stated);
-    // Glyph's text compilers hand off package-owned arrays already normalized to this text's cluster grid. Raw caller
-    // arrays with new text or boundaries still take the exact shared Unicode path. A previous normalized state also
-    // proves that validated raw spans with the same text and boundaries are already on that grid.
-    const alignmentReused =
-      previous !== undefined && previous.text === text && haveEqualSpanBoundaries(previous.spans, checked);
-    const aligned =
-      areOwnedSpansClusterAligned(text, checked) || alignmentReused ? checked : alignSpansToClusters(text, checked);
-    const snapshot = reuseOrCreateTextSpans(previous?.spans, aligned);
-    if (areOwnedSpansClusterAligned(text, snapshot)) {
-      spans = snapshot;
-    } else if (areOwnedSpansClusterAligned(text, checked)) {
-      spans = inheritClusterAlignedSpans(text, checked, snapshot);
-    } else if (alignmentReused) {
-      spans = inheritClusterAlignedSpans(text, previous!.spans, snapshot);
-    } else {
-      spans = ownClusterAlignedSpans(text, snapshot);
-    }
+    spans = validatingInput(['text', 'spans'], () =>
+      ownTextSpanRecords(previous?.spans, assertSpanRanges(text, stated), { kind: 'three' }),
+    );
   }
-  const rootTechniques = immutableFontSelectionFonts(properties.font).map((font) => font.raster);
+  // A font disposed while a text still names it fails here, on the next setter, whatever that setter wrote.
+  const rootTechniques = validatingInput(['font'], () =>
+    immutableFontSelectionFonts(properties.font).map((font) => font.raster),
+  );
   const inheritedTechniques = [
     ...rootTechniques,
     ...spans.flatMap((span) =>
       span.font === undefined ? [] : immutableFontSelectionFonts(span.font).map((font) => font.raster),
     ),
   ];
-  assertTextEffectsSupported(style, inheritedTechniques, 'Text style');
+  validatingInput(['style'], () => assertTextEffectsSupported(style, inheritedTechniques, 'Text style'));
   for (const [index, span] of spans.entries()) {
-    if (span.style === undefined) continue;
-    assertTextEffectsSupported(
-      span.style,
-      span.font === undefined ? rootTechniques : immutableFontSelectionFonts(span.font).map((font) => font.raster),
-      `Text span ${index} style`,
+    const spanStyle = span.style;
+    if (spanStyle === undefined) continue;
+    validatingInput(['text', 'spans', index, 'style'], () =>
+      assertTextEffectsSupported(
+        spanStyle,
+        span.font === undefined ? rootTechniques : immutableFontSelectionFonts(span.font).map((font) => font.raster),
+        `Text span ${index} style`,
+      ),
     );
   }
   const rasterPixelRatio = properties.rasterPixelRatio;
   if (rasterPixelRatio !== undefined && (!Number.isFinite(rasterPixelRatio) || rasterPixelRatio <= 0)) {
-    throw new RangeError('Text rasterPixelRatio must be positive and finite');
+    throw new GlyphInputError(['rasterPixelRatio'], 'Text rasterPixelRatio must be positive and finite');
   }
   return Object.freeze({
     font: properties.font,
     text,
     spans,
-    style: styleReused ? style : reuseOrCreateTextPropertySnapshot(previous?.style, style, 'Text style'),
+    style,
     layout: layoutReused ? layout : reuseOrCreateTextPropertySnapshot(previous?.layout, layout, 'Text layout'),
     constraints: constraintsReused
       ? constraints
@@ -2120,22 +2870,13 @@ function normalizeDesired<Format extends RasterFormatMetadata>(
   });
 }
 
-function haveEqualSpanBoundaries<Format extends RasterFormatMetadata>(
-  previous: readonly TextSpan<Format>[],
-  next: readonly TextSpan<Format>[],
-): boolean {
-  return (
-    previous.length === next.length &&
-    previous.every((span, index) => span.start === next[index]!.start && span.end === next[index]!.end)
-  );
-}
-
 function replaceDesiredString<Format extends RasterFormatMetadata>(
   previous: DesiredTextState<Format>,
   text: string,
 ): DesiredTextState<Format> {
-  assertPairedSurrogates(text);
-  assertTextStyleFeatureRanges(previous.style, 0, text.length, 'Text style');
+  if (text.length !== previous.text.length) {
+    validatingInput(['style'], () => assertTextStyleFeatureRanges(previous.style, 0, text.length, 'Text style'));
+  }
   return Object.freeze({
     ...previous,
     text,
@@ -2160,32 +2901,35 @@ function sameDesiredTextState<Format extends RasterFormatMetadata>(
   );
 }
 
-function reuseOrCreateTextSpans<Format extends RasterFormatMetadata>(
-  previous: readonly TextSpan<Format>[] | undefined,
-  spans: readonly TextSpan<Format>[],
-): readonly TextSpan<Format>[] {
-  let snapshot: TextSpan<Format>[] | undefined = previous?.length === spans.length ? undefined : [];
-  for (const [index, span] of spans.entries()) {
-    const prior = previous?.[index];
-    const style =
-      span.style === undefined
-        ? undefined
-        : reuseOrCreateTextPropertySnapshot(prior?.style, span.style, `Text span ${index} style`);
-    if (
-      prior !== undefined &&
-      prior.start === span.start &&
-      prior.end === span.end &&
-      prior.font === span.font &&
-      prior.material === span.material &&
-      prior.style === style
-    ) {
-      snapshot?.push(prior);
-      continue;
-    }
-    if (snapshot === undefined) snapshot = previous!.slice(0, index);
-    snapshot.push(Object.freeze({ ...span, ...(style === undefined ? {} : { style }) }));
+/** Whether `next` differs in a layout input: anything but colour, opacity and material. */
+function changesDesiredLayout<Format extends RasterFormatMetadata>(
+  previous: DesiredTextState<Format>,
+  next: DesiredTextState<Format>,
+): boolean {
+  if (
+    previous.font !== next.font ||
+    previous.text !== next.text ||
+    previous.layout !== next.layout ||
+    previous.constraints !== next.constraints ||
+    previous.flow !== next.flow ||
+    !Object.is(previous.rasterPixelRatio ?? 1, next.rasterPixelRatio ?? 1) ||
+    changesLayoutStyle(previous.style, next.style)
+  ) {
+    return true;
   }
-  return snapshot === undefined ? previous! : snapshot;
+  if (previous.spans === next.spans) return false;
+  return (
+    previous.spans.length !== next.spans.length ||
+    previous.spans.some((span, index) => {
+      const other = next.spans[index]!;
+      return (
+        span.start !== other.start ||
+        span.end !== other.end ||
+        span.font !== other.font ||
+        changesLayoutStyle(span.style, other.style)
+      );
+    })
+  );
 }
 
 function assertNoRawSpans(value: object, subject: string): void {
@@ -2208,16 +2952,11 @@ function assertSpanRanges<Format extends RasterFormatMetadata>(
   text: string,
   spans: readonly TextSpan<Format>[],
 ): readonly TextSpan<Format>[] {
-  assertPairedSurrogates(text);
   for (const [index, span] of spans.entries()) {
     if (typeof span !== 'object' || span === null || Array.isArray(span)) {
       throw new TypeError(`Text span ${index} must be an object`);
     }
     assertRange(`span ${index}`, span.start, span.end, text.length);
-    if (span.style !== undefined) {
-      assertTextStyle(span.style, `Text span ${index} style`);
-      assertTextStyleFeatureRanges(span.style, span.start, span.end, `Text span ${index} style`);
-    }
   }
   assertSpansNest(spans);
   return spans;
@@ -2234,42 +2973,68 @@ function assertRange(subject: string, start: number, end: number, length: number
 }
 
 function assertSpansNest<Format extends RasterFormatMetadata>(spans: readonly TextSpan<Format>[]): void {
-  const order = spans
-    .map((span, index) => ({ span, index }))
-    .filter((entry) => entry.span.start !== entry.span.end)
-    .sort((left, right) => left.span.start - right.span.start || right.span.end - left.span.end);
-  const open: { end: number; index: number }[] = [];
-  for (const { span, index } of order) {
-    while (open.length !== 0 && span.start >= open[open.length - 1]!.end) open.pop();
-    const enclosing = open[open.length - 1];
-    if (enclosing !== undefined && span.end > enclosing.end) {
+  if (spans.length < 2) return;
+
+  let canonical = true;
+  let previousIndex = -1;
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index]!;
+    if (span.start === span.end) continue;
+    if (previousIndex !== -1) {
+      const previous = spans[previousIndex]!;
+      if (span.start < previous.start || (span.start === previous.start && span.end > previous.end)) {
+        canonical = false;
+        break;
+      }
+    }
+    previousIndex = index;
+  }
+
+  let order: number[] | undefined;
+  if (!canonical) {
+    order = spans.map((_, index) => index);
+    order.sort((left, right) => spans[left]!.start - spans[right]!.start || spans[right]!.end - spans[left]!.end);
+  }
+
+  const open: number[] = [];
+  let previousOrderedIndex = -1;
+  let duplicateFirstIndex = -1;
+  let duplicateSecondIndex = -1;
+  const count = order?.length ?? spans.length;
+  for (let position = 0; position < count; position++) {
+    const index = order?.[position] ?? position;
+    const span = spans[index]!;
+    if (span.start === span.end) continue;
+
+    while (open.length !== 0 && span.start >= spans[open[open.length - 1]!]!.end) open.pop();
+    const enclosingIndex = open[open.length - 1];
+    if (enclosingIndex !== undefined && span.end > spans[enclosingIndex]!.end) {
       throw new RangeError(
-        `span ${index} [${span.start}, ${span.end}) partially overlaps span ${enclosing.index}; spans must nest or be disjoint`,
+        `span ${index} [${span.start}, ${span.end}) partially overlaps span ${enclosingIndex}; spans must nest or be disjoint`,
       );
     }
-    open.push({ end: span.end, index });
-  }
-  const seen = new Map<string, number>();
-  for (const [index, span] of spans.entries()) {
-    if (span.start === span.end) continue;
-    const key = `${span.start}:${span.end}`;
-    const first = seen.get(key);
-    if (first !== undefined) throw new RangeError(`span ${index} duplicates span ${first} over [${key})`);
-    seen.set(key, index);
-  }
-}
 
-function assertPairedSurrogates(text: string): void {
-  for (let index = 0; index < text.length; index += 1) {
-    const unit = text.charCodeAt(index);
-    if (unit < 0xd800 || unit > 0xdfff) continue;
-    const high = unit <= 0xdbff;
-    const next = high ? text.charCodeAt(index + 1) : Number.NaN;
-    if (high && next >= 0xdc00 && next <= 0xdfff) {
-      index += 1;
-      continue;
+    if (previousOrderedIndex !== -1) {
+      const previous = spans[previousOrderedIndex]!;
+      // Defer duplicate rejection so crossing errors retain precedence.
+      if (
+        span.start === previous.start &&
+        span.end === previous.end &&
+        (duplicateSecondIndex === -1 || index < duplicateSecondIndex)
+      ) {
+        duplicateFirstIndex = previousOrderedIndex;
+        duplicateSecondIndex = index;
+      }
     }
-    throw new RangeError(`text offset ${index} is an unpaired ${high ? 'high' : 'low'} surrogate`);
+    open.push(index);
+    previousOrderedIndex = index;
+  }
+
+  if (duplicateSecondIndex !== -1) {
+    const span = spans[duplicateSecondIndex]!;
+    throw new RangeError(
+      `span ${duplicateSecondIndex} duplicates span ${duplicateFirstIndex} over [${span.start}:${span.end})`,
+    );
   }
 }
 
@@ -2283,6 +3048,48 @@ function normalizeTextGroupBatching(value: TextGroupBatching | undefined): TextG
   if (value === undefined || value === 'auto') return 'auto';
   if (value === 'shared' || value === 'group') return value;
   throw new TypeError('TextGroup batching must be "auto", "shared", or "group"');
+}
+
+/** Records every untracked node from a Text to its tree root and returns the Text's nearest Scene. */
+function trackAncestry(
+  text: THREE.Object3D,
+  tracked: Map<THREE.Object3D, TrackedNode>,
+  ancestors: TrackedNode[],
+): THREE.Scene | undefined {
+  const path: THREE.Object3D[] = [];
+  let node: THREE.Object3D | null = text;
+  let resolved: TrackedNode | undefined;
+  while (node !== null) {
+    resolved = tracked.get(node);
+    if (resolved !== undefined) break;
+    path.push(node);
+    node = node.parent;
+  }
+  if (resolved !== undefined && !resolved.ancestor && path.length !== 0) {
+    resolved.ancestor = true;
+    ancestors.push(resolved);
+  }
+  let scene = resolved?.scene;
+  for (let index = path.length - 1; index >= 0; index -= 1) {
+    const current = path[index]!;
+    if ((current as THREE.Scene).isScene === true) scene = current as THREE.Scene;
+    const record: TrackedNode = { node: current, scene, visible: current.visible, ancestor: index !== 0 };
+    tracked.set(current, record);
+    if (index !== 0) ancestors.push(record);
+  }
+  return scene;
+}
+
+/** Copies `elements` into `observed` and reports whether any of the sixteen values differed. */
+function observeMatrix(elements: ArrayLike<number>, observed: Float64Array): boolean {
+  let changed = false;
+  for (let index = 0; index < 16; index += 1) {
+    const value = elements[index]!;
+    if (observed[index] === value) continue;
+    observed[index] = value;
+    changed = true;
+  }
+  return changed;
 }
 
 function nearestScene(object: THREE.Object3D): THREE.Scene | undefined {
@@ -2367,19 +3174,25 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
     parent = parent.parent;
   }
   const batchGroup = explicitBatchGroup ?? (outermostGroup?.batching === 'auto' ? outermostGroup : undefined);
-  const resolved: TextPresentation = {
+  const resolvedMaterial = material ?? root.material;
+  const resolvedPixelSnapping = pixelSnapping ?? text.pixelSnapping;
+  // Inside a group the child's renderOrder is a Rust paragraph rank, never a
+  // Three material/draw key. An entirely unstated group shares Three's default 0.
+  const resolvedRenderOrder = renderOrder ?? (group === undefined ? text.renderOrder : 0);
+  if (!Number.isFinite(resolvedRenderOrder)) throw new RangeError('Text renderOrder must be finite');
+  const cached = textPresentations.get(text);
+  if (
+    cached !== undefined &&
+    sameTextPresentation(cached, group, batchGroup, resolvedMaterial, resolvedPixelSnapping, resolvedRenderOrder)
+  )
+    return cached;
+  const presentation: TextPresentation = Object.freeze({
     group,
     batchGroup,
-    material: material ?? root.material,
-    pixelSnapping: pixelSnapping ?? text.pixelSnapping,
-    // Inside a group the child's renderOrder is a Rust paragraph rank, never a
-    // Three material/draw key. An entirely unstated group shares Three's default 0.
-    renderOrder: renderOrder ?? (group === undefined ? text.renderOrder : 0),
-  };
-  if (!Number.isFinite(resolved.renderOrder)) throw new RangeError('Text renderOrder must be finite');
-  const cached = textPresentations.get(text);
-  if (cached !== undefined && sameTextPresentation(cached, resolved)) return cached;
-  const presentation = Object.freeze(resolved);
+    material: resolvedMaterial,
+    pixelSnapping: resolvedPixelSnapping,
+    renderOrder: resolvedRenderOrder,
+  });
   textPresentations.set(text, presentation);
   return presentation;
 }
@@ -2400,6 +3213,8 @@ function observeTextGroupRenderOrder(
   if (!Number.isFinite(group.renderOrder)) throw new RangeError('TextGroup renderOrder must be finite');
   state.observed = group.renderOrder;
   state.stated = group.renderOrder;
+  // Whichever reader observes the change first, the next publication must restate the group's members.
+  textGroupRoots.get(group)?.markReconcileDirty();
   return true;
 }
 
@@ -2411,13 +3226,20 @@ function observeTextGroupVisibility(group: TextGroup, visible: boolean): boolean
   return true;
 }
 
-function sameTextPresentation(left: TextPresentation, right: TextPresentation): boolean {
+function sameTextPresentation(
+  left: TextPresentation,
+  group: TextPresentation['group'],
+  batchGroup: TextPresentation['batchGroup'],
+  material: TextPresentation['material'],
+  pixelSnapping: TextPresentation['pixelSnapping'],
+  renderOrder: TextPresentation['renderOrder'],
+): boolean {
   return (
-    left.group === right.group &&
-    left.batchGroup === right.batchGroup &&
-    left.material === right.material &&
-    left.pixelSnapping === right.pixelSnapping &&
-    left.renderOrder === right.renderOrder
+    left.group === group &&
+    left.batchGroup === batchGroup &&
+    left.material === material &&
+    left.pixelSnapping === pixelSnapping &&
+    left.renderOrder === renderOrder
   );
 }
 
@@ -2433,18 +3255,28 @@ function validateTextDomains(texts: readonly Text<RasterFormatMetadata>[]): void
   }
 }
 
+/** Whether a summary says the same as the one a layout callback last received. */
+function sameLayoutSummary(previous: ParagraphLayoutSummary | undefined, next: ParagraphLayoutSummary): boolean {
+  return (
+    previous !== undefined &&
+    (previous === next ||
+      (previous.width === next.width &&
+        previous.height === next.height &&
+        previous.lineCount === next.lineCount &&
+        previous.glyphCount === next.glyphCount &&
+        previous.anchorOffset.x === next.anchorOffset.x &&
+        previous.anchorOffset.y === next.anchorOffset.y))
+  );
+}
+
+function sameAnchorOffset(left: LayoutPoint | undefined, right: LayoutPoint | undefined): boolean {
+  return left === right || (left !== undefined && right !== undefined && left.x === right.x && left.y === right.y);
+}
+
 function checkedNextRevision(current: number): number {
   const next = current + 1;
   if (!Number.isSafeInteger(next)) throw new RangeError('Text revisions are exhausted');
   return next;
-}
-
-function anchoredBox(box: LayoutBox, offset: LayoutPoint): LayoutBox {
-  return Object.freeze({ ...box, x: box.x + offset.x, y: box.y + offset.y });
-}
-
-function anchoredCaret(caret: GlyphCaret, offset: LayoutPoint): GlyphCaret {
-  return Object.freeze({ ...caret, rect: anchoredBox(caret.rect, offset) });
 }
 
 function sameDesiredExceptAnchor(
@@ -2465,5 +3297,17 @@ function sameDesiredExceptAnchor(
     previous.material === next.material &&
     Object.is(previous.rasterPixelRatio ?? 1, next.rasterPixelRatio ?? 1) &&
     sameConstraintSizes(previous.constraints, next.constraints)
+  );
+}
+
+/**
+ * Whether `renderer` is inside `compileAsync`. Three r185/r186 hold the pending compilations in
+ * `_compilationPromises` only for that call; a render leaves it `null`.
+ */
+function compiling(renderer: unknown): boolean {
+  return (
+    typeof renderer === 'object' &&
+    renderer !== null &&
+    Array.isArray((renderer as { readonly _compilationPromises?: unknown })._compilationPromises)
   );
 }

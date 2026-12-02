@@ -4,20 +4,26 @@
 //! scans physical buffers to discover changes. Preparation writes only scratch state and can be
 //! aborted; committed CPU mirrors change only after the immutable plan has been serialized.
 
+use crate::cold_growth::ColdGrowth as _;
+
+use super::retained_rope::{
+    LEAF_CAPACITY, RetainedRope, RopeCursor, RopeEditError, RopeRange, RopeRecord, RopeSummary,
+};
 use alloc::vec::Vec;
-use core::mem;
+use core::{mem, ops::Range};
 
 use super::{
     codec::{
         BATCH_MATERIAL, BATCH_TRANSFORM, BufferSchema, CapabilitySetId, TechniqueId, ValidatedCodec,
     },
+    codec_gather::{ChangedInputs, GatherCorrespondence},
     plan_draw::{GlyphDraw, independent_draw_sort_key, push_glyph_draw},
-    plan_input::{draw_fields_compatible, draw_span_compatible, indexed_span_bounds, span_bounds},
+    plan_input::{DrawSpanSummary, draw_fields_compatible, draw_span_compatible},
     plan_packing::{
         MAX_PHYSICAL_BUFFERS, PendingAllocation, PhysicalBufferState, RangeJob, RecordRange,
-        align_record_range, align_up, apply_writes, buffer_record_alignment,
+        align_record_range, align_up, apply_writes_prevalidated, buffer_record_alignment,
         coalesce_buffer_ranges, collect_range_jobs, execute_run, grown_capacity,
-        push_pending_allocation, record_alignment, take_allocation,
+        push_pending_allocation, record_alignment,
     },
     render_plan::{
         BUFFER_ORDERED_DIRECT, BufferRecord, DrawRecord, PATCH_ALLOCATE_OR_RESIZE, PATCH_WRITE,
@@ -32,9 +38,40 @@ pub use super::plan_error::PlanError as OrderedPlanError;
 
 use super::render_plan::PRIMITIVE_DECORATION;
 
+mod batch;
+mod batch_write;
+mod bindings;
+mod commit;
+mod draw_spans;
+mod reorder;
+mod topology;
+use batch::*;
+use batch_write::*;
+
 pub use super::plan_input::{PlanGlyph as OrderedGlyph, PlanInput as OrderedPlanInput};
 
+const DRAW_BLOCK_SLOTS: usize = 32;
+
+#[derive(Clone, Copy)]
+struct DrawBlock {
+    batch: u32,
+    slot: u32,
+    summary: DrawSpanSummary,
+}
+
 const NONE: u32 = u32::MAX;
+
+enum RetainedAdmissionError {
+    Miss,
+    Plan(OrderedPlanError),
+}
+
+// Both retained updates and batch patches consume sorted, unique physical slots.
+fn coalesced_slot_ranges(slots: &[u32]) -> impl Iterator<Item = Range<u32>> + '_ {
+    slots
+        .chunk_by(|left, right| *right == *left + 1)
+        .map(|run| run[0]..run[run.len() - 1] + 1)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BatchKey {
@@ -57,7 +94,15 @@ struct InstanceState {
     content_revision: u32,
     placement_slot: u32,
     input_index: u32,
-    semantic_change_mask: u16,
+}
+
+impl RopeRecord for InstanceState {
+    fn rope_summary(&self) -> RopeSummary {
+        RopeSummary {
+            records: 1,
+            ..RopeSummary::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,11 +116,47 @@ struct BatchState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingBatch {
+    retained_count: u32,
     state: BatchState,
     prior_index: Option<u32>,
+    allocation_start: Option<usize>,
+    patch_start: usize,
+    patch_end: usize,
     capacity: u32,
     buffer_ids: [u32; MAX_PHYSICAL_BUFFERS],
     buffer_generations: [u32; MAX_PHYSICAL_BUFFERS],
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MappingState {
+    #[default]
+    Invalid,
+    Current,
+    RebuiltPending,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RetainedOutputScope<'a> {
+    /// The changed records, and the codec inputs the gather changed in any of them.
+    ChangedIntervals(&'a [Range<usize>], ChangedInputs),
+    Replacement(&'a [GatherCorrespondence]),
+}
+
+impl<'a> RetainedOutputScope<'a> {
+    fn changed_records(self) -> Option<&'a [Range<usize>]> {
+        match self {
+            Self::ChangedIntervals(records, _) => Some(records),
+            Self::Replacement(_) => None,
+        }
+    }
+}
+
+fn sparse_output_intervals(ranges: &[Range<usize>], glyph_count: usize) -> Option<&[Range<usize>]> {
+    (ranges.len() != 1
+        || ranges[0].is_empty()
+        || ranges[0].start != 0
+        || ranges[0].end != glyph_count)
+        .then_some(ranges)
 }
 
 #[derive(Clone, Copy)]
@@ -85,20 +166,26 @@ struct PrepareContext<'a> {
     capability: &'a super::codec::CapabilitySet,
     input: OrderedPlanInput<'a>,
     checkpoint: bool,
+    changed_intervals: Option<&'a [Range<usize>]>,
+    /// Inputs the gather changed, when every instance kept its input and physical slot.
+    changed_inputs: Option<ChangedInputs>,
 }
 
 #[derive(Default)]
 pub struct OrderedPlanCompiler {
     batches: Vec<BatchState>,
-    instances: Vec<InstanceState>,
+    instances: RetainedRope<InstanceState>,
     buffers: Vec<PhysicalBufferState>,
     spare_batches: Vec<BatchState>,
     spare_buffers: Vec<PhysicalBufferState>,
     pending_batches: Vec<PendingBatch>,
-    pending_instances: Vec<InstanceState>,
-    pending_allocations: Vec<PendingAllocation>,
+    pending_instances: RetainedRope<InstanceState>,
+    dirty_instances: Vec<u32>,
+    pending_allocations: Vec<Option<PendingAllocation>>,
     input_batches: Vec<u32>,
     input_slots: Vec<u32>,
+    retained_input_slots: Vec<u32>,
+    mapping_state: MappingState,
     batch_cursors: Vec<u32>,
     changed_ranges: Vec<RecordRange>,
     buffer_ranges: [Vec<RecordRange>; MAX_PHYSICAL_BUFFERS],
@@ -108,6 +195,8 @@ pub struct OrderedPlanCompiler {
     primitives: Vec<PrimitiveRecord>,
     draws: Vec<DrawRecord>,
     sort_pairs: Vec<(u64, u32)>,
+    blocks: Vec<DrawBlock>,
+    pending_blocks: Vec<DrawBlock>,
     live_primitives: Vec<PrimitiveRecord>,
     live_draws: Vec<DrawRecord>,
     patches: Vec<PatchRecord>,
@@ -124,6 +213,8 @@ pub struct OrderedPlanCompiler {
     retained_host_topology: bool,
     bindings_dirty: bool,
     reuse_live_bindings: bool,
+    committed_order_independent: Option<bool>,
+    pending_order_independent: Option<bool>,
     prepared: bool,
     #[cfg(test)]
     retained_topology_preparations: u32,
@@ -153,225 +244,34 @@ impl OrderedPlanCompiler {
             input,
             checkpoint,
             publication_generation,
+            None,
+            false,
         )
     }
 
-    /// Reorders one unchanged aggregate draw by copying committed records into their next physical
-    /// order. Multi-draw batches fall back because changing their physical spans requires
-    /// republishing renderer bindings.
-    pub(crate) fn prepare_reorder(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_scoped(
         &mut self,
         codec: &ValidatedCodec,
         capability_set: CapabilitySetId,
-        stable_ids: &[u32],
+        input: OrderedPlanInput<'_>,
+        checkpoint: bool,
         publication_generation: u32,
-    ) -> Result<bool, OrderedPlanError> {
-        if self.prepared {
-            return Err(OrderedPlanError::AlreadyPrepared);
-        }
-        if publication_generation == 0 {
-            return Err(OrderedPlanError::InvalidIdentity);
-        }
-        if self.codec_fingerprint != codec.fingerprint()
-            || self.capability_set != capability_set.0
-            || self.batches.len() != 1
-            || self.live_primitives.len() != 1
-            || self.live_draws.len() != 1
-            || self.instances.len() != stable_ids.len()
-            || self.input_batches.len() != stable_ids.len()
-            || self.input_slots.len() != stable_ids.len()
-        {
-            return Ok(false);
-        }
-        let batch = self.batches[0];
-        let batch_buffer_id = self
-            .buffers
-            .get(batch.buffer_start as usize)
-            .map_or(0, |buffer| buffer.id);
-        if batch.instance_start != 0
-            || usize::try_from(batch.instance_count).ok() != Some(stable_ids.len())
-            || self
-                .live_primitives
-                .iter()
-                .any(|primitive| primitive.buffer_id != batch_buffer_id)
-        {
-            return Ok(false);
-        }
-        let mut primitive_cursor = 0_u32;
-        for draw in &self.live_draws {
-            if draw.primitive_start != primitive_cursor
-                || draw.buffer_start != batch.buffer_start
-                || draw.buffer_count != u32::from(batch.buffer_count)
-            {
-                return Ok(false);
-            }
-            primitive_cursor = primitive_cursor
-                .checked_add(draw.primitive_count)
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-        }
-        if usize::try_from(primitive_cursor).ok() != Some(self.live_primitives.len()) {
-            return Ok(false);
-        }
-        codec
-            .capability_set(capability_set)
-            .ok_or(OrderedPlanError::CapabilitySetMissing)?;
-        let program = codec
-            .program(
-                capability_set,
-                batch.key.technique,
-                batch.key.program_variant,
-            )
-            .ok_or(OrderedPlanError::ProgramMissing)?;
-        if program.buffers.len() != usize::from(batch.buffer_count) {
-            return Ok(false);
-        }
-
-        self.reset_pending();
-        self.sort_pairs.clear();
-        reserve(&mut self.sort_pairs, self.instances.len())?;
-        for (slot, instance) in self.instances.iter().enumerate() {
-            self.sort_pairs.push((
-                u64::from(instance.stable_id),
-                u32::try_from(slot).map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-            ));
-        }
-        sort::sort_pairs(&mut self.sort_pairs);
-        // Duplicate committed identities mean the retained compiler state is corrupt. Requested
-        // identities below may legitimately stop matching after raster admission changes, so
-        // those fall back to ordinary compilation instead of becoming an engine error.
-        if self
-            .sort_pairs
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Err(OrderedPlanError::DuplicateIdentity);
-        }
-
-        let buffers = self
-            .buffers
-            .get(range(batch.buffer_start, u32::from(batch.buffer_count))?)
-            .ok_or(OrderedPlanError::InvalidIdentity)?;
-        let mut pending = PendingBatch {
-            state: batch,
-            prior_index: Some(0),
-            capacity: buffers.first().map_or(0, |buffer| buffer.capacity),
-            buffer_ids: [0; MAX_PHYSICAL_BUFFERS],
-            buffer_generations: [0; MAX_PHYSICAL_BUFFERS],
-        };
-        for (buffer_index, buffer) in buffers.iter().enumerate() {
-            pending.buffer_ids[buffer_index] = buffer.id;
-            pending.buffer_generations[buffer_index] = buffer.generation;
-        }
-        reserve(&mut self.pending_batches, 1)?;
-        self.pending_batches.push(pending);
-        reserve(&mut self.pending_instances, stable_ids.len())?;
-        reserve(&mut self.batch_cursors, stable_ids.len())?;
-
-        let mut reordered = false;
-        for (next_slot, &stable_id) in stable_ids.iter().enumerate() {
-            let Ok(found) = self
-                .sort_pairs
-                .binary_search_by_key(&u64::from(stable_id), |pair| pair.0)
-            else {
-                return Ok(false);
-            };
-            let old_slot = self.sort_pairs[found].1;
-            reordered |= old_slot as usize != next_slot;
-            let mut instance = *self
-                .instances
-                .get(old_slot as usize)
-                .ok_or(OrderedPlanError::InvalidIdentity)?;
-            instance.input_index =
-                u32::try_from(next_slot).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-            self.pending_instances.push(instance);
-            self.batch_cursors.push(old_slot);
-        }
-        if !reordered {
-            self.pending_instances.clear();
-            self.pending_batches.clear();
-            return Ok(false);
-        }
-        self.sort_pairs.clear();
-        reserve(&mut self.sort_pairs, self.batch_cursors.len())?;
-        for &old_slot in &self.batch_cursors {
-            self.sort_pairs.push((u64::from(old_slot), 0));
-        }
-        sort::sort_pairs(&mut self.sort_pairs);
-        if self
-            .sort_pairs
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Ok(false);
-        }
-
-        let first_id = *stable_ids
-            .first()
-            .ok_or(OrderedPlanError::InvalidIdentity)?;
-        reserve(&mut self.primitives, 1)?;
-        let mut primitive = self.live_primitives[0];
-        primitive.id = first_id;
-        primitive.record_index = 0;
-        primitive.logical_order = 0;
-        self.primitives.push(primitive);
-        reserve(&mut self.draws, 1)?;
-        let mut draw = self.live_draws[0];
-        draw.id = first_id;
-        draw.primitive_start = 0;
-        draw.order_token = 0;
-        self.draws.push(draw);
-
-        reserve(&mut self.patches, program.buffers.len())?;
-        for (schema_index, schema) in program.buffers.iter().enumerate() {
-            let buffer = &buffers[schema_index];
-            let live_bytes = stable_ids
-                .len()
-                .checked_mul(schema.stride())
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            let payload_start = self.payload.len();
-            reserve(&mut self.payload, live_bytes)?;
-            self.payload.resize(payload_start + live_bytes, 0);
-            for next_slot in 0..stable_ids.len() {
-                let old_slot = self.batch_cursors[next_slot] as usize;
-                let source = old_slot
-                    .checked_mul(schema.stride())
-                    .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-                let destination = payload_start
-                    + next_slot
-                        .checked_mul(schema.stride())
-                        .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-                let source = buffer
-                    .bytes
-                    .get(source..source + schema.stride())
-                    .ok_or(OrderedPlanError::InvalidIdentity)?;
-                let destination = self
-                    .payload
-                    .get_mut(destination..destination + schema.stride())
-                    .ok_or(OrderedPlanError::InvalidIdentity)?;
-                destination.copy_from_slice(source);
-            }
-            self.patches.push(PatchRecord {
-                opcode: PATCH_WRITE,
-                buffer_id: buffer.id,
-                buffer_generation: buffer.generation,
-                byte_length: u32::try_from(live_bytes)
-                    .map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-                payload_start: u32::try_from(payload_start)
-                    .map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-                ..PatchRecord::default()
-            });
-        }
-        self.input_batches.fill(0);
-        for (input_index, slot) in self.input_slots.iter_mut().enumerate() {
-            *slot = u32::try_from(input_index).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-        }
-        self.pending_next_buffer_id = self.next_buffer_id;
-        self.pending_codec_fingerprint = self.codec_fingerprint;
-        self.pending_capability_set = self.capability_set;
-        self.prepared = true;
-        Ok(true)
+        output_scope: Option<RetainedOutputScope<'_>>,
+        bounds_changed: bool,
+    ) -> Result<(), OrderedPlanError> {
+        self.prepare_internal(
+            codec,
+            capability_set,
+            input,
+            checkpoint,
+            publication_generation,
+            output_scope,
+            bounds_changed,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_internal(
         &mut self,
         codec: &ValidatedCodec,
@@ -379,6 +279,8 @@ impl OrderedPlanCompiler {
         input: OrderedPlanInput<'_>,
         checkpoint: bool,
         publication_generation: u32,
+        output_scope: Option<RetainedOutputScope<'_>>,
+        bounds_changed: bool,
     ) -> Result<(), OrderedPlanError> {
         if self.prepared {
             return Err(OrderedPlanError::AlreadyPrepared);
@@ -391,15 +293,32 @@ impl OrderedPlanCompiler {
             .ok_or(OrderedPlanError::CapabilitySetMissing)?;
         u32::try_from(input.glyphs.len()).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
         self.reset_pending();
-        let retained_topology =
-            !checkpoint && self.prepare_retained_topology(codec, capability_set, input)?;
+        let retained_topology = !checkpoint
+            && match output_scope {
+                Some(RetainedOutputScope::Replacement(correspondence)) => self
+                    .prepare_complete_topology(
+                        codec,
+                        capability_set,
+                        input,
+                        Some(correspondence),
+                    )?,
+                Some(scope) => self.prepare_retained_topology(
+                    codec,
+                    capability_set,
+                    input,
+                    scope.changed_records(),
+                )?,
+                None => self.prepare_retained_topology(codec, capability_set, input, None)?,
+            };
         #[cfg(test)]
         if retained_topology {
             self.retained_topology_preparations += 1;
         }
         if !retained_topology {
-            self.prepare_complete_topology(codec, capability_set, input)?;
+            self.reset_pending();
+            self.prepare_complete_topology(codec, capability_set, input, None)?;
         }
+        self.bindings_dirty |= bounds_changed;
         self.pending_next_buffer_id = self.next_buffer_id;
         self.pending_codec_fingerprint = codec.fingerprint();
         self.pending_capability_set = capability_set.0;
@@ -409,12 +328,27 @@ impl OrderedPlanCompiler {
             capability,
             input,
             checkpoint,
+            // Exact output intervals cover gathered glyph metadata, including bounds.
+            changed_intervals: if retained_topology {
+                output_scope
+                    .and_then(RetainedOutputScope::changed_records)
+                    .and_then(|ranges| sparse_output_intervals(ranges, input.glyphs.len()))
+            } else {
+                None
+            },
+            changed_inputs: match output_scope {
+                Some(RetainedOutputScope::ChangedIntervals(_, inputs)) if retained_topology => {
+                    Some(inputs)
+                }
+                _ => None,
+            },
         };
         for batch_index in 0..self.pending_batches.len() {
             self.prepare_batch(context, batch_index)?;
         }
         self.prepare_removed_batches()?;
         self.compile_bindings(context, retained_topology)?;
+        self.pending_order_independent = Some(input.order_independent);
         self.prepared = true;
         Ok(())
     }
@@ -423,112 +357,23 @@ impl OrderedPlanCompiler {
         !self.batches.is_empty()
     }
 
-    pub fn plan_view(
-        &self,
-        codec_handle: u32,
-        capability_set: CapabilitySetId,
-        codec_fingerprint: u64,
-    ) -> Result<RenderPlanView<'_>, OrderedPlanError> {
-        if !self.prepared {
-            return Err(OrderedPlanError::NotPrepared);
-        }
-        let resources = if self.publish_bindings {
-            self.resources.as_slice()
-        } else {
-            &[]
-        };
-        let buffers = if self.publish_bindings {
-            self.plan_buffers.as_slice()
-        } else {
-            &[]
-        };
-        let primitives = if self.publish_bindings {
-            self.primitives.as_slice()
-        } else {
-            &[]
-        };
-        let draws = if self.publish_bindings {
-            self.draws.as_slice()
-        } else {
-            &[]
-        };
-        Ok(RenderPlanView {
-            retained_host_topology: self.retained_host_topology,
-            codec_handle,
-            capability_set: capability_set.0,
-            codec_fingerprint,
-            resources,
-            buffers,
-            patches: &self.patches,
-            retirements: &self.retirements,
-            primitives,
-            draws,
-            payload: &self.payload,
-            ..RenderPlanView::default()
-        })
+    /// Whether the prepared view replaces the renderer's draw structure or leaves it as it is.
+    #[cfg(feature = "oracle")]
+    pub(crate) fn publishes_bindings(&self) -> bool {
+        self.publish_bindings
     }
 
+    #[cfg(test)]
     pub fn commit(&mut self) -> Result<(), OrderedPlanError> {
-        if !self.prepared {
-            return Err(OrderedPlanError::NotPrepared);
-        }
-        mem::swap(&mut self.buffers, &mut self.spare_buffers);
-        self.buffers.clear();
-        for pending_index in 0..self.pending_batches.len() {
-            let pending = self.pending_batches[pending_index];
-            for buffer_index in 0..usize::from(pending.state.buffer_count) {
-                let id = pending.buffer_ids[buffer_index];
-                let generation = pending.buffer_generations[buffer_index];
-                if let Some(allocation) =
-                    take_allocation(&mut self.pending_allocations, id, generation)
-                {
-                    self.buffers.push(allocation.state);
-                    continue;
-                }
-                let position = self
-                    .spare_buffers
-                    .iter()
-                    .position(|buffer| buffer.id == id && buffer.generation == generation)
-                    .ok_or(OrderedPlanError::InvalidIdentity)?;
-                let mut buffer = self.spare_buffers.swap_remove(position);
-                apply_writes(&mut buffer, &self.patches, &self.payload)?;
-                self.buffers.push(buffer);
-            }
-        }
-        self.spare_buffers.clear();
-
-        mem::swap(&mut self.batches, &mut self.spare_batches);
-        self.batches.clear();
-        for pending in &self.pending_batches {
-            let mut state = pending.state;
-            state.buffer_start = u32::try_from(self.batches_buffer_start(self.batches.len()))
-                .map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-            self.batches.push(state);
-        }
-        self.spare_batches.clear();
-        mem::swap(&mut self.instances, &mut self.pending_instances);
-        self.pending_instances.clear();
-        if self.reuse_live_bindings {
-            self.primitives.clear();
-            self.draws.clear();
-        } else {
-            mem::swap(&mut self.live_primitives, &mut self.primitives);
-            self.primitives.clear();
-            mem::swap(&mut self.live_draws, &mut self.draws);
-            self.draws.clear();
-        }
-        self.next_buffer_id = self.pending_next_buffer_id;
-        self.codec_fingerprint = self.pending_codec_fingerprint;
-        self.capability_set = self.pending_capability_set;
-        self.reuse_live_bindings = false;
-        self.prepared = false;
+        self.preflight_commit()?;
+        self.commit_preflighted();
         Ok(())
     }
 
     pub fn abort(&mut self) {
         self.reuse_live_bindings = false;
         self.prepared = false;
-        self.pending_allocations.clear();
+        self.reset_pending();
     }
 
     pub fn buffer_bytes(&self, id: u32) -> Option<&[u8]> {
@@ -546,1113 +391,30 @@ impl OrderedPlanCompiler {
     }
 
     #[cfg(test)]
-    pub(crate) fn retained_binding_compilation_skips(&self) -> u32 {
-        self.retained_binding_compilation_skips
-    }
-
-    fn reset_pending(&mut self) {
-        self.pending_batches.clear();
-        self.pending_instances.clear();
-        self.pending_allocations.clear();
-        self.batch_cursors.clear();
-        self.changed_ranges.clear();
-        self.resources.clear();
-        self.plan_buffers.clear();
-        self.primitives.clear();
-        self.draws.clear();
-        self.patches.clear();
-        self.retirements.clear();
-        self.payload.clear();
-        self.publish_bindings = false;
-        self.retained_host_topology = false;
-        self.bindings_dirty = false;
-        self.reuse_live_bindings = false;
-    }
-
-    fn prepare_complete_topology(
-        &mut self,
-        codec: &ValidatedCodec,
-        capability_set: CapabilitySetId,
-        input: OrderedPlanInput<'_>,
-    ) -> Result<(), OrderedPlanError> {
-        reserve(&mut self.input_batches, input.glyphs.len())?;
-        reserve(&mut self.input_slots, input.glyphs.len())?;
-        reserve(&mut self.pending_instances, input.glyphs.len())?;
-        self.input_batches.resize(input.glyphs.len(), NONE);
-        self.input_batches.fill(NONE);
-        self.input_slots.resize(input.glyphs.len(), 0);
-        let mut cached_kind_program = None;
-        for (input_index, glyph) in input.glyphs.iter().copied().enumerate() {
-            let program = match cached_kind_program {
-                Some((technique, variant, program))
-                    if technique == glyph.technique && variant == glyph.program_variant =>
-                {
-                    program
-                }
-                _ => {
-                    let program = codec
-                        .program(capability_set, glyph.technique, glyph.program_variant)
-                        .ok_or(OrderedPlanError::ProgramMissing)?;
-                    cached_kind_program = Some((glyph.technique, glyph.program_variant, program));
-                    program
-                }
-            };
-            if program.primitive_kind != PRIMITIVE_DECORATION {
-                let resource_bit = 1_u32
-                    .checked_shl(u32::from(glyph.resource_kind - 1))
-                    .ok_or(OrderedPlanError::InvalidResource)?;
-                if program.resource_kind_mask & resource_bit == 0 {
-                    return Err(OrderedPlanError::InvalidResource);
-                }
-            }
-            let key = batch_key(program, glyph);
-            let batch_index = match self
-                .pending_batches
-                .iter()
-                .position(|batch| batch.state.key == key)
-            {
-                Some(index) => index,
-                None => {
-                    reserve(&mut self.pending_batches, 1)?;
-                    let prior_index = self
-                        .batches
-                        .iter()
-                        .position(|batch| batch.key == key)
-                        .map(|index| index as u32);
-                    self.pending_batches.push(PendingBatch {
-                        state: BatchState {
-                            key,
-                            instance_start: 0,
-                            instance_count: 0,
-                            buffer_start: 0,
-                            buffer_count: 0,
-                        },
-                        prior_index,
-                        capacity: 0,
-                        buffer_ids: [0; MAX_PHYSICAL_BUFFERS],
-                        buffer_generations: [0; MAX_PHYSICAL_BUFFERS],
-                    });
-                    self.pending_batches.len() - 1
-                }
-            };
-            self.pending_batches[batch_index].state.instance_count = self.pending_batches
-                [batch_index]
-                .state
-                .instance_count
-                .checked_add(1)
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            self.input_batches[input_index] =
-                u32::try_from(batch_index).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-        }
-        self.layout_pending_instances(input)
-    }
-
-    fn prepare_retained_topology(
-        &mut self,
-        codec: &ValidatedCodec,
-        capability_set: CapabilitySetId,
-        input: OrderedPlanInput<'_>,
-    ) -> Result<bool, OrderedPlanError> {
-        if self.codec_fingerprint != codec.fingerprint()
-            || self.capability_set != capability_set.0
-            || self.input_batches.len() != input.glyphs.len()
-            || self.input_slots.len() != input.glyphs.len()
-            || self.instances.len() != input.glyphs.len()
-        {
-            return Ok(false);
-        }
-        for (input_index, glyph) in input.glyphs.iter().copied().enumerate() {
-            let batch_index = self.input_batches[input_index];
-            if batch_index == NONE {
-                return Ok(false);
-            }
-            let batch_index =
-                usize::try_from(batch_index).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-            let Some(batch) = self.batches.get(batch_index).copied() else {
-                return Ok(false);
-            };
-            if !batch_key_matches(batch.key, glyph) {
-                return Ok(false);
-            }
-            let slot = self.input_slots[input_index];
-            if slot >= batch.instance_count {
-                return Ok(false);
-            }
-            let instance_index = batch
-                .instance_start
-                .checked_add(slot)
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            let Some(instance) = self.instances.get(
-                usize::try_from(instance_index)
-                    .map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-            ) else {
-                return Ok(false);
-            };
-            let input_position = input_index;
-            let input_index =
-                u32::try_from(input_position).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-            if instance.input_index != input_index {
-                return Ok(false);
-            }
-            let semantic_changes = input
-                .semantic_change_masks
-                .get(input_position)
-                .copied()
-                .unwrap_or(super::positioning::ALL_SEMANTIC_CHANGES);
-            self.bindings_dirty |= instance.stable_id != glyph.stable_id
-                || (instance.content_revision != glyph.content_revision && semantic_changes == 0)
-                || !super::positioning::semantic_changes_preserve_plan_bindings(semantic_changes);
-        }
-
-        reserve(&mut self.pending_batches, self.batches.len())?;
-        for (batch_index, batch) in self.batches.iter().copied().enumerate() {
-            let buffers = self
-                .buffers
-                .get(range(batch.buffer_start, u32::from(batch.buffer_count))?)
-                .ok_or(OrderedPlanError::InvalidIdentity)?;
-            let mut pending = PendingBatch {
-                state: batch,
-                prior_index: Some(
-                    u32::try_from(batch_index).map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-                ),
-                capacity: buffers.first().map_or(0, |buffer| buffer.capacity),
-                buffer_ids: [0; MAX_PHYSICAL_BUFFERS],
-                buffer_generations: [0; MAX_PHYSICAL_BUFFERS],
-            };
-            for (buffer_index, buffer) in buffers.iter().enumerate() {
-                pending.buffer_ids[buffer_index] = buffer.id;
-                pending.buffer_generations[buffer_index] = buffer.generation;
-            }
-            self.pending_batches.push(pending);
-        }
-        reserve(&mut self.pending_instances, self.instances.len())?;
-        self.pending_instances
-            .resize(self.instances.len(), InstanceState::default());
-        for (input_index, glyph) in input.glyphs.iter().copied().enumerate() {
-            let batch_index = self.input_batches[input_index] as usize;
-            let destination = self.batches[batch_index]
-                .instance_start
-                .checked_add(self.input_slots[input_index])
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            self.pending_instances[destination as usize] = InstanceState {
-                stable_id: glyph.stable_id,
-                content_revision: glyph.content_revision,
-                placement_slot: input.placement_slot(input_index)?,
-                input_index: input_index as u32,
-                semantic_change_mask: input
-                    .semantic_change_masks
-                    .get(input_index)
-                    .copied()
-                    .unwrap_or(super::positioning::ALL_SEMANTIC_CHANGES),
-            };
-        }
-        Ok(true)
-    }
-
-    fn layout_pending_instances(
-        &mut self,
-        input: OrderedPlanInput<'_>,
-    ) -> Result<(), OrderedPlanError> {
-        reserve(&mut self.batch_cursors, self.pending_batches.len())?;
-        let mut cursor = 0_u32;
-        for batch in &mut self.pending_batches {
-            batch.state.instance_start = cursor;
-            cursor = cursor
-                .checked_add(batch.state.instance_count)
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            self.batch_cursors.push(batch.state.instance_start);
-        }
-        self.pending_instances
-            .resize(cursor as usize, InstanceState::default());
-        for (input_index, glyph) in input.glyphs.iter().enumerate() {
-            if self.input_batches[input_index] == NONE {
-                continue;
-            }
-            let batch = self.input_batches[input_index] as usize;
-            let destination = self.batch_cursors[batch] as usize;
-            self.pending_instances[destination] = InstanceState {
-                stable_id: glyph.stable_id,
-                content_revision: glyph.content_revision,
-                placement_slot: input.placement_slot(input_index)?,
-                input_index: input_index as u32,
-                semantic_change_mask: input
-                    .semantic_change_masks
-                    .get(input_index)
-                    .copied()
-                    .unwrap_or(super::positioning::ALL_SEMANTIC_CHANGES),
-            };
-            self.input_slots[input_index] = u32::try_from(destination)
-                .map_err(|_| OrderedPlanError::ArithmeticOverflow)?
-                - self.pending_batches[batch].state.instance_start;
-            self.batch_cursors[batch] = self.batch_cursors[batch]
-                .checked_add(1)
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-        }
-        Ok(())
-    }
-
-    fn prepare_batch(
-        &mut self,
-        context: PrepareContext<'_>,
-        batch_index: usize,
-    ) -> Result<(), OrderedPlanError> {
-        let PrepareContext {
-            codec,
-            capability_set,
-            capability,
-            input,
-            checkpoint,
-        } = context;
-        let pending = self.pending_batches[batch_index];
-        let key = pending.state.key;
-        let program = codec
-            .program(capability_set, key.technique, key.program_variant)
-            .ok_or(OrderedPlanError::ProgramMissing)?;
-        let prior = pending
-            .prior_index
-            .map(|index| self.batches[index as usize]);
-        let required = pending.state.instance_count;
-        let prior_capacity = prior
-            .and_then(|batch| self.buffers.get(batch.buffer_start as usize))
-            .map_or(0, |buffer| buffer.capacity);
-        let capacity = if prior_capacity >= required {
-            prior_capacity
-        } else {
-            grown_capacity(prior_capacity.max(1), required)?
-        };
-        let capacity = align_up(
-            capacity,
-            record_alignment(program, capability.update_alignment)?,
-        )?;
-        for schema in &program.buffers {
-            let byte_length = capacity
-                .checked_mul(u32::from(schema.stride))
-                .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-            if byte_length > capability.max_buffer_bytes {
-                return Err(OrderedPlanError::CapacityExceeded);
-            }
-        }
-        self.pending_batches[batch_index].capacity = capacity;
-
-        let new_or_resized = prior.is_none() || capacity != prior_capacity;
-        let prior_instances = match prior {
-            Some(batch) => self
-                .instances
-                .get(range(batch.instance_start, batch.instance_count)?)
-                .ok_or(OrderedPlanError::InvalidIdentity)?,
-            None => &[],
-        };
-        let next_instances = &self.pending_instances
-            [range(pending.state.instance_start, pending.state.instance_count)?];
-        collect_changed_ranges(
-            &mut self.changed_ranges,
-            prior_instances,
-            next_instances,
-            checkpoint || new_or_resized,
-        )?;
-        for (schema_index, schema) in program.buffers.iter().copied().enumerate() {
-            let previous = prior
-                .and_then(|batch| self.buffers.get(batch.buffer_start as usize + schema_index))
-                .map(|buffer| (buffer.id, buffer.generation, buffer.bytes.len()));
-            let (id, generation) = if let Some((previous_id, previous_generation, _)) = previous {
-                (
-                    previous_id,
-                    if new_or_resized {
-                        previous_generation
-                            .checked_add(1)
-                            .ok_or(OrderedPlanError::IdentifierExhausted)?
-                    } else {
-                        previous_generation
-                    },
-                )
-            } else {
-                if self.buffer_id_limit != 0 && self.pending_next_buffer_id >= self.buffer_id_limit
-                {
-                    return Err(OrderedPlanError::IdentifierExhausted);
-                }
-                self.pending_next_buffer_id = self
-                    .pending_next_buffer_id
-                    .checked_add(1)
-                    .ok_or(OrderedPlanError::IdentifierExhausted)?;
-                (self.pending_next_buffer_id, 1)
-            };
-            if checkpoint || new_or_resized {
-                reserve(&mut self.patches, 1)?;
-                self.patches.push(PatchRecord {
-                    opcode: PATCH_ALLOCATE_OR_RESIZE,
-                    buffer_id: id,
-                    buffer_generation: generation,
-                    byte_length: capacity
-                        .checked_mul(u32::from(schema.stride))
-                        .ok_or(OrderedPlanError::ArithmeticOverflow)?,
-                    ..PatchRecord::default()
-                });
-                push_pending_allocation(
-                    &mut self.pending_allocations,
-                    id,
-                    generation,
-                    key.program_id,
-                    schema,
-                    capacity,
-                )?;
-                if new_or_resized
-                    && let Some((previous_id, previous_generation, previous_length)) = previous
-                {
-                    reserve(&mut self.retirements, 1)?;
-                    self.retirements.push(RetirementRecord {
-                        kind: RETIRE_BUFFER,
-                        id: previous_id,
-                        generation: previous_generation,
-                        byte_length: previous_length as u32,
-                        ..RetirementRecord::default()
-                    });
-                }
-            }
-            self.pending_batches[batch_index].buffer_ids[schema_index] = id;
-            self.pending_batches[batch_index].buffer_generations[schema_index] = generation;
-        }
-
-        self.write_changed_ranges(
-            codec,
-            capability_set,
-            capability,
-            input,
-            program,
-            prior,
-            self.pending_batches[batch_index],
-            checkpoint || new_or_resized,
-        )?;
-        if let Some(prior) = prior
-            && required < prior.instance_count
-        {
-            reserve(&mut self.retirements, usize::from(prior.buffer_count))?;
-            for buffer in &self.buffers[range(prior.buffer_start, u32::from(prior.buffer_count))?] {
-                self.retirements.push(RetirementRecord {
-                    kind: RETIRE_SLOT_RANGE,
-                    id: buffer.id,
-                    generation: buffer.generation,
-                    byte_offset: required
-                        .checked_mul(u32::from(buffer.schema.stride))
-                        .ok_or(OrderedPlanError::ArithmeticOverflow)?,
-                    byte_length: (prior.instance_count - required)
-                        .checked_mul(u32::from(buffer.schema.stride))
-                        .ok_or(OrderedPlanError::ArithmeticOverflow)?,
-                    ..RetirementRecord::default()
-                });
-            }
-        }
-        self.pending_batches[batch_index].state.buffer_count = u16::try_from(program.buffers.len())
-            .map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn write_changed_ranges(
-        &mut self,
-        codec: &ValidatedCodec,
-        capability_set: CapabilitySetId,
-        capability: &super::codec::CapabilitySet,
-        input: OrderedPlanInput<'_>,
-        program: &super::codec::ProgramDescriptor,
-        prior: Option<BatchState>,
-        pending: PendingBatch,
-        replace: bool,
-    ) -> Result<(), OrderedPlanError> {
-        let next_instances = &self.pending_instances
-            [range(pending.state.instance_start, pending.state.instance_count)?];
-        let prior_instances = match prior {
-            Some(batch) => self
-                .instances
-                .get(range(batch.instance_start, batch.instance_count)?)
-                .ok_or(OrderedPlanError::InvalidIdentity)?,
-            None => &[],
-        };
-        for ranges in &mut self.buffer_ranges {
-            ranges.clear();
-        }
-        for changed in self.changed_ranges.iter().copied() {
-            let active_buffers = active_buffers_for_range(
-                codec,
-                capability_set,
-                program,
-                prior_instances,
-                next_instances,
-                changed,
-                replace,
-            )?;
-            for (schema_index, schema) in program.buffers.iter().enumerate() {
-                if active_buffers & (1 << schema_index) == 0 {
-                    continue;
-                }
-                reserve(&mut self.buffer_ranges[schema_index], 1)?;
-                self.buffer_ranges[schema_index].push(align_record_range(
-                    changed,
-                    buffer_record_alignment(schema, capability.update_alignment),
-                )?);
-            }
-        }
-        for (schema_index, schema) in program.buffers.iter().enumerate() {
-            coalesce_buffer_ranges(
-                &mut self.buffer_ranges[schema_index],
-                u32::from(schema.stride),
-                capability,
-                pending.state.instance_count,
-            )?;
-        }
-        collect_range_jobs(
-            &mut self.range_jobs,
-            &self.buffer_ranges,
-            program.buffers.len(),
-            &mut self.sort_pairs,
-        )?;
-        for job_index in 0..self.range_jobs.len() {
-            let RangeJob {
-                range: aligned,
-                active_buffers,
-            } = self.range_jobs[job_index];
-            let count = aligned.end - aligned.start;
-            let mut payload_starts = [0_usize; MAX_PHYSICAL_BUFFERS];
-            for (schema_index, schema) in program.buffers.iter().enumerate() {
-                if active_buffers & (1 << schema_index) == 0 {
-                    continue;
-                }
-                let byte_count = usize::try_from(count)
-                    .ok()
-                    .and_then(|value| value.checked_mul(schema.stride()))
-                    .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-                let payload_start = self.payload.len();
-                reserve(&mut self.payload, byte_count)?;
-                self.payload.resize(payload_start + byte_count, 0);
-                payload_starts[schema_index] = payload_start;
-                if !replace && let Some(prior) = prior {
-                    let old_buffer = self
-                        .buffers
-                        .get(prior.buffer_start as usize + schema_index)
-                        .ok_or(OrderedPlanError::InvalidIdentity)?;
-                    let source_start = aligned.start as usize * schema.stride();
-                    let source_end = source_start + byte_count;
-                    if source_end <= old_buffer.bytes.len() {
-                        self.payload[payload_start..payload_start + byte_count]
-                            .copy_from_slice(&old_buffer.bytes[source_start..source_end]);
-                    }
-                }
-            }
-
-            let mut slot = aligned.start;
-            while slot < aligned.end.min(pending.state.instance_count) {
-                if instance_unchanged(prior_instances, next_instances, slot, replace) {
-                    slot += 1;
-                    continue;
-                }
-                let input_start = next_instances[slot as usize].input_index;
-                let run_start = slot;
-                slot += 1;
-                while slot < aligned.end.min(pending.state.instance_count)
-                    && !instance_unchanged(prior_instances, next_instances, slot, replace)
-                    && next_instances[slot as usize].input_index == input_start + (slot - run_start)
-                {
-                    slot += 1;
-                }
-                execute_run(
-                    codec,
-                    capability_set,
-                    program,
-                    input,
-                    input_start as usize,
-                    slot - run_start,
-                    run_start - aligned.start,
-                    &mut self.payload,
-                    &payload_starts,
-                    count,
-                    active_buffers,
-                )?;
-            }
-
-            for (schema_index, schema) in program.buffers.iter().enumerate() {
-                if active_buffers & (1 << schema_index) == 0 {
-                    continue;
-                }
-                let buffer_id = pending.buffer_ids[schema_index];
-                let buffer_generation = pending.buffer_generations[schema_index];
-                let byte_length = count
-                    .checked_mul(u32::from(schema.stride))
-                    .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-                let destination_offset = aligned
-                    .start
-                    .checked_mul(u32::from(schema.stride))
-                    .ok_or(OrderedPlanError::ArithmeticOverflow)?;
-                reserve(&mut self.patches, 1)?;
-                self.patches.push(PatchRecord {
-                    opcode: PATCH_WRITE,
-                    buffer_id,
-                    buffer_generation,
-                    destination_offset,
-                    byte_length,
-                    payload_start: u32::try_from(payload_starts[schema_index])
-                        .map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-                    ..PatchRecord::default()
-                });
-                if let Some(allocation) = self.pending_allocations.iter_mut().find(|allocation| {
-                    allocation.state.id == buffer_id
-                        && allocation.state.generation == buffer_generation
-                }) {
-                    let destination = destination_offset as usize;
-                    let source = payload_starts[schema_index];
-                    let destination = allocation
-                        .state
-                        .bytes
-                        .get_mut(destination..destination + byte_length as usize)
-                        .ok_or(OrderedPlanError::InvalidIdentity)?;
-                    let source = self
-                        .payload
-                        .get(source..source + byte_length as usize)
-                        .ok_or(OrderedPlanError::InvalidIdentity)?;
-                    destination.copy_from_slice(source);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn compile_bindings(
-        &mut self,
-        context: PrepareContext<'_>,
-        retained_topology: bool,
-    ) -> Result<(), OrderedPlanError> {
-        if retained_topology && !self.bindings_dirty && self.retained_storage_bindings_match()? {
-            self.reuse_live_bindings = true;
-            self.retained_host_topology = !context.checkpoint;
-            #[cfg(test)]
-            {
-                self.retained_binding_compilation_skips += 1;
-            }
-            return Ok(());
-        }
-        for batch_index in 0..self.pending_batches.len() {
-            let batch = self.pending_batches[batch_index];
-            let program = context
-                .codec
-                .program(
-                    context.capability_set,
-                    batch.state.key.technique,
-                    batch.state.key.program_variant,
-                )
-                .ok_or(OrderedPlanError::ProgramMissing)?;
-            if usize::from(batch.state.buffer_count)
-                > usize::from(context.capability.max_buffers_per_draw)
-            {
-                return Err(OrderedPlanError::CapacityExceeded);
-            }
-            let buffer_start = self.plan_buffers.len();
-            reserve(&mut self.plan_buffers, program.buffers.len())?;
-            for (schema_index, schema) in program.buffers.iter().copied().enumerate() {
-                self.plan_buffers.push(BufferRecord {
-                    id: batch.buffer_ids[schema_index],
-                    generation: batch.buffer_generations[schema_index],
-                    program_id: batch.state.key.program_id,
-                    codec_buffer_id: schema.id.0,
-                    scalar_type: schema.scalar as u8,
-                    vector_width: schema.vector_width,
-                    strategy: BUFFER_ORDERED_DIRECT,
-                    flags: schema.usage as u16,
-                    live_records: batch.state.instance_count,
-                    capacity_records: batch.capacity,
-                    byte_length: batch
-                        .capacity
-                        .checked_mul(u32::from(schema.stride))
-                        .ok_or(OrderedPlanError::ArithmeticOverflow)?,
-                });
-            }
-            self.pending_batches[batch_index].state.buffer_start =
-                u32::try_from(buffer_start).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-        }
-
-        for (input_index, glyph) in context.input.glyphs.iter().copied().enumerate() {
-            if self.input_batches[input_index] == NONE {
-                continue;
-            }
-            // Decoration records are resource-free and publish no resource lifecycle.
-            if glyph.resource_id == 0 && glyph.resource_kind == 0 {
-                continue;
-            }
-            if let Some(resource) = self.resources.iter().find(|resource| {
-                resource.id == glyph.resource_id && resource.generation == glyph.resource_generation
-            }) {
-                if resource.technique_id != glyph.technique.0
-                    || resource.resource_kind != glyph.resource_kind
-                    || resource.reference_id != glyph.resource_reference
-                {
-                    return Err(OrderedPlanError::InvalidResource);
-                }
-                continue;
-            }
-            reserve(&mut self.resources, 1)?;
-            let existing = self.batches.iter().any(|batch| {
-                batch.key.resource_id == glyph.resource_id
-                    && batch.key.resource_generation == glyph.resource_generation
-            });
-            self.resources.push(ResourceRecord {
-                id: glyph.resource_id,
-                generation: glyph.resource_generation,
-                technique_id: glyph.technique.0,
-                resource_kind: glyph.resource_kind,
-                action: if context.checkpoint || !existing {
-                    RESOURCE_ACTION_CREATE
-                } else {
-                    RESOURCE_ACTION_RETAIN
-                },
-                reference_id: glyph.resource_reference,
-                ..ResourceRecord::default()
-            });
-        }
-
-        if context.capability.max_resources_per_draw < 1 {
-            return Err(OrderedPlanError::CapacityExceeded);
-        }
-        if context.input.order_independent {
-            self.compile_independent_draws(context)?;
-        } else {
-            self.compile_ordered_draws(context)?;
-        }
-        let retained_storage = self.retained_storage_bindings_match()?;
-        let retained_draws = retained_storage
-            && self.draws.len() == self.live_draws.len()
-            && self.draws.iter().zip(&self.live_draws).all(|(next, live)| {
-                DrawRecord {
-                    id: next.id,
-                    ..*live
-                } == *next
-            });
-        self.retained_host_topology = !context.checkpoint
-            && retained_draws
-            && self.primitives.len() == self.live_primitives.len()
-            && self
-                .primitives
-                .iter()
-                .zip(&self.live_primitives)
-                .all(|(next, live)| {
-                    // Identity, semantic inspection and bounds do not alter physical draw bindings.
-                    PrimitiveRecord {
-                        id: next.id,
-                        semantic_id: next.semantic_id,
-                        inline_start: next.inline_start,
-                        block_start: next.block_start,
-                        inline_extent: next.inline_extent,
-                        block_extent: next.block_extent,
-                        ..*live
-                    } == *next
-                });
-        self.publish_bindings = context.checkpoint
-            || !retained_draws
-            || self.draws != self.live_draws
-            || self.primitives != self.live_primitives;
-        Ok(())
-    }
-
-    fn retained_storage_bindings_match(&self) -> Result<bool, OrderedPlanError> {
-        if !self.retirements.is_empty() || self.pending_batches.len() != self.batches.len() {
-            return Ok(false);
-        }
-        for (batch_index, pending) in self.pending_batches.iter().enumerate() {
-            let Some(committed) = self.batches.get(batch_index) else {
-                return Ok(false);
-            };
-            if pending.prior_index != Some(batch_index as u32)
-                || pending.state != *committed
-                || usize::from(committed.buffer_count)
-                    > pending
-                        .buffer_ids
-                        .len()
-                        .min(pending.buffer_generations.len())
-            {
-                return Ok(false);
-            }
-            let buffers = self
-                .buffers
-                .get(range(
-                    committed.buffer_start,
-                    u32::from(committed.buffer_count),
-                )?)
-                .ok_or(OrderedPlanError::InvalidIdentity)?;
-            if buffers.iter().enumerate().any(|(buffer_index, buffer)| {
-                pending.buffer_ids[buffer_index] != buffer.id
-                    || pending.buffer_generations[buffer_index] != buffer.generation
-                    || pending.capacity != buffer.capacity
-            }) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    fn compile_ordered_draws(
-        &mut self,
-        context: PrepareContext<'_>,
-    ) -> Result<(), OrderedPlanError> {
-        let mut input_index = 0_usize;
-        while input_index < context.input.glyphs.len() {
-            if self.input_batches[input_index] == NONE {
-                input_index += 1;
-                continue;
-            }
-            let first = context.input.glyphs[input_index];
-            let batch_index = self.input_batches[input_index] as usize;
-            let first_slot = self.input_slots[input_index];
-            let program = context
-                .codec
-                .program(
-                    context.capability_set,
-                    first.technique,
-                    first.program_variant,
-                )
-                .ok_or(OrderedPlanError::ProgramMissing)?;
-            let split_material = program.draw_key_mask & BATCH_MATERIAL != 0;
-            let split_transform = program.draw_key_mask & BATCH_TRANSFORM != 0;
-            let mut end = input_index + 1;
-            while end < context.input.glyphs.len()
-                && end - input_index < usize::from(u16::MAX)
-                && self.same_draw_span(
-                    context.input.glyphs,
-                    input_index,
-                    end,
-                    batch_index,
-                    first_slot,
-                    split_material,
-                    split_transform,
-                )
-            {
-                end += 1;
-            }
-            let count = u16::try_from(end - input_index)
-                .map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-            let (inline_start, block_start, inline_extent, block_extent) =
-                span_bounds(&context.input.glyphs[input_index..end])?;
-            let batch = self.pending_batches[batch_index];
-            let resource_start = if program.primitive_kind == PRIMITIVE_DECORATION {
-                0
-            } else {
-                self.resources
-                    .iter()
-                    .position(|resource| {
-                        resource.id == first.resource_id
-                            && resource.generation == first.resource_generation
-                    })
-                    .ok_or(OrderedPlanError::InvalidResource)?
-            };
-            push_glyph_draw(
-                &mut self.primitives,
-                &mut self.draws,
-                GlyphDraw {
-                    glyph: first,
-                    primitive_kind: program.primitive_kind,
-                    record_count: count,
-                    buffer_id: batch.buffer_ids[0],
-                    record_index: first_slot,
-                    logical_order: input_index,
-                    semantic_id: if context.input.glyphs[input_index..end]
-                        .iter()
-                        .all(|glyph| glyph.semantic_id == first.semantic_id)
-                    {
-                        first.semantic_id
-                    } else {
-                        0
-                    },
-                    inline_start,
-                    block_start,
-                    inline_extent,
-                    block_extent,
-                    material_id: if split_material { first.material_id } else { 0 },
-                    transform_id: if split_transform {
-                        first.transform_id
-                    } else {
-                        0
-                    },
-                    buffer_start: batch.state.buffer_start,
-                    buffer_count: u32::from(batch.state.buffer_count),
-                    resource_start,
-                    program_id: batch.state.key.program_id,
-                },
-            )?;
-            input_index = end;
-        }
-        Ok(())
-    }
-
-    fn compile_independent_draws(
-        &mut self,
-        context: PrepareContext<'_>,
-    ) -> Result<(), OrderedPlanError> {
-        for batch_index in 0..self.pending_batches.len() {
-            let batch = self.pending_batches[batch_index];
-            let program = context
-                .codec
-                .program(
-                    context.capability_set,
-                    batch.state.key.technique,
-                    batch.state.key.program_variant,
-                )
-                .ok_or(OrderedPlanError::ProgramMissing)?;
-            let split_material = program.draw_key_mask & BATCH_MATERIAL != 0;
-            let split_transform = program.draw_key_mask & BATCH_TRANSFORM != 0;
-            let instances = &self.pending_instances
-                [range(batch.state.instance_start, batch.state.instance_count)?];
-            let mut start = 0_usize;
-            while start < instances.len() {
-                let first_input = instances[start].input_index as usize;
-                let first = context.input.glyphs[first_input];
-                let mut end = start + 1;
-                while end < instances.len() && end - start < usize::from(u16::MAX) {
-                    let glyph = context.input.glyphs[instances[end].input_index as usize];
-                    if draw_fields_compatible(first, glyph, split_material, split_transform) {
-                        end += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let count =
-                    u16::try_from(end - start).map_err(|_| OrderedPlanError::ArithmeticOverflow)?;
-                let (inline_start, block_start, inline_extent, block_extent) = indexed_span_bounds(
-                    context.input.glyphs,
-                    instances[start..end]
-                        .iter()
-                        .map(|instance| instance.input_index as usize),
-                )?;
-                let resource_start = if program.primitive_kind == PRIMITIVE_DECORATION {
-                    0
-                } else {
-                    self.resources
-                        .iter()
-                        .position(|resource| {
-                            resource.id == first.resource_id
-                                && resource.generation == first.resource_generation
-                        })
-                        .ok_or(OrderedPlanError::InvalidResource)?
-                };
-                let semantic_id = if instances[start..end].iter().all(|instance| {
-                    context.input.glyphs[instance.input_index as usize].semantic_id
-                        == first.semantic_id
-                }) {
-                    first.semantic_id
-                } else {
-                    0
-                };
-                push_glyph_draw(
-                    &mut self.primitives,
-                    &mut self.draws,
-                    GlyphDraw {
-                        glyph: first,
-                        primitive_kind: program.primitive_kind,
-                        record_count: count,
-                        buffer_id: batch.buffer_ids[0],
-                        record_index: u32::try_from(start)
-                            .map_err(|_| OrderedPlanError::ArithmeticOverflow)?,
-                        logical_order: first_input,
-                        semantic_id,
-                        inline_start,
-                        block_start,
-                        inline_extent,
-                        block_extent,
-                        material_id: if split_material { first.material_id } else { 0 },
-                        transform_id: if split_transform {
-                            first.transform_id
-                        } else {
-                            0
-                        },
-                        buffer_start: batch.state.buffer_start,
-                        buffer_count: u32::from(batch.state.buffer_count),
-                        resource_start,
-                        program_id: batch.state.key.program_id,
-                    },
-                )?;
-                start = end;
-            }
-        }
-        self.sort_pairs.clear();
-        reserve(&mut self.sort_pairs, self.draws.len())?;
-        for (index, draw) in self.draws.iter().enumerate() {
-            self.sort_pairs
-                .push((independent_draw_sort_key(draw), index as u32));
-        }
-        sort::sort_pairs(&mut self.sort_pairs);
-        sort::apply_pair_order(&mut self.draws, &mut self.sort_pairs);
-        Ok(())
-    }
-
-    // Stage aggregation: each argument is one explicit input threaded through the
-    // pipeline rather than hidden mutable state, and D-244 measured outlining these
-    // bodies as size-neutral. Arity is the shape, not a smell.
-    #[allow(clippy::too_many_arguments)]
-    fn same_draw_span(
-        &self,
-        glyphs: &[OrderedGlyph],
-        start: usize,
-        next: usize,
-        batch_index: usize,
-        first_slot: u32,
-        split_material: bool,
-        split_transform: bool,
-    ) -> bool {
-        let first = glyphs[start];
-        let glyph = glyphs[next];
-        draw_span_compatible(
-            first,
-            glyph,
-            self.input_batches[next] as usize == batch_index,
-            self.input_slots[next] == first_slot + (next - start) as u32,
-            split_material,
-            split_transform,
+    pub(crate) fn block_stats(&self) -> (usize, usize, usize, usize) {
+        (
+            DRAW_BLOCK_SLOTS,
+            core::mem::size_of::<DrawBlock>(),
+            self.blocks.len(),
+            self.blocks.capacity() + self.pending_blocks.capacity(),
         )
     }
 
-    fn prepare_removed_batches(&mut self) -> Result<(), OrderedPlanError> {
-        for batch in &self.batches {
-            if self
-                .pending_batches
-                .iter()
-                .any(|pending| pending.state.key == batch.key)
-            {
-                continue;
-            }
-            reserve(&mut self.retirements, usize::from(batch.buffer_count) + 1)?;
-            let resource_remains = self.pending_batches.iter().any(|pending| {
-                pending.state.key.resource_id == batch.key.resource_id
-                    && pending.state.key.resource_generation == batch.key.resource_generation
-            });
-            let resource_retired = self.retirements.iter().any(|retirement| {
-                retirement.kind == RETIRE_RESOURCE
-                    && retirement.id == batch.key.resource_id
-                    && retirement.generation == batch.key.resource_generation
-            });
-            // Decoration batches are resource-free and publish no resource lifecycle
-            // (see the matching guard on the publication path), so they have no
-            // resource to retire either. Emitting one anyway produces a retirement
-            // record with id 0, which the plan wire rejects as malformed.
-            if batch.key.resource_id != 0 && !resource_remains && !resource_retired {
-                self.retirements.push(RetirementRecord {
-                    kind: RETIRE_RESOURCE,
-                    id: batch.key.resource_id,
-                    generation: batch.key.resource_generation,
-                    ..RetirementRecord::default()
-                });
-            }
-            for buffer in &self.buffers[range(batch.buffer_start, u32::from(batch.buffer_count))?] {
-                self.retirements.push(RetirementRecord {
-                    kind: RETIRE_BUFFER,
-                    id: buffer.id,
-                    generation: buffer.generation,
-                    byte_length: buffer.bytes.len() as u32,
-                    ..RetirementRecord::default()
-                });
-            }
-        }
-        Ok(())
-    }
-
-    fn batches_buffer_start(&self, batch_count: usize) -> usize {
-        self.pending_batches[..batch_count]
-            .iter()
-            .map(|batch| usize::from(batch.state.buffer_count))
-            .sum()
+    #[cfg(test)]
+    pub(crate) fn retained_binding_compilation_skips(&self) -> u32 {
+        self.retained_binding_compilation_skips
     }
 }
 
-fn active_buffers_for_range(
-    codec: &ValidatedCodec,
-    capability_set: CapabilitySetId,
-    program: &super::codec::ProgramDescriptor,
-    previous: &[InstanceState],
-    next: &[InstanceState],
-    changed: RecordRange,
-    replace: bool,
-) -> Result<u32, OrderedPlanError> {
-    let all = (1_u32 << program.buffers.len()) - 1;
-    if replace {
-        return Ok(all);
-    }
-    let dependencies = codec
-        .buffer_dependency_masks(capability_set, program.technique, program.variant)
-        .ok_or(OrderedPlanError::ProgramMissing)?;
-    let mut active = 0_u32;
-    for slot in changed.start..changed.end {
-        let next = next[slot as usize];
-        let Some(previous) = previous.get(slot as usize) else {
-            return Ok(all);
-        };
-        if previous.stable_id != next.stable_id
-            || next.semantic_change_mask == super::positioning::ALL_SEMANTIC_CHANGES
-        {
-            return Ok(all);
-        }
-        for (index, &dependency) in dependencies.iter().enumerate() {
-            if dependency & next.semantic_change_mask != 0 {
-                active |= 1 << index;
-            }
-        }
-    }
-    Ok(active)
+/// Where a batch write appends payload bytes and patches.
+struct BatchWriteOutput<'a> {
+    payload: &'a mut Vec<u8>,
+    patches: &'a mut Vec<PatchRecord>,
+    pending_allocations: &'a mut Vec<Option<PendingAllocation>>,
 }
 
-fn collect_changed_ranges(
-    ranges: &mut Vec<RecordRange>,
-    previous: &[InstanceState],
-    next: &[InstanceState],
-    replace: bool,
-) -> Result<(), OrderedPlanError> {
-    ranges.clear();
-    if next.is_empty() {
-        return Ok(());
-    }
-    if replace {
-        ranges.push(RecordRange {
-            start: 0,
-            end: next.len() as u32,
-        });
-        return Ok(());
-    }
-    let mut start = None;
-    for (slot, next) in next.iter().enumerate() {
-        let changed = previous.get(slot).is_none_or(|previous| {
-            previous.stable_id != next.stable_id
-                || previous.content_revision != next.content_revision
-                || previous.placement_slot != next.placement_slot
-        });
-        match (start, changed) {
-            (None, true) => start = Some(slot as u32),
-            (Some(first), false) => {
-                reserve(ranges, 1)?;
-                ranges.push(RecordRange {
-                    start: first,
-                    end: slot as u32,
-                });
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    if let Some(start) = start {
-        reserve(ranges, 1)?;
-        ranges.push(RecordRange {
-            start,
-            end: next.len() as u32,
-        });
-    }
-    Ok(())
-}
-
-fn instance_unchanged(
-    previous: &[InstanceState],
-    next: &[InstanceState],
-    slot: u32,
-    replace: bool,
-) -> bool {
-    !replace
-        && previous.get(slot as usize).is_some_and(|previous| {
-            let next = next[slot as usize];
-            previous.stable_id == next.stable_id
-                && previous.content_revision == next.content_revision
-                && previous.placement_slot == next.placement_slot
-        })
-}
+/// Compares in blocks so the common equal prefix runs as `memcmp`.
+const DIFFERENCE_BLOCK: usize = 256;
 
 fn range(start: u32, count: u32) -> Result<core::ops::Range<usize>, OrderedPlanError> {
     let end = start
@@ -1661,88 +423,40 @@ fn range(start: u32, count: u32) -> Result<core::ops::Range<usize>, OrderedPlanE
     Ok(start as usize..end as usize)
 }
 
-fn batch_key(program: &super::codec::ProgramDescriptor, glyph: OrderedGlyph) -> BatchKey {
-    BatchKey {
-        technique: glyph.technique,
-        program_variant: glyph.program_variant,
-        program_id: program.id.0,
-        resource_id: glyph.resource_id,
-        resource_generation: glyph.resource_generation,
-        resource_kind: glyph.resource_kind,
-        storage_key_mask: program.storage_key_mask,
-        resource_reference: glyph.resource_reference,
-        material_id: if program.storage_key_mask & BATCH_MATERIAL != 0 {
-            glyph.material_id
-        } else {
-            0
-        },
-        clip_id: if program.storage_key_mask & super::codec::BATCH_CLIP != 0 {
-            glyph.clip_id
-        } else {
-            0
-        },
-        depth_key: if program.storage_key_mask & super::codec::BATCH_DEPTH != 0 {
-            glyph.depth_key
-        } else {
-            0
-        },
-    }
-}
-
-fn batch_key_matches(key: BatchKey, glyph: OrderedGlyph) -> bool {
-    key.technique == glyph.technique
-        && key.program_variant == glyph.program_variant
-        && key.resource_id == glyph.resource_id
-        && key.resource_generation == glyph.resource_generation
-        && key.resource_kind == glyph.resource_kind
-        && key.resource_reference == glyph.resource_reference
-        && (key.storage_key_mask & BATCH_MATERIAL == 0 || key.material_id == glyph.material_id)
-        && (key.storage_key_mask & super::codec::BATCH_CLIP == 0 || key.clip_id == glyph.clip_id)
-        && (key.storage_key_mask & super::codec::BATCH_DEPTH == 0
-            || key.depth_key == glyph.depth_key)
-}
-
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), OrderedPlanError> {
     values
-        .try_reserve(additional)
+        .try_reserve_cold(additional)
         .map_err(|_| OrderedPlanError::AllocationFailed)
 }
 
+/// A host model for tests: it replays the emitted patch protocol only, independently of
+/// the compiler's CPU mirrors, so a publication is judged by the bytes a host would hold.
 #[cfg(test)]
-mod tests {
+pub(crate) mod replay {
     use super::*;
-    use crate::engine::codec::{
-        BATCH_MATERIAL, BATCH_ORDER, BATCH_PROGRAM, BATCH_RESOURCE, BATCH_TECHNIQUE,
-        BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, BufferId, CAP_ORDERED_DIRECT, CapabilitySet,
-        CodecDescriptor, Operation, ProgramCapabilities, ProgramDescriptor, ProgramId, ScalarType,
-    };
-    use crate::engine::render_plan_wire::plan_layout;
     use alloc::vec;
-
-    const CAPABILITY: CapabilitySetId = CapabilitySetId(1);
-    const TECHNIQUE: TechniqueId = TechniqueId(1);
 
     /// Replays only the emitted patch protocol, independently of the compiler's CPU mirrors.
     #[derive(Default)]
-    struct TestHost {
-        bytes: alloc::collections::BTreeMap<(u32, u32), Vec<u8>>,
-        resources: Vec<ResourceRecord>,
-        bindings: Vec<BufferRecord>,
-        primitives: Vec<PrimitiveRecord>,
-        draws: Vec<DrawRecord>,
+    pub(crate) struct TestHost {
+        pub(crate) bytes: alloc::collections::BTreeMap<(u32, u32), Vec<u8>>,
+        pub(crate) resources: Vec<ResourceRecord>,
+        pub(crate) bindings: Vec<BufferRecord>,
+        pub(crate) primitives: Vec<PrimitiveRecord>,
+        pub(crate) draws: Vec<DrawRecord>,
     }
 
     #[derive(Debug, PartialEq)]
-    struct TestSnapshot {
-        resources: Vec<ResourceRecord>,
-        bindings: Vec<BufferRecord>,
-        active_bytes: Vec<Vec<u8>>,
-        primitives: Vec<PrimitiveRecord>,
-        draws: Vec<DrawRecord>,
+    pub(crate) struct TestSnapshot {
+        pub(crate) resources: Vec<ResourceRecord>,
+        pub(crate) bindings: Vec<BufferRecord>,
+        pub(crate) active_bytes: Vec<Vec<u8>>,
+        pub(crate) primitives: Vec<PrimitiveRecord>,
+        pub(crate) draws: Vec<DrawRecord>,
     }
 
     impl TestHost {
-        fn accept(&mut self, plan: RenderPlanView<'_>, replace_bindings: bool) {
+        pub(crate) fn accept(&mut self, plan: RenderPlanView<'_>, replace_bindings: bool) {
             for patch in plan.patches {
                 match patch.opcode {
                     PATCH_ALLOCATE_OR_RESIZE => {
@@ -1783,7 +497,7 @@ mod tests {
             }
         }
 
-        fn snapshot(&self) -> TestSnapshot {
+        pub(crate) fn snapshot(&self) -> TestSnapshot {
             let mut bindings = self.bindings.clone();
             let mut active_bytes = Vec::with_capacity(bindings.len());
             for (index, binding) in bindings.iter_mut().enumerate() {
@@ -1815,6 +529,1493 @@ mod tests {
                 active_bytes,
                 primitives,
                 draws: self.draws.clone(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::codec::{
+        BATCH_MATERIAL, BATCH_ORDER, BATCH_PROGRAM, BATCH_RESOURCE, BATCH_TECHNIQUE,
+        BUFFER_USAGE_COPY_DST, BUFFER_USAGE_STORAGE, BufferId, CAP_ORDERED_DIRECT, CapabilitySet,
+        CodecDescriptor, Operation, ProgramCapabilities, ProgramDescriptor, ProgramId, ScalarType,
+    };
+    use crate::engine::plan_input::PlanGlyph;
+    use crate::engine::render_plan_wire::plan_layout;
+    use alloc::vec;
+
+    const CAPABILITY: CapabilitySetId = CapabilitySetId(1);
+    const TECHNIQUE: TechniqueId = TechniqueId(1);
+
+    use super::replay::TestHost;
+
+    #[test]
+    fn draw_aggregation_preserves_bounds_semantics_and_split_edges() {
+        let codec = codec();
+        for order_independent in [false, true] {
+            for (ids, expected) in [([1, 2], 0), ([0, 2], 0), ([2, 2], 2)] {
+                let mut compiler = OrderedPlanCompiler::default();
+                let mut glyphs = [glyph(1, 1), glyph(2, 1), glyph(3, 1)];
+                glyphs[0].semantic_id = ids[0];
+                glyphs[0].inline_start = 10.0;
+                glyphs[0].inline_extent = 4.0;
+                glyphs[0].block_start = 2.0;
+                glyphs[0].block_extent = 3.0;
+                glyphs[1].semantic_id = ids[1];
+                glyphs[1].inline_start = -5.0;
+                glyphs[1].inline_extent = 2.0;
+                glyphs[1].block_start = -4.0;
+                glyphs[1].block_extent = 1.0;
+                glyphs[2].clip_id = 7;
+                glyphs[2].inline_start = 1_000.0;
+                prepare_with_options(
+                    &mut compiler,
+                    &codec,
+                    &glyphs,
+                    &[1.0, 2.0, 3.0],
+                    &[],
+                    true,
+                    order_independent,
+                );
+                let plan = compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap();
+                assert_eq!(plan.primitives.len(), 2);
+                let first = plan.primitives[0];
+                assert_eq!(first.record_count, 2);
+                assert_eq!(first.semantic_id, expected);
+                assert_eq!(
+                    (
+                        first.inline_start,
+                        first.block_start,
+                        first.inline_extent,
+                        first.block_extent
+                    ),
+                    (-5.0, -4.0, 19.0, 9.0),
+                );
+                assert_eq!(plan.primitives[1].inline_start, 1_000.0);
+                compiler.commit().unwrap();
+
+                glyphs[0].inline_extent = f32::INFINITY;
+                assert_eq!(
+                    compiler.prepare(
+                        &codec,
+                        CAPABILITY,
+                        OrderedPlanInput {
+                            glyphs: &glyphs,
+                            placement_slots: &[0; 3],
+                            semantic_change_masks: &[],
+                            f32_fields: &[&[1.0, 2.0, 3.0]],
+                            u32_fields: &[],
+                            order_independent,
+                        },
+                        true,
+                        2,
+                    ),
+                    Err(OrderedPlanError::InvalidInputShape),
+                );
+                compiler.abort();
+                glyphs[0].inline_extent = 4.0;
+                prepare_with_options(
+                    &mut compiler,
+                    &codec,
+                    &glyphs,
+                    &[1.0, 2.0, 3.0],
+                    &[],
+                    true,
+                    order_independent,
+                );
+                assert_eq!(compiler.primitives[0].inline_extent, 19.0);
+            }
+        }
+    }
+
+    #[test]
+    fn multileaf_complete_writes_and_independent_draws_traverse_sequentially() {
+        let codec = paint_codec_with_material_storage(false);
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        for count in [33, 64, 65, 129, 65] {
+            let glyphs: Vec<_> = (1..=count).map(|id| glyph(id, 1)).collect();
+            let x: Vec<_> = (1..=count).map(|id| id as f32).collect();
+            super::super::work_attribution::reset();
+            prepare_with_options(&mut compiler, &codec, &glyphs, &x, &[], true, true);
+            let work = super::super::work_attribution::snapshot();
+            assert_eq!(work.rope_record_pushes, 0);
+            assert_eq!(work.rope_bulk_records, count as usize);
+            assert_eq!(
+                work.rope_bulk_chunks,
+                (count as usize).div_ceil(LEAF_CAPACITY)
+            );
+            assert_eq!(
+                super::super::work_attribution::snapshot().rope_point_queries,
+                0,
+                "complete layout, checkpoint writes and independent draws must use borrowed traversal"
+            );
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            assert!(!plan.draws.is_empty());
+            host.accept(plan, compiler.publish_bindings);
+            compiler.commit().unwrap();
+            let mut cold = OrderedPlanCompiler::default();
+            let mut oracle = TestHost::default();
+            prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, true);
+            oracle.accept(
+                cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                cold.publish_bindings,
+            );
+            assert_eq!(host.snapshot(), oracle.snapshot());
+        }
+    }
+
+    #[test]
+    fn first_owner_identity_change_reuses_clean_draws_and_matches_cold_host() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        for order_independent in [false, true] {
+            for one_span in [false, true] {
+                for owner_count in [100_usize, 1_000] {
+                    let glyph_count = owner_count * 10;
+                    let expected_draws = if one_span { 1 } else { owner_count };
+                    let mut compiler = OrderedPlanCompiler::default();
+                    let mut host = TestHost::default();
+                    let mut glyphs: Vec<_> = (0..glyph_count)
+                        .map(|index| {
+                            let mut value = glyph(index as u32 + 1, 1);
+                            value.transform_id = if one_span { 1 } else { index as u32 / 10 + 1 };
+                            value
+                        })
+                        .collect();
+                    let mut x: Vec<_> = (0..glyph_count).map(|index| index as f32).collect();
+                    prepare_with_options(
+                        &mut compiler,
+                        &codec,
+                        &glyphs,
+                        &x,
+                        &[],
+                        true,
+                        order_independent,
+                    );
+                    host.accept(
+                        compiler
+                            .plan_view(7, CAPABILITY, codec.fingerprint())
+                            .unwrap(),
+                        compiler.publish_bindings,
+                    );
+                    compiler.commit().unwrap();
+                    let accepted = host.snapshot();
+                    assert_eq!(compiler.batches.len(), 1);
+                    assert_eq!(accepted.resources.len(), 1);
+                    assert_eq!(accepted.bindings.len(), 1);
+                    assert_eq!(accepted.draws.len(), expected_draws);
+
+                    for (glyph, x) in glyphs[..10].iter_mut().zip(&mut x[..10]) {
+                        glyph.stable_id += glyph_count as u32;
+                        glyph.content_revision += 1;
+                        glyph.inline_start += 0.25;
+                        *x += 0.25;
+                    }
+                    let slots = vec![0; glyph_count];
+                    let masks = vec![0; glyph_count];
+                    let fields = [x.as_slice()];
+                    let intervals = core::iter::once(0..10).collect::<Vec<_>>();
+                    super::super::work_attribution::reset();
+                    compiler
+                        .prepare_scoped(
+                            &codec,
+                            CAPABILITY,
+                            OrderedPlanInput {
+                                glyphs: &glyphs,
+                                placement_slots: &slots,
+                                semantic_change_masks: &masks,
+                                f32_fields: &fields,
+                                u32_fields: &[],
+                                order_independent,
+                            },
+                            false,
+                            2,
+                            Some(RetainedOutputScope::ChangedIntervals(
+                                &intervals,
+                                ChangedInputs::ALL,
+                            )),
+                            false,
+                        )
+                        .unwrap();
+                    let work = super::super::work_attribution::snapshot();
+                    assert_eq!(work.ordered_admission_visits, 10);
+                    assert_eq!(work.ordered_instance_rewrites, 10);
+                    if one_span && order_independent {
+                        assert!(work.draw_reduced_glyphs <= 10 + 2 * DRAW_BLOCK_SLOTS);
+                        assert!(work.draw_folded_blocks >= glyph_count / DRAW_BLOCK_SLOTS - 2);
+                        assert_eq!(
+                            compiler.pending_blocks.len(),
+                            glyph_count / DRAW_BLOCK_SLOTS
+                        );
+                    } else {
+                        assert_eq!(
+                            work.draw_reduced_glyphs,
+                            if one_span { glyph_count } else { 10 }
+                        );
+                        assert_eq!(work.draw_folded_blocks, 0);
+                    }
+                    if !one_span {
+                        assert_eq!(compiler.block_stats().2, 0);
+                        assert_eq!(compiler.block_stats().3, 0);
+                    }
+                    assert_eq!(compiler.retained_binding_compilation_skips, 0);
+                    assert_eq!(compiler.pending_batches.len(), 1);
+                    assert_eq!(compiler.primitives.len(), expected_draws);
+                    assert_eq!(compiler.draws.len(), expected_draws);
+                    host.accept(
+                        compiler
+                            .plan_view(7, CAPABILITY, codec.fingerprint())
+                            .unwrap(),
+                        compiler.publish_bindings,
+                    );
+                    compiler.commit().unwrap();
+
+                    let mut cold = OrderedPlanCompiler::default();
+                    let mut oracle = TestHost::default();
+                    prepare_with_options(
+                        &mut cold,
+                        &codec,
+                        &glyphs,
+                        &x,
+                        &[],
+                        true,
+                        order_independent,
+                    );
+                    oracle.accept(
+                        cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                        cold.publish_bindings,
+                    );
+                    let actual = host.snapshot();
+                    assert_ne!(accepted.primitives[0].id, actual.primitives[0].id);
+                    assert_ne!(accepted.draws[0].id, actual.draws[0].id);
+                    assert_ne!(
+                        accepted.primitives[0].inline_start,
+                        actual.primitives[0].inline_start
+                    );
+                    assert_eq!(actual, oracle.snapshot());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scoped_ordered_spans_match_cold_host_across_changed_boundaries() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        for order_independent in [false, true] {
+            for case in [
+                "head",
+                "interior",
+                "summary_inline_start",
+                "summary_block_start",
+                "summary_inline_extent",
+                "summary_block_extent",
+                "merge",
+                "split",
+                "resource",
+            ] {
+                let mut compiler = OrderedPlanCompiler::default();
+                let mut host = TestHost::default();
+                let mut glyphs: Vec<_> = (0..9)
+                    .map(|index| {
+                        let mut row = glyph(index + 1, 1);
+                        row.transform_id = index / 3 + 1;
+                        row
+                    })
+                    .collect();
+                let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+                prepare_with_options(
+                    &mut compiler,
+                    &codec,
+                    &glyphs,
+                    &x,
+                    &[],
+                    true,
+                    order_independent,
+                );
+                host.accept(
+                    compiler
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    compiler.publish_bindings,
+                );
+                compiler.commit().unwrap();
+
+                let changed = match case {
+                    "head" => {
+                        glyphs[0].stable_id = 100;
+                        glyphs[0].inline_start = -2.0;
+                        glyphs[0].semantic_id = 2;
+                        0
+                    }
+                    "interior" => {
+                        glyphs[1].inline_extent = 30.0;
+                        glyphs[1].semantic_id = 0;
+                        1
+                    }
+                    "summary_inline_start" => {
+                        glyphs[1].inline_start = -30.0;
+                        glyphs[1].semantic_id = 0;
+                        1
+                    }
+                    "summary_block_start" => {
+                        glyphs[1].block_start = -30.0;
+                        glyphs[1].semantic_id = 0;
+                        1
+                    }
+                    "summary_inline_extent" => {
+                        glyphs[1].inline_extent = 30.0;
+                        glyphs[1].semantic_id = 0;
+                        1
+                    }
+                    "summary_block_extent" => {
+                        glyphs[1].block_extent = 30.0;
+                        glyphs[1].semantic_id = 0;
+                        1
+                    }
+                    "merge" => {
+                        glyphs[3].transform_id = 1;
+                        3
+                    }
+                    "split" => {
+                        glyphs[1].transform_id = 9;
+                        1
+                    }
+                    "resource" => {
+                        glyphs[0].resource_id = 12;
+                        0
+                    }
+                    _ => unreachable!(),
+                };
+                if !case.starts_with("summary_") {
+                    glyphs[changed].content_revision += 1;
+                }
+                let x = if case.starts_with("summary_") {
+                    x
+                } else {
+                    glyphs.iter().map(|row| row.inline_start).collect()
+                };
+                let slots = vec![0; glyphs.len()];
+                let masks = vec![0; glyphs.len()];
+                let intervals = core::iter::once(changed..changed + 1).collect::<Vec<_>>();
+                let prepare_changed = |compiler: &mut OrderedPlanCompiler| {
+                    compiler.prepare_scoped(
+                        &codec,
+                        CAPABILITY,
+                        OrderedPlanInput {
+                            glyphs: &glyphs,
+                            placement_slots: &slots,
+                            semantic_change_masks: &masks,
+                            f32_fields: &[&x],
+                            u32_fields: &[],
+                            order_independent,
+                        },
+                        false,
+                        2,
+                        Some(RetainedOutputScope::ChangedIntervals(
+                            &intervals,
+                            ChangedInputs::ALL,
+                        )),
+                        case.starts_with("summary_"),
+                    )
+                };
+                super::super::work_attribution::reset();
+                prepare_changed(&mut compiler).unwrap();
+                if case == "head" {
+                    compiler.abort();
+                    assert_eq!(
+                        compiler.committed_order_independent,
+                        Some(order_independent)
+                    );
+                    super::super::work_attribution::reset();
+                    prepare_changed(&mut compiler).unwrap();
+                }
+                let work = super::super::work_attribution::snapshot();
+                let reduced = work.draw_reduced_glyphs;
+                if case.starts_with("summary_") {
+                    assert_eq!(work.ordered_instance_rewrites, 0);
+                    assert_eq!(compiler.primitives[0].semantic_id, 0);
+                    assert!(
+                        compiler.primitives[0].inline_extent > 3.0
+                            || compiler.primitives[0].block_extent > 3.0
+                    );
+                }
+                let expected_reduced = match case {
+                    "resource" => 9,
+                    "merge" => 6,
+                    _ => 3,
+                };
+                assert_eq!(reduced, expected_reduced, "{case}");
+                host.accept(
+                    compiler
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    compiler.publish_bindings,
+                );
+                compiler.commit().unwrap();
+                let mut cold = OrderedPlanCompiler::default();
+                let mut oracle = TestHost::default();
+                prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, order_independent);
+                oracle.accept(
+                    cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                    cold.publish_bindings,
+                );
+                assert_eq!(host.snapshot(), oracle.snapshot(), "{case}");
+            }
+        }
+        // A single broad indexed span exercises cache eligibility at boundaries inside
+        // physical blocks; the ordered cases above keep their original small oracle.
+        for split_transform in [false, true] {
+            let codec = paint_codec_with_limits(false, 65_536, split_transform);
+            for key in ["clip", "depth", "material", "transform"] {
+                for changed_index in [0, 31, 32, 47] {
+                    let mut compiler = OrderedPlanCompiler::default();
+                    let mut host = TestHost::default();
+                    let mut glyphs: Vec<_> = (0..128).map(|index| glyph(index + 1, 1)).collect();
+                    let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+                    let slots = vec![0; glyphs.len()];
+                    let masks = vec![0; glyphs.len()];
+                    prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, true, true);
+                    host.accept(
+                        compiler
+                            .plan_view(7, CAPABILITY, codec.fingerprint())
+                            .unwrap(),
+                        compiler.publish_bindings,
+                    );
+                    compiler.commit().unwrap();
+                    let (block_slots, block_bytes, block_count, block_capacity) =
+                        compiler.block_stats();
+                    assert_eq!((block_slots, block_bytes, block_count), (32, 36, 4));
+                    assert!(block_capacity >= block_count);
+                    let changed = &mut glyphs[changed_index];
+                    changed.content_revision += 1;
+                    match key {
+                        "clip" => changed.clip_id = 2,
+                        "depth" => changed.depth_key = 2,
+                        "material" => changed.material_id = 2,
+                        "transform" => changed.transform_id = 2,
+                        _ => unreachable!(),
+                    }
+                    let intervals =
+                        core::iter::once(changed_index..changed_index + 1).collect::<Vec<_>>();
+                    super::super::work_attribution::reset();
+                    compiler
+                        .prepare_scoped(
+                            &codec,
+                            CAPABILITY,
+                            OrderedPlanInput {
+                                glyphs: &glyphs,
+                                placement_slots: &slots,
+                                semantic_change_masks: &masks,
+                                f32_fields: &[&x],
+                                u32_fields: &[],
+                                order_independent: true,
+                            },
+                            false,
+                            2,
+                            Some(RetainedOutputScope::ChangedIntervals(
+                                &intervals,
+                                ChangedInputs::ALL,
+                            )),
+                            false,
+                        )
+                        .unwrap();
+                    let expected_draws = if key == "depth" {
+                        2
+                    } else if key == "transform" && !split_transform {
+                        1
+                    } else if changed_index == 0 {
+                        2
+                    } else {
+                        3
+                    };
+                    assert_eq!(
+                        compiler.draws.len(),
+                        expected_draws,
+                        "{key} mask={split_transform} changed={changed_index}"
+                    );
+                    if key != "depth" {
+                        assert!(
+                            super::super::work_attribution::snapshot().draw_folded_blocks > 0,
+                            "{key} mask={split_transform} changed={changed_index} should fold clean blocks",
+                        );
+                    }
+                    host.accept(
+                        compiler
+                            .plan_view(7, CAPABILITY, codec.fingerprint())
+                            .unwrap(),
+                        compiler.publish_bindings,
+                    );
+                    compiler.commit().unwrap();
+                    let mut cold = OrderedPlanCompiler::default();
+                    let mut oracle = TestHost::default();
+                    prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, true);
+                    oracle.accept(
+                        cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                        cold.publish_bindings,
+                    );
+                    assert_eq!(
+                        host.snapshot(),
+                        oracle.snapshot(),
+                        "{key} mask={split_transform} changed={changed_index}"
+                    );
+                    assert_eq!(compiler.live_primitives.len(), cold.primitives.len());
+                    for (warm, expected) in compiler.live_primitives.iter().zip(&cold.primitives) {
+                        assert_eq!(warm.inline_start.to_bits(), expected.inline_start.to_bits());
+                        assert_eq!(warm.block_start.to_bits(), expected.block_start.to_bits());
+                        assert_eq!(
+                            warm.inline_extent.to_bits(),
+                            expected.inline_extent.to_bits()
+                        );
+                        assert_eq!(warm.block_extent.to_bits(), expected.block_extent.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_buffer_whose_inputs_the_gather_left_alone_is_not_executed() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        let initial: Vec<_> = (0..64).map(|index| glyph(index + 1, 1)).collect();
+        let x: Vec<_> = initial.iter().map(|row| row.inline_start).collect();
+        let slots = vec![0; initial.len()];
+        // Every record moved under a new revision and full semantic dirt; its columns did not.
+        let masks = vec![super::super::positioning::ALL_SEMANTIC_CHANGES; initial.len()];
+        let whole = 0..initial.len();
+        let intervals = std::slice::from_ref(&whole);
+        for (inputs, executed) in [
+            (ChangedInputs::ALL, initial.len()),
+            (ChangedInputs::default(), 0),
+        ] {
+            let mut compiler = OrderedPlanCompiler::default();
+            let mut host = TestHost::default();
+            let mut glyphs = initial.clone();
+            prepare_with_options(&mut compiler, &codec, &glyphs, &x, &[], true, true);
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+            for row in &mut glyphs {
+                row.content_revision += 1;
+                row.block_start += 4.0;
+            }
+            super::super::work_attribution::reset();
+            compiler
+                .prepare_scoped(
+                    &codec,
+                    CAPABILITY,
+                    OrderedPlanInput {
+                        glyphs: &glyphs,
+                        placement_slots: &slots,
+                        semantic_change_masks: &masks,
+                        f32_fields: &[&x],
+                        u32_fields: &[],
+                        order_independent: true,
+                    },
+                    false,
+                    2,
+                    Some(RetainedOutputScope::ChangedIntervals(intervals, inputs)),
+                    true,
+                )
+                .unwrap();
+            let work = super::super::work_attribution::snapshot();
+            assert_eq!(work.codec_executed_records, executed);
+            assert_eq!(work.ordered_emitted_write_bytes, 0);
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+            let mut cold = OrderedPlanCompiler::default();
+            let mut oracle = TestHost::default();
+            prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, true);
+            oracle.accept(
+                cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                cold.publish_bindings,
+            );
+            assert_eq!(host.snapshot(), oracle.snapshot());
+        }
+    }
+
+    #[test]
+    fn a_job_whose_records_all_took_new_revisions_writes_only_the_bytes_that_moved() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        let initial: Vec<_> = (0..200).map(|index| glyph(index + 1, 1)).collect();
+        let x: Vec<_> = initial.iter().map(|row| row.inline_start).collect();
+        // Typing at the end: every record takes a new revision, one record is appended. A move
+        // in the middle: one record changes its input.
+        for (name, appended, moved) in [("append", true, None), ("move", false, Some(100))] {
+            let mut compiler = OrderedPlanCompiler::default();
+            let mut host = TestHost::default();
+            prepare_with_options(&mut compiler, &codec, &initial, &x, &[], true, true);
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+            let mut glyphs = initial.clone();
+            let mut x = x.clone();
+            for row in &mut glyphs {
+                row.content_revision += 1;
+            }
+            if appended {
+                glyphs.push(glyph(initial.len() as u32 + 1, 2));
+                x.push(glyphs.last().unwrap().inline_start);
+            }
+            if let Some(index) = moved {
+                x[index] += 0.5;
+            }
+            let slots = vec![0; glyphs.len()];
+            let masks = vec![super::super::positioning::ALL_SEMANTIC_CHANGES; glyphs.len()];
+            // One changed interval covering every record.
+            #[allow(clippy::single_range_in_vec_init)]
+            let intervals = [0..glyphs.len()];
+            super::super::work_attribution::reset();
+            compiler
+                .prepare_scoped(
+                    &codec,
+                    CAPABILITY,
+                    OrderedPlanInput {
+                        glyphs: &glyphs,
+                        placement_slots: &slots,
+                        semantic_change_masks: &masks,
+                        f32_fields: &[&x],
+                        u32_fields: &[],
+                        order_independent: true,
+                    },
+                    false,
+                    2,
+                    Some(RetainedOutputScope::ChangedIntervals(
+                        &intervals,
+                        ChangedInputs::ALL,
+                    )),
+                    true,
+                )
+                .unwrap();
+            let work = super::super::work_attribution::snapshot();
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            assert!(
+                plan.patches
+                    .iter()
+                    .all(|patch| patch.opcode != PATCH_ALLOCATE_OR_RESIZE),
+                "{name}: the batch keeps its storage"
+            );
+            assert!(
+                work.ordered_emitted_write_bytes > 0 && work.ordered_emitted_write_bytes <= 256,
+                "{name}: wrote {} bytes",
+                work.ordered_emitted_write_bytes
+            );
+            host.accept(plan, compiler.publish_bindings);
+            compiler.commit().unwrap();
+            let mut cold = OrderedPlanCompiler::default();
+            let mut oracle = TestHost::default();
+            prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, true);
+            oracle.accept(
+                cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                cold.publish_bindings,
+            );
+            assert_eq!(host.snapshot(), oracle.snapshot(), "{name}");
+        }
+    }
+
+    #[test]
+    fn rebuilt_bindings_check_retained_storage_once_after_buffer_construction() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let mut glyphs: Vec<_> = (0..64)
+            .map(|index| {
+                let mut row = glyph(index + 1, 1);
+                row.resource_id = index + 1;
+                row
+            })
+            .collect();
+        let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+        let slots = vec![0; glyphs.len()];
+        let masks = vec![0; glyphs.len()];
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, true, true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.batches.len(), 64);
+
+        glyphs[0].stable_id = 1000;
+        glyphs[0].content_revision += 1;
+        glyphs[0].inline_extent += 1.0;
+        let intervals = core::iter::once(0..1).collect::<Vec<_>>();
+        super::super::work_attribution::reset();
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &intervals,
+                    ChangedInputs::ALL,
+                )),
+                false,
+            )
+            .unwrap();
+        assert_eq!(compiler.retained_binding_compilation_skips, 0);
+        assert_eq!(
+            super::super::work_attribution::snapshot().retained_storage_match_batch_visits,
+            compiler.pending_batches.len(),
+        );
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+    }
+
+    #[test]
+    fn independent_dirty_logical_row_hits_its_nonadjacent_physical_span() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let mut glyphs: Vec<_> = (0..256)
+            .map(|index| {
+                let mut row = glyph(index + 1, 1);
+                row.resource_id = if index % 2 == 0 { 1 } else { 2 };
+                row.transform_id = 1;
+                row
+            })
+            .collect();
+        let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &[], true, true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.live_primitives.len(), 2);
+        assert_eq!(compiler.live_primitives[0].record_count, 128);
+        assert_eq!(compiler.live_primitives[1].record_count, 128);
+
+        // Logical rows 2 and 130 are in separate blocks of the same physical batch.
+        for index in [2, 130] {
+            glyphs[index].semantic_id = 0;
+            glyphs[index].inline_extent = 30.0;
+        }
+        let slots = vec![0; glyphs.len()];
+        let masks = vec![0; glyphs.len()];
+        let intervals = [2..3, 130..131];
+        super::super::work_attribution::reset();
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &intervals,
+                    ChangedInputs::ALL,
+                )),
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            super::super::work_attribution::snapshot().draw_reduced_glyphs,
+            64
+        );
+        assert_eq!(
+            super::super::work_attribution::snapshot().draw_folded_blocks,
+            2,
+        );
+        assert_eq!(compiler.pending_blocks.len(), 8);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+        for (warm, cold) in compiler.live_primitives.iter().zip(cold.primitives.iter()) {
+            assert_eq!(warm.inline_start.to_bits(), cold.inline_start.to_bits());
+            assert_eq!(warm.block_start.to_bits(), cold.block_start.to_bits());
+            assert_eq!(warm.inline_extent.to_bits(), cold.inline_extent.to_bits());
+            assert_eq!(warm.block_extent.to_bits(), cold.block_extent.to_bits());
+        }
+    }
+
+    #[test]
+    fn draw_mode_witness_changes_only_with_accepted_publications() {
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        let glyphs: Vec<_> = (0..128)
+            .map(|index| {
+                let mut row = glyph(index + 1, 1);
+                row.resource_id += index % 2;
+                row
+            })
+            .collect();
+        let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+        let masks = vec![0; glyphs.len()];
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, true, false);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.committed_order_independent, Some(false));
+        assert_eq!(compiler.blocks.len(), 0);
+
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, false, true);
+        assert!(!compiler.reuse_live_bindings);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.committed_order_independent, Some(true));
+        assert_eq!(compiler.blocks.len(), 4);
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, false, false);
+        assert_eq!(compiler.pending_order_independent, Some(false));
+        compiler.abort();
+        assert_eq!(compiler.committed_order_independent, Some(true));
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, false, true);
+        assert!(compiler.reuse_live_bindings);
+        compiler.commit().unwrap();
+        assert_eq!(compiler.blocks.len(), 4);
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, true, false);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.blocks.len(), 0);
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, false);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+    }
+
+    #[test]
+    fn multileaf_scattered_warm_admission_uses_physical_order() {
+        let codec = paint_codec_with_limits(false, 16_384, true);
+        for order_independent in [false, true] {
+            for count in [65, 129, 1025] {
+                let mut compiler = OrderedPlanCompiler::default();
+                let mut host = TestHost::default();
+                let mut glyphs: Vec<_> = (1..=count)
+                    .map(|id| {
+                        let mut glyph = glyph(id, 1);
+                        glyph.resource_id += id % 2;
+                        glyph
+                    })
+                    .collect();
+                let mut x: Vec<_> = (1..=count).map(|id| id as f32).collect();
+                prepare_with_options(
+                    &mut compiler,
+                    &codec,
+                    &glyphs,
+                    &x,
+                    &[],
+                    true,
+                    order_independent,
+                );
+                host.accept(
+                    compiler
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    compiler.publish_bindings,
+                );
+                compiler.commit().unwrap();
+                for (glyph, x) in glyphs.iter_mut().zip(&mut x) {
+                    glyph.content_revision += 1;
+                    *x += 0.25;
+                }
+                let masks = vec![1 << 8; count as usize];
+                super::super::work_attribution::reset();
+                prepare_with_options(
+                    &mut compiler,
+                    &codec,
+                    &glyphs,
+                    &x,
+                    &masks,
+                    false,
+                    order_independent,
+                );
+                let work = super::super::work_attribution::snapshot();
+                assert_eq!(work.ordered_admission_visits, count as usize);
+                assert_eq!(work.rope_point_queries, 0);
+                assert!(
+                    work.rope_iterator_starts <= 32,
+                    "two scattered physical batches must not restart traversal per glyph: {work:?}"
+                );
+                host.accept(
+                    compiler
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    compiler.publish_bindings,
+                );
+                compiler.commit().unwrap();
+                let mut cold = OrderedPlanCompiler::default();
+                let mut oracle = TestHost::default();
+                prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, order_independent);
+                oracle.accept(
+                    cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                    cold.publish_bindings,
+                );
+                assert_eq!(host.snapshot(), oracle.snapshot());
+                for phase in 0..3 {
+                    // Input order alternates resources, while physical order groups them.
+                    // The last phase scans all physical rows but leaves one unchanged.
+                    // Sparse changes reach three slots in one leaf and two distant leaves.
+                    let dirty_slots: Vec<usize> = if phase == 0 {
+                        (0..glyphs.len()).collect()
+                    } else if phase == 2 {
+                        (0..glyphs.len() - 1).collect()
+                    } else {
+                        vec![1, 3, 5, 34, glyphs.len() - 1]
+                    };
+                    let mut changed_inputs: Vec<_> = compiler
+                        .instances
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(slot, instance)| {
+                            (phase == 0 || dirty_slots.contains(&slot))
+                                .then_some(instance.input_index as usize)
+                        })
+                        .collect();
+                    assert_eq!(changed_inputs.len(), dirty_slots.len());
+                    changed_inputs.sort_unstable();
+                    let intervals: Vec<_> = if phase != 1 {
+                        core::iter::once(0..glyphs.len()).collect()
+                    } else {
+                        assert!(dirty_slots.windows(2).all(|pair| pair[0] + 1 < pair[1]));
+                        changed_inputs
+                            .iter()
+                            .map(|&index| index..index + 1)
+                            .collect()
+                    };
+                    for &index in &changed_inputs {
+                        glyphs[index].content_revision += 1;
+                        x[index] += 0.25;
+                    }
+                    let mut cold = OrderedPlanCompiler::default();
+                    let mut oracle = TestHost::default();
+                    prepare_with_options(
+                        &mut cold,
+                        &codec,
+                        &glyphs,
+                        &x,
+                        &[],
+                        true,
+                        order_independent,
+                    );
+                    oracle.accept(
+                        cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                        cold.publish_bindings,
+                    );
+                    let slots = vec![0; glyphs.len()];
+                    let f32_fields = [x.as_slice()];
+                    let input = OrderedPlanInput {
+                        glyphs: &glyphs,
+                        placement_slots: &slots,
+                        semantic_change_masks: &masks,
+                        f32_fields: &f32_fields,
+                        u32_fields: &[],
+                        order_independent,
+                    };
+                    let committed = compiler.instances.clone();
+                    let accepted = host.snapshot();
+                    let touched_leaves = dirty_slots
+                        .iter()
+                        .map(|slot| slot / LEAF_CAPACITY)
+                        .collect::<alloc::collections::BTreeSet<_>>()
+                        .len();
+                    for rejected in [true, false] {
+                        super::super::work_attribution::reset();
+                        super::super::retained_rope::reset_work_counters();
+                        let admissions = compiler.retained_topology_preparations;
+                        compiler
+                            .prepare_scoped(
+                                &codec,
+                                CAPABILITY,
+                                input,
+                                false,
+                                2 + phase,
+                                Some(RetainedOutputScope::ChangedIntervals(
+                                    &intervals,
+                                    ChangedInputs::ALL,
+                                )),
+                                false,
+                            )
+                            .unwrap();
+                        let work = super::super::work_attribution::snapshot();
+                        let (traversals, leaf_visits, record_visits) =
+                            super::super::retained_rope::ordered_work_counters();
+                        let (copied_records, _) = super::super::retained_rope::work_counters();
+                        assert_eq!(compiler.retained_topology_preparations, admissions + 1);
+                        assert_eq!(
+                            work.ordered_admission_visits,
+                            if phase == 1 {
+                                dirty_slots.len()
+                            } else {
+                                glyphs.len()
+                            }
+                        );
+                        assert_eq!(work.ordered_instance_rewrites, dirty_slots.len());
+                        assert_eq!(
+                            work.ordered_state_derivations,
+                            if phase == 1 {
+                                dirty_slots.len() * 2
+                            } else {
+                                glyphs.len()
+                            }
+                        );
+                        assert_eq!(work.rope_point_queries, 0);
+                        assert!(work.rope_iterator_starts <= 32);
+                        if phase == 0 {
+                            assert_eq!(
+                                (traversals, leaf_visits, record_visits),
+                                (1, glyphs.len().div_ceil(LEAF_CAPACITY), glyphs.len())
+                            );
+                            assert_eq!(copied_records, 0);
+                            assert!(work.ordered_shape_nodes > 0);
+                        } else {
+                            assert_eq!(traversals, 1);
+                            assert_eq!(
+                                leaf_visits,
+                                if phase == 1 {
+                                    touched_leaves
+                                } else {
+                                    glyphs.len().div_ceil(LEAF_CAPACITY)
+                                }
+                            );
+                            assert_eq!(
+                                record_visits,
+                                if phase == 1 {
+                                    dirty_slots.len()
+                                } else {
+                                    glyphs.len()
+                                }
+                            );
+                            assert_eq!(work.ordered_shape_nodes, 0);
+                            assert!(copied_records <= LEAF_CAPACITY * touched_leaves);
+                        }
+                        assert_eq!(
+                            compiler.dirty_instances,
+                            dirty_slots
+                                .iter()
+                                .map(|slot| *slot as u32)
+                                .collect::<Vec<_>>()
+                        );
+                        assert_eq!(compiler.instances, committed);
+                        assert_eq!(compiler.pending_instances, cold.pending_instances);
+                        assert_eq!(host.snapshot(), accepted);
+                        if rejected {
+                            compiler.abort();
+                            assert_eq!(compiler.instances, committed);
+                            assert_eq!(host.snapshot(), accepted);
+                        } else {
+                            host.accept(
+                                compiler
+                                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                                    .unwrap(),
+                                compiler.publish_bindings,
+                            );
+                            compiler.commit().unwrap();
+                        }
+                    }
+                    assert_eq!(host.snapshot(), oracle.snapshot());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn separated_replacements_copy_clean_batch_slots_and_match_cold_publication() {
+        use super::super::codec_gather::GatherRange;
+
+        let codec = paint_codec_with_limits(false, 16_384, true);
+        for order_independent in [false, true] {
+            let clean: Vec<_> = (1..=64)
+                .map(|id| {
+                    let mut value = glyph(id, 1);
+                    value.resource_id += id % 2;
+                    value
+                })
+                .collect();
+            let mut candidate = OrderedPlanCompiler::default();
+            let mut actual = TestHost::default();
+            let mut old_counts = [0, 0];
+            for step in 0..24 {
+                let counts = [[2, 4], [70, 1], [0, 3], [3, 0], [1, 1]][step % 5];
+                let mut glyphs = clean[..8].to_vec();
+                let mut masks = vec![0; 8];
+                for (owner, gap) in [8..32, 32..64].into_iter().enumerate() {
+                    for offset in 0..counts[owner] {
+                        let mut value = glyph(
+                            1000 + (step * 200 + owner * 100 + offset) as u32,
+                            step as u32 + 1,
+                        );
+                        value.resource_id += offset as u32 % 2;
+                        if step % 7 == 6 {
+                            value.resource_id += 10;
+                        }
+                        glyphs.push(value);
+                        masks.push(u16::MAX);
+                    }
+                    glyphs.extend_from_slice(&clean[gap.clone()]);
+                    masks.resize(masks.len() + gap.len(), 0);
+                }
+                let old_first_end = 8 + old_counts[0];
+                let next_first_end = 8 + counts[0];
+                let old_second_start = old_first_end + 24;
+                let next_second_start = next_first_end + 24;
+                let correspondence = [
+                    GatherCorrespondence {
+                        old: GatherRange::records_for_test(8..old_first_end),
+                        next: GatherRange::records_for_test(8..next_first_end),
+                        owner: Some(1),
+                    },
+                    GatherCorrespondence {
+                        old: GatherRange::records_for_test(old_first_end..old_second_start),
+                        next: GatherRange::records_for_test(next_first_end..next_second_start),
+                        owner: None,
+                    },
+                    GatherCorrespondence {
+                        old: GatherRange::records_for_test(
+                            old_second_start..old_second_start + old_counts[1],
+                        ),
+                        next: GatherRange::records_for_test(
+                            next_second_start..next_second_start + counts[1],
+                        ),
+                        owner: Some(2),
+                    },
+                ];
+                let x: Vec<_> = glyphs.iter().map(|value| value.stable_id as f32).collect();
+                let slots: Vec<_> = glyphs.iter().map(|value| value.stable_id).collect();
+                let fields = [x.as_slice()];
+                let input = OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &fields,
+                    u32_fields: &[],
+                    order_independent,
+                };
+                let checkpoint = step == 0 || step % 11 == 10;
+                let scope = Some(RetainedOutputScope::Replacement(&correspondence));
+                super::super::work_attribution::reset();
+                candidate
+                    .prepare_scoped(
+                        &codec,
+                        CAPABILITY,
+                        input,
+                        checkpoint,
+                        step as u32 + 1,
+                        scope,
+                        true,
+                    )
+                    .unwrap();
+                let work = super::super::work_attribution::snapshot();
+                if !checkpoint && step % 7 != 6 && (step - 1) % 7 != 6 {
+                    assert_eq!(work.ordered_admission_visits, counts.iter().sum::<usize>());
+                    assert!(work.codec_executed_records <= counts.iter().sum::<usize>());
+                    // Each batch has at most the clean prefix, middle gap and suffix.
+                    assert!(work.clean_buffer_copy_runs <= candidate.pending_batches.len() * 3);
+                    assert_eq!(work.rope_point_queries, 0);
+                }
+                if step == 5 {
+                    let accepted = actual.snapshot();
+                    candidate.abort();
+                    assert_eq!(candidate.mapping_state, MappingState::Invalid);
+                    assert_eq!(actual.snapshot(), accepted);
+                    candidate
+                        .prepare_scoped(
+                            &codec,
+                            CAPABILITY,
+                            input,
+                            checkpoint,
+                            step as u32 + 1,
+                            scope,
+                            true,
+                        )
+                        .unwrap();
+                }
+                let mut cold = OrderedPlanCompiler::default();
+                let mut expected = TestHost::default();
+                cold.prepare(&codec, CAPABILITY, input, true, step as u32 + 1)
+                    .unwrap();
+                actual.accept(
+                    candidate
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    candidate.publish_bindings,
+                );
+                expected.accept(
+                    cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                    cold.publish_bindings,
+                );
+                assert_eq!(
+                    actual.snapshot(),
+                    expected.snapshot(),
+                    "step {step}, independent {order_independent}"
+                );
+                candidate.commit().unwrap();
+                for instance in candidate.instances.iter() {
+                    assert_eq!(
+                        instance.stable_id,
+                        glyphs[instance.input_index as usize].stable_id
+                    );
+                }
+                old_counts = counts;
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_output_replacement_retains_mixed_batch_prefix_and_matches_full() {
+        let codec = paint_codec_with_limits(false, 16_384, true);
+        for order_independent in [false, true] {
+            let prefix = 64;
+            let mut candidate = OrderedPlanCompiler::default();
+            let mut control = OrderedPlanCompiler::default();
+            let mut actual = TestHost::default();
+            let mut expected = TestHost::default();
+            let clean: Vec<_> = (1..=prefix)
+                .map(|id| {
+                    let mut value = glyph(id as u32, 1);
+                    value.resource_id += id as u32 % 2;
+                    value
+                })
+                .collect();
+            let mut random = 0x317a_8e91_u32;
+            let mut old_count = 0;
+            for step in 0..32 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let count = [1, 1, 0, 65, 2][step % 5];
+                let mut glyphs = clean.clone();
+                for offset in 0..count {
+                    let mut value =
+                        glyph(1000 + step as u32 * 100 + offset as u32, step as u32 + 1);
+                    value.resource_id += if step <= 1 {
+                        0
+                    } else {
+                        (random + offset as u32) % 2
+                    };
+                    // Consecutive one-record tails preserve storage counts/batch membership
+                    // while changing identity and an extremum. Binding reuse would be stale.
+                    value.inline_start = -100.0 - step as f32;
+                    value.inline_extent = 20.0 + step as f32;
+                    // A new resource invalidates stable membership; the same executor
+                    // must rebuild rather than silently treating a logical prefix as physical.
+                    if step % 7 == 6 {
+                        value.resource_id += 10;
+                    }
+                    glyphs.push(value);
+                }
+                let x: Vec<_> = glyphs.iter().map(|glyph| glyph.stable_id as f32).collect();
+                let slots: Vec<_> = glyphs.iter().map(|glyph| glyph.stable_id).collect();
+                let masks = vec![u16::MAX; glyphs.len()];
+                let checkpoint = step == 0 || step % 11 == 10;
+                let input = OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent,
+                };
+                let correspondence = [GatherCorrespondence {
+                    old: super::super::codec_gather::GatherRange::records_for_test(
+                        prefix..prefix + old_count,
+                    ),
+                    next: super::super::codec_gather::GatherRange::records_for_test(
+                        prefix..glyphs.len(),
+                    ),
+                    owner: Some(1),
+                }];
+                let malformed_correspondence = [GatherCorrespondence {
+                    old: super::super::codec_gather::GatherRange::records_for_test(
+                        prefix..prefix + old_count,
+                    ),
+                    // The first next range must begin at the unchanged-prefix boundary.
+                    next: super::super::codec_gather::GatherRange::records_for_test(
+                        prefix + 1..glyphs.len(),
+                    ),
+                    owner: Some(1),
+                }];
+                let invalid_scope_control = !checkpoint && matches!(step, 12 | 15);
+                let scope = if checkpoint {
+                    None
+                } else if step == 12 {
+                    Some(RetainedOutputScope::Replacement(&[]))
+                } else if step == 15 {
+                    Some(RetainedOutputScope::Replacement(&malformed_correspondence))
+                } else {
+                    Some(RetainedOutputScope::Replacement(&correspondence))
+                };
+                if step == 8 {
+                    let mut rejected = glyphs.clone();
+                    rejected[0].resource_id += 20;
+                    candidate
+                        .prepare(
+                            &codec,
+                            CAPABILITY,
+                            OrderedPlanInput {
+                                glyphs: &rejected,
+                                ..input
+                            },
+                            false,
+                            step as u32 + 1,
+                        )
+                        .unwrap();
+                    candidate.abort();
+                    assert_eq!(candidate.mapping_state, MappingState::Invalid);
+                }
+                super::super::work_attribution::reset();
+                let retained_preparations = candidate.retained_topology_preparations;
+                candidate
+                    .prepare_scoped(
+                        &codec,
+                        CAPABILITY,
+                        input,
+                        checkpoint,
+                        step as u32 + 1,
+                        scope,
+                        false,
+                    )
+                    .unwrap();
+                let work = super::super::work_attribution::snapshot();
+                if invalid_scope_control {
+                    assert_eq!(work.ordered_admission_visits, glyphs.len());
+                    assert_eq!(
+                        candidate.retained_topology_preparations, retained_preparations,
+                        "invalid replacement scope must use full topology admission at step {step}"
+                    );
+                } else if !checkpoint
+                    && step != 8
+                    && step % 7 != 6
+                    && (step == 0 || (step - 1) % 7 != 6)
+                {
+                    assert_eq!(work.ordered_admission_visits, count);
+                    assert_eq!(work.ordered_instance_rewrites, count);
+                    assert_eq!(work.ordered_instance_comparisons, count);
+                    assert_eq!(work.rope_bulk_records, count);
+                }
+                if step % 5 == 3 {
+                    let accepted = actual.snapshot();
+                    candidate.abort();
+                    assert_eq!(actual.snapshot(), accepted);
+                    candidate
+                        .prepare_scoped(
+                            &codec,
+                            CAPABILITY,
+                            input,
+                            checkpoint,
+                            step as u32 + 1,
+                            scope,
+                            false,
+                        )
+                        .unwrap();
+                }
+                control
+                    .prepare(&codec, CAPABILITY, input, true, step as u32 + 1)
+                    .unwrap();
+                actual.accept(
+                    candidate
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    candidate.publish_bindings,
+                );
+                expected.accept(
+                    control
+                        .plan_view(7, CAPABILITY, codec.fingerprint())
+                        .unwrap(),
+                    control.publish_bindings,
+                );
+                candidate.commit().unwrap();
+                control.commit().unwrap();
+                assert_eq!(actual.snapshot(), expected.snapshot(), "step {step}");
+                assert_eq!(candidate.instances.len(), glyphs.len());
+                old_count = count;
+                for instance in candidate.instances.iter() {
+                    assert_eq!(
+                        instance.stable_id,
+                        glyphs[instance.input_index as usize].stable_id
+                    );
+                }
             }
         }
     }
@@ -1908,15 +2109,37 @@ mod tests {
                             masks[index] = mask;
                         }
                         let checkpoint = step % 17 == 0;
-                        prepare_with_options(
-                            &mut optimized,
-                            &codec,
-                            &glyphs,
-                            &x,
-                            &masks,
-                            checkpoint,
-                            order_independent,
-                        );
+                        let intervals: Vec<_> = changed
+                            .into_iter()
+                            .map(|(index, _)| index..index + 1)
+                            .collect();
+                        let prepare_optimized = |compiler: &mut OrderedPlanCompiler| {
+                            let placement_slots = vec![0; glyphs.len()];
+                            compiler
+                                .prepare_scoped(
+                                    &codec,
+                                    CAPABILITY,
+                                    OrderedPlanInput {
+                                        glyphs: &glyphs,
+                                        placement_slots: &placement_slots,
+                                        semantic_change_masks: &masks,
+                                        f32_fields: &[&x],
+                                        u32_fields: &[],
+                                        order_independent,
+                                    },
+                                    checkpoint,
+                                    1,
+                                    (!topology_changed && !checkpoint).then_some(
+                                        RetainedOutputScope::ChangedIntervals(
+                                            intervals.as_slice(),
+                                            ChangedInputs::ALL,
+                                        ),
+                                    ),
+                                    false,
+                                )
+                                .unwrap();
+                        };
+                        prepare_optimized(&mut optimized);
                         prepare_with_options(
                             &mut complete,
                             &codec,
@@ -1942,15 +2165,7 @@ mod tests {
                                     .map(|buffer| (buffer.id, buffer.bytes.clone()))
                                     .collect::<Vec<_>>()
                             );
-                            prepare_with_options(
-                                &mut optimized,
-                                &codec,
-                                &glyphs,
-                                &x,
-                                &masks,
-                                checkpoint,
-                                order_independent,
-                            );
+                            prepare_optimized(&mut optimized);
                             prepare_with_options(
                                 &mut complete,
                                 &codec,
@@ -2201,62 +2416,155 @@ mod tests {
 
     #[test]
     fn draw_boundary_split_merge_falls_back_and_survives_abort_retry() {
-        let codec = paint_codec_with_options(false, false);
+        let codec = paint_codec_with_limits(false, 65_536, false);
         let mut compiler = OrderedPlanCompiler::default();
-        let mut glyphs = [glyph(1, 1), glyph(2, 1)];
-        glyphs[1].material_id = 2;
-        prepare(&mut compiler, &codec, &glyphs, &[1.0, 2.0], true);
-        compiler.commit().unwrap();
-        assert_eq!(compiler.live_draws.len(), 2);
-
-        glyphs[1].material_id = 1;
-        glyphs[1].content_revision = 2;
-        prepare_with_masks(
-            &mut compiler,
-            &codec,
-            &glyphs,
-            &[1.0, 20.0],
-            &[0, u16::MAX],
-            false,
+        let mut host = TestHost::default();
+        let mut glyphs: Vec<_> = (0..128).map(|index| glyph(index + 1, 1)).collect();
+        glyphs[47].material_id = 2;
+        let x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+        let slots = vec![0; glyphs.len()];
+        let masks = vec![0; glyphs.len()];
+        prepare_with_options(&mut compiler, &codec, &glyphs, &x, &masks, true, true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
         );
-        assert_eq!(compiler.retained_binding_compilation_skips, 0);
+        compiler.commit().unwrap();
+        assert_eq!(compiler.live_draws.len(), 3);
+        assert_eq!(compiler.blocks.len(), 3);
+
+        // Merging the mid-block material boundary is speculative until accepted.
+        glyphs[47].material_id = 1;
+        glyphs[47].content_revision = 2;
+        let merge = core::iter::once(47..48).collect::<Vec<_>>();
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &merge,
+                    ChangedInputs::ALL,
+                )),
+                false,
+            )
+            .unwrap();
         assert_eq!(compiler.draws.len(), 1);
+        assert!(compiler.pending_blocks.len() >= 3);
         compiler.abort();
-        assert_eq!(compiler.live_draws.len(), 2);
+        assert_eq!(compiler.live_draws.len(), 3);
+        assert_eq!(compiler.blocks.len(), 3);
 
-        prepare_with_masks(
-            &mut compiler,
-            &codec,
-            &glyphs,
-            &[1.0, 20.0],
-            &[0, u16::MAX],
-            false,
+        // A different edit after abort splits the long tail inside a cached block.
+        glyphs[47].material_id = 2;
+        glyphs[47].content_revision = 1;
+        glyphs[88].material_id = 3;
+        glyphs[88].content_revision = 2;
+        let split = core::iter::once(88..89).collect::<Vec<_>>();
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &split,
+                    ChangedInputs::ALL,
+                )),
+                false,
+            )
+            .unwrap();
+        assert_eq!(compiler.draws.len(), 5);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
         );
+        compiler.commit().unwrap();
+        assert_eq!(compiler.live_draws.len(), 5);
+
+        glyphs[47].material_id = 1;
+        glyphs[47].content_revision = 2;
+        glyphs[88].material_id = 1;
+        glyphs[88].content_revision = 3;
+        let merge_both = [47..48, 88..89];
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &glyphs,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                3,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &merge_both,
+                    ChangedInputs::ALL,
+                )),
+                false,
+            )
+            .unwrap();
         assert_eq!(compiler.draws.len(), 1);
-        compiler.commit().unwrap();
-        assert_eq!(compiler.live_draws.len(), 1);
-
-        glyphs[1].material_id = 2;
-        glyphs[1].content_revision = 3;
-        prepare_with_masks(
-            &mut compiler,
-            &codec,
-            &glyphs,
-            &[1.0, 21.0],
-            &[0, u16::MAX],
-            false,
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
         );
-        assert_eq!(compiler.draws.len(), 2);
         compiler.commit().unwrap();
-        assert_eq!(compiler.live_draws.len(), 2);
+        assert_eq!(compiler.blocks.len(), 4);
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+        for (warm, expected) in compiler.live_primitives.iter().zip(cold.primitives.iter()) {
+            assert_eq!(warm.inline_start.to_bits(), expected.inline_start.to_bits());
+            assert_eq!(warm.block_start.to_bits(), expected.block_start.to_bits());
+            assert_eq!(
+                warm.inline_extent.to_bits(),
+                expected.inline_extent.to_bits()
+            );
+            assert_eq!(warm.block_extent.to_bits(), expected.block_extent.to_bits());
+        }
     }
 
     #[test]
     fn independent_order_reuses_bindings_for_instance_only_changes_and_retries() {
-        let codec = paint_codec_with_options(false, false);
+        let codec = paint_codec_with_limits(false, 65_536, false);
         let mut compiler = OrderedPlanCompiler::default();
-        let mut glyphs = [glyph(1, 1), glyph(2, 1)];
-        let placement_slots = [0; 2];
+        let mut glyphs: Vec<_> = (0..128).map(|index| glyph(index + 1, 1)).collect();
+        let placement_slots = vec![0; glyphs.len()];
+        let mut x: Vec<_> = glyphs.iter().map(|row| row.inline_start).collect();
+        let mut masks = vec![u16::MAX; glyphs.len()];
         compiler
             .prepare(
                 &codec,
@@ -2264,8 +2572,8 @@ mod tests {
                 OrderedPlanInput {
                     glyphs: &glyphs,
                     placement_slots: &placement_slots,
-                    semantic_change_masks: &[u16::MAX; 2],
-                    f32_fields: &[&[1.0, 2.0]],
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
                     u32_fields: &[],
                     order_independent: true,
                 },
@@ -2274,72 +2582,85 @@ mod tests {
             )
             .unwrap();
         compiler.commit().unwrap();
+        assert_eq!(compiler.blocks.len(), 4);
 
         glyphs[1].content_revision = 2;
-        compiler
-            .prepare(
-                &codec,
-                CAPABILITY,
-                OrderedPlanInput {
-                    glyphs: &glyphs,
-                    placement_slots: &placement_slots,
-                    semantic_change_masks: &[0, 1 << 8],
-                    f32_fields: &[&[1.0, 20.0]],
-                    u32_fields: &[],
-                    order_independent: true,
-                },
-                false,
-                2,
-            )
-            .unwrap();
-
-        assert_eq!(compiler.retained_binding_compilation_skips, 1);
-        assert!(compiler.reuse_live_bindings);
-        assert!(compiler.primitives.is_empty());
-        assert!(compiler.draws.is_empty());
-        compiler.abort();
-
-        compiler
-            .prepare(
-                &codec,
-                CAPABILITY,
-                OrderedPlanInput {
-                    glyphs: &glyphs,
-                    placement_slots: &placement_slots,
-                    semantic_change_masks: &[0, 1 << 8],
-                    f32_fields: &[&[1.0, 20.0]],
-                    u32_fields: &[],
-                    order_independent: true,
-                },
-                false,
-                2,
-            )
-            .unwrap();
+        x[1] = 20.0;
+        masks.fill(0);
+        masks[1] = 1 << 8;
+        for reject in [true, false] {
+            compiler
+                .prepare(
+                    &codec,
+                    CAPABILITY,
+                    OrderedPlanInput {
+                        glyphs: &glyphs,
+                        placement_slots: &placement_slots,
+                        semantic_change_masks: &masks,
+                        f32_fields: &[&x],
+                        u32_fields: &[],
+                        order_independent: true,
+                    },
+                    false,
+                    2,
+                )
+                .unwrap();
+            assert!(compiler.reuse_live_bindings);
+            assert!(compiler.primitives.is_empty());
+            assert!(compiler.draws.is_empty());
+            if reject {
+                compiler.abort();
+            } else {
+                compiler.commit().unwrap();
+            }
+            assert_eq!(compiler.blocks.len(), 4);
+        }
         assert_eq!(compiler.retained_binding_compilation_skips, 2);
-        compiler.commit().unwrap();
 
         glyphs[1].block_start = 3.0;
         glyphs[1].content_revision = 3;
+        masks[1] = 0; // Bounds metadata is dirty even with a zero semantic mask.
+        let intervals = core::iter::once(1..2).collect::<Vec<_>>();
+        super::super::work_attribution::reset();
         compiler
-            .prepare(
+            .prepare_scoped(
                 &codec,
                 CAPABILITY,
                 OrderedPlanInput {
                     glyphs: &glyphs,
                     placement_slots: &placement_slots,
-                    semantic_change_masks: &[0, 1 << 1],
-                    f32_fields: &[&[1.0, 20.0]],
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
                     u32_fields: &[],
                     order_independent: true,
                 },
                 false,
                 3,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &intervals,
+                    ChangedInputs::ALL,
+                )),
+                true,
             )
             .unwrap();
         assert_eq!(compiler.retained_binding_compilation_skips, 2);
         assert!(!compiler.reuse_live_bindings);
-        assert!(!compiler.primitives.is_empty());
-        assert!(!compiler.draws.is_empty());
+        assert_eq!(compiler.primitives.len(), 1);
+        assert_eq!(compiler.pending_blocks.len(), 4);
+        let work = super::super::work_attribution::snapshot();
+        assert_eq!(work.draw_reduced_glyphs, 32);
+        assert_eq!(work.draw_folded_blocks, 3);
+        let mut cold = OrderedPlanCompiler::default();
+        prepare_with_options(&mut cold, &codec, &glyphs, &x, &masks, true, true);
+        for (warm, expected) in compiler.primitives.iter().zip(cold.primitives.iter()) {
+            assert_eq!(warm.inline_start.to_bits(), expected.inline_start.to_bits());
+            assert_eq!(warm.block_start.to_bits(), expected.block_start.to_bits());
+            assert_eq!(
+                warm.inline_extent.to_bits(),
+                expected.inline_extent.to_bits()
+            );
+            assert_eq!(warm.block_extent.to_bits(), expected.block_extent.to_bits());
+        }
     }
 
     #[test]
@@ -2400,6 +2721,96 @@ mod tests {
     }
 
     #[test]
+    fn derived_bounds_publish_metadata_without_local_instance_changes() {
+        let codec = codec();
+        for order_independent in [false, true] {
+            let mut compiler = OrderedPlanCompiler::default();
+            let original = [glyph(1, 1)];
+            let mut changed = original;
+            changed[0].inline_start = -7.0;
+            changed[0].block_start = 11.0;
+            fn input(glyphs: &[PlanGlyph], order_independent: bool) -> OrderedPlanInput<'_> {
+                OrderedPlanInput {
+                    glyphs,
+                    placement_slots: &[0],
+                    semantic_change_masks: &[0],
+                    f32_fields: &[&[1.0]],
+                    u32_fields: &[],
+                    order_independent,
+                }
+            }
+            compiler
+                .prepare(
+                    &codec,
+                    CAPABILITY,
+                    input(&original, order_independent),
+                    true,
+                    1,
+                )
+                .unwrap();
+            compiler.commit().unwrap();
+            let mut cold = OrderedPlanCompiler::default();
+            cold.prepare(
+                &codec,
+                CAPABILITY,
+                input(&changed, order_independent),
+                true,
+                2,
+            )
+            .unwrap();
+            let expected = cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap();
+            let expected_primitives = expected.primitives.to_vec();
+            let expected_draws = expected.draws.to_vec();
+            for reject in [true, false] {
+                compiler
+                    .prepare_scoped(
+                        &codec,
+                        CAPABILITY,
+                        input(&changed, order_independent),
+                        false,
+                        2,
+                        None,
+                        true,
+                    )
+                    .unwrap();
+                let plan = compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap();
+                assert!(plan.patches.is_empty());
+                assert!(plan.payload.is_empty());
+                assert_eq!(plan.primitives, expected_primitives);
+                assert_eq!(plan.draws, expected_draws);
+                assert_eq!(plan.primitives[0].inline_start, -7.0);
+                assert_eq!(plan.primitives[0].block_start, 11.0);
+                if reject {
+                    compiler.abort();
+                } else {
+                    compiler.commit().unwrap();
+                }
+            }
+            compiler
+                .prepare_scoped(
+                    &codec,
+                    CAPABILITY,
+                    input(&changed, order_independent),
+                    false,
+                    3,
+                    Some(RetainedOutputScope::ChangedIntervals(
+                        &[],
+                        ChangedInputs::ALL,
+                    )),
+                    false,
+                )
+                .unwrap();
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            assert!(plan.primitives.is_empty());
+            assert!(plan.draws.is_empty());
+        }
+    }
+
+    #[test]
     fn placement_slot_changes_patch_only_the_occurrence_lane_without_changing_topology() {
         let codec = placement_codec();
         let mut compiler = OrderedPlanCompiler::default();
@@ -2432,19 +2843,24 @@ mod tests {
         compiler.commit().unwrap();
 
         compiler
-            .prepare(
+            .prepare_scoped(
                 &codec,
                 CAPABILITY,
                 OrderedPlanInput {
                     glyphs: &glyphs,
                     placement_slots: &[9],
-                    semantic_change_masks: &[1 << 15],
+                    semantic_change_masks: &[0],
                     f32_fields: &[&[1.0]],
                     u32_fields: &[&[9]],
                     order_independent: false,
                 },
                 false,
                 2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    core::slice::from_ref(&(0..1)),
+                    ChangedInputs::ALL,
+                )),
+                false,
             )
             .unwrap();
         let delta = compiler
@@ -2519,6 +2935,403 @@ mod tests {
         assert_eq!(shrink.retirements.len(), 1);
         assert_eq!(shrink.retirements[0].byte_offset, 8);
         assert_eq!(shrink.retirements[0].byte_length, 4);
+    }
+
+    #[test]
+    fn equal_physical_patches_compact_payload_across_buffers_and_jobs() {
+        let codec = placement_codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let initial = [glyph(1, 1), glyph(2, 1), glyph(3, 1)];
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &initial,
+            &[1.0, 2.0, 3.0],
+            &[10, 20, 30],
+            true,
+        );
+        let cold = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            cold.patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_WRITE)
+                .count(),
+            2
+        );
+        host.accept(cold, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let changed = [glyph(1, 2), glyph(2, 1), glyph(3, 2)];
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &changed,
+            &[1.0, 2.0, 3.0],
+            &[11, 20, 31],
+            false,
+        );
+        let delta = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            delta.patches.len(),
+            2,
+            "equal f32 slices omit both whole writes"
+        );
+        assert!(
+            delta
+                .patches
+                .iter()
+                .all(|patch| patch.opcode == PATCH_WRITE)
+        );
+        assert_eq!(delta.patches[0].destination_offset, 0);
+        assert_eq!(delta.patches[1].destination_offset, 8);
+        assert_eq!(delta.patches[0].payload_start, 0);
+        assert_eq!(delta.patches[1].payload_start, 4);
+        assert_eq!(
+            delta.payload,
+            [11_u32.to_le_bytes(), 31_u32.to_le_bytes()].concat()
+        );
+        let layout = plan_layout(delta).unwrap();
+        let mut encoded = vec![0; layout.byte_length as usize];
+        super::super::render_plan_wire::encode_publication(delta, &[], layout, &mut encoded)
+            .unwrap();
+        let payload_offset = layout.payload_offset as usize;
+        assert_eq!(&encoded[payload_offset..payload_offset + 8], delta.payload);
+        host.accept(delta, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let mut oracle_compiler = OrderedPlanCompiler::default();
+        let mut oracle_host = TestHost::default();
+        prepare_two_fields(
+            &mut oracle_compiler,
+            &codec,
+            &changed,
+            &[1.0, 2.0, 3.0],
+            &[11, 20, 31],
+            true,
+        );
+        oracle_host.accept(
+            oracle_compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            oracle_compiler.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle_host.snapshot());
+        assert_eq!(
+            host.bytes, oracle_host.bytes,
+            "capacity tails match cold output"
+        );
+    }
+
+    #[test]
+    fn equal_values_still_write_on_checkpoint_resize_and_regrown_live_tail() {
+        let codec = placement_codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let initial = [glyph(1, 1), glyph(2, 1), glyph(3, 1)];
+        let x = [1.0, 2.0, 3.0];
+        let occurrence = [10, 20, 30];
+        prepare_two_fields(&mut compiler, &codec, &initial, &x, &occurrence, true);
+        let cold = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            cold.patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_WRITE)
+                .count(),
+            2
+        );
+        host.accept(cold, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let same_values = [glyph(1, 2), glyph(2, 2), glyph(3, 2)];
+        prepare_two_fields(&mut compiler, &codec, &same_values, &x, &occurrence, true);
+        let checkpoint = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            checkpoint
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_ALLOCATE_OR_RESIZE)
+                .count(),
+            2
+        );
+        assert_eq!(
+            checkpoint
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_WRITE)
+                .count(),
+            2
+        );
+        assert_eq!(checkpoint.payload.len(), 24);
+        host.accept(checkpoint, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &same_values[..2],
+            &x[..2],
+            &occurrence[..2],
+            false,
+        );
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+
+        prepare_two_fields(&mut compiler, &codec, &same_values, &x, &occurrence, false);
+        let regrow = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            regrow.patches.len(),
+            2,
+            "newly live rows write even when tail bytes match"
+        );
+        assert_eq!(regrow.payload.len(), 8);
+        host.accept(regrow, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let larger = [
+            glyph(1, 2),
+            glyph(2, 2),
+            glyph(3, 2),
+            glyph(4, 1),
+            glyph(5, 1),
+        ];
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &larger,
+            &[1.0, 2.0, 3.0, 4.0, 5.0],
+            &[10, 20, 30, 40, 50],
+            false,
+        );
+        let resize = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            resize
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_ALLOCATE_OR_RESIZE)
+                .count(),
+            2
+        );
+        assert_eq!(
+            resize
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_WRITE)
+                .count(),
+            2
+        );
+        host.accept(resize, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let mut oracle_compiler = OrderedPlanCompiler::default();
+        let mut oracle_host = TestHost::default();
+        prepare_two_fields(
+            &mut oracle_compiler,
+            &codec,
+            &larger,
+            &[1.0, 2.0, 3.0, 4.0, 5.0],
+            &[10, 20, 30, 40, 50],
+            true,
+        );
+        oracle_host.accept(
+            oracle_compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            oracle_compiler.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle_host.snapshot());
+    }
+
+    #[test]
+    fn omitted_middle_buffer_moves_later_payload_without_touching_prior_job() {
+        let codec = three_field_codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let initial = [glyph(1, 1)];
+        let changed = [glyph(1, 2)];
+        let prepare_fields = |compiler: &mut OrderedPlanCompiler,
+                              rows: &[OrderedGlyph],
+                              first: &[f32],
+                              middle: &[u32],
+                              last: &[f32],
+                              checkpoint| {
+            compiler
+                .prepare(
+                    &codec,
+                    CAPABILITY,
+                    OrderedPlanInput {
+                        glyphs: rows,
+                        placement_slots: &[0],
+                        semantic_change_masks: &[u16::MAX],
+                        f32_fields: &[first, last],
+                        u32_fields: &[middle],
+                        order_independent: false,
+                    },
+                    checkpoint,
+                    1,
+                )
+                .unwrap();
+        };
+        prepare_fields(&mut compiler, &initial, &[1.0], &[10], &[100.0], true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+
+        prepare_fields(&mut compiler, &changed, &[2.0], &[10], &[101.0], false);
+        let delta = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(delta.patches.len(), 2);
+        assert_eq!(delta.patches[0].buffer_id, 1);
+        assert_eq!(delta.patches[1].buffer_id, 3);
+        assert_eq!(delta.patches[0].payload_start, 0);
+        assert_eq!(delta.patches[1].payload_start, 4);
+        assert_eq!(
+            delta.payload,
+            [2.0_f32.to_le_bytes(), 101.0_f32.to_le_bytes()].concat()
+        );
+        plan_layout(delta).unwrap();
+        host.accept(delta, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_fields(&mut cold, &changed, &[2.0], &[10], &[101.0], true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.bytes, oracle.bytes);
+        assert_eq!(host.snapshot(), oracle.snapshot());
+    }
+
+    #[test]
+    fn equal_aligned_patch_crossing_live_tail_is_retained() {
+        let codec = placement_codec_with_alignment(8);
+        let mut compiler = OrderedPlanCompiler::default();
+        let rows = [glyph(1, 1), glyph(2, 1), glyph(3, 1)];
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &rows,
+            &[1.0, 2.0, 3.0],
+            &[10, 20, 30],
+            true,
+        );
+        compiler.commit().unwrap();
+
+        let changed = [glyph(1, 1), glyph(2, 1), glyph(3, 2)];
+        prepare_two_fields(
+            &mut compiler,
+            &codec,
+            &changed,
+            &[1.0, 2.0, 3.0],
+            &[10, 20, 30],
+            false,
+        );
+        let delta = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            delta.patches.len(),
+            2,
+            "aligned bytes beyond live count must be written"
+        );
+        assert!(
+            delta
+                .patches
+                .iter()
+                .all(|patch| patch.opcode == PATCH_WRITE)
+        );
+        assert_eq!(delta.payload.len(), 16);
+        assert!(
+            delta
+                .patches
+                .iter()
+                .all(|patch| patch.destination_offset == 8 && patch.byte_length == 8)
+        );
+    }
+
+    #[test]
+    fn rejected_host_publication_retries_with_checkpoint_writes() {
+        let codec = placement_codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let initial = [glyph(1, 1)];
+        prepare_two_fields(&mut compiler, &codec, &initial, &[1.0], &[10], true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+
+        let changed = [glyph(1, 2)];
+        prepare_two_fields(&mut compiler, &codec, &changed, &[2.0], &[10], false);
+        let rejected = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            rejected.patches.len(),
+            1,
+            "unchanged second field was omitted"
+        );
+        // Rust adopts preparation before the renderer accepts it; the host rejects this plan.
+        compiler.commit().unwrap();
+
+        prepare_two_fields(&mut compiler, &codec, &changed, &[2.0], &[10], true);
+        let retry = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            retry
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_ALLOCATE_OR_RESIZE)
+                .count(),
+            2
+        );
+        assert_eq!(
+            retry
+                .patches
+                .iter()
+                .filter(|patch| patch.opcode == PATCH_WRITE)
+                .count(),
+            2
+        );
+        host.accept(retry, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare_two_fields(&mut cold, &codec, &changed, &[2.0], &[10], true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
     }
 
     #[test]
@@ -2632,6 +3445,90 @@ mod tests {
         assert_eq!(plan.draws[1].order_token, 2);
         assert_eq!(plan.draws[2].order_token, 3);
         assert!(plan_layout(plan).is_ok());
+        assert!(
+            plan.resources
+                .iter()
+                .all(|resource| resource.action == RESOURCE_ACTION_CREATE)
+        );
+        let mut host = TestHost::default();
+        host.accept(plan, compiler.publish_bindings);
+        compiler.commit().unwrap();
+
+        // Moving the first B before A must reject the old input-to-batch mapping and
+        // publish the same resource order, draw references and bytes as a cold compiler.
+        let reordered = [b, a1, a2, a3];
+        let x = [3.0, 1.0, 2.0, 4.0];
+        prepare(&mut compiler, &codec, &reordered, &x, false);
+        assert_eq!(compiler.retained_topology_preparations, 0);
+        let candidate = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            candidate
+                .resources
+                .iter()
+                .map(|resource| resource.id)
+                .collect::<Vec<_>>(),
+            vec![12, 11]
+        );
+        assert!(
+            candidate
+                .resources
+                .iter()
+                .all(|resource| resource.action == RESOURCE_ACTION_RETAIN)
+        );
+        host.accept(candidate, compiler.publish_bindings);
+        compiler.commit().unwrap();
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare(&mut cold, &codec, &reordered, &x, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        cold.commit().unwrap();
+        assert_eq!(host.snapshot(), oracle.snapshot());
+
+        let accepted = host.snapshot();
+        let mut conflicting = reordered;
+        conflicting[2].resource_reference += 1;
+        let error = compiler.prepare(
+            &codec,
+            CAPABILITY,
+            OrderedPlanInput {
+                glyphs: &conflicting,
+                placement_slots: &[0; 4],
+                semantic_change_masks: &[],
+                f32_fields: &[&x],
+                u32_fields: &[],
+                order_independent: false,
+            },
+            false,
+            2,
+        );
+        assert_eq!(error, Err(OrderedPlanError::InvalidResource));
+        compiler.abort();
+        assert_eq!(host.snapshot(), accepted);
+        // A different valid edit after the aborted conflict must not inherit scratch resources.
+        let mut retry = reordered;
+        retry[0].resource_generation += 1;
+        prepare(&mut compiler, &codec, &retry, &x, false);
+        let candidate = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(candidate.resources[0].action, RESOURCE_ACTION_CREATE);
+        assert_eq!(candidate.resources[1].action, RESOURCE_ACTION_RETAIN);
+        host.accept(candidate, compiler.publish_bindings);
+        compiler.commit().unwrap();
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare(&mut cold, &codec, &retry, &x, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        cold.commit().unwrap();
+        assert_eq!(host.snapshot(), oracle.snapshot());
     }
 
     #[test]
@@ -2857,6 +3754,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.buffers.len(), 2);
+        assert_eq!(
+            plan.resources.len(),
+            1,
+            "material batches share one resource lifecycle"
+        );
         assert_eq!(plan.draws.len(), 2);
         assert_ne!(plan.draws[0].buffer_start, plan.draws[1].buffer_start);
         assert!(plan_layout(plan).is_ok());
@@ -2894,24 +3796,209 @@ mod tests {
     }
 
     #[test]
-    fn glyph_spans_split_at_the_wire_record_limit() {
-        let codec = codec_with_limits(false, 512 * 1024);
+    fn late_complete_admission_miss_discards_staged_rope_and_matches_cold_host() {
+        let codec = codec_with_material_storage(true);
         let mut compiler = OrderedPlanCompiler::default();
-        let glyphs: Vec<_> = (1..=u32::from(u16::MAX) + 1)
-            .map(|stable_id| glyph(stable_id, 1))
-            .collect();
-        let x = vec![0.0; glyphs.len()];
+        let mut host = TestHost::default();
+        let mut glyphs: Vec<_> = (1..=65).map(|id| glyph(id, 1)).collect();
+        let mut x: Vec<_> = (1..=65).map(|id| id as f32).collect();
         prepare(&mut compiler, &codec, &glyphs, &x, true);
-        let plan = compiler
-            .plan_view(7, CAPABILITY, codec.fingerprint())
-            .unwrap();
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        let accepted_root = compiler.instances.clone();
+        let retained_preparations = compiler.retained_topology_preparations;
+        for (glyph, value) in glyphs[..64].iter_mut().zip(&mut x[..64]) {
+            glyph.content_revision += 1;
+            *value += 0.25;
+        }
+        glyphs[64].material_id = 2;
+        x[64] += 0.5;
+        super::super::work_attribution::reset();
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        let work = super::super::work_attribution::snapshot();
+        assert_eq!(work.ordered_admission_visits, 130);
+        assert_eq!(work.ordered_instance_rewrites, 129);
+        assert_eq!(compiler.dirty_instances.len(), 65);
+        assert_eq!(
+            compiler.retained_topology_preparations,
+            retained_preparations
+        );
+        assert_eq!(compiler.instances, accepted_root);
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare(&mut cold, &codec, &glyphs, &x, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+        compiler.abort();
+        assert_eq!(compiler.instances, accepted_root);
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        compiler.commit().unwrap();
+        assert_eq!(compiler.instances.len(), glyphs.len());
+    }
 
-        assert_eq!(plan.primitives.len(), 2);
-        assert_eq!(plan.primitives[0].record_count, u16::MAX);
-        assert_eq!(plan.primitives[1].record_count, 1);
-        assert_eq!(plan.primitives[1].record_index, u32::from(u16::MAX));
-        assert_eq!(plan.draws.len(), 2);
-        assert!(plan_layout(plan).is_ok());
+    #[test]
+    fn all_dirty_fragmented_root_repacks_computed_states_without_rederivation() {
+        let codec = codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let mut host = TestHost::default();
+        let mut glyphs: Vec<_> = (1..=65).map(|id| glyph(id, 1)).collect();
+        let mut x: Vec<_> = (1..=65).map(|id| id as f32).collect();
+        prepare(&mut compiler, &codec, &glyphs, &x, true);
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        let mut fragmented = RetainedRope::default();
+        for state in compiler.instances.iter() {
+            fragmented.push(*state).unwrap();
+        }
+        assert!(!fragmented.is_exact_shape());
+        compiler.instances = fragmented.clone();
+        for (glyph, value) in glyphs.iter_mut().zip(&mut x) {
+            glyph.content_revision += 1;
+            *value += 0.25;
+        }
+        super::super::work_attribution::reset();
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        let work = super::super::work_attribution::snapshot();
+        assert_eq!(work.ordered_state_derivations, glyphs.len());
+        assert_eq!(work.ordered_repacks, 1);
+        assert!(work.ordered_shape_nodes > 0);
+        assert!(compiler.pending_instances.is_exact_shape());
+        assert_eq!(compiler.instances, fragmented);
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare(&mut cold, &codec, &glyphs, &x, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
+    }
+
+    #[test]
+    fn glyph_spans_split_at_the_wire_record_limit() {
+        for order_independent in [false, true] {
+            let codec = codec_with_limits(false, 512 * 1024);
+            let mut compiler = OrderedPlanCompiler::default();
+            let mut glyphs: Vec<_> = (1..=u32::from(u16::MAX) + 1)
+                .map(|stable_id| glyph(stable_id, 1))
+                .collect();
+            let x = vec![0.0; glyphs.len()];
+            prepare_with_options(
+                &mut compiler,
+                &codec,
+                &glyphs,
+                &x,
+                &[],
+                true,
+                order_independent,
+            );
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+
+            assert_eq!(plan.primitives.len(), 2);
+            assert_eq!(plan.primitives[0].record_count, u16::MAX);
+            assert_eq!(plan.primitives[1].record_count, 1);
+            assert_eq!(plan.primitives[1].record_index, u32::from(u16::MAX));
+            assert_eq!(plan.draws.len(), 2);
+            assert!(plan_layout(plan).is_ok());
+            let mut host = TestHost::default();
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+
+            let glyph_count = glyphs.len();
+            glyphs[0].stable_id += glyph_count as u32;
+            glyphs[0].content_revision += 1;
+            let slots = vec![0; glyphs.len()];
+            let masks = vec![0; glyphs.len()];
+            let intervals = core::iter::once(0..1).collect::<Vec<_>>();
+            super::super::work_attribution::reset();
+            compiler
+                .prepare_scoped(
+                    &codec,
+                    CAPABILITY,
+                    OrderedPlanInput {
+                        glyphs: &glyphs,
+                        placement_slots: &slots,
+                        semantic_change_masks: &masks,
+                        f32_fields: &[&x],
+                        u32_fields: &[],
+                        order_independent,
+                    },
+                    false,
+                    2,
+                    Some(RetainedOutputScope::ChangedIntervals(
+                        &intervals,
+                        ChangedInputs::ALL,
+                    )),
+                    false,
+                )
+                .unwrap();
+            let work = super::super::work_attribution::snapshot();
+            if order_independent {
+                assert_eq!(work.draw_reduced_glyphs, 63);
+                assert_eq!(work.draw_folded_blocks, 2046);
+                assert_eq!(compiler.pending_blocks.len(), 2047);
+            } else {
+                assert_eq!(work.draw_reduced_glyphs, usize::from(u16::MAX));
+                assert_eq!(work.draw_folded_blocks, 0);
+                assert!(compiler.pending_blocks.is_empty());
+            }
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+            let mut cold = OrderedPlanCompiler::default();
+            let mut oracle = TestHost::default();
+            prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, order_independent);
+            oracle.accept(
+                cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                cold.publish_bindings,
+            );
+            assert_eq!(host.snapshot(), oracle.snapshot());
+            for (warm, expected) in compiler.live_primitives.iter().zip(cold.primitives.iter()) {
+                assert_eq!(warm.inline_start.to_bits(), expected.inline_start.to_bits());
+                assert_eq!(warm.block_start.to_bits(), expected.block_start.to_bits());
+                assert_eq!(
+                    warm.inline_extent.to_bits(),
+                    expected.inline_extent.to_bits()
+                );
+                assert_eq!(warm.block_extent.to_bits(), expected.block_extent.to_bits());
+            }
+        }
     }
 
     #[test]
@@ -2985,6 +4072,92 @@ mod tests {
     }
 
     #[test]
+    fn multileaf_rank_reorder_packs_chunks_and_matches_cold_publication() {
+        let codec = codec();
+        for count in [33, 64, 65, 129] {
+            let mut compiler = OrderedPlanCompiler::default();
+            let mut host = TestHost::default();
+            let mut glyphs: Vec<_> = (1..=count).map(|id| glyph(id, 1)).collect();
+            let mut x: Vec<_> = (1..=count).map(|id| id as f32).collect();
+            prepare_with_options(&mut compiler, &codec, &glyphs, &x, &[], true, true);
+            host.accept(
+                compiler
+                    .plan_view(7, CAPABILITY, codec.fingerprint())
+                    .unwrap(),
+                compiler.publish_bindings,
+            );
+            compiler.commit().unwrap();
+            assert_eq!(compiler.blocks.len(), count as usize / DRAW_BLOCK_SLOTS);
+            let accepted = host.snapshot();
+            let accepted_bytes: Vec<_> = compiler
+                .buffers
+                .iter()
+                .map(|buffer| (buffer.id, buffer.generation, buffer.bytes.clone()))
+                .collect();
+            glyphs.rotate_left(17);
+            x.rotate_left(17);
+            let ids: Vec<_> = glyphs.iter().map(|glyph| glyph.stable_id).collect();
+            for abort in [true, false] {
+                super::super::work_attribution::reset();
+                assert!(
+                    compiler
+                        .prepare_reorder(&codec, CAPABILITY, &ids, 2)
+                        .unwrap()
+                );
+                let work = super::super::work_attribution::snapshot();
+                assert_eq!(work.rope_record_pushes, 0);
+                assert_eq!(work.rope_bulk_records, count as usize);
+                assert_eq!(
+                    work.rope_bulk_chunks,
+                    (count as usize).div_ceil(LEAF_CAPACITY)
+                );
+                if abort {
+                    compiler.abort();
+                    assert_eq!(host.snapshot(), accepted);
+                    assert_eq!(compiler.blocks.len(), count as usize / DRAW_BLOCK_SLOTS);
+                    assert_eq!(
+                        compiler
+                            .buffers
+                            .iter()
+                            .map(|buffer| (buffer.id, buffer.generation, buffer.bytes.clone()))
+                            .collect::<Vec<_>>(),
+                        accepted_bytes
+                    );
+                } else {
+                    host.accept(
+                        compiler
+                            .plan_view(7, CAPABILITY, codec.fingerprint())
+                            .unwrap(),
+                        compiler.publish_bindings,
+                    );
+                    compiler.commit().unwrap();
+                    assert!(compiler.blocks.is_empty());
+                }
+            }
+            let mut cold = OrderedPlanCompiler::default();
+            let mut oracle = TestHost::default();
+            prepare_with_options(&mut cold, &codec, &glyphs, &x, &[], true, true);
+            oracle.accept(
+                cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+                cold.publish_bindings,
+            );
+            let actual = host.snapshot();
+            let mut expected = oracle.snapshot();
+            assert_eq!(actual.primitives.len(), 1);
+            assert_eq!(actual.draws.len(), 1);
+            assert_eq!(actual.primitives[0].id, accepted.primitives[0].id);
+            assert_eq!(actual.draws[0].id, accepted.draws[0].id);
+            assert_eq!(expected.primitives[0].id, ids[0]);
+            assert_eq!(expected.draws[0].id, ids[0]);
+            // The retained host keeps its aggregate binding identities; the cold
+            // compiler derives them from the new first glyph. All other fields agree.
+            expected.primitives[0].id = actual.primitives[0].id;
+            expected.draws[0].id = actual.draws[0].id;
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
     fn order_only_round_trip_preserves_an_aggregate_primitive_span() {
         let codec = codec();
         let mut compiler = OrderedPlanCompiler::default();
@@ -3000,7 +4173,9 @@ mod tests {
                 .prepare_reorder(&codec, CAPABILITY, &[3, 4, 1, 2], 2)
                 .unwrap()
         );
+        assert_eq!(compiler.pending_order_independent, None);
         compiler.abort();
+        assert_eq!(compiler.committed_order_independent, Some(false));
         assert_eq!(read_f32(compiler.buffer_bytes(1).unwrap(), 0), 1.0);
         assert_eq!(read_f32(compiler.buffer_bytes(1).unwrap(), 4), 2.0);
         assert_eq!(read_f32(compiler.buffer_bytes(1).unwrap(), 8), 3.0);
@@ -3012,6 +4187,7 @@ mod tests {
                 .unwrap()
         );
         compiler.commit().unwrap();
+        assert_eq!(compiler.committed_order_independent, None);
         assert_eq!(compiler.live_primitives[0].record_index, 0);
         assert_eq!(compiler.live_primitives[0].record_count, 4);
         assert_eq!(compiler.live_primitives[0].id, 3);
@@ -3076,6 +4252,197 @@ mod tests {
         assert_eq!(capacities(&compiler), settled);
     }
 
+    #[test]
+    fn commit_preflight_rejects_invalid_range_and_reserves_commit_destinations() {
+        let codec = codec();
+        let mut compiler = OrderedPlanCompiler::default();
+        let initial = [glyph(1, 1)];
+        prepare(&mut compiler, &codec, &initial, &[1.0], true);
+        compiler.commit().unwrap();
+        let committed = compiler.buffer_bytes(1).unwrap().to_vec();
+
+        let changed = [glyph(1, 2)];
+        prepare(&mut compiler, &codec, &changed, &[2.0], false);
+        let patch_index = (compiler.pending_batches[0].patch_start
+            ..compiler.pending_batches[0].patch_end)
+            .find(|&index| compiler.patches[index].opcode == PATCH_WRITE)
+            .unwrap();
+        compiler.patches[patch_index].payload_start = u32::MAX;
+        assert_eq!(
+            compiler.commit(),
+            Err(OrderedPlanError::InvalidIdentity),
+            "bad pending write range must fail before the accepted buffers are swapped"
+        );
+        assert_eq!(compiler.buffer_bytes(1), Some(committed.as_slice()));
+        compiler.abort();
+
+        // A later valid preparation still commits to the same output as a cold compile.
+        let retried = [glyph(1, 2)];
+        prepare(&mut compiler, &codec, &retried, &[2.0], true);
+        compiler.preflight_commit().unwrap();
+        let output_buffer_count: usize = compiler
+            .pending_batches
+            .iter()
+            .map(|batch| usize::from(batch.state.buffer_count))
+            .sum();
+        assert!(compiler.spare_buffers.capacity() >= output_buffer_count);
+        assert!(compiler.spare_batches.capacity() >= compiler.pending_batches.len());
+        let buffer_capacity = compiler.spare_buffers.capacity();
+        let batch_capacity = compiler.spare_batches.capacity();
+        compiler.commit_preflighted();
+        assert_eq!(compiler.buffers.capacity(), buffer_capacity);
+        assert_eq!(compiler.batches.capacity(), batch_capacity);
+        let mut cold = OrderedPlanCompiler::default();
+        prepare(&mut cold, &codec, &retried, &[2.0], true);
+        cold.commit().unwrap();
+        assert_eq!(compiler.buffer_bytes(1), cold.buffer_bytes(1));
+    }
+
+    #[test]
+    fn cached_physical_blocks_match_original_sequential_float_bits_and_errors() {
+        fn original_bounds(rows: &[OrderedGlyph]) -> Result<[u32; 4], OrderedPlanError> {
+            let first = rows[0];
+            let mut inline_start = first.inline_start;
+            let mut block_start = first.block_start;
+            let mut inline_end = first.inline_start + first.inline_extent;
+            let mut block_end = first.block_start + first.block_extent;
+            for row in &rows[1..] {
+                inline_start = inline_start.min(row.inline_start);
+                block_start = block_start.min(row.block_start);
+                inline_end = inline_end.max(row.inline_start + row.inline_extent);
+                block_end = block_end.max(row.block_start + row.block_extent);
+            }
+            let inline_extent = inline_end - inline_start;
+            let block_extent = block_end - block_start;
+            if !inline_extent.is_finite() || !block_extent.is_finite() {
+                return Err(OrderedPlanError::InvalidInputShape);
+            }
+            Ok([
+                inline_start.to_bits(),
+                block_start.to_bits(),
+                inline_extent.to_bits(),
+                block_extent.to_bits(),
+            ])
+        }
+        fn published_bits(compiler: &OrderedPlanCompiler) -> [u32; 4] {
+            let primitive = compiler.primitives[0];
+            [
+                primitive.inline_start.to_bits(),
+                primitive.block_start.to_bits(),
+                primitive.inline_extent.to_bits(),
+                primitive.block_extent.to_bits(),
+            ]
+        }
+        let codec = paint_codec_with_limits(false, 65_536, true);
+        for (case, baseline, edited) in [
+            ("positive_zero", (0.0, 0.0), (0.0, 0.0)),
+            ("negative_zero", (-0.0, -0.0), (-0.0, -0.0)),
+            ("mixed_final_zero", (0.0, 0.0), (-0.0, -0.0)),
+            ("mixed_nonzero_extrema", (0.0, 0.0), (-0.0, 0.0)),
+            ("nan", (0.0, 0.0), (f32::NAN, 0.0)),
+            ("infinity", (0.0, 0.0), (f32::INFINITY, 0.0)),
+            ("overflow_endpoint", (0.0, 0.0), (f32::MAX, f32::MAX)),
+        ] {
+            let mut rows: Vec<_> = (0..128)
+                .map(|index| {
+                    let mut row = glyph(index + 1, 1);
+                    row.inline_start = baseline.0;
+                    row.block_start = baseline.0;
+                    row.inline_extent = baseline.1;
+                    row.block_extent = baseline.1;
+                    row
+                })
+                .collect();
+            if case == "mixed_nonzero_extrema" {
+                rows[0].inline_start = -5.0;
+                rows[0].block_start = -5.0;
+                rows[0].inline_extent = 10.0;
+                rows[0].block_extent = 10.0;
+            }
+            let x = vec![0.0; rows.len()];
+            let slots = vec![0; rows.len()];
+            let masks = vec![0; rows.len()];
+            let mut compiler = OrderedPlanCompiler::default();
+            prepare_with_options(&mut compiler, &codec, &rows, &x, &masks, true, true);
+            assert_eq!(
+                published_bits(&compiler),
+                original_bounds(&rows).unwrap(),
+                "{case} cold"
+            );
+            compiler.commit().unwrap();
+            assert_eq!(compiler.blocks.len(), 4, "{case} cache construction");
+            rows[40].inline_start = edited.0;
+            rows[40].block_start = edited.0;
+            rows[40].inline_extent = edited.1;
+            rows[40].block_extent = edited.1;
+            rows[40].content_revision += 1;
+            let intervals = core::iter::once(40..41).collect::<Vec<_>>();
+            super::super::work_attribution::reset();
+            let result = compiler.prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &rows,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &intervals,
+                    ChangedInputs::ALL,
+                )),
+                true,
+            );
+            let expected = original_bounds(&rows);
+            assert_eq!(
+                result.as_ref().err(),
+                expected.as_ref().err(),
+                "{case} warm error"
+            );
+            let work = super::super::work_attribution::snapshot();
+            assert_eq!(work.draw_folded_blocks, 3, "{case} cache fold");
+            if let Ok(bits) = expected {
+                assert_eq!(published_bits(&compiler), bits, "{case} warm bits");
+            }
+            if matches!(
+                case,
+                "mixed_final_zero" | "nan" | "infinity" | "overflow_endpoint"
+            ) {
+                assert_eq!(work.draw_reduced_glyphs, 32 + 128, "{case} replay");
+            } else {
+                assert_eq!(work.draw_reduced_glyphs, 32, "{case} row reductions");
+            }
+            compiler.abort();
+            let mut cold = OrderedPlanCompiler::default();
+            let cold_result = cold.prepare(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &rows,
+                    placement_slots: &slots,
+                    semantic_change_masks: &masks,
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: true,
+                },
+                true,
+                1,
+            );
+            assert_eq!(
+                cold_result.as_ref().err(),
+                result.as_ref().err(),
+                "{case} cold error"
+            );
+            if let Ok(bits) = original_bounds(&rows) {
+                assert_eq!(published_bits(&cold), bits, "{case} cold bits");
+            }
+        }
+    }
+
     fn prepare(
         compiler: &mut OrderedPlanCompiler,
         codec: &ValidatedCodec,
@@ -3084,6 +4451,34 @@ mod tests {
         checkpoint: bool,
     ) {
         prepare_with_masks(compiler, codec, glyphs, x, &[], checkpoint);
+    }
+
+    fn prepare_two_fields(
+        compiler: &mut OrderedPlanCompiler,
+        codec: &ValidatedCodec,
+        glyphs: &[OrderedGlyph],
+        x: &[f32],
+        occurrence: &[u32],
+        checkpoint: bool,
+    ) {
+        let placement_slots = vec![0; glyphs.len()];
+        let semantic_change_masks = vec![u16::MAX; glyphs.len()];
+        compiler
+            .prepare(
+                codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs,
+                    placement_slots: &placement_slots,
+                    semantic_change_masks: &semantic_change_masks,
+                    f32_fields: &[x],
+                    u32_fields: &[occurrence],
+                    order_independent: false,
+                },
+                checkpoint,
+                1,
+            )
+            .unwrap();
     }
 
     fn prepare_with_masks(
@@ -3160,7 +4555,12 @@ mod tests {
     }
 
     fn placement_codec() -> ValidatedCodec {
+        placement_codec_with_alignment(4)
+    }
+
+    fn placement_codec_with_alignment(update_alignment: u32) -> ValidatedCodec {
         let mut descriptor = descriptor_with_options(false, 1024, true);
+        descriptor.capability_sets[0].update_alignment = update_alignment;
         let program = &mut descriptor.programs[0];
         program.capability_set = CAPABILITY;
         program.u32_input_count = 1;
@@ -3186,6 +4586,56 @@ mod tests {
             },
         ]);
         descriptor.capability_sets[0].max_buffers_per_draw = 2;
+        ValidatedCodec::new(descriptor).unwrap()
+    }
+
+    fn three_field_codec() -> ValidatedCodec {
+        let mut descriptor = descriptor_with_options(false, 1024, true);
+        let program = &mut descriptor.programs[0];
+        program.capability_set = CAPABILITY;
+        program.f32_input_count = 2;
+        program.u32_input_count = 1;
+        program
+            .inputs
+            .push(crate::engine::codec::InputSource::semantic(1));
+        program
+            .inputs
+            .push(crate::engine::codec::InputSource::semantic(8));
+        program.buffers.push(BufferSchema::packed(
+            BufferId(2),
+            ScalarType::U32,
+            1,
+            BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST,
+            1,
+        ));
+        program.buffers.push(BufferSchema::packed(
+            BufferId(3),
+            ScalarType::F32,
+            1,
+            BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST,
+            1,
+        ));
+        program.operations.extend([
+            Operation::LoadU32 {
+                target: 1,
+                field: 0,
+            },
+            Operation::StoreU32 {
+                source: 1,
+                buffer: BufferId(2),
+                lane: 0,
+            },
+            Operation::LoadF32 {
+                target: 2,
+                field: 1,
+            },
+            Operation::StoreF32 {
+                source: 2,
+                buffer: BufferId(3),
+                lane: 0,
+            },
+        ]);
+        descriptor.capability_sets[0].max_buffers_per_draw = 3;
         ValidatedCodec::new(descriptor).unwrap()
     }
 
@@ -3235,12 +4685,19 @@ mod tests {
     fn decoration_rows_pack_and_draw_without_resources() {
         let codec = decoration_codec();
         let mut compiler = OrderedPlanCompiler::default();
-        let rows = [glyph(1, 1), decoration_row(0x8000_0000)];
-        prepare(&mut compiler, &codec, &rows, &[1.0, 4.0], true);
+        let mut rows = [
+            glyph(1, 1),
+            decoration_row(0x8000_0000),
+            decoration_row(0x8000_0001),
+        ];
+        let x = [1.0, 4.0, 4.0];
+        prepare(&mut compiler, &codec, &rows, &x, true);
         let view = compiler
             .plan_view(7, CAPABILITY, codec.fingerprint())
             .unwrap();
         assert_eq!(view.primitives.len(), 2);
+        assert_eq!(view.resources.len(), 1);
+        assert_eq!(view.resources[0].id, 11);
         let decoration = view
             .primitives
             .iter()
@@ -3257,6 +4714,58 @@ mod tests {
             })
             .expect("decoration draw");
         assert_eq!(decoration_draw.resource_count, 0);
+        let mut host = TestHost::default();
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        rows[0].stable_id = 2;
+        rows[0].content_revision += 1;
+        let intervals = core::iter::once(0..1).collect::<Vec<_>>();
+        super::super::work_attribution::reset();
+        compiler
+            .prepare_scoped(
+                &codec,
+                CAPABILITY,
+                OrderedPlanInput {
+                    glyphs: &rows,
+                    placement_slots: &[0; 3],
+                    semantic_change_masks: &[0; 3],
+                    f32_fields: &[&x],
+                    u32_fields: &[],
+                    order_independent: false,
+                },
+                false,
+                2,
+                Some(RetainedOutputScope::ChangedIntervals(
+                    &intervals,
+                    ChangedInputs::ALL,
+                )),
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            super::super::work_attribution::snapshot().draw_reduced_glyphs,
+            1,
+        );
+        host.accept(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap(),
+            compiler.publish_bindings,
+        );
+        compiler.commit().unwrap();
+        let mut cold = OrderedPlanCompiler::default();
+        let mut oracle = TestHost::default();
+        prepare(&mut cold, &codec, &rows, &x, true);
+        oracle.accept(
+            cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap(),
+            cold.publish_bindings,
+        );
+        assert_eq!(host.snapshot(), oracle.snapshot());
     }
 
     #[test]
@@ -3414,7 +4923,7 @@ mod tests {
     fn capacities(compiler: &OrderedPlanCompiler) -> [usize; 16] {
         [
             compiler.pending_batches.capacity(),
-            compiler.pending_instances.capacity(),
+            compiler.pending_instances.retained_capacity(),
             compiler.pending_allocations.capacity(),
             compiler.input_batches.capacity(),
             compiler.input_slots.capacity(),

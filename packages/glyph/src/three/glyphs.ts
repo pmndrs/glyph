@@ -4,10 +4,16 @@ import * as THREE from 'three/webgpu';
 import type { GlyphCopy } from '../config/glyph.js';
 import type { GlyphOutlineContour } from '../glyph-outline.js';
 import type { GlyphLayoutInspection } from '../layout.js';
-import { createGlyphPlacements, type GlyphPlacement, type GlyphPlacements } from '../glyph-placement.js';
+import { createGlyphPlacements, type GlyphPlacement } from '../glyph-placement.js';
 import { ThreeCommandBufferRenderer, type ThreeRendererHost } from './command-buffer-renderer.js';
 import type { ThreeGlyphGeometrySource, ThreeGlyphMeasurement } from './glyph-measurement.js';
 import { measureGlyphPlacements } from './glyph-measurement.js';
+import {
+  cullingScopeChanged,
+  cullingTreeChanged,
+  optsOutOfCulling,
+  registerCullingScope,
+} from './internal/culling-scope.js';
 import { markStorageAttributeUpdated } from './internal/host-buffer.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';
@@ -42,7 +48,7 @@ interface GlyphsOptions {
   readonly text: string;
   readonly source: DetachedTextSource;
   readonly anchorOffset: LayoutPoint;
-  readonly placements: () => GlyphPlacements;
+  readonly layout: GlyphLayoutInspection;
   readonly copy: (renderer: ThreeCommandBufferRenderer, boundary: ThreePublicationBoundary) => GlyphCopy<void>;
   readonly resources: ThreeRendererResources;
   readonly renderOrderBase: number;
@@ -114,6 +120,9 @@ export class Glyphs extends THREE.Object3D {
   readonly #worldInverse = new THREE.Matrix4();
   readonly #composed = new THREE.Matrix4();
   readonly #inversePivot = new THREE.Matrix4();
+  #observedFrustumCulled = true;
+  /** Whether this object, or a scope enclosing it, opted out when the last traversal looked. */
+  #observedOptOut = false;
   #disposed = false;
 
   static {
@@ -127,6 +136,7 @@ export class Glyphs extends THREE.Object3D {
   private constructor(token: typeof glyphsConstructorToken, options: GlyphsOptions) {
     super();
     if (token !== glyphsConstructorToken) throw new TypeError('Glyphs objects are created by Text.split()');
+    registerCullingScope(this);
     let target: ThreeCommandBufferRenderer | undefined;
     let copy: GlyphCopy<void> | undefined;
     try {
@@ -169,7 +179,7 @@ export class Glyphs extends THREE.Object3D {
         objectForTransform: (_recordIndex, _source) => this,
       });
       this.#copy = copy;
-      const layout = options.placements().layout;
+      const layout = options.layout;
       this.#layout = layout;
       if (this.#storages.size === 0) {
         throw new Error('detached glyph copy produced no drawable record storage');
@@ -320,6 +330,25 @@ export class Glyphs extends THREE.Object3D {
   outlineAt(index: number): GlyphOutlineContour[] {
     this.#assertIndex(index);
     return this.#layout.outlineAt(this.#sourceIndices[index]!);
+  }
+
+  /**
+   * Reports a changed `frustumCulled`, or a changed opt-out of the scopes enclosing it, which decides whether its draws
+   * are culled. Unlike a `Text`, no root listens to its ancestors, so a move of any ancestor into or out of an
+   * opted-out `TextGroup` is found by walking its ancestor chain, which happens only once some scope has opted out.
+   */
+  override updateMatrixWorld(force?: boolean): void {
+    super.updateMatrixWorld(force);
+    if (this.#disposed) return;
+    if (this.frustumCulled !== this.#observedFrustumCulled) {
+      this.#observedFrustumCulled = this.frustumCulled;
+      cullingScopeChanged(this.frustumCulled);
+    }
+    const optedOut = optsOutOfCulling(this);
+    if (optedOut !== this.#observedOptOut) {
+      this.#observedOptOut = optedOut;
+      cullingTreeChanged();
+    }
   }
 
   dispose(): void {

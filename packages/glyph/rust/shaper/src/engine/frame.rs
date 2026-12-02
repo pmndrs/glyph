@@ -1,12 +1,30 @@
 pub(crate) const RESULT_FLAG_CHECKPOINT: u32 = 1;
 pub(crate) const RESULT_FLAG_RETAINED_HOST_TOPOLOGY: u32 = 1 << 1;
+pub(crate) const RESULT_FLAG_ROOT_INVALIDATED: u32 = 1 << 2;
+/// The failure is one paragraph's: it was reset to empty and the rest of the root is intact.
+pub(crate) const RESULT_FLAG_PARAGRAPH_REFUSED: u32 = 1 << 3;
 pub(crate) const FRAME_FLAG_COMPOSITING_INDEPENDENT: u32 = 1;
 pub(crate) const FRAME_FLAGS: u32 = FRAME_FLAG_COMPOSITING_INDEPENDENT;
 pub(crate) const SEMANTIC_VIEW_MEASUREMENT: u32 = 1 << 0;
 pub(crate) const SEMANTIC_VIEW_LAYOUT_INSPECTION: u32 = 1 << 1;
 pub(crate) const SEMANTIC_VIEW_BORROWED_LAYOUT: u32 = 1 << 2;
-pub(crate) const SEMANTIC_VIEW_MASK: u32 =
-    SEMANTIC_VIEW_MEASUREMENT | SEMANTIC_VIEW_LAYOUT_INSPECTION | SEMANTIC_VIEW_BORROWED_LAYOUT;
+/// The measurement must carry glyph counts, line glyph spans and ink: the read positions its
+/// paragraph instead of leaving positioning owed.
+pub(crate) const SEMANTIC_VIEW_GLYPH_FACTS: u32 = 1 << 3;
+/// A read first returns its paragraph's glyph facts as prepared before this request's input, for
+/// a host still holding a summary of that preparation whose facts were deferred. The record is
+/// flagged `MEASUREMENT_FLAG_PRIOR_GLYPH_FACTS`. A batch names those paragraphs in its trailer.
+pub(crate) const SEMANTIC_VIEW_PRIOR_GLYPH_FACTS: u32 = 1 << 4;
+/// A summary-only read's measurement carries glyph facts whenever they cost nothing more: its
+/// paragraph is positioned once preparation ends (an inline leaf, or layout that positioning
+/// already describes). Otherwise positioning stays owed and the facts deferred, as without it.
+pub(crate) const SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS: u32 = 1 << 5;
+pub(crate) const SEMANTIC_VIEW_MASK: u32 = SEMANTIC_VIEW_MEASUREMENT
+    | SEMANTIC_VIEW_LAYOUT_INSPECTION
+    | SEMANTIC_VIEW_BORROWED_LAYOUT
+    | SEMANTIC_VIEW_GLYPH_FACTS
+    | SEMANTIC_VIEW_PRIOR_GLYPH_FACTS
+    | SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS;
 
 pub(crate) const TEXT_MUTATION_REPLACE_UTF16: u8 = 1;
 pub(crate) const TEXT_ENCODING_UTF16_LE: u8 = 1;
@@ -105,6 +123,8 @@ pub(crate) const SEMANTIC_U32_STABLE_GLYPH_ID: u8 = 5;
 pub(crate) const SEMANTIC_U32_OUTLINE_RGBA: u8 = 6;
 pub(crate) const SEMANTIC_U32_SHADOW_RGBA: u8 = 7;
 pub(crate) const SEMANTIC_U32_PLACEMENT_SLOT: u8 = 8;
+/// The glyph's position in its paragraph's layout order: the index `glyphs()` reports it at.
+pub(crate) const SEMANTIC_U32_GLYPH_INDEX: u8 = 9;
 pub(crate) const PARAGRAPH_MUTATION_UPSERT: u8 = 1;
 pub(crate) const PARAGRAPH_MUTATION_REMOVE: u8 = 2;
 
@@ -167,6 +187,7 @@ pub(crate) struct PreparedUpdate {
     pub(super) codec_handle: u32,
     pub(super) capability_set: u32,
     pub(super) codec_fingerprint: u64,
+    pub(super) preparation_revision: u32,
 }
 
 impl PreparedUpdate {
@@ -175,14 +196,17 @@ impl PreparedUpdate {
     }
 }
 
-/// Witness of a paragraph-scoped speculative measurement: semantic records for the
-/// queried paragraph are ready to stage while committed planner state, revisions, and
-/// identity counters remain untouched. The prepared pending state stays retained as
-/// the retained plan's speculative transaction; it cannot be committed through this witness.
+/// Witness of a staged paragraph preparation. Semantic records are ready to encode while
+/// renderer-plan revision and acknowledgement remain untouched; after successful result encoding,
+/// the Wasm boundary may commit the retained semantic/positioning state through this witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MeasuredParagraph {
     pub(super) root_id: u32,
     pub(super) revision: RootRevision,
+    pub(super) preparation_revision: u32,
+    pub(super) measure_generation: u32,
+    pub(super) codec_handle: u32,
+    pub(super) codec_fingerprint: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

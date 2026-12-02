@@ -65,6 +65,7 @@ import {
   type RetainedFontFixtureController,
 } from '../../../renderer/retained-font-fixture';
 import { createBenchmarkThreeRoot, disposeBenchmarkThreeRoot } from '../../../three-root';
+import { editorialSceneProof } from './editorial-scene-proof';
 
 type WorkloadEntry = ComparisonWorkloadEntry;
 
@@ -515,7 +516,7 @@ async function createComparisonWorkloadRuntime(
           });
           try {
             for (const { node } of additions) batchRoot.add(node);
-            publishWorkloadTexts(batchRoot, additions);
+            publishWorkloadTexts(batchRoot);
           } catch (error) {
             discardEntries(additions);
             throw error;
@@ -564,7 +565,7 @@ async function createComparisonWorkloadRuntime(
         activeSelectedFont.commit(nextFixture, (nextFont) => {
           fontFixtureCommitting = true;
           try {
-            applyRetainedTextFontFixture(batchRoot, entries, targetTexts, nextFont.loaded);
+            applyRetainedTextFontFixture(batchRoot, targetTexts, nextFont.loaded);
           } finally {
             fontFixtureCommitting = false;
           }
@@ -631,7 +632,7 @@ async function createComparisonWorkloadRuntime(
         // TextGroup would duplicate every reserved engine arena while the outgoing command buffer is still live.
         if (reuseBatchRoot) for (const { node } of previous) previousRoot.remove(node);
         for (const { node } of nextEntries) nextRoot.add(node);
-        publishWorkloadTexts(nextRoot, nextEntries);
+        publishWorkloadTexts(nextRoot);
         const readyAt = performance.now();
         if (disposed || commitRevision !== revision) {
           entries = nextEntries;
@@ -690,7 +691,7 @@ async function createComparisonWorkloadRuntime(
           const restoredRoot = createBatchRoot(glyphRoot, configuration.workload);
           try {
             for (const { node } of previous) restoredRoot.add(node);
-            publishWorkloadTexts(restoredRoot, previous);
+            publishWorkloadTexts(restoredRoot);
             batchRoot = restoredRoot;
             scene.clear();
             scene.add(restoredRoot);
@@ -732,7 +733,7 @@ async function createComparisonWorkloadRuntime(
           viewportWidth: width,
         });
         applyRetainedConfiguration(entries, technique, configuration);
-        if (rasterPixelRatio !== undefined) publishWorkloadTexts(batchRoot, entries);
+        if (rasterPixelRatio !== undefined) publishWorkloadTexts(batchRoot);
         return;
       }
       if (
@@ -750,7 +751,7 @@ async function createComparisonWorkloadRuntime(
         committedContentWidth = undefined;
         revision += 1;
         applyRetainedConfiguration(entries, technique, configuration);
-        if (rasterPixelRatio !== undefined) publishWorkloadTexts(batchRoot, entries);
+        if (rasterPixelRatio !== undefined) publishWorkloadTexts(batchRoot);
         return;
       }
       const nextContentWidth = comparisonWorkloadContentWidth(next, width);
@@ -791,7 +792,7 @@ async function createComparisonWorkloadRuntime(
         timingEnd('text.update-and-measure', layoutStarted);
         const readyAt = performance.now();
         const publishStarted = timingBegin();
-        publishWorkloadTexts(batchRoot, entries);
+        publishWorkloadTexts(batchRoot);
         timingEnd('text.publish-clean', publishStarted);
         const finishedAt = performance.now();
         textReadyMs = finishedAt - readyStarted;
@@ -1087,6 +1088,38 @@ async function createComparisonWorkloadRuntime(
     };
     animationEpoch = performance.now();
 
+    const editorialProofListener: EventListener | undefined =
+      new URLSearchParams(location.search).get('editorialProof') === '1'
+        ? (event) => {
+            const request = (
+              event as CustomEvent<{
+                readonly nonce: string;
+                readonly respond: (result: unknown) => void;
+              }>
+            ).detail;
+            if (typeof request?.nonce !== 'string' || typeof request.respond !== 'function') return;
+            try {
+              if (closing || disposed) throw new Error('Editorial scene proof runtime is closing');
+              request.respond({
+                nonce: request.nonce,
+                status: 'ok',
+                receipt: editorialSceneProof(
+                  configuration,
+                  rendererViewport.pixelRatio,
+                  revision,
+                  [width, height],
+                  camera,
+                  entries,
+                ),
+              });
+            } catch (error) {
+              request.respond({ nonce: request.nonce, status: 'error', message: String(error) });
+            }
+          }
+        : undefined;
+    if (editorialProofListener !== undefined)
+      window.addEventListener('glyph-editorial-proof-request', editorialProofListener);
+
     return {
       resize(nextViewport) {
         if (closing || disposed) return;
@@ -1159,6 +1192,8 @@ async function createComparisonWorkloadRuntime(
       },
       dispose() {
         if (disposal !== undefined) return disposal;
+        if (editorialProofListener !== undefined)
+          window.removeEventListener('glyph-editorial-proof-request', editorialProofListener);
         closing = true;
         revision += 1;
         const disposalReason = new DOMException('The comparison workload scene is disposed', 'AbortError');
@@ -1302,12 +1337,11 @@ export function comparisonWorkloadRequiresIconWindowSuspension(
 /** Swaps the font fixture behind every retained Text, committing the whole set in one publication: the single `updateMatrixWorld` either commits all Texts or throws with none published. */
 export function applyRetainedTextFontFixture(
   root: THREE.Object3D,
-  entries: readonly WorkloadEntry[],
   texts: readonly WorkloadText[],
   next: WorkloadFont,
 ): void {
   for (const text of texts) text.font = next;
-  publishWorkloadTexts(root, entries);
+  publishWorkloadTexts(root);
 }
 
 export function applyRetainedTextWidths(texts: readonly WorkloadText[], widths: ArrayLike<number>): void {

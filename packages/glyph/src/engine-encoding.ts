@@ -1,13 +1,6 @@
-import type { ParagraphSpan } from './formatted-text.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
 import type { AxisConstraint, Constraints, ParagraphLayout, TextStyle } from './text-properties.js';
-import type {
-  PlannerConstraint,
-  PlannerDecoration,
-  PlannerFrameLimits,
-  PlannerRegion,
-  PlannerStyleValue,
-} from './internal/frame-wire.js';
+import type { PlannerConstraint, PlannerDecoration, PlannerRegion, PlannerStyleValue } from './internal/frame-wire.js';
 import type { HandleIdFactory, ParagraphId, StyleId } from './internal/glyph-id.js';
 
 /** Single implementation of the Text-to-engine encodings shared by every host — every GlyphConfig integration compiles through these functions so hosts cannot drift. */
@@ -28,8 +21,14 @@ export function normalizedColumns(
   if (!Number.isFinite(gap) || gap < 0) {
     throw new RangeError('layout columns gap must be a nonnegative finite number');
   }
-  if (columns.count > 1 && constraints?.width?.mode !== 'exact') {
+  const width = constraints?.width;
+  if (columns.count > 1 && width?.mode !== 'exact') {
     throw new TypeError('layout columns require an exact width constraint to derive the column measure');
+  }
+  // Checked with the input, not when the geometry compiles, so an update that leaves no column measure is refused
+  // before any host adopts it.
+  if (columns.count > 1 && width?.mode === 'exact' && (width.size - gap * (columns.count - 1)) / columns.count <= 0) {
+    throw new RangeError('layout columns and gap leave no positive column measure');
   }
   // Ordered columns advance only at the height bound; an unbounded height would keep every line in the first column.
   if (columns.count > 1 && constraints?.height === undefined) {
@@ -63,9 +62,6 @@ export function compileEngineGeometry(
     };
   })();
   const columnWidth = (inlineEnd - columns.gap * (columns.count - 1)) / columns.count;
-  if (columns.count > 1 && columnWidth <= 0) {
-    throw new RangeError('layout columns and gap leave no positive column measure');
-  }
   return {
     constraint: {
       paragraphId,
@@ -124,34 +120,12 @@ export function engineStyleId(id: HandleIdFactory, paragraphId: ParagraphId, ind
   return id.style(`paragraph/${paragraphId}/style/${index}`);
 }
 
-export function axis(value: AxisConstraint | undefined): {
+function axis(value: AxisConstraint | undefined): {
   readonly mode: 'unconstrained' | 'at-most' | 'exact';
   readonly size: number;
 } {
   if (value === undefined || value.mode === 'unconstrained') return { mode: 'unconstrained', size: 0 };
   return { mode: value.mode, size: value.size };
-}
-
-export function engineLimits(
-  paragraphCount: number,
-  textLength: number,
-  maximumParagraphTextLength: number,
-  regionCount: number,
-  maxOutputBytes: number,
-  mutationRecordCount = 0,
-): PlannerFrameLimits {
-  return {
-    maxParagraphs: Math.max(1, paragraphCount),
-    maxClusters: Math.max(1, textLength * 2, mutationRecordCount),
-    // Rust applies this limit while composing each paragraph. Using aggregate batch text here makes every paragraph
-    // reserve enough line scratch for the whole TextGroup, multiplying retained memory by paragraph count.
-    maxLines: Math.max(1, maximumParagraphTextLength),
-    maxRegions: Math.max(1, regionCount),
-    maxExclusions: 1,
-    maxInlineObjects: 1,
-    maxSlotsPerBand: 8,
-    maxOutputBytes,
-  };
 }
 
 export function engineStyleValue(
@@ -227,15 +201,7 @@ function engineDecoration(decoration: NonNullable<TextStyle['decoration']>, styl
   };
 }
 
-/** Drops only empty spans (start === end) — the engine's style resolution can't advance across a zero-width scope and fails the frame otherwise (`style_state.rs::resolve`); style ids must stay contiguous with the emitted order. */
-export function styledSpans<Span extends ParagraphSpan<RasterFormatMetadata>>(
-  spans: readonly Span[] | undefined,
-): readonly Span[] {
-  // Drop only collapsed spans. Range validation must reject inverted spans instead of silently publishing them.
-  return spans === undefined ? [] : spans.filter((span) => span.start !== span.end);
-}
-
-export function packedForeground(style: TextStyle): number {
+function packedForeground(style: TextStyle): number {
   const opacity = style.opacity ?? 1;
   if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
     throw new RangeError('opacity must be in [0, 1]');
@@ -284,43 +250,4 @@ export function replacedContent<Update extends { readonly text?: unknown; readon
   if (!('text' in update) || 'spans' in update) return update;
   if (typeof update.text !== 'string') return update;
   return { ...update, spans: [] };
-}
-
-export interface EngineTextMutation {
-  readonly start: number;
-  readonly deleteCount: number;
-  readonly insert: string;
-}
-
-/** Derives the smallest Unicode-scalar-aligned replace that turns `previous` into `next`. */
-export function minimalTextMutation(previous: string, next: string): EngineTextMutation | undefined {
-  if (previous === next) return undefined;
-  const shared = Math.min(previous.length, next.length);
-  let start = 0;
-  while (start < shared) {
-    const previousCodePoint = previous.codePointAt(start)!;
-    if (previousCodePoint !== next.codePointAt(start)) break;
-    start += previousCodePoint > 0xffff ? 2 : 1;
-  }
-  let previousEnd = previous.length;
-  let nextEnd = next.length;
-  while (previousEnd > start && nextEnd > start) {
-    const previousStart = previousScalarStart(previous, previousEnd);
-    const nextStart = previousScalarStart(next, nextEnd);
-    if (previous.codePointAt(previousStart) !== next.codePointAt(nextStart)) break;
-    previousEnd = previousStart;
-    nextEnd = nextStart;
-  }
-  return {
-    start,
-    deleteCount: previousEnd - start,
-    insert: next.slice(start, nextEnd),
-  };
-}
-
-function previousScalarStart(value: string, end: number): number {
-  const last = end - 1;
-  const unit = value.charCodeAt(last);
-  const previous = value.charCodeAt(last - 1);
-  return unit >= 0xdc00 && unit <= 0xdfff && last > 0 && previous >= 0xd800 && previous <= 0xdbff ? last - 1 : last;
 }

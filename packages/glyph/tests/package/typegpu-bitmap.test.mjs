@@ -9,6 +9,7 @@ import {
   bitmapVertex,
   bitmapVertexSnapped,
   snapClipAxis,
+  snapDecorationClipAxis,
   TypeGpuBitmapInstance,
   TypeGpuBitmapVertexInput,
 } from '../../dist/shaders/typegpu/bitmap-shader.js';
@@ -155,6 +156,63 @@ test('snapClipAxis keeps whole-pixel device coordinates fixed', () => {
   }
 });
 
+test('snapClipAxis keeps a 1:1 quad whole when its corners sit halfway between pixels', () => {
+  // A strike quad at a whole-pixel text position has both edges on half pixels, reached through the projection's
+  // float error. Each edge must move the same way, so the quad keeps its texel count; `round()` broke this both by
+  // float error and by rounding halves to even.
+  const physicalSize = 832;
+  const pixelOf = (clip) => Math.round(((clip + 1) * physicalSize) / 2);
+  for (let start = 0; start < 64; start += 1) {
+    for (const extent of [1, 7, 11, 16, 17]) {
+      const [low, high] = [start + 0.5, start + 0.5 + extent].map((pixel) =>
+        evaluate(snapClipAxis, Math.fround((pixel * 2) / physicalSize - 1), 1, physicalSize),
+      );
+      assert.equal(pixelOf(high) - pixelOf(low), extent, `quad at ${start}.5 spanning ${extent} px`);
+      assert.equal(pixelOf(low), start, `halfway edge at ${start}.5 rounds down`);
+    }
+  }
+  // Away from the halfway point it is ordinary rounding.
+  for (const [pixel, expected] of [
+    [10.49, 10],
+    [10.51, 11],
+    [10.75, 11],
+  ]) {
+    assert.equal(pixelOf(evaluate(snapClipAxis, (pixel * 2) / physicalSize - 1, 1, physicalSize)), expected);
+  }
+});
+
+test('a snapped decoration keeps one whole-pixel distance from its snapped baseline at every sub-pixel position', () => {
+  // Pixel rows grow downwards here, as in paragraph space; clip y grows upwards, so a row r is clip 1 - 2r/size.
+  const physicalSize = 600;
+  const clip = (row) => d.vec2f(Math.fround(1 - (row * 2) / physicalSize), 1);
+  const rowOf = (value) => Math.round(((1 - value) * physicalSize) / 2);
+  const glyphRow = (row) => rowOf(evaluate(snapClipAxis, clip(row).x, 1, physicalSize));
+  // Underline and line-through geometry from the font, in pixels: offset below (+) or above (-) the baseline, thickness.
+  for (const [offset, thickness] of [
+    [1.9, 0.8],
+    [2.3, 1.2],
+    [-4.6, 1.5],
+    [1.5, 0.4],
+  ]) {
+    const placements = new Set();
+    for (let fraction = 0; fraction < 1; fraction += 1 / 32) {
+      const baseline = 40.5 + fraction;
+      const top = baseline + offset;
+      const [topRow, bottomRow] = [0, 1].map((corner) =>
+        rowOf(
+          evaluate(snapDecorationClipAxis, clip(top), clip(top + thickness), clip(baseline), corner, 1, physicalSize),
+        ),
+      );
+      // Distance from where a glyph corner on the same baseline lands, and the drawn thickness.
+      placements.add(`${topRow - glyphRow(baseline)}/${bottomRow - topRow}`);
+    }
+    assert.equal(placements.size, 1, `offset ${offset}, thickness ${thickness}: ${[...placements].join(', ')}`);
+    const [distance, drawn] = [...placements][0].split('/').map(Number);
+    assert.equal(drawn, Math.max(1, Math.floor(thickness + 0.5 - 1 / 256)), 'thickness is whole pixels, at least one');
+    assert.ok(Math.abs(distance - offset) <= 0.5, 'the offset is rounded, never dropped');
+  }
+});
+
 test('paint composition scales unpremultiplied alpha by coverage and keeps rgb', () => {
   for (const coverage of [0, 0.25, 0.5, 1]) {
     for (const alpha of [0, 0.5, 1]) {
@@ -174,13 +232,10 @@ test('every shipped Bitmap stage resolves to WGSL without consumer-side tooling'
     assert.match(wgsl, new RegExp(`fn ${name}\\(`), `${name} must resolve as a WGSL function`);
   }
   const fragmentWgsl = tgpu.resolve([bitmapFragment]);
-  // Coverage is an exact clamped texel fetch — the read the `/tsl` realization compiles
-  // to for data textures — so no sampler is declared and no filtered sample appears.
+  // Coverage is one filtered sample of the page's only level — the read the `/tsl` realization makes through its
+  // linear page texture — so a sampler is declared and no texel is loaded by index.
   assert.match(fragmentWgsl, /fn bitmapPageCoverage\(/);
-  assert.match(fragmentWgsl, /textureDimensions\(page, 0\)/);
-  assert.match(
-    fragmentWgsl,
-    /textureLoad\(page, vec2u\(u32\(texelCoordinate\.x\), u32\(texelCoordinate\.y\)\), pageLayer, 0\)\.x/,
-  );
-  assert.doesNotMatch(fragmentWgsl, /textureSample|sampler/);
+  assert.match(fragmentWgsl, /var sampler_1: sampler;/);
+  assert.match(fragmentWgsl, /textureSampleLevel\(page, sampler_1, atlasUv, pageLayer, 0\)\.x/);
+  assert.doesNotMatch(fragmentWgsl, /textureLoad|textureDimensions/);
 });

@@ -3,8 +3,17 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launchProjectChromium } from '../../../../benches/scripts/support/project-chromium.mts';
 
-/** Verify custom WebGPURenderer setup and retained text updates against installed peers. */
-export async function checkReactBrowser(glyph: string, entries: readonly string[]): Promise<void> {
+/**
+ * Verify custom WebGPURenderer setup and retained text updates against installed peers. `rendererProp` is the Canvas
+ * prop that accepts the renderer factory: v9's `gl`, or v10's `renderer` (v10 alpha.6 rejects `gl` outside `/legacy`).
+ * `softwareGpu` selects SwiftShader for both backends, as `benchmark:v1-bitmap --software-gpu` does.
+ */
+export async function checkReactBrowser(
+  glyph: string,
+  entries: readonly string[],
+  rendererProp: 'gl' | 'renderer',
+  softwareGpu = false,
+): Promise<void> {
   await cp(
     fileURLToPath(new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url)),
     join(glyph, 'tests/browser/inter-bitmap-16.font.glb'),
@@ -14,7 +23,19 @@ export async function checkReactBrowser(glyph: string, entries: readonly string[
   );
   const browser = await launchProjectChromium({
     headless: true,
-    args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
+    args: [
+      '--enable-gpu',
+      '--ignore-gpu-blocklist',
+      '--enable-unsafe-webgpu',
+      ...(softwareGpu
+        ? [
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--use-webgpu-adapter=swiftshader',
+          ]
+        : []),
+    ],
   });
   try {
     for (const entry of entries) {
@@ -39,7 +60,7 @@ export async function checkReactBrowser(glyph: string, entries: readonly string[
           });
           try {
             await page.goto(
-              `http://127.0.0.1:${address.port}/tests/browser/r3f-compatibility.html?entry=${entry}&backend=${backend}`,
+              `http://127.0.0.1:${address.port}/tests/browser/r3f-compatibility.html?entry=${entry}&backend=${backend}&prop=${rendererProp}`,
             );
             await page.waitForFunction(async () => {
               if (!('r3fCompatibility' in window)) return false;

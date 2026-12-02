@@ -50,6 +50,10 @@ The dense glyph-record buffer view is four-byte aligned because its 40-byte reco
 
 The header encoding is `(curveCount << 16) | referenceOffset`. References are u16 texel offsets relative to the glyph's curve-base texel. Pages never split glyphs, and any u16 capacity overflow rejects the bake rather than truncating.
 
+A reference names a curve's first texel, which holds its start and control points; the first half of the next texel holds its end point, which is the next curve's start within a contour. No curve starts on the final texel of a curve row. Where a contour continues past that texel, it holds the point the curves on either side share. Artifacts baked by `@pmndrs/glyph` 0.1.0 left that texel zero; a reader of those artifacts takes the end point from the texel after it when the final texel of a row is zero and the next texel belongs to the same glyph. A contour's end texel on the final texel of a row, followed by another contour of the same glyph, has a nonzero second half so that it never reads as that empty texel.
+
+A curve page's declared width and height are its texture's and need not be powers of two; a reader addresses texel `index` at `(index % width, index / width)`. Every glyph's curve span lies inside the page, and texels after the last span are zero. `@pmndrs/glyph` bakes a page with as many rows as it writes, no wider than its texels; artifacts baked by 0.1.0 round the row count up to a power of two and are equally valid.
+
 Curve pages are lossless linear RGBA16F KTX2 resources. Lossy block-compressed curves are not part of V0. Headers and references are exact integer data and MUST NOT use lossy compression.
 
 ## glTF Schema Updates

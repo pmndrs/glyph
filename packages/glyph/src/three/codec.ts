@@ -1,8 +1,6 @@
 import {
   compileCodec,
-  createCodecProgram,
   id,
-  type CodecBuffer,
   type CodecBufferId,
   type CodecCapabilitySet,
   type CodecDescriptor,
@@ -14,27 +12,19 @@ import {
 } from '../config/codec.js';
 import type { CodecProgramSystemBuffers } from '../config/codec-program.js';
 import type { RasterCodecSystem } from '../config/raster.js';
-import {
-  attachHostCodecProgramSystemBuffers,
-  createHostRasterCodecProgram,
-  hostAbsoluteTechniqueProgram,
-} from '../config/raster-host.js';
-import {
-  defineCodecBuffers,
-  defineTechniqueSchema,
-  schemaCodecBuffers,
-  type TechniqueSchema,
-  type TechniqueSchemaMetadata,
-} from '../config/schema.js';
+import { createDecorationCodecProgram, decorationSchema } from '../config/decoration.js';
+import { createHostRasterCodecProgram } from '../config/raster-host.js';
+import { defineCodecBuffers } from '../config/schema.js';
 import { bitmapCodec } from '../raster/bitmap.js';
 import { msdfCodec } from '../raster/msdf.js';
 import { slugCodec, slugSchema } from '../raster/slug.js';
 
+export { decorationSchema } from '../config/decoration.js';
+
 const THREE_STABLE_GLYPH_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/stable-glyph');
 const THREE_TRANSFORM_INDEX_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/transform-index');
 const THREE_PLACEMENT_SLOT_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/placement-slot');
-const DECORATION_RECT_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/decoration/rect');
-const DECORATION_PACKED_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/decoration/packed');
+const THREE_GLYPH_FACTS_BUFFER_ID: CodecBufferId = id.buffer('glyph-three/glyph-facts');
 
 /** Buffers the Three Codec itself owns, shared by every program in it. */
 export const threeSystemBuffers: {
@@ -53,41 +43,26 @@ export const threeSystemBuffers: {
     readonly scalar: 'u32';
     readonly lanes: readonly ['placementSlot'];
   };
+  readonly glyphFacts: {
+    readonly id: typeof THREE_GLYPH_FACTS_BUFFER_ID;
+    readonly scalar: 'f32';
+    readonly lanes: readonly ['inlineOrigin', 'blockOrigin', 'glyphIndex', 'unused'];
+  };
 } = defineCodecBuffers({
   stableGlyphId: { id: THREE_STABLE_GLYPH_BUFFER_ID, scalar: 'u32', lanes: ['stableGlyphId'] },
   transformIndex: { id: THREE_TRANSFORM_INDEX_BUFFER_ID, scalar: 'u32', lanes: ['transformIndex'] },
   placementSlot: { id: THREE_PLACEMENT_SLOT_BUFFER_ID, scalar: 'u32', lanes: ['placementSlot'] },
+  glyphFacts: {
+    id: THREE_GLYPH_FACTS_BUFFER_ID,
+    scalar: 'f32',
+    lanes: ['inlineOrigin', 'blockOrigin', 'glyphIndex', 'unused'],
+  },
 });
 
 export const TRANSFORM_BUFFER_ID: CodecBufferId = threeSystemBuffers.transformIndex.id;
 
 export const STABLE_GLYPH_BUFFER_ID: CodecBufferId = threeSystemBuffers.stableGlyphId.id;
 export const PLACEMENT_SLOT_BUFFER_ID: CodecBufferId = threeSystemBuffers.placementSlot.id;
-
-/** Decoration is a reserved technique of the Three Codec, not a raster technique: rows are resource-free and fill the gather lanes directly. */
-export const decorationSchema: TechniqueSchema<
-  {
-    readonly rect: {
-      readonly id: typeof DECORATION_RECT_BUFFER_ID;
-      readonly scalar: 'f32';
-      readonly lanes: readonly ['left', 'top', 'width', 'height'];
-    };
-    readonly packed: {
-      readonly id: typeof DECORATION_PACKED_BUFFER_ID;
-      readonly scalar: 'u32';
-      readonly lanes: readonly ['color', 'flags'];
-    };
-  },
-  { readonly u32: readonly ['color', 'flags'] }
-> = defineTechniqueSchema({
-  technique: 'pmndrs.decoration',
-  scope: 'glyph',
-  binding: { u32: ['color', 'flags'] },
-  buffers: {
-    rect: { id: DECORATION_RECT_BUFFER_ID, scalar: 'f32', lanes: ['left', 'top', 'width', 'height'] },
-    packed: { id: DECORATION_PACKED_BUFFER_ID, scalar: 'u32', lanes: ['color', 'flags'] },
-  },
-});
 
 export type ThreeTransformMode = CodecTransformMode;
 
@@ -104,8 +79,9 @@ export function threeCodecBytes(
   ids: CodecIdFactory = id,
   transformMode: ThreeTransformMode | ThreeFormatTransformModes = 'indexed',
   additionalPrograms: readonly CodecProgram[] = [],
+  glyphFacts = false,
 ): Uint8Array {
-  return compileCodec(threeCodecDescriptor(ids, transformMode, additionalPrograms));
+  return compileCodec(threeCodecDescriptor(ids, transformMode, additionalPrograms, glyphFacts));
 }
 
 /** @internal Assemble the descriptor retained by the Three adapter alongside its compiled wire Codec. */
@@ -113,6 +89,7 @@ export function threeCodecDescriptor(
   ids: CodecIdFactory = id,
   transformMode: ThreeTransformMode | ThreeFormatTransformModes = 'indexed',
   additionalPrograms: readonly CodecProgram[] = [],
+  glyphFacts = false,
 ): CodecDescriptor {
   if (!Array.isArray(additionalPrograms)) throw new TypeError('Three additional Codec programs need an array');
   const modes =
@@ -127,8 +104,8 @@ export function threeCodecDescriptor(
   const capabilitySet = threeCodecCapabilitySet();
   const slugOptions = {
     namespace: THREE_PROGRAM_NAMESPACE,
-    system: codecSystemBuffers(modes.slug),
-    placementSlotTarget: { buffer: slugSchema.buffers.bandCounts.id, lane: 2 },
+    system: codecSystemBuffers(modes.slug, glyphFacts),
+    placementSlotTarget: { buffer: slugSchema.buffers.glyph.id, lane: 1 },
     capabilitySet,
     transformMode: modes.slug,
     ids,
@@ -137,14 +114,14 @@ export function threeCodecDescriptor(
   const rasterPrograms: CodecProgram[] = [
     createHostRasterCodecProgram(bitmapCodec, {
       namespace: THREE_PROGRAM_NAMESPACE,
-      system: codecSystemBuffers(modes.bitmap),
+      system: codecSystemBuffers(modes.bitmap, glyphFacts),
       capabilitySet,
       transformMode: modes.bitmap,
       ids,
     }),
     createHostRasterCodecProgram(msdfCodec, {
       namespace: THREE_PROGRAM_NAMESPACE,
-      system: codecSystemBuffers(modes.msdf),
+      system: codecSystemBuffers(modes.msdf, glyphFacts),
       capabilitySet,
       transformMode: modes.msdf,
       ids,
@@ -155,7 +132,7 @@ export function threeCodecDescriptor(
   const DECORATION_PROGRAM_ID = ids.program(decorationSchema.technique, THREE_PROGRAM_NAMESPACE);
   const programs: CodecProgram[] = [
     ...rasterPrograms,
-    decorationProgram(DECORATION_TECHNIQUE_ID, DECORATION_PROGRAM_ID, modes.bitmap),
+    decorationProgram(DECORATION_TECHNIQUE_ID, DECORATION_PROGRAM_ID, modes.bitmap, glyphFacts),
     ...additionalPrograms,
   ];
   return { capabilitySets: [capabilitySet], programs };
@@ -176,68 +153,38 @@ export function threeCodecCapabilitySet(): CodecCapabilitySet {
   };
 }
 
-/** Decoration rows fill gather lanes by position, not per-glyph meaning: e.g. the "inlineOrigin" lane here holds the rect's inline start, not an inline origin. */
 function decorationProgram(
   techniqueId: CodecTechniqueId,
   programId: CodecProgramId,
   transformMode: ThreeTransformMode,
+  glyphFacts: boolean,
 ): CodecProgram {
-  const p = hostAbsoluteTechniqueProgram(decorationSchema);
-  const { inlineOrigin, blockOrigin, fontSize, color } = p.semantics;
-  const system = decorationSystemBuffers(transformMode);
-  const authoredBody = p.compile({
-    rect: [inlineOrigin, blockOrigin, fontSize, color.red],
-    packed: [p.binding.color, p.binding.flags],
+  return createDecorationCodecProgram({
+    techniqueId,
+    programId,
+    transformMode,
+    system: decorationSystemBuffers(transformMode, glyphFacts),
   });
-  return {
-    ...createCodecProgram(
-      techniqueId,
-      programId,
-      attachHostCodecProgramSystemBuffers(authoredBody, decorationSchema, system),
-      programBuffers(decorationSchema, transformMode),
-      transformMode,
-    ),
-    primitiveKind: 'decoration',
-    resourceKindMask: 0,
-  };
 }
 
-function codecSystemBuffers(transformMode: ThreeTransformMode): RasterCodecSystem {
+/** `glyphFacts` adds the lane a material's `glyphIndex` and `glyphOrigin` read; without it nothing is published. */
+function codecSystemBuffers(transformMode: ThreeTransformMode, glyphFacts: boolean): RasterCodecSystem {
   return {
     stableGlyphId: threeSystemBuffers.stableGlyphId,
     ...(transformMode === 'indexed' ? { transformIndex: threeSystemBuffers.transformIndex } : {}),
     placementSlot: threeSystemBuffers.placementSlot,
+    ...(glyphFacts ? { glyphFacts: threeSystemBuffers.glyphFacts } : {}),
   };
 }
 
-function decorationSystemBuffers(transformMode: ThreeTransformMode): CodecProgramSystemBuffers {
+/** `glyphFacts` adds the same lane to decoration rows: the glyphs a rectangle runs under. */
+function decorationSystemBuffers(
+  transformMode: ThreeTransformMode,
+  glyphFacts: boolean,
+): Pick<CodecProgramSystemBuffers, 'stableGlyphId' | 'transformIndex' | 'glyphFacts'> {
   return {
     stableGlyphId: threeSystemBuffers.stableGlyphId,
     ...(transformMode === 'indexed' ? { transformIndex: threeSystemBuffers.transformIndex } : {}),
-  };
-}
-
-/** Every Three program publishes its schema's buffers, then the Codec's own system buffers. */
-function programBuffers(schema: TechniqueSchemaMetadata, transformMode: ThreeTransformMode): CodecBuffer[] {
-  return [
-    ...schemaCodecBuffers(schema),
-    stableGlyphIdBuffer(),
-    ...(transformMode === 'indexed' ? [transformIndexBuffer()] : []),
-  ];
-}
-
-function transformIndexBuffer(): CodecBuffer {
-  return {
-    id: TRANSFORM_BUFFER_ID,
-    scalar: 'u32',
-    vectorWidth: 1,
-  };
-}
-
-function stableGlyphIdBuffer(): CodecBuffer {
-  return {
-    id: STABLE_GLYPH_BUFFER_ID,
-    scalar: 'u32',
-    vectorWidth: 1,
+    ...(glyphFacts ? { glyphFacts: threeSystemBuffers.glyphFacts } : {}),
   };
 }

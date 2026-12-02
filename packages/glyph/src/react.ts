@@ -1,3 +1,4 @@
+import * as fiber from '@react-three/fiber';
 import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
   Component,
@@ -7,6 +8,7 @@ import {
   forwardRef,
   isValidElement,
   use,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useState,
@@ -28,19 +30,16 @@ import {
   type FontFaceRasterOf,
   type FontFaceSource,
 } from './font-face.js';
-import {
-  inheritClusterAlignedSpans,
-  ownClusterAlignedSpans,
-  type FormattedText,
-  type TextInput,
-} from './formatted-text.js';
+import { inheritTextSpans, ownTextSpans, type FormattedText, type TextInput } from './formatted-text.js';
 import type { Font } from './font.js';
+import type { ParagraphLayoutSummary } from './layout.js';
 import { glyph } from './glyph.js';
 import { GlyphFontError } from './loader.js';
 import { type FontSelection, type FontStack } from './loaded-font.js';
 import { assertPropertyList, mergePropertyList } from './property-list.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import {
   type Constraints,
   type ParagraphLayout,
@@ -123,14 +122,18 @@ export type R3fTextProps<Technique extends RasterFormatMetadata> = Object3DProps
   readonly rasterPixelRatio?: number;
   readonly material?: ThreeTextMaterial;
   readonly pixelSnapping?: boolean;
-  readonly onError?: ((error: unknown) => void) | undefined;
+  /**
+   * Called with the Text and what its `measure()` returns, after it is first prepared and whenever that summary
+   * changes, before the frame that draws it. Move other objects from it here, imperatively, and the first frame
+   * is exact; `setState` from here re-renders after that frame. Writing a layout input of any Text throws.
+   */
+  readonly onLayout?: ((text: ThreeText<Technique>, layout: ParagraphLayoutSummary) => void) | undefined;
   readonly ref?: Ref<ThreeText<Technique>>;
 };
 
 export type R3fTextGroupProps = Object3DProps &
   TextGroupOptions & {
     readonly children?: ReactNode;
-    readonly onError?: ((error: unknown) => void) | undefined;
     readonly ref?: Ref<ThreeTextGroup>;
   };
 
@@ -201,6 +204,17 @@ export interface UseFont {
 
 // Named hosts avoid collisions between R3F entry points' factory counters.
 extend({ PmndrsGlyphText: ThreeText, PmndrsGlyphTextGroup: ThreeTextGroup });
+
+/** The part of R3F v10's frame scheduler the adapter uses. */
+interface R3fFrameScheduler {
+  register(
+    callback: () => void,
+    options: { readonly id: string; readonly rootId: string; readonly before: string },
+  ): () => void;
+}
+// v10 exports its scheduler; v9 has none (and its roots carry no scheduler id). A named import of a missing export
+// fails to link, so the adapter reads it from the namespace, where v9 yields undefined.
+const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 interface GlyphReactContext {
   readonly handle: ThreeHandle;
   readonly root: ThreeRoot;
@@ -230,6 +244,11 @@ let nextHandleId = 1;
 let nextDefaultRootId = 1;
 let defaultThreeHandleValue: ThreeHandle | undefined;
 let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
+/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
+let failedDefaultThreeHandle: Promise<ThreeHandle> | undefined;
+let defaultThreeHandleReady:
+  | (Promise<ThreeHandle> & { readonly status: 'fulfilled'; readonly value: ThreeHandle })
+  | undefined;
 
 export type GlyphProviderFontFace =
   | FontFaceSource
@@ -263,11 +282,11 @@ export function GlyphProvider({
   let selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>;
   let defaultResource: DefaultGlyphContextResource | undefined;
   if (handle === undefined) {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     defaultResource = defaultGlyphContext(store, defaultHandle);
     selection = defaultResource.context;
   } else if (typeof handle === 'string') {
-    const defaultHandle = getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle());
     selection = Object.freeze({ handle: defaultHandle, root: defaultHandle(handle) });
   } else {
     selection = selectReactRoot(handle);
@@ -294,7 +313,7 @@ export function GlyphProvider({
 function useSelectedGlyphContext(): GlyphReactContext {
   const store = useStore();
   const provided = use(GlyphHandleContext);
-  const handle = provided === undefined ? (getInitializedDefaultThreeHandle() ?? use(defaultThreeHandle())) : undefined;
+  const handle = provided === undefined ? use(defaultThreeHandle()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
   useLayoutEffect(() => resource?.retain(), [resource]);
   if (provided !== undefined) return provided;
@@ -374,30 +393,7 @@ function providerFontFaces(table: GlyphProviderProps['fontFaces']): ProviderFont
 }
 
 function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFontFace>>): ProviderFontFaces {
-  const byName = new Map<string, FontFace>();
-  const owned: FontFace[] = [];
-  try {
-    for (const [name, declaration] of Object.entries(table)) {
-      if (name.trim().length === 0) throw new TypeError('GlyphProvider fontFaces keys must be nonempty strings');
-      let face: FontFace;
-      if (isFontFaceSelection(declaration)) {
-        face = declaration.face;
-      } else if (isProviderFontFaceConfig(declaration)) {
-        face =
-          declaration.format === undefined
-            ? glyph.fontFace(declaration.src)
-            : glyph.fontFace(declaration.src, { format: declaration.format });
-        owned.push(face);
-      } else {
-        face = glyph.fontFace(declaration);
-        owned.push(face);
-      }
-      byName.set(name, face);
-    }
-  } catch (error) {
-    for (const face of owned) face.dispose();
-    throw error;
-  }
+  const { byName, owned } = declareProviderFontFaces(table);
   let references = 0;
   let releaseRevision = 0;
   let disposed = false;
@@ -432,47 +428,6 @@ function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFon
   return resource;
 }
 
-function isProviderFontFaceConfig(value: unknown): value is Readonly<{
-  src: FontFaceSource;
-  format?: FontFaceConfig['format'];
-}> {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    !(value instanceof URL) &&
-    !(typeof Blob !== 'undefined' && value instanceof Blob) &&
-    Object.hasOwn(value, 'src') &&
-    Object.keys(value).every((key) => key === 'src' || key === 'format')
-  );
-}
-
-function sameProviderFontFaceTable(
-  left: GlyphProviderProps['fontFaces'],
-  right: GlyphProviderProps['fontFaces'],
-): boolean {
-  if (left === right) return true;
-  if (left === undefined || right === undefined) return false;
-  const leftNames = Object.keys(left);
-  const rightNames = Object.keys(right);
-  if (leftNames.length !== rightNames.length) return false;
-  return leftNames.every((name) => {
-    if (!Object.hasOwn(right, name)) return false;
-    return sameProviderFontFaceDeclaration(left[name]!, right[name]!);
-  });
-}
-
-function sameProviderFontFaceDeclaration(left: GlyphProviderFontFace, right: GlyphProviderFontFace): boolean {
-  if (left === right) return true;
-  if (isFontFaceSelection(left) || isFontFaceSelection(right)) return false;
-  const leftKey = isProviderFontFaceConfig(left)
-    ? fontResourceKey(left.src, left.format)
-    : fontResourceKey(left, undefined);
-  const rightKey = isProviderFontFaceConfig(right)
-    ? fontResourceKey(right.src, right.format)
-    : fontResourceKey(right, undefined);
-  return leftKey === rightKey;
-}
-
 interface GlyphFontErrorBoundaryProps {
   readonly fallback: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
   readonly children?: ReactNode;
@@ -501,6 +456,51 @@ class GlyphFontErrorBoundary extends Component<GlyphFontErrorBoundaryProps, Glyp
   }
 }
 
+export interface GlyphErrorBoundaryProps {
+  /** What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again. */
+  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);
+  readonly onError?: (error: unknown) => void;
+  readonly children?: ReactNode;
+}
+
+/**
+ * An error boundary to place inside a canvas, around Text. A prop that is not valid input throws from the
+ * Text's setter while React commits; without a boundary inside the canvas that error unmounts the whole canvas.
+ * With this one, only the subtree it wraps is replaced by `fallback`.
+ *
+ * A failed `glyph.init()` that Text started itself also lands here, once: re-rendering keeps showing `fallback`
+ * without retrying, and `reset` starts one new attempt. An application with its own boundary retries by awaiting
+ * `glyph.init()` itself before remounting the subtree.
+ */
+export class GlyphErrorBoundary extends Component<
+  GlyphErrorBoundaryProps,
+  { readonly failure: { error: unknown } | undefined }
+> {
+  override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
+
+  readonly #reset = (): void => {
+    // A failed Glyph initialization is retried by the remount this reset starts, once.
+    forgetFailedDefaultThreeHandle();
+    this.setState({ failure: undefined });
+  };
+
+  static getDerivedStateFromError(error: unknown): { readonly failure: { error: unknown } } {
+    return { failure: { error } };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.onError?.(error);
+  }
+
+  override render(): ReactNode {
+    const { failure } = this.state;
+    if (failure === undefined) return this.props.children;
+    return typeof this.props.fallback === 'function'
+      ? this.props.fallback(failure.error, this.#reset)
+      : this.props.fallback;
+  }
+}
+
 function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
   if (defaultThreeHandleValue?.disposed === true) {
     defaultThreeHandleValue = undefined;
@@ -517,8 +517,12 @@ function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
 function defaultThreeHandle(): Promise<ThreeHandle> {
   const ready = getInitializedDefaultThreeHandle();
   if (ready !== undefined) {
-    defaultThreeHandlePromise ??= Promise.resolve(ready);
-    return defaultThreeHandlePromise;
+    // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
+    // render that suspended here must when React replays it) and a ready handle never suspends.
+    if (defaultThreeHandleReady?.value !== ready) {
+      defaultThreeHandleReady = Object.assign(Promise.resolve(ready), { status: 'fulfilled', value: ready } as const);
+    }
+    return defaultThreeHandleReady;
   }
   if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
   const initialization = glyph.init().then(() => {
@@ -526,8 +530,22 @@ function defaultThreeHandle(): Promise<ThreeHandle> {
     if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
     return initialized;
   });
+  // A rejected attempt keeps its identity: `use()` throws it to the error boundary, and a re-render throws the same
+  // promise again instead of starting a silent retry. Only an explicit reset forgets it (and a later successful
+  // `glyph.init()` makes the handle ready, which takes precedence above). This derived promise always fulfills.
+  initialization.then(undefined, () => {
+    if (defaultThreeHandlePromise === initialization) failedDefaultThreeHandle = initialization;
+  });
   defaultThreeHandlePromise = initialization;
   return initialization;
+}
+
+/** Lets the next render start a new initialization attempt after the default handle's attempt failed. */
+function forgetFailedDefaultThreeHandle(): void {
+  if (failedDefaultThreeHandle !== undefined && defaultThreeHandlePromise === failedDefaultThreeHandle) {
+    defaultThreeHandlePromise = undefined;
+  }
+  failedDefaultThreeHandle = undefined;
 }
 
 function assertUsableHandle(handle: ThreeHandle): void {
@@ -573,8 +591,11 @@ export const Text = forwardRef(function Text(
   const selected = resolveReactTextFont(properties.font, context);
   const flattened = useMemo(() => flattenText(properties.children, context), [context, properties.children]);
   const fontFaces = useMemo(() => collectTextFontFaces(selected, flattened.fontFaces), [flattened.fontFaces, selected]);
-  const [object, publishObject] = useState<ThreeText<RasterFormatMetadata> | null>(null);
-  useLayoutEffect(() => assignRef(forwardedRef, object ?? undefined), [forwardedRef, object]);
+  // The host object is published by its ref, which attaches in the commit's layout phase before this component's own
+  // layout work, so the caller's ref holds it from the first commit. A remount under a new key publishes a new object.
+  const [store] = useState(() => createObjectStore<ThreeText<RasterFormatMetadata>>());
+  const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useImperativeHandle(forwardedRef, () => object ?? store.getSnapshot()!, [object, store]);
   return createElement(ResolvedTextObject, {
     key: `${rootId(root)}:${properties.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`,
     handle,
@@ -584,8 +605,8 @@ export const Text = forwardRef(function Text(
     flattened,
     fontFaces,
     object: objectProperties(properties),
-    onError: properties.onError,
-    publishObject,
+    onLayout: properties.onLayout,
+    store,
   });
 }) as TextComponent;
 
@@ -604,8 +625,8 @@ function ResolvedTextObject({
   readonly handle: ThreeHandle;
   readonly root: ThreeRoot;
   readonly object: TextElementProps;
-  readonly onError: ((error: unknown) => void) | undefined;
-  readonly publishObject: (value: ThreeText<RasterFormatMetadata> | null) => void;
+  readonly onLayout: ((text: ThreeText<RasterFormatMetadata>, layout: ParagraphLayoutSummary) => void) | undefined;
+  readonly store: ObjectStore<ThreeText<RasterFormatMetadata>>;
 }): ReactElement {
   const loadedFonts = useHandleFontFaces(handle, fontFaces);
   const { constraints, flow, layout, material, pixelSnapping, rasterPixelRatio, style } = input;
@@ -688,7 +709,7 @@ function bindFlattenedTextFonts(
   });
   return Object.freeze({
     text: flattened.text,
-    spans: inheritClusterAlignedSpans(flattened.text, flattened.spans, spans),
+    spans: inheritTextSpans(spans),
   });
 }
 
@@ -703,27 +724,25 @@ function TextObject({
   desired,
   root,
   object: objectProps,
-  onError,
-  publishObject: publishCommittedObject,
+  onLayout,
+  store,
 }: {
   readonly desired: DesiredR3fTextProperties<RasterFormatMetadata>;
   readonly root: ThreeRoot;
   readonly object: TextElementProps;
-  readonly onError: ((error: unknown) => void) | undefined;
-  readonly publishObject: (value: ThreeText<RasterFormatMetadata> | null) => void;
+  readonly onLayout: ((text: ThreeText<RasterFormatMetadata>, layout: ParagraphLayoutSummary) => void) | undefined;
+  readonly store: ObjectStore<ThreeText<RasterFormatMetadata>>;
 }): ReactElement {
   const [constructorArguments] = useState<
     [typeof threeTextConstructionToken, StandaloneTextProperties<RasterFormatMetadata>, readonly [], ThreeRootHost]
   >(() => [threeTextConstructionToken, desired, [], threeRootHost(root)]);
-  const [store] = useState(() => createObjectStore<ThreeText<RasterFormatMetadata>>());
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const invalidate = useThree((state) => state.invalidate);
+  const frameStore = useStore();
+  useLayoutEffect(() => retainGlyphFrame(frameStore, root), [frameStore, root]);
   const publishObject = useMemo(
-    () => (value: ThreeText<RasterFormatMetadata> | null) => {
-      store.publish(value ?? undefined);
-      publishCommittedObject(value);
-    },
-    [publishCommittedObject, store],
+    () => (value: ThreeText<RasterFormatMetadata> | null) => store.publish(value ?? undefined),
+    [store],
   );
 
   useLayoutEffect(() => {
@@ -734,9 +753,77 @@ function TextObject({
   return createElement<ThreeElement<typeof ThreeText>>('pmndrsGlyphText', {
     ...objectProps,
     args: constructorArguments,
-    onError,
+    onLayout,
     ref: publishObject,
   });
+}
+
+interface GlyphFrame {
+  references: number;
+  readonly release: () => void;
+}
+
+const glyphFrames = new WeakMap<R3fRootStore, Map<ThreeRoot, GlyphFrame>>();
+let nextGlyphFrameJob = 1;
+
+/**
+ * Joins one Glyph root to one canvas for as long as any Text of that root is mounted in it:
+ *
+ * - a scheduler job before `render` prepares dirty text and runs layout callbacks, so the frame's layout phase
+ *   is over before the renderer traverses the scene, whatever order the scene's children are in;
+ * - a setter that leaves the root needing a frame invalidates the canvas, so `frameloop="demand"` draws an
+ *   imperative `ref.current.text = …`;
+ * - the root learns its Scene before the first traversal.
+ */
+function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
+  let frames = glyphFrames.get(store);
+  if (frames === undefined) {
+    frames = new Map();
+    glyphFrames.set(store, frames);
+  }
+  let frame = frames.get(root);
+  if (frame === undefined) {
+    const state = store.getState();
+    const previousInvalidate = root.onInvalidate;
+    const invalidate = (): void => {
+      previousInvalidate?.();
+      store.getState().invalidate();
+    };
+    root.onInvalidate = invalidate;
+    try {
+      root.attach(state.scene as unknown as Parameters<ThreeRoot['attach']>[0]);
+    } catch {
+      // A root that already lives in another Scene keeps it; its own traversal reports the conflict.
+    }
+    const canvasRootId = (state as { internal?: { rootId?: string } }).internal?.rootId;
+    const unregister =
+      canvasRootId === undefined || getR3fScheduler === undefined
+        ? undefined
+        : getR3fScheduler().register(
+            // The render that follows throws whatever preparation found.
+            () => threeRootHost(root).prepareFrame(),
+            { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },
+          );
+    const owned = frames;
+    frame = {
+      references: 0,
+      release: () => {
+        unregister?.();
+        if (root.onInvalidate === invalidate) root.onInvalidate = previousInvalidate;
+        owned.delete(root);
+      },
+    };
+    frames.set(root, frame);
+  }
+  const retained = frame;
+  retained.references += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    retained.references -= 1;
+    if (retained.references === 0) retained.release();
+  };
 }
 
 /** R3F retained batching boundary for descendant Text components. */
@@ -747,14 +834,16 @@ export const TextGroup: (input: R3fTextGroupProps) => ReactElement | null = forw
   assertNoHandleProp(properties, 'TextGroup');
   const context = useSelectedGlyphContext();
   const root = context.root;
-  const [object, publishObject] = useState<ThreeTextGroup | null>(null);
-  useLayoutEffect(() => assignRef(forwardedRef, object ?? undefined), [forwardedRef, object]);
+  // As for Text: the host ref publishes the group before this component's layout work in the first commit.
+  const [store] = useState(() => createObjectStore<ThreeTextGroup>());
+  const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useImperativeHandle(forwardedRef, () => object ?? store.getSnapshot()!, [object, store]);
   return createElement(TextGroupObject, {
     key: `${rootId(root)}:${properties.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`,
     root,
     object: groupObjectProperties(properties),
     options: properties,
-    publishObject,
+    store,
   });
 }) as (input: R3fTextGroupProps) => ReactElement | null;
 
@@ -762,12 +851,12 @@ function TextGroupObject({
   object: objectProps,
   root,
   options,
-  publishObject: publishCommittedObject,
+  store,
 }: {
   readonly object: TextGroupElementProps;
   readonly root: ThreeRoot;
   readonly options: Omit<R3fTextGroupProps, 'ref'>;
-  readonly publishObject: (value: ThreeTextGroup | null) => void;
+  readonly store: ObjectStore<ThreeTextGroup>;
 }): ReactElement {
   const [constructorArguments] = useState<[typeof threeTextConstructionToken, TextGroupOptions, ThreeRootHost]>(() => [
     threeTextConstructionToken,
@@ -779,16 +868,9 @@ function TextGroupObject({
     },
     threeRootHost(root),
   ]);
-  const [store] = useState(() => createObjectStore<ThreeTextGroup>());
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const invalidate = useThree((state) => state.invalidate);
-  const publishObject = useMemo(
-    () => (value: ThreeTextGroup | null) => {
-      store.publish(value ?? undefined);
-      publishCommittedObject(value);
-    },
-    [publishCommittedObject, store],
-  );
+  const publishObject = useMemo(() => (value: ThreeTextGroup | null) => store.publish(value ?? undefined), [store]);
   const { batching, material, renderOrder } = options;
 
   // Group presentation is complete desired state owned here, not by r3f prop diffing, so a removed prop resets.
@@ -802,7 +884,6 @@ function TextGroupObject({
     {
       ...objectProps,
       args: constructorArguments,
-      onError: options.onError,
       ref: publishObject,
     },
     options.children,
@@ -1051,16 +1132,6 @@ function createObjectStore<Value>(): ObjectStore<Value> {
   };
 }
 
-function assignRef<Value>(ref: Ref<Value> | undefined, value: Value | undefined): () => void {
-  const resolved = value ?? null;
-  if (typeof ref === 'function') ref(resolved);
-  else if (ref !== undefined && ref !== null) ref.current = resolved;
-  return () => {
-    if (typeof ref === 'function') ref(null);
-    else if (ref !== undefined && ref !== null) ref.current = null;
-  };
-}
-
 interface MountedFontStore {
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>;
@@ -1195,7 +1266,7 @@ function flattenText(
   const text = chunks.join('');
   return Object.freeze({
     text,
-    spans: ownClusterAlignedSpans(text, spans),
+    spans: ownTextSpans(spans),
     fontFaces: Object.freeze(fontFaces),
   });
 }
@@ -1260,7 +1331,7 @@ function objectProperties<Technique extends RasterFormatMetadata>(
     'rasterPixelRatio',
     'material',
     'pixelSnapping',
-    'onError',
+    'onLayout',
     'ref',
   ])
     delete object[key];
@@ -1269,8 +1340,7 @@ function objectProperties<Technique extends RasterFormatMetadata>(
 
 function groupObjectProperties(properties: R3fTextGroupProps): TextGroupElementProps {
   const object = { ...properties } as Record<string, unknown>;
-  for (const key of ['batching', 'material', 'renderOrder', 'pixelSnapping', 'children', 'onError', 'ref'])
-    delete object[key];
+  for (const key of ['batching', 'material', 'renderOrder', 'pixelSnapping', 'children', 'ref']) delete object[key];
   return object as TextGroupElementProps;
 }
 

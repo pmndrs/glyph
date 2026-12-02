@@ -1,17 +1,12 @@
-import {
-  areOwnedRangesClusterAligned,
-  type ClusterAlignableRange,
-  inheritClusterAlignedRanges,
-  ownClusterAlignedRanges,
-  resolveRangesToClusters,
-} from './internal/graphemes.js';
 import { statedProperties } from './internal/span-cascade.js';
 import { isImmutableFontSelection, type FontSelection } from './loaded-font.js';
-import { assertTextStyle, type TextStyle } from './text-properties.js';
+import { assertTextStyleFeatureRanges, type TextStyle } from './text-properties.js';
+import { reuseOrCreateTextStyleSnapshot } from './config/text-property.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
 
 declare const textLiteralFormat: unique symbol;
 declare const textSpanFragmentFormat: unique symbol;
+type StyledRange = Readonly<{ start: number; end: number; style?: TextStyle }>;
 
 export interface ParagraphSpan<Format extends RasterFormatMetadata> {
   readonly start: number;
@@ -37,34 +32,28 @@ export interface TextSpanFragment<
   readonly properties: Properties;
 }
 
-/** Internal adapter handoff: resolves and freezes spans while recording that the exact array is canonical for `text`. */
-export function ownClusterAlignedSpans<Span extends ClusterAlignableRange>(
-  text: string,
-  spans: readonly Span[],
-): readonly Span[] {
-  return ownClusterAlignedRanges(text, spans);
+/** Own caller data while leaving authored UTF-16 ranges for the Rust text engine to resolve. */
+export function ownTextSpans<Span extends StyledRange>(spans: readonly Span[]): readonly Span[] {
+  let snapshot: Span[] | undefined;
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index]!;
+    const style = span.style;
+    if (style === undefined) {
+      snapshot?.push(span);
+      continue;
+    }
+    const ownedStyle = reuseOrCreateTextStyleSnapshot(undefined, style, 'span style');
+    assertTextStyleFeatureRanges(ownedStyle, span.start, span.end, 'span style');
+    if (ownedStyle !== style) snapshot ??= spans.slice(0, index);
+    snapshot?.push(ownedStyle === style ? span : { ...span, style: ownedStyle });
+  }
+  if (snapshot !== undefined) return Object.freeze(snapshot);
+  return Object.isFrozen(spans) ? spans : Object.freeze([...spans]);
 }
 
-/** Internal adapter handoff for font binding, which replaces records without changing their proven boundaries. */
-export function inheritClusterAlignedSpans<Span extends ClusterAlignableRange>(
-  text: string,
-  source: readonly ClusterAlignableRange[],
-  spans: readonly Span[],
-): readonly Span[] {
-  return inheritClusterAlignedRanges(text, source, spans);
-}
-
-/** Internal adapter check for the package-owned handoff above. Arbitrary caller arrays deliberately return false. */
-export function areOwnedSpansClusterAligned(text: string, spans: readonly ClusterAlignableRange[]): boolean {
-  return areOwnedRangesClusterAligned(text, spans);
-}
-
-/** Resolves span boundaries onto the grapheme-cluster grid before the engine sees them — it rejects any frame whose styles split a cluster (`cluster_state.rs::build`). Malformed UTF-16 has no grid; spans pass through untouched for the engine to reject. */
-export function alignSpansToClusters<Span extends ClusterAlignableRange>(
-  text: string,
-  spans: readonly Span[],
-): readonly Span[] {
-  return resolveRangesToClusters(text, spans);
+/** Preserve style snapshots while a renderer adapter replaces font/material bindings. */
+export function inheritTextSpans<Span extends StyledRange>(spans: readonly Span[]): readonly Span[] {
+  return ownTextSpans(spans);
 }
 
 export type FormattedText<Format extends RasterFormatMetadata> = TextLiteral<Format> | TextLiteral<never>;
@@ -98,12 +87,16 @@ export function createSpanTag<Format extends RasterFormatMetadata, Properties ex
   if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
     throw new TypeError('span properties must be an object');
   }
-  const frozen = Object.freeze({ ...properties });
+  const style = (properties as { readonly style?: TextStyle }).style;
+  const frozen = Object.freeze({
+    ...properties,
+    ...(style === undefined ? {} : { style: reuseOrCreateTextStyleSnapshot(undefined, style, 'span style') }),
+  });
   return ((strings: TemplateStringsArray, ...values: readonly TextTemplateValue<Format>[]) => {
     const composed = compose(strings, values);
     return Object.freeze({
       text: composed.text,
-      spans: ownClusterAlignedSpans(composed.text, composed.spans),
+      spans: ownTextSpans(composed.spans),
       properties: frozen,
     }) as TextSpanFragment<Format, Properties>;
   }) as SpanTag<Format>;
@@ -116,7 +109,7 @@ export function txt<Format extends RasterFormatMetadata = never>(
   const composed = compose(strings, values);
   return Object.freeze({
     text: composed.text,
-    spans: ownClusterAlignedSpans(composed.text, composed.spans),
+    spans: ownTextSpans(composed.spans),
   }) as TextLiteral<Format>;
 }
 
@@ -133,7 +126,7 @@ export function span<Format extends RasterFormatMetadata>(
   return createSpanTag<Format, typeof properties>(properties) as SpanTag<Format> | UnboundSpanTag;
 }
 
-/** Compiles a fragment tree into `(text, spans)`; boundaries are concatenation joins (`start`/`end` = length before/after append) that may land mid-cluster. The caller settles the complete tree through the shared cluster-alignment rule, where a fused cluster takes its earlier base's style. */
+/** Compiles a fragment tree into `(text, spans)` while preserving authored UTF-16 join offsets for Rust to resolve. */
 function compose<Format extends RasterFormatMetadata>(
   strings: TemplateStringsArray,
   values: readonly TextTemplateValue<Format>[],
@@ -192,7 +185,7 @@ function normalizeFormats<Format extends RasterFormatMetadata>(
       if (Object.keys(styled).length !== 0) style = Object.freeze({ ...(style ?? {}), ...styled });
     }
   }
-  if (style !== undefined) assertTextStyle(style, 'span style');
+  if (style !== undefined) style = reuseOrCreateTextStyleSnapshot(undefined, style, 'span style');
   return Object.freeze({
     ...(font === undefined ? {} : { font }),
     ...(style === undefined ? {} : { style }),

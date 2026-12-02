@@ -1,3 +1,4 @@
+use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
 
 use crate::{
@@ -6,7 +7,7 @@ use crate::{
 };
 
 use super::{
-    EngineError,
+    EngineError, reserve_vec,
     style_state::{ResolvedStyle, StyleArena, StyleSegment},
 };
 
@@ -52,6 +53,10 @@ pub(crate) const GLYPH_FLAG_UNSAFE_TO_CONCAT: u16 = 1 << 1;
 pub(crate) const GLYPH_FLAGS_PRODUCED: u16 =
     GLYPH_FLAG_UNSAFE_TO_BREAK | GLYPH_FLAG_UNSAFE_TO_CONCAT;
 
+/// The HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, which shares `SAFE_TO_INSERT_TATWEEL`'s
+/// bit. It is kept beside the published flags, never in them.
+const FLAG_BEYOND_PAIRS: u32 = 1 << 2;
+
 #[derive(Default)]
 pub(crate) struct ShapeArena {
     pub runs: Vec<ShapedRun>,
@@ -62,6 +67,10 @@ pub(crate) struct ShapeArena {
     pub x_offsets: Vec<i32>,
     pub y_offsets: Vec<i32>,
     pub glyph_flags: Vec<u16>,
+    /// Whether each glyph is unsafe to concatenate for more than a pair adjustment of two
+    /// adjacent glyphs (HarfRust fork: `GlyphFlags::UNSAFE_TO_CONCAT_BEYOND_PAIRS`). Only the
+    /// shapings that ask for it set it; it is not part of a glyph's published flags.
+    pub beyond_pairs: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,12 +101,7 @@ pub(crate) struct BoundaryShapeArena {
 
 impl ShapingRunArena {
     pub(crate) fn reserve(&mut self, capacity: usize) -> Result<(), EngineError> {
-        if self.runs.capacity() < capacity {
-            self.runs
-                .try_reserve_exact(capacity.saturating_sub(self.runs.len()))
-                .map_err(|_| EngineError::ResultTooLarge)?;
-        }
-        Ok(())
+        reserve_vec(&mut self.runs, capacity)
     }
 
     pub(crate) fn build(
@@ -138,47 +142,66 @@ impl ShapingRunArena {
         let mut style_index = 0usize;
         let mut script_index = 0usize;
         let mut bidi_index = 0usize;
-        while style_index < styles.len()
-            && script_index < scripts.len()
-            && bidi_index < bidi.runs.len()
-        {
-            let style = styles[style_index];
-            let script = scripts[script_index];
-            let bidi_run = bidi.runs[bidi_index];
-            let start = style
-                .text_start
-                .max(script.text_start)
-                .max(bidi_run.text_start);
-            let end = style.text_end.min(script.text_end).min(bidi_run.text_end);
-            if start < end {
-                self.push_drawable_fragments(
-                    text,
-                    start,
-                    end,
-                    ShapingRun {
-                        text_start: start,
-                        text_end: end,
-                        script: script.script,
-                        direction: direction(style.style, bidi_run.level),
-                        bidi_level: forced_level(style.style, bidi_run.level),
-                        style: style.style,
-                    },
-                    style_storage,
-                )?;
-            }
-            let boundary = style.text_end.min(script.text_end).min(bidi_run.text_end);
-            if boundary <= start {
-                return Err(EngineError::InvalidRequest);
-            }
-            if style.text_end == boundary {
+        let graphemes = unicode.grapheme_boundaries();
+        // Where the previous run ended. A script item or a bidi run can end inside a grapheme --
+        // a spacing mark has its own script and bidi class -- but a cluster is a grapheme and
+        // has one run, so that run reaches the grapheme's end and the items it overlaps start
+        // there. Style boundaries are on graphemes already.
+        let mut cursor = 0_u32;
+        loop {
+            while styles
+                .get(style_index)
+                .is_some_and(|style| style.text_end <= cursor)
+            {
                 style_index += 1;
             }
-            if script.text_end == boundary {
+            while scripts
+                .get(script_index)
+                .is_some_and(|script| script.text_end <= cursor)
+            {
                 script_index += 1;
             }
-            if bidi_run.text_end == boundary {
+            while bidi
+                .runs
+                .get(bidi_index)
+                .is_some_and(|run| run.text_end <= cursor)
+            {
                 bidi_index += 1;
             }
+            let (Some(&style), Some(&script), Some(&bidi_run)) = (
+                styles.get(style_index),
+                scripts.get(script_index),
+                bidi.runs.get(bidi_index),
+            ) else {
+                break;
+            };
+            let start = cursor
+                .max(style.text_start)
+                .max(script.text_start)
+                .max(bidi_run.text_start);
+            let item_end = style.text_end.min(script.text_end).min(bidi_run.text_end);
+            let end = graphemes
+                .get(graphemes.partition_point(|boundary| *boundary < item_end))
+                .copied()
+                .unwrap_or(item_end);
+            if end <= start {
+                return Err(EngineError::InvalidRequest);
+            }
+            self.push_drawable_fragments(
+                text,
+                start,
+                end,
+                ShapingRun {
+                    text_start: start,
+                    text_end: end,
+                    script: script.script,
+                    direction: direction(style.style, bidi_run.level),
+                    bidi_level: forced_level(style.style, bidi_run.level),
+                    style: style.style,
+                },
+                style_storage,
+            )?;
+            cursor = end;
         }
         if style_index != styles.len()
             || script_index != scripts.len()
@@ -261,7 +284,7 @@ impl ShapingRunArena {
             return Ok(());
         }
         self.runs
-            .try_reserve(1)
+            .try_reserve_cold(1)
             .map_err(|_| EngineError::ResultTooLarge)?;
         self.runs.push(run);
         Ok(())
@@ -277,9 +300,11 @@ impl ShapeArena {
         reserve_vec(&mut self.y_advances, capacity)?;
         reserve_vec(&mut self.x_offsets, capacity)?;
         reserve_vec(&mut self.y_offsets, capacity)?;
-        reserve_vec(&mut self.glyph_flags, capacity)
+        reserve_vec(&mut self.glyph_flags, capacity)?;
+        reserve_vec(&mut self.beyond_pairs, capacity)
     }
 
+    #[inline(never)]
     pub(crate) fn clear(&mut self) {
         self.runs.clear();
         self.glyph_ids.clear();
@@ -289,6 +314,7 @@ impl ShapeArena {
         self.x_offsets.clear();
         self.y_offsets.clear();
         self.glyph_flags.clear();
+        self.beyond_pairs.clear();
     }
 
     pub(crate) fn append(
@@ -323,10 +349,11 @@ impl ShapeArena {
             self.y_advances.push(position.y_advance);
             self.x_offsets.push(position.x_offset);
             self.y_offsets.push(position.y_offset);
-            self.glyph_flags.push(
-                u16::try_from(info.flags().to_bits())
-                    .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?,
-            );
+            let flags = info.flags().to_bits();
+            // Two bits, so the cast keeps them.
+            self.glyph_flags
+                .push((flags & u32::from(GLYPH_FLAGS_PRODUCED)) as u16);
+            self.beyond_pairs.push(flags & FLAG_BEYOND_PAIRS != 0);
         }
         Ok(())
     }
@@ -392,6 +419,12 @@ impl ShapeArena {
         self.glyph_flags.extend_from_slice(
             source
                 .glyph_flags
+                .get(source_start..source_end)
+                .ok_or(EngineError::InvalidRequest)?,
+        );
+        self.beyond_pairs.extend_from_slice(
+            source
+                .beyond_pairs
                 .get(source_start..source_end)
                 .ok_or(EngineError::InvalidRequest)?,
         );
@@ -516,6 +549,12 @@ impl ShapeArena {
             .extend_from_slice(&source.y_offsets[selected_start..selected_end]);
         self.glyph_flags
             .extend_from_slice(&source.glyph_flags[selected_start..selected_end]);
+        self.beyond_pairs
+            .extend_from_slice(&source.beyond_pairs[selected_start..selected_end]);
+        #[cfg(test)]
+        super::work_attribution::record(|work| {
+            work.shape_range_copied_glyphs += selected_end - selected_start
+        });
         Ok(())
     }
 
@@ -556,6 +595,22 @@ fn shifted_offset(value: u32, delta: i64) -> Result<u32, EngineError> {
 }
 
 impl BoundaryShapeArena {
+    /// Whether the two arenas hold the same records, glyphs and stable ids at the same
+    /// indexes, so either one answers every read the other does.
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
+        let (a, b) = (&self.shape, &other.shape);
+        self.records == other.records
+            && self.stable_ids == other.stable_ids
+            && a.runs == b.runs
+            && a.glyph_ids == b.glyph_ids
+            && a.clusters == b.clusters
+            && a.x_advances == b.x_advances
+            && a.y_advances == b.y_advances
+            && a.x_offsets == b.x_offsets
+            && a.y_offsets == b.y_offsets
+            && a.glyph_flags == b.glyph_flags
+    }
+
     pub(crate) fn clear(&mut self) {
         self.records.clear();
         self.shape.clear();
@@ -578,15 +633,6 @@ impl BoundaryShapeArena {
             .and_then(|index| self.records.get(index))
             .copied()
     }
-}
-
-fn reserve_vec<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), EngineError> {
-    if values.capacity() < capacity {
-        values
-            .try_reserve_exact(capacity.saturating_sub(values.len()))
-            .map_err(|_| EngineError::ResultTooLarge)?;
-    }
-    Ok(())
 }
 
 fn direction(style: ResolvedStyle, level: u8) -> u8 {
@@ -710,6 +756,44 @@ mod tests {
         assert_eq!(runs.runs().len(), 2);
     }
 
+    /// A spacing mark is its own script and bidi class, so a script item or a bidi run can end
+    /// between it and its base. The cluster is the grapheme, so the run its base starts owns it.
+    #[test]
+    fn a_grapheme_split_by_script_or_bidi_stays_in_its_base_run() {
+        use crate::bidi::DIRECTION_RTL;
+        for (text, direction, level) in [
+            // U+201D is a neutral at the paragraph's level; U+0940 is a left-to-right
+            // Devanagari vowel sign.
+            ("\u{201d}\u{940} \u{915}", DIRECTION_RTL, 1),
+            // A Hebrew letter: script and level both change inside the grapheme.
+            ("\u{5d0}\u{940} \u{5d1}", DIRECTION_LTR, 1),
+        ] {
+            let text: Vec<u16> = text.encode_utf16().collect();
+            let mut unicode = UnicodeAnalysis::default();
+            unicode.analyze(&text).unwrap();
+            assert_eq!(unicode.grapheme_boundaries()[..2], [0, 2]);
+            let bidi = analyze(&text, direction).unwrap();
+            let styles = [StyleSegment {
+                text_start: 0,
+                text_end: text.len() as u32,
+                style: ResolvedStyle::default(),
+            }];
+            let mut runs = ShapingRunArena::default();
+            runs.build(&text, &styles, &StyleArena::default(), &unicode, &bidi)
+                .unwrap();
+            let first = runs.runs()[0];
+            assert_eq!((first.text_start, first.bidi_level), (0, level));
+            assert!(first.text_end >= 2, "the vowel sign left its base's run");
+            assert!(
+                runs.runs().iter().all(|run| unicode
+                    .grapheme_boundaries()
+                    .contains(&run.text_start)
+                    && unicode.grapheme_boundaries().contains(&run.text_end)),
+                "every run starts and ends on a grapheme boundary"
+            );
+        }
+    }
+
     /// The published names are HarfRust's bits, not a parallel table. If a HarfRust upgrade moves a
     /// bit, this fails here rather than silently redefining what `ParagraphLayout.glyphFlags` means.
     #[test]
@@ -749,6 +833,7 @@ mod tests {
             x_offsets: vec![0; 4],
             y_offsets: vec![0; 4],
             glyph_flags: vec![0, GLYPH_FLAG_UNSAFE_TO_CONCAT, 0, 0],
+            beyond_pairs: vec![false, true, false, false],
         };
         let mut destination = ShapeArena::default();
         destination
@@ -758,6 +843,7 @@ mod tests {
         assert_eq!(destination.clusters, [4, 3]);
         assert_eq!(destination.x_advances, [2, 1]);
         assert_eq!(destination.glyph_flags, [GLYPH_FLAG_UNSAFE_TO_CONCAT, 0]);
+        assert_eq!(destination.beyond_pairs, [true, false]);
         assert_eq!(
             destination.runs,
             [ShapedRun {

@@ -1,0 +1,30 @@
+# glyph layout oracle reference v1
+case feature-ellipsis-nowrap-arabic
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 5b3a111553d413f4
+stage text identity 1 39af7160bee6b18c
+stage unicode value 6 ef3a10f4e434595d
+stage bidi value 8 af0e549dc355ed1f
+stage style value 26 97310a081f23d310
+stage shaping_run value 5 2a2ab56d69b0ec95
+stage shape value 14 ccc84c9d892ecf3f
+stage cluster value 29 05e90e5e3e7fcd97
+stage cluster identity 4 4a4d1c81be2f2d3b
+stage cluster repr 11 335a15ce5aa3ef4d
+stage run_local repr 16 01f1c13c9fd9e69e
+stage flow value 36 2a57abcc51d2c4cf
+stage boundary value 28 ae678d33022b3bf1
+stage boundary identity 1 dd339421e00c8c45
+stage positioned identity 4 3a92d2aa67c26e51
+stage positioned value 20 c331eeb05392a267
+stage positioned repr 37 262f9c4254efa35c
+stage public value 13 922f544352f544c3
+stage public identity 1 4ac19a1e5ee0cf72
+stage view identity 4 d8d12a47485eab9e
+stage view value 40 5c5ca1dbdb951188
+stage wire wire 1 20bb83b9b21e68d5
+stage gather identity 7 650ec77265e6a8fa
+stage gather value 36 11390de2399cd1cc
+stage gpu identity 2 98adb696cbebad82
+stage gpu value 3 e074efcd7dab0f3a

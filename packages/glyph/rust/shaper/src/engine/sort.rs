@@ -6,13 +6,38 @@
 //! key type. Keyed sorts carry the source index, which both applies the permutation and
 //! makes equal-key order total and deterministic.
 
+use crate::cold_growth::ColdGrowth as _;
+
 use super::EngineError;
 use alloc::vec::Vec;
 
-/// The one keyed-sort instantiation: `(key, source index)` pairs in ascending order.
-/// The index tiebreak makes the result independent of the sort algorithm.
+const PERMUTATION_VISITED: u32 = 1 << 31;
+
+/// Keyed sort: `(key, source index)` pairs in ascending order. The index tiebreak makes the
+/// result independent of the sort algorithm. It keeps its own instantiation: sharing
+/// `sort_pairs_by`'s comparator about doubled the time of every keyed sort, which the
+/// 1,000-label reorder pays per frame, for 1.2 kB of compressed Wasm.
 pub(crate) fn sort_pairs(pairs: &mut [(u64, u32)]) {
     pairs.sort_unstable();
+}
+
+/// Largest slice `apply_pair_order` can permute: source indices keep their top bit free.
+pub(crate) const MAX_PAIRS: usize = PERMUTATION_VISITED as usize;
+
+/// The comparator pair sort, for keys that do not lower to `u64`: pairs are
+/// `(prefix key, source index)`, ordered by prefix, then by `tie` over the two source
+/// indices, then by index. `tie` crosses as `&mut dyn FnMut`, so every such ordering shares
+/// one copy of the sort; one indirect call per equal-prefix comparison is the price.
+pub(crate) fn sort_pairs_by(
+    pairs: &mut [(u64, u32)],
+    tie: &mut dyn FnMut(u32, u32) -> core::cmp::Ordering,
+) {
+    pairs.sort_unstable_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| tie(left.1, right.1))
+            .then(left.1.cmp(&right.1))
+    });
 }
 
 /// The one raw-key instantiation.
@@ -54,12 +79,13 @@ pub(crate) fn sort_f64_total(values: &mut [f64]) {
 
 /// Clears `pairs` and reserves capacity for `len` entries, rejecting oversize requests.
 pub(crate) fn prepare_pairs(pairs: &mut Vec<(u64, u32)>, len: usize) -> Result<(), EngineError> {
-    if u32::try_from(len).is_err() {
+    // Count 2^31 is valid: its greatest source index is 2^31 - 1.
+    if len > PERMUTATION_VISITED as usize {
         return Err(EngineError::ResultTooLarge);
     }
     pairs.clear();
     pairs
-        .try_reserve(len)
+        .try_reserve_cold(len)
         .map_err(|_| EngineError::ResultTooLarge)
 }
 
@@ -71,15 +97,14 @@ pub(crate) fn prepare_pairs(pairs: &mut Vec<(u64, u32)>, len: usize) -> Result<(
 /// records, which `debug_assert` re-checks.
 pub(crate) fn apply_pair_order<T>(records: &mut [T], pairs: &mut [(u64, u32)]) {
     debug_assert_eq!(records.len(), pairs.len());
-    const VISITED: u32 = 1 << 31;
     for start in 0..pairs.len() {
-        if pairs[start].1 & VISITED != 0 {
+        if pairs[start].1 & PERMUTATION_VISITED != 0 {
             continue;
         }
         let mut destination = start;
         loop {
             let source = pairs[destination].1 as usize;
-            pairs[destination].1 |= VISITED;
+            pairs[destination].1 |= PERMUTATION_VISITED;
             if source == start {
                 break;
             }
@@ -88,7 +113,7 @@ pub(crate) fn apply_pair_order<T>(records: &mut [T], pairs: &mut [(u64, u32)]) {
         }
     }
     for pair in pairs.iter_mut() {
-        pair.1 &= !VISITED;
+        pair.1 &= !PERMUTATION_VISITED;
     }
 }
 
@@ -149,5 +174,15 @@ mod tests {
             pairs.iter().map(|pair| pair.1).collect::<Vec<_>>(),
             vec![1, 3, 2, 0]
         );
+    }
+
+    #[test]
+    fn prepare_pairs_rejects_visited_bit_index_without_clearing_scratch() {
+        let mut pairs = vec![(7, 3)];
+        assert!(matches!(
+            prepare_pairs(&mut pairs, (1usize << 31) + 1),
+            Err(EngineError::ResultTooLarge)
+        ));
+        assert_eq!(pairs, [(7, 3)]);
     }
 }

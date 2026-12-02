@@ -1,9 +1,15 @@
 //! Codec-directed gather from semantic layout and normalized font bindings.
 
+use crate::cold_growth::ColdGrowth as _;
+
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::{
-    codec::{CapabilitySetId, InputScope, MAX_REGISTERS, ProgramDescriptor, ValidatedCodec},
+    codec::{
+        CapabilitySetId, InputScope, MAX_REGISTERS, ProgramDescriptor, ValidatedCodec,
+        f32_input_dependency, u32_input_dependency,
+    },
     font_binding::{FontRenderBinding, SelectedGlyphBinding},
     frame::{
         SEMANTIC_F32_BLOCK_ORIGIN, SEMANTIC_F32_FOREGROUND_ALPHA, SEMANTIC_F32_FOREGROUND_BLUE,
@@ -13,11 +19,32 @@ use super::{
         SEMANTIC_U32_FOREGROUND_RGBA, SEMANTIC_U32_OUTLINE_RGBA, SEMANTIC_U32_PLACEMENT_SLOT,
         SEMANTIC_U32_SHADOW_RGBA,
     },
+    inline_leaf::InlineLeaf,
     placement_state::SegmentTranslation,
     plan_input::{PlanGlyph, PlanInput},
-    positioning::{ALL_SEMANTIC_CHANGES, PositionedSemanticGlyph, SEMANTIC_PLACEMENT_SLOT_CHANGE},
+    positioning::{
+        ALL_SEMANTIC_CHANGES, OutlinedOccurrenceCursor, OutlinedOccurrenceMark,
+        PositionedGlyphArena, PositionedSemanticGlyph, PositionedSourceContext, ProjectedSourceRow,
+        SEMANTIC_PLACEMENT_SLOT_CHANGE,
+    },
+    retained_rope::{RetainedRope, RopeRecord, RopeSummary, RopeUpdate},
+    shaping_state::BoundaryShapeArena,
 };
 
+mod append;
+mod columns;
+mod fields;
+mod retain;
+mod retain_compare;
+mod retained_update;
+#[cfg(test)]
+use super::{codec::low_bits, retained_rope::LEAF_CAPACITY};
+use fields::*;
+use retained_update::*;
+
+use columns::{CHUNK, ColumnPlan, Lanes, RowSource, Rows, SourceChunk};
+
+#[cfg(test)]
 const POSITION_ONLY_CHANGES: u16 =
     (1 << 0) | (1 << 1) | (1 << 6) | (1 << 7) | SEMANTIC_PLACEMENT_SLOT_CHANGE;
 
@@ -59,6 +86,12 @@ const SRGB8_TO_LINEAR_BITS: [u32; 256] = [
     0x3f704db5, 0x3f7282ae, 0x3f74baab, 0x3f76f5ae, 0x3f7933b6, 0x3f7b74c6, 0x3f7db8de, 0x3f800000,
 ];
 
+/// The linear value the gather publishes for one sRGB byte, for row-projection oracles.
+#[cfg(test)]
+pub(crate) fn srgb8_to_linear(channel: u8) -> f32 {
+    f32::from_bits(SRGB8_TO_LINEAR_BITS[usize::from(channel)])
+}
+
 pub const DEFAULT_GATHER_RECORD_CAPACITY: usize = 32_768;
 
 /// Canonical paint layers emitted into the renderer-neutral display list. Independent
@@ -87,6 +120,7 @@ pub struct LayoutGlyph {
     pub block_extent: f32,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy)]
 pub struct LayoutPlanInput<'a> {
     pub transform_id: u32,
@@ -96,6 +130,134 @@ pub struct LayoutPlanInput<'a> {
     pub semantic_change_masks: &'a [u16],
     pub semantic_f32: &'a [&'a [f32]],
     pub semantic_u32: &'a [&'a [u32]],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectedPlanInput<'a> {
+    pub transform_id: u32,
+    pub positioned: &'a PositionedGlyphArena,
+    pub context: PositionedSourceContext<'a>,
+    pub boundary: &'a BoundaryShapeArena,
+    /// Exact selected-only source marks for an independent copy; root gather streams all outlines.
+    pub selection: Option<&'a [OutlinedOccurrenceMark]>,
+    /// Original placement segments kept in sorted order for the copy's private slots.
+    pub copied_placement_segments: Option<&'a [u32]>,
+}
+
+/// Borrows final Inline rows. Selections contain source glyph indices, while retained
+/// intervals and fresh gather offsets count outlined ordinals.
+#[derive(Clone, Copy)]
+pub(crate) struct InlinePlanInput<'a> {
+    pub transform_id: u32,
+    pub leaf: &'a InlineLeaf,
+    pub styles: &'a [super::style_state::StyleSegment],
+    pub selection: Option<&'a [u32]>,
+    pub copied_placement_segments: Option<&'a [u32]>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum GatherInput<'a> {
+    #[cfg(test)]
+    Flat(LayoutPlanInput<'a>),
+    Projected(ProjectedPlanInput<'a>),
+    Inline(InlinePlanInput<'a>),
+}
+
+#[cfg(test)]
+impl<'a> From<LayoutPlanInput<'a>> for GatherInput<'a> {
+    fn from(input: LayoutPlanInput<'a>) -> Self {
+        Self::Flat(input)
+    }
+}
+
+impl<'a> From<ProjectedPlanInput<'a>> for GatherInput<'a> {
+    fn from(input: ProjectedPlanInput<'a>) -> Self {
+        Self::Projected(input)
+    }
+}
+
+impl<'a> From<InlinePlanInput<'a>> for GatherInput<'a> {
+    fn from(input: InlinePlanInput<'a>) -> Self {
+        Self::Inline(input)
+    }
+}
+
+impl<'a> GatherInput<'a> {
+    fn len(self) -> usize {
+        match self {
+            #[cfg(test)]
+            Self::Flat(input) => input.glyphs.len(),
+            Self::Projected(input) => input.selection.map_or(
+                input.positioned.outlined_count(),
+                <[OutlinedOccurrenceMark]>::len,
+            ),
+            Self::Inline(input) => input
+                .selection
+                .map_or(input.leaf.outlined_count(), <[u32]>::len),
+        }
+    }
+
+    fn transform_id(self) -> u32 {
+        match self {
+            #[cfg(test)]
+            Self::Flat(input) => input.transform_id,
+            Self::Projected(input) => input.transform_id,
+            Self::Inline(input) => input.transform_id,
+        }
+    }
+
+    fn masks(self) -> &'a [u16] {
+        match self {
+            #[cfg(test)]
+            Self::Flat(input) => input.semantic_change_masks,
+            Self::Projected(_) | Self::Inline(_) => &[],
+        }
+    }
+}
+
+#[cfg(test)]
+impl<'a> LayoutPlanInput<'a> {
+    fn row(self, index: usize) -> Result<GatherRow<'a>, GatherError> {
+        Ok(GatherRow {
+            input: self,
+            index,
+            glyph: *self
+                .glyphs
+                .get(index)
+                .ok_or(GatherError::SourceFieldMissing)?,
+        })
+    }
+}
+
+/// One caller-authored Flat row. Prepared owners never build rows: `columns` reads them
+/// a chunk at a time.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+struct GatherRow<'a> {
+    input: LayoutPlanInput<'a>,
+    index: usize,
+    glyph: LayoutGlyph,
+}
+
+#[cfg(test)]
+impl GatherRow<'_> {
+    fn semantic_f32(self, field: usize) -> Result<f32, GatherError> {
+        self.input
+            .semantic_f32
+            .get(field)
+            .and_then(|values| values.get(self.index))
+            .copied()
+            .ok_or(GatherError::SourceFieldMissing)
+    }
+
+    fn semantic_u32(self, field: usize) -> Result<u32, GatherError> {
+        self.input
+            .semantic_u32
+            .get(field)
+            .and_then(|values| values.get(self.index))
+            .copied()
+            .ok_or(GatherError::SourceFieldMissing)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +275,87 @@ pub enum GatherError {
 pub enum RetainedGather {
     Complete,
     RebuildFrom(usize),
+}
+
+/// Source space includes recordless glyphs; record space contains emitted rows only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GatherPosition {
+    source: usize,
+    record: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GatherRange {
+    start: GatherPosition,
+    end: GatherPosition,
+}
+
+/// Frozen old coordinates and their destination in one replacement envelope.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GatherCorrespondence {
+    pub(crate) old: GatherRange,
+    pub(crate) next: GatherRange,
+    /// None identifies an authenticated clean gap; a dirty owner carries its paragraph ID.
+    pub(crate) owner: Option<u32>,
+}
+
+impl GatherPosition {
+    fn shifted_after(self, old: Self, next: Self) -> Result<Self, GatherError> {
+        Ok(Self {
+            source: shift_offset(self.source, old.source, next.source)?,
+            record: shift_offset(self.record, old.record, next.record)?,
+        })
+    }
+}
+
+fn shift_offset(value: usize, old: usize, next: usize) -> Result<usize, GatherError> {
+    value
+        .checked_sub(old)
+        .and_then(|offset| next.checked_add(offset))
+        .ok_or(GatherError::AllocationFailed)
+}
+
+impl GatherRange {
+    #[cfg(test)]
+    pub(crate) fn records_for_test(records: Range<usize>) -> Self {
+        Self {
+            start: GatherPosition {
+                source: records.start,
+                record: records.start,
+            },
+            end: GatherPosition {
+                source: records.end,
+                record: records.end,
+            },
+        }
+    }
+
+    pub(crate) fn record_end(self) -> usize {
+        self.end.record
+    }
+
+    pub(crate) fn record_start(self) -> usize {
+        self.start.record
+    }
+
+    pub(crate) fn source_count(self) -> usize {
+        self.end.source - self.start.source
+    }
+
+    pub(crate) fn shifted_after(self, old: Self, next: Self) -> Result<Self, GatherError> {
+        Ok(Self {
+            start: self.start.shifted_after(old.end, next.end)?,
+            end: self.end.shifted_after(old.end, next.end)?,
+        })
+    }
+
+    /// Endpoints belong to one authorized, unchanged ordered workspace.
+    pub(crate) fn through(self, last: Self) -> Self {
+        Self {
+            start: self.start,
+            end: last.end,
+        }
+    }
 }
 
 /// Decoration rows use the top identity bit; planner glyph identities stay below it.
@@ -147,6 +390,264 @@ impl DecorationPass {
 struct GatherSource {
     stable_id: u32,
     selection: u32,
+    /// The row was read from the paragraph's own runs. A boundary glyph can carry the
+    /// identity of the run glyph it stands in for with another shape, so an equal identity
+    /// names an unchanged glyph row only between two rows that both say this.
+    paragraph_run: bool,
+}
+
+/// What the glyph rows of a retained owner can differ in from the rows it last published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowChange {
+    /// Anything: every declared input is projected and compared.
+    Any,
+    /// Line and placement only. No stage that authors a paragraph-run glyph's style, binding
+    /// selection or run-local geometry ran, so a row that keeps its stable identity keeps
+    /// every input those decide.
+    Placement,
+}
+
+#[derive(Clone)]
+pub(crate) struct RetainedGatherOwner<'a> {
+    range: GatherRange,
+    input: GatherInput<'a>,
+    intervals: Option<&'a [Range<usize>]>,
+    rows: RowChange,
+}
+
+/// The codec inputs a retained gather changed in any record, one bit per field. A buffer
+/// that reads none of them keeps its bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChangedInputs {
+    pub(crate) f32_fields: u32,
+    pub(crate) u32_fields: u32,
+}
+
+impl ChangedInputs {
+    /// Every input, from a writer that did not compare its columns with the accepted lanes.
+    pub(crate) const ALL: Self = Self {
+        f32_fields: u32::MAX,
+        u32_fields: u32::MAX,
+    };
+}
+
+impl<'a> RetainedGatherOwner<'a> {
+    pub(crate) fn positioned(
+        range: GatherRange,
+        transform_id: u32,
+        positioned: &'a PositionedGlyphArena,
+        context: PositionedSourceContext<'a>,
+        boundary: &'a BoundaryShapeArena,
+        intervals: Option<&'a [Range<usize>]>,
+    ) -> Self {
+        Self {
+            range,
+            input: GatherInput::Projected(ProjectedPlanInput {
+                transform_id,
+                positioned,
+                context,
+                boundary,
+                selection: None,
+                copied_placement_segments: None,
+            }),
+            intervals,
+            rows: RowChange::Any,
+        }
+    }
+
+    /// Declares what the owner's rows can differ in; the caller proves it from the stages
+    /// that ran since the owner last published.
+    pub(crate) fn with_row_change(mut self, rows: RowChange) -> Self {
+        self.rows = rows;
+        self
+    }
+
+    pub(crate) fn inline(
+        range: GatherRange,
+        transform_id: u32,
+        leaf: &'a InlineLeaf,
+        styles: &'a [super::style_state::StyleSegment],
+        intervals: Option<&'a [Range<usize>]>,
+    ) -> Self {
+        Self {
+            range,
+            input: GatherInput::Inline(InlinePlanInput {
+                transform_id,
+                leaf,
+                styles,
+                selection: None,
+                copied_placement_segments: None,
+            }),
+            intervals,
+            rows: RowChange::Any,
+        }
+    }
+
+    fn retained_end(
+        &self,
+        sources: &RetainedRope<GatherSource>,
+    ) -> Result<GatherPosition, GatherError> {
+        if self.range.source_count() == self.input.len() {
+            return Ok(self.range.end);
+        }
+        let source = self.range.start.source + self.range.source_count().min(self.input.len());
+        let before = sources
+            .prefix_summary(self.range.start.source)
+            .ok_or(GatherError::InvalidSemanticShape)?;
+        let after = sources
+            .prefix_summary(source)
+            .ok_or(GatherError::InvalidSemanticShape)?;
+        Ok(GatherPosition {
+            source,
+            record: self.range.start.record + after.fragments - before.fragments,
+        })
+    }
+
+    fn input(&self) -> GatherInput<'a> {
+        self.input
+    }
+}
+
+pub(crate) struct RetainedGatherStop {
+    pub(crate) source_index: usize,
+}
+
+struct RetainedGatherCursor<'codec, 'binding> {
+    source_cursor: usize,
+    record_cursor: usize,
+    rebuild: Option<usize>,
+    cached_font_handle: Option<u32>,
+    cached_binding: Option<&'binding FontRenderBinding>,
+    cached_program: Option<(super::codec::TechniqueId, u16, &'codec ProgramDescriptor)>,
+    #[cfg(test)]
+    input_plan: Option<ResolvedInputPlan<'codec>>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+struct ResolvedInputPlan<'codec> {
+    capability_set: CapabilitySetId,
+    technique: super::codec::TechniqueId,
+    variant: u16,
+    change_mask: u16,
+    program: &'codec ProgramDescriptor,
+    f32_inputs: u32,
+    u32_inputs: u32,
+    position_only_eligible: bool,
+    legacy_semantic_field: bool,
+}
+
+impl<'codec, 'binding> RetainedGatherCursor<'codec, 'binding> {
+    /// Drops the cached font, binding and program before an owner whose font may differ.
+    fn forget_program(&mut self) {
+        self.cached_font_handle = None;
+        self.cached_binding = None;
+        self.cached_program = None;
+        #[cfg(test)]
+        {
+            self.input_plan = None;
+        }
+    }
+
+    #[cfg(test)]
+    fn input_plan(
+        &mut self,
+        codec: &'codec ValidatedCodec,
+        capability_set: CapabilitySetId,
+        technique: super::codec::TechniqueId,
+        variant: u16,
+        change_mask: u16,
+    ) -> Result<ResolvedInputPlan<'codec>, GatherError> {
+        if let Some(plan) = self.input_plan
+            && plan.capability_set == capability_set
+            && plan.technique == technique
+            && plan.variant == variant
+            && plan.change_mask == change_mask
+        {
+            return Ok(plan);
+        }
+        let program = codec
+            .program(capability_set, technique, variant)
+            .ok_or(GatherError::ProgramMissing)?;
+        let (f32_inputs, u32_inputs) = codec
+            .input_masks_for_changes(capability_set, technique, variant, change_mask, false)
+            .ok_or(GatherError::ProgramMissing)?;
+        let mut position_only_eligible = true;
+        let mut legacy_semantic_field = false;
+        for field in 0..usize::from(program.f32_input_count) {
+            if f32_inputs & (1_u32 << field) == 0 {
+                continue;
+            }
+            let source = program.inputs[field];
+            position_only_eligible &= source.scope == InputScope::Semantic;
+            legacy_semantic_field |=
+                source.scope == InputScope::Semantic && !known_semantic_f32(source.field);
+        }
+        for field in 0..usize::from(program.u32_input_count) {
+            if u32_inputs & (1_u32 << field) == 0 {
+                continue;
+            }
+            let source = program.inputs[usize::from(program.f32_input_count) + field];
+            position_only_eligible &=
+                source.scope == InputScope::Semantic && source.field == SEMANTIC_U32_PLACEMENT_SLOT;
+        }
+        let plan = ResolvedInputPlan {
+            capability_set,
+            technique,
+            variant,
+            change_mask,
+            program,
+            f32_inputs,
+            u32_inputs,
+            position_only_eligible,
+            legacy_semantic_field,
+        };
+        self.input_plan = Some(plan);
+        Ok(plan)
+    }
+}
+
+#[cfg(test)]
+struct OwnerRanges<'a, I> {
+    owners: I,
+    current: Option<RetainedGatherOwner<'a>>,
+    interval: usize,
+}
+
+#[cfg(test)]
+impl<'a, I: Iterator<Item = Result<RetainedGatherOwner<'a>, GatherError>>> Iterator
+    for OwnerRanges<'a, I>
+{
+    type Item = Result<Range<usize>, GatherError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(owner) = &self.current {
+                let range = match owner.intervals {
+                    Some(ranges) => ranges.get(self.interval).cloned(),
+                    None => (self.interval == 0).then_some(0..owner.input.len()),
+                };
+                if let Some(range) = range {
+                    self.interval += 1;
+                    if range.start > range.end || range.end > owner.input.len() {
+                        return Some(Err(GatherError::InvalidSemanticShape));
+                    }
+                    let start = range.start.min(owner.range.source_count());
+                    let end = range.end.min(owner.range.source_count());
+                    return Some(Ok(
+                        owner.range.start.source + start..owner.range.start.source + end
+                    ));
+                }
+            }
+            match self.owners.next()? {
+                Ok(owner) => {
+                    self.current = Some(owner);
+                    self.interval = 0;
+                }
+                Err(error) => return Some(Err(error)),
+            }
+        }
+    }
 }
 
 impl GatherSource {
@@ -154,6 +655,7 @@ impl GatherSource {
         Self {
             stable_id,
             selection: selected.map_or(u32::MAX, selection_key),
+            paragraph_run: false,
         }
     }
 
@@ -161,8 +663,19 @@ impl GatherSource {
         self.selection != u32::MAX
     }
 
+    #[cfg(test)]
     fn same_selection(self, selected: SelectedGlyphBinding) -> bool {
         self.selection == selection_key(selected)
+    }
+}
+
+impl RopeRecord for GatherSource {
+    fn rope_summary(&self) -> RopeSummary {
+        RopeSummary {
+            records: 1,
+            fragments: usize::from(self.selected()),
+            ..RopeSummary::default()
+        }
     }
 }
 
@@ -176,12 +689,108 @@ fn selection_key(selected: SelectedGlyphBinding) -> u32 {
 pub struct CodecGatherWorkspace {
     glyphs: Vec<PlanGlyph>,
     placement_slots: AlignedField<u32>,
-    sources: Vec<GatherSource>,
+    sources: RetainedRope<GatherSource>,
     semantic_change_masks: Vec<u16>,
+    dirty_mask_ranges: Vec<Range<usize>>,
+    correspondence: Vec<GatherCorrespondence>,
+    retained_output_intervals: bool,
+    bounds_changed: bool,
+    /// Inputs the current retained gather changed. A writer that does not compare a column
+    /// against the accepted lane declares every input changed.
+    changed_inputs: ChangedInputs,
     f32_fields: Vec<AlignedField<f32>>,
     u32_fields: Vec<AlignedField<u32>>,
     retained_cursor: usize,
     retained_source_cursor: usize,
+    projected_revision_cursor: u32,
+    /// Chunk lanes for the column gather, allocated once and reused by every owner.
+    column_scratch: Vec<ColumnScratch>,
+    /// Source rows whose record took a new identity during the current retained stream.
+    source_identities: Vec<(usize, GatherSource)>,
+}
+
+/// Maximal runs of consecutive staged source rows, as the ordered ranges of one rope edit.
+struct StagedSourceRanges<'a> {
+    identities: &'a [(usize, GatherSource)],
+    cursor: usize,
+}
+
+impl Iterator for StagedSourceRanges<'_> {
+    type Item = Result<Range<usize>, GatherError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let start = self.identities.get(self.cursor)?.0;
+        let mut end = start + 1;
+        self.cursor += 1;
+        while self
+            .identities
+            .get(self.cursor)
+            .is_some_and(|identity| identity.0 == end)
+        {
+            end += 1;
+            self.cursor += 1;
+        }
+        Some(Ok(start..end))
+    }
+}
+
+/// One chunk of source lanes plus the per-chunk staging the retained comparison needs.
+struct ColumnScratch {
+    chunk: SourceChunk,
+    /// Chunk indices of the rows that own a record, in record order.
+    rows: [u8; CHUNK],
+    f32_values: [f32; CHUNK],
+    u32_values: [u32; CHUNK],
+    masks: [u16; CHUNK],
+    sources: [GatherSource; CHUNK],
+}
+
+/// How a gather resolves a font binding handle. The lookup runs once per binding change,
+/// so the gather's inner functions take it by reference instead of being instantiated
+/// once per caller's closure.
+type BindingLookup<'a, 'binding> = dyn FnMut(u32) -> Option<&'binding FontRenderBinding> + 'a;
+
+/// The binding and classified program of the chunk being gathered. The program is
+/// resolved by the first record that needs it, as a recordless run needs none.
+struct ColumnBinding<'codec, 'binding> {
+    handle: u32,
+    binding: &'binding FontRenderBinding,
+    plan: Option<ColumnPlan<'codec, 'binding>>,
+}
+
+impl<'codec, 'binding> ColumnBinding<'codec, 'binding> {
+    fn resolve<'cache>(
+        cache: &'cache mut Option<Self>,
+        handle: u32,
+        binding_for_font: &mut BindingLookup<'_, 'binding>,
+    ) -> Result<&'cache mut Self, GatherError> {
+        if cache.as_ref().is_none_or(|bound| bound.handle != handle) {
+            *cache = Some(Self {
+                handle,
+                binding: binding_for_font(handle).ok_or(GatherError::FontBindingMissing)?,
+                plan: None,
+            });
+        }
+        cache.as_mut().ok_or(GatherError::FontBindingMissing)
+    }
+
+    fn plan(
+        &mut self,
+        codec: &'codec ValidatedCodec,
+        capability_set: CapabilitySetId,
+    ) -> Result<&ColumnPlan<'codec, 'binding>, GatherError> {
+        if self.plan.is_none() {
+            let program = codec
+                .program(
+                    capability_set,
+                    self.binding.technique(),
+                    self.binding.program_variant(),
+                )
+                .ok_or(GatherError::ProgramMissing)?;
+            self.plan = Some(ColumnPlan::new(self.binding, program));
+        }
+        self.plan.as_ref().ok_or(GatherError::ProgramMissing)
+    }
 }
 
 #[repr(C, align(16))]
@@ -205,10 +814,27 @@ pub struct GatheredPlanInput<'a> {
 }
 
 impl CodecGatherWorkspace {
+    pub(crate) fn set_projected_revision_cursor(&mut self, next: u32) {
+        self.projected_revision_cursor = next.max(1);
+    }
+
+    pub(crate) fn projected_revision_cursor(&self) -> u32 {
+        self.projected_revision_cursor.max(1)
+    }
+
+    fn mint_projected_revision(&mut self) -> Result<u32, GatherError> {
+        let revision = self.projected_revision_cursor.max(1);
+        self.projected_revision_cursor = revision
+            .checked_add(1)
+            // The existing size/capacity error maps to ResultTooLarge at the
+            // engine boundary. Keep the native GatherError surface stable.
+            .ok_or(GatherError::AllocationFailed)?;
+        Ok(revision)
+    }
+
     pub fn reserve_records(&mut self, record_capacity: usize) -> Result<(), GatherError> {
         reserve(&mut self.glyphs, record_capacity)?;
         self.placement_slots.reserve(record_capacity)?;
-        reserve(&mut self.sources, record_capacity)?;
         reserve(&mut self.semantic_change_masks, record_capacity)
     }
 
@@ -235,6 +861,7 @@ impl CodecGatherWorkspace {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn gather<'binding>(
         &mut self,
         codec: &ValidatedCodec,
@@ -262,10 +889,11 @@ impl CodecGatherWorkspace {
         record_capacity: usize,
     ) -> Result<bool, GatherError> {
         self.reserve_codec(codec, record_capacity)?;
+        self.correspondence.clear();
         self.retained_cursor = 0;
         self.retained_source_cursor = 0;
         let retained_len = self.glyphs.len();
-        Ok(self.placement_slots.len == retained_len
+        let retained = self.placement_slots.len == retained_len
             && self.semantic_change_masks.len() == retained_len
             && self
                 .f32_fields
@@ -274,278 +902,125 @@ impl CodecGatherWorkspace {
             && self
                 .u32_fields
                 .iter()
-                .all(|field| field.len == retained_len))
+                .all(|field| field.len == retained_len);
+        self.retained_output_intervals = retained;
+        self.bounds_changed = !retained;
+        self.changed_inputs = if retained {
+            ChangedInputs::default()
+        } else {
+            ChangedInputs::ALL
+        };
+        if retained {
+            for range in self.dirty_mask_ranges.drain(..) {
+                self.semantic_change_masks[range].fill(0);
+            }
+        }
+        Ok(retained)
     }
 
+    #[cfg(test)]
     pub fn append_retained<'binding>(
         &mut self,
         codec: &ValidatedCodec,
         capability_set: CapabilitySetId,
         input: LayoutPlanInput<'_>,
-        mut binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
+        binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
     ) -> Result<RetainedGather, GatherError> {
-        let mut cursor = self.retained_cursor;
-        let mut source_cursor = self.retained_source_cursor;
-        let mut cached_font_handle = None;
-        let mut cached_binding = None;
-        let mut cached_program = None;
-        for glyph_index in 0..input.glyphs.len() {
-            let glyph = input.glyphs[glyph_index];
-            let source_index = source_cursor;
-            let Some(previous_source) = self.sources.get(source_index).copied() else {
-                self.retained_cursor = cursor;
-                self.retained_source_cursor = source_cursor;
-                return Ok(RetainedGather::RebuildFrom(glyph_index));
-            };
-            source_cursor += 1;
-            let change_mask = input
-                .semantic_change_masks
-                .get(glyph_index)
-                .copied()
-                .unwrap_or(0);
-            if change_mask == 0 {
-                // An empty delta is the one branch that consults neither the binding nor the
-                // record: it trusts `selected` to say whether this glyph owns the record under
-                // `cursor`. That trust is sound for a *retained* identity, whose glyph, size, and
-                // pixel ratio cannot have moved the selection, and only for it. `positioning`
-                // mints every new identity with `ALL_SEMANTIC_CHANGES`, so an empty delta beside a
-                // different identity means the walk is reading another glyph's source row and has
-                // to rebuild -- otherwise a recordless row skipped here silently retires a record
-                // that belongs to a glyph nobody edited.
-                if previous_source.stable_id != glyph.stable_id {
-                    self.retained_cursor = cursor;
-                    self.retained_source_cursor = source_cursor - 1;
-                    return Ok(RetainedGather::RebuildFrom(glyph_index));
-                }
-                if previous_source.selected() {
-                    let Some(previous) = self.glyphs.get(cursor) else {
-                        self.retained_cursor = cursor;
-                        self.retained_source_cursor = source_cursor - 1;
-                        return Ok(RetainedGather::RebuildFrom(glyph_index));
-                    };
-                    if previous.stable_id != glyph.stable_id
-                        || previous.transform_id != input.transform_id
-                    {
-                        self.retained_cursor = cursor;
-                        self.retained_source_cursor = source_cursor - 1;
-                        return Ok(RetainedGather::RebuildFrom(glyph_index));
-                    }
-                    self.semantic_change_masks[cursor] = 0;
-                    cursor += 1;
-                }
-                continue;
-            }
-            if self.update_retained_position_only(
-                codec,
-                capability_set,
-                input,
-                glyph_index,
-                cursor,
-                previous_source,
-                change_mask,
-            )? {
-                cursor += usize::from(previous_source.selected());
-                continue;
-            }
-            let binding = if cached_font_handle == Some(glyph.binding_handle) {
-                cached_binding.ok_or(GatherError::FontBindingMissing)?
-            } else {
-                let binding = binding_for_font(glyph.binding_handle)
-                    .ok_or(GatherError::FontBindingMissing)?;
-                cached_font_handle = Some(glyph.binding_handle);
-                cached_binding = Some(binding);
-                binding
-            };
-            let selected =
-                binding.select(glyph.glyph_id, glyph.font_size, glyph.raster_pixel_ratio);
-            if selected.is_some() != previous_source.selected() {
-                self.retained_cursor = cursor;
-                self.retained_source_cursor = source_cursor - 1;
-                return Ok(RetainedGather::RebuildFrom(glyph_index));
-            }
-            let Some(selected) = selected else {
-                // A changed identity that renders nothing still owns this source position next
-                // frame, and the row is what the next retained walk pairs against.
-                self.sources[source_index] = GatherSource::new(glyph.stable_id, None);
-                continue;
-            };
-            let technique = binding.technique();
-            let variant = binding.program_variant();
-            let program = match cached_program {
-                Some((cached_technique, cached_variant, program))
-                    if cached_technique == technique && cached_variant == variant =>
-                {
-                    program
-                }
-                _ => {
-                    let program = codec
-                        .program(capability_set, technique, variant)
-                        .ok_or(GatherError::ProgramMissing)?;
-                    cached_program = Some((technique, variant, program));
-                    program
-                }
-            };
-            let next = plan_glyph(input, glyph_index, glyph, binding, selected)?;
-            let Some(previous) = self.glyphs.get(cursor).copied() else {
-                self.retained_cursor = cursor;
-                self.retained_source_cursor = source_cursor - 1;
-                return Ok(RetainedGather::RebuildFrom(glyph_index));
-            };
-            // The change mask is identity-relative: `assign_content_revision` derives it against
-            // the slot this glyph occupied in the previous frame, wherever that was. The retained
-            // columns are slot-relative. The two conventions agree while a slot keeps its
-            // occupant; when a slot is handed to another identity, a narrow mask names the
-            // registers the *identity* changed while the *slot* changed in every register, so the
-            // skipped registers would keep the displaced occupant's bytes.
-            //
-            // An identity with no previous slot is exempt: `assign_content_revision` gives it
-            // `ALL_SEMANTIC_CHANGES`, `input_masks_for_changes` widens that to every declared
-            // input, and `update_fields` then rewrites the whole record in place -- identical to
-            // what a rebuild would push, without re-gathering the suffix. So only a *retained*
-            // identity landing on another identity's slot has to leave the retained path.
-            if (previous.stable_id != next.stable_id && change_mask != ALL_SEMANTIC_CHANGES)
-                || !same_storage_topology(previous, next)
-            {
-                self.retained_cursor = cursor;
-                self.retained_source_cursor = source_cursor - 1;
-                return Ok(RetainedGather::RebuildFrom(glyph_index));
-            }
-            let selection_changed = !previous_source.same_selection(selected);
-            let (f32_inputs, u32_inputs) = codec
-                .input_masks_for_changes(
-                    capability_set,
-                    technique,
-                    variant,
-                    change_mask,
-                    selection_changed,
-                )
-                .ok_or(GatherError::ProgramMissing)?;
-            self.update_fields(
-                cursor,
-                input,
-                glyph_index,
-                binding,
-                selected,
-                program,
-                f32_inputs,
-                u32_inputs,
-            )?;
-            self.placement_slots.set(cursor, glyph.placement_slot)?;
-            self.glyphs[cursor] = next;
-            self.semantic_change_masks[cursor] = change_mask;
-            // A substitution retained in place keeps the slot and takes a new identity, so the
-            // source row has to follow it. Leaving the displaced identity here would make the next
-            // frame's pairing read a glyph this frame already replaced.
-            self.sources[source_index] = GatherSource::new(glyph.stable_id, Some(selected));
-            cursor += 1;
-        }
-        self.retained_cursor = cursor;
-        self.retained_source_cursor = source_cursor;
-        Ok(RetainedGather::Complete)
+        self.append_retained_scoped(codec, capability_set, input, None, binding_for_font)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn update_retained_position_only(
+    pub(crate) fn append_retained_scoped<'a, 'binding>(
         &mut self,
         codec: &ValidatedCodec,
         capability_set: CapabilitySetId,
-        input: LayoutPlanInput<'_>,
-        glyph_index: usize,
-        output_index: usize,
-        previous_source: GatherSource,
-        change_mask: u16,
-    ) -> Result<bool, GatherError> {
-        if change_mask & !POSITION_ONLY_CHANGES != 0 {
-            return Ok(false);
-        }
-        let glyph = input
-            .glyphs
-            .get(glyph_index)
-            .copied()
-            .ok_or(GatherError::SourceFieldMissing)?;
-        if previous_source.stable_id != glyph.stable_id {
-            return Ok(false);
-        }
-        if !previous_source.selected() {
-            return Ok(true);
-        }
-        let Some(previous) = self.glyphs.get(output_index).copied() else {
-            return Ok(false);
+        input: impl Into<GatherInput<'a>>,
+        source_intervals: Option<&[Range<usize>]>,
+        binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
+    ) -> Result<RetainedGather, GatherError> {
+        self.append_retained_rows(
+            codec,
+            capability_set,
+            input,
+            source_intervals,
+            RowChange::Any,
+            binding_for_font,
+        )
+    }
+
+    /// Retains the owner that starts at the cursor, whose rows can differ as `rows` says.
+    pub(crate) fn append_retained_rows<'a, 'binding>(
+        &mut self,
+        codec: &ValidatedCodec,
+        capability_set: CapabilitySetId,
+        input: impl Into<GatherInput<'a>>,
+        source_intervals: Option<&[Range<usize>]>,
+        rows: RowChange,
+        mut binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
+    ) -> Result<RetainedGather, GatherError> {
+        let input = input.into();
+        let start = self.position();
+        let source_end = start
+            .source
+            .saturating_add(input.len())
+            .min(self.sources.len());
+        let before = self
+            .sources
+            .prefix_summary(start.source)
+            .ok_or(GatherError::InvalidSemanticShape)?;
+        let after = self
+            .sources
+            .prefix_summary(source_end)
+            .ok_or(GatherError::InvalidSemanticShape)?;
+        let owner = RetainedGatherOwner {
+            range: GatherRange {
+                start,
+                end: GatherPosition {
+                    source: source_end,
+                    record: start.record + after.fragments - before.fragments,
+                },
+            },
+            input,
+            intervals: source_intervals,
+            rows,
         };
-        if previous.stable_id != glyph.stable_id
-            || previous.transform_id != input.transform_id
-            || previous.material_id != glyph.material_id
-            || previous.clip_id != glyph.clip_id
-            || previous.depth_key != glyph.depth_key
-            || previous.inline_extent.to_bits() != glyph.inline_extent.to_bits()
-            || previous.block_extent.to_bits() != glyph.block_extent.to_bits()
-        {
-            return Ok(false);
+        match self.append_retained_stream(
+            codec,
+            capability_set,
+            core::iter::once(Ok(owner)),
+            &mut binding_for_font,
+        )? {
+            None => Ok(RetainedGather::Complete),
+            Some(stop) => Ok(RetainedGather::RebuildFrom(stop.source_index)),
         }
-        let program = codec
-            .program(capability_set, previous.technique, previous.program_variant)
-            .ok_or(GatherError::ProgramMissing)?;
-        let (f32_inputs, u32_inputs) = codec
-            .input_masks_for_changes(
-                capability_set,
-                previous.technique,
-                previous.program_variant,
-                change_mask,
-                false,
-            )
-            .ok_or(GatherError::ProgramMissing)?;
-        for field in 0..usize::from(program.u32_input_count) {
-            if u32_inputs & (1 << field) == 0 {
-                continue;
-            }
-            let source = program.inputs[usize::from(program.f32_input_count) + field];
-            if source.scope != InputScope::Semantic || source.field != SEMANTIC_U32_PLACEMENT_SLOT {
-                return Ok(false);
-            }
+    }
+
+    pub(crate) fn append_retained_stream<'owner, 'binding>(
+        &mut self,
+        codec: &ValidatedCodec,
+        capability_set: CapabilitySetId,
+        owners: impl Iterator<Item = Result<RetainedGatherOwner<'owner>, GatherError>> + Clone,
+        mut binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
+    ) -> Result<Option<RetainedGatherStop>, GatherError> {
+        #[cfg(test)]
+        if matches!(
+            owners.clone().next(),
+            Some(Ok(RetainedGatherOwner {
+                input: GatherInput::Flat(_),
+                ..
+            }))
+        ) {
+            return self.retain_flat_owners(codec, capability_set, owners, binding_for_font);
         }
-        let mut values = [0.0_f32; MAX_REGISTERS];
-        for (field, value) in values
-            .iter_mut()
-            .enumerate()
-            .take(usize::from(program.f32_input_count))
-        {
-            if f32_inputs & (1 << field) == 0 {
-                continue;
-            }
-            let source = program.inputs[field];
-            if source.scope != InputScope::Semantic {
-                return Ok(false);
-            }
-            *value = semantic_f32(source.field, input, glyph_index)?;
-        }
-        let (_, [inline_start, block_start]) = plan_glyph_placement(input, glyph_index)?;
-        for (field, value) in values
-            .iter()
-            .copied()
-            .enumerate()
-            .take(usize::from(program.f32_input_count))
-        {
-            if f32_inputs & (1 << field) != 0 {
-                self.f32_fields[field].set(output_index, value)?;
-            }
-        }
-        for field in 0..usize::from(program.u32_input_count) {
-            if u32_inputs & (1 << field) != 0 {
-                self.u32_fields[field].set(output_index, glyph.placement_slot)?;
-            }
-        }
-        self.glyphs[output_index] = PlanGlyph {
-            content_revision: glyph.content_revision,
-            inline_start,
-            block_start,
-            ..previous
-        };
-        if u32_inputs != 0 {
-            self.placement_slots
-                .set(output_index, glyph.placement_slot)?;
-        }
-        self.semantic_change_masks[output_index] = change_mask;
-        Ok(true)
+        let mut scratch = self.take_column_scratch()?;
+        let result = self.retain_owners(
+            codec,
+            capability_set,
+            owners,
+            &mut binding_for_font,
+            &mut scratch,
+        );
+        self.column_scratch = scratch;
+        result
     }
 
     pub fn finish_retained(&self) -> bool {
@@ -554,19 +1029,43 @@ impl CodecGatherWorkspace {
             && self.retained_source_cursor == self.sources.len()
     }
 
-    pub fn truncate_to_retained_prefix(&mut self) {
-        self.glyphs.truncate(self.retained_cursor);
-        self.placement_slots.truncate(self.retained_cursor);
-        self.sources.truncate(self.retained_source_cursor);
-        self.semantic_change_masks.truncate(self.retained_cursor);
-        for field in &mut self.f32_fields {
-            field.truncate(self.retained_cursor);
-        }
-        for field in &mut self.u32_fields {
-            field.truncate(self.retained_cursor);
+    pub(crate) fn position(&self) -> GatherPosition {
+        GatherPosition {
+            source: self.retained_source_cursor,
+            record: self.retained_cursor,
         }
     }
 
+    pub(crate) fn range_since(&self, start: GatherPosition) -> GatherRange {
+        GatherRange {
+            start,
+            end: self.position(),
+        }
+    }
+
+    // Ink bounds and cluster ordinals are gather metadata, not local Codec input dirt.
+
+    pub(crate) fn bounds_changed(&self) -> bool {
+        self.bounds_changed
+    }
+
+    pub(crate) fn changed_output_intervals(&self) -> Option<&[Range<usize>]> {
+        self.retained_output_intervals
+            .then_some(self.dirty_mask_ranges.as_slice())
+    }
+
+    /// The codec inputs this retained gather changed in any record.
+    pub(crate) fn changed_inputs(&self) -> ChangedInputs {
+        self.changed_inputs
+    }
+
+    /// The planner authenticates one changed owner and its otherwise unchanged suffix.
+    /// Reuse the ordinary row writer, then splice its appended rows into the old owner.
+    pub(crate) fn correspondence(&self) -> &[GatherCorrespondence] {
+        &self.correspondence
+    }
+
+    #[cfg(test)]
     pub fn append<'binding>(
         &mut self,
         codec: &ValidatedCodec,
@@ -577,191 +1076,9 @@ impl CodecGatherWorkspace {
         self.append_from(codec, capability_set, input, 0, binding_for_font)
     }
 
-    pub fn append_from<'binding>(
-        &mut self,
-        codec: &ValidatedCodec,
-        capability_set: CapabilitySetId,
-        input: LayoutPlanInput<'_>,
-        source_start: usize,
-        mut binding_for_font: impl FnMut(u32) -> Option<&'binding FontRenderBinding>,
-    ) -> Result<(), GatherError> {
-        let remaining = input.glyphs.len().saturating_sub(source_start);
-        if source_start > input.glyphs.len() {
-            return Err(GatherError::InvalidSemanticShape);
-        }
-        let required = self.glyphs.len().saturating_add(remaining);
-        let source_required = self.sources.len().saturating_add(remaining);
-        if self.glyphs.capacity() < required
-            || self.placement_slots.capacity() < required
-            || self.sources.capacity() < source_required
-            || self.semantic_change_masks.capacity() < required
-            || self
-                .f32_fields
-                .iter()
-                .any(|field| field.capacity() < required)
-            || self
-                .u32_fields
-                .iter()
-                .any(|field| field.capacity() < required)
-        {
-            return Err(GatherError::AllocationFailed);
-        }
-        let mut cached_font_handle = None;
-        let mut cached_binding = None;
-        let mut cached_program = None;
-        for glyph_index in source_start..input.glyphs.len() {
-            let glyph = input.glyphs[glyph_index];
-            let binding = if cached_font_handle == Some(glyph.binding_handle) {
-                cached_binding.ok_or(GatherError::FontBindingMissing)?
-            } else {
-                let binding = binding_for_font(glyph.binding_handle)
-                    .ok_or(GatherError::FontBindingMissing)?;
-                cached_font_handle = Some(glyph.binding_handle);
-                cached_binding = Some(binding);
-                binding
-            };
-            let Some(selected) =
-                binding.select(glyph.glyph_id, glyph.font_size, glyph.raster_pixel_ratio)
-            else {
-                // A glyph that selects no raster still occupies a source row. The retained walk
-                // pairs source rows against emitted records, so omitting the row would shift every
-                // later pairing -- which is the defect this lane exists to prevent.
-                self.sources.push(GatherSource::new(glyph.stable_id, None));
-                continue;
-            };
-            let technique = binding.technique();
-            let variant = binding.program_variant();
-            let program = match cached_program {
-                Some((cached_technique, cached_variant, program))
-                    if cached_technique == technique && cached_variant == variant =>
-                {
-                    program
-                }
-                _ => {
-                    let program = codec
-                        .program(capability_set, technique, variant)
-                        .ok_or(GatherError::ProgramMissing)?;
-                    cached_program = Some((technique, variant, program));
-                    program
-                }
-            };
-            // A pushed row has no prior value to preserve, so a change mask cannot narrow it: the
-            // registers it omits would be published as zeros rather than as retained values.
-            // `gather_fields` bounds these by the program's declared input counts.
-            self.gather_fields(
-                input,
-                glyph_index,
-                binding,
-                selected,
-                program,
-                u32::MAX,
-                u32::MAX,
-            )?;
-            let planned = plan_glyph(input, glyph_index, glyph, binding, selected)?;
-            self.sources
-                .push(GatherSource::new(glyph.stable_id, Some(selected)));
-            self.glyphs.push(planned);
-            self.placement_slots.push(glyph.placement_slot)?;
-            self.semantic_change_masks.push(
-                input
-                    .semantic_change_masks
-                    .get(glyph_index)
-                    .copied()
-                    .unwrap_or(super::positioning::ALL_SEMANTIC_CHANGES),
-            );
-        }
-        Ok(())
-    }
-
-    /// Appends resource-free decorations around glyph gather in CSS paint order.
-    /// Rows use the decoration program's declared lanes; false means no decoration program.
-    pub fn append_decorations(
-        &mut self,
-        codec: &ValidatedCodec,
-        capability_set: CapabilitySetId,
-        decorations: &[super::positioning::DecorationRecord],
-        transform_id: u32,
-        content_revision: u32,
-        pass: DecorationPass,
-    ) -> Result<bool, GatherError> {
-        let Some(program) = codec.decoration_program(capability_set) else {
-            return Ok(false);
-        };
-        let decoration_count = decorations
-            .iter()
-            .filter(|record| pass.admits(record.flags))
-            .count();
-        if decoration_count == 0 {
-            return Ok(true);
-        }
-        let base = self.glyphs.len();
-        reserve(&mut self.glyphs, decoration_count)?;
-        self.placement_slots.reserve(decoration_count)?;
-        reserve(&mut self.semantic_change_masks, decoration_count)?;
-        for field in &mut self.f32_fields {
-            field
-                .reserve(decoration_count)
-                .map_err(|_| GatherError::AllocationFailed)?;
-        }
-        for field in &mut self.u32_fields {
-            field
-                .reserve(decoration_count)
-                .map_err(|_| GatherError::AllocationFailed)?;
-        }
-        for (ordinal, record) in decorations
-            .iter()
-            .filter(|record| pass.admits(record.flags))
-            .enumerate()
-        {
-            let stable_id = DECORATION_STABLE_ID_BASE
-                | u32::try_from(base + ordinal).map_err(|_| GatherError::AllocationFailed)?;
-            for (index, field) in self.f32_fields.iter_mut().enumerate() {
-                let value = match index {
-                    0 => record.inline_start,
-                    1 => record.block_start,
-                    2 => record.inline_extent,
-                    3 => record.block_extent,
-                    _ => 0.0,
-                };
-                field.push(value)?;
-            }
-            for (index, field) in self.u32_fields.iter_mut().enumerate() {
-                let value = match index {
-                    0 => record.transform_index,
-                    1 => stable_id,
-                    2 => record.color,
-                    3 => record.flags | (u32::from(record.style) << 8),
-                    _ => 0,
-                };
-                field.push(value)?;
-            }
-            self.glyphs.push(PlanGlyph {
-                stable_id,
-                content_revision,
-                technique: program.technique,
-                program_variant: program.variant,
-                resource_id: 0,
-                resource_generation: 0,
-                resource_kind: 0,
-                resource_reference: 0,
-                semantic_id: stable_id,
-                transform_id,
-                material_id: record.material_id,
-                clip_id: record.clip_id,
-                depth_key: match pass {
-                    DecorationPass::Under => PAINT_LAYER_UNDER_DECORATION,
-                    DecorationPass::Over => PAINT_LAYER_OVER_DECORATION,
-                },
-                inline_start: record.inline_start,
-                block_start: record.block_start,
-                inline_extent: record.inline_extent,
-                block_extent: record.block_extent,
-            });
-            self.placement_slots.push(u32::MAX)?;
-            self.semantic_change_masks
-                .push(super::positioning::ALL_SEMANTIC_CHANGES);
-        }
-        Ok(true)
+    #[cfg(test)]
+    pub(crate) fn diagnostic_source_count(&self) -> usize {
+        self.sources.len()
     }
 
     pub fn view(&self) -> GatheredPlanInput<'_> {
@@ -787,97 +1104,29 @@ impl CodecGatherWorkspace {
     // Stage aggregation: each argument is one explicit input threaded through the
     // pipeline rather than hidden mutable state, and D-244 measured outlining these
     // bodies as size-neutral. Arity is the shape, not a smell.
-    #[allow(clippy::too_many_arguments)]
-    fn gather_fields(
-        &mut self,
-        input: LayoutPlanInput<'_>,
-        glyph_index: usize,
-        binding: &FontRenderBinding,
-        selected: SelectedGlyphBinding,
-        program: &ProgramDescriptor,
-        required_f32: u32,
-        required_u32: u32,
-    ) -> Result<(), GatherError> {
-        let f32_count = usize::from(program.f32_input_count);
-        let u32_count = usize::from(program.u32_input_count);
-        for field in 0..self.f32_fields.len() {
-            let value = if field < f32_count && required_f32 & (1 << field) != 0 {
-                let source = program.inputs[field];
-                source_f32(
-                    source.scope,
-                    source.field,
-                    input,
-                    glyph_index,
-                    binding,
-                    selected,
-                )?
-            } else {
-                0.0
-            };
-            self.f32_fields[field].push(value)?;
-        }
-        for field in 0..self.u32_fields.len() {
-            let value = if field < u32_count && required_u32 & (1 << field) != 0 {
-                let source = program.inputs[f32_count + field];
-                source_u32(
-                    source.scope,
-                    source.field,
-                    input,
-                    glyph_index,
-                    binding,
-                    selected,
-                )?
-            } else {
-                0
-            };
-            self.u32_fields[field].push(value)?;
-        }
-        Ok(())
+
+    fn record_changed_output(&mut self, index: usize) {
+        self.record_changed_outputs(index..index + 1);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn update_fields(
+    fn record_changed_outputs(&mut self, records: Range<usize>) {
+        merge_changed_outputs(&mut self.dirty_mask_ranges, records);
+    }
+
+    #[cfg(test)]
+    fn push_source_chunk(
         &mut self,
-        output_index: usize,
-        input: LayoutPlanInput<'_>,
-        glyph_index: usize,
-        binding: &FontRenderBinding,
-        selected: SelectedGlyphBinding,
-        program: &ProgramDescriptor,
-        required_f32: u32,
-        required_u32: u32,
+        chunk: &mut [GatherSource; LEAF_CAPACITY],
+        len: &mut usize,
+        value: GatherSource,
     ) -> Result<(), GatherError> {
-        let f32_count = usize::from(program.f32_input_count);
-        let u32_count = usize::from(program.u32_input_count);
-        for field in 0..f32_count {
-            if required_f32 & (1 << field) == 0 {
-                continue;
-            }
-            let source = program.inputs[field];
-            let value = source_f32(
-                source.scope,
-                source.field,
-                input,
-                glyph_index,
-                binding,
-                selected,
-            )?;
-            self.f32_fields[field].set(output_index, value)?;
-        }
-        for field in 0..u32_count {
-            if required_u32 & (1 << field) == 0 {
-                continue;
-            }
-            let source = program.inputs[f32_count + field];
-            let value = source_u32(
-                source.scope,
-                source.field,
-                input,
-                glyph_index,
-                binding,
-                selected,
-            )?;
-            self.u32_fields[field].set(output_index, value)?;
+        chunk[*len] = value;
+        *len += 1;
+        if *len == LEAF_CAPACITY {
+            self.sources
+                .append_records(chunk)
+                .map_err(|_| GatherError::AllocationFailed)?;
+            *len = 0;
         }
         Ok(())
     }
@@ -889,6 +1138,11 @@ impl CodecGatherWorkspace {
         self.placement_slots.clear();
         self.sources.clear();
         self.semantic_change_masks.clear();
+        self.dirty_mask_ranges.clear();
+        self.correspondence.clear();
+        self.retained_output_intervals = false;
+        self.bounds_changed = false;
+        self.changed_inputs = ChangedInputs::ALL;
         for field in &mut self.f32_fields {
             field.clear();
         }
@@ -898,76 +1152,17 @@ impl CodecGatherWorkspace {
     }
 }
 
+fn splice_appended<T: Copy>(values: &mut Vec<T>, old: Range<usize>, previous_len: usize) {
+    let len = move_appended(values.as_mut_slice(), old, previous_len);
+    values.truncate(len);
+}
+
 impl<T> Default for AlignedField<T> {
     fn default() -> Self {
         Self {
             blocks: Vec::new(),
             len: 0,
         }
-    }
-}
-
-impl<T: Copy + Default> AlignedField<T> {
-    fn reserve(&mut self, record_capacity: usize) -> Result<(), GatherError> {
-        let block_capacity = record_capacity.div_ceil(4);
-        if self.blocks.capacity() < block_capacity {
-            self.blocks
-                .try_reserve_exact(block_capacity.saturating_sub(self.blocks.len()))
-                .map_err(|_| GatherError::AllocationFailed)?;
-        }
-        Ok(())
-    }
-
-    fn push(&mut self, value: T) -> Result<(), GatherError> {
-        let lane = self.len % 4;
-        if lane == 0 {
-            if self.blocks.len() == self.blocks.capacity() {
-                return Err(GatherError::AllocationFailed);
-            }
-            self.blocks.push(AlignedBlock {
-                values: [T::default(); 4],
-            });
-        }
-        let block = self
-            .blocks
-            .last_mut()
-            .ok_or(GatherError::AllocationFailed)?;
-        block.values[lane] = value;
-        self.len += 1;
-        Ok(())
-    }
-
-    fn set(&mut self, index: usize, value: T) -> Result<(), GatherError> {
-        if index >= self.len {
-            return Err(GatherError::InvalidSemanticShape);
-        }
-        self.blocks[index / 4].values[index % 4] = value;
-        Ok(())
-    }
-
-    fn truncate(&mut self, len: usize) {
-        self.blocks.truncate(len.div_ceil(4));
-        self.len = self.len.min(len);
-    }
-
-    fn clear(&mut self) {
-        self.blocks.clear();
-        self.len = 0;
-    }
-
-    fn as_slice(&self) -> &[T] {
-        debug_assert_eq!(
-            core::mem::size_of::<AlignedBlock<T>>(),
-            core::mem::size_of::<T>() * 4
-        );
-        // SAFETY: `AlignedBlock<T>` is exactly four contiguous `T` values with no trailing
-        // padding for the only instantiated 32-bit scalar types. `len` never exceeds the
-        // initialized block prefix, and blocks cannot move while this shared slice exists.
-        unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<T>(), self.len) }
-    }
-
-    fn capacity(&self) -> usize {
-        self.blocks.capacity() * 4
     }
 }
 
@@ -984,268 +1179,23 @@ impl GatheredPlanInput<'_> {
     }
 }
 
-fn plan_glyph(
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-    glyph: LayoutGlyph,
-    binding: &FontRenderBinding,
-    selected: SelectedGlyphBinding,
-) -> Result<PlanGlyph, GatherError> {
-    let resource = binding
-        .resources()
-        .get(usize::try_from(selected.resource).map_err(|_| GatherError::ResourceBindingMissing)?)
-        .ok_or(GatherError::ResourceBindingMissing)?;
-    let (semantic_id, [inline_start, block_start]) = plan_glyph_placement(input, glyph_index)?;
-    Ok(PlanGlyph {
-        stable_id: glyph.stable_id,
-        content_revision: glyph.content_revision,
-        technique: binding.technique(),
-        program_variant: binding.program_variant(),
-        resource_id: resource.id,
-        resource_generation: resource.generation,
-        resource_kind: resource.kind,
-        resource_reference: resource.reference,
-        semantic_id,
-        transform_id: input.transform_id,
-        material_id: glyph.material_id,
-        clip_id: glyph.clip_id,
-        depth_key: glyph.depth_key,
-        inline_start,
-        block_start,
-        inline_extent: glyph.inline_extent,
-        block_extent: glyph.block_extent,
-    })
-}
-
-fn plan_glyph_placement(
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-) -> Result<(u32, [f32; 2]), GatherError> {
-    let glyph = input
-        .glyphs
-        .get(glyph_index)
-        .ok_or(GatherError::SourceFieldMissing)?;
-    let semantic = input
-        .semantic_glyphs
-        .get(
-            usize::try_from(glyph.semantic_glyph_index)
-                .map_err(|_| GatherError::SourceFieldMissing)?,
-        )
-        .ok_or(GatherError::InvalidSemanticShape)?;
-    let translation = input
-        .placement_translations
-        .get(
-            usize::try_from(semantic.placement_segment)
-                .map_err(|_| GatherError::SourceFieldMissing)?,
-        )
-        .ok_or(GatherError::InvalidSemanticShape)?;
-    let inline_start = super::positioning::placed_f32(
-        semantic.ink_inline_start,
-        translation.translation_inline as f32,
-    )
-    .map_err(|_| GatherError::InvalidSemanticShape)?;
-    let block_start = super::positioning::placed_f32(
-        semantic.ink_block_start,
-        translation.translation_block as f32,
-    )
-    .map_err(|_| GatherError::InvalidSemanticShape)?;
-    Ok((semantic.cluster, [inline_start, block_start]))
-}
-
-fn same_storage_topology(previous: PlanGlyph, next: PlanGlyph) -> bool {
-    previous.technique == next.technique
-        && previous.program_variant == next.program_variant
-        && previous.resource_id == next.resource_id
-        && previous.resource_generation == next.resource_generation
-        && previous.resource_kind == next.resource_kind
-        && previous.resource_reference == next.resource_reference
-        && previous.transform_id == next.transform_id
-        && previous.material_id == next.material_id
-        && previous.clip_id == next.clip_id
-        && previous.depth_key == next.depth_key
-}
-
-fn source_f32(
-    scope: InputScope,
-    field: u8,
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-    binding: &FontRenderBinding,
-    selected: SelectedGlyphBinding,
-) -> Result<f32, GatherError> {
-    let (table, row) = match scope {
-        InputScope::Semantic => return semantic_f32(field, input, glyph_index),
-        InputScope::Glyph => (
-            binding.glyph_f32(),
-            binding_row(input.glyphs[glyph_index].glyph_id)?,
-        ),
-        InputScope::Strike => (binding.strike_f32(), binding_row(selected.strike_row)?),
-        InputScope::Resource => (binding.resource_f32(), binding_row(selected.resource)?),
-    };
-    table
-        .field(field)
-        .and_then(|values| values.get(row))
-        .copied()
-        .ok_or(GatherError::SourceFieldMissing)
-}
-
-fn semantic_f32(
-    field: u8,
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-) -> Result<f32, GatherError> {
-    if let Some(value) = derived_semantic_f32(field, input, glyph_index)? {
+#[cfg(test)]
+fn semantic_f32(field: u8, row: GatherRow<'_>) -> Result<f32, GatherError> {
+    if let Some(value) = derived_semantic_f32(field, row)? {
         return Ok(value);
     }
-    input
-        .semantic_f32
-        .get(usize::from(field))
-        .and_then(|values| values.get(glyph_index))
-        .copied()
-        .ok_or(GatherError::SourceFieldMissing)
+    row.semantic_f32(usize::from(field))
 }
 
-fn derived_semantic_f32(
-    field: u8,
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-) -> Result<Option<f32>, GatherError> {
-    if field == SEMANTIC_F32_INLINE_ORIGIN || field == SEMANTIC_F32_BLOCK_ORIGIN {
-        let glyph = input
-            .glyphs
-            .get(glyph_index)
-            .ok_or(GatherError::SourceFieldMissing)?;
-        return Ok(Some(if field == SEMANTIC_F32_INLINE_ORIGIN {
-            glyph.inline_start
-        } else {
-            glyph.block_start
-        }));
-    }
-    if field == SEMANTIC_F32_INVERSE_FONT_SIZE {
-        let font_size = input
-            .glyphs
-            .get(glyph_index)
-            .map(|glyph| glyph.font_size)
-            .ok_or(GatherError::SourceFieldMissing)?;
-        return Ok(Some(1.0 / font_size));
-    }
-    if field == SEMANTIC_F32_OUTLINE_WIDTH_EM {
-        return optional_semantic_f32(input, 6, glyph_index).map(Some);
-    }
-    if field == SEMANTIC_F32_SHADOW_OFFSET_X_EM {
-        return optional_semantic_f32(input, 7, glyph_index).map(Some);
-    }
-    if field == SEMANTIC_F32_SHADOW_OFFSET_Y_EM {
-        return optional_semantic_f32(input, 8, glyph_index).map(Some);
-    }
-    let (shift, srgb) = match field {
-        SEMANTIC_F32_FOREGROUND_RED => (0, true),
-        SEMANTIC_F32_FOREGROUND_GREEN => (8, true),
-        SEMANTIC_F32_FOREGROUND_BLUE => (16, true),
-        SEMANTIC_F32_FOREGROUND_ALPHA => (24, false),
-        _ => return Ok(None),
-    };
-    let packed = input
-        .semantic_u32
-        .get(usize::from(SEMANTIC_U32_FOREGROUND_RGBA))
-        .and_then(|values| values.get(glyph_index))
-        .copied()
-        .ok_or(GatherError::SourceFieldMissing)?;
-    let channel = (packed >> shift) & 0xff;
-    Ok(Some(if srgb {
-        f32::from_bits(SRGB8_TO_LINEAR_BITS[channel as usize])
-    } else {
-        (f64::from(channel) / 255.0) as f32
-    }))
-}
-
-fn optional_semantic_f32(
-    input: LayoutPlanInput<'_>,
-    field: usize,
-    glyph_index: usize,
-) -> Result<f32, GatherError> {
-    let values = input
-        .semantic_f32
-        .get(field)
-        .ok_or(GatherError::SourceFieldMissing)?;
-    if values.is_empty() {
-        Ok(0.0)
-    } else {
-        values
-            .get(glyph_index)
-            .copied()
-            .ok_or(GatherError::SourceFieldMissing)
-    }
-}
-
-fn source_u32(
-    scope: InputScope,
-    field: u8,
-    input: LayoutPlanInput<'_>,
-    glyph_index: usize,
-    binding: &FontRenderBinding,
-    selected: SelectedGlyphBinding,
-) -> Result<u32, GatherError> {
-    if scope == InputScope::Semantic && field == SEMANTIC_U32_PLACEMENT_SLOT {
-        return input
-            .glyphs
-            .get(glyph_index)
-            .map(|glyph| glyph.placement_slot)
-            .ok_or(GatherError::SourceFieldMissing);
-    }
-    let (table, row) = match scope {
-        InputScope::Semantic => {
-            let values = input
-                .semantic_u32
-                .get(usize::from(field))
-                .ok_or(GatherError::SourceFieldMissing)?;
-            if values.is_empty()
-                && (field == SEMANTIC_U32_OUTLINE_RGBA || field == SEMANTIC_U32_SHADOW_RGBA)
-            {
-                return Ok(0);
-            }
-            return values
-                .get(glyph_index)
-                .copied()
-                .ok_or(GatherError::SourceFieldMissing);
-        }
-        InputScope::Glyph => (
-            binding.glyph_u32(),
-            binding_row(input.glyphs[glyph_index].glyph_id)?,
-        ),
-        InputScope::Strike => (binding.strike_u32(), binding_row(selected.strike_row)?),
-        InputScope::Resource => (binding.resource_u32(), binding_row(selected.resource)?),
-    };
-    table
-        .field(field)
-        .and_then(|values| values.get(row))
-        .copied()
-        .ok_or(GatherError::SourceFieldMissing)
-}
-
+#[cfg(test)]
 fn binding_row(row: u32) -> Result<usize, GatherError> {
     usize::try_from(row).map_err(|_| GatherError::SourceFieldMissing)
-}
-
-fn reserve_fields<T: Copy + Default>(
-    fields: &mut Vec<AlignedField<T>>,
-    field_count: usize,
-    record_capacity: usize,
-) -> Result<(), GatherError> {
-    reserve(fields, field_count)?;
-    while fields.len() < field_count {
-        fields.push(AlignedField::default());
-    }
-    for field in fields {
-        field.reserve(record_capacity)?;
-    }
-    Ok(())
 }
 
 fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), GatherError> {
     if values.capacity() < capacity {
         values
-            .try_reserve_exact(capacity.saturating_sub(values.len()))
+            .try_reserve_exact_cold(capacity.saturating_sub(values.len()))
             .map_err(|_| GatherError::AllocationFailed)?;
     }
     Ok(())
@@ -1266,6 +1216,45 @@ mod tests {
         render_plan_wire::plan_layout,
     };
     use alloc::vec;
+
+    #[test]
+    fn appended_splice_matches_range_composition() {
+        for previous_len in 0..=8 {
+            for start in 0..=previous_len {
+                for end in start..=previous_len {
+                    for appended in 0..=8 {
+                        let previous: Vec<u32> = (0..previous_len as u32).collect();
+                        let replacement: Vec<u32> = (100..100 + appended as u32).collect();
+                        let expected: Vec<_> = previous[..start]
+                            .iter()
+                            .chain(&replacement)
+                            .chain(&previous[end..])
+                            .copied()
+                            .collect();
+                        let mut values = previous.clone();
+                        values.extend_from_slice(&replacement);
+                        let mut aligned = AlignedField::<u32>::default();
+                        aligned.reserve(values.len()).unwrap();
+                        for value in &values {
+                            aligned.push(*value).unwrap();
+                        }
+                        super::super::work_attribution::reset();
+                        splice_appended(&mut values, start..end, previous_len);
+                        aligned.splice_appended(start..end, previous_len);
+                        assert_eq!(values, expected);
+                        assert_eq!(aligned.as_slice(), expected);
+                        if appended == end - start {
+                            assert_eq!(
+                                super::super::work_attribution::snapshot().gather_suffix_copy_bytes,
+                                0,
+                                "equal-count replacement must leave the suffix in place"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     const CAPABILITY: CapabilitySetId = CapabilitySetId(1);
     const TEST_POSITIONED_SEMANTICS: [PositionedSemanticGlyph; 2] = [
@@ -1356,14 +1345,18 @@ mod tests {
             semantic_f32: &retained_local_ink,
             semantic_u32: &[&foreground],
         };
-        assert_eq!(plan_glyph_placement(input, 0), Ok((0, [12.0, -17.0])));
+        assert_eq!(
+            plan_glyph_placement(input.row(0).unwrap()),
+            Ok((0, [12.0, -17.0]))
+        );
         assert_eq!(
             plan_glyph_placement(
                 LayoutPlanInput {
                     semantic_glyphs: &[],
                     ..input
-                },
-                0,
+                }
+                .row(0)
+                .unwrap()
             ),
             Err(GatherError::InvalidSemanticShape)
         );
@@ -1372,37 +1365,38 @@ mod tests {
                 LayoutPlanInput {
                     placement_translations: &[],
                     ..input
-                },
-                0,
+                }
+                .row(0)
+                .unwrap()
             ),
             Err(GatherError::InvalidSemanticShape)
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_RED, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_RED, input.row(0).unwrap()),
             Ok(Some(f32::from_bits(SRGB8_TO_LINEAR_BITS[128])))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_GREEN, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_GREEN, input.row(0).unwrap()),
             Ok(Some(f32::from_bits(SRGB8_TO_LINEAR_BITS[64])))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_BLUE, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_BLUE, input.row(0).unwrap()),
             Ok(Some(f32::from_bits(SRGB8_TO_LINEAR_BITS[32])))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_ALPHA, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_FOREGROUND_ALPHA, input.row(0).unwrap()),
             Ok(Some(1.0))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_INVERSE_FONT_SIZE, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_INVERSE_FONT_SIZE, input.row(0).unwrap()),
             Ok(Some(1.0 / 16.0))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_INLINE_ORIGIN, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_INLINE_ORIGIN, input.row(0).unwrap()),
             Ok(Some(101.25))
         );
         assert_eq!(
-            derived_semantic_f32(SEMANTIC_F32_BLOCK_ORIGIN, input, 0),
+            derived_semantic_f32(SEMANTIC_F32_BLOCK_ORIGIN, input.row(0).unwrap()),
             Ok(Some(-202.5))
         );
     }
@@ -1584,7 +1578,7 @@ mod tests {
                 .unwrap(),
             RetainedGather::RebuildFrom(1)
         );
-        workspace.truncate_to_retained_prefix();
+        workspace.truncate_to_retained_prefix().unwrap();
         workspace
             .append_from(
                 &codec,
@@ -1826,6 +1820,278 @@ mod tests {
     }
 
     #[test]
+    fn late_binding_operand_falls_back_without_discarded_semantic_reads() {
+        let mut descriptor = base_descriptor();
+        let program = &mut descriptor.programs[0];
+        program.f32_input_count = 2;
+        program.u32_input_count = 0;
+        program.inputs = vec![
+            InputSource::semantic(0),
+            InputSource {
+                scope: InputScope::Glyph,
+                field: 0,
+            },
+        ];
+        program.operations = vec![
+            Operation::LoadF32 {
+                target: 0,
+                field: 0,
+            },
+            Operation::LoadF32 {
+                target: 1,
+                field: 1,
+            },
+            Operation::AddF32 {
+                target: 2,
+                left: 0,
+                right: 1,
+            },
+            Operation::StoreF32 {
+                source: 2,
+                buffer: BufferId(1),
+                lane: 0,
+            },
+        ];
+        let codec = ValidatedCodec::new(descriptor).unwrap();
+        let binding = binding();
+        let mut glyphs = [layout_glyph(1, 0), layout_glyph(2, 1)];
+        let before_x = [10.0, 20.0];
+        let after_x = [30.0, 40.0];
+        let before = LayoutPlanInput {
+            semantic_f32: &[&before_x],
+            ..range_input(&glyphs, &[])
+        };
+        let mut retained = CodecGatherWorkspace::default();
+        retained
+            .gather(&codec, CAPABILITY, before, |_| Some(&binding))
+            .unwrap();
+        for glyph in &mut glyphs {
+            glyph.content_revision += 1;
+        }
+        let after = LayoutPlanInput {
+            semantic_f32: &[&after_x],
+            ..range_input(&glyphs, &[1, 1])
+        };
+        assert!(retained.begin_retained(&codec, 2).unwrap());
+        super::super::work_attribution::reset();
+        assert_eq!(
+            retained
+                .append_retained(&codec, CAPABILITY, after, |_| Some(&binding))
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(retained.finish_retained());
+        assert_eq!(
+            super::super::work_attribution::snapshot().gather_f32_reads,
+            4
+        );
+        let mut cold = CodecGatherWorkspace::default();
+        cold.gather(&codec, CAPABILITY, after, |_| Some(&binding))
+            .unwrap();
+        assert_range_gather_equal(&retained, &cold);
+        for gathered in [&retained, &cold] {
+            let mut compiler = RenderPlanCompiler::default();
+            compiler
+                .prepare(&codec, CAPABILITY, gathered.view().plan_input(), true, 1, 0)
+                .unwrap();
+            let plan = compiler
+                .plan_view(3, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            let buffer_id = plan.buffers[0].id;
+            compiler.commit().unwrap();
+            assert_eq!(
+                &compiler.buffer_bytes(buffer_id).unwrap()[..8],
+                &[31.0_f32.to_le_bytes(), 42.0_f32.to_le_bytes()].concat(),
+            );
+        }
+    }
+
+    #[test]
+    fn retained_zero_mask_refreshes_derived_bounds_without_codec_writes() {
+        let codec = codec();
+        let binding = binding();
+        let glyphs = [layout_glyph(1, 0), layout_glyph(2, 1)];
+        let mut retained = CodecGatherWorkspace::default();
+        retained
+            .gather(&codec, CAPABILITY, range_input(&glyphs, &[0, 0]), |_| {
+                Some(&binding)
+            })
+            .unwrap();
+        assert!(!retained.bounds_changed());
+        let old_fields = retained
+            .view()
+            .f32_fields
+            .iter()
+            .map(|field| field.to_vec())
+            .collect::<Vec<_>>();
+        let old_u32 = retained
+            .view()
+            .u32_fields
+            .iter()
+            .map(|field| field.to_vec())
+            .collect::<Vec<_>>();
+        let translations = [SegmentTranslation {
+            translation_inline: -1.6171875,
+            translation_block: 4.0,
+        }];
+        let input = LayoutPlanInput {
+            placement_translations: &translations,
+            ..range_input(&glyphs, &[0, 0])
+        };
+        assert!(retained.begin_retained(&codec, 2).unwrap());
+        assert!(!retained.bounds_changed());
+        assert_eq!(
+            retained
+                .append_retained(&codec, CAPABILITY, input, |_| panic!(
+                    "unchanged local inputs retain selection"
+                ))
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(retained.finish_retained());
+        assert!(retained.bounds_changed());
+        assert_eq!(
+            retained.changed_output_intervals(),
+            Some(core::slice::from_ref(&(0..2)))
+        );
+        let mut fresh = CodecGatherWorkspace::default();
+        fresh
+            .gather(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        assert_range_gather_equal(&retained, &fresh);
+        assert_eq!(
+            retained
+                .view()
+                .f32_fields
+                .iter()
+                .map(|field| field.to_vec())
+                .collect::<Vec<_>>(),
+            old_fields
+        );
+        assert_eq!(
+            retained
+                .view()
+                .u32_fields
+                .iter()
+                .map(|field| field.to_vec())
+                .collect::<Vec<_>>(),
+            old_u32
+        );
+        assert_eq!(
+            retained.view().glyphs[0].content_revision,
+            glyphs[0].content_revision
+        );
+        assert_eq!(retained.view().glyphs[0].inline_start, -1.6171875);
+        assert_eq!(retained.view().glyphs[0].block_start, 4.0);
+        // A rejected gather invalidates the cache. A fresh gather has no bounds comparison
+        // authority; the accepted session placement table supplies translated retry dirt.
+        retained.begin(&codec, 2).unwrap();
+        assert!(!retained.bounds_changed());
+        retained
+            .append(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        assert_range_gather_equal(&retained, &fresh);
+        assert!(retained.begin_retained(&codec, 2).unwrap());
+        retained
+            .append_retained(&codec, CAPABILITY, input, |_| {
+                panic!("same bounds retain selection")
+            })
+            .unwrap();
+        assert!(!retained.bounds_changed());
+        let mut semantic_glyphs = input.semantic_glyphs.to_vec();
+        semantic_glyphs[0].cluster += 1;
+        let reindexed = LayoutPlanInput {
+            semantic_glyphs: &semantic_glyphs,
+            ..input
+        };
+        assert!(retained.begin_retained(&codec, 2).unwrap());
+        retained
+            .append_retained(&codec, CAPABILITY, reindexed, |_| {
+                panic!("derived cluster ordinals do not change raster selection")
+            })
+            .unwrap();
+        assert!(retained.bounds_changed());
+        assert_eq!(
+            retained.changed_output_intervals(),
+            Some(core::slice::from_ref(&(0..1)))
+        );
+        fresh
+            .gather(&codec, CAPABILITY, reindexed, |_| Some(&binding))
+            .unwrap();
+        assert_range_gather_equal(&retained, &fresh);
+        retained.truncate_to_retained_prefix().unwrap();
+        assert!(retained.bounds_changed());
+        retained.clear();
+        assert!(!retained.bounds_changed());
+    }
+
+    #[test]
+    fn retained_position_only_gather_rebinds_slots_without_u32_operands() {
+        let binding = binding();
+        let mut descriptor = base_descriptor();
+        let program = &mut descriptor.programs[0];
+        program.f32_input_count = 1;
+        program.u32_input_count = 0;
+        program.inputs = vec![InputSource::semantic(0)];
+        let codec = ValidatedCodec::new(descriptor).unwrap();
+        let mut glyph = layout_glyph(1, 0);
+        glyph.placement_slot = 3;
+        let mut retained = CodecGatherWorkspace::default();
+        retained
+            .gather(
+                &codec,
+                CAPABILITY,
+                LayoutPlanInput {
+                    transform_id: 1,
+                    glyphs: &[glyph],
+                    semantic_glyphs: &TEST_POSITIONED_SEMANTICS,
+                    placement_translations: &TEST_PLACEMENT_TRANSLATIONS,
+                    semantic_change_masks: &[],
+                    semantic_f32: &[&[2.0]],
+                    semantic_u32: &[],
+                },
+                |_| Some(&binding),
+            )
+            .unwrap();
+        glyph.placement_slot = 9;
+        glyph.content_revision = 2;
+        let glyphs = [glyph];
+        let input = LayoutPlanInput {
+            transform_id: 1,
+            glyphs: &glyphs,
+            semantic_glyphs: &TEST_POSITIONED_SEMANTICS,
+            placement_translations: &TEST_PLACEMENT_TRANSLATIONS,
+            semantic_change_masks: &[SEMANTIC_PLACEMENT_SLOT_CHANGE],
+            semantic_f32: &[&[2.0]],
+            semantic_u32: &[],
+        };
+        assert!(retained.begin_retained(&codec, 1).unwrap());
+        assert_eq!(
+            retained
+                .append_retained(&codec, CAPABILITY, input, |_| panic!(
+                    "position-only gather must retain binding selection"
+                ))
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(retained.finish_retained());
+        assert_eq!(
+            retained.changed_output_intervals(),
+            Some(core::slice::from_ref(&(0..1)))
+        );
+        let mut full = CodecGatherWorkspace::default();
+        full.gather(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        let retained = retained.view();
+        let full = full.view();
+        assert_eq!(retained.placement_slots, [9]);
+        assert_eq!(retained.placement_slots, full.placement_slots);
+        assert_eq!(retained.glyphs, full.glyphs);
+        assert_eq!(retained.f32_fields, full.f32_fields);
+        assert_eq!(retained.u32_fields, full.u32_fields);
+    }
+
+    #[test]
     fn retained_gather_refreshes_binding_inputs_only_when_the_selected_strike_changes() {
         let binding = FontRenderBinding::new(
             TechniqueId(7),
@@ -2005,12 +2271,12 @@ mod tests {
             .unwrap();
         assert_eq!(outcome, expected, "{label}: retained outcome");
         if let RetainedGather::RebuildFrom(source_start) = outcome {
-            incremental.truncate_to_retained_prefix();
+            incremental.truncate_to_retained_prefix().unwrap();
             incremental
                 .append_from(&codec, CAPABILITY, edited, source_start, |_| Some(&binding))
                 .unwrap();
         } else if !incremental.finish_retained() {
-            incremental.truncate_to_retained_prefix();
+            incremental.truncate_to_retained_prefix().unwrap();
         }
 
         let mut fresh = CodecGatherWorkspace::default();
@@ -2173,6 +2439,26 @@ mod tests {
             &[(1, &[layout_glyph(1, 0), layout_glyph(3, 1)], &[0, 0])],
             false,
         );
+        planner_matches_fresh(
+            "recordless glyph inserted at the front",
+            &[(1, &[layout_glyph(2, 0), layout_glyph(3, 1)], &[])],
+            &[(
+                1,
+                &[space(1), layout_glyph(2, 0), layout_glyph(3, 1)],
+                &[ALL_SEMANTIC_CHANGES, MOVED, MOVED],
+            )],
+            false,
+        );
+        planner_matches_fresh(
+            "recordless glyph inserted in the middle",
+            &[(1, &[layout_glyph(1, 0), layout_glyph(3, 1)], &[])],
+            &[(
+                1,
+                &[layout_glyph(1, 0), space(2), layout_glyph(3, 1)],
+                &[0, ALL_SEMANTIC_CHANGES, MOVED],
+            )],
+            false,
+        );
 
         // Across paragraphs: the edited paragraph's own walk stays self-consistent -- every
         // surviving glyph reports a change -- and still leaves the running cursors short of where
@@ -2237,9 +2523,1667 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn scoped_zero_mask_translation_updates_only_derived_output_interval() {
+        let codec = codec();
+        let binding = binding();
+        let mut glyphs = (1..=65).map(|id| layout_glyph(id, 0)).collect::<Vec<_>>();
+        glyphs[33].semantic_glyph_index = 1;
+        let semantics = [
+            PositionedSemanticGlyph::default(),
+            PositionedSemanticGlyph {
+                placement_segment: 1,
+                ..PositionedSemanticGlyph::default()
+            },
+        ];
+        let before = [SegmentTranslation::default(); 2];
+        let after = [
+            SegmentTranslation::default(),
+            SegmentTranslation {
+                translation_inline: -1.6171875,
+                translation_block: 4.0,
+            },
+        ];
+        let masks = vec![0; glyphs.len()];
+        let input = LayoutPlanInput {
+            semantic_glyphs: &semantics,
+            placement_translations: &before,
+            ..wide_range_input(&glyphs, &masks)
+        };
+        let mut retained = CodecGatherWorkspace::default();
+        retained
+            .gather(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        let input = LayoutPlanInput {
+            placement_translations: &after,
+            ..input
+        };
+        assert!(retained.begin_retained(&codec, glyphs.len()).unwrap());
+        super::super::work_attribution::reset();
+        assert_eq!(
+            retained
+                .append_retained_scoped(
+                    &codec,
+                    CAPABILITY,
+                    input,
+                    Some(core::slice::from_ref(&(33..34))),
+                    |_| panic!("translation retains selection")
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(retained.finish_retained());
+        assert_eq!(
+            super::super::work_attribution::snapshot().gather_glyph_visits,
+            1
+        );
+        assert!(retained.bounds_changed());
+        assert_eq!(
+            retained.changed_output_intervals(),
+            Some(core::slice::from_ref(&(33..34)))
+        );
+        assert!(retained.semantic_change_masks.iter().all(|mask| *mask == 0));
+        let mut cold = CodecGatherWorkspace::default();
+        cold.gather(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        assert_range_gather_equal(&retained, &cold);
+    }
+
+    #[test]
+    fn source_intervals_skip_clean_recordless_rows_and_match_full_gather() {
+        let codec = codec();
+        let binding = binding();
+        let mut glyphs = (1..=129)
+            .map(|id| layout_glyph(id, if id % 3 == 0 { 2 } else { 0 }))
+            .collect::<Vec<_>>();
+        let mut workspace = CodecGatherWorkspace::default();
+        workspace
+            .gather(&codec, CAPABILITY, wide_range_input(&glyphs, &[]), |_| {
+                Some(&binding)
+            })
+            .unwrap();
+        let mut seed = 0x46c87u32;
+        for step in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let first = (seed as usize % 31) + 1;
+            let second = 96 + (seed as usize % 31);
+            for index in [first, second] {
+                let previous = glyphs[index];
+                let glyph_id = if previous.glyph_id == 2 { 0 } else { 2 };
+                glyphs[index] = LayoutGlyph {
+                    content_revision: previous.content_revision + 1,
+                    ..layout_glyph(previous.stable_id, glyph_id)
+                };
+            }
+            let mut masks = vec![0; glyphs.len()];
+            masks[first] = ALL_SEMANTIC_CHANGES;
+            masks[second] = ALL_SEMANTIC_CHANGES;
+            assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+            super::super::work_attribution::reset();
+            super::super::retained_rope::reset_work_counters();
+            let intervals = [first..first + 1, second..second + 1];
+            let scope = (step % 2 != 0).then_some(intervals.as_slice());
+            let result = workspace
+                .append_retained_scoped(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    scope,
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            // Selection changes revoke pairing at the changed owner and rebuild its suffix
+            // through the same full append executor; no clean prefix row was visited.
+            let RetainedGather::RebuildFrom(index) = result else {
+                panic!("selection flips must rebuild");
+            };
+            assert_eq!(index, first);
+            let visits = if scope.is_some() { 1 } else { first + 1 };
+            assert_eq!(
+                super::super::work_attribution::snapshot().gather_glyph_visits,
+                visits
+            );
+            assert_eq!(
+                super::super::retained_rope::ordered_work_counters().2,
+                visits
+            );
+            workspace.truncate_to_retained_prefix().unwrap();
+            workspace
+                .append_from(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    index,
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            let mut cold = CodecGatherWorkspace::default();
+            cold.gather(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&glyphs, &masks),
+                |_| Some(&binding),
+            )
+            .unwrap();
+            assert_range_gather_equal(&workspace, &cold);
+            assert_eq!(workspace.sources, cold.sources);
+            if step % 7 == 0 {
+                // Aborted candidate scratch cannot authorize a new edit/retry.
+                workspace.begin(&codec, glyphs.len()).unwrap();
+                glyphs[first].content_revision += 1;
+                workspace
+                    .append(
+                        &codec,
+                        CAPABILITY,
+                        wide_range_input(&glyphs, &masks),
+                        |_| Some(&binding),
+                    )
+                    .unwrap();
+                cold.gather(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    |_| Some(&binding),
+                )
+                .unwrap();
+                assert_range_gather_equal(&workspace, &cold);
+            }
+        }
+        let mut masks = vec![0; glyphs.len()];
+        let changed = [3usize, 101];
+        for index in changed {
+            let previous = glyphs[index];
+            glyphs[index] = LayoutGlyph {
+                content_revision: previous.content_revision + 1,
+                ..layout_glyph(previous.stable_id, 1)
+            };
+            masks[index] = ALL_SEMANTIC_CHANGES;
+        }
+        // Repair selection once, then compare two selected substitutions against a fresh gather.
+        workspace
+            .gather(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&glyphs, &masks),
+                |_| Some(&binding),
+            )
+            .unwrap();
+        for index in changed {
+            let previous = glyphs[index];
+            glyphs[index] = LayoutGlyph {
+                content_revision: previous.content_revision + 1,
+                ..layout_glyph(previous.stable_id, 0)
+            };
+        }
+        assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+        super::super::work_attribution::reset();
+        assert_eq!(
+            workspace
+                .append_retained_scoped(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    Some(&[3..4, 101..102]),
+                    |_| Some(&binding)
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert_eq!(
+            super::super::work_attribution::snapshot().gather_glyph_visits,
+            2
+        );
+        let mut cold = CodecGatherWorkspace::default();
+        cold.gather(
+            &codec,
+            CAPABILITY,
+            wide_range_input(&glyphs, &masks),
+            |_| Some(&binding),
+        )
+        .unwrap();
+        assert_range_gather_equal(&workspace, &cold);
+        assert_eq!(workspace.sources, cold.sources);
+        let masks = vec![0; glyphs.len()];
+        assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+        super::super::work_attribution::reset();
+        assert_eq!(
+            workspace
+                .append_retained_scoped(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    Some(&[]),
+                    |_| panic!("clean source needs no binding")
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(workspace.finish_retained());
+        assert_eq!(
+            super::super::work_attribution::snapshot().gather_glyph_visits,
+            0
+        );
+        // Broad same-count substitutions visit each source once and allocate changed leaves,
+        // including source identity changes that remain recordless, without copying old rows.
+        for glyph in &mut glyphs {
+            let previous = *glyph;
+            *glyph = LayoutGlyph {
+                content_revision: previous.content_revision + 1,
+                ..layout_glyph(
+                    previous.stable_id + 1_000,
+                    if previous.glyph_id == 2 { 2 } else { 1 },
+                )
+            };
+        }
+        let masks = vec![ALL_SEMANTIC_CHANGES; glyphs.len()];
+        assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+        super::super::retained_rope::reset_work_counters();
+        assert_eq!(
+            workspace
+                .append_retained(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&glyphs, &masks),
+                    |_| Some(&binding)
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        let (traversals, _, records) = super::super::retained_rope::ordered_work_counters();
+        let (copied, _) = super::super::retained_rope::work_counters();
+        assert_eq!(traversals, 1);
+        assert_eq!(records, glyphs.len());
+        assert_eq!(copied, 0);
+        cold.gather(
+            &codec,
+            CAPABILITY,
+            wide_range_input(&glyphs, &masks),
+            |_| Some(&binding),
+        )
+        .unwrap();
+        assert_range_gather_equal(&workspace, &cold);
+        assert_eq!(workspace.sources, cold.sources);
+
+        // A late binding failure restores the sole source owner; the record candidate is
+        // scratch, and full retry discards its partial mutations.
+        let before_sources = workspace.sources.clone();
+        let missing = glyphs
+            .iter()
+            .rposition(|glyph| glyph.glyph_id != 2)
+            .unwrap();
+        glyphs[missing].binding_handle = 99;
+        assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+        assert_eq!(
+            workspace.append_retained(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&glyphs, &masks),
+                |handle| (handle != 99).then_some(&binding)
+            ),
+            Err(GatherError::FontBindingMissing)
+        );
+        assert_eq!(workspace.sources, before_sources);
+        glyphs[missing].binding_handle = 9;
+        workspace
+            .gather(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&glyphs, &masks),
+                |_| Some(&binding),
+            )
+            .unwrap();
+        cold.gather(
+            &codec,
+            CAPABILITY,
+            wide_range_input(&glyphs, &masks),
+            |_| Some(&binding),
+        )
+        .unwrap();
+        assert_range_gather_equal(&workspace, &cold);
+    }
+
+    #[test]
+    fn changed_output_intervals_use_record_coordinates_and_revoke_on_rebuild() {
+        let codec = codec();
+        let binding = binding();
+        let glyphs = [layout_glyph(1, 2), layout_glyph(2, 0)];
+        let mut workspace = CodecGatherWorkspace::default();
+        workspace.begin(&codec, 2).unwrap();
+        workspace
+            .append(&codec, CAPABILITY, range_input(&glyphs, &[]), |_| {
+                Some(&binding)
+            })
+            .unwrap();
+        assert!(workspace.begin_retained(&codec, 2).unwrap());
+        let start = workspace.position();
+        assert_eq!(
+            workspace
+                .append_retained(&codec, CAPABILITY, range_input(&glyphs, &[0, 0]), |_| Some(
+                    &binding
+                ))
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        let range = workspace.range_since(start);
+        assert_eq!(range.end.source, 2);
+        assert_eq!(range.end.record, 1);
+        assert_eq!(workspace.changed_output_intervals(), Some(&[][..]));
+        assert!(workspace.begin_retained(&codec, 2).unwrap());
+        assert_eq!(
+            workspace
+                .append_retained(
+                    &codec,
+                    CAPABILITY,
+                    range_input(&glyphs, &[ALL_SEMANTIC_CHANGES, 0]),
+                    |_| Some(&binding),
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        // A changed recordless source does not own an emitted row.
+        assert_eq!(workspace.changed_output_intervals(), Some(&[][..]));
+        assert!(workspace.begin_retained(&codec, 2).unwrap());
+        assert_eq!(
+            workspace
+                .append_retained(
+                    &codec,
+                    CAPABILITY,
+                    range_input(&glyphs, &[0, ALL_SEMANTIC_CHANGES]),
+                    |_| Some(&binding),
+                )
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert_eq!(
+            workspace.changed_output_intervals(),
+            Some(core::slice::from_ref(&(0..1)))
+        );
+        workspace.truncate_to_retained_prefix().unwrap();
+        assert!(workspace.changed_output_intervals().is_none());
+        workspace.begin(&codec, 2).unwrap();
+        assert!(workspace.changed_output_intervals().is_none());
+    }
+
     /// One paragraph as `append_planner_gather` sees it: its transform, its glyphs, and the
     /// semantic deltas positioning reports. An empty delta slice is an untouched paragraph.
     type Paragraph<'a> = (u32, &'a [LayoutGlyph], &'a [u16]);
+
+    fn range_input<'a>(glyphs: &'a [LayoutGlyph], masks: &'a [u16]) -> LayoutPlanInput<'a> {
+        LayoutPlanInput {
+            transform_id: 1,
+            glyphs,
+            semantic_glyphs: &TEST_POSITIONED_SEMANTICS,
+            placement_translations: &TEST_PLACEMENT_TRANSLATIONS,
+            semantic_change_masks: masks,
+            semantic_f32: &[&[0.0, 1.0, 2.0]],
+            semantic_u32: &[&[100, 101, 102]],
+        }
+    }
+
+    fn wide_range_input<'a>(glyphs: &'a [LayoutGlyph], masks: &'a [u16]) -> LayoutPlanInput<'a> {
+        LayoutPlanInput {
+            semantic_f32: &[&[0.0; 129]],
+            semantic_u32: &[&[100; 129]],
+            ..range_input(glyphs, masks)
+        }
+    }
+
+    #[test]
+    fn streamed_dirty_owners_match_cold_bytes_and_copy_sources_once_per_leaf() {
+        let codec = codec();
+        let binding = binding();
+        let mut glyphs = (0..1000)
+            .map(|index| layout_glyph(index + 1, if index % 3 == 2 { 2 } else { 0 }))
+            .collect::<Vec<_>>();
+        let mut workspace = CodecGatherWorkspace::default();
+        let mut owner_ranges = Vec::new();
+        workspace.begin(&codec, glyphs.len()).unwrap();
+        for (owner, chunk) in glyphs.chunks(10).enumerate() {
+            let start = workspace.position();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: owner as u32 + 1,
+                        ..wide_range_input(chunk, &[])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            owner_ranges.push(workspace.range_since(start));
+        }
+        let mut seed = 0x1735_u32;
+        for cycle in 0..16 {
+            let mut masks = vec![0; glyphs.len()];
+            let mut dirty = Vec::new();
+            for owner in 0..100 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                if cycle == 0 || seed.is_multiple_of(3) {
+                    dirty.push(owner);
+                    for offset in [0, 5] {
+                        let index = owner * 10 + offset;
+                        glyphs[index].stable_id += 1000;
+                        masks[index] = ALL_SEMANTIC_CHANGES;
+                    }
+                }
+            }
+            let intervals = [0..1, 5..6];
+            let scopes = dirty.iter().map(|&owner| {
+                Ok(RetainedGatherOwner {
+                    range: owner_ranges[owner],
+                    input: LayoutPlanInput {
+                        transform_id: owner as u32 + 1,
+                        ..wide_range_input(
+                            &glyphs[owner * 10..owner * 10 + 10],
+                            &masks[owner * 10..owner * 10 + 10],
+                        )
+                    }
+                    .into(),
+                    intervals: Some(&intervals),
+                    rows: RowChange::Any,
+                })
+            });
+            assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+            super::super::retained_rope::reset_work_counters();
+            assert!(
+                workspace
+                    .append_retained_stream(&codec, CAPABILITY, scopes, |_| Some(&binding))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(super::super::retained_rope::work_counters().0 <= glyphs.len());
+            assert_eq!(super::super::retained_rope::ordered_work_counters().0, 1);
+            assert_eq!(
+                super::super::retained_rope::ordered_work_counters().2,
+                dirty.len() * 2
+            );
+            let after_last = dirty.last().map_or(0, |owner| owner + 1);
+            if after_last < owner_ranges.len() {
+                assert!(workspace.retain_unchanged(
+                    owner_ranges[after_last].through(*owner_ranges.last().unwrap())
+                ));
+            }
+            assert!(workspace.finish_retained());
+            let mut cold = CodecGatherWorkspace::default();
+            cold.begin(&codec, glyphs.len()).unwrap();
+            for (owner, chunk) in glyphs.chunks(10).enumerate() {
+                cold.append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: owner as u32 + 1,
+                        ..wide_range_input(chunk, &masks[owner * 10..owner * 10 + 10])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            }
+            assert_range_gather_equal(&workspace, &cold);
+            assert_eq!(workspace.sources, cold.sources);
+        }
+    }
+
+    #[test]
+    fn streamed_stop_names_the_owner_and_resumes_existing_suffix_gather() {
+        let codec = codec();
+        let binding = binding();
+        let mut glyphs = (0..30)
+            .map(|index| layout_glyph(index + 1, 0))
+            .collect::<Vec<_>>();
+        let mut workspace = CodecGatherWorkspace::default();
+        workspace.begin(&codec, glyphs.len()).unwrap();
+        let mut ranges = Vec::new();
+        for (owner, chunk) in glyphs.chunks(10).enumerate() {
+            let start = workspace.position();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: owner as u32 + 1,
+                        ..wide_range_input(chunk, &[])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            ranges.push(workspace.range_since(start));
+        }
+        for glyph in &mut glyphs {
+            glyph.stable_id += 30;
+        }
+        glyphs[14].glyph_id = 2;
+        glyphs[14].semantic_glyph_index = 2;
+        let masks = vec![ALL_SEMANTIC_CHANGES; glyphs.len()];
+        let scopes = ranges.iter().enumerate().map(|(owner, &range)| {
+            Ok(RetainedGatherOwner {
+                range,
+                input: LayoutPlanInput {
+                    transform_id: owner as u32 + 1,
+                    ..wide_range_input(
+                        &glyphs[owner * 10..owner * 10 + 10],
+                        &masks[owner * 10..owner * 10 + 10],
+                    )
+                }
+                .into(),
+                intervals: None,
+                rows: RowChange::Any,
+            })
+        });
+        assert!(workspace.begin_retained(&codec, glyphs.len()).unwrap());
+        let stop = workspace
+            .append_retained_stream(&codec, CAPABILITY, scopes, |_| Some(&binding))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stop.source_index, 4);
+        workspace.truncate_to_retained_prefix().unwrap();
+        for owner in 1..3 {
+            workspace
+                .append_from(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: owner as u32 + 1,
+                        ..wide_range_input(
+                            &glyphs[owner * 10..owner * 10 + 10],
+                            &masks[owner * 10..owner * 10 + 10],
+                        )
+                    },
+                    if owner == 1 { 4 } else { 0 },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+        }
+        let mut cold = CodecGatherWorkspace::default();
+        cold.begin(&codec, glyphs.len()).unwrap();
+        for (owner, chunk) in glyphs.chunks(10).enumerate() {
+            cold.append(
+                &codec,
+                CAPABILITY,
+                LayoutPlanInput {
+                    transform_id: owner as u32 + 1,
+                    ..wide_range_input(chunk, &masks[owner * 10..owner * 10 + 10])
+                },
+                |_| Some(&binding),
+            )
+            .unwrap();
+        }
+        assert_range_gather_equal(&workspace, &cold);
+        assert_eq!(workspace.sources, cold.sources);
+    }
+
+    #[test]
+    fn streamed_callback_failure_restores_source_owner_and_count_change_stops() {
+        let codec = codec();
+        let binding = binding();
+        let before = [layout_glyph(1, 0), layout_glyph(2, 0)];
+        let after = [layout_glyph(3, 0), layout_glyph(4, 0), layout_glyph(5, 0)];
+        let masks = [ALL_SEMANTIC_CHANGES; 3];
+        let mut workspace = CodecGatherWorkspace::default();
+        workspace
+            .gather(&codec, CAPABILITY, wide_range_input(&before, &[]), |_| {
+                Some(&binding)
+            })
+            .unwrap();
+        let snapshot = workspace.sources.clone();
+        workspace.begin_retained(&codec, 3).unwrap();
+        let owners = (0..2).map(|index| {
+            Ok(RetainedGatherOwner {
+                range: GatherRange {
+                    start: GatherPosition {
+                        source: index,
+                        record: index,
+                    },
+                    end: GatherPosition {
+                        source: index + 1,
+                        record: index + 1,
+                    },
+                },
+                input: wide_range_input(&after[index..index + 1], &masks[index..index + 1]).into(),
+                intervals: None,
+                rows: RowChange::Any,
+            })
+        });
+        let mut binding_reads = 0;
+        assert!(matches!(
+            workspace.append_retained_stream(&codec, CAPABILITY, owners, |_| {
+                binding_reads += 1;
+                (binding_reads == 1).then_some(&binding)
+            }),
+            Err(GatherError::FontBindingMissing)
+        ));
+        assert_eq!(binding_reads, 2);
+        assert_eq!(workspace.glyphs[0].stable_id, 3);
+        assert_eq!(workspace.sources, snapshot);
+        workspace
+            .gather(&codec, CAPABILITY, wide_range_input(&before, &[]), |_| {
+                Some(&binding)
+            })
+            .unwrap();
+        workspace.begin_retained(&codec, 3).unwrap();
+        assert_eq!(
+            workspace
+                .append_retained_scoped(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&after, &masks),
+                    None,
+                    |_| Some(&binding)
+                )
+                .unwrap(),
+            RetainedGather::RebuildFrom(2)
+        );
+        workspace.truncate_to_retained_prefix().unwrap();
+        workspace
+            .append_from(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&after, &masks),
+                2,
+                |_| Some(&binding),
+            )
+            .unwrap();
+        let mut cold = CodecGatherWorkspace::default();
+        cold.gather(&codec, CAPABILITY, wide_range_input(&after, &masks), |_| {
+            Some(&binding)
+        })
+        .unwrap();
+        assert_range_gather_equal(&workspace, &cold);
+    }
+
+    #[test]
+    fn streamed_owner_count_changes_stop_before_later_selected_owner() {
+        let codec = codec();
+        let binding = binding();
+        let empty_intervals: [Range<usize>; 0] = [];
+        for (old_count, next_count, empty_scope) in [
+            (2, 3, false),
+            (2, 1, false),
+            (2, 0, false),
+            (2, 3, true),
+            (2, 1, true),
+            (0, 2, true),
+        ] {
+            let before_a = (0..old_count)
+                .map(|index| layout_glyph(index as u32 + 1, 0))
+                .collect::<Vec<_>>();
+            let next_a = (0..next_count)
+                .map(|index| layout_glyph(index as u32 + if empty_scope { 1 } else { 21 }, 0))
+                .collect::<Vec<_>>();
+            let before_b = [layout_glyph(101, 0), layout_glyph(102, 0)];
+            let next_b = [layout_glyph(201, 0), layout_glyph(202, 0)];
+            let masks = [ALL_SEMANTIC_CHANGES; 3];
+            let mut workspace = CodecGatherWorkspace::default();
+            workspace.begin(&codec, old_count + before_b.len()).unwrap();
+            let start = workspace.position();
+            workspace
+                .append(&codec, CAPABILITY, wide_range_input(&before_a, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let range_a = workspace.range_since(start);
+            let start = workspace.position();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: 2,
+                        ..wide_range_input(&before_b, &[])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            let range_b = workspace.range_since(start);
+            let owners = [
+                RetainedGatherOwner {
+                    range: range_a,
+                    input: wide_range_input(&next_a, &masks[..next_count]).into(),
+                    intervals: empty_scope.then_some(&empty_intervals[..]),
+                    rows: RowChange::Any,
+                },
+                RetainedGatherOwner {
+                    range: range_b,
+                    input: LayoutPlanInput {
+                        transform_id: 2,
+                        ..wide_range_input(&next_b, &masks[..2])
+                    }
+                    .into(),
+                    intervals: None,
+                    rows: RowChange::Any,
+                },
+            ];
+            assert!(
+                workspace
+                    .begin_retained(&codec, next_count + next_b.len())
+                    .unwrap()
+            );
+            let stop = workspace
+                .append_retained_stream(&codec, CAPABILITY, owners.into_iter().map(Ok), |_| {
+                    Some(&binding)
+                })
+                .unwrap()
+                .unwrap();
+            let retained = old_count.min(next_count);
+            assert_eq!(stop.source_index, retained);
+            assert_eq!(
+                (workspace.retained_source_cursor, workspace.retained_cursor),
+                (retained, retained)
+            );
+            assert_eq!(workspace.glyphs[old_count].stable_id, 101);
+            workspace.truncate_to_retained_prefix().unwrap();
+            workspace
+                .append_from(
+                    &codec,
+                    CAPABILITY,
+                    wide_range_input(&next_a, &masks[..next_count]),
+                    retained,
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: 2,
+                        ..wide_range_input(&next_b, &masks[..2])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            let mut cold = CodecGatherWorkspace::default();
+            cold.begin(&codec, next_count + next_b.len()).unwrap();
+            let cold_masks = if empty_scope {
+                &[][..]
+            } else {
+                &masks[..next_count]
+            };
+            cold.append(
+                &codec,
+                CAPABILITY,
+                wide_range_input(&next_a, cold_masks),
+                |_| Some(&binding),
+            )
+            .unwrap();
+            cold.append(
+                &codec,
+                CAPABILITY,
+                LayoutPlanInput {
+                    transform_id: 2,
+                    ..wide_range_input(&next_b, &masks[..2])
+                },
+                |_| Some(&binding),
+            )
+            .unwrap();
+            assert_eq!(workspace.view().glyphs, cold.view().glyphs);
+            assert_eq!(workspace.view().f32_fields, cold.view().f32_fields);
+            assert_eq!(workspace.view().u32_fields, cold.view().u32_fields);
+            assert_eq!(workspace.sources, cold.sources);
+        }
+    }
+
+    #[test]
+    fn streamed_dirty_islands_borrow_clean_decorated_owner_between_them() {
+        let codec = codec_with_decorations();
+        let binding = binding();
+        let decoration = super::super::positioning::DecorationRecord {
+            flags: 1,
+            style: 0,
+            color: 0xff00_00ff,
+            material_id: 7,
+            inline_start: 4.0,
+            inline_extent: 12.0,
+            block_start: 9.0,
+            block_extent: 0.5,
+            baseline: 8.0,
+            glyph_start: 2,
+            glyph_end: 5,
+            clip_id: 0,
+            region_id: 0,
+            flow_thread_id: 0,
+            transform_index: 2,
+        };
+        let first = [layout_glyph(1, 0)];
+        let next_first = [layout_glyph(5, 0)];
+        let middle = [layout_glyph(2, 0)];
+        let last = [layout_glyph(3, 2), layout_glyph(4, 0)];
+        let next_last = [layout_glyph(6, 2), layout_glyph(7, 0)];
+        let masks = [ALL_SEMANTIC_CHANGES; 2];
+        let fill = |workspace: &mut CodecGatherWorkspace,
+                    first: &[LayoutGlyph],
+                    last: &[LayoutGlyph],
+                    masks: &[u16]| {
+            workspace.begin(&codec, 5).unwrap();
+            let start = workspace.position();
+            workspace
+                .append(&codec, CAPABILITY, wide_range_input(first, masks), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let first_range = workspace.range_since(start);
+            workspace
+                .append_decorations(
+                    &codec,
+                    CAPABILITY,
+                    &[decoration],
+                    2,
+                    1,
+                    DecorationPass::Under,
+                )
+                .unwrap();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: 2,
+                        ..wide_range_input(&middle, &[0])
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            let start = workspace.position();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: 3,
+                        ..wide_range_input(last, masks)
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            (first_range, workspace.range_since(start))
+        };
+        let mut workspace = CodecGatherWorkspace::default();
+        let (first_range, last_range) = fill(&mut workspace, &first, &last, &[]);
+        let clean_records = workspace.view().glyphs[1..3].to_vec();
+        let owners = [
+            RetainedGatherOwner {
+                range: first_range,
+                input: wide_range_input(&next_first, &masks[..1]).into(),
+                intervals: None,
+                rows: RowChange::Any,
+            },
+            RetainedGatherOwner {
+                range: last_range,
+                input: LayoutPlanInput {
+                    transform_id: 3,
+                    ..wide_range_input(&next_last, &masks)
+                }
+                .into(),
+                intervals: None,
+                rows: RowChange::Any,
+            },
+        ];
+        assert!(workspace.begin_retained(&codec, 5).unwrap());
+        super::super::work_attribution::reset();
+        assert!(
+            workspace
+                .append_retained_stream(&codec, CAPABILITY, owners.into_iter().map(Ok), |_| Some(
+                    &binding
+                ))
+                .unwrap()
+                .is_none()
+        );
+        let work = super::super::work_attribution::snapshot();
+        assert_eq!(work.gather_paragraph_visits, 2);
+        assert_eq!(work.gather_range_skips, 1);
+        assert_eq!(work.gather_glyph_visits, 3);
+        assert!(workspace.finish_retained());
+        assert_eq!(&workspace.view().glyphs[1..3], clean_records);
+        let mut cold = CodecGatherWorkspace::default();
+        fill(&mut cold, &next_first, &next_last, &masks);
+        assert_eq!(workspace.view().glyphs, cold.view().glyphs);
+        assert_eq!(
+            workspace.view().placement_slots,
+            cold.view().placement_slots
+        );
+        assert_eq!(workspace.view().f32_fields, cold.view().f32_fields);
+        assert_eq!(workspace.view().u32_fields, cold.view().u32_fields);
+        assert_eq!(workspace.sources, cold.sources);
+    }
+
+    #[test]
+    fn streamed_owner_offsets_preserve_clean_decoration_rows() {
+        let codec = codec_with_decorations();
+        let binding = binding();
+        let decoration = super::super::positioning::DecorationRecord {
+            flags: 1,
+            style: 0,
+            color: 0xff00_00ff,
+            material_id: 7,
+            inline_start: 4.0,
+            inline_extent: 12.0,
+            block_start: 9.0,
+            block_extent: 0.5,
+            baseline: 8.0,
+            glyph_start: 2,
+            glyph_end: 5,
+            clip_id: 0,
+            region_id: 0,
+            flow_thread_id: 0,
+            transform_index: 1,
+        };
+        let clean = [layout_glyph(1, 0)];
+        let before = [layout_glyph(2, 0), layout_glyph(3, 2), layout_glyph(4, 0)];
+        let after = [layout_glyph(5, 0), layout_glyph(6, 2), layout_glyph(7, 0)];
+        let masks = [ALL_SEMANTIC_CHANGES; 3];
+        let fill = |workspace: &mut CodecGatherWorkspace, dirty: &[LayoutGlyph], masks: &[u16]| {
+            workspace.begin(&codec, 5).unwrap();
+            workspace
+                .append_decorations(
+                    &codec,
+                    CAPABILITY,
+                    &[decoration],
+                    1,
+                    1,
+                    DecorationPass::Under,
+                )
+                .unwrap();
+            workspace
+                .append(&codec, CAPABILITY, wide_range_input(&clean, &[0]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let start = workspace.position();
+            workspace
+                .append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: 2,
+                        ..wide_range_input(dirty, masks)
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            workspace.range_since(start)
+        };
+        let mut workspace = CodecGatherWorkspace::default();
+        let range = fill(&mut workspace, &before, &[]);
+        assert!(workspace.begin_retained(&codec, 5).unwrap());
+        let owner = RetainedGatherOwner {
+            range,
+            input: LayoutPlanInput {
+                transform_id: 2,
+                ..wide_range_input(&after, &masks)
+            }
+            .into(),
+            intervals: None,
+            rows: RowChange::Any,
+        };
+        assert!(
+            workspace
+                .append_retained_stream(&codec, CAPABILITY, core::iter::once(Ok(owner)), |_| Some(
+                    &binding
+                ))
+                .unwrap()
+                .is_none()
+        );
+        assert!(workspace.finish_retained());
+        let mut cold = CodecGatherWorkspace::default();
+        fill(&mut cold, &after, &masks);
+        assert_eq!(workspace.view().glyphs, cold.view().glyphs);
+        assert_eq!(workspace.view().f32_fields, cold.view().f32_fields);
+        assert_eq!(workspace.view().u32_fields, cold.view().u32_fields);
+        assert_eq!(workspace.sources, cold.sources);
+    }
+
+    fn assert_range_gather_equal(retained: &CodecGatherWorkspace, fresh: &CodecGatherWorkspace) {
+        let retained = retained.view();
+        let fresh = fresh.view();
+        assert_eq!(retained.glyphs, fresh.glyphs);
+        assert_eq!(retained.placement_slots, fresh.placement_slots);
+        assert_eq!(retained.semantic_change_masks, fresh.semantic_change_masks);
+        assert_eq!(retained.f32_fields, fresh.f32_fields);
+        assert_eq!(retained.u32_fields, fresh.u32_fields);
+    }
+
+    #[test]
+    fn mixed_owner_envelope_reuses_clean_gaps_after_a_retained_stop() {
+        let codec = codec();
+        let binding = binding();
+        let semantics = [
+            TEST_POSITIONED_SEMANTICS[0],
+            PositionedSemanticGlyph {
+                cluster: 102,
+                ..TEST_POSITIONED_SEMANTICS[0]
+            },
+        ];
+        let before = vec![
+            vec![layout_glyph(1, 0)],
+            vec![layout_glyph(2, 0)],
+            vec![layout_glyph(3, 0), layout_glyph(4, 2)],
+            vec![layout_glyph(5, 0)],
+            vec![],
+            vec![layout_glyph(7, 0), layout_glyph(8, 1)],
+            vec![layout_glyph(9, 2)],
+            vec![layout_glyph(10, 0)],
+        ];
+        let mut after = before.clone();
+        after[1][0].semantic_glyph_index = 1;
+        after[3].push(layout_glyph(6, 1));
+        after[5].pop();
+        after[6][0] = layout_glyph(9, 0);
+        let dirty = [1, 3, 5, 6];
+        for (previous, desired) in [(&before, &after), (&after, &before)] {
+            let mut workspace = CodecGatherWorkspace::default();
+            workspace.begin(&codec, 32).unwrap();
+            let mut ranges = Vec::new();
+            for (index, glyphs) in previous.iter().enumerate() {
+                let start = workspace.position();
+                workspace
+                    .append(
+                        &codec,
+                        CAPABILITY,
+                        LayoutPlanInput {
+                            transform_id: index as u32 + 1,
+                            semantic_glyphs: &semantics,
+                            ..range_input(glyphs, &[0; 3])
+                        },
+                        |_| Some(&binding),
+                    )
+                    .unwrap();
+                ranges.push(workspace.range_since(start));
+            }
+            assert!(workspace.begin_retained(&codec, 32).unwrap());
+            let owners = dirty.iter().map(|&index| {
+                Ok(RetainedGatherOwner {
+                    range: ranges[index],
+                    input: LayoutPlanInput {
+                        transform_id: index as u32 + 1,
+                        semantic_glyphs: &semantics,
+                        ..range_input(
+                            &desired[index],
+                            if index == 1 {
+                                &[0; 3]
+                            } else {
+                                &[ALL_SEMANTIC_CHANGES; 3]
+                            },
+                        )
+                    }
+                    .into(),
+                    intervals: None,
+                    rows: RowChange::Any,
+                })
+            });
+            assert!(
+                workspace
+                    .append_retained_stream(&codec, CAPABILITY, owners.clone(), |_| Some(&binding))
+                    .unwrap()
+                    .is_some()
+            );
+            super::super::work_attribution::reset();
+            workspace
+                .replace_retained_owners(&codec, CAPABILITY, owners, |_| Some(&binding))
+                .unwrap();
+            assert!(workspace.finish_retained());
+            let work = super::super::work_attribution::snapshot();
+            assert_eq!(
+                work.gather_glyph_visits,
+                dirty
+                    .iter()
+                    .map(|&index| desired[index].len())
+                    .sum::<usize>()
+            );
+            assert_eq!(work.gather_envelope_splices, 1);
+            assert_eq!(work.gather_retained_gap_rows, 1);
+            assert_eq!(
+                workspace
+                    .correspondence()
+                    .iter()
+                    .filter_map(|entry| entry.owner)
+                    .collect::<Vec<_>>(),
+                vec![2, 4, 6, 7]
+            );
+            let mut cold = CodecGatherWorkspace::default();
+            cold.begin(&codec, 32).unwrap();
+            for (index, glyphs) in desired.iter().enumerate() {
+                let masks = if dirty.contains(&index) && index != 1 {
+                    &[ALL_SEMANTIC_CHANGES; 3]
+                } else {
+                    &[0; 3]
+                };
+                cold.append(
+                    &codec,
+                    CAPABILITY,
+                    LayoutPlanInput {
+                        transform_id: index as u32 + 1,
+                        semantic_glyphs: &semantics,
+                        ..range_input(glyphs, masks)
+                    },
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            }
+            assert_range_gather_equal(&workspace, &cold);
+            assert_eq!(workspace.sources, cold.sources);
+            let all = GatherRange {
+                start: GatherPosition {
+                    source: 0,
+                    record: 0,
+                },
+                end: workspace.position(),
+            };
+            assert!(workspace.begin_retained(&codec, 32).unwrap());
+            assert!(workspace.correspondence().is_empty());
+            assert!(workspace.retain_unchanged(all));
+            assert!(workspace.finish_retained());
+            assert!(
+                workspace
+                    .semantic_change_masks
+                    .iter()
+                    .all(|mask| *mask == 0)
+            );
+        }
+    }
+
+    #[test]
+    fn unchanged_ranges_skip_glyph_walks_and_clear_previous_deltas() {
+        let codec = codec();
+        let binding = binding();
+        let prefixes = [
+            vec![],
+            vec![layout_glyph(1, 2)],
+            vec![layout_glyph(1, 0), layout_glyph(2, 2), layout_glyph(3, 1)],
+        ];
+        let middle = [layout_glyph(4, 0)];
+        let changed_middle = [layout_glyph(7, 1)];
+        let suffix = [layout_glyph(5, 2), layout_glyph(6, 0)];
+        for prefix in &prefixes {
+            let mut retained = CodecGatherWorkspace::default();
+            retained.begin(&codec, 16).unwrap();
+            let start = retained.position();
+            retained
+                .append(&codec, CAPABILITY, range_input(prefix, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let prefix_range = retained.range_since(start);
+            retained
+                .append(&codec, CAPABILITY, range_input(&middle, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let start = retained.position();
+            retained
+                .append(&codec, CAPABILITY, range_input(&suffix, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let suffix_range = retained.range_since(start);
+
+            assert!(retained.begin_retained(&codec, 16).unwrap());
+            let start = retained.position();
+            assert!(!retained.retain_unchanged(suffix_range));
+            assert_eq!(retained.position(), start);
+            super::super::work_attribution::reset();
+            assert!(retained.retain_unchanged(prefix_range));
+            assert_eq!(
+                super::super::work_attribution::snapshot().gather_glyph_visits,
+                0
+            );
+            assert_eq!(
+                retained
+                    .append_retained(
+                        &codec,
+                        CAPABILITY,
+                        range_input(&changed_middle, &[ALL_SEMANTIC_CHANGES]),
+                        |_| Some(&binding),
+                    )
+                    .unwrap(),
+                RetainedGather::Complete
+            );
+            assert!(retained.retain_unchanged(suffix_range));
+            assert!(retained.finish_retained());
+            assert_eq!(
+                super::super::work_attribution::snapshot().gather_glyph_visits,
+                1
+            );
+
+            let mut fresh = CodecGatherWorkspace::default();
+            fresh.begin(&codec, 16).unwrap();
+            for input in [
+                range_input(prefix, &[0; 3]),
+                range_input(&changed_middle, &[ALL_SEMANTIC_CHANGES]),
+                range_input(&suffix, &[0; 2]),
+            ] {
+                fresh
+                    .append(&codec, CAPABILITY, input, |_| Some(&binding))
+                    .unwrap();
+            }
+            assert_range_gather_equal(&retained, &fresh);
+            assert_eq!(retained.sources, fresh.sources);
+        }
+    }
+
+    #[test]
+    fn changed_source_or_record_length_rejects_old_range_and_rebuilds_suffix() {
+        let codec = codec();
+        let binding = binding();
+        let cases = [
+            (
+                vec![layout_glyph(1, 0), layout_glyph(2, 1)],
+                vec![layout_glyph(1, 0)],
+            ),
+            (
+                vec![layout_glyph(1, 0), layout_glyph(2, 2), layout_glyph(3, 1)],
+                vec![layout_glyph(1, 0), layout_glyph(3, 1)],
+            ),
+            (
+                vec![layout_glyph(1, 0)],
+                vec![layout_glyph(1, 0), layout_glyph(2, 2)],
+            ),
+        ];
+        let suffix = [layout_glyph(4, 0), layout_glyph(5, 1)];
+        let mut saw_equal_record_count = false;
+        for (before, after) in &cases {
+            let mut retained = CodecGatherWorkspace::default();
+            retained.begin(&codec, 16).unwrap();
+            retained
+                .append(&codec, CAPABILITY, range_input(before, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let start = retained.position();
+            retained
+                .append(&codec, CAPABILITY, range_input(&suffix, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let range = retained.range_since(start);
+            assert!(retained.begin_retained(&codec, 16).unwrap());
+            let input = range_input(after, &[ALL_SEMANTIC_CHANGES; 3]);
+            let mut retaining = true;
+            if let RetainedGather::RebuildFrom(source_start) = retained
+                .append_retained(&codec, CAPABILITY, input, |_| Some(&binding))
+                .unwrap()
+            {
+                retained.truncate_to_retained_prefix().unwrap();
+                retained
+                    .append_from(&codec, CAPABILITY, input, source_start, |_| Some(&binding))
+                    .unwrap();
+                retaining = false;
+            }
+            let position = retained.position();
+            assert!(!retained.retain_unchanged(range));
+            assert_eq!(retained.position(), position);
+            // The ordinary retained walk detects the suffix's new pairing and owns rebuilding.
+            assert!(!gather_planner(
+                &codec,
+                &binding,
+                &mut retained,
+                &[(1, &suffix, &[])],
+                retaining
+            ));
+
+            let mut fresh = CodecGatherWorkspace::default();
+            fresh.begin(&codec, 16).unwrap();
+            fresh
+                .append(&codec, CAPABILITY, input, |_| Some(&binding))
+                .unwrap();
+            fresh
+                .append(&codec, CAPABILITY, range_input(&suffix, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            assert_range_gather_equal(&retained, &fresh);
+            assert_eq!(retained.sources, fresh.sources);
+
+            // The authenticated one-owner case preserves the same suffix, including
+            // cases where source count changes but selected record count does not.
+            let mut preserved = CodecGatherWorkspace::default();
+            preserved.begin(&codec, 16).unwrap();
+            let start = preserved.position();
+            preserved
+                .append(&codec, CAPABILITY, range_input(before, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let owner = preserved.range_since(start);
+            let start = preserved.position();
+            preserved
+                .append(&codec, CAPABILITY, range_input(&suffix, &[]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            let suffix_range = preserved.range_since(start);
+            assert!(preserved.begin_retained(&codec, 16).unwrap());
+            super::super::work_attribution::reset();
+            let next = preserved
+                .replace_retained_owners(
+                    &codec,
+                    CAPABILITY,
+                    core::iter::once(Ok(RetainedGatherOwner {
+                        range: owner,
+                        input: input.into(),
+                        intervals: None,
+                        rows: RowChange::Any,
+                    })),
+                    |_| Some(&binding),
+                )
+                .unwrap();
+            if owner.record_end() - owner.record_start() == next.record_end() - next.record_start()
+            {
+                assert_ne!(before.len(), after.len());
+                assert_eq!(
+                    super::super::work_attribution::snapshot().gather_suffix_copy_bytes,
+                    0,
+                    "source-count change with equal record count leaves packed suffix bytes in place"
+                );
+                saw_equal_record_count = true;
+            }
+            assert_eq!(
+                suffix_range
+                    .shifted_after(owner, next)
+                    .unwrap()
+                    .record_end(),
+                preserved.glyphs.len()
+            );
+            assert!(preserved.finish_retained());
+            assert!(preserved.changed_output_intervals().is_none());
+            assert_eq!(
+                super::super::work_attribution::snapshot().gather_glyph_visits,
+                after.len()
+            );
+            // The retained suffix is unchanged: its authored masks are zero. The earlier
+            // fallback oracle omitted masks because its suffix was newly rebuilt.
+            fresh.begin(&codec, 16).unwrap();
+            fresh
+                .append(&codec, CAPABILITY, input, |_| Some(&binding))
+                .unwrap();
+            fresh
+                .append(&codec, CAPABILITY, range_input(&suffix, &[0; 2]), |_| {
+                    Some(&binding)
+                })
+                .unwrap();
+            assert_range_gather_equal(&preserved, &fresh);
+            assert_eq!(preserved.sources, fresh.sources);
+        }
+        assert!(saw_equal_record_count);
+    }
+
+    #[test]
+    fn seeded_range_edits_match_cold_gather_through_abort_and_retry() {
+        let codec = codec();
+        let binding = binding();
+        for mut seed in [1_u32, 0x1234_5678, 0x9e37_79b9, u32::MAX] {
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as usize
+            };
+            let mut accepted: Vec<Vec<LayoutGlyph>> = (0..4)
+                .map(|index| {
+                    vec![
+                        layout_glyph(index * 2 + 1, 0),
+                        layout_glyph(index * 2 + 2, 2),
+                    ]
+                })
+                .collect();
+            let mut next_id = 9;
+            let mut workspace = CodecGatherWorkspace::default();
+            let mut ranges = vec![None; accepted.len()];
+            workspace.begin(&codec, 16).unwrap();
+            for (index, glyphs) in accepted.iter().enumerate() {
+                let start = workspace.position();
+                workspace
+                    .append(&codec, CAPABILITY, range_input(glyphs, &[0; 3]), |_| {
+                        Some(&binding)
+                    })
+                    .unwrap();
+                ranges[index] = Some(workspace.range_since(start));
+            }
+            let mut cache_valid = true;
+            for step in 0..64 {
+                let edited = next() % accepted.len();
+                let mut candidate = accepted.clone();
+                let glyphs = &mut candidate[edited];
+                let changed = step % 4 != 3;
+                let replacement = layout_glyph(next_id, (next() % 3) as u32);
+                next_id += 1;
+                let mut edited_source = None;
+                match step % 4 {
+                    0 if !glyphs.is_empty() => {
+                        let index = next() % glyphs.len();
+                        glyphs[index] = replacement;
+                        edited_source = Some(index);
+                    }
+                    0 => glyphs.push(replacement),
+                    1 if glyphs.len() < 3 => {
+                        let index = next() % (glyphs.len() + 1);
+                        glyphs.insert(index, replacement);
+                    }
+                    1 => {
+                        glyphs[0] = replacement;
+                        edited_source = Some(0);
+                    }
+                    2 if !glyphs.is_empty() => {
+                        let index = next() % glyphs.len();
+                        glyphs.remove(index);
+                    }
+                    2 => glyphs.push(layout_glyph(replacement.stable_id, 2)),
+                    _ => {}
+                }
+                let masks_for = |index: usize| {
+                    let mut masks = [0; 3];
+                    if changed && index == edited {
+                        if let Some(source) = edited_source {
+                            masks[source] = ALL_SEMANTIC_CHANGES;
+                        } else {
+                            masks.fill(ALL_SEMANTIC_CHANGES);
+                        }
+                    }
+                    masks
+                };
+                // The first attempt is discarded on these steps. Its workspace and range
+                // metadata are scratch; retry must establish the cache by a full append.
+                let abort = step % 7 == 0;
+                for attempt in 0..=usize::from(abort) {
+                    let mut retaining =
+                        cache_valid && workspace.begin_retained(&codec, 16).unwrap();
+                    if !retaining {
+                        workspace.begin(&codec, 16).unwrap();
+                    }
+                    super::super::work_attribution::reset();
+                    let mut index = 0;
+                    let mut replaced = false;
+                    while index < candidate.len() {
+                        if retaining && !(changed && index == edited) {
+                            let end = if changed && index < edited {
+                                edited
+                            } else {
+                                candidate.len()
+                            };
+                            if ranges[index]
+                                .zip(ranges[end - 1])
+                                .is_some_and(|(first, last)| {
+                                    workspace.retain_unchanged(first.through(last))
+                                })
+                            {
+                                index = end;
+                                continue;
+                            }
+                        }
+                        let glyphs = &candidate[index];
+                        let start = workspace.position();
+                        let masks = masks_for(index);
+                        let input = range_input(glyphs, &masks);
+                        if retaining
+                            && index == edited
+                            && ranges[index].unwrap().source_count() != glyphs.len()
+                        {
+                            replaced = true;
+                            let old = ranges[index].unwrap();
+                            let next = workspace
+                                .replace_retained_owners(
+                                    &codec,
+                                    CAPABILITY,
+                                    core::iter::once(Ok(RetainedGatherOwner {
+                                        range: old,
+                                        input: input.into(),
+                                        intervals: None,
+                                        rows: RowChange::Any,
+                                    })),
+                                    |_| Some(&binding),
+                                )
+                                .unwrap();
+                            for range in &mut ranges[index + 1..] {
+                                *range = Some(range.unwrap().shifted_after(old, next).unwrap());
+                            }
+                            ranges[index] = Some(next);
+                            break;
+                        } else if retaining {
+                            let scope = (index == edited)
+                                .then_some(edited_source)
+                                .flatten()
+                                .map(|source| source..source + 1);
+                            if let RetainedGather::RebuildFrom(source_start) = workspace
+                                .append_retained_scoped(
+                                    &codec,
+                                    CAPABILITY,
+                                    input,
+                                    scope.as_ref().map(core::slice::from_ref),
+                                    |_| Some(&binding),
+                                )
+                                .unwrap()
+                            {
+                                workspace.truncate_to_retained_prefix().unwrap();
+                                workspace
+                                    .append_from(&codec, CAPABILITY, input, source_start, |_| {
+                                        Some(&binding)
+                                    })
+                                    .unwrap();
+                                retaining = false;
+                            }
+                        } else {
+                            workspace
+                                .append(&codec, CAPABILITY, input, |_| Some(&binding))
+                                .unwrap();
+                        }
+                        ranges[index] = Some(workspace.range_since(start));
+                        index += 1;
+                    }
+                    if retaining && !workspace.finish_retained() {
+                        workspace.truncate_to_retained_prefix().unwrap();
+                        retaining = false;
+                    }
+                    let work = super::super::work_attribution::snapshot();
+                    if abort && attempt == 1 {
+                        assert_eq!(
+                            work.gather_glyph_visits,
+                            candidate.iter().map(Vec::len).sum::<usize>()
+                        );
+                    } else if !changed {
+                        assert_eq!(work.gather_glyph_visits, 0);
+                    }
+                    if replaced {
+                        // The replacement first compares the owner's leading rows with its
+                        // accepted records; the first row that differs is read by that comparison
+                        // and again when it is gathered.
+                        let rows = candidate[edited].len();
+                        assert!(
+                            (rows..=rows + 1).contains(&work.gather_glyph_visits),
+                            "{} gather visits for {rows} rows",
+                            work.gather_glyph_visits
+                        );
+                    }
+
+                    // The oracle always appends from empty storage, never uses cached ranges,
+                    // and supplies the same final semantic deltas as the positioned producer.
+                    let mut cold = CodecGatherWorkspace::default();
+                    cold.begin(&codec, 16).unwrap();
+                    for (index, glyphs) in candidate.iter().enumerate() {
+                        let masks = masks_for(index);
+                        cold.append(&codec, CAPABILITY, range_input(glyphs, &masks), |_| {
+                            Some(&binding)
+                        })
+                        .unwrap();
+                    }
+                    assert_range_gather_equal(&workspace, &cold);
+                    assert_eq!(workspace.sources, cold.sources);
+                    assert_eq!(
+                        workspace
+                            .dirty_mask_ranges
+                            .iter()
+                            .flat_map(Clone::clone)
+                            .collect::<Vec<_>>(),
+                        workspace
+                            .semantic_change_masks
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(index, mask)| (*mask != 0).then_some(index))
+                            .collect::<Vec<_>>(),
+                    );
+                    match workspace.changed_output_intervals() {
+                        Some(intervals) => {
+                            assert!(retaining);
+                            assert_eq!(
+                                intervals.iter().flat_map(Clone::clone).collect::<Vec<_>>(),
+                                cold.semantic_change_masks
+                                    .iter()
+                                    .enumerate()
+                                    .filter_map(|(index, mask)| (*mask != 0).then_some(index))
+                                    .collect::<Vec<_>>(),
+                            );
+                        }
+                        None => assert!(!retaining || replaced),
+                    }
+                    cache_valid = !(abort && attempt == 0);
+                }
+                accepted = candidate;
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_mask_runs_coalesce_recordless_sources_and_clear_once() {
+        let codec = codec();
+        let binding = binding();
+        let glyphs = [
+            layout_glyph(1, 0),
+            layout_glyph(2, 2),
+            layout_glyph(3, 1),
+            layout_glyph(4, 0),
+            layout_glyph(5, 1),
+        ];
+        let mut input = range_input(
+            &glyphs,
+            &[
+                ALL_SEMANTIC_CHANGES,
+                0,
+                ALL_SEMANTIC_CHANGES,
+                0,
+                ALL_SEMANTIC_CHANGES,
+            ],
+        );
+        // This fixture has five source rows, so provide the producer's full columns.
+        input.semantic_f32 = &[&[0.0, 1.0, 2.0, 3.0, 4.0]];
+        input.semantic_u32 = &[&[100, 101, 102, 103, 104]];
+        let mut workspace = CodecGatherWorkspace::default();
+        workspace
+            .gather(&codec, CAPABILITY, input, |_| Some(&binding))
+            .unwrap();
+        assert_eq!(workspace.dirty_mask_ranges, [0..2, 3..4]);
+        let capacity = workspace.dirty_mask_ranges.capacity();
+        assert!(workspace.begin_retained(&codec, 5).unwrap());
+        assert!(workspace.dirty_mask_ranges.is_empty());
+        assert_eq!(workspace.semantic_change_masks, [0; 4]);
+        assert_eq!(workspace.dirty_mask_ranges.capacity(), capacity);
+        input.semantic_change_masks = &[0; 5];
+        assert_eq!(
+            workspace
+                .append_retained(&codec, CAPABILITY, input, |_| Some(&binding))
+                .unwrap(),
+            RetainedGather::Complete
+        );
+        assert!(workspace.dirty_mask_ranges.is_empty());
+        assert!(workspace.finish_retained());
+    }
 
     /// Gathers a whole retained plan the way `state::append_planner_gather` does, and reports whether
     /// the retained path survived to the end.
@@ -2272,7 +4216,7 @@ mod tests {
                 {
                     RetainedGather::Complete => {}
                     RetainedGather::RebuildFrom(source_start) => {
-                        workspace.truncate_to_retained_prefix();
+                        workspace.truncate_to_retained_prefix().unwrap();
                         workspace
                             .append_from(codec, CAPABILITY, input, source_start, |_| Some(binding))
                             .unwrap();
@@ -2286,7 +4230,7 @@ mod tests {
             }
         }
         if retaining && !workspace.finish_retained() {
-            workspace.truncate_to_retained_prefix();
+            workspace.truncate_to_retained_prefix().unwrap();
             retaining = false;
         }
         retaining
@@ -2323,17 +4267,12 @@ mod tests {
         let incremental_input = incremental_view.plan_input();
         let fresh_input = fresh_view.plan_input();
         assert_eq!(
-            incremental_input
-                .glyphs
-                .iter()
-                .map(|glyph| (glyph.stable_id, glyph.transform_id))
-                .collect::<Vec<_>>(),
-            fresh_input
-                .glyphs
-                .iter()
-                .map(|glyph| (glyph.stable_id, glyph.transform_id))
-                .collect::<Vec<_>>(),
-            "{label}: records"
+            incremental_input.glyphs, fresh_input.glyphs,
+            "{label}: complete records"
+        );
+        assert_eq!(
+            incremental_input.placement_slots, fresh_input.placement_slots,
+            "{label}: slots"
         );
         assert_eq!(
             incremental_input.f32_fields, fresh_input.f32_fields,
@@ -2342,6 +4281,10 @@ mod tests {
         assert_eq!(
             incremental_input.u32_fields, fresh_input.u32_fields,
             "{label}: u32 registers"
+        );
+        assert_eq!(
+            incremental.sources, fresh.sources,
+            "{label}: source identities"
         );
     }
 
@@ -2698,11 +4641,43 @@ mod tests {
             inline_extent: 12.0,
             block_start: 9.0,
             block_extent: 0.5,
+            baseline: 8.0,
+            glyph_start: 2,
+            glyph_end: 5,
             clip_id: 9,
             region_id: 9,
             flow_thread_id: 7,
             transform_index: 9,
         };
+        // A decoration program that declares the three lanes after the rectangle reads the
+        // record's baseline and the layout indices of its first and last glyph there.
+        let mut descriptor = base_descriptor();
+        descriptor.capability_sets[0].flags = CAP_STORAGE_BUFFERS | CAP_ORDERED_DIRECT;
+        let mut wide = descriptor.programs[0].clone();
+        wide.primitive_kind = 2;
+        wide.technique = TechniqueId(99);
+        wide.variant = 0;
+        wide.id = ProgramId(9);
+        wide.resource_kind_mask = 0;
+        wide.f32_input_count = 7;
+        for field in 1..4 {
+            wide.inputs.insert(4, InputSource::semantic(field));
+        }
+        descriptor.programs.push(wide);
+        let wide = ValidatedCodec::new(descriptor).unwrap();
+        let mut wide_workspace = CodecGatherWorkspace::default();
+        wide_workspace.begin(&wide, 4).unwrap();
+        assert!(
+            wide_workspace
+                .append_decorations(&wide, CAPABILITY, &[record], 3, 5, DecorationPass::Under)
+                .unwrap()
+        );
+        let facts = wide_workspace.view();
+        assert_eq!(facts.f32_fields[0][0], 4.0);
+        assert_eq!(facts.f32_fields[4][0], 8.0);
+        assert_eq!(facts.f32_fields[5][0], 2.0);
+        assert_eq!(facts.f32_fields[6][0], 5.0);
+
         let decorated = codec_with_decorations();
         let mut workspace = CodecGatherWorkspace::default();
         workspace.begin(&decorated, 4).unwrap();
@@ -2794,6 +4769,9 @@ mod tests {
             inline_extent: 12.0,
             block_start: 9.0,
             block_extent: 0.5,
+            baseline: 8.0,
+            glyph_start: 2,
+            glyph_end: 5,
             clip_id: 9,
             region_id: 9,
             flow_thread_id: 7,

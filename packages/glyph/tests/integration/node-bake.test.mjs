@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -367,6 +367,50 @@ test('direct bake writes and checks a glyph-name lookup for its selected Unicode
   assert.equal(await readFile(glyphMap, 'utf8'), '{}\n');
 });
 
+test('a Unicode subset of a CFF font keeps its outlines', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-cff-subset-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = fileURLToPath(
+    new URL('../../../../benches/fixtures/fonts/dancing-script-3.000/DancingScript-Regular.otf', import.meta.url),
+  );
+  const output = join(root, 'dancing.font.glb');
+  const bake = captureIo();
+  assert.equal(
+    await runCli(
+      ['bake', '--input', input, '--output', output, '--unicodes', 'U+0020-007E', '--bitmap', '16'],
+      bake.io,
+    ),
+    0,
+    bake.stderr(),
+  );
+  assert.ok((await readFile(output)).byteLength > 0);
+});
+
+test('the CLI check reports a missing output or glyph map as stale without baking', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-check-missing-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'fa-solid-900.ttf');
+  const output = join(root, 'icons.font.glb');
+  const glyphMap = join(root, 'icons.json');
+  await writeFile(input, await readFile(iconFontUrl));
+  const argv = ['bake', '--input', input, '--output', output, '--unicodes', 'U+F0AC', '--bitmap', '16'];
+
+  const missingFont = captureIo();
+  assert.equal(await runCli([...argv, '--check'], missingFont.io), 1);
+  assert.match(missingFont.stderr(), /^STALE_OUTPUT: no font exists at the requested output/);
+  assert.doesNotMatch(missingFont.stderr(), /ENOENT|\n\s+at /);
+
+  assert.equal(await runCli(argv, captureIo().io), 0);
+  const missingMap = captureIo();
+  assert.equal(await runCli([...argv, '--glyph-map', glyphMap, '--check'], missingMap.io), 1);
+  assert.match(missingMap.stderr(), /^STALE_GLYPH_MAP: no glyph map exists at the requested path/);
+  await assert.rejects(readFile(glyphMap), { code: 'ENOENT' }, 'a check never writes');
+
+  const yes = captureIo();
+  assert.equal(await runCli([...argv, '--yes'], yes.io), 2, 'the CLI never prompts, so --yes is not an option');
+  assert.match(yes.stderr(), /^Unknown argument: --yes/);
+});
+
 test('glyph-map aliases fail before either direct bake output is published', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-map-alias-cli-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -477,6 +521,114 @@ test('rejects a lying plugin descriptor before calling its baker or publishing o
   await assert.rejects(readFile(output), { code: 'ENOENT' });
 });
 
+test('the CLI prints a font the baker cannot parse as one reason line', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-invalid-font-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'not-a-font.ttf');
+  const output = join(root, 'not-a-font.font.glb');
+  await writeFile(input, 'not a font\n');
+
+  const invalid = captureIo();
+  assert.equal(await runCli(['bake', '--input', input, '--output', output, '--bitmap', '16'], invalid.io), 1);
+  assert.equal(invalid.stdout(), '');
+  assert.match(invalid.stderr(), /^INVALID_FONT: failed to parse font face 0: [^\n]+\n$/);
+  await assert.rejects(readFile(output), { code: 'ENOENT' }, 'a failed bake publishes nothing');
+});
+
+// Permission bits do not bind root, and Windows has no POSIX modes.
+const permissionsEnforced = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+test('the CLI prints an input it cannot read as one reason line', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-unreadable-input-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = join(root, 'out.font.glb');
+  const missing = join(root, 'missing.ttf');
+  const locked = join(root, 'locked.ttf');
+  await writeFile(locked, await readFile(iconFontUrl));
+  await chmod(locked, 0o000);
+
+  const cases = [
+    [missing, 'no such file or directory'],
+    [root, 'it is not a file'],
+    ...(permissionsEnforced ? [[locked, 'permission denied']] : []),
+  ];
+  for (const [input, problem] of cases) {
+    const bake = captureIo();
+    assert.equal(await runCli(['bake', '--input', input, '--output', output, '--bitmap', '16'], bake.io), 1, input);
+    assert.equal(bake.stdout(), '');
+    assert.equal(bake.stderr(), `INPUT_UNREADABLE: cannot read the font input: ${problem} (${input})\n`);
+  }
+  await assert.rejects(readFile(output), { code: 'ENOENT' }, 'a failed bake publishes nothing');
+
+  const glyphs = captureIo();
+  assert.equal(await runCli(['glyphs', missing], glyphs.io), 1);
+  assert.equal(
+    glyphs.stderr(),
+    `INPUT_UNREADABLE: cannot read the font input: no such file or directory (${missing})\n`,
+  );
+});
+
+test('the CLI prints an output it cannot write as one reason line', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-unwritable-output-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'fa-solid-900.ttf');
+  await writeFile(input, await readFile(iconFontUrl));
+  const argv = ['bake', '--input', input, '--unicodes', 'U+F0AC', '--bitmap', '16'];
+
+  // A regular file where the output's directory should be.
+  const underFile = join(input, 'icons.font.glb');
+  const notDirectory = captureIo();
+  assert.equal(await runCli([...argv, '--output', underFile], notDirectory.io), 1);
+  assert.equal(
+    notDirectory.stderr(),
+    `OUTPUT_UNWRITABLE: cannot write the output: a parent path is not a directory (${underFile})\n`,
+  );
+
+  if (permissionsEnforced) {
+    const readOnly = join(root, 'read-only');
+    await mkdir(readOnly);
+    await chmod(readOnly, 0o555);
+    const output = join(readOnly, 'icons.font.glb');
+    for (const extra of [[], ['--glyph-map', join(root, 'icons.json')]]) {
+      const denied = captureIo();
+      assert.equal(await runCli([...argv, '--output', output, ...extra], denied.io), 1, extra.join(' '));
+      assert.equal(denied.stderr(), `OUTPUT_UNWRITABLE: cannot write the output: permission denied (${output})\n`);
+      assert.deepEqual(await readdir(readOnly), [], 'nothing is left behind');
+    }
+    // A directory the bake would have to create is named.
+    const nested = join(readOnly, 'fonts', 'icons.font.glb');
+    const directory = captureIo();
+    assert.equal(await runCli([...argv, '--output', nested], directory.io), 1);
+    assert.equal(
+      directory.stderr(),
+      `OUTPUT_UNWRITABLE: cannot write the output: permission denied at ${join(readOnly, 'fonts')} (${nested})\n`,
+    );
+  }
+});
+
+test('a file-system failure outside the paths the CLI was given keeps its stack', async (t) => {
+  if (process.platform === 'win32') return t.skip('os.tmpdir() reads TEMP, not TMPDIR, on Windows');
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-internal-failure-cli-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'fa-solid-900.ttf');
+  const output = join(root, 'icons.font.glb');
+  await writeFile(input, await readFile(iconFontUrl));
+  const argv = ['bake', '--input', input, '--output', output, '--unicodes', 'U+F0AC', '--bitmap', '16'];
+  assert.equal(await runCli(argv, captureIo().io), 0);
+
+  // A check stages its rebuild in the system temporary directory, which no argument names.
+  const temporary = process.env.TMPDIR;
+  process.env.TMPDIR = join(root, 'no-such-temporary-directory');
+  const check = captureIo();
+  try {
+    assert.equal(await runCli([...argv, '--check'], check.io), 1);
+  } finally {
+    if (temporary === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = temporary;
+  }
+  assert.match(check.stderr(), /^Error: ENOENT: no such file or directory, mkdtemp [^\n]+\n\s+at /);
+});
+
 test('CLI help and malformed arguments are deterministic and side-effect free', async () => {
   const help = captureIo();
   assert.equal(await runCli(['--help'], help.io), 0);
@@ -524,12 +676,16 @@ test('the CLI surfaces font-provided icon names as JSON and reusable Unicode set
   const unicodeSet = captureIo();
   assert.equal(
     await runCli(
-      ['glyphs', fileURLToPath(iconFontUrl), '--name', 'globe', '--name', 'earth-americas', '--unicode-set'],
+      ['glyphs', fileURLToPath(iconFontUrl), '--name=globe', '--name', 'earth-americas', '--unicode-set'],
       unicodeSet.io,
     ),
     0,
   );
   assert.equal(unicodeSet.stdout(), 'U+F0AC,U+F57D,U+1F30E,U+1F310\n');
+
+  const flagValue = captureIo();
+  assert.equal(await runCli(['glyphs', fileURLToPath(iconFontUrl), '--json=true'], flagValue.io), 2);
+  assert.match(flagValue.stderr(), /^--json does not take a value/);
 });
 
 async function projectFixture(secondStrike = 16, options = {}) {

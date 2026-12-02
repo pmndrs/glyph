@@ -79,6 +79,8 @@ async function render(): Promise<TargetV1MtsdfResult> {
       camera,
       target,
       text,
+      // Trimmed quads placed through per-glyph matrices may move an edge sample to the adjacent byte.
+      { channelDelta: 1, sparseChannels: text.measure().glyphCount * 3 },
     );
     const firstDraw = v1GlyphDraw(rootDraws(scene));
     if (firstDraw === undefined) throw new Error('target-v1 MTSDF created no draw');

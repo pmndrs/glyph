@@ -1,0 +1,45 @@
+# glyph layout oracle reference v1
+case feature-ellipsis-3-lines-arabic
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 5b3a111553d413f4
+stage text identity 1 39af7160bee6b18c
+stage unicode value 6 ef3a10f4e434595d
+stage bidi value 8 af0e549dc355ed1f
+stage style value 26 97310a081f23d310
+stage shaping_run value 5 2a2ab56d69b0ec95
+stage shape value 14 ccc84c9d892ecf3f
+stage cluster value 29 05e90e5e3e7fcd97
+stage cluster identity 4 4a4d1c81be2f2d3b
+stage cluster repr 11 335a15ce5aa3ef4d
+stage run_local repr 16 01f1c13c9fd9e69e
+stage flow value 36 721d03b659f950f5
+stage boundary value 28 91ac508c3627920a
+stage boundary identity 1 2b10b8e08cf24c5c
+stage positioned identity 4 4ca3e4768f7f5f9d
+stage positioned value 20 44e28c0d6eb4f7b1
+stage positioned repr 37 3e7677a29420b4d2
+stage public value 13 ac13dd82fd8a29f8
+stage public identity 1 d82b93833a60c211
+stage view identity 4 06b2546cc3c8e83e
+stage view value 40 299c0a1420b0cd05
+stage wire wire 1 5219d95bb80c0209
+stage gather identity 7 5e5596def4c2cc26
+stage gather value 36 113bb362e810e9b8
+stage gpu identity 2 6c51211ce1109553
+stage gpu value 3 49ab2d105a1c906e
+step 01 delete 8 at 719 + insert SpacedWord (6 units) at 2679
+class value 266 2f8e4b75bd9074f6
+class identity 24 5e885862366446ff
+class repr 64 299aabc46b1227cc
+class wire 1 48b5558b5439520b
+step 02 insert HardBreak (1 units) at 539 + max lines 12 + width 865 + width 694.5
+class value 266 a4dcfbf45eed19ba
+class identity 24 77533438d170ad31
+class repr 64 429d3283344602c3
+class wire 1 818807fc5ef16f2b
+step 03 add span 1953..1964
+class value 266 ca5ad7b66e08c768
+class identity 24 77533438d170ad31
+class repr 64 429d3283344602c3
+class wire 1 917eaa9b7972e4b7

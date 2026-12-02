@@ -2,7 +2,7 @@ import { RasterKtxValidationError, validateNativeKtx2, type NativeKtx2Format } f
 import { DENSE_GLYPH_RECORD_STRIDE, DenseGlyphRecordError, validateDenseGlyphRecordTable } from './raster-records.js';
 import type { JsonValue, RasterDecodeArtifact } from '../raster.js';
 
-export { ABSENT_GLYPH_PAGE, DENSE_GLYPH_RECORD_STRIDE } from './raster-records.js';
+export { DENSE_GLYPH_RECORD_STRIDE } from './raster-records.js';
 
 export interface RasterAtlasPage {
   readonly width: number;
@@ -57,7 +57,9 @@ export function decodeEmbeddedLosslessAtlasPage(
     }
     throw error;
   }
-  return { width, height, bytes: levelData.slice() };
+  // A view of the loaded artifact: the font retains those bytes for as long as its decoded data, and nothing
+  // writes to a page. Copying here cost one full atlas per load.
+  return { width, height, bytes: levelData };
 }
 
 export function validateDenseGlyphRecords(

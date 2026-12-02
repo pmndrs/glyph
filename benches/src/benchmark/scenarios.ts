@@ -1,6 +1,6 @@
 import type { BenchmarkScenario } from './contracts';
 import { ADVANCED_SHAPING_CASES } from '../workloads/advanced-shaping/scene';
-const ADVANCED_SHAPING_HASH = 'f718256d';
+const ADVANCED_SHAPING_HASH = 'b5471a88';
 const UPDATED_EXTERNAL_RASTER_GLYPHS = 13;
 
 function deterministicValidation(hashes: readonly string[]): string {
@@ -186,9 +186,10 @@ function slugTextValidation(values: readonly import('./contracts').BenchmarkMeas
       !finitePositive(metrics.slugHeaderBytes) ||
       !finitePositive(metrics.slugReferenceBytes) ||
       !finitePositive(metrics.slugResourceBytes) ||
-      // GPU bytes below the decoded resource total means the renderer dropped a page rather than repacking one.
+      // The header grid is uploaded whole; band curves become resident as glyphs are drawn, so GPU bytes below the
+      // headers mean the renderer dropped a page.
       !finitePositive(metrics.slugGpuBytes) ||
-      metrics.slugGpuBytes < metrics.slugResourceBytes ||
+      metrics.slugGpuBytes < metrics.slugHeaderBytes ||
       metrics.renderTargetGpuBytes !== value.outputBytes ||
       !finiteNonnegative(metrics.fontLoadMs) ||
       !finiteNonnegative(metrics.firstDrawMs) ||
@@ -325,7 +326,8 @@ function advancedShapingValidation(values: readonly import('./contracts').Benchm
     const metrics = value.metrics;
     if (
       value.hash !== ADVANCED_SHAPING_HASH ||
-      value.outputBytes !== 17_362 ||
+      // Each timeline opens on an empty frame, which is one empty line: six 4-byte line records each.
+      value.outputBytes !== 17_482 ||
       metrics?.caseCount !== ADVANCED_SHAPING_CASES.length ||
       metrics.frameCount !== frameCount ||
       metrics.finalFrameCount !== ADVANCED_SHAPING_CASES.length ||

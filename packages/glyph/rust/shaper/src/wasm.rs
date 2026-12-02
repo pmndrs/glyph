@@ -1,4 +1,5 @@
-use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
+use crate::cold_growth::ColdGrowth as _;
+use alloc::{boxed::Box, vec::Vec};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{
@@ -7,23 +8,132 @@ use crate::{
     STATUS_REGISTRATION_IN_USE, STATUS_RESULT_TOO_LARGE, STATUS_REVISION_CONFLICT,
     STATUS_ROOT_CONFLICT, STATUS_ROOT_MISSING, ShaperRegistry,
     engine::{
-        EngineError, FrameFault, TextEngine,
+        EngineError, FrameFault, MeasuredParagraphs, ParagraphSource, PreparationTarget,
+        TextEngine,
         codec::CapabilitySetId,
         codec_wire::parse_codec,
+        editing::{
+            Editing, Rect,
+            wire::{TextQueryResult, unit_from_wire},
+        },
         font_binding_wire::parse_font_binding,
         frame::RootRevision,
         frame_wire::parse_update_request,
-        layout_borrow::BorrowedLayoutDescriptor,
+        layout_borrow::{BORROWED_GLYPH_CAPACITY, BorrowedLayoutDescriptor},
         render_plan_compiler::RenderPlanCompilerError,
         render_plan_wire::{publication_layout, query_layout},
-        transport::{FrameTransport, UpdateBatchResult, UpdateBatchTransport},
+        transport::{FailureInfo, FrameTransport, UpdateBatchResult, UpdateBatchTransport},
     },
-    outline::{GlyphOutline, OutlineError},
 };
 
-#[cfg(target_arch = "wasm32")]
+type TextQueries<'a> = Editing<ParagraphSource<'a>>;
+
+#[cfg(feature = "diagnostic-live-memory")]
+#[path = "diagnostic_live_memory.rs"]
+mod diagnostic_live_memory;
+
+#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
 #[global_allocator]
-static ALLOCATOR: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
+static ALLOCATOR: OutOfLineTalc = OutOfLineTalc(talc::wasm::new_wasm_dynamic_allocator());
+
+/// Talc behind one out-of-line `alloc` and `dealloc`. Talc marks both `#[inline]`, so every drop
+/// of an owned buffer carried its own copy of the free path (about 690 sites).
+#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+struct OutOfLineTalc(talc::wasm::WasmDynamicTalc);
+
+#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+// SAFETY: every method forwards unchanged to Talc's own `GlobalAlloc` implementation.
+unsafe impl core::alloc::GlobalAlloc for OutOfLineTalc {
+    #[inline(never)]
+    unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract, which Talc requires.
+        unsafe { self.0.alloc(layout) }
+    }
+
+    #[inline(never)]
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: core::alloc::Layout) {
+        // SAFETY: the caller upholds `GlobalAlloc::dealloc`'s contract, which Talc requires.
+        unsafe { self.0.dealloc(pointer, layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: core::alloc::Layout) -> *mut u8 {
+        // SAFETY: the caller upholds `GlobalAlloc::alloc_zeroed`'s contract, which Talc requires.
+        unsafe { self.0.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(
+        &self,
+        pointer: *mut u8,
+        layout: core::alloc::Layout,
+        new_size: usize,
+    ) -> *mut u8 {
+        // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract, which Talc requires.
+        unsafe { self.0.realloc(pointer, layout, new_size) }
+    }
+}
+
+#[cfg(feature = "diagnostic-live-memory")]
+#[global_allocator]
+static ALLOCATOR: diagnostic_live_memory::DiagnosticAllocator =
+    diagnostic_live_memory::DiagnosticAllocator::new();
+
+// The record is written into an exact caller-owned request allocation. No temporary allocation
+// or generated ABI contract enters the shipping feature-off module.
+#[cfg(feature = "diagnostic-live-memory")]
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_snapshot(pointer: u32, length: u32) -> u32 {
+    use diagnostic_live_memory::RECORD_BYTES;
+    if length != RECORD_BYTES as u32 {
+        return STATUS_INVALID_REQUEST;
+    }
+    with_state(|state| {
+        let Some(output) = state
+            .allocations
+            .iter_mut()
+            .find(|entry| entry.pointer == pointer && entry.requested_length == length)
+        else {
+            return STATUS_INVALID_REQUEST;
+        };
+        diagnostic_live_memory::snapshot(&mut output.bytes);
+        STATUS_OK
+    })
+}
+
+#[cfg(feature = "diagnostic-live-memory")]
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_reset_window() {
+    diagnostic_live_memory::reset_window();
+}
+
+// A real Talc-backed alloc/realloc/dealloc exercise with no caller-supplied pointer.
+#[cfg(feature = "diagnostic-live-memory")]
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_probe_sequence() -> u32 {
+    use core::alloc::{GlobalAlloc, Layout};
+    let small = match Layout::from_size_align(16, 8) {
+        Ok(layout) => layout,
+        Err(_) => return STATUS_INVALID_REQUEST,
+    };
+    let large = match Layout::from_size_align(32, 8) {
+        Ok(layout) => layout,
+        Err(_) => return STATUS_INVALID_REQUEST,
+    };
+    // SAFETY: each pointer is produced by this allocator with the matching layout. The old
+    // pointer remains owned on realloc failure; the replacement is released exactly once.
+    unsafe {
+        let pointer = ALLOCATOR.alloc(small);
+        if pointer.is_null() {
+            return STATUS_RESULT_TOO_LARGE;
+        }
+        let grown = ALLOCATOR.realloc(pointer, small, large.size());
+        if grown.is_null() {
+            ALLOCATOR.dealloc(pointer, small);
+            return STATUS_RESULT_TOO_LARGE;
+        }
+        ALLOCATOR.dealloc(grown, large);
+    }
+    STATUS_OK
+}
 
 const MAX_REQUEST_ALLOCATION_BYTES: u32 = 64 * 1024 * 1024;
 
@@ -146,7 +256,7 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_register_font_stack(
             return STATUS_INVALID_REQUEST;
         };
         let mut fonts = Vec::new();
-        if fonts.try_reserve_exact(count as usize).is_err() {
+        if fonts.try_reserve_exact_cold(count as usize).is_err() {
             return STATUS_RESULT_TOO_LARGE;
         }
         for bytes in bytes.chunks_exact(4) {
@@ -317,6 +427,19 @@ pub extern "C" fn pmndrs_glyph_engine_reserve_root(
             return engine_status(error);
         }
         0
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_reset_root(handle: u32) -> u32 {
+    with_state(|state| {
+        if !state.frames.contains_key(&handle) {
+            return STATUS_ROOT_MISSING;
+        }
+        match state.engine.reset_root(handle) {
+            Ok(()) => 0,
+            Err(error) => engine_status(error),
+        }
     })
 }
 
@@ -770,7 +893,7 @@ fn update(
         );
     }
     if !state.frames.contains_key(&root_id) {
-        let _ = state.engine.abort_update(prepared);
+        let _ = state.engine.invalidate_after_publication_failure(prepared);
         return 0;
     }
     let capacity = if grow_output {
@@ -869,6 +992,13 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_glyphs(
             .chunks_exact(4)
             .map(|bytes| u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
             .collect();
+        if let Err(error) =
+            state
+                .engine
+                .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
+        {
+            return publish_engine_failure(state, root_id, revision, error);
+        }
         let plan = match state.engine.copy_glyphs(
             root_id,
             paragraph_id,
@@ -922,6 +1052,13 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_decorations(
             Ok(revision) => revision,
             Err(_) => return 0,
         };
+        if let Err(error) =
+            state
+                .engine
+                .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
+        {
+            return publish_engine_failure(state, root_id, revision, error);
+        }
         let plan =
             match state
                 .engine
@@ -959,6 +1096,7 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_copy_decorations(
     })
 }
 
+/// Prepares one paragraph for a read and stages its requested semantic views.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pmndrs_glyph_engine_measure_paragraph(
     root_id: u32,
@@ -967,76 +1105,187 @@ pub unsafe extern "C" fn pmndrs_glyph_engine_measure_paragraph(
     paragraph_id: u32,
 ) -> u32 {
     with_state(|state| {
-        let revision = match state.engine.root_revision(root_id) {
-            Ok(revision) => revision,
-            Err(_) => return 0,
+        prepare(
+            state,
+            root_id,
+            Some(request_offset as usize),
+            request_len,
+            Some(paragraph_id),
+        )
+    })
+}
+
+/// Prepares every paragraph each listed root carries input for, without publishing.
+///
+/// Entries use the update-batch arena and layout: each names a root whose request arena already
+/// holds `request_length` bytes, and receives that root's result pointer and status. One root's
+/// failure leaves the other roots prepared.
+///
+/// After its request, from the next 4-byte boundary, each arena holds a `u32` count and that many
+/// ascending `u32` paragraph ids: the paragraphs whose summary is serialized when the request
+/// asks for measurement views. A count of `u32::MAX` serializes every prepared paragraph.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pmndrs_glyph_engine_prepare_batch(
+    entries_pointer: u32,
+    count: u32,
+) -> u32 {
+    with_state(|state| {
+        let mut batch = core::mem::take(&mut state.update_batch);
+        let status = batch.process(
+            entries_pointer as usize,
+            count,
+            |root_id, request_length| {
+                let result_pointer = prepare(state, root_id, None, request_length, None);
+                let status = if result_pointer == 0 {
+                    STATUS_ROOT_MISSING
+                } else {
+                    state
+                        .frames
+                        .get(&root_id)
+                        .and_then(|transport| transport.result_status(result_pointer as usize))
+                        .unwrap_or(STATUS_INVALID_REQUEST)
+                };
+                UpdateBatchResult {
+                    result_pointer,
+                    status,
+                }
+            },
+        );
+        state.update_batch = batch;
+        status
+    })
+}
+
+fn prepare(
+    state: &mut WasmState,
+    root_id: u32,
+    request_pointer: Option<usize>,
+    request_len: u32,
+    queried_paragraph: Option<u32>,
+) -> u32 {
+    let revision = match state.engine.root_revision(root_id) {
+        Ok(revision) => revision,
+        Err(_) => return 0,
+    };
+    let request = {
+        let Some(transport) = state.frames.get(&root_id) else {
+            return 0;
         };
-        let request = {
-            let Some(transport) = state.frames.get(&root_id) else {
-                return 0;
-            };
-            let bytes = match transport.request_at(request_offset as usize, request_len) {
-                Ok(bytes) => bytes,
-                Err(status) => {
-                    return publish_failure(state, root_id, revision, status, request_len, 0);
-                }
-            };
-            match parse_update_request(bytes, root_id) {
-                Ok(request) => request,
-                Err(status) => {
-                    return publish_failure(state, root_id, revision, status, 0, 0);
-                }
+        let request_bytes = match request_pointer {
+            Some(pointer) => transport.request_at(pointer, request_len),
+            None => transport.request_at_current(request_len),
+        };
+        let bytes = match request_bytes {
+            Ok(bytes) => bytes,
+            Err(status) => {
+                return publish_failure(state, root_id, revision, status, request_len, 0);
             }
         };
-        let measured = match state.engine.measure_paragraph_with_shaper(
-            &mut state.registry,
-            request,
-            paragraph_id,
-        ) {
-            Ok(measured) => measured,
+        match parse_update_request(bytes, root_id) {
+            Ok(request) => request,
+            Err(status) => {
+                return publish_failure(state, root_id, revision, status, 0, 0);
+            }
+        }
+    };
+    // A read names its paragraph. A batch states after its request which summaries it wants.
+    let target = match queried_paragraph {
+        Some(paragraph_id) => PreparationTarget::One(paragraph_id),
+        None => {
+            let interest = state
+                .frames
+                .get(&root_id)
+                .ok_or(EngineError::RootMissing)
+                .and_then(|transport| {
+                    transport
+                        .request_trailer(request_len)
+                        .map_err(|_| EngineError::InvalidRequest)
+                })
+                .and_then(MeasuredParagraphs::parse_batch);
+            match interest {
+                Ok((interest, prior)) => PreparationTarget::Dirty(interest, prior),
+                Err(error) => return publish_engine_failure(state, root_id, revision, error),
+            }
+        }
+    };
+    let prepared =
+        match state
+            .engine
+            .prepare_paragraphs_with_shaper(&mut state.registry, request, target)
+        {
+            Ok(prepared) => prepared,
             Err(error) => {
                 return publish_engine_failure(state, root_id, revision, error);
             }
         };
-        let staged = match state.engine.measured_semantic_views(measured) {
-            Ok(semantic_views) => match query_layout(semantic_views) {
-                Ok(layout) if layout.byte_length > request.limits.max_output_bytes => Err((
-                    STATUS_RESULT_TOO_LARGE,
-                    FrameFault::default(),
-                    layout.byte_length,
-                )),
-                Ok(layout) => state
-                    .frames
-                    .get_mut(&root_id)
-                    .ok_or(STATUS_ROOT_MISSING)
-                    .and_then(|transport| {
-                        transport.ensure_publish_capacity(layout.byte_length)?;
-                        transport.stage_query(root_id, revision, semantic_views)
-                    })
-                    .map_err(|status| (status, FrameFault::default(), layout.byte_length)),
-                Err(status) => Err((status, FrameFault::default(), 0)),
-            },
-            Err(error) => Err((engine_status(error), error.fault(), 0)),
+    let measured = prepared.witness;
+    if let Some((paragraph_id, error)) = prepared.refused {
+        // One paragraph was refused and reset. Whatever the request prepared before it commits;
+        // the answer names the paragraph and says the root itself is intact.
+        return match state.engine.commit_measure(measured) {
+            Ok(_) => publish_attributed_failure(
+                state,
+                root_id,
+                revision,
+                engine_status(error),
+                FrameFault {
+                    paragraph_id,
+                    ..error.fault()
+                },
+                0,
+                0,
+                crate::engine::frame::RESULT_FLAG_PARAGRAPH_REFUSED,
+            ),
+            Err(error) => publish_engine_failure(state, root_id, revision, error),
         };
-        match staged {
-            Ok(pointer) => u32::try_from(pointer).unwrap_or(0),
-            Err((status, fault, required_result_capacity)) => {
-                // A query the caller only observes as failed must not leave an
-                // adoptable transaction behind; the reported watermark lets the
-                // host reserve and retry exactly like an update.
-                let _ = state.engine.abort_measure(measured);
-                publish_attributed_failure(
-                    state,
-                    root_id,
-                    revision,
-                    status,
-                    fault,
-                    0,
-                    required_result_capacity,
-                )
-            }
+    }
+    // A batch sizes its own result arena; a read reports the capacity it needs instead.
+    let grow_output = queried_paragraph.is_none();
+    let staged = match state.engine.measured_semantic_views(measured) {
+        Ok(semantic_views) => match query_layout(semantic_views) {
+            Ok(layout) if layout.byte_length > request.limits.max_output_bytes => Err((
+                STATUS_RESULT_TOO_LARGE,
+                FrameFault::default(),
+                layout.byte_length,
+            )),
+            Ok(layout) => state
+                .frames
+                .get_mut(&root_id)
+                .ok_or(STATUS_ROOT_MISSING)
+                .and_then(|transport| {
+                    if grow_output {
+                        transport.reserve_publish_capacity(layout.byte_length)?;
+                    } else {
+                        transport.ensure_publish_capacity(layout.byte_length)?;
+                    }
+                    transport.stage_query(root_id, revision, semantic_views)
+                })
+                .map_err(|status| (status, FrameFault::default(), layout.byte_length)),
+            Err(status) => Err((status, FrameFault::default(), 0)),
+        },
+        Err(error) => Err((engine_status(error), error.fault(), 0)),
+    };
+    match staged {
+        Ok(pointer) => match state.engine.commit_measure(measured) {
+            Ok(_) => u32::try_from(pointer).unwrap_or(0),
+            Err(error) => publish_engine_failure(state, root_id, revision, error),
+        },
+        Err((status, fault, required_result_capacity)) => {
+            // The output was not delivered, so discard the derived root. The caller
+            // sees this failure and can make an explicit next request after reserving.
+            let _ = state.engine.invalidate_after_measure_failure(measured);
+            publish_attributed_failure(
+                state,
+                root_id,
+                revision,
+                status,
+                fault,
+                0,
+                required_result_capacity,
+                0,
+            )
         }
-    })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -1045,6 +1294,13 @@ pub extern "C" fn pmndrs_glyph_engine_borrow_paragraph_layout(
     paragraph_id: u32,
 ) -> u32 {
     with_state(|state| {
+        if state
+            .engine
+            .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
+            .is_err()
+        {
+            return 0;
+        }
         let glyph_count = match state
             .engine
             .borrowed_paragraph_layout(root_id, paragraph_id)
@@ -1067,71 +1323,174 @@ pub extern "C" fn pmndrs_glyph_engine_borrow_paragraph_layout(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_engine_borrow_paragraph_glyph(
+pub extern "C" fn pmndrs_glyph_engine_borrow_paragraph_glyphs(
     root_id: u32,
     paragraph_id: u32,
     generation: u32,
-    glyph_index: u32,
+    start: u32,
+    count: u32,
 ) -> u32 {
     with_state(|state| {
+        let Some(end) = start.checked_add(count) else {
+            return 0;
+        };
         if !state
             .borrowed_layout
             .matches(root_id, paragraph_id, generation)
-            || glyph_index >= state.borrowed_layout.glyph_count
+            || count == 0
+            || count as usize > BORROWED_GLYPH_CAPACITY
+            || end > state.borrowed_layout.glyph_count
         {
             return 0;
         }
-        state.borrowed_glyph =
-            match state
-                .engine
-                .borrowed_paragraph_glyph(root_id, paragraph_id, glyph_index as usize)
-            {
-                Ok(glyph) => glyph,
-                Err(_) => return 0,
-            };
-        u32::try_from(core::ptr::addr_of!(state.borrowed_glyph) as usize).unwrap_or(0)
+        let (engine, borrowed_glyphs) = (&state.engine, &mut state.borrowed_glyphs);
+        if borrowed_glyphs.len() < count as usize {
+            let additional = count as usize - borrowed_glyphs.len();
+            if borrowed_glyphs.try_reserve_cold(additional).is_err() {
+                return 0;
+            }
+            borrowed_glyphs.resize(count as usize, crate::engine::SemanticGlyph::default());
+        }
+        if engine
+            .borrowed_paragraph_glyphs(
+                root_id,
+                paragraph_id,
+                start as usize,
+                &mut borrowed_glyphs[..count as usize],
+            )
+            .is_err()
+        {
+            return 0;
+        }
+        u32::try_from(borrowed_glyphs.as_ptr() as usize).unwrap_or(0)
     })
 }
 
-/// Decodes one glyph from an outline SFNT in an owned allocation. The encoded words, aligned to 4
-/// bytes, stay readable through the pointer and byte-length exports until the next decode.
+/// Where every editing query writes its answer: one `TextQueryResult`, at an address that
+/// holds for the life of the instance.
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_glyph_outline(
-    sfnt_pointer: u32,
-    sfnt_length: u32,
-    glyph_id: u32,
+pub extern "C" fn pmndrs_glyph_engine_text_query_ptr() -> u32 {
+    with_state(|state| u32::try_from(core::ptr::addr_of!(state.text_query) as usize).unwrap_or(0))
+}
+
+/// The rectangles of the last range query, `TextQueryResult.end` of them. The address holds
+/// until the next range query.
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_text_rects_ptr() -> u32 {
+    with_state(|state| u32::try_from(state.text_rects.as_ptr() as usize).unwrap_or(0))
+}
+
+/// Runs one editing query over a paragraph's prepared layout and returns its status. A word or
+/// sentence query fills the paragraph's boundary lane first; nothing else writes.
+fn text_query(
+    root_id: u32,
+    paragraph_id: u32,
+    unit: Option<u32>,
+    query: impl FnOnce(&TextQueries<'_>, &mut TextQueryResult, &mut Vec<Rect>) -> u32,
 ) -> u32 {
     with_state(|state| {
-        let WasmState {
-            allocations,
-            outline,
-            outline_result,
-            ..
-        } = state;
-        outline_result.clear();
-        let Some(sfnt) = owned_bytes(allocations, sfnt_pointer, sfnt_length) else {
-            return STATUS_INVALID_REQUEST;
-        };
-        match outline
-            .decode(sfnt, glyph_id)
-            .and_then(|()| outline.encode(outline_result))
+        state.text_query = TextQueryResult::default();
+        if state
+            .engine
+            .settle_paragraph_positioning(&state.registry, root_id, paragraph_id)
+            .is_err()
         {
-            Ok(()) => STATUS_OK,
-            Err(OutlineError::InvalidFont | OutlineError::InvalidGlyph) => STATUS_INVALID_FONT,
-            Err(OutlineError::OutOfMemory) => STATUS_RESULT_TOO_LARGE,
+            return STATUS_INVALID_REQUEST;
+        }
+        if let Some(unit) = unit.and_then(unit_from_wire)
+            && state
+                .engine
+                .prepare_editing_boundaries(root_id, paragraph_id, unit)
+                .is_err()
+        {
+            return STATUS_INVALID_REQUEST;
+        }
+        match state.engine.editing(&state.registry, root_id, paragraph_id) {
+            Ok(queries) => query(&queries, &mut state.text_query, &mut state.text_rects),
+            Err(_) => STATUS_INVALID_REQUEST,
         }
     })
 }
 
+/// The caret of `{offset, affinity}`: its rectangle, line, level and flags.
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_glyph_outline_ptr() -> u32 {
-    with_state(|state| u32::try_from(state.outline_result.as_ptr() as usize).unwrap_or(0))
+pub extern "C" fn pmndrs_glyph_engine_text_caret(
+    root_id: u32,
+    paragraph_id: u32,
+    offset: f64,
+    affinity: u32,
+) -> u32 {
+    text_query(root_id, paragraph_id, None, |queries, result, _| {
+        queries.caret_record(offset, affinity, result)
+    })
 }
 
+/// The caret stop nearest a point, in paragraph-local coordinates.
 #[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_glyph_outline_len() -> u32 {
-    with_state(|state| {
-        u32::try_from(core::mem::size_of_val(state.outline_result.as_slice())).unwrap_or(0)
+pub extern "C" fn pmndrs_glyph_engine_text_hit_test(
+    root_id: u32,
+    paragraph_id: u32,
+    x: f64,
+    y: f64,
+) -> u32 {
+    text_query(root_id, paragraph_id, None, |queries, result, _| {
+        queries.hit_test_record(x, y, result)
+    })
+}
+
+/// Moves `{offset, affinity}` one `unit` in `direction`. A NaN `goal_x` is no goal.
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_text_move(
+    root_id: u32,
+    paragraph_id: u32,
+    offset: f64,
+    affinity: u32,
+    direction: u32,
+    unit: u32,
+    goal_x: f64,
+) -> u32 {
+    text_query(root_id, paragraph_id, Some(unit), |queries, result, _| {
+        queries.move_record(offset, affinity, direction, unit, goal_x, result)
+    })
+}
+
+/// The `unit` that contains `{offset, affinity}`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_text_boundary(
+    root_id: u32,
+    paragraph_id: u32,
+    offset: f64,
+    affinity: u32,
+    unit: u32,
+) -> u32 {
+    text_query(root_id, paragraph_id, Some(unit), |queries, result, _| {
+        queries.boundary_record(offset, affinity, unit, result)
+    })
+}
+
+/// The rectangles covering `[start, end)`, read through `pmndrs_glyph_engine_text_rects_ptr`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_text_range_rects(
+    root_id: u32,
+    paragraph_id: u32,
+    start: f64,
+    end: f64,
+) -> u32 {
+    text_query(root_id, paragraph_id, None, |queries, result, rects| {
+        queries.range_rects_record(start, end, rects, result)
+    })
+}
+
+/// Checks the range a replacement names against the paragraph's prepared text.
+#[unsafe(no_mangle)]
+pub extern "C" fn pmndrs_glyph_engine_text_check_range(
+    root_id: u32,
+    paragraph_id: u32,
+    start: f64,
+    end: f64,
+) -> u32 {
+    text_query(root_id, paragraph_id, None, |queries, result, _| {
+        queries.check_range_record(start, end, result)
     })
 }
 
@@ -1139,14 +1498,14 @@ pub extern "C" fn pmndrs_glyph_shaper_glyph_outline_len() -> u32 {
 struct WasmState {
     registry: ShaperRegistry,
     engine: TextEngine,
-    frames: BTreeMap<u32, FrameTransport>,
+    frames: crate::engine::id_map::IdMap<FrameTransport>,
     update_batch: UpdateBatchTransport,
     allocations: Vec<Allocation>,
     borrow_generation: u32,
     borrowed_layout: BorrowedLayoutDescriptor,
-    borrowed_glyph: crate::engine::SemanticGlyph,
-    outline: GlyphOutline,
-    outline_result: Vec<u32>,
+    borrowed_glyphs: Vec<crate::engine::SemanticGlyph>,
+    text_query: TextQueryResult,
+    text_rects: Vec<Rect>,
 }
 
 struct Allocation {
@@ -1163,11 +1522,11 @@ impl WasmState {
         if length > MAX_REQUEST_ALLOCATION_BYTES {
             return 0;
         }
-        if self.allocations.try_reserve(1).is_err() {
+        if self.allocations.try_reserve_cold(1).is_err() {
             return 0;
         }
         let mut bytes = Vec::<u8>::new();
-        if bytes.try_reserve_exact(length as usize).is_err() {
+        if bytes.try_reserve_exact_cold(length as usize).is_err() {
             return 0;
         }
         bytes.resize(length as usize, 0);
@@ -1258,7 +1617,7 @@ fn publish_prepared_failure(
     required_result_capacity: u32,
 ) -> u32 {
     let root_id = prepared.root_id();
-    let _ = state.engine.abort_update(prepared);
+    let _ = state.engine.invalidate_after_publication_failure(prepared);
     publish_attributed_failure(
         state,
         root_id,
@@ -1267,6 +1626,7 @@ fn publish_prepared_failure(
         fault,
         required_request_capacity,
         required_result_capacity,
+        0,
     )
 }
 
@@ -1286,6 +1646,7 @@ fn publish_failure(
         FrameFault::default(),
         required_request_capacity,
         required_result_capacity,
+        0,
     )
 }
 
@@ -1305,6 +1666,7 @@ fn publish_engine_failure(
         error.fault(),
         0,
         0,
+        0,
     )
 }
 
@@ -1316,6 +1678,9 @@ fn detached_plan_error(error: RenderPlanCompilerError) -> EngineError {
     }
 }
 
+/// Every rejection funnels through here; it is off the success path of every export.
+#[cold]
+#[inline(never)]
 fn publish_attributed_failure(
     state: &mut WasmState,
     root_id: u32,
@@ -1324,7 +1689,14 @@ fn publish_attributed_failure(
     fault: FrameFault,
     required_request_capacity: u32,
     required_result_capacity: u32,
+    outcome_flags: u32,
 ) -> u32 {
+    let flags = outcome_flags
+        | if state.engine.root_revision(root_id).is_err() {
+            crate::engine::frame::RESULT_FLAG_ROOT_INVALIDATED
+        } else {
+            0
+        };
     state
         .frames
         .get_mut(&root_id)
@@ -1332,10 +1704,13 @@ fn publish_attributed_failure(
             u32::try_from(transport.publish_failure(
                 root_id,
                 revision,
-                status,
-                fault,
-                required_request_capacity,
-                required_result_capacity,
+                FailureInfo {
+                    status,
+                    fault,
+                    required_request_capacity,
+                    required_result_capacity,
+                    flags,
+                },
             ))
             .ok()
         })
@@ -1343,6 +1718,15 @@ fn publish_attributed_failure(
 }
 
 fn with_state<Result>(operation: impl FnOnce(&mut WasmState) -> Result) -> Result {
+    // SAFETY: Wasm V0 is single-threaded. The pointer is initialized once, never freed, and every
+    // exported operation completes synchronously before another operation can enter.
+    operation(unsafe { &mut *state_pointer() })
+}
+
+/// The one-time state initialization, kept out of `with_state` so the dozens of exports that
+/// instantiate it share one copy of `WasmState::default()`.
+#[inline(never)]
+fn state_pointer() -> *mut WasmState {
     let mut pointer = STATE.load(Ordering::Acquire);
     if pointer == 0 {
         let candidate = Box::into_raw(Box::new(WasmState::default())) as usize;
@@ -1356,7 +1740,5 @@ fn with_state<Result>(operation: impl FnOnce(&mut WasmState) -> Result) -> Resul
             }
         }
     }
-    // SAFETY: Wasm V0 is single-threaded. The pointer is initialized once, never freed, and every
-    // exported operation completes synchronously before another operation can enter.
-    operation(unsafe { &mut *(pointer as *mut WasmState) })
+    pointer as *mut WasmState
 }

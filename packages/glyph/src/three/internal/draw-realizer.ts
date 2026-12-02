@@ -1,4 +1,4 @@
-import * as THREE from 'three/webgpu';
+import type * as THREE from 'three/webgpu';
 
 import type { BorrowedCommandSequence, DisplayListBatch, DisplayListRootInstance } from '../../config/glyph.js';
 import type { ThreeRendererResources } from './renderer-resources.js';
@@ -10,10 +10,13 @@ import type {
 } from '../schema.js';
 import { threeSystemBuffers } from '../codec.js';
 import { attachSharedStorage, createGeometrySource, realizeGeometry, resolveDrawGeometry } from './geometry.js';
+import { trackStorageRenderer } from './attribute-disposal.js';
 import { transformAttribute, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
 import { glyphOriginBuffer, glyphStorageKey, ThreeMaterialRealizer, transformProgramKey } from './material-realizer.js';
 import { threeBatchScope } from './batch-scope.js';
-import { trackStorageRenderer } from './attribute-disposal.js';
+import { attachMsdfDrawState } from './msdf-draws.js';
+import { attachSlugDrawState } from './slug-residency.js';
+import { drawBoundsSource, GlyphDraw } from './draw-bounds.js';
 import type {
   OriginSegment,
   PreparationContext,
@@ -48,6 +51,8 @@ interface PrepareDrawReplacementOptions {
   readonly previousDraws: readonly THREE.Mesh[];
   readonly previousKeys: readonly string[];
   readonly bindingId: (value: object) => number;
+  /** The renderer's committed transform table, read by a draw's frustum test after this replacement commits. */
+  readonly transforms: () => ReadonlyMap<number, THREE.Object3D>;
 }
 
 /** Builds one ordered Three draw-tree replacement without mutating the committed scene. */
@@ -60,6 +65,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
     context,
     ownedMaterials: options.ownedMaterials,
     bindingId,
+    liveBuffers: drawnBuffers(options.children, context),
   });
 
   const next: THREE.Mesh[] = [];
@@ -168,36 +174,46 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
           mesh = reusable;
         } else {
           const geometry = realizeGeometry(drawGeometry, span.recordCount);
-          const storageAttributes = new Set<THREE.BufferAttribute>();
+          const storage = new Set<THREE.BufferAttribute>();
           for (const buffer of byCodecId.values()) {
             attachSharedStorage(geometry, buffer.threeAttributeName, buffer.attribute);
-            storageAttributes.add(buffer.attribute);
+            storage.add(buffer.attribute);
           }
-          if (!decoration && context.placementTable !== undefined)
-            storageAttributes.add(context.placementTable.attribute);
+          // Every glyph material reads the session placement table; no draw geometry carries it.
+          if (!decoration && context.placementTable !== undefined) storage.add(context.placementTable.attribute);
           const glyphStorage = stableIds === undefined ? undefined : owner.glyphStorage?.(glyphStorageKey(stableIds));
           if (glyphStorage !== undefined) {
             attachSharedStorage(geometry, '_pmndrsGlyphInstanceTransforms', glyphStorage.transforms);
-            storageAttributes.add(glyphStorage.transforms);
+            storage.add(glyphStorage.transforms);
           }
           if (transform.kind === 'indexed') {
             attachSharedStorage(geometry, '_pmndrsGlyphTransforms', context.transformAttribute);
-            storageAttributes.add(context.transformAttribute);
+            storage.add(context.transformAttribute);
           }
-          mesh = new THREE.Mesh(geometry, material);
-          const trackedStorage = [...storageAttributes];
-          const observedRenderers = new WeakSet<object>();
-          mesh.onBeforeRender = (renderer) => {
-            if (observedRenderers.has(renderer)) return;
-            trackStorageRenderer(renderer, trackedStorage);
-            observedRenderers.add(renderer);
-          };
+          mesh = new GlyphDraw(
+            geometry,
+            material,
+            drawBoundsSource({
+              decoration,
+              resource: resolvedResource,
+              geometry: drawGeometry,
+              material: draw.material,
+              buffers: byCodecId,
+              placementTable: context.placementTable,
+              transform,
+              transformTable: context.transformAttribute,
+              glyphStorage,
+              transforms: options.transforms,
+            }),
+          );
+          trackDrawStorage(mesh, [...storage]);
+          attachMsdfDrawState(mesh, material, byCodecId);
+          attachSlugDrawState(mesh, material, byCodecId);
           mesh.userData.pmndrsGlyphRunStart = span.recordIndex;
           mesh.userData.pmndrsGlyphPrimitiveKind = decoration ? 'decoration' : 'glyph';
           mesh.userData.pmndrsGlyphDepthKey = draw.depthKey;
           mesh.matrixAutoUpdate = transform.kind !== 'direct';
           mesh.visible = visible;
-          mesh.frustumCulled = false;
           mesh.renderOrder = renderOrderBase + drawIndex;
         }
         next.push(mesh);
@@ -231,6 +247,38 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
     directDrawsByTransform,
     batchDrawsByScope,
   };
+}
+
+const storageTrackers = new WeakMap<THREE.Object3D, (renderer: object) => void>();
+
+/** Registers each renderer that draws `mesh` as a holder of its storage, once per renderer. */
+function trackDrawStorage(mesh: THREE.Mesh, storage: readonly THREE.BufferAttribute[]): void {
+  const observedRenderers = new WeakSet<object>();
+  const track = (renderer: object): void => {
+    if (observedRenderers.has(renderer)) return;
+    trackStorageRenderer(renderer, storage);
+    observedRenderers.add(renderer);
+  };
+  storageTrackers.set(mesh, track);
+  mesh.onBeforeRender = track;
+}
+
+/** Registers `renderer` as a holder of `draw`'s storage without drawing it: a compile can allocate it too. */
+export function trackDrawRenderer(draw: THREE.Object3D, renderer: object): void {
+  storageTrackers.get(draw)?.(renderer);
+}
+
+/** Every buffer the new display list draws from, plus the session placement table every glyph draw reads. */
+function drawnBuffers(
+  children: PrepareDrawReplacementOptions['children'],
+  context: PreparationContext,
+): ReadonlySet<ThreeBufferBinding> {
+  const drawn = new Set<ThreeBufferBinding>();
+  for (let index = 0; index < children.length; index += 1) {
+    for (const binding of children.at(index)!.value.input.buffers) drawn.add(binding);
+  }
+  if (context.placementTable !== undefined) drawn.add(context.placementTable.binding);
+  return drawn;
 }
 
 function appendIndexedDraw<Key extends object | number>(

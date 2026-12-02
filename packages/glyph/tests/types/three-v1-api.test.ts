@@ -92,6 +92,20 @@ const extendedThreeConfig = defineGlyphConfig({
 glyph.handle('three:extended-type-fixture', extendedThreeConfig) satisfies ThreeHandle;
 const hud = three('hud');
 hud.createText({ font: bitmapFont, text: 'Named root' });
+// @ts-expect-error A failure found while rendering is thrown from renderer.render(); there is no error callback.
+void hud.onError;
+const hudText = hud.createText({ font: bitmapFont, text: 'Thrown, not reported' });
+// @ts-expect-error A Text has no error callback; the thrown message quotes the text that failed.
+void hudText.onError;
+// @ts-expect-error Nor a failure to read: failures throw, and nothing walks texts to find one.
+void hudText.error;
+// @ts-expect-error A text that failed is pending until its input changes; there is no failed state.
+void ({ status: 'failed', error: undefined } satisfies ReturnType<typeof hudText.commitState>);
+hudText.commitState().status satisfies 'unbound' | 'pending' | 'committed';
+// @ts-expect-error A TextGroup has no error callback either.
+void hud.createTextGroup().onError;
+// @ts-expect-error Nor a failure to read.
+void hud.createTextGroup().error;
 // @ts-expect-error Material mutation has one property surface, not a duplicate setter method.
 hud.setMaterial(undefined);
 // @ts-expect-error Renderer publication objects stay behind the Three config schema.
@@ -181,6 +195,10 @@ labels.batching = 'shared';
 // @ts-expect-error TextGroup batching is a closed policy union.
 labels.batching = 'isolated';
 label.set({ material: undefined, flow: undefined, style: undefined, layout: undefined, constraints: undefined });
+// @ts-expect-error Three paint order is the scene graph and renderOrder; core paragraph order is not a Text property.
+label.set({ order: 1 });
+// @ts-expect-error A Three Text is constructed without a core paragraph order.
+three.createText({ font: bitmapFont, text: 'Ordered by the scene', order: 1 });
 // @ts-expect-error TextGroup material mutation has one property surface, not a duplicate setter method.
 labels.setMaterial(undefined);
 const capacityThree = glyph.handle(
@@ -188,6 +206,10 @@ const capacityThree = glyph.handle(
   defineThreeConfig({ capacity: { size: 4_096, policy: 'chunk' } }),
 );
 capacityThree.createText({ font: bitmapFont, text: 'Config-owned root policy' });
+// Bitmap page filtering is one handle-wide sampler choice, with the same two values in every renderer.
+defineThreeConfig({ bitmapFilter: 'nearest' });
+// @ts-expect-error Only 'linear' and 'nearest' are page filters.
+defineThreeConfig({ bitmapFilter: 'point' });
 // @ts-expect-error Capacity is immutable config policy, not mutable root state.
 three.setCapacity({ size: 4_096, policy: 'chunk' });
 // @ts-expect-error Compositing is immutable config policy, not mutable root state.

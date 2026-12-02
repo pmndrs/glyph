@@ -1,4 +1,4 @@
-//! Retained horizontal glyph positioning and exact content revision assignment.
+//! Retained horizontal glyph positioning and canonical occurrence spans.
 
 use alloc::vec::Vec;
 
@@ -6,7 +6,7 @@ use crate::{FontGlyphExtents, FontMetrics, bidi::BidiAnalysis};
 
 use super::placement_state::{
     GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementState, RetainedLinePlacement,
-    RetainedSegmentRemap, SegmentTranslation,
+    RetainedRunCorrespondence, RetainedSegmentRemap, SegmentTranslation,
 };
 
 use super::{
@@ -18,21 +18,53 @@ use super::{
     codec_gather::{LayoutGlyph, PAINT_LAYER_GLYPH},
     flow_composition::{FlowDropCap, FlowFragment, FlowLayoutArena, FlowLine},
     frame::{ALIGN_CENTER, ALIGN_END, ALIGN_JUSTIFY, ALIGN_START},
-    identity_index::{IdentityIndex, IdentityIndexError},
-    line_composition::ComposedLine,
     placement_slot_arena::PlacementHandle,
+    reserve_vec as reserve,
+    retained_rope::{RopeCursor, RopeCursorRange},
     run_local::{
-        ClusterFinish, RunLocalArena, RunLocalBuildError, RunLocalGlyph, RunLocalGlyphInput,
-        RunLocalWriter,
+        ClusterFinish, RunLocalArena, RunLocalBuildError, RunLocalGlyphInput, RunLocalWriter,
     },
     shaping_state::{BoundaryShape, BoundaryShapeArena, ShapingRun},
+    sort::{pack2, sort_keys},
     style_state::{ResolvedStyle, StyleSegment},
 };
 
+#[cfg(test)]
+use super::identity_index::IdentityIndex;
+
+mod boundary_runs;
+mod boundary_source;
+mod build;
+mod fragment;
+mod ink;
+mod layout_run;
+mod levels;
+mod line_match;
+mod occurrence;
+mod pen;
+mod retained_proof;
+mod segments;
+use boundary_runs::*;
+use levels::*;
+pub(super) use levels::{is_trivially_ltr, paragraph_level_at};
+pub(crate) use line_match::flow_positioning_equivalent;
+#[cfg(test)]
+use line_match::*;
+pub(crate) use occurrence::projected_semantic_row;
+use occurrence::*;
+use pen::*;
+pub(crate) use pen::{
+    constraint_typography, fragment_pen_origin, placed_f32, positioned_fragment_advance,
+    style_has_text_effects,
+};
+#[cfg(test)]
+use retained_proof::*;
+
+#[cfg(test)]
 pub(crate) const SEMANTIC_F32_BASE_FIELD_COUNT: usize = 6;
+#[cfg(test)]
 pub(crate) const SEMANTIC_F32_FIELD_COUNT: usize = 9;
-pub(crate) const SEMANTIC_F32_CHANGE_FIELD_COUNT: usize = 8;
-pub(crate) const SEMANTIC_U32_BASE_FIELD_COUNT: usize = 6;
+#[cfg(test)]
 pub(crate) const SEMANTIC_U32_FIELD_COUNT: usize = 8;
 pub(crate) const SEMANTIC_EFFECTS_CHANGE: u16 = 1 << 14;
 pub(crate) const SEMANTIC_PLACEMENT_SLOT_CHANGE: u16 = 1 << 15;
@@ -138,6 +170,12 @@ impl PositionedSemanticGlyph {
 /// overline, or line-through geometry in positioned space, colored by the style's
 /// decoration paint. Non-solid line styles carry their style bits for later paint work
 /// and render as solid geometry until then.
+///
+/// A record also says which glyphs it runs under, for a material that moves glyphs by their
+/// layout index or origin. A line's glyphs stand in visual order, so the index only grows
+/// along the inline axis: `glyph_start` is the glyph at the rectangle's inline start and
+/// `glyph_end` the glyph at its inline end, whatever the direction of the text. The pen
+/// origin of the first of them is `(inline_start, baseline)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DecorationRecord {
     pub flags: u32,
@@ -148,41 +186,229 @@ pub struct DecorationRecord {
     pub inline_extent: f32,
     pub block_start: f32,
     pub block_extent: f32,
+    /// The line's baseline, which the decorated glyphs' pen origins stand on.
+    pub baseline: f32,
+    /// Layout index of the first decorated glyph: the index `glyphs()` reports it at.
+    pub glyph_start: u32,
+    /// Layout index of the last decorated glyph. Equal to `glyph_start` under one glyph, and
+    /// under a run whose clusters own no glyph.
+    pub glyph_end: u32,
     pub clip_id: u32,
     pub region_id: u32,
     pub flow_thread_id: u32,
     pub transform_index: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceLine {
+    Body(u32),
+    DropCap(u32),
+}
+
+impl Default for SourceLine {
+    fn default() -> Self {
+        Self::Body(0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SourceLineFacts {
+    pub clip_id: u32,
+    pub region_id: u32,
+    pub flow_thread_id: u32,
+    pub transform_index: u32,
+}
+
+impl From<FlowLine> for SourceLineFacts {
+    fn from(line: FlowLine) -> Self {
+        Self {
+            clip_id: line.clip_id,
+            region_id: line.region_id,
+            flow_thread_id: line.flow_thread_id,
+            transform_index: line.transform_index,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RetainedSourceLine {
+    index: usize,
+    line: FlowLine,
+}
+
+#[derive(Clone, Copy)]
+struct RetainedLineTarget {
+    body: RetainedSourceLine,
+    drop_cap: Option<RetainedSourceLine>,
+}
+
+struct RetainedOccurrenceProof<'a> {
+    previous: &'a PositionedGlyphArena,
+    clusters: &'a ClusterArena,
+    previous_clusters: &'a ClusterArena,
+    boundary: &'a BoundaryShapeArena,
+    previous_boundary: &'a BoundaryShapeArena,
+    replacement_runs: &'a [LayoutRun],
+    replacement_run_boundary_indices: &'a [u32],
+    replacement_local: &'a RunLocalArena,
+    line_index: usize,
+    target: RetainedLineTarget,
+    clean_line: bool,
+    spans: &'a mut Vec<OccurrenceSpan>,
+    semantic_count: &'a mut u32,
+    outlined_count: &'a mut u32,
+}
+
+/// A visual-order source interval. Body spans may merge adjacent clusters, but
+/// glyphs within each cluster always retain source order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OccurrenceSpan {
+    pub source: GlyphSource,
+    pub run_owner: LayoutRunOwner,
+    pub run_index: u32,
+    pub source_glyph_start: u32,
+    pub source_glyph_count: u32,
+    pub cluster_order: ClusterOrder,
+    pub cluster_count: u32,
+    pub owner_cluster: u32,
+    pub cluster_override: Option<u32>,
+    pub semantic_start: u32,
+    pub outlined_start: u32,
+    pub outlined_count: u32,
+    pub placement_segment: u32,
+    pub line: SourceLine,
+    pub line_facts: SourceLineFacts,
+    pub font_handle: u32,
+    pub binding_handle: u32,
+    pub font_size: f32,
+    pub bidi_level: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClusterOrder {
+    Single,
+    Forward,
+    Reverse,
+}
+
+pub(crate) struct OccurrenceCursor<'a> {
+    positioned: &'a PositionedGlyphArena,
+    clusters: &'a ClusterArena,
+    boundary: &'a BoundaryShapeArena,
+    span_index: usize,
+    offset: u32,
+    source_glyph: Option<u32>,
+    owner_cluster: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct OutlinedOccurrenceMark {
+    pub span_index: usize,
+    pub source_glyph: u32,
+    pub owner_cluster: u32,
+    pub semantic_index: u32,
+}
+
+pub(crate) struct OutlinedOccurrenceCursor<'a> {
+    positioned: &'a PositionedGlyphArena,
+    clusters: &'a ClusterArena,
+    boundary: &'a BoundaryShapeArena,
+    span_index: usize,
+    cluster_offset: u32,
+    source_next: u32,
+    semantic_base: u32,
+    outlined_index: u32,
+}
+
+#[allow(dead_code)] // Additional provenance is checked by the proof oracle; queries use semantic.
+pub(crate) struct ProjectedOccurrence<'a> {
+    pub semantic: PositionedSemanticGlyph,
+    pub has_outline: bool,
+    pub span: &'a OccurrenceSpan,
+    pub owner_cluster: u32,
+    /// Index of the glyph in its source stream: the cluster arena's, or the boundary shape's.
+    pub source_glyph: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PositionedSourceContext<'a> {
+    pub styles: &'a [StyleSegment],
+    pub clusters: &'a ClusterArena,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectedSourceRow<'a> {
+    pub glyph: LayoutGlyph,
+    pub(crate) semantic: PositionedSemanticGlyph,
+    style: &'a ResolvedStyle,
+    line_facts: SourceLineFacts,
+    stable_cluster: u32,
+    text_effects: bool,
+}
+
+/// One renderer-neutral projection for both prepared owners. The caller supplies the
+/// occurrence's owner/style and local semantic row; every declared Codec input then comes from
+/// this same result, so Inline cannot silently omit a color, effect, or line provenance field.
+/// Binding, style, line, and effect facts belong to one source occurrence.
+pub(crate) struct ProjectedRowOwner<'a> {
+    pub binding_handle: u32,
+    pub style: &'a ResolvedStyle,
+    pub line_facts: SourceLineFacts,
+    pub stable_cluster: u32,
+    pub text_effects: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct PositionedGlyphArena {
-    glyphs: Vec<LayoutGlyph>,
+    current_source_line: SourceLine,
     line_glyph_starts: Vec<u32>,
     line_glyph_counts: Vec<u32>,
     line_decoration_starts: Vec<u32>,
     line_decoration_counts: Vec<u32>,
-    semantic_glyphs: Vec<PositionedSemanticGlyph>,
+    occurrence_spans: Vec<OccurrenceSpan>,
+    occurrence_semantic_count: u32,
+    occurrence_outlined_count: u32,
     semantic_line_glyph_starts: Vec<u32>,
     semantic_line_glyph_counts: Vec<u32>,
     semantic_line_inline_extents: Vec<f64>,
-    semantic_change_masks: Vec<u16>,
-    semantic_f32: [Vec<f32>; SEMANTIC_F32_FIELD_COUNT],
-    semantic_u32: [Vec<u32>; SEMANTIC_U32_FIELD_COUNT],
     visual_clusters: Vec<u32>,
     visual_levels: Vec<u8>,
     line_levels: Vec<u8>,
-    recomposed_glyphs: Option<RecomposedGlyphRange>,
+    // Candidate-owned scratch keeps capacity when complete preparation revokes its proof.
+    recomposed_glyphs: Vec<core::ops::Range<usize>>,
+    recomposed_glyphs_retained: bool,
+    /// Every line retained since the last publication kept the layout index of its first
+    /// glyph, so the glyphs outside the recomposed windows kept theirs.
+    layout_indices_retained: bool,
     decorations: Vec<DecorationRecord>,
     replacement_runs: Vec<LayoutRun>,
+    replacement_run_boundary_indices: Vec<u32>,
     replacement_run_local: RunLocalArena,
     replacement_run_indices: Vec<[Option<u32>; 2]>,
-    replacement_current_order: Vec<u32>,
-    replacement_previous_order: Vec<u32>,
+    replacement_current_order: Vec<u64>,
+    replacement_previous_order: Vec<u64>,
     placement: PlacementState,
     placement_fragment_index: u32,
     text_effects: bool,
-    #[cfg(test)]
-    retained_static_geometry: bool,
+    /// Some style declares a decoration, so the pen chain tracks decorated runs per cluster.
+    decorated: bool,
+    // Line topology: content-only lanes read by the numeric repass of an unchanged line.
+    pen_steps: Vec<PenStep>,
+    /// One entry per flow fragment, in flow order.
+    fragment_topology: Vec<FragmentTopology>,
+    line_step_starts: Vec<u32>,
+    line_span_starts: Vec<u32>,
+    /// Whether the line's pen steps describe all of it: no edge record, drop cap or decoration.
+    line_repositionable: Vec<bool>,
+    numeric_translations: Vec<SegmentTranslation>,
+    /// Scratch: the retained flow's edge record and this flow's, per edge of the line in hand.
+    edge_pairs: Vec<(u32, u32)>,
+    /// Scratch: this build's replacement run for each retained boundary segment.
+    edge_runs: Vec<u32>,
+    // Line ink: written in the pass that places the line, read by measurement.
+    line_ink: Vec<LineInk>,
+    line_missing_glyphs: Vec<u32>,
+    line_ink_complete: bool,
 }
 
 /// Two resolved styles share one decoration line when every declared decoration field
@@ -203,6 +429,9 @@ struct DecoratedRun {
     font_handle: u32,
     start: f64,
     end: f64,
+    /// Layout indices of the run's glyphs, as `glyph_start..glyph_limit`.
+    glyph_start: u32,
+    glyph_limit: u32,
 }
 
 struct FragmentPositionState {
@@ -220,6 +449,37 @@ struct PlacementOccurrence {
     translation_block: f32,
 }
 
+/// The two things a line's cut draws besides the retained clusters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CutUnit {
+    /// The clusters before the cut, reshaped alone.
+    Island,
+    /// The glyphs the cut inserts: an ellipsis.
+    Marker,
+}
+
+/// A line's cut record and what drawing its units reads.
+#[derive(Clone, Copy)]
+struct CutRecord<'a> {
+    line: FlowLine,
+    index: u32,
+    boundary: BoundaryShape,
+    text: &'a [u16],
+    clusters: &'a ClusterArena,
+    runs: &'a [ShapingRun],
+    styles: &'a [StyleSegment],
+    shape: &'a BoundaryShapeArena,
+    justify: JustifyDistribution,
+}
+
+/// The part of a boundary slice one numeric block holds, placed.
+#[derive(Clone, Copy)]
+struct BoundarySlice {
+    occurrence: PlacementOccurrence,
+    glyph_count: u32,
+    cluster_count: u32,
+}
+
 #[derive(Clone, Copy)]
 struct ActiveFallbackPlacement {
     layout_run_index: usize,
@@ -229,44 +489,107 @@ struct ActiveFallbackPlacement {
     occurrence: PlacementOccurrence,
 }
 
-#[derive(Clone, Copy)]
-struct GlyphPublication {
-    style: ResolvedStyle,
-    cluster: u32,
-    region: u32,
-    flow_thread: u32,
-    transform_index: u32,
+/// Where a line's cut units are drawn among its visual clusters, and the next one to draw.
+struct CutStops {
+    stops: [Option<(usize, CutUnit)>; 2],
+    next: usize,
 }
 
-struct RetainedInstanceCursor {
-    semantic_next: usize,
-    semantic_end: usize,
-    rendered_next: usize,
-    rendered_end: usize,
-}
-
+/// A fragment body walked in visual order: `count` clusters from `body_start` when the
+/// line is visually left-to-right, otherwise the reordered clusters from `visual_start`.
 #[derive(Clone, Copy)]
-struct RetainedGlyphUpdate {
-    line: FlowLine,
-    local: RunLocalGlyph,
-    occurrence: PlacementOccurrence,
-    bidi_level: u8,
-    stable_id: u32,
-    glyph_id: u32,
-    font_handle: u32,
+struct VisualSpan {
+    visually_ltr: bool,
+    body_start: usize,
+    visual_start: usize,
+    count: usize,
 }
 
 struct PositionedCluster {
     style: ResolvedStyle,
     font_handle: u32,
     cluster_origin: f64,
+    /// Layout indices of the cluster's glyphs; empty for a cluster that owns none.
+    glyphs: core::ops::Range<u32>,
 }
 
-struct GlyphStreams<'a> {
-    ids: &'a [u16],
-    clusters: &'a [u32],
-    shape_flags: &'a [u16],
-    stable_ids: &'a [u32],
+/// One line's ink in positioned space: what a union of its glyphs' placed ink boxes gives.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct LineInk {
+    pub inline_min: f64,
+    pub block_min: f64,
+    pub inline_max: f64,
+    pub block_max: f64,
+    pub state: LineInkState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LineInkState {
+    /// The line placed no glyph.
+    #[default]
+    Empty,
+    Joined,
+    /// Positioning could not answer for the line; measurement walks its glyphs.
+    Unmeasured,
+}
+
+/// One step of a line's pen: clusters positioned from one translation, in visual order.
+/// Steps are content. They name which segments a line has and where the pen may have to
+/// test a merge, so a line whose breaks are unchanged repeats only the arithmetic.
+#[derive(Clone, Copy)]
+struct PenStep {
+    /// First cluster in visual order; later ones descend when `STEP_REVERSE` is set.
+    first: u32,
+    count: u32,
+    /// Run-local lane of `first` (`cluster_prefixes`), or `NO_LANE` for a glyphless break.
+    lane: u32,
+    /// Index into the paragraph's numeric blocks.
+    block: u32,
+    flags: u8,
+}
+
+const NO_LANE: u32 = u32::MAX;
+const STEP_REVERSE: u8 = 1;
+/// The step joined the segment before it: its translation published the same f32.
+const STEP_JOINED: u8 = 1 << 1;
+/// The step could have joined the segment before it had the translations agreed.
+const STEP_MERGEABLE: u8 = 1 << 2;
+/// Every cluster after the first stayed in the step because its own translation published
+/// the step's f32.
+const STEP_CHECKED: u8 = 1 << 3;
+
+/// The pen facts of one body fragment that depend on content alone.
+#[derive(Clone, Copy, Default)]
+struct FragmentTopology {
+    steps: u32,
+    flags: u8,
+}
+
+const FRAGMENT_VISUAL_ORDER: u8 = 1;
+const FRAGMENT_ADJUSTS_SPACES: u8 = 1 << 1;
+const FRAGMENT_ADJUSTS_GAPS: u8 = 1 << 2;
+const FRAGMENT_HUNG_LEADS: u8 = 1 << 3;
+
+/// What every body segment of one fragment shares.
+#[derive(Clone, Copy)]
+struct BodyLine<'a> {
+    line: FlowLine,
+    text_start: u32,
+    clusters: &'a ClusterArena,
+    runs: &'a [ShapingRun],
+    styles: &'a [StyleSegment],
+    justify: JustifyDistribution,
+}
+
+/// One segment's clusters in visual order: `count` clusters from `first`, descending when the
+/// run is right-to-left. `levels` indexes the reordered line's levels at `first`.
+#[derive(Clone, Copy)]
+struct SegmentWalk {
+    segment_index: u32,
+    first: usize,
+    count: usize,
+    reverse: bool,
+    levels: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -291,811 +614,30 @@ struct BoundaryShapeSpan<'a> {
     stable_ids: &'a [u32],
 }
 
-fn boundary_shape_span<'a>(
-    arena: &'a BoundaryShapeArena,
-    spec: BoundaryRunSpec,
-) -> Result<BoundaryShapeSpan<'a>, EngineError> {
-    let start = usize::try_from(spec.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(usize::try_from(spec.glyph_count).map_err(|_| EngineError::InvalidRequest)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    Ok(BoundaryShapeSpan {
-        glyph_ids: arena
-            .shape
-            .glyph_ids
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        x_advances: arena
-            .shape
-            .x_advances
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        y_advances: arena
-            .shape
-            .y_advances
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        x_offsets: arena
-            .shape
-            .x_offsets
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        y_offsets: arena
-            .shape
-            .y_offsets
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        glyph_flags: arena
-            .shape
-            .glyph_flags
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-        stable_ids: arena
-            .stable_ids
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)?,
-    })
-}
-
-fn same_boundary_run(
-    current: BoundaryRunSpec,
-    previous: BoundaryRunSpec,
-    current_shape: &BoundaryShapeArena,
-    previous_shape: &BoundaryShapeArena,
-    current_runs: &[ShapingRun],
-    previous_runs: &[ShapingRun],
-) -> Result<bool, EngineError> {
-    if current.source_kind != previous.source_kind
-        || current.font_handle != previous.font_handle
-        || current.glyph_count != previous.glyph_count
-    {
-        return Ok(false);
-    }
-    let current_run = current_runs
-        .get(usize::try_from(current.source_run).map_err(|_| EngineError::InvalidRequest)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    let previous_run = previous_runs
-        .get(usize::try_from(previous.source_run).map_err(|_| EngineError::InvalidRequest)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    let same_metrics = current_run.bidi_level == previous_run.bidi_level
-        && current_run.style.font_size.to_bits() == previous_run.style.font_size.to_bits()
-        && current_run.style.letter_spacing.to_bits()
-            == previous_run.style.letter_spacing.to_bits()
-        && current_run.style.word_spacing.to_bits() == previous_run.style.word_spacing.to_bits()
-        && current_run.style.baseline_shift.to_bits()
-            == previous_run.style.baseline_shift.to_bits();
-    Ok(same_metrics
-        && same_relative_boundary_clusters(current_shape, current, previous_shape, previous)?
-        && boundary_shape_span(current_shape, current)?
-            == boundary_shape_span(previous_shape, previous)?)
-}
-
-fn same_relative_boundary_clusters(
-    current_shape: &BoundaryShapeArena,
-    current: BoundaryRunSpec,
-    previous_shape: &BoundaryShapeArena,
-    previous: BoundaryRunSpec,
-) -> Result<bool, EngineError> {
-    fn clusters(arena: &BoundaryShapeArena, spec: BoundaryRunSpec) -> Result<&[u32], EngineError> {
-        let start = usize::try_from(spec.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-        let end = start
-            .checked_add(
-                usize::try_from(spec.glyph_count).map_err(|_| EngineError::InvalidRequest)?,
-            )
-            .ok_or(EngineError::InvalidRequest)?;
-        arena
-            .shape
-            .clusters
-            .get(start..end)
-            .ok_or(EngineError::InvalidRequest)
-    }
-    let current = clusters(current_shape, current)?;
-    let previous = clusters(previous_shape, previous)?;
-    let current_base = current.first().copied().unwrap_or(0);
-    let previous_base = previous.first().copied().unwrap_or(0);
-    Ok(current.len() == previous.len()
-        && current.iter().zip(previous).all(|(left, right)| {
-            i64::from(*left) - i64::from(current_base)
-                == i64::from(*right) - i64::from(previous_base)
-        }))
-}
-
-impl BoundaryRunSpec {
-    fn from_boundary(boundary: BoundaryShape, role: BoundaryRunRole) -> Option<Self> {
-        let (glyph_start, glyph_count, font_handle) = match role {
-            BoundaryRunRole::BoundarySource => (
-                boundary.source_glyph_start,
-                boundary.source_glyph_count,
-                boundary.source_font_handle,
-            ),
-            BoundaryRunRole::Ellipsis => (
-                boundary.ellipsis_glyph_start,
-                boundary.ellipsis_glyph_count,
-                boundary.ellipsis_font_handle,
-            ),
-        };
-        (glyph_count != 0).then_some(Self {
-            source_kind: LayoutRunSourceKind::Boundary {
-                flow_thread_id: boundary.flow_thread_id,
-                role,
-            },
-            cluster_start: boundary.cluster_start,
-            cluster_end: boundary.cluster_end,
-            glyph_start,
-            glyph_count,
-            source_run: boundary.source_run,
-            font_handle,
-        })
-    }
-}
-
 #[derive(Clone, Copy)]
 struct RunGeometry {
     font_handle: u32,
-    units_per_em: f64,
     font_size: f32,
-    baseline_shift: f32,
 }
 
-impl RunGeometry {
-    fn for_cluster(
-        clusters: &ClusterArena,
-        styles: &[StyleSegment],
-        cluster: usize,
-    ) -> Result<Self, EngineError> {
-        let style_index = usize::try_from(clusters.style_indexes[cluster])
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let style = styles
-            .get(style_index)
-            .ok_or(EngineError::InvalidRequest)?
-            .style;
-        Self::for_values(
-            clusters.font_handles[cluster],
-            clusters.units_per_em[cluster],
-            style.font_size,
-            style.baseline_shift,
-        )
-    }
-
-    fn for_values(
-        font_handle: u32,
-        units_per_em: f64,
-        font_size: f32,
-        baseline_shift: f32,
-    ) -> Result<Self, EngineError> {
-        if font_handle == 0 || units_per_em == 0.0 {
-            return Err(EngineError::InvalidRequest);
-        }
-        Ok(Self {
-            font_handle,
-            units_per_em,
-            font_size,
-            baseline_shift,
-        })
-    }
-}
-
-#[derive(Clone, Copy)]
-struct RecomposedGlyphRange {
-    previous_start: usize,
-    previous_end: usize,
-    next_start: usize,
-    next_end: usize,
-}
+// Count completed payload copies, including field columns, at the native test target's layout.
+// This excludes allocation capacity, line metadata, and zero-filled effect columns.
 
 impl PositionedGlyphArena {
-    pub(crate) fn reserve(&mut self, capacity: usize) -> Result<(), EngineError> {
-        reserve(&mut self.glyphs, capacity)?;
-        reserve(&mut self.semantic_glyphs, capacity)?;
-        reserve(&mut self.semantic_change_masks, capacity)?;
-        for field in &mut self.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT] {
-            reserve(field, capacity)?;
-        }
-        for field in &mut self.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT] {
-            reserve(field, capacity)?;
-        }
-        reserve(&mut self.visual_clusters, capacity)?;
-        reserve(&mut self.visual_levels, capacity)?;
-        reserve(&mut self.line_levels, capacity)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build(
-        &mut self,
-        previous: &Self,
-        flow: &FlowLayoutArena,
-        retained_flow: Option<&FlowLayoutArena>,
-        text: &[u16],
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        previous_runs: &[ShapingRun],
-        boundary_shape: &BoundaryShapeArena,
-        previous_boundary_shape: &BoundaryShapeArena,
-        styles: &[StyleSegment],
-        bidi: &BidiAnalysis,
-        identity_index: &mut IdentityIndex,
-        next_content_revision: &mut u32,
-        next_run_canonical_revision: &mut u32,
-        typography_for: impl Fn(u32) -> ThreadTypography + Copy,
-        retained_typography_for: impl Fn(u32) -> ThreadTypography + Copy,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-    ) -> Result<(), EngineError> {
-        self.clear();
-        self.rebuild_replacement_runs(
-            previous,
-            boundary_shape,
-            previous_boundary_shape,
-            runs,
-            previous_runs,
-            next_run_canonical_revision,
-        )?;
-        self.rebuild_replacement_run_local(
-            boundary_shape,
-            text,
-            clusters,
-            runs,
-            styles,
-            metrics_for,
-            extents_for,
-        )?;
-        self.text_effects = styles
-            .iter()
-            .any(|segment| style_has_text_effects(segment.style));
-        let glyph_capacity = clusters
-            .glyph_ids
-            .len()
-            .checked_add(boundary_shape.shape.glyph_ids.len())
-            .ok_or(EngineError::ResultTooLarge)?;
-        self.reserve(glyph_capacity)?;
-        if self.text_effects {
-            for field in &mut self.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..] {
-                reserve(field, clusters.glyph_ids.len())?;
-            }
-            for field in &mut self.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..] {
-                reserve(field, clusters.glyph_ids.len())?;
-            }
-        }
-        reserve(&mut self.line_glyph_starts, flow.lines.len())?;
-        reserve(&mut self.line_glyph_counts, flow.lines.len())?;
-        reserve(&mut self.line_decoration_starts, flow.lines.len())?;
-        reserve(&mut self.line_decoration_counts, flow.lines.len())?;
-        reserve(&mut self.semantic_line_glyph_starts, flow.lines.len())?;
-        reserve(&mut self.semantic_line_glyph_counts, flow.lines.len())?;
-        reserve(&mut self.semantic_line_inline_extents, flow.lines.len())?;
-        let visually_ltr = is_trivially_ltr(bidi, runs);
-        let retains_same_cluster_sequence = match retained_flow {
-            Some(previous_flow) => same_contiguous_positioned_cluster_range(flow, previous_flow)?,
-            None => false,
-        };
-        let retain_static_geometry = retains_same_cluster_sequence
-            && visually_ltr
-            && boundary_shape.records.is_empty()
-            && previous_boundary_shape.records.is_empty()
-            && previous.replacement_runs.is_empty()
-            && styles
-                .iter()
-                .all(|segment| segment.style.decoration_flags == 0);
-        let mut retained_instances = retain_static_geometry
-            .then(|| self.retain_static_glyph_state(previous))
-            .transpose()?;
-        #[cfg(test)]
-        {
-            self.retained_static_geometry = retained_instances.is_some();
-        }
-        let mut retained_line_cursor = 0usize;
-        let mut drop_cap_cursor = 0usize;
-        for (line_index, line) in flow.lines.iter().copied().enumerate() {
-            let placement_line_start = Some(self.placement.begin_line());
-            if retained_instances.is_none()
-                && flow
-                    .recomposed_line_range()
-                    .is_some_and(|(start, end)| line_index < start || line_index >= end)
-            {
-                let previous_glyph_count = *previous
-                    .line_glyph_counts
-                    .get(line_index)
-                    .ok_or(EngineError::InvalidRequest)?;
-                match self.placement.append_retained_line(
-                    &previous.placement,
-                    RetainedLinePlacement {
-                        line_index,
-                        old_fragment_start: previous.placement.line_fragment_start(line_index)?,
-                        new_fragment_start: line.fragment_start,
-                        instance_count: previous_glyph_count,
-                    },
-                    clusters.layout_runs(),
-                    &self.replacement_runs,
-                ) {
-                    Ok(remap) => {
-                        self.append_retained_line(previous, line_index, Some(remap))?;
-                        continue;
-                    }
-                    Err(EngineError::InvalidRequest) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            if retained_instances.is_none()
-                && flow.drop_caps.is_empty()
-                && let Some(previous_flow) = retained_flow
-                && let Some(previous_line_index) = equivalent_retained_line(
-                    flow,
-                    line_index,
-                    line,
-                    previous_flow,
-                    &mut retained_line_cursor,
-                    clusters,
-                    bidi,
-                    visually_ltr,
-                    typography_for(line.flow_thread_id),
-                    retained_typography_for(line.flow_thread_id),
-                )?
-            {
-                let previous_line = previous_flow
-                    .lines
-                    .get(previous_line_index)
-                    .ok_or(EngineError::InvalidRequest)?;
-                let previous_glyph_count = *previous
-                    .line_glyph_counts
-                    .get(previous_line_index)
-                    .ok_or(EngineError::InvalidRequest)?;
-                match self.placement.append_retained_line(
-                    &previous.placement,
-                    RetainedLinePlacement {
-                        line_index: previous_line_index,
-                        old_fragment_start: previous_line.fragment_start,
-                        new_fragment_start: line.fragment_start,
-                        instance_count: previous_glyph_count,
-                    },
-                    clusters.layout_runs(),
-                    &self.replacement_runs,
-                ) {
-                    Ok(remap) => {
-                        self.append_retained_line(previous, previous_line_index, Some(remap))?;
-                        continue;
-                    }
-                    Err(EngineError::InvalidRequest) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            let line_glyph_start = retained_instances
-                .as_ref()
-                .map_or(self.glyphs.len(), |cursor| cursor.rendered_next);
-            let line_decoration_start = self.decorations.len();
-            let semantic_line_start = retained_instances
-                .as_ref()
-                .map_or(self.semantic_glyphs.len(), |cursor| cursor.semantic_next);
-            let fragments = line_fragments(flow, line)?;
-            if fragments.is_empty() {
-                self.line_glyph_starts.push(
-                    u32::try_from(line_glyph_start).map_err(|_| EngineError::ResultTooLarge)?,
-                );
-                self.line_glyph_counts.push(0);
-                self.line_decoration_starts.push(
-                    u32::try_from(line_decoration_start)
-                        .map_err(|_| EngineError::ResultTooLarge)?,
-                );
-                self.line_decoration_counts.push(0);
-                self.semantic_line_glyph_starts.push(
-                    u32::try_from(semantic_line_start).map_err(|_| EngineError::ResultTooLarge)?,
-                );
-                self.semantic_line_glyph_counts.push(0);
-                self.semantic_line_inline_extents.push(0.0);
-                if let Some(placement_line_start) = placement_line_start {
-                    self.placement.finish_line(placement_line_start)?;
-                }
-                continue;
-            }
-            let first = fragments.first().ok_or(EngineError::InvalidRequest)?;
-            let last = fragments.last().ok_or(EngineError::InvalidRequest)?;
-            let first_thread_line =
-                line_index == 0 || flow.lines[line_index - 1].flow_thread_id != line.flow_thread_id;
-            let drop_cap = first_thread_line
-                .then(|| flow.drop_caps.get(drop_cap_cursor).copied())
-                .flatten()
-                .filter(|cap| cap.line.flow_thread_id == line.flow_thread_id);
-            if drop_cap.is_some() {
-                drop_cap_cursor += 1;
-            }
-            let mut inline_start = fragments
-                .iter()
-                .map(|fragment| fragment.slot_start)
-                .fold(f64::INFINITY, f64::min);
-            let mut inline_end = f64::NEG_INFINITY;
-            if let Some(cap) = drop_cap {
-                self.placement_fragment_index = line.fragment_start;
-                let cap_advance = self.position_drop_cap(
-                    cap,
-                    text,
-                    clusters,
-                    runs,
-                    boundary_shape,
-                    styles,
-                    bidi,
-                    visually_ltr,
-                    metrics_for,
-                    extents_for,
-                    retained_instances.as_mut(),
-                )?;
-                inline_start = inline_start.min(cap.fragment.slot_start);
-                inline_end = inline_end.max(cap.fragment.slot_start + cap_advance);
-            }
-            if !visually_ltr {
-                prepare_line_levels(
-                    &mut self.line_levels,
-                    bidi,
-                    first.line.text_start,
-                    last.line.text_end,
-                )?;
-            }
-            let final_line = flow
-                .lines
-                .get(line_index + 1)
-                .is_none_or(|next| next.flow_thread_id != line.flow_thread_id);
-            let typography = typography_for(line.flow_thread_id);
-            self.placement_fragment_index = line.fragment_start;
-            for fragment in fragments.iter().copied() {
-                let indent = if fragment.line.cluster_start == 0 {
-                    typography.first_line_indent
-                } else {
-                    0.0
-                };
-                let fragment_advance = self.position_fragment(
-                    line,
-                    fragment,
-                    final_line,
-                    text,
-                    clusters,
-                    runs,
-                    boundary_shape,
-                    styles,
-                    bidi,
-                    visually_ltr,
-                    indent,
-                    typography.justify,
-                    metrics_for,
-                    extents_for,
-                    retained_instances.as_mut(),
-                )?;
-                inline_end = inline_end.max(fragment.slot_start + fragment_advance);
-                self.placement_fragment_index = self
-                    .placement_fragment_index
-                    .checked_add(1)
-                    .ok_or(EngineError::ResultTooLarge)?;
-            }
-            self.semantic_line_glyph_starts
-                .push(u32::try_from(semantic_line_start).map_err(|_| EngineError::ResultTooLarge)?);
-            self.semantic_line_glyph_counts.push(
-                u32::try_from(
-                    retained_instances
-                        .as_ref()
-                        .map_or(self.semantic_glyphs.len(), |cursor| cursor.semantic_next)
-                        .saturating_sub(semantic_line_start),
-                )
-                .map_err(|_| EngineError::ResultTooLarge)?,
-            );
-            self.semantic_line_inline_extents
-                .push((inline_end - inline_start).max(0.0));
-            self.line_glyph_starts
-                .push(u32::try_from(line_glyph_start).map_err(|_| EngineError::ResultTooLarge)?);
-            self.line_glyph_counts.push(
-                u32::try_from(
-                    retained_instances
-                        .as_ref()
-                        .map_or(self.glyphs.len(), |cursor| cursor.rendered_next)
-                        .saturating_sub(line_glyph_start),
-                )
-                .map_err(|_| EngineError::ResultTooLarge)?,
-            );
-            self.line_decoration_starts.push(
-                u32::try_from(line_decoration_start).map_err(|_| EngineError::ResultTooLarge)?,
-            );
-            self.line_decoration_counts.push(
-                u32::try_from(self.decorations.len().saturating_sub(line_decoration_start))
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-            );
-            if let Some(placement_line_start) = placement_line_start {
-                self.placement.finish_line(placement_line_start)?;
-            }
-        }
-        if retained_instances.as_ref().is_some_and(|cursor| {
-            cursor.semantic_next != cursor.semantic_end
-                || cursor.rendered_next != cursor.rendered_end
-        }) {
-            return Err(EngineError::InvalidRequest);
-        }
-        if drop_cap_cursor != flow.drop_caps.len() {
-            return Err(EngineError::InvalidRequest);
-        }
-        self.recomposed_glyphs = flow
-            .recomposed_line_range()
-            .map(|(start, end)| {
-                Ok(RecomposedGlyphRange {
-                    previous_start: line_span_start(&previous.line_glyph_starts, start)?,
-                    previous_end: line_span_end(
-                        &previous.line_glyph_starts,
-                        &previous.line_glyph_counts,
-                        end,
-                    )?,
-                    next_start: line_span_start(&self.line_glyph_starts, start)?,
-                    next_end: line_span_end(&self.line_glyph_starts, &self.line_glyph_counts, end)?,
-                })
-            })
-            .transpose()?;
-        self.placement.validate_occurrences(self.glyphs.len())?;
-        // Retained flow proves that only geometry-authored semantic fields can differ.
-        self.assign_content_revisions(
-            previous,
-            identity_index,
-            next_content_revision,
-            retained_flow.is_some(),
-        )
-    }
-
-    fn append_retained_line(
-        &mut self,
-        previous: &Self,
-        line_index: usize,
-        segment_remap: Option<RetainedSegmentRemap>,
-    ) -> Result<(), EngineError> {
-        let glyph_start = usize::try_from(
-            *previous
-                .line_glyph_starts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let glyph_count = usize::try_from(
-            *previous
-                .line_glyph_counts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let glyph_end = glyph_start
-            .checked_add(glyph_count)
-            .ok_or(EngineError::InvalidRequest)?;
-        let decoration_start = usize::try_from(
-            *previous
-                .line_decoration_starts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let decoration_count = usize::try_from(
-            *previous
-                .line_decoration_counts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let decoration_end = decoration_start
-            .checked_add(decoration_count)
-            .ok_or(EngineError::InvalidRequest)?;
-        let semantic_start = usize::try_from(
-            *previous
-                .semantic_line_glyph_starts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let semantic_count = usize::try_from(
-            *previous
-                .semantic_line_glyph_counts
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        let semantic_end = semantic_start
-            .checked_add(semantic_count)
-            .ok_or(EngineError::InvalidRequest)?;
-        self.line_glyph_starts
-            .push(u32::try_from(self.glyphs.len()).map_err(|_| EngineError::ResultTooLarge)?);
-        self.line_glyph_counts
-            .push(u32::try_from(glyph_count).map_err(|_| EngineError::ResultTooLarge)?);
-        self.line_decoration_starts
-            .push(u32::try_from(self.decorations.len()).map_err(|_| EngineError::ResultTooLarge)?);
-        self.line_decoration_counts
-            .push(u32::try_from(decoration_count).map_err(|_| EngineError::ResultTooLarge)?);
-        self.decorations.extend_from_slice(
-            previous
-                .decorations
-                .get(decoration_start..decoration_end)
-                .ok_or(EngineError::InvalidRequest)?,
-        );
-        let next_semantic_start = self.semantic_glyphs.len();
-        for previous_glyph in previous
-            .glyphs
-            .get(glyph_start..glyph_end)
-            .ok_or(EngineError::InvalidRequest)?
-        {
-            let previous_semantic_index = usize::try_from(previous_glyph.semantic_glyph_index)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let line_semantic_index = previous_semantic_index
-                .checked_sub(semantic_start)
-                .filter(|index| *index < semantic_count)
-                .ok_or(EngineError::InvalidRequest)?;
-            let mut glyph = *previous_glyph;
-            glyph.semantic_glyph_index = u32::try_from(next_semantic_start + line_semantic_index)
-                .map_err(|_| EngineError::ResultTooLarge)?;
-            self.glyphs.push(glyph);
-        }
-        for (target, source) in self.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT]
-            .iter_mut()
-            .zip(&previous.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT])
-        {
-            target.extend_from_slice(
-                source
-                    .get(glyph_start..glyph_end)
-                    .ok_or(EngineError::InvalidRequest)?,
-            );
-        }
-        for (target, source) in self.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT]
-            .iter_mut()
-            .zip(&previous.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT])
-        {
-            target.extend_from_slice(
-                source
-                    .get(glyph_start..glyph_end)
-                    .ok_or(EngineError::InvalidRequest)?,
-            );
-        }
-        if self.text_effects {
-            if previous.text_effects {
-                for (target, source) in self.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..]
-                    .iter_mut()
-                    .zip(&previous.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..])
-                {
-                    target.extend_from_slice(
-                        source
-                            .get(glyph_start..glyph_end)
-                            .ok_or(EngineError::InvalidRequest)?,
-                    );
-                }
-                for (target, source) in self.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..]
-                    .iter_mut()
-                    .zip(&previous.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..])
-                {
-                    target.extend_from_slice(
-                        source
-                            .get(glyph_start..glyph_end)
-                            .ok_or(EngineError::InvalidRequest)?,
-                    );
-                }
-            } else {
-                for target in &mut self.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..] {
-                    target.resize(target.len() + glyph_count, 0.0);
-                }
-                for target in &mut self.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..] {
-                    target.resize(target.len() + glyph_count, 0);
-                }
-            }
-        }
-        self.semantic_line_glyph_starts.push(
-            u32::try_from(self.semantic_glyphs.len()).map_err(|_| EngineError::ResultTooLarge)?,
-        );
-        self.semantic_line_glyph_counts
-            .push(u32::try_from(semantic_count).map_err(|_| EngineError::ResultTooLarge)?);
-        self.semantic_line_inline_extents.push(
-            *previous
-                .semantic_line_inline_extents
-                .get(line_index)
-                .ok_or(EngineError::InvalidRequest)?,
-        );
-        let previous_semantics = previous
-            .semantic_glyphs
-            .get(semantic_start..semantic_end)
-            .ok_or(EngineError::InvalidRequest)?;
-        self.semantic_glyphs
-            .try_reserve(previous_semantics.len())
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        for previous_semantic in previous_semantics {
-            let mut semantic = *previous_semantic;
-            if let Some(remap) = segment_remap {
-                let offset = semantic
-                    .placement_segment
-                    .checked_sub(remap.previous_start)
-                    .filter(|offset| *offset < remap.count)
-                    .ok_or(EngineError::InvalidRequest)?;
-                semantic.placement_segment = remap
-                    .next_start
-                    .checked_add(offset)
-                    .ok_or(EngineError::ResultTooLarge)?;
-            }
-            self.semantic_glyphs.push(semantic);
-        }
-        Ok(())
-    }
-
-    fn retain_static_glyph_state(
-        &mut self,
-        previous: &Self,
-    ) -> Result<RetainedInstanceCursor, EngineError> {
-        if !self.glyphs.is_empty()
-            || !self.semantic_glyphs.is_empty()
-            || previous.text_effects != self.text_effects
-            || !previous.decorations.is_empty()
-            || previous.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT]
-                .iter()
-                .any(|field| field.len() != previous.glyphs.len())
-            || previous.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT]
-                .iter()
-                .any(|field| field.len() != previous.glyphs.len())
-            || (self.text_effects
-                && (previous.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..]
-                    .iter()
-                    .any(|field| field.len() != previous.glyphs.len())
-                    || previous.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..]
-                        .iter()
-                        .any(|field| field.len() != previous.glyphs.len())))
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        self.glyphs.extend_from_slice(&previous.glyphs);
-        self.semantic_glyphs
-            .extend_from_slice(&previous.semantic_glyphs);
-        for (target, source) in self.semantic_f32.iter_mut().zip(&previous.semantic_f32) {
-            target.extend_from_slice(source);
-        }
-        for (target, source) in self.semantic_u32.iter_mut().zip(&previous.semantic_u32) {
-            target.extend_from_slice(source);
-        }
-        Ok(RetainedInstanceCursor {
-            semantic_next: 0,
-            semantic_end: self.semantic_glyphs.len(),
-            rendered_next: 0,
-            rendered_end: self.glyphs.len(),
-        })
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.decorations.clear();
-        self.replacement_runs.clear();
-        self.replacement_run_local.clear();
-        self.replacement_run_indices.clear();
-        self.replacement_current_order.clear();
-        self.replacement_previous_order.clear();
-        self.glyphs.clear();
-        self.line_glyph_starts.clear();
-        self.line_glyph_counts.clear();
-        self.line_decoration_starts.clear();
-        self.line_decoration_counts.clear();
-        self.semantic_glyphs.clear();
-        self.semantic_line_glyph_starts.clear();
-        self.semantic_line_glyph_counts.clear();
-        self.semantic_line_inline_extents.clear();
-        self.semantic_change_masks.clear();
-        for field in &mut self.semantic_f32 {
-            field.clear();
-        }
-        for field in &mut self.semantic_u32 {
-            field.clear();
-        }
-        self.visual_clusters.clear();
-        self.visual_levels.clear();
-        self.line_levels.clear();
-        self.placement.clear();
-        self.recomposed_glyphs = None;
-        self.text_effects = false;
-        #[cfg(test)]
-        {
-            self.retained_static_geometry = false;
-        }
-    }
-
     pub(crate) fn decorations(&self) -> &[DecorationRecord] {
         &self.decorations
     }
 
-    pub(crate) fn glyphs(&self) -> &[LayoutGlyph] {
-        &self.glyphs
+    #[cfg(test)]
+    pub(crate) fn retains_recomposed_glyph_ranges(&self) -> bool {
+        self.recomposed_glyphs_retained
     }
 
     pub(crate) fn replacement_runs(&self) -> &[LayoutRun] {
         &self.replacement_runs
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "oracle"))]
     pub(crate) fn replacement_run_local(&self) -> &RunLocalArena {
         &self.replacement_run_local
     }
@@ -1116,279 +658,45 @@ impl PositionedGlyphArena {
         self.placement.placement_handle(segment_index)
     }
 
+    /// Bind placement by segment. The outlined span owns the segment index,
+    /// so no per-glyph slot writes or revision allocation occur at setter time.
     pub(crate) fn bind_placement_handles(
         &mut self,
         handles: &[PlacementHandle],
-        previous: Option<&Self>,
-        next_revision: &mut u32,
     ) -> Result<(), EngineError> {
-        self.placement.bind_placement_handles(handles)?;
-        let segment_instance_counts = self.placement.segment_instance_counts();
-        if segment_instance_counts.len() != handles.len()
-            || self.semantic_change_masks.len() != self.glyphs.len()
-        {
+        let counts = self.placement.segment_instance_counts();
+        if handles.len() != self.placement.segment_rows().len() || handles.len() != counts.len() {
+            return Err(EngineError::InvalidRequest);
+        }
+        let total = counts.iter().try_fold(0usize, |total, count| {
+            total
+                .checked_add(*count as usize)
+                .ok_or(EngineError::ResultTooLarge)
+        })?;
+        if total != self.outlined_count() {
             return Err(EngineError::InvalidRequest);
         }
         let mut instance_start = 0usize;
-        for (&instance_count, handle) in segment_instance_counts.iter().zip(handles) {
+        for (segment_index, handle) in handles.iter().enumerate() {
+            let count = self.placement.segment_instance_counts()[segment_index];
             let instance_end = instance_start
-                .checked_add(
-                    usize::try_from(instance_count).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .filter(|end| *end <= self.glyphs.len())
-                .ok_or(EngineError::InvalidRequest)?;
-            let placement_slot = handle.slot().get();
-            for index in instance_start..instance_end {
-                let glyph = &mut self.glyphs[index];
-                let mask = &mut self.semantic_change_masks[index];
-                let placement_changed = previous
-                    .and_then(|positioned| positioned.glyphs.get(index))
-                    .is_none_or(|committed| {
-                        committed.stable_id != glyph.stable_id
-                            || committed.placement_slot != placement_slot
-                    });
-                glyph.placement_slot = placement_slot;
-                if placement_changed {
-                    if *mask == 0 {
-                        let revision = (*next_revision).max(1);
-                        *next_revision =
-                            revision.checked_add(1).ok_or(EngineError::ResultTooLarge)?;
-                        glyph.content_revision = revision;
-                    }
-                    *mask |= SEMANTIC_PLACEMENT_SLOT_CHANGE;
+                .checked_add(count as usize)
+                .ok_or(EngineError::ResultTooLarge)?;
+            if self.placement.placement_handle(segment_index) != Some(*handle) {
+                if self.recomposed_glyphs_retained
+                    && !self
+                        .recomposed_glyphs
+                        .iter()
+                        .any(|range| range.start <= instance_start && instance_end <= range.end)
+                {
+                    self.recomposed_glyphs_retained = false;
                 }
+                self.placement
+                    .set_placement_handle(segment_index, Some(*handle));
             }
             instance_start = instance_end;
         }
-        (instance_start == self.glyphs.len())
-            .then_some(())
-            .ok_or(EngineError::InvalidRequest)
-    }
-
-    fn rebuild_replacement_runs(
-        &mut self,
-        previous: &Self,
-        current_shape: &BoundaryShapeArena,
-        previous_shape: &BoundaryShapeArena,
-        current_runs: &[ShapingRun],
-        previous_runs: &[ShapingRun],
-        next_revision: &mut u32,
-    ) -> Result<(), EngineError> {
-        let capacity = current_shape
-            .records
-            .len()
-            .checked_mul(2)
-            .ok_or(EngineError::ResultTooLarge)?;
-        self.replacement_runs
-            .try_reserve(capacity)
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        self.replacement_run_indices
-            .try_reserve(current_shape.records.len())
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        self.replacement_current_order
-            .try_reserve(current_shape.records.len())
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        self.replacement_previous_order
-            .try_reserve(previous_shape.records.len())
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        for index in 0..current_shape.records.len() {
-            self.replacement_current_order
-                .push(u32::try_from(index).map_err(|_| EngineError::ResultTooLarge)?);
-        }
-        for index in
-            (0..previous_shape.records.len()).filter(|i| !previous_shape.records[*i].line_start)
-        {
-            self.replacement_previous_order
-                .push(u32::try_from(index).map_err(|_| EngineError::ResultTooLarge)?);
-        }
-        self.replacement_current_order
-            .sort_unstable_by_key(|index| {
-                (
-                    current_shape.records[*index as usize].flow_thread_id,
-                    *index,
-                )
-            });
-        self.replacement_previous_order
-            .sort_unstable_by_key(|index| {
-                (
-                    previous_shape.records[*index as usize].flow_thread_id,
-                    *index,
-                )
-            });
-        if self.replacement_current_order.windows(2).any(|pair| {
-            let (left, right) = (
-                current_shape.records[pair[0] as usize],
-                current_shape.records[pair[1] as usize],
-            );
-            left.flow_thread_id == right.flow_thread_id && !(left.line_start || right.line_start)
-        }) || self.replacement_previous_order.windows(2).any(|pair| {
-            previous_shape.records[pair[0] as usize].flow_thread_id
-                == previous_shape.records[pair[1] as usize].flow_thread_id
-        }) {
-            return Err(EngineError::InvalidRequest);
-        }
-        self.replacement_run_indices
-            .resize(current_shape.records.len(), [None; 2]);
-        let mut revision_cursor = *next_revision;
-        let mut previous_order_index = 0usize;
-        for current_boundary_index in self.replacement_current_order.iter().copied() {
-            let boundary = current_shape.records[current_boundary_index as usize];
-            while self
-                .replacement_previous_order
-                .get(previous_order_index)
-                .is_some_and(|index| {
-                    previous_shape.records[*index as usize].flow_thread_id < boundary.flow_thread_id
-                })
-            {
-                previous_order_index += 1;
-            }
-            let previous_boundary_index = self
-                .replacement_previous_order
-                .get(previous_order_index)
-                .copied()
-                .filter(|index| {
-                    !boundary.line_start
-                        && previous_shape.records[*index as usize].flow_thread_id
-                            == boundary.flow_thread_id
-                });
-            let previous_boundary =
-                previous_boundary_index.map(|index| previous_shape.records[index as usize]);
-            let mut run_indices = [None; 2];
-            for role in [BoundaryRunRole::BoundarySource, BoundaryRunRole::Ellipsis] {
-                let Some(spec) = BoundaryRunSpec::from_boundary(boundary, role) else {
-                    continue;
-                };
-                let role_index = boundary_role_index(role);
-                let previous_run = previous_boundary_index
-                    .and_then(|index| previous.replacement_run_indices.get(index as usize))
-                    .and_then(|indices| indices[role_index])
-                    .and_then(|index| previous.replacement_runs.get(index as usize))
-                    .filter(|run| run.source_kind == spec.source_kind);
-                let previous_spec = previous_boundary
-                    .and_then(|candidate| BoundaryRunSpec::from_boundary(candidate, role))
-                    .filter(|candidate| candidate.source_kind == spec.source_kind);
-                let retained =
-                    if let (Some(run), Some(previous_spec)) = (previous_run, previous_spec) {
-                        same_boundary_run(
-                            spec,
-                            previous_spec,
-                            current_shape,
-                            previous_shape,
-                            current_runs,
-                            previous_runs,
-                        )?
-                        .then_some(run.canonical_revision)
-                        .flatten()
-                    } else {
-                        None
-                    };
-                let canonical_revision = retained
-                    .map(Ok)
-                    .unwrap_or_else(|| RunCanonicalRevision::allocate(&mut revision_cursor))?;
-                let run_index = u32::try_from(self.replacement_runs.len())
-                    .map_err(|_| EngineError::ResultTooLarge)?;
-                self.replacement_runs.push(LayoutRun {
-                    source_kind: spec.source_kind,
-                    cluster_start: spec.cluster_start,
-                    cluster_end: spec.cluster_end,
-                    glyph_start: spec.glyph_start,
-                    glyph_count: spec.glyph_count,
-                    source_run: spec.source_run,
-                    font_handle: spec.font_handle,
-                    numeric_blocks: Default::default(),
-                    canonical_revision: Some(canonical_revision),
-                });
-                run_indices[role_index] = Some(run_index);
-            }
-            self.replacement_run_indices[current_boundary_index as usize] = run_indices;
-            if previous_boundary.is_some() {
-                previous_order_index += 1;
-            }
-        }
-        *next_revision = revision_cursor;
         Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn rebuild_replacement_run_local(
-        &mut self,
-        boundary_shape: &BoundaryShapeArena,
-        text: &[u16],
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-    ) -> Result<(), EngineError> {
-        let mut run_local = core::mem::take(&mut self.replacement_run_local);
-        run_local.clear();
-        let result = (|| {
-            for (boundary_index, boundary) in boundary_shape.records.iter().copied().enumerate() {
-                for role in [BoundaryRunRole::BoundarySource, BoundaryRunRole::Ellipsis] {
-                    let Some(run_index) = self
-                        .replacement_run_indices
-                        .get(boundary_index)
-                        .and_then(|indices| indices[boundary_role_index(role)])
-                    else {
-                        continue;
-                    };
-                    let run_index =
-                        usize::try_from(run_index).map_err(|_| EngineError::InvalidRequest)?;
-                    let run = self
-                        .replacement_runs
-                        .get(run_index)
-                        .copied()
-                        .ok_or(EngineError::InvalidRequest)?;
-                    let mut writer = run_local.begin_run();
-                    append_boundary_run_local(
-                        &mut writer,
-                        run,
-                        role,
-                        boundary,
-                        boundary_shape,
-                        text,
-                        clusters,
-                        runs,
-                        styles,
-                        metrics_for,
-                        extents_for,
-                    )?;
-                    self.replacement_runs[run_index].numeric_blocks =
-                        writer.finish().map_err(run_local_build_error)?;
-                }
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            run_local.clear();
-            for run in &mut self.replacement_runs {
-                run.numeric_blocks = Default::default();
-            }
-        }
-        self.replacement_run_local = run_local;
-        result
-    }
-
-    pub(crate) fn semantic_glyphs(&self) -> &[PositionedSemanticGlyph] {
-        &self.semantic_glyphs
-    }
-
-    pub(crate) fn placed_semantic_glyph(&self, index: usize) -> Result<SemanticGlyph, EngineError> {
-        let glyph = self
-            .semantic_glyphs
-            .get(index)
-            .copied()
-            .ok_or(EngineError::InvalidRequest)?;
-        let translation = self
-            .placement
-            .translations()
-            .get(
-                usize::try_from(glyph.placement_segment)
-                    .map_err(|_| EngineError::InvalidRequest)?,
-            )
-            .copied()
-            .ok_or(EngineError::InvalidRequest)?;
-        glyph.placed(translation)
     }
 
     pub(crate) fn semantic_line_glyph_spans(&self) -> (&[u32], &[u32]) {
@@ -1402,2525 +710,127 @@ impl PositionedGlyphArena {
         &self.semantic_line_inline_extents
     }
 
-    pub(crate) fn semantic_change_masks(&self) -> &[u16] {
-        &self.semantic_change_masks
+    /// Each line's ink and missing-glyph count, when positioning measured every line.
+    pub(crate) fn line_ink(&self) -> Option<(&[LineInk], &[u32])> {
+        self.line_ink_complete.then_some((
+            self.line_ink.as_slice(),
+            self.line_missing_glyphs.as_slice(),
+        ))
     }
 
-    pub(crate) fn semantic_f32(&self) -> [&[f32]; SEMANTIC_F32_FIELD_COUNT] {
-        core::array::from_fn(|index| self.semantic_f32[index].as_slice())
+    pub(crate) fn mark_published(&mut self) {
+        self.recomposed_glyphs.clear();
+        self.recomposed_glyphs_retained = true;
+        self.layout_indices_retained = true;
     }
 
-    pub(crate) fn semantic_u32(&self) -> [&[u32]; SEMANTIC_U32_FIELD_COUNT] {
-        core::array::from_fn(|index| self.semantic_u32[index].as_slice())
+    /// The outlined ordinals whose rows may differ from the published ones, when the rest are
+    /// proved unchanged. `layout_indices` asks that proof to cover each row's layout index,
+    /// which a blank or boundary glyph added before a retained line moves.
+    pub(crate) fn unpublished_source_intervals(
+        &self,
+        layout_indices: bool,
+    ) -> Option<&[core::ops::Range<usize>]> {
+        (self.recomposed_glyphs_retained && (!layout_indices || self.layout_indices_retained))
+            .then_some(self.recomposed_glyphs.as_slice())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn position_drop_cap(
-        &mut self,
-        cap: FlowDropCap,
-        text: &[u16],
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        boundary_shape: &BoundaryShapeArena,
-        styles: &[StyleSegment],
-        bidi: &BidiAnalysis,
-        visually_ltr: bool,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-        retained: Option<&mut RetainedInstanceCursor>,
-    ) -> Result<f64, EngineError> {
-        if !visually_ltr {
-            prepare_line_levels(
-                &mut self.line_levels,
-                bidi,
-                cap.fragment.line.text_start,
-                cap.fragment.line.text_end,
-            )?;
-        }
-        self.position_fragment(
-            cap.line,
-            cap.fragment,
-            false,
-            text,
-            clusters,
-            runs,
-            boundary_shape,
-            styles,
-            bidi,
-            visually_ltr,
-            0.0,
-            JustifyControls::default(),
-            metrics_for,
-            extents_for,
-            retained,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn position_fragment(
-        &mut self,
-        line: FlowLine,
-        fragment: FlowFragment,
-        final_line: bool,
-        text: &[u16],
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        boundary_shape: &BoundaryShapeArena,
-        styles: &[StyleSegment],
-        bidi: &BidiAnalysis,
-        visually_ltr: bool,
-        indent: f64,
-        controls: JustifyControls,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-        mut retained: Option<&mut RetainedInstanceCursor>,
-    ) -> Result<f64, EngineError> {
-        let cluster_start = usize::try_from(fragment.line.cluster_start)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let cluster_end =
-            usize::try_from(fragment.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        // An ellipsis cut or a corrected line end: either way the paragraph's clusters stop at the record.
-        let cut_index = if fragment.boundary_index == super::flow_composition::NO_BOUNDARY {
-            fragment.tail_index
-        } else {
-            fragment.boundary_index
-        };
-        let boundary = if cut_index == super::flow_composition::NO_BOUNDARY {
-            None
-        } else {
-            Some(
-                boundary_shape
-                    .record(cut_index)
-                    .ok_or(EngineError::InvalidRequest)?,
-            )
-        };
-        let retained_cluster_end = boundary.map_or(cluster_end, |boundary| {
-            usize::try_from(boundary.cluster_start).unwrap_or(usize::MAX)
-        });
-        if retained_cluster_end > cluster_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        // A corrected line start draws its island shaped alone; the paragraph's clusters resume after it.
-        let lead = (fragment.lead_index != super::flow_composition::NO_BOUNDARY)
-            .then(|| boundary_shape.record(fragment.lead_index))
-            .map(|lead| lead.ok_or(EngineError::InvalidRequest))
-            .transpose()?;
-        let body_start = lead.map_or(cluster_start, |lead| lead.cluster_end as usize);
-        let hanging_start = hanging_cluster_start(fragment, clusters, cluster_start, cluster_end)?;
-        let visual_start = self.visual_clusters.len();
-        if !visually_ltr {
-            for cluster in cluster_start..retained_cluster_end {
-                if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-                    continue;
-                }
-                self.visual_clusters
-                    .push(u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?);
-                self.visual_levels.push(cluster_level(
-                    cluster,
-                    fragment.line.text_start,
-                    clusters,
-                    runs,
-                    &self.line_levels,
-                )?);
-            }
-            reorder_l2(
-                &mut self.visual_clusters,
-                &mut self.visual_levels,
-                visual_start,
-            );
-        }
-
-        let paragraph_level = paragraph_level_at(bidi, fragment.line.text_start);
-        let hung_leads = if fragment.line.hung_advance == 0.0 {
-            false
-        } else {
-            let hanging_end = if cluster_end > cluster_start
-                && clusters.flags[cluster_end - 1] & CLUSTER_HARD_BREAK != 0
-            {
-                cluster_end - 1
-            } else {
-                cluster_end
-            };
-            let terminating = hanging_end
-                .checked_sub(1)
-                .filter(|cluster| *cluster >= cluster_start)
-                .ok_or(EngineError::InvalidRequest)?;
-            cluster_level(
-                terminating,
-                fragment.line.text_start,
-                clusters,
-                runs,
-                &self.line_levels,
-            )? & 1
-                != 0
-        };
-        let (justify, pen_origin) = fragment_pen(
-            line,
-            fragment,
-            final_line,
-            clusters,
-            cluster_start,
-            cluster_end,
-            indent,
-            controls,
-            paragraph_level,
-            hung_leads,
-        );
-        let baseline = line.block_start + line.baseline;
-        // The adjacency-order glyph stream is one equal-length column family;
-        // a single admission per fragment lets every cluster's range walk the
-        // columns sequentially with direct indexing — no shape-order gather.
-        let stream_len = clusters.glyph_ids.len();
-        if clusters.glyph_clusters.len() != stream_len
-            || clusters.glyph_x_advances.len() != stream_len
-            || clusters.glyph_x_offsets.len() != stream_len
-            || clusters.glyph_y_offsets.len() != stream_len
-            || clusters.glyph_shape_flags.len() != stream_len
-            || clusters.glyph_stable_ids.len() != stream_len
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        let streams = GlyphStreams {
-            ids: &clusters.glyph_ids[..stream_len],
-            clusters: &clusters.glyph_clusters[..stream_len],
-            shape_flags: &clusters.glyph_shape_flags[..stream_len],
-            stable_ids: &clusters.glyph_stable_ids[..stream_len],
-        };
-        let mut state = FragmentPositionState {
-            cursor: pen_origin,
-            baseline,
-            decorated_run: None,
-            space_ordinal: 0,
-            gap_ordinal: 0,
-        };
-        if let Some(lead) = lead {
-            state.cursor = self.position_boundary(
-                line,
-                fragment.lead_index,
-                lead,
-                state.cursor,
-                baseline,
-                text,
-                clusters,
-                runs,
-                styles,
-                boundary_shape,
-                metrics_for,
-                retained.as_deref_mut(),
-                (justify, &mut state),
-            )?;
-        }
-        let layout_run_order = visually_ltr && paragraph_level & 1 == 0;
-        if layout_run_order {
-            self.position_layout_run_fragment(
-                line,
-                fragment,
-                body_start,
-                retained_cluster_end,
-                hanging_start,
-                clusters,
-                runs,
-                styles,
-                &streams,
-                justify,
-                &mut state,
-                metrics_for,
-                extents_for,
-                retained.as_deref_mut(),
-            )?;
-        } else {
-            let visual_count = if visually_ltr {
-                retained_cluster_end.saturating_sub(body_start)
-            } else {
-                self.visual_clusters.len().saturating_sub(visual_start)
-            };
-            let mut layout_run_cache = None;
-            let mut geometry_cache = None;
-            let mut active_placement = None;
-            for ordinal in 0..visual_count {
-                let cluster = if visually_ltr {
-                    body_start + ordinal
-                } else {
-                    usize::try_from(self.visual_clusters[visual_start + ordinal])
-                        .map_err(|_| EngineError::InvalidRequest)?
-                };
-                let (run_index, layout_run) =
-                    layout_run_for_cluster(clusters, cluster, &mut layout_run_cache)?;
-                let direction = layout_run_direction(layout_run, runs)?;
-                let placement_cluster =
-                    clusters.placement_cluster(layout_run, direction, cluster)?;
-                let translation_inline = finite_f32(
-                    state.cursor - placement_cluster.block_local_prefix
-                        + placement_cluster.block_anchor_inline,
-                )?;
-                let translation_block =
-                    finite_f32(state.baseline + placement_cluster.block_anchor_block)?;
-                let adjacent = active_placement.is_some_and(|active: ActiveFallbackPlacement| {
-                    active.layout_run_index == run_index
-                        && if direction & 1 == 0 {
-                            active.cluster.checked_add(1) == Some(cluster)
-                        } else {
-                            cluster.checked_add(1) == Some(active.cluster)
-                        }
-                        && active.direction == direction
-                        && active.placement_cluster.segment_anchor
-                            == placement_cluster.segment_anchor
-                        && active.placement_cluster.dense == placement_cluster.dense
-                        && active.placement_cluster.numeric_block_ordinal
-                            == placement_cluster.numeric_block_ordinal
-                        && active.occurrence.translation_inline.to_bits()
-                            == translation_inline.to_bits()
-                        && active.occurrence.translation_block.to_bits()
-                            == translation_block.to_bits()
-                });
-                let occurrence = if justify.is_zero() && adjacent {
-                    let occurrence = active_placement
-                        .ok_or(EngineError::InvalidRequest)?
-                        .occurrence;
-                    self.extend_layout_run_segment(
-                        occurrence.segment_index,
-                        &layout_run,
-                        cluster,
-                        clusters,
-                    )?;
-                    occurrence
-                } else {
-                    self.record_layout_run_segment(
-                        self.placement_fragment_index,
-                        run_index,
-                        &layout_run,
-                        cluster,
-                        cluster + 1,
-                        clusters,
-                        placement_cluster,
-                        false,
-                        state.cursor,
-                        state.baseline,
-                    )?
-                };
-                active_placement = Some(ActiveFallbackPlacement {
-                    layout_run_index: run_index,
-                    cluster,
-                    direction,
-                    placement_cluster,
-                    occurrence,
-                });
-                if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-                    continue;
-                }
-                let style_index = usize::try_from(clusters.style_indexes[cluster])
-                    .map_err(|_| EngineError::InvalidRequest)?;
-                let style = styles
-                    .get(style_index)
-                    .ok_or(EngineError::InvalidRequest)?
-                    .style;
-                let geometry = match geometry_cache {
-                    Some((cached_run, geometry)) if cached_run == run_index => geometry,
-                    _ => {
-                        let geometry = RunGeometry::for_values(
-                            clusters.font_handles[cluster],
-                            clusters.units_per_em[cluster],
-                            style.font_size,
-                            style.baseline_shift,
-                        )?;
-                        geometry_cache = Some((run_index, geometry));
-                        geometry
-                    }
-                };
-                let positioned = self.position_cluster(
-                    line,
-                    cluster,
-                    if visually_ltr {
-                        cluster_level(
-                            cluster,
-                            fragment.line.text_start,
-                            clusters,
-                            runs,
-                            &self.line_levels,
-                        )?
-                    } else {
-                        self.visual_levels[visual_start + ordinal]
-                    },
-                    clusters,
-                    &streams,
-                    geometry,
-                    style,
-                    &mut state,
-                    occurrence,
-                    retained.as_deref_mut(),
-                    extents_for,
-                )?;
-                self.finish_positioned_cluster(
-                    line,
-                    cluster,
-                    clusters,
-                    positioned,
-                    justify,
-                    true,
-                    &mut state,
-                    metrics_for,
-                    retained.is_none(),
-                )?;
-            }
-            if !visually_ltr {
-                for cluster in cluster_start..retained_cluster_end {
-                    if clusters.flags[cluster] & CLUSTER_HARD_BREAK == 0 {
-                        continue;
-                    }
-                    let (run_index, layout_run) =
-                        layout_run_for_cluster(clusters, cluster, &mut layout_run_cache)?;
-                    let direction = layout_run_direction(layout_run, runs)?;
-                    let placement_cluster =
-                        clusters.placement_cluster(layout_run, direction, cluster)?;
-                    self.record_layout_run_segment(
-                        self.placement_fragment_index,
-                        run_index,
-                        &layout_run,
-                        cluster,
-                        cluster + 1,
-                        clusters,
-                        placement_cluster,
-                        false,
-                        state.cursor,
-                        state.baseline,
-                    )?;
-                }
-            }
-        }
-        if let Some(boundary) = boundary {
-            let _ = self.position_boundary(
-                line,
-                cut_index,
-                boundary,
-                state.cursor,
-                baseline,
-                text,
-                clusters,
-                runs,
-                styles,
-                boundary_shape,
-                metrics_for,
-                retained,
-                (justify, &mut state),
-            )?;
-        }
-        if state.decorated_run.is_some() {
-            self.flush_decorated_run(&mut state.decorated_run, line, metrics_for)?;
-        }
-        Ok(indent
-            + fragment.line.advance
-            + super::layout_units::scaled_from_layout_units(justify.total_units()))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[cfg_attr(
-        any(test, feature = "kernel-lab"),
-        allow(clippy::explicit_counter_loop)
-    )]
-    fn position_layout_run_fragment(
-        &mut self,
-        line: FlowLine,
-        fragment: FlowFragment,
-        cluster_start: usize,
-        cluster_end: usize,
-        hanging_start: usize,
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        streams: &GlyphStreams<'_>,
-        justify: JustifyDistribution,
-        state: &mut FragmentPositionState,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-        mut retained: Option<&mut RetainedInstanceCursor>,
-    ) -> Result<(), EngineError> {
-        if cluster_start > cluster_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        if cluster_start == cluster_end {
-            return Ok(());
-        }
-        let layout_runs = clusters.layout_runs();
-        let first = layout_runs.partition_point(|run| run.cluster_end as usize <= cluster_start);
-        let adjusts_spaces = justify.per_space_units != 0 || justify.extra_space_units != 0;
-        let adjusts_gaps = justify.per_gap_units != 0 || justify.extra_gap_units != 0;
-        let adjust = adjusts_spaces || adjusts_gaps;
-        let mut covered = cluster_start;
-        for (layout_run_index, layout_run) in (first..).zip(&layout_runs[first..]) {
-            let run_start = usize::try_from(layout_run.cluster_start)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            if run_start >= cluster_end {
-                break;
-            }
-            let run_end =
-                usize::try_from(layout_run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-            let overlap_start = run_start.max(cluster_start);
-            let overlap_end = run_end.min(cluster_end);
-            if overlap_start != covered || overlap_start >= overlap_end {
-                return Err(EngineError::InvalidRequest);
-            }
-            let direction = layout_run_direction(*layout_run, runs)?;
-            let Some(geometry_cluster) = (overlap_start..overlap_end)
-                .find(|cluster| clusters.flags[*cluster] & CLUSTER_HARD_BREAK == 0)
-            else {
-                for cluster in overlap_start..overlap_end {
-                    let placement_cluster =
-                        clusters.placement_cluster(*layout_run, direction, cluster)?;
-                    self.record_layout_run_segment(
-                        self.placement_fragment_index,
-                        layout_run_index,
-                        layout_run,
-                        cluster,
-                        cluster + 1,
-                        clusters,
-                        placement_cluster,
-                        true,
-                        state.cursor,
-                        state.baseline,
-                    )?;
-                }
-                covered = overlap_end;
-                continue;
-            };
-            let geometry = RunGeometry::for_cluster(clusters, styles, geometry_cluster)?;
-            debug_assert_eq!(layout_run.font_handle, geometry.font_handle);
-            let mut cluster = overlap_start;
-            while cluster < overlap_end {
-                let segment_start = cluster;
-                let (placement_cluster, stable_segment_end) = if adjusts_gaps {
-                    (
-                        clusters.placement_cluster(*layout_run, direction, segment_start)?,
-                        segment_start + 1,
-                    )
-                } else {
-                    clusters.placement_segment_monotone(
-                        *layout_run,
-                        direction,
-                        segment_start,
-                        adjusts_spaces,
-                    )?
-                };
-                let mut segment_end = segment_start + 1;
-                if !adjusts_gaps
-                    && direction & 1 == 0
-                    && clusters.flags[segment_start] & CLUSTER_HARD_BREAK == 0
-                {
-                    segment_end = stable_segment_end.min(overlap_end);
-                    if segment_start < hanging_start {
-                        segment_end = segment_end.min(hanging_start);
-                    }
-                }
-                let occurrence = self.record_layout_run_segment(
-                    self.placement_fragment_index,
-                    layout_run_index,
-                    layout_run,
-                    segment_start,
-                    segment_end,
-                    clusters,
-                    placement_cluster,
-                    true,
-                    state.cursor,
-                    state.baseline,
-                )?;
-                while cluster < segment_end {
-                    if clusters.flags[cluster] & CLUSTER_HARD_BREAK == 0 {
-                        debug_assert_eq!(clusters.font_handles[cluster], geometry.font_handle);
-                        debug_assert_eq!(
-                            clusters.units_per_em[cluster].to_bits(),
-                            geometry.units_per_em.to_bits()
-                        );
-                        let style_index = usize::try_from(clusters.style_indexes[cluster])
-                            .map_err(|_| EngineError::InvalidRequest)?;
-                        let style = styles
-                            .get(style_index)
-                            .ok_or(EngineError::InvalidRequest)?
-                            .style;
-                        debug_assert_eq!(style.font_size.to_bits(), geometry.font_size.to_bits());
-                        debug_assert_eq!(
-                            style.baseline_shift.to_bits(),
-                            geometry.baseline_shift.to_bits()
-                        );
-                        let positioned = self.position_cluster(
-                            line,
-                            cluster,
-                            cluster_level(
-                                cluster,
-                                fragment.line.text_start,
-                                clusters,
-                                runs,
-                                &self.line_levels,
-                            )?,
-                            clusters,
-                            streams,
-                            geometry,
-                            style,
-                            state,
-                            occurrence,
-                            retained.as_deref_mut(),
-                            extents_for,
-                        )?;
-                        self.finish_positioned_cluster(
-                            line,
-                            cluster,
-                            clusters,
-                            positioned,
-                            justify,
-                            adjust,
-                            state,
-                            metrics_for,
-                            retained.is_none(),
-                        )?;
-                    }
-                    cluster += 1;
-                }
-            }
-            covered = overlap_end;
-        }
-        if covered != cluster_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn record_layout_run_segment(
-        &mut self,
-        fragment_index: u32,
-        layout_run_index: usize,
-        layout_run: &super::cluster_state::LayoutRun,
-        overlap_start: usize,
-        overlap_end: usize,
-        clusters: &ClusterArena,
-        placement_cluster: PlacementCluster,
-        allow_dense_identity: bool,
-        cursor: f64,
-        baseline: f64,
-    ) -> Result<PlacementOccurrence, EngineError> {
-        let run_start =
-            usize::try_from(layout_run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        let glyph_start = clusters.glyph_starts[overlap_start];
-        let final_cluster = overlap_end - 1;
-        let glyph_end = clusters.glyph_starts[final_cluster]
-            .checked_add(clusters.glyph_counts[final_cluster])
-            .ok_or(EngineError::ResultTooLarge)?;
-        let source_glyph_start = glyph_start
-            .checked_sub(layout_run.glyph_start)
-            .ok_or(EngineError::InvalidRequest)?;
-        let source_glyph_count = glyph_end
-            .checked_sub(glyph_start)
-            .ok_or(EngineError::InvalidRequest)?;
-        let local_prefix = placement_cluster.block_local_prefix;
-        let translation = SegmentTranslation {
-            translation_inline: cursor - local_prefix + placement_cluster.block_anchor_inline,
-            translation_block: baseline + placement_cluster.block_anchor_block,
-        };
-        let translation_inline = finite_f32(translation.translation_inline)?;
-        let translation_block = finite_f32(translation.translation_block)?;
-        let segment_index = self.placement.push_segment(
-            super::placement_state::PlacementSegment {
-                fragment_index,
-                layout_run_owner: LayoutRunOwner::Paragraph,
-                layout_run_index: u32::try_from(layout_run_index)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                placement_handle: None,
-                canonical_revision: layout_run.canonical_revision,
-                identity: if allow_dense_identity && placement_cluster.dense {
-                    PlacementIdentity::Dense
-                } else {
-                    PlacementIdentity::StableSource
-                },
-                segment_anchor: placement_cluster.segment_anchor,
-                source_anchor: clusters.stable_ids[overlap_start],
-                numeric_block_ordinal: placement_cluster.numeric_block_ordinal,
-                run_cluster_start: u32::try_from(overlap_start - run_start)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                run_cluster_count: u32::try_from(overlap_end - overlap_start)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                glyph_source: GlyphSource::LayoutRun,
-                source_glyph_start,
-                source_glyph_count,
-            },
-            translation,
-        )?;
-        Ok(PlacementOccurrence {
-            segment_index,
-            translation_inline,
-            translation_block,
-        })
-    }
-
-    fn extend_layout_run_segment(
-        &mut self,
-        segment_index: u32,
-        layout_run: &LayoutRun,
-        cluster: usize,
-        clusters: &ClusterArena,
-    ) -> Result<(), EngineError> {
-        let run_start =
-            usize::try_from(layout_run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        let source_glyph_start = clusters.glyph_starts[cluster]
-            .checked_sub(layout_run.glyph_start)
-            .ok_or(EngineError::InvalidRequest)?;
-        self.placement.extend_last_segment(
-            segment_index,
-            u32::try_from(cluster - run_start).map_err(|_| EngineError::ResultTooLarge)?,
-            1,
-            source_glyph_start,
-            clusters.glyph_counts[cluster],
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn position_cluster(
-        &mut self,
-        line: FlowLine,
-        cluster: usize,
-        bidi_level: u8,
-        clusters: &ClusterArena,
-        streams: &GlyphStreams<'_>,
-        geometry: RunGeometry,
-        style: ResolvedStyle,
-        state: &mut FragmentPositionState,
-        occurrence: PlacementOccurrence,
-        mut retained: Option<&mut RetainedInstanceCursor>,
-        _extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-    ) -> Result<PositionedCluster, EngineError> {
-        let binding_handle = clusters.binding_handles[cluster];
-        let font_handle = geometry.font_handle;
-        let cluster_origin = state.cursor;
-        let glyph_start = usize::try_from(clusters.glyph_starts[cluster])
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let glyph_count = usize::try_from(clusters.glyph_counts[cluster])
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let adjacency_end = glyph_start
-            .checked_add(glyph_count)
-            .ok_or(EngineError::InvalidRequest)?;
-        if adjacency_end > streams.ids.len() {
-            return Err(EngineError::InvalidRequest);
-        }
-        for adjacency in glyph_start..adjacency_end {
-            let stable_id = streams.stable_ids[adjacency];
-            let glyph_id = u32::from(streams.ids[adjacency]);
-            let flags = streams.shape_flags[adjacency];
-            let source_glyph = u32::try_from(adjacency).map_err(|_| EngineError::ResultTooLarge)?;
-            let local = *clusters
-                .run_local()
-                .row_for_source_glyph(source_glyph)
-                .ok_or(EngineError::InvalidRequest)?;
-            if let Some(cursor) = retained.as_deref_mut() {
-                self.update_retained_glyph(
-                    cursor,
-                    RetainedGlyphUpdate {
-                        line,
-                        local,
-                        occurrence,
-                        bidi_level,
-                        stable_id,
-                        glyph_id,
-                        font_handle,
-                    },
-                )?;
-            } else {
-                self.semantic_glyphs.push(PositionedSemanticGlyph {
-                    stable_id,
-                    font_handle,
-                    cluster: streams.clusters[adjacency],
-                    glyph_id: u16::try_from(glyph_id).map_err(|_| EngineError::ResultTooLarge)?,
-                    flags,
-                    bidi_level,
-                    font_size: geometry.font_size,
-                    inline_origin: local.inline_origin,
-                    block_origin: local.block_origin,
-                    inline_advance: local.inline_advance,
-                    ink_inline_start: local.ink_inline_start,
-                    ink_block_start: local.ink_block_start,
-                    ink_inline_extent: local.ink_inline_extent,
-                    ink_block_extent: local.ink_block_extent,
-                    placement_segment: occurrence.segment_index,
-                });
-                if local.has_outline {
-                    self.placement
-                        .push_segment_instances(occurrence.segment_index, 1)?;
-                    let semantic_glyph_index = u32::try_from(self.semantic_glyphs.len() - 1)
-                        .map_err(|_| EngineError::ResultTooLarge)?;
-                    self.push_glyph(
-                        LayoutGlyph {
-                            stable_id,
-                            content_revision: 0,
-                            placement_slot: u32::MAX,
-                            semantic_glyph_index,
-                            binding_handle,
-                            font_handle,
-                            glyph_id,
-                            material_id: style.material_id,
-                            clip_id: line.clip_id,
-                            depth_key: PAINT_LAYER_GLYPH,
-                            font_size: geometry.font_size,
-                            raster_pixel_ratio: style.raster_pixel_ratio,
-                            inline_start: local.inline_origin,
-                            block_start: local.block_origin,
-                            inline_extent: local.ink_inline_extent,
-                            block_extent: local.ink_block_extent,
-                        },
-                        local.ink_inline_start,
-                        local.ink_block_start,
-                        GlyphPublication {
-                            style,
-                            cluster: clusters.stable_ids[cluster],
-                            region: line.region_id,
-                            flow_thread: line.flow_thread_id,
-                            transform_index: line.transform_index,
-                        },
-                    );
-                }
-            }
-        }
-        state.cursor = cluster_origin + clusters.advances[cluster];
-        Ok(PositionedCluster {
-            style,
-            font_handle,
-            cluster_origin,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn finish_positioned_cluster(
-        &mut self,
-        line: FlowLine,
-        cluster: usize,
-        clusters: &ClusterArena,
-        positioned: PositionedCluster,
-        justify: JustifyDistribution,
-        adjust: bool,
-        state: &mut FragmentPositionState,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-        materialize_output: bool,
-    ) -> Result<(), EngineError> {
-        if adjust {
-            apply_justification(
-                cluster,
-                clusters,
-                justify,
-                &mut state.cursor,
-                &mut state.space_ordinal,
-                &mut state.gap_ordinal,
-            );
-        }
-        if !materialize_output {
-            return Ok(());
-        }
-        let PositionedCluster {
-            style,
-            font_handle,
-            cluster_origin,
-        } = positioned;
-        if style.decoration_flags == 0 {
-            if state.decorated_run.is_some() {
-                self.flush_decorated_run(&mut state.decorated_run, line, metrics_for)?;
-            }
-        } else {
-            match state.decorated_run {
-                Some(ref mut run)
-                    if run.font_handle == font_handle
-                        && same_decoration_group(&run.style, &style) =>
-                {
-                    run.end = state.cursor
-                }
-                _ => {
-                    self.flush_decorated_run(&mut state.decorated_run, line, metrics_for)?;
-                    state.decorated_run = Some(DecoratedRun {
-                        style,
-                        font_handle,
-                        start: cluster_origin,
-                        end: state.cursor,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn flush_decorated_run(
-        &mut self,
-        run: &mut Option<DecoratedRun>,
-        line: FlowLine,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-    ) -> Result<(), EngineError> {
-        let Some(run) = run.take() else {
-            return Ok(());
-        };
-        let metrics = metrics_for(run.font_handle)
-            .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-        if metrics.units_per_em == 0 {
-            return Err(EngineError::InvalidRequest);
-        }
-        let decoration_font_size = if run.style.decoration_font_size > 0.0 {
-            run.style.decoration_font_size
-        } else {
-            run.style.font_size
-        };
-        let scale = f64::from(decoration_font_size) / f64::from(metrics.units_per_em);
-        let baseline = line.block_start + line.baseline;
-        let inline_start = finite_f32(run.start)?;
-        let inline_extent = nonnegative_f32((run.end - run.start).max(0.0))?;
-        if inline_extent == 0.0 {
-            return Ok(());
-        }
-        let style = run.style;
-        let overrides = (style.decoration_offset, style.decoration_thickness);
-        let emit = |flag: u32, position: i16, size: i16, arena: &mut Vec<DecorationRecord>| {
-            if style.decoration_flags & flag == 0 {
-                return Ok(());
-            }
-            let block_position = baseline - f64::from(position) * scale + f64::from(overrides.0);
-            let thickness = if overrides.1 > 0.0 {
-                f64::from(overrides.1)
-            } else {
-                f64::from(size) * scale
-            };
-            arena
-                .try_reserve(1)
-                .map_err(|_| EngineError::ResultTooLarge)?;
-            arena.push(DecorationRecord {
-                flags: flag,
-                style: style.decoration_style,
-                color: style.decoration_rgba,
-                material_id: style.material_id,
-                inline_start,
-                inline_extent,
-                block_start: finite_f32(block_position)?,
-                block_extent: nonnegative_f32(thickness.max(0.0))?,
-                clip_id: line.clip_id,
-                region_id: line.region_id,
-                flow_thread_id: line.flow_thread_id,
-                transform_index: line.transform_index,
-            });
-            Ok(())
-        };
-        emit(
-            super::frame::DECORATION_UNDERLINE,
-            metrics.underline_position,
-            metrics.underline_thickness,
-            &mut self.decorations,
-        )?;
-        emit(
-            super::frame::DECORATION_OVERLINE,
-            metrics.ascender,
-            metrics.underline_thickness,
-            &mut self.decorations,
-        )?;
-        emit(
-            super::frame::DECORATION_LINE_THROUGH,
-            metrics.strikeout_position,
-            metrics.strikeout_size,
-            &mut self.decorations,
-        )?;
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn position_boundary(
-        &mut self,
-        line: FlowLine,
-        _boundary_index: u32,
-        boundary: BoundaryShape,
-        mut cursor: f64,
-        baseline: f64,
-        text: &[u16],
-        clusters: &ClusterArena,
-        runs: &[ShapingRun],
-        styles: &[StyleSegment],
-        arena: &BoundaryShapeArena,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        mut retained: Option<&mut RetainedInstanceCursor>,
-        (justify, state): (JustifyDistribution, &mut FragmentPositionState),
-    ) -> Result<f64, EngineError> {
-        let bidi_level = runs
-            .get(usize::try_from(boundary.source_run).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?
-            .bidi_level;
-        let source_cluster =
-            usize::try_from(boundary.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        let ellipsis_cluster = usize::try_from(boundary.cluster_end)
-            .map_err(|_| EngineError::InvalidRequest)?
-            .saturating_sub(1)
-            .max(source_cluster)
-            .min(clusters.starts.len().saturating_sub(1));
-        let source_end = boundary
-            .source_glyph_start
-            .checked_add(boundary.source_glyph_count)
-            .ok_or(EngineError::ResultTooLarge)?;
-        // A corrected line edge lays out cluster by cluster, so each cluster keeps its own decoration and expansion.
-        let split = boundary.line_start;
-        let last = if split {
-            boundary.cluster_end as usize
-        } else {
-            source_cluster + 1
-        };
-        let mut pieces = 0;
-        let mut glyph = boundary.source_glyph_start;
-        for cluster in source_cluster..last {
-            let (piece_start, piece_origin) = (glyph, cursor);
-            if split {
-                let start = clusters.starts[cluster];
-                while glyph < source_end && arena.shape.clusters[glyph as usize] == start {
-                    glyph += 1;
-                }
-            } else {
-                glyph = source_end;
-            }
-            if glyph > piece_start {
-                let occurrence = self.record_boundary_slice(
-                    _boundary_index,
-                    boundary.flow_thread_id,
-                    BoundaryRunRole::BoundarySource,
-                    (cluster.min(clusters.starts.len().saturating_sub(1)), pieces),
-                    (piece_start, glyph - piece_start),
-                    cursor,
-                    baseline,
-                    clusters,
-                )?;
-                cursor = self.position_boundary_span(
-                    line,
-                    cursor,
-                    piece_start,
-                    glyph - piece_start,
-                    boundary.source_binding_handle,
-                    boundary.source_font_handle,
-                    bidi_level,
-                    None,
-                    cluster,
-                    arena,
-                    text,
-                    clusters,
-                    styles,
-                    metrics_for,
-                    Some(occurrence),
-                    retained.as_deref_mut(),
-                )?;
-                pieces += 1;
-            }
-            if split {
-                let style = boundary_cluster_style(styles, clusters, cluster)?;
-                if glyph == piece_start {
-                    // A cluster owning no glyph (a ligature's later component) still advances by its
-                    // spacing, as the paragraph and the correction price it.
-                    cursor += clusters.advances[cluster];
-                }
-                state.cursor = cursor;
-                self.finish_positioned_cluster(
-                    line,
-                    cluster,
-                    clusters,
-                    PositionedCluster {
-                        style,
-                        font_handle: boundary.source_font_handle,
-                        cluster_origin: piece_origin,
-                    },
-                    justify,
-                    true,
-                    state,
-                    metrics_for,
-                    retained.is_none(),
-                )?;
-                cursor = state.cursor;
-            }
-        }
-        let replacement_occurrence = (boundary.ellipsis_glyph_count != 0)
-            .then(|| {
-                self.record_boundary_slice(
-                    _boundary_index,
-                    boundary.flow_thread_id,
-                    BoundaryRunRole::Ellipsis,
-                    (ellipsis_cluster, 0),
-                    (boundary.ellipsis_glyph_start, boundary.ellipsis_glyph_count),
-                    cursor,
-                    baseline,
-                    clusters,
-                )
-            })
-            .transpose()?;
-        self.position_boundary_span(
-            line,
-            cursor,
-            boundary.ellipsis_glyph_start,
-            boundary.ellipsis_glyph_count,
-            boundary.ellipsis_binding_handle,
-            boundary.ellipsis_font_handle,
-            bidi_level,
-            Some(boundary.text_end),
-            ellipsis_cluster,
-            arena,
-            text,
-            clusters,
-            styles,
-            metrics_for,
-            replacement_occurrence,
-            retained,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn record_boundary_slice(
-        &mut self,
-        boundary_index: u32,
-        flow_thread_id: u32,
-        run_role: BoundaryRunRole,
-        (owner_cluster, ordinal): (usize, u32),
-        (glyph_start, glyph_count): (u32, u32),
-        cursor: f64,
-        baseline: f64,
-        clusters: &ClusterArena,
-    ) -> Result<PlacementOccurrence, EngineError> {
-        let run_index = self
-            .replacement_run_indices
-            .get(usize::try_from(boundary_index).map_err(|_| EngineError::InvalidRequest)?)
-            .and_then(|indices| indices[boundary_role_index(run_role)])
-            .ok_or(EngineError::InvalidRequest)?;
-        let run = self
-            .replacement_runs
-            .get(usize::try_from(run_index).map_err(|_| EngineError::InvalidRequest)?)
-            .filter(|run| {
-                run.source_kind
-                    == LayoutRunSourceKind::Boundary {
-                        flow_thread_id,
-                        role: run_role,
-                    }
-            })
-            .ok_or(EngineError::InvalidRequest)?;
-        let whole = glyph_count == run.glyph_count;
-        if glyph_start < run.glyph_start
-            || glyph_start - run.glyph_start + glyph_count > run.glyph_count
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        let block_lane = usize::try_from(run.numeric_blocks.cluster_start + ordinal)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let block_index = *self
-            .replacement_run_local
-            .cluster_blocks()
-            .get(block_lane)
-            .filter(|index| **index != u32::MAX)
-            .ok_or(EngineError::InvalidRequest)?;
-        let block = *self
-            .replacement_run_local
-            .blocks()
-            .get(usize::try_from(block_index).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?;
-        let local_prefix = *self
-            .replacement_run_local
-            .cluster_prefixes()
-            .get(block_lane)
-            .ok_or(EngineError::InvalidRequest)?;
-        let translation = SegmentTranslation {
-            translation_inline: cursor - local_prefix + block.anchor_inline,
-            translation_block: baseline + block.anchor_block,
-        };
-        let translation_inline = finite_f32(translation.translation_inline)?;
-        let translation_block = finite_f32(translation.translation_block)?;
-        let segment_index = self.placement.push_segment(
-            super::placement_state::PlacementSegment {
-                fragment_index: self.placement_fragment_index,
-                layout_run_owner: LayoutRunOwner::Replacement,
-                layout_run_index: run_index,
-                placement_handle: None,
-                canonical_revision: run.canonical_revision,
-                identity: PlacementIdentity::StableSource,
-                segment_anchor: clusters.stable_ids[owner_cluster],
-                source_anchor: clusters.stable_ids[owner_cluster],
-                numeric_block_ordinal: block_index
-                    .checked_sub(run.numeric_blocks.start)
-                    .filter(|ordinal| *ordinal < run.numeric_blocks.count)
-                    .ok_or(EngineError::InvalidRequest)?,
-                run_cluster_start: ordinal,
-                run_cluster_count: if whole {
-                    run.numeric_blocks.cluster_count
-                } else {
-                    1
-                },
-                glyph_source: GlyphSource::Boundary,
-                source_glyph_start: glyph_start - run.glyph_start,
-                source_glyph_count: glyph_count,
-            },
-            translation,
-        )?;
-        Ok(PlacementOccurrence {
-            segment_index,
-            translation_inline,
-            translation_block,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn update_retained_glyph(
-        &mut self,
-        cursor: &mut RetainedInstanceCursor,
-        update: RetainedGlyphUpdate,
-    ) -> Result<(), EngineError> {
-        if cursor.semantic_next >= cursor.semantic_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        let semantic = self
-            .semantic_glyphs
-            .get(cursor.semantic_next)
-            .filter(|semantic| {
-                semantic.stable_id == update.stable_id
-                    && u32::from(semantic.glyph_id) == update.glyph_id
-                    && semantic.font_handle == update.font_handle
-            })
-            .ok_or(EngineError::InvalidRequest)?;
-        let semantic_index = cursor.semantic_next;
-        let rendered = (cursor.rendered_next < cursor.rendered_end)
-            .then(|| self.glyphs.get(cursor.rendered_next))
-            .flatten()
-            .filter(|glyph| usize::try_from(glyph.semantic_glyph_index) == Ok(semantic_index));
-        if update.local.has_outline != rendered.is_some() {
-            return Err(EngineError::InvalidRequest);
-        }
-        if let Some(rendered) = rendered {
-            if rendered.stable_id != semantic.stable_id {
-                return Err(EngineError::InvalidRequest);
-            }
-            self.placement
-                .push_segment_instances(update.occurrence.segment_index, 1)?;
-            let glyph = self
-                .glyphs
-                .get_mut(cursor.rendered_next)
-                .ok_or(EngineError::InvalidRequest)?;
-            glyph.clip_id = update.line.clip_id;
-            self.semantic_u32[2][cursor.rendered_next] = update.line.region_id;
-            self.semantic_u32[3][cursor.rendered_next] = update.line.flow_thread_id;
-            self.semantic_u32[4][cursor.rendered_next] = update.line.transform_index;
-            cursor.rendered_next += 1;
-        }
-        let semantic = self
-            .semantic_glyphs
-            .get_mut(semantic_index)
-            .ok_or(EngineError::InvalidRequest)?;
-        semantic.bidi_level = update.bidi_level;
-        semantic.placement_segment = update.occurrence.segment_index;
-        cursor.semantic_next += 1;
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn record_retained_glyph(
-        &mut self,
-        cursor: &mut RetainedInstanceCursor,
-        occurrence: PlacementOccurrence,
-        stable_id: u32,
-    ) -> Result<(), EngineError> {
-        if cursor.semantic_next >= cursor.semantic_end {
-            return Err(EngineError::InvalidRequest);
-        }
-        let semantic = self
-            .semantic_glyphs
-            .get(cursor.semantic_next)
-            .filter(|semantic| semantic.stable_id == stable_id)
-            .ok_or(EngineError::InvalidRequest)?;
-        let semantic_index = cursor.semantic_next;
-        let rendered = (cursor.rendered_next < cursor.rendered_end)
-            .then(|| self.glyphs.get(cursor.rendered_next))
-            .flatten()
-            .filter(|glyph| usize::try_from(glyph.semantic_glyph_index) == Ok(semantic_index));
-        if let Some(rendered) = rendered {
-            if rendered.stable_id != semantic.stable_id {
-                return Err(EngineError::InvalidRequest);
-            }
-            self.placement
-                .push_segment_instances(occurrence.segment_index, 1)?;
-            cursor.rendered_next += 1;
-        }
-        self.semantic_glyphs[cursor.semantic_next].placement_segment = occurrence.segment_index;
-        cursor.semantic_next += 1;
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn position_boundary_span(
-        &mut self,
-        line: FlowLine,
-        mut cursor: f64,
-        glyph_start: u32,
-        glyph_count: u32,
-        binding_handle: u32,
-        font_handle: u32,
-        bidi_level: u8,
-        cluster_override: Option<u32>,
-        fallback_cluster: usize,
-        arena: &BoundaryShapeArena,
-        text: &[u16],
-        clusters: &ClusterArena,
-        styles: &[StyleSegment],
-        metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-        occurrence: Option<PlacementOccurrence>,
-        mut retained: Option<&mut RetainedInstanceCursor>,
-    ) -> Result<f64, EngineError> {
-        let metrics = metrics_for(font_handle)
-            .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-        if font_handle == 0 || metrics.units_per_em == 0 {
-            return Err(EngineError::InvalidRequest);
-        }
-        let start = usize::try_from(glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-        let end = start
-            .checked_add(usize::try_from(glyph_count).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?;
-        for glyph in start..end {
-            let glyph_id = u32::from(
-                *arena
-                    .shape
-                    .glyph_ids
-                    .get(glyph)
-                    .ok_or(EngineError::InvalidRequest)?,
-            );
-            let shaped_cluster = *arena
-                .shape
-                .clusters
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?;
-            let cluster = cluster_override.unwrap_or(shaped_cluster);
-            let cluster_index = if cluster_override.is_some() {
-                fallback_cluster
-            } else {
-                clusters
-                    .starts
-                    .binary_search(&shaped_cluster)
-                    .unwrap_or(fallback_cluster)
-            };
-            let style_index = usize::try_from(
-                *clusters
-                    .style_indexes
-                    .get(cluster_index)
-                    .ok_or(EngineError::InvalidRequest)?,
-            )
-            .map_err(|_| EngineError::InvalidRequest)?;
-            let style = styles
-                .get(style_index)
-                .ok_or(EngineError::InvalidRequest)?
-                .style;
-            let scale = f64::from(style.font_size) / f64::from(metrics.units_per_em);
-            let semantic_id = *clusters
-                .stable_ids
-                .get(cluster_index)
-                .ok_or(EngineError::InvalidRequest)?;
-            let x_advance = f64::from(
-                arena
-                    .shape
-                    .x_advances
-                    .get(glyph)
-                    .copied()
-                    .ok_or(EngineError::InvalidRequest)?,
-            )
-            .abs()
-                * scale;
-            let stable_id = *arena
-                .stable_ids
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?;
-            let flags = *arena
-                .shape
-                .glyph_flags
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?;
-            if retained.is_none() {
-                let local = self
-                    .replacement_run_local
-                    .row_for_source_glyph(
-                        u32::try_from(glyph).map_err(|_| EngineError::ResultTooLarge)?,
-                    )
-                    .ok_or(EngineError::InvalidRequest)?;
-                let occurrence = occurrence.ok_or(EngineError::InvalidRequest)?;
-                self.semantic_glyphs.push(PositionedSemanticGlyph {
-                    stable_id,
-                    font_handle,
-                    cluster,
-                    glyph_id: u16::try_from(glyph_id).map_err(|_| EngineError::ResultTooLarge)?,
-                    flags,
-                    bidi_level,
-                    font_size: style.font_size,
-                    inline_origin: local.inline_origin,
-                    block_origin: local.block_origin,
-                    inline_advance: local.inline_advance,
-                    ink_inline_start: local.ink_inline_start,
-                    ink_block_start: local.ink_block_start,
-                    ink_inline_extent: local.ink_inline_extent,
-                    ink_block_extent: local.ink_block_extent,
-                    placement_segment: occurrence.segment_index,
-                });
-                if local.has_outline {
-                    self.placement
-                        .push_segment_instances(occurrence.segment_index, 1)?;
-                    let semantic_glyph_index = u32::try_from(self.semantic_glyphs.len() - 1)
-                        .map_err(|_| EngineError::ResultTooLarge)?;
-                    self.push_glyph(
-                        LayoutGlyph {
-                            stable_id,
-                            content_revision: 0,
-                            placement_slot: u32::MAX,
-                            semantic_glyph_index,
-                            binding_handle,
-                            font_handle,
-                            glyph_id,
-                            material_id: style.material_id,
-                            clip_id: line.clip_id,
-                            depth_key: PAINT_LAYER_GLYPH,
-                            font_size: style.font_size,
-                            raster_pixel_ratio: style.raster_pixel_ratio,
-                            inline_start: local.inline_origin,
-                            block_start: local.block_origin,
-                            inline_extent: local.ink_inline_extent,
-                            block_extent: local.ink_block_extent,
-                        },
-                        local.ink_inline_start,
-                        local.ink_block_start,
-                        GlyphPublication {
-                            style,
-                            cluster: semantic_id,
-                            region: line.region_id,
-                            flow_thread: line.flow_thread_id,
-                            transform_index: line.transform_index,
-                        },
-                    );
-                }
-            } else if let Some(cursor) = retained.as_deref_mut() {
-                let occurrence = occurrence.ok_or(EngineError::InvalidRequest)?;
-                self.record_retained_glyph(cursor, occurrence, stable_id)?;
-            }
-            cursor += x_advance;
-            if cluster_override.is_none() {
-                let next_cluster = (glyph + 1 < end)
-                    .then(|| arena.shape.clusters.get(glyph + 1).copied())
-                    .flatten();
-                if next_cluster != Some(shaped_cluster) {
-                    cursor += f64::from(style.letter_spacing);
-                    if clusters
-                        .starts
-                        .get(cluster_index)
-                        .and_then(|start| usize::try_from(*start).ok())
-                        .and_then(|start| text.get(start))
-                        == Some(&0x20)
-                    {
-                        cursor += f64::from(style.word_spacing);
-                    }
-                }
-            }
-        }
-        Ok(cursor)
-    }
-
-    fn push_glyph(
-        &mut self,
-        glyph: LayoutGlyph,
-        ink_inline_start: f32,
-        ink_block_start: f32,
-        publication: GlyphPublication,
-    ) {
-        self.glyphs.push(glyph);
-        let f32_values = [
-            ink_inline_start,
-            ink_block_start,
-            glyph.inline_extent,
-            glyph.block_extent,
-            glyph.font_size,
-            glyph.raster_pixel_ratio,
-        ];
-        for (field, value) in self.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT]
-            .iter_mut()
-            .zip(f32_values)
-        {
-            field.push(value);
-        }
-        let u32_values = [
-            apply_opacity(publication.style.foreground_rgba, publication.style.opacity),
-            publication.cluster,
-            publication.region,
-            publication.flow_thread,
-            publication.transform_index,
-            glyph.stable_id,
-        ];
-        for (field, value) in self.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT]
-            .iter_mut()
-            .zip(u32_values)
-        {
-            field.push(value);
-        }
-        if self.text_effects {
-            let inverse_font_size = 1.0 / publication.style.font_size;
-            self.semantic_f32[6].push(publication.style.outline_width * inverse_font_size);
-            self.semantic_f32[7].push(publication.style.shadow_offset_x * inverse_font_size);
-            self.semantic_f32[8].push(publication.style.shadow_offset_y * inverse_font_size);
-            self.semantic_u32[6].push(apply_opacity(
-                publication.style.outline_rgba,
-                publication.style.opacity,
-            ));
-            self.semantic_u32[7].push(apply_opacity(
-                publication.style.shadow_rgba,
-                publication.style.opacity,
-            ));
-        }
-    }
-
-    fn assign_content_revisions(
-        &mut self,
-        previous: &Self,
-        index: &mut IdentityIndex,
-        next_revision: &mut u32,
-        geometry_only: bool,
-    ) -> Result<(), EngineError> {
-        self.semantic_change_masks.resize(self.glyphs.len(), 0);
-        let recomposed = self
-            .recomposed_glyphs
-            .map(|range| {
-                let prefix = self
-                    .glyphs
-                    .get(..range.next_start)
-                    .ok_or(EngineError::InvalidRequest)?;
-                let suffix = self
-                    .glyphs
-                    .get(range.next_end..)
-                    .ok_or(EngineError::InvalidRequest)?;
-                Ok(prefix
-                    .iter()
-                    .chain(suffix)
-                    .all(|glyph| glyph.content_revision != 0)
-                    .then_some(range))
-            })
-            .transpose()?
-            .flatten();
-        if let Some(range) = recomposed {
-            *next_revision = (*next_revision).max(1);
-            let previous_glyphs = previous
-                .glyphs
-                .get(range.previous_start..range.previous_end)
-                .ok_or(EngineError::InvalidRequest)?;
-            let next_glyphs = self
-                .glyphs
-                .get(range.next_start..range.next_end)
-                .ok_or(EngineError::InvalidRequest)?;
-            if previous_glyphs.len() == next_glyphs.len()
-                && previous_glyphs
-                    .iter()
-                    .zip(next_glyphs)
-                    .all(|(old, next)| old.stable_id == next.stable_id)
-            {
-                for offset in 0..next_glyphs.len() {
-                    self.assign_content_revision(
-                        range.next_start + offset,
-                        previous,
-                        Some(range.previous_start + offset),
-                        next_revision,
-                    )?;
-                }
-                return Ok(());
-            }
-            index
-                .prepare(previous_glyphs.len())
-                .map_err(identity_index_error)?;
-            for (offset, glyph) in previous_glyphs.iter().enumerate() {
-                index
-                    .insert(
-                        glyph.stable_id,
-                        u32::try_from(range.previous_start + offset)
-                            .map_err(|_| EngineError::ResultTooLarge)?,
-                    )
-                    .map_err(identity_index_error)?;
-            }
-            for slot in range.next_start..range.next_end {
-                let previous_slot = index
-                    .get(self.glyphs[slot].stable_id)
-                    .and_then(|value| usize::try_from(value).ok());
-                self.assign_content_revision(slot, previous, previous_slot, next_revision)?;
-            }
-            return Ok(());
-        }
-        if self.glyphs.len() == previous.glyphs.len()
-            && self
-                .glyphs
-                .iter()
-                .zip(&previous.glyphs)
-                .all(|(next, old)| next.stable_id == old.stable_id)
-        {
-            *next_revision = (*next_revision).max(1);
-            if geometry_only {
-                self.assign_geometry_revisions(previous, next_revision)?;
-            } else {
-                for slot in 0..self.glyphs.len() {
-                    self.assign_content_revision(slot, previous, Some(slot), next_revision)?;
-                }
-            }
-            return Ok(());
-        }
-        index
-            .prepare(previous.glyphs.len())
-            .map_err(identity_index_error)?;
-        for (slot, glyph) in previous.glyphs.iter().enumerate() {
-            index
-                .insert(
-                    glyph.stable_id,
-                    u32::try_from(slot).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .map_err(identity_index_error)?;
-        }
-        *next_revision = (*next_revision).max(1);
-        for slot in 0..self.glyphs.len() {
-            let previous_slot = index
-                .get(self.glyphs[slot].stable_id)
-                .and_then(|value| usize::try_from(value).ok());
-            self.assign_content_revision(slot, previous, previous_slot, next_revision)?;
-        }
-        Ok(())
-    }
-
-    fn assign_geometry_revisions(
-        &mut self,
-        previous: &Self,
-        next_revision: &mut u32,
-    ) -> Result<(), EngineError> {
-        for slot in 0..self.glyphs.len() {
-            let mut mask = 0;
-            for field in 0..2 {
-                if self.semantic_f32[field][slot].to_bits()
-                    != previous.semantic_f32[field][slot].to_bits()
-                {
-                    mask |= 1 << field;
-                }
-            }
-            for field in 2..5 {
-                if self.semantic_u32[field][slot] != previous.semantic_u32[field][slot] {
-                    mask |= 1 << (SEMANTIC_F32_CHANGE_FIELD_COUNT + field);
-                }
-            }
-            let next_glyph = self.glyphs[slot];
-            let old_glyph = previous.glyphs[slot];
-            if next_glyph.clip_id != old_glyph.clip_id {
-                mask = ALL_SEMANTIC_CHANGES;
-            } else {
-                if next_glyph.inline_start.to_bits() != old_glyph.inline_start.to_bits() {
-                    mask |= 1 << 6;
-                }
-                if next_glyph.block_start.to_bits() != old_glyph.block_start.to_bits() {
-                    mask |= 1 << 7;
-                }
-            }
-            self.assign_content_revision_with_mask(
-                slot,
-                previous,
-                Some(slot),
-                next_revision,
-                mask,
-            )?;
-        }
-        Ok(())
-    }
-
-    fn assign_content_revision(
-        &mut self,
-        slot: usize,
-        previous: &Self,
-        previous_slot: Option<usize>,
-        next_revision: &mut u32,
-    ) -> Result<(), EngineError> {
-        let change_mask = previous_slot.map_or(ALL_SEMANTIC_CHANGES, |previous_slot| {
-            self.semantic_change_mask(slot, previous, previous_slot)
-        });
-        self.assign_content_revision_with_mask(
-            slot,
-            previous,
-            previous_slot,
-            next_revision,
-            change_mask,
-        )
-    }
-
-    fn assign_content_revision_with_mask(
-        &mut self,
-        slot: usize,
-        previous: &Self,
-        previous_slot: Option<usize>,
-        next_revision: &mut u32,
-        change_mask: u16,
-    ) -> Result<(), EngineError> {
-        let revision = if change_mask == 0 {
-            previous.glyphs[previous_slot.expect("zero change requires a previous glyph")]
-                .content_revision
-        } else {
-            let revision = *next_revision;
-            *next_revision = next_revision
-                .checked_add(1)
-                .ok_or(EngineError::ResultTooLarge)?;
-            revision
-        };
-        if revision == 0 {
-            return Err(EngineError::ResultTooLarge);
-        }
-        self.glyphs[slot].content_revision = revision;
-        *self
-            .semantic_change_masks
-            .get_mut(slot)
-            .ok_or(EngineError::InvalidRequest)? = change_mask;
-        Ok(())
-    }
-
-    fn semantic_change_mask(&self, slot: usize, previous: &Self, previous_slot: usize) -> u16 {
-        let next = self.glyphs[slot];
-        let old = previous.glyphs[previous_slot];
-        if next.stable_id != old.stable_id
-            || next.font_handle != old.font_handle
-            || next.binding_handle != old.binding_handle
-            || next.glyph_id != old.glyph_id
-            || next.material_id != old.material_id
-            || next.clip_id != old.clip_id
-            || next.depth_key != old.depth_key
-        {
-            return ALL_SEMANTIC_CHANGES;
-        }
-        let mut mask = 0_u16;
-        for field in 0..SEMANTIC_F32_BASE_FIELD_COUNT {
-            if self.semantic_f32[field][slot].to_bits()
-                != previous.semantic_f32[field][previous_slot].to_bits()
-            {
-                mask |= 1 << field;
-            }
-        }
-        if next.inline_start.to_bits() != old.inline_start.to_bits() {
-            mask |= 1 << 6;
-        }
-        if next.block_start.to_bits() != old.block_start.to_bits() {
-            mask |= 1 << 7;
-        }
-        for field in 0..SEMANTIC_U32_BASE_FIELD_COUNT {
-            if self.semantic_u32[field][slot] != previous.semantic_u32[field][previous_slot] {
-                mask |= 1 << (SEMANTIC_F32_CHANGE_FIELD_COUNT + field);
-            }
-        }
-        if self.text_effects != previous.text_effects
-            || (self.text_effects
-                && (self.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..]
-                    .iter()
-                    .zip(&previous.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..])
-                    .any(|(next, old)| next[slot].to_bits() != old[previous_slot].to_bits())
-                    || self.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..]
-                        .iter()
-                        .zip(&previous.semantic_u32[SEMANTIC_U32_BASE_FIELD_COUNT..])
-                        .any(|(next, old)| next[slot] != old[previous_slot])))
-        {
-            mask |= SEMANTIC_EFFECTS_CHANGE;
-        }
-        mask
+    /// Declares every source row unpublished without repositioning any: a paint-only change
+    /// alters what a row projects, not where it sits.
+    pub(crate) fn mark_unpublished(&mut self) {
+        self.recomposed_glyphs.clear();
+        self.recomposed_glyphs_retained = false;
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn append_boundary_run_local(
-    writer: &mut RunLocalWriter<'_>,
-    run: LayoutRun,
-    role: BoundaryRunRole,
-    boundary: BoundaryShape,
-    arena: &BoundaryShapeArena,
-    text: &[u16],
-    clusters: &ClusterArena,
-    runs: &[ShapingRun],
-    styles: &[StyleSegment],
-    metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-    extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-) -> Result<(), EngineError> {
-    let shaping_run = runs
-        .get(usize::try_from(run.source_run).map_err(|_| EngineError::InvalidRequest)?)
-        .copied()
-        .ok_or(EngineError::InvalidRequest)?;
-    let start = usize::try_from(run.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(usize::try_from(run.glyph_count).map_err(|_| EngineError::InvalidRequest)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    let source_cluster =
-        usize::try_from(boundary.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-    let ellipsis_cluster = usize::try_from(boundary.cluster_end)
-        .map_err(|_| EngineError::InvalidRequest)?
-        .saturating_sub(1)
-        .max(source_cluster)
-        .min(clusters.starts.len().saturating_sub(1));
-    if role == BoundaryRunRole::Ellipsis {
-        let style = boundary_cluster_style(styles, clusters, ellipsis_cluster)?;
-        writer.begin_cluster().map_err(run_local_build_error)?;
-        for glyph in start..end {
-            push_boundary_run_local_glyph(
-                writer,
-                arena,
-                glyph,
-                run.font_handle,
-                style,
-                metrics_for,
-                extents_for,
-            )?;
-        }
-        return writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: 0.0,
-                word_spacing: None,
-            })
-            .map_err(run_local_build_error);
-    }
-
-    let fallback_cluster = source_cluster.min(clusters.starts.len().saturating_sub(1));
-    let mut mapping_cluster = if shaping_run.direction & 1 == 0 {
-        fallback_cluster
-    } else {
-        ellipsis_cluster
-    };
-    let mut glyph = start;
-    while glyph < end {
-        let shaped_cluster = *arena
-            .shape
-            .clusters
-            .get(glyph)
-            .ok_or(EngineError::InvalidRequest)?;
-        if shaping_run.direction & 1 == 0 {
-            while clusters
-                .starts
-                .get(mapping_cluster)
-                .is_some_and(|start| *start < shaped_cluster)
-                && mapping_cluster + 1 < clusters.starts.len()
-            {
-                mapping_cluster += 1;
-            }
-        } else {
-            while clusters
-                .starts
-                .get(mapping_cluster)
-                .is_some_and(|start| *start > shaped_cluster)
-                && mapping_cluster != 0
-            {
-                mapping_cluster -= 1;
-            }
-        }
-        let cluster = clusters
-            .starts
-            .get(mapping_cluster)
-            .filter(|start| **start == shaped_cluster)
-            .map_or(fallback_cluster, |_| mapping_cluster);
-        let style = boundary_cluster_style(styles, clusters, cluster)?;
-        writer.begin_cluster().map_err(run_local_build_error)?;
-        loop {
-            push_boundary_run_local_glyph(
-                writer,
-                arena,
-                glyph,
-                run.font_handle,
-                style,
-                metrics_for,
-                extents_for,
-            )?;
-            glyph += 1;
-            if glyph == end || arena.shape.clusters.get(glyph).copied() != Some(shaped_cluster) {
-                break;
-            }
-        }
-        let word_spacing = clusters
-            .starts
-            .get(cluster)
-            .and_then(|start| usize::try_from(*start).ok())
-            .and_then(|start| text.get(start))
-            .filter(|unit| **unit == 0x20)
-            .map(|_| style.word_spacing);
-        writer
-            .finish_cluster(ClusterFinish::Continue {
-                letter_spacing: style.letter_spacing,
-                word_spacing,
-            })
-            .map_err(run_local_build_error)?;
-    }
-    Ok(())
+/// What one positioning build reads. The callbacks are read per line, per decoration and per
+/// island glyph, never per body glyph, so every caller shares one build behind trait objects.
+#[derive(Clone, Copy)]
+struct PositioningSource<'a> {
+    previous: &'a PositionedGlyphArena,
+    flow: &'a FlowLayoutArena,
+    retained_flow: Option<&'a FlowLayoutArena>,
+    recomposed_lines: Option<&'a [core::ops::Range<usize>]>,
+    text: &'a [u16],
+    clusters: &'a ClusterArena,
+    previous_clusters: &'a ClusterArena,
+    runs: &'a [ShapingRun],
+    previous_runs: &'a [ShapingRun],
+    boundary_shape: &'a BoundaryShapeArena,
+    previous_boundary_shape: &'a BoundaryShapeArena,
+    styles: &'a [StyleSegment],
+    bidi: &'a BidiAnalysis,
+    typography_for: &'a dyn Fn(u32) -> ThreadTypography,
+    retained_typography_for: &'a dyn Fn(u32) -> ThreadTypography,
+    metrics_for: &'a dyn Fn(u32) -> Option<FontMetrics>,
+    extents_for: &'a dyn Fn(u32, u32) -> Option<FontGlyphExtents>,
 }
 
-fn boundary_cluster_style(
-    styles: &[StyleSegment],
-    clusters: &ClusterArena,
-    cluster: usize,
-) -> Result<ResolvedStyle, EngineError> {
-    styles
-        .get(
-            clusters
-                .style_indexes
-                .get(cluster)
-                .copied()
-                .and_then(|index| usize::try_from(index).ok())
-                .ok_or(EngineError::InvalidRequest)?,
-        )
-        .map(|segment| segment.style)
-        .ok_or(EngineError::InvalidRequest)
+/// The cursors a positioning build advances line by line.
+struct LineBuildWalk<'a> {
+    source_coordinates_retained: bool,
+    layout_indices_retained: bool,
+    retained_cursor: Option<RetainedFlowLineCursor<'a>>,
+    recomposed_line_index: usize,
+    drop_cap_cursor: usize,
+    fragment_cursor: usize,
+    previous_flow_thread_id: Option<u32>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_boundary_run_local_glyph(
-    writer: &mut RunLocalWriter<'_>,
-    arena: &BoundaryShapeArena,
+/// One flow line's position in the build before it is retained or positioned.
+#[derive(Clone, Copy)]
+struct LineBuildHead {
+    line_index: usize,
+    line: FlowLine,
+    fragment_start: u32,
+    first_thread_line: bool,
+    final_line: bool,
+    drop_cap: Option<FlowDropCap>,
+    previous_drop_cap: Option<FlowDropCap>,
+    line_span_start: usize,
+    line_step_start: usize,
+}
+
+/// Where a line's glyphs, decorations and occurrences begin.
+#[derive(Clone, Copy)]
+struct LineGlyphStarts {
     glyph: usize,
-    font_handle: u32,
-    style: ResolvedStyle,
-    metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
-    extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-) -> Result<(), EngineError> {
-    let metrics =
-        metrics_for(font_handle).ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-    if metrics.units_per_em == 0 {
-        return Err(EngineError::InvalidRequest);
-    }
-    let glyph_id = u32::from(
-        *arena
-            .shape
-            .glyph_ids
-            .get(glyph)
-            .ok_or(EngineError::InvalidRequest)?,
-    );
-    writer
-        .push_glyph(RunLocalGlyphInput {
-            source_glyph: u32::try_from(glyph).map_err(|_| EngineError::ResultTooLarge)?,
-            x_advance: *arena
-                .shape
-                .x_advances
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?,
-            x_offset: *arena
-                .shape
-                .x_offsets
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?,
-            y_offset: *arena
-                .shape
-                .y_offsets
-                .get(glyph)
-                .ok_or(EngineError::InvalidRequest)?,
-            baseline_shift: style.baseline_shift,
-            scale: f64::from(style.font_size) / f64::from(metrics.units_per_em),
-            outline: extents_for(font_handle, glyph_id),
-        })
-        .map_err(run_local_build_error)
+    decoration: usize,
+    semantic: usize,
 }
 
-fn run_local_build_error(error: RunLocalBuildError) -> EngineError {
-    match error {
-        RunLocalBuildError::AllocationFailed => EngineError::ResultTooLarge,
-        RunLocalBuildError::InvalidSource | RunLocalBuildError::LocalGeometryOutOfRange => {
-            EngineError::InvalidRequest
-        }
-    }
+/// A line matched against the previous build.
+enum MatchedLine {
+    /// The previous line was appended whole.
+    Appended,
+    /// The previous line `(index, fragment start, edges)` to repeat numerically, if any.
+    Reposition(Option<(usize, usize, bool)>),
 }
 
-const fn boundary_role_index(role: BoundaryRunRole) -> usize {
-    match role {
-        BoundaryRunRole::BoundarySource => 0,
-        BoundaryRunRole::Ellipsis => 1,
-    }
+struct RetainedFlowLineCursor<'a> {
+    lines: core::iter::Peekable<core::iter::Copied<super::retained_rope::RopeIter<'a, FlowLine>>>,
+    fragments: RopeCursor<'a, FlowFragment>,
+    line_index: usize,
+    fragment_index: usize,
 }
 
-#[inline]
-fn apply_justification(
-    cluster: usize,
-    clusters: &ClusterArena,
-    justify: JustifyDistribution,
-    cursor: &mut f64,
-    space_ordinal: &mut i64,
-    gap_ordinal: &mut i64,
-) {
-    if clusters.flags[cluster] & CLUSTER_SPACE != 0
-        && cluster < justify.gap_end
-        && *space_ordinal < i64::from(justify.spaces)
-        && (justify.per_space_units != 0 || justify.extra_space_units != 0)
-    {
-        let units = justify.per_space_units + i64::from(*space_ordinal < justify.extra_space_units);
-        *cursor += super::layout_units::scaled_from_layout_units(units);
-        *space_ordinal += 1;
-    }
-    if cluster < justify.gap_end
-        && *gap_ordinal < i64::from(justify.gaps)
-        && (justify.per_gap_units != 0 || justify.extra_gap_units != 0)
-    {
-        let units = justify.per_gap_units + i64::from(*gap_ordinal < justify.extra_gap_units);
-        *cursor += super::layout_units::scaled_from_layout_units(units);
-        *gap_ordinal += 1;
-    }
-}
-
-fn apply_opacity(rgba: u32, opacity: f32) -> u32 {
-    let alpha = ((rgba >> 24) & 0xff) as f32;
-    let resolved = (alpha * opacity + 0.5) as u32;
-    (rgba & 0x00ff_ffff) | (resolved << 24)
-}
-
-fn style_has_text_effects(style: ResolvedStyle) -> bool {
-    style.outline_rgba != 0
-        || style.outline_width != 0.0
-        || style.shadow_rgba != 0
-        || style.shadow_offset_x != 0.0
-        || style.shadow_offset_y != 0.0
-}
-
-fn line_span_start(starts: &[u32], line: usize) -> Result<usize, EngineError> {
-    starts
-        .get(line)
-        .copied()
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn line_span_end(starts: &[u32], counts: &[u32], line_end: usize) -> Result<usize, EngineError> {
-    let line = line_end.checked_sub(1).ok_or(EngineError::InvalidRequest)?;
-    let start = line_span_start(starts, line)?;
-    let count = counts
-        .get(line)
-        .copied()
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or(EngineError::InvalidRequest)?;
-    start.checked_add(count).ok_or(EngineError::InvalidRequest)
-}
-
-fn line_fragments(flow: &FlowLayoutArena, line: FlowLine) -> Result<&[FlowFragment], EngineError> {
-    let start = usize::try_from(line.fragment_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(usize::from(line.fragment_count))
-        .ok_or(EngineError::InvalidRequest)?;
-    flow.fragments
-        .get(start..end)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PositionedClusterRange {
-    Empty,
-    Contiguous { start: u32, end: u32 },
-    Discontiguous,
-}
-
-fn same_contiguous_positioned_cluster_range(
-    current: &FlowLayoutArena,
-    previous: &FlowLayoutArena,
-) -> Result<bool, EngineError> {
-    let current = contiguous_positioned_cluster_range(current)?;
-    let previous = contiguous_positioned_cluster_range(previous)?;
-    Ok(matches!(
-        (current, previous),
-        (PositionedClusterRange::Empty, PositionedClusterRange::Empty)
-    ) || matches!(
-        (current, previous),
-        (
-            PositionedClusterRange::Contiguous {
-                start: current_start,
-                end: current_end,
-            },
-            PositionedClusterRange::Contiguous {
-                start: previous_start,
-                end: previous_end,
-            },
-        ) if current_start == previous_start && current_end == previous_end
-    ))
-}
-
-fn contiguous_positioned_cluster_range(
-    flow: &FlowLayoutArena,
-) -> Result<PositionedClusterRange, EngineError> {
-    let mut range = PositionedClusterRange::Empty;
-    let mut drop_cap_cursor = 0usize;
-    for (line_index, line) in flow.lines.iter().copied().enumerate() {
-        let first_thread_line =
-            line_index == 0 || flow.lines[line_index - 1].flow_thread_id != line.flow_thread_id;
-        if first_thread_line
-            && let Some(drop_cap) = flow
-                .drop_caps
-                .get(drop_cap_cursor)
-                .filter(|cap| cap.line.flow_thread_id == line.flow_thread_id)
-        {
-            append_positioned_cluster_range(&mut range, drop_cap.fragment.line)?;
-            drop_cap_cursor += 1;
-        }
-        for fragment in line_fragments(flow, line)? {
-            append_positioned_cluster_range(&mut range, fragment.line)?;
-        }
-    }
-    if drop_cap_cursor != flow.drop_caps.len() {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(range)
-}
-
-fn append_positioned_cluster_range(
-    range: &mut PositionedClusterRange,
-    line: ComposedLine,
-) -> Result<(), EngineError> {
-    if line.cluster_start > line.cluster_end {
-        return Err(EngineError::InvalidRequest);
-    }
-    if line.cluster_start == line.cluster_end {
-        return Ok(());
-    }
-    *range = match *range {
-        PositionedClusterRange::Empty => PositionedClusterRange::Contiguous {
-            start: line.cluster_start,
-            end: line.cluster_end,
-        },
-        PositionedClusterRange::Contiguous { start, end } if end == line.cluster_start => {
-            PositionedClusterRange::Contiguous {
-                start,
-                end: line.cluster_end,
-            }
-        }
-        PositionedClusterRange::Contiguous { .. } | PositionedClusterRange::Discontiguous => {
-            PositionedClusterRange::Discontiguous
-        }
-    };
-    Ok(())
+/// A line of the retained flow holding the same clusters in the same fragments. `exact` adds
+/// that every positioning input is bit-equal, so the line's numbers are retained as well. A
+/// line with edge records matches only exactly.
+struct RetainedLineMatch {
+    index: usize,
+    line: FlowLine,
+    exact: bool,
+    /// The line has edge records, each equal in content to the retained line's.
+    edges: bool,
 }
 
 // Each argument is one independently compared positioning input. Packing them
 // into a context would hide the proof boundary without reducing caller state.
-#[allow(clippy::too_many_arguments)]
-fn equivalent_retained_line(
-    flow: &FlowLayoutArena,
-    line_index: usize,
-    line: FlowLine,
-    previous: &FlowLayoutArena,
-    cursor: &mut usize,
-    clusters: &ClusterArena,
-    bidi: &BidiAnalysis,
-    visually_ltr: bool,
-    typography: ThreadTypography,
-    previous_typography: ThreadTypography,
-) -> Result<Option<usize>, EngineError> {
-    // Nontrivial bidi needs full positioning's visual levels to decide whether hung spaces lead.
-    if !visually_ltr {
-        return Ok(None);
-    }
-    let fragments = line_fragments(flow, line)?;
-    let Some(first) = fragments.first() else {
-        return Ok(None);
-    };
-    let cluster_start = first.line.cluster_start;
-    while let Some(previous_line) = previous.lines.get(*cursor).copied() {
-        let previous_fragments = line_fragments(previous, previous_line)?;
-        let Some(previous_first) = previous_fragments.first() else {
-            *cursor += 1;
-            continue;
-        };
-        if previous_line.flow_thread_id != line.flow_thread_id
-            || previous_first.line.cluster_start < cluster_start
-        {
-            *cursor += 1;
-            continue;
-        }
-        if previous_first.line.cluster_start > cluster_start {
-            return Ok(None);
-        }
-        let previous_index = *cursor;
-        *cursor += 1;
-        if previous_line.region_id != line.region_id
-            || previous_line.transform_index != line.transform_index
-            || previous_line.clip_id != line.clip_id
-            || previous_line.align != line.align
-            || previous_line.block_start.to_bits() != line.block_start.to_bits()
-            || previous_line.baseline.to_bits() != line.baseline.to_bits()
-            || previous_line.height.to_bits() != line.height.to_bits()
-            || fragments.len() != previous_fragments.len()
-        {
-            return Ok(None);
-        }
-        let final_line = flow
-            .lines
-            .get(line_index + 1)
-            .is_none_or(|next| next.flow_thread_id != line.flow_thread_id);
-        let previous_final_line = previous
-            .lines
-            .get(previous_index + 1)
-            .is_none_or(|next| next.flow_thread_id != previous_line.flow_thread_id);
-        if final_line != previous_final_line {
-            return Ok(None);
-        }
-        let inputs = |source_line: FlowLine,
-                      fragment: &FlowFragment,
-                      typography: ThreadTypography,
-                      final_line: bool| {
-            let indent = if fragment.line.cluster_start == 0 {
-                typography.first_line_indent
-            } else {
-                0.0
-            };
-            let (distribution, origin) = fragment_pen(
-                source_line,
-                *fragment,
-                final_line,
-                clusters,
-                usize::try_from(fragment.line.cluster_start).unwrap_or(0),
-                usize::try_from(fragment.line.cluster_end).unwrap_or(0),
-                indent,
-                typography.justify,
-                paragraph_level_at(bidi, fragment.line.text_start),
-                false,
-            );
-            (distribution, origin.to_bits(), indent.to_bits())
-        };
-        let same = fragments.iter().zip(previous_fragments).all(|(next, old)| {
-            next.line == old.line
-                && next.slot_start.to_bits() == old.slot_start.to_bits()
-                && next.boundary_index == super::flow_composition::NO_BOUNDARY
-                && old.boundary_index == super::flow_composition::NO_BOUNDARY
-                && next.lead_index == super::flow_composition::NO_BOUNDARY
-                && old.lead_index == super::flow_composition::NO_BOUNDARY
-                && next.tail_index == super::flow_composition::NO_BOUNDARY
-                && old.tail_index == super::flow_composition::NO_BOUNDARY
-                && inputs(line, next, typography, final_line)
-                    == inputs(previous_line, old, previous_typography, previous_final_line)
-        });
-        return Ok(same.then_some(previous_index));
-    }
-    Ok(None)
-}
-
-pub(super) fn is_trivially_ltr(bidi: &BidiAnalysis, runs: &[ShapingRun]) -> bool {
-    bidi.levels.iter().all(|level| level & 1 == 0)
-        && runs.iter().all(|run| !run.style.bidi_override)
-}
-
-fn prepare_line_levels(
-    target: &mut Vec<u8>,
-    bidi: &BidiAnalysis,
-    start: u32,
-    end: u32,
-) -> Result<(), EngineError> {
-    target.clear();
-    let start = usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = usize::try_from(end).map_err(|_| EngineError::InvalidRequest)?;
-    let levels = bidi
-        .levels
-        .get(start..end)
-        .ok_or(EngineError::InvalidRequest)?;
-    reserve(target, levels.len())?;
-    target.extend_from_slice(levels);
-    let paragraph = paragraph_level_at(bidi, u32::try_from(start).unwrap_or(u32::MAX));
-    let classes = bidi
-        .classes
-        .get(start..end)
-        .ok_or(EngineError::InvalidRequest)?;
-    let mut reset_from = Some(0usize);
-    let mut reset_to = None;
-    let mut previous_level = paragraph;
-    for index in 0..target.len() {
-        match classes[index] {
-            BIDI_B | BIDI_S => {
-                reset_to = Some(index + 1);
-                reset_from.get_or_insert(index);
-            }
-            BIDI_WS | BIDI_FSI | BIDI_LRI | BIDI_RLI | BIDI_PDI => {
-                reset_from.get_or_insert(index);
-            }
-            BIDI_RLE | BIDI_LRE | BIDI_RLO | BIDI_LRO | BIDI_PDF | BIDI_BN => {
-                reset_from.get_or_insert(index);
-                target[index] = previous_level;
-            }
-            _ => reset_from = None,
-        }
-        if let (Some(from), Some(to)) = (reset_from, reset_to) {
-            target[from..to].fill(paragraph);
-            reset_from = None;
-            reset_to = None;
-        }
-        previous_level = target[index];
-    }
-    if let Some(from) = reset_from {
-        target[from..].fill(paragraph);
-    }
-    Ok(())
-}
-
-fn cluster_level(
-    cluster: usize,
-    line_start: u32,
-    clusters: &ClusterArena,
-    runs: &[ShapingRun],
-    line_levels: &[u8],
-) -> Result<u8, EngineError> {
-    let source =
-        usize::try_from(clusters.source_runs[cluster]).map_err(|_| EngineError::InvalidRequest)?;
-    let run = runs.get(source).ok_or(EngineError::InvalidRequest)?;
-    let local = clusters.starts[cluster]
-        .checked_sub(line_start)
-        .and_then(|value| usize::try_from(value).ok())
-        .ok_or(EngineError::InvalidRequest)?;
-    let resolved = line_levels.get(local).copied().unwrap_or(run.bidi_level);
-    if run.style.bidi_override {
-        Ok(if resolved & 1 == run.direction & 1 {
-            resolved
-        } else {
-            resolved.saturating_add(1)
-        })
-    } else {
-        Ok(resolved)
-    }
-}
-
-fn layout_run_direction(run: LayoutRun, runs: &[ShapingRun]) -> Result<u8, EngineError> {
-    usize::try_from(run.source_run)
-        .ok()
-        .and_then(|source| runs.get(source))
-        .map(|run| run.direction)
-        .or_else(|| (run.glyph_count == 0).then_some(0))
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn layout_run_for_cluster(
-    clusters: &ClusterArena,
-    cluster: usize,
-    cached: &mut Option<(usize, LayoutRun)>,
-) -> Result<(usize, LayoutRun), EngineError> {
-    let cluster = u32::try_from(cluster).map_err(|_| EngineError::InvalidRequest)?;
-    if let Some((index, run)) = *cached
-        && run.cluster_start <= cluster
-        && cluster < run.cluster_end
-    {
-        return Ok((index, run));
-    }
-    let index = clusters
-        .layout_runs()
-        .partition_point(|run| run.cluster_end <= cluster);
-    let run = *clusters
-        .layout_runs()
-        .get(index)
-        .filter(|run| run.cluster_start <= cluster)
-        .ok_or(EngineError::InvalidRequest)?;
-    *cached = Some((index, run));
-    Ok((index, run))
-}
-
-fn reorder_l2(indices: &mut [u32], levels: &mut [u8], start: usize) {
-    let range = &levels[start..];
-    let maximum = range.iter().copied().max().unwrap_or(0);
-    let Some(lowest_odd) = range.iter().copied().filter(|level| level & 1 != 0).min() else {
-        return;
-    };
-    for level in (lowest_odd..=maximum).rev() {
-        let mut run_start = start;
-        while run_start < levels.len() {
-            while run_start < levels.len() && levels[run_start] < level {
-                run_start += 1;
-            }
-            let mut run_end = run_start;
-            while run_end < levels.len() && levels[run_end] >= level {
-                run_end += 1;
-            }
-            indices[run_start..run_end].reverse();
-            levels[run_start..run_end].reverse();
-            run_start = run_end;
-        }
-    }
-}
 
 // Stage aggregation: each argument is one explicit input threaded through the
 // pipeline rather than hidden mutable state, and D-244 measured outlining these
 // bodies as size-neutral. Arity is the shape, not a smell.
-#[allow(clippy::too_many_arguments)]
-/// The per-fragment pen derivation: the justify distribution and the pen's
-/// starting origin (slot start plus indent shift plus alignment offset). This
-/// is the ONE definition of that arithmetic — `position_fragment` walks glyphs
-/// from it, and the resize equivalence proof compares it, so the proof can
-/// never drift from what positioning actually computes. The indent reserves
-/// inline space on the paragraph-direction start side: the LTR pen shifts
-/// right; the RTL pen keeps its origin and the reduced available width moves
-/// the right edge inward instead.
-fn fragment_pen(
-    line: FlowLine,
-    fragment: FlowFragment,
-    final_line: bool,
-    clusters: &ClusterArena,
-    cluster_start: usize,
-    cluster_end: usize,
-    indent: f64,
-    controls: JustifyControls,
-    paragraph_level: u8,
-    hung_leads: bool,
-) -> (JustifyDistribution, f64) {
-    let available =
-        (fragment.slot_end - fragment.slot_start - indent - fragment.line.advance).max(0.0);
-    let justify = justification_adjustment(
-        line,
-        fragment,
-        final_line,
-        clusters,
-        cluster_start,
-        cluster_end,
-        indent,
-        controls,
-    );
-    let offset = if justify.is_zero() {
-        alignment_offset(line.align, paragraph_level, available)
-    } else {
-        0.0
-    };
-    let indent_shift = if paragraph_level & 1 == 0 {
-        indent
-    } else {
-        0.0
-    };
-    // A line keeps its terminating spaces but does not charge them to `advance`. Visual
-    // order decides whether that is free: LTR lays them last, past the end of the line,
-    // where they have no ink and no consequence. RTL lays them FIRST -- they are visually
-    // leftmost -- so they occupy the pen and push every visible glyph right by their
-    // width. Discounting them here puts the ink back exactly where a line with no
-    // terminating space would sit, which is what makes the right edge hold still while
-    // text is typed.
-    let hung_shift = if hung_leads {
-        fragment.line.hung_advance
-    } else {
-        0.0
-    };
-    (
-        justify,
-        fragment.slot_start + indent_shift + offset - hung_shift,
-    )
-}
-
-/// Whether a freshly composed flow would position EXACTLY as the committed
-/// flow — the geometry-only resize short-circuit (the resize analogue of the
-/// D-253 measure adoption). Positioning is a deterministic function of each
-/// fragment's cluster range, pen origin, and justify distribution once text,
-/// styles, clusters, and bidi are unchanged (the caller's precondition), so
-/// bit-equality of those computed inputs proves output equality without
-/// running the positioning, gather, or publication tail. Boundary-bearing
-/// (ellipsis) flows fall through to the full path.
-pub(crate) fn flow_positioning_equivalent(
-    pending: &FlowLayoutArena,
-    committed: &FlowLayoutArena,
-    clusters: &ClusterArena,
-    bidi: &BidiAnalysis,
-    pending_typography: impl Fn(u32) -> ThreadTypography + Copy,
-    committed_typography: impl Fn(u32) -> ThreadTypography + Copy,
-) -> Result<bool, EngineError> {
-    if pending.lines.len() != committed.lines.len()
-        || !pending.drop_caps.is_empty()
-        || !committed.drop_caps.is_empty()
-        || !pending.ellipsis_threads().is_empty()
-        || !committed.ellipsis_threads().is_empty()
-    {
-        return Ok(false);
-    }
-    for (line_index, (line, previous)) in
-        pending.lines.iter().zip(committed.lines.iter()).enumerate()
-    {
-        if line.flow_thread_id != previous.flow_thread_id
-            || line.region_id != previous.region_id
-            || line.transform_index != previous.transform_index
-            || line.clip_id != previous.clip_id
-            || line.fragment_count != previous.fragment_count
-            || line.align != previous.align
-            || line.block_start.to_bits() != previous.block_start.to_bits()
-            || line.baseline.to_bits() != previous.baseline.to_bits()
-            || line.height.to_bits() != previous.height.to_bits()
-        {
-            return Ok(false);
-        }
-        let final_line = pending
-            .lines
-            .get(line_index + 1)
-            .is_none_or(|next| next.flow_thread_id != line.flow_thread_id);
-        let fragments = line_fragments(pending, *line)?;
-        let previous_fragments = line_fragments(committed, *previous)?;
-        if fragments.len() != previous_fragments.len() {
-            return Ok(false);
-        }
-        for (fragment, previous_fragment) in fragments.iter().zip(previous_fragments.iter()) {
-            if fragment.line != previous_fragment.line
-                || fragment.boundary_index != super::flow_composition::NO_BOUNDARY
-                || previous_fragment.boundary_index != super::flow_composition::NO_BOUNDARY
-                || fragment.lead_index != super::flow_composition::NO_BOUNDARY
-                || previous_fragment.lead_index != super::flow_composition::NO_BOUNDARY
-                || fragment.tail_index != super::flow_composition::NO_BOUNDARY
-                || previous_fragment.tail_index != super::flow_composition::NO_BOUNDARY
-            {
-                return Ok(false);
-            }
-            let inputs = |fragment: &FlowFragment, typography: ThreadTypography| {
-                let indent = if fragment.line.cluster_start == 0 {
-                    typography.first_line_indent
-                } else {
-                    0.0
-                };
-                let (distribution, origin) = fragment_pen(
-                    *line,
-                    *fragment,
-                    final_line,
-                    clusters,
-                    usize::try_from(fragment.line.cluster_start).unwrap_or(0),
-                    usize::try_from(fragment.line.cluster_end).unwrap_or(0),
-                    indent,
-                    typography.justify,
-                    paragraph_level_at(bidi, fragment.line.text_start),
-                    // This compares two pens rather than placing glyphs, and the caller's
-                    // precondition is that text, styles, clusters, and bidi are unchanged --
-                    // so the real predicate resolves identically on both sides. Any predicate
-                    // applied to both therefore yields the same equality answer, and shaping
-                    // runs are not in scope here to resolve the true one.
-                    paragraph_level_at(bidi, fragment.line.text_start) & 1 != 0,
-                );
-                (distribution, origin.to_bits(), indent.to_bits())
-            };
-            let next = inputs(fragment, pending_typography(line.flow_thread_id));
-            let prior = inputs(
-                previous_fragment,
-                committed_typography(previous.flow_thread_id),
-            );
-            if next != prior {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
-fn paragraph_level_at(bidi: &BidiAnalysis, offset: u32) -> u8 {
-    bidi.paragraph_starts
-        .iter()
-        .zip(&bidi.paragraph_ends)
-        .zip(&bidi.paragraph_levels)
-        .find_map(|((&start, &end), &level)| (start <= offset && offset < end).then_some(level))
-        .or_else(|| bidi.paragraph_levels.last().copied())
-        .unwrap_or(0)
-}
-
-fn hanging_cluster_start(
-    fragment: FlowFragment,
-    clusters: &ClusterArena,
-    cluster_start: usize,
-    cluster_end: usize,
-) -> Result<usize, EngineError> {
-    if fragment.line.hung_advance == 0.0 {
-        return Ok(cluster_end);
-    }
-    let mut hanging_end = cluster_end;
-    if hanging_end > cluster_start && clusters.flags[hanging_end - 1] & CLUSTER_HARD_BREAK != 0 {
-        hanging_end -= 1;
-    }
-    let mut start = hanging_end;
-    let mut units = 0_i64;
-    while start > cluster_start && clusters.flags[start - 1] & CLUSTER_SPACE != 0 {
-        start -= 1;
-        units = units
-            .checked_add(clusters.advance_units[start])
-            .ok_or(EngineError::ResultTooLarge)?;
-    }
-    if super::layout_units::scaled_from_layout_units(units).to_bits()
-        != fragment.line.hung_advance.to_bits()
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(start)
-}
-
-fn alignment_offset(align: u8, paragraph_level: u8, available: f64) -> f64 {
-    match align {
-        ALIGN_CENTER => available * 0.5,
-        ALIGN_END if paragraph_level & 1 == 0 => available,
-        ALIGN_START if paragraph_level & 1 != 0 => available,
-        _ => 0.0,
-    }
-}
 
 /// One flow thread's typography, resolved from its constraint record.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -3940,21 +850,6 @@ pub(crate) struct JustifyControls {
     pub last_line_justify: bool,
 }
 
-/// Resolve one constraint's typography for positioning and measurement.
-pub(crate) fn constraint_typography(
-    constraint: &super::semantic_wire::FlowConstraint,
-) -> ThreadTypography {
-    ThreadTypography {
-        first_line_indent: f64::from(constraint.first_line_indent),
-        justify: JustifyControls {
-            minimum_word_space_ratio: constraint.justify_min_word_space_ratio,
-            maximum_word_space_ratio: constraint.justify_max_word_space_ratio,
-            letter_space_expansion: constraint.justify_letter_space_expansion,
-            last_line_justify: constraint.last_line == super::frame::LAST_LINE_JUSTIFY,
-        },
-    }
-}
-
 /// One line's resolved justification in F16.16 layout units (integer-units plan,
 /// slice 4): a uniform per-space delta with a euclidean remainder spread one unit
 /// at a time over the leading spaces, the bounded letter-gap equivalent, and the
@@ -3972,228 +867,10 @@ pub(crate) struct JustifyDistribution {
     pub gap_end: usize,
 }
 
-impl JustifyDistribution {
-    pub(crate) fn is_zero(&self) -> bool {
-        self.per_space_units == 0
-            && self.extra_space_units == 0
-            && self.per_gap_units == 0
-            && self.extra_gap_units == 0
-    }
-
-    /// The exact total the distribution adds to the line, in layout units.
-    pub(crate) fn total_units(&self) -> i64 {
-        self.per_space_units * i64::from(self.spaces)
-            + self.extra_space_units
-            + self.per_gap_units * i64::from(self.gaps)
-            + self.extra_gap_units
-    }
-}
-
-/// Splits an exact unit total over `count` sites: every site takes the euclidean
-/// quotient and the first `remainder` sites take one more unit, in either sign.
-fn distribute_units(total: i64, count: u32) -> (i64, i64) {
-    if count == 0 {
-        return (0, 0);
-    }
-    let divisor = i64::from(count);
-    (total.div_euclid(divisor), total.rem_euclid(divisor))
-}
-
 struct JustifiableSpan {
     spaces: u32,
     space_advance_units: i64,
     trimmed_end: usize,
-}
-
-fn justifiable_span(clusters: &ClusterArena, start: usize, mut end: usize) -> JustifiableSpan {
-    // A hard break is a zero-advance sentinel that ends the line, so the spaces behind it
-    // are still the line's terminating spaces. Stopping at the sentinel would leave them
-    // justifiable here while the fit hangs them, and the two stages must agree on which
-    // spaces exist — that disagreement is the whole subject of D-257.
-    if end > start && clusters.flags[end - 1] & CLUSTER_HARD_BREAK != 0 {
-        end -= 1;
-    }
-    while end > start && clusters.flags[end - 1] & CLUSTER_SPACE != 0 {
-        end -= 1;
-    }
-    let mut spaces = 0_u32;
-    let mut space_advance_units = 0_i64;
-    // The D-245 flag-mask kernel scans sixteen cluster flags per step on
-    // simd128 builds; the visit order matches the scalar loop exactly, and the
-    // integer sum matches the fit's chunk-summarized space totals.
-    super::line_kernels::for_each_flagged(&clusters.flags, start, end, CLUSTER_SPACE, |cluster| {
-        spaces = spaces.saturating_add(1);
-        space_advance_units = space_advance_units.saturating_add(clusters.advance_units[cluster]);
-    });
-    JustifiableSpan {
-        spaces,
-        space_advance_units,
-        trimmed_end: end,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn justification_adjustment(
-    line: FlowLine,
-    fragment: FlowFragment,
-    final_line: bool,
-    clusters: &ClusterArena,
-    cluster_start: usize,
-    cluster_end: usize,
-    indent: f64,
-    controls: JustifyControls,
-) -> JustifyDistribution {
-    let justified = line.align == ALIGN_JUSTIFY
-        && (controls.last_line_justify || (!fragment.line.hard_break && !final_line));
-    if !justified {
-        return JustifyDistribution::default();
-    }
-    let span = justifiable_span(clusters, cluster_start, cluster_end);
-    if span.spaces == 0 {
-        return JustifyDistribution::default();
-    }
-    // ONE quantization site per fragment: the signed deficit rounds half-up into
-    // layout units, and every bound below is exact integer arithmetic from here.
-    let deficit_units = super::layout_units::layout_units_from_scaled(
-        fragment.slot_end - fragment.slot_start - indent - fragment.line.advance,
-    );
-    if deficit_units >= 0 {
-        // Expansion: word spaces grow up to the declared cap — the excess ratio
-        // is applied once with the shared half-up layout-unit contract — then
-        // the remainder spills into inter-cluster gaps bounded per gap; any
-        // residue stays unfilled and the line reads as under-full.
-        let space_growth = if controls.maximum_word_space_ratio > 0.0 {
-            deficit_units.min(super::layout_units::apply_ratio(
-                span.space_advance_units,
-                f64::from(controls.maximum_word_space_ratio) - 1.0,
-            ))
-        } else {
-            deficit_units
-        };
-        let gaps = u32::try_from(
-            span.trimmed_end
-                .saturating_sub(cluster_start)
-                .saturating_sub(1),
-        )
-        .unwrap_or(u32::MAX);
-        let remainder = deficit_units - space_growth;
-        let gap_growth = if controls.letter_space_expansion > 0.0 && gaps > 0 && remainder > 0 {
-            remainder.min(
-                super::layout_units::layout_units_from_scaled(f64::from(
-                    controls.letter_space_expansion,
-                ))
-                .saturating_mul(i64::from(gaps)),
-            )
-        } else {
-            0
-        };
-        let (per_space_units, extra_space_units) = distribute_units(space_growth, span.spaces);
-        let (per_gap_units, extra_gap_units) = distribute_units(gap_growth, gaps);
-        JustifyDistribution {
-            spaces: span.spaces,
-            per_space_units,
-            extra_space_units,
-            gaps,
-            per_gap_units,
-            extra_gap_units,
-            gap_end: span.trimmed_end,
-        }
-    } else if controls.minimum_word_space_ratio > 0.0 {
-        // Compression: an overfull line shrinks its word spaces, never below the
-        // declared minimum of their natural advance sum. The capacity applies
-        // the SAME exact-ratio expression the integer fit used to admit the
-        // line, so positioning can always shrink what the fit promised to
-        // within the rounding contract's half unit.
-        let capacity = super::layout_units::apply_ratio(
-            span.space_advance_units,
-            1.0 - f64::from(controls.minimum_word_space_ratio),
-        );
-        let shrink = (-deficit_units).min(capacity);
-        let (per_space_units, extra_space_units) = distribute_units(-shrink, span.spaces);
-        JustifyDistribution {
-            spaces: span.spaces,
-            per_space_units,
-            extra_space_units,
-            gaps: 0,
-            per_gap_units: 0,
-            extra_gap_units: 0,
-            gap_end: span.trimmed_end,
-        }
-    } else {
-        JustifyDistribution::default()
-    }
-}
-
-/// The inline extent one fragment occupies: its (possibly justified) advance
-/// plus the paragraph first-line indent when the fragment starts the thread.
-pub(crate) fn positioned_fragment_advance(
-    line: FlowLine,
-    fragment: FlowFragment,
-    final_line: bool,
-    clusters: &ClusterArena,
-    indent: f64,
-    controls: JustifyControls,
-) -> Result<f64, EngineError> {
-    let cluster_start =
-        usize::try_from(fragment.line.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-    let cluster_end =
-        usize::try_from(fragment.line.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-    let distribution = justification_adjustment(
-        line,
-        fragment,
-        final_line,
-        clusters,
-        cluster_start,
-        cluster_end,
-        indent,
-        controls,
-    );
-    // The distributed total is exact in layout units and dyadic in f64, so this
-    // advance agrees bit-for-bit with the adjustments positioning applies.
-    Ok(indent
-        + fragment.line.advance
-        + super::layout_units::scaled_from_layout_units(distribution.total_units()))
-}
-
-fn finite_f32(value: f64) -> Result<f32, EngineError> {
-    let value = value as f32;
-    value
-        .is_finite()
-        .then_some(value)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-pub(crate) fn placed_f32(local: f32, translation: f32) -> Result<f32, EngineError> {
-    let value = local + translation;
-    value
-        .is_finite()
-        .then_some(value)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn nonnegative_f32(value: f64) -> Result<f32, EngineError> {
-    let value = finite_f32(value)?;
-    (value >= 0.0)
-        .then_some(value)
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn identity_index_error(error: IdentityIndexError) -> EngineError {
-    match error {
-        IdentityIndexError::AllocationFailed | IdentityIndexError::ArithmeticOverflow => {
-            EngineError::ResultTooLarge
-        }
-        IdentityIndexError::DuplicateIdentity => EngineError::InvalidRequest,
-    }
-}
-
-fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), EngineError> {
-    if values.capacity() < capacity {
-        values
-            .try_reserve_exact(capacity.saturating_sub(values.len()))
-            .map_err(|_| EngineError::ResultTooLarge)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -4207,6 +884,52 @@ mod tests {
     };
     use super::*;
     use crate::unicode::UnicodeAnalysis;
+
+    fn one_range(range: core::ops::Range<usize>) -> Vec<core::ops::Range<usize>> {
+        core::iter::once(range).collect()
+    }
+
+    #[test]
+    fn recomposed_range_merge_matches_covered_indices() {
+        for (mut current, previous, expected) in [
+            (vec![], vec![], vec![]),
+            (one_range(1..3), vec![], one_range(1..3)),
+            (vec![], one_range(2..4), one_range(2..4)),
+            (vec![1..3, 7..9], one_range(3..7), one_range(1..9)),
+            (one_range(1..10), one_range(3..5), one_range(1..10)),
+            (vec![1..2, 8..9], one_range(4..5), vec![1..2, 4..5, 8..9]),
+            (one_range(2..2), one_range(2..4), one_range(2..4)),
+        ] {
+            merge_recomposed_glyphs(&mut current, &previous).unwrap();
+            assert_eq!(current, expected);
+        }
+
+        let mut seed = 0x5b7u32;
+        for _ in 0..512 {
+            let mut lists = [Vec::new(), Vec::new()];
+            let mut covered = [false; 64];
+            for list in &mut lists {
+                let count = (seed & 7) as usize;
+                for _ in 0..count {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let start = (seed % 48) as usize;
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let end = start + 1 + (seed % 12) as usize;
+                    list.push(start..end);
+                    covered[start..end].fill(true);
+                }
+                list.sort_unstable_by_key(|range| range.start);
+            }
+            let [mut current, previous] = lists;
+            merge_recomposed_glyphs(&mut current, &previous).unwrap();
+            assert!(current.windows(2).all(|pair| pair[0].end < pair[1].start));
+            let mut actual = [false; 64];
+            for range in current {
+                actual[range].fill(true);
+            }
+            assert_eq!(actual, covered);
+        }
+    }
 
     fn boundary_record(flow_thread_id: u32, glyph_start: u32) -> BoundaryShape {
         BoundaryShape {
@@ -4240,65 +963,10 @@ mod tests {
                 x_offsets: vec![0; count],
                 y_offsets: vec![0; count],
                 glyph_flags: vec![0; count],
+                beyond_pairs: Vec::new(),
             },
             stable_ids: vec![11; count],
         }
-    }
-
-    fn flow_with_fragment_ranges(ranges: &[(u32, u32)]) -> FlowLayoutArena {
-        let fragments = ranges
-            .iter()
-            .copied()
-            .map(|(cluster_start, cluster_end)| FlowFragment {
-                line: ComposedLine {
-                    cluster_start,
-                    cluster_end,
-                    text_start: cluster_start,
-                    text_end: cluster_end,
-                    advance: 0.0,
-                    hung_advance: 0.0,
-                    hard_break: false,
-                    start_correction: Correction::ZERO,
-                    end_correction: Correction::ZERO,
-                },
-                slot_start: 0.0,
-                slot_end: 100.0,
-                flexible_end: false,
-                boundary_index: NO_BOUNDARY,
-                lead_index: NO_BOUNDARY,
-                tail_index: NO_BOUNDARY,
-            })
-            .collect();
-        FlowLayoutArena {
-            lines: vec![FlowLine {
-                typography: Default::default(),
-                flow_thread_id: 1,
-                region_id: 1,
-                transform_index: 0,
-                clip_id: 0,
-                fragment_start: 0,
-                fragment_count: u16::try_from(ranges.len()).unwrap(),
-                align: ALIGN_START,
-                block_start: 0.0,
-                baseline: 10.0,
-                height: 12.0,
-            }],
-            fragments,
-            ..FlowLayoutArena::default()
-        }
-    }
-
-    #[test]
-    fn static_geometry_retention_requires_the_same_contiguous_cluster_sequence() {
-        let previous = flow_with_fragment_ranges(&[(0, 3), (3, 8)]);
-        let reflowed = flow_with_fragment_ranges(&[(0, 2), (2, 5), (5, 8)]);
-        assert!(same_contiguous_positioned_cluster_range(&reflowed, &previous).unwrap());
-
-        let clipped = flow_with_fragment_ranges(&[(0, 5)]);
-        assert!(!same_contiguous_positioned_cluster_range(&clipped, &previous).unwrap());
-
-        let discontiguous = flow_with_fragment_ranges(&[(0, 3), (4, 8)]);
-        assert!(!same_contiguous_positioned_cluster_range(&discontiguous, &previous).unwrap());
     }
 
     #[test]
@@ -4452,39 +1120,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn retained_cursor_checks_outline_less_semantic_identity() {
-        let mut arena = fixture_position_results(8, 10, |_, _, _| {});
-        arena.semantic_glyphs = vec![PositionedSemanticGlyph {
-            stable_id: 11,
-            ..PositionedSemanticGlyph::default()
-        }];
-        arena.glyphs.clear();
-        let occurrence = PlacementOccurrence {
-            segment_index: 0,
-            translation_inline: 0.0,
-            translation_block: 0.0,
-        };
-        let mut cursor = RetainedInstanceCursor {
-            semantic_next: 0,
-            semantic_end: 1,
-            rendered_next: 0,
-            rendered_end: 0,
-        };
-        arena
-            .record_retained_glyph(&mut cursor, occurrence, 11)
-            .unwrap();
-        assert_eq!((cursor.semantic_next, cursor.rendered_next), (1, 0));
-
-        cursor.semantic_next = 0;
-        assert!(matches!(
-            arena.record_retained_glyph(&mut cursor, occurrence, 12),
-            Err(EngineError::InvalidRequest)
-        ));
-    }
-
-    fn assert_layout_plan_producer_invariants(arena: &PositionedGlyphArena) {
-        let glyph_count = arena.glyphs.len();
+    fn assert_layout_plan_producer_invariants(
+        arena: &PositionedGlyphArena,
+        clusters: &ClusterArena,
+        boundary: &BoundaryShapeArena,
+        context: PositionedSourceContext<'_>,
+    ) {
         assert_eq!(
             arena.line_decoration_starts.len(),
             arena.line_glyph_starts.len()
@@ -4500,39 +1141,34 @@ mod tests {
         {
             assert!((start as usize).saturating_add(count as usize) <= arena.decorations.len());
         }
-        assert_eq!(arena.semantic_change_masks.len(), glyph_count);
-        for (index, field) in arena.semantic_f32.iter().enumerate() {
-            assert!(
-                field.len() == glyph_count
-                    || (index >= SEMANTIC_F32_BASE_FIELD_COUNT && field.is_empty()),
-                "f32 lane {index} has {} rows for {glyph_count} glyphs",
-                field.len(),
-            );
-            assert!(field.iter().all(|value| value.is_finite()));
+        let mut semantic = arena.occurrence_cursor(0, clusters, boundary).unwrap();
+        let mut stable_ids = Vec::new();
+        for _ in 0..arena.occurrence_count() {
+            stable_ids.push(semantic.next_row().unwrap().unwrap().semantic.stable_id);
         }
-        for (index, field) in arena.semantic_u32.iter().enumerate() {
-            assert!(
-                field.len() == glyph_count
-                    || (index >= SEMANTIC_U32_BASE_FIELD_COUNT && field.is_empty()),
-                "u32 lane {index} has {} rows for {glyph_count} glyphs",
-                field.len(),
-            );
-        }
-
-        let mut stable_ids = arena
-            .semantic_glyphs
-            .iter()
-            .map(|glyph| glyph.stable_id)
-            .collect::<Vec<_>>();
+        assert!(semantic.next_row().unwrap().is_none());
         assert!(stable_ids.iter().all(|&stable_id| stable_id != 0));
         stable_ids.sort_unstable();
         assert!(stable_ids.windows(2).all(|pair| pair[0] != pair[1]));
 
-        for glyph in &arena.glyphs {
-            let semantic = &arena.semantic_glyphs[glyph.semantic_glyph_index as usize];
-            assert_eq!(semantic.stable_id, glyph.stable_id);
-            assert_ne!(glyph.content_revision, 0);
-            assert_ne!(glyph.binding_handle, 0);
+        let mut outlined = arena.outlined_cursor(clusters, boundary);
+        let mut outlined_count = 0;
+        while let Some(mark) = outlined.next_mark().unwrap() {
+            let occurrence = outlined.project(mark).unwrap();
+            let expected_stable_id = occurrence.semantic.stable_id;
+            let binding_handle = occurrence.span.binding_handle;
+            let row = arena
+                .projected_occurrence_row(occurrence, mark.semantic_index, 0, context)
+                .unwrap();
+            for field in 0..SEMANTIC_F32_FIELD_COUNT {
+                assert!(row.f32(field).unwrap().is_finite());
+            }
+            for field in 0..SEMANTIC_U32_FIELD_COUNT {
+                assert!(row.u32(field).is_some());
+            }
+            let glyph = row.glyph;
+            assert_eq!(glyph.stable_id, expected_stable_id);
+            assert_ne!(binding_handle, 0);
             assert_ne!(glyph.font_handle, 0);
             assert!(glyph.inline_start.is_finite());
             assert!(glyph.block_start.is_finite());
@@ -4540,19 +1176,66 @@ mod tests {
             assert!(glyph.block_extent.is_finite() && glyph.block_extent >= 0.0);
             assert!((glyph.inline_start + glyph.inline_extent).is_finite());
             assert!((glyph.block_start + glyph.block_extent).is_finite());
+            outlined_count += 1;
         }
+        assert_eq!(outlined_count, arena.outlined_count());
         for decoration in &arena.decorations {
             assert!(decoration.inline_start.is_finite());
             assert!(decoration.block_start.is_finite());
             assert!(decoration.inline_extent.is_finite() && decoration.inline_extent >= 0.0);
-            assert!(decoration.block_extent.is_finite() && decoration.block_extent >= 0.0);
-            assert!((decoration.inline_start + decoration.inline_extent).is_finite());
             assert!((decoration.block_start + decoration.block_extent).is_finite());
         }
     }
 
+    fn semantic_row_at(
+        arena: &PositionedGlyphArena,
+        index: usize,
+        clusters: &ClusterArena,
+        boundary: &BoundaryShapeArena,
+    ) -> PositionedSemanticGlyph {
+        arena
+            .occurrence_cursor(index, clusters, boundary)
+            .unwrap()
+            .next_row()
+            .unwrap()
+            .unwrap()
+            .semantic
+    }
+
+    fn placed_semantic_at(
+        arena: &PositionedGlyphArena,
+        index: usize,
+        clusters: &ClusterArena,
+        boundary: &BoundaryShapeArena,
+    ) -> SemanticGlyph {
+        arena
+            .placed_occurrence(semantic_row_at(arena, index, clusters, boundary))
+            .unwrap()
+    }
+
+    fn projected_row_at<'a>(
+        arena: &'a PositionedGlyphArena,
+        index: usize,
+        context: PositionedSourceContext<'a>,
+        boundary: &'a BoundaryShapeArena,
+    ) -> ProjectedSourceRow<'a> {
+        let mut cursor = arena.outlined_cursor(context.clusters, boundary);
+        cursor.seek(index).unwrap();
+        let mark = cursor.next_mark().unwrap().unwrap();
+        let occurrence = cursor.project(mark).unwrap();
+        arena
+            .projected_occurrence_row(occurrence, mark.semantic_index, 0, context)
+            .unwrap()
+    }
+
     fn layout_run_positioning_fixture()
     -> (Vec<u16>, ClusterArena, Vec<ShapingRun>, Vec<StyleSegment>) {
+        layout_run_positioning_fixture_with_run1_direction(0)
+    }
+
+    fn layout_run_positioning_fixture_with_run1_direction(
+        run1_direction: u8,
+    ) -> (Vec<u16>, ClusterArena, Vec<ShapingRun>, Vec<StyleSegment>) {
         let text = "abcdefg漢字語文\n".encode_utf16().collect::<Vec<_>>();
         let mut unicode = UnicodeAnalysis::default();
         unicode.analyze(&text).unwrap();
@@ -4563,7 +1246,7 @@ mod tests {
             text_end: u32::try_from(text.len()).unwrap(),
             style,
         }];
-        let runs = vec![
+        let mut runs = vec![
             ShapingRun {
                 text_start: 0,
                 text_end: 3,
@@ -4589,6 +1272,8 @@ mod tests {
                 style,
             },
         ];
+        runs[1].direction = run1_direction;
+        runs[1].bidi_level = run1_direction;
         let shape = ShapeArena {
             runs: vec![
                 ShapedRun {
@@ -4635,6 +1320,7 @@ mod tests {
             x_offsets: vec![-17, 33, -9, 11, -13, 5, -7, 0, 19, -23, 7],
             y_offsets: vec![5, -7, 3, 9, -11, 1, -3, 0, 4, -6, 2],
             glyph_flags: vec![0; 11],
+            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -4706,6 +1392,7 @@ mod tests {
                 },
                 &mut IdentityIndex::default(),
                 &mut next_revision,
+                None,
             )
             .unwrap();
         clusters.ensure_word_breaks().unwrap();
@@ -4715,11 +1402,55 @@ mod tests {
             .unwrap();
     }
 
+    struct PositioningFixture {
+        arena: PositionedGlyphArena,
+        clusters: ClusterArena,
+        styles: Vec<StyleSegment>,
+    }
+
+    impl core::ops::Deref for PositioningFixture {
+        type Target = PositionedGlyphArena;
+        fn deref(&self) -> &Self::Target {
+            &self.arena
+        }
+    }
+
+    impl core::ops::DerefMut for PositioningFixture {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.arena
+        }
+    }
+
+    impl PositioningFixture {
+        fn context(&self) -> PositionedSourceContext<'_> {
+            PositionedSourceContext {
+                clusters: &self.clusters,
+                styles: &self.styles,
+            }
+        }
+    }
+
     fn fixture_position_results(
         cluster_start: usize,
         cluster_end: usize,
         mutate: impl FnOnce(&mut ClusterArena, &mut [StyleSegment], &mut FlowLine),
-    ) -> PositionedGlyphArena {
+    ) -> PositioningFixture {
+        fixture_position_results_with_extents(cluster_start, cluster_end, mutate, |_, glyph_id| {
+            Some(FontGlyphExtents {
+                x_min: -10,
+                y_min: -200,
+                x_max: i32::try_from(400 + glyph_id).unwrap(),
+                y_max: 700,
+            })
+        })
+    }
+
+    fn fixture_position_results_with_extents(
+        cluster_start: usize,
+        cluster_end: usize,
+        mutate: impl FnOnce(&mut ClusterArena, &mut [StyleSegment], &mut FlowLine),
+        extents: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
+    ) -> PositioningFixture {
         let (text, mut clusters, runs, mut styles) = layout_run_positioning_fixture();
         let advance = clusters.advances[cluster_start..cluster_end]
             .iter()
@@ -4731,7 +1462,6 @@ mod tests {
             region_id: 2,
             transform_index: 3,
             clip_id: 4,
-            fragment_start: 0,
             fragment_count: 1,
             align: ALIGN_START,
             block_start: 512.125,
@@ -4758,17 +1488,10 @@ mod tests {
             lead_index: NO_BOUNDARY,
             tail_index: NO_BOUNDARY,
         };
-        let extents = |_: u32, glyph_id: u32| {
-            Some(FontGlyphExtents {
-                x_min: -10,
-                y_min: -200,
-                x_max: i32::try_from(400 + glyph_id).unwrap(),
-                y_max: 700,
-            })
-        };
         prepare_positioning_clusters(&mut clusters, &text, &runs, &styles, extents);
         let mut production = PositionedGlyphArena::default();
         production.placement.clear();
+        production.current_source_line = SourceLine::Body(0);
         production
             .position_fragment(
                 line,
@@ -4784,24 +1507,125 @@ mod tests {
                 0.0,
                 JustifyControls::default(),
                 |_| None,
-                extents,
-                None,
             )
             .unwrap();
-        production
+        production.assert_occurrence_expansion(&clusters, &BoundaryShapeArena::default());
+        PositioningFixture {
+            arena: production,
+            clusters,
+            styles,
+        }
+    }
+
+    #[test]
+    fn occurrence_cursor_seeks_inside_a_multi_glyph_cluster() {
+        let fixture = fixture_position_results(0, 3, |_, _, _| {});
+        let spans = fixture.occurrence_spans();
+        assert_eq!(fixture.clusters.glyph_counts[1], 2);
+        assert!(spans.iter().any(|span| span.cluster_count >= 2));
+        let boundary = BoundaryShapeArena::default();
+        let mut cursor = fixture
+            .occurrence_cursor(2, &fixture.clusters, &boundary)
+            .unwrap();
+        let projected = cursor.next_row().unwrap().unwrap();
+        let source = fixture.clusters.glyph_starts[1] + 1;
+        assert_eq!(
+            source, 2,
+            "the selected row is the second glyph of cluster one"
+        );
+        let local = fixture
+            .clusters
+            .run_local()
+            .row_for_source_glyph(source)
+            .unwrap();
+        assert_eq!(
+            projected.semantic.stable_id,
+            fixture.clusters.glyph_stable_ids[2]
+        );
+        assert_eq!(projected.semantic.glyph_id, fixture.clusters.glyph_ids[2]);
+        assert_eq!(
+            projected.semantic.cluster,
+            fixture.clusters.glyph_clusters[2]
+        );
+        assert_eq!(
+            projected.semantic.inline_origin.to_bits(),
+            local.inline_origin.to_bits()
+        );
+        assert_eq!(
+            projected.semantic.ink_inline_start.to_bits(),
+            local.ink_inline_start.to_bits()
+        );
+        assert_eq!(projected.owner_cluster, 1);
+        assert!(projected.span.cluster_count >= 2);
+        assert!(projected.span.semantic_start <= 2);
+        assert!(projected.span.semantic_start + projected.span.source_glyph_count > 2);
+    }
+
+    #[test]
+    fn outline_less_shaped_glyph_remains_a_semantic_occurrence() {
+        let fixture = fixture_position_results_with_extents(
+            0,
+            2,
+            |_, _, _| {},
+            |_, glyph_id| {
+                (glyph_id != 10).then_some(FontGlyphExtents {
+                    x_min: -10,
+                    y_min: -200,
+                    x_max: i32::try_from(400 + glyph_id).unwrap(),
+                    y_max: 700,
+                })
+            },
+        );
+        let boundary = BoundaryShapeArena::default();
+        assert_eq!(
+            fixture.clusters.run_local().source_range_counts(0, 3),
+            Some((3, 2))
+        );
+        assert_eq!(fixture.occurrence_count(), 3);
+        assert_eq!(fixture.outlined_count(), 2);
+        let mut semantic = fixture
+            .occurrence_cursor(0, &fixture.clusters, &boundary)
+            .unwrap();
+        let first = semantic.next_row().unwrap().unwrap();
+        assert!(!first.has_outline);
+        assert_eq!(first.semantic.glyph_id, 10);
+        assert_eq!(
+            first.semantic.stable_id,
+            fixture.clusters.glyph_stable_ids[0]
+        );
+        assert_eq!(first.semantic.cluster, 0);
+        assert_eq!(
+            fixture.placed_occurrence(first.semantic).unwrap().stable_id,
+            fixture.clusters.glyph_stable_ids[0]
+        );
+        let mut outlined = fixture.outlined_cursor(&fixture.clusters, &boundary);
+        let mut outlined_ids = Vec::new();
+        while let Some(mark) = outlined.next_mark().unwrap() {
+            outlined_ids.push(outlined.project(mark).unwrap().semantic.stable_id);
+        }
+        assert_eq!(
+            outlined_ids,
+            fixture.clusters.glyph_stable_ids[1..3].to_vec()
+        );
     }
 
     fn assert_run_positions_match_renderer_placement(cluster_start: usize, cluster_end: usize) {
         let production = fixture_position_results(cluster_start, cluster_end, |_, _, _| {});
-        assert_eq!(production.semantic_glyphs.len(), production.glyphs.len());
-        for (index, (semantic, layout)) in production
-            .semantic_glyphs
-            .iter()
-            .zip(&production.glyphs)
-            .enumerate()
-        {
-            let placed_semantic = production.placed_semantic_glyph(index).unwrap();
-            let translation = production.placement.glyph_translation(index).unwrap();
+        let boundary = BoundaryShapeArena::default();
+        let mut cursor = production.outlined_cursor(&production.clusters, &boundary);
+        let mut outlined = 0;
+        while let Some(mark) = cursor.next_mark().unwrap() {
+            let occurrence = cursor.project(mark).unwrap();
+            let semantic = occurrence.semantic;
+            let projected = production
+                .projected_occurrence_row(occurrence, mark.semantic_index, 0, production.context())
+                .unwrap();
+            let layout = projected.glyph;
+            let placed_semantic = production.placed_occurrence(semantic).unwrap();
+            let translation = production
+                .placement
+                .translation(semantic.placement_segment as usize)
+                .unwrap();
             let placed_inline = placed_f32(
                 layout.inline_start,
                 finite_f32(translation.translation_inline).unwrap(),
@@ -4822,11 +1646,11 @@ mod tests {
                 placed_block.to_bits()
             );
             assert_eq!(
-                production.semantic_f32[0][index].to_bits(),
+                projected.f32(0).unwrap().to_bits(),
                 semantic.ink_inline_start.to_bits()
             );
             assert_eq!(
-                production.semantic_f32[1][index].to_bits(),
+                projected.f32(1).unwrap().to_bits(),
                 semantic.ink_block_start.to_bits()
             );
             assert_eq!(
@@ -4837,7 +1661,9 @@ mod tests {
                 layout.block_extent.to_bits(),
                 semantic.ink_block_extent.to_bits()
             );
+            outlined += 1;
         }
+        assert_eq!(outlined, production.outlined_count());
     }
 
     #[test]
@@ -4898,8 +1724,7 @@ mod tests {
 
     #[test]
     fn bidi_fallback_records_an_unowned_hard_break() {
-        let (text, clusters, mut runs, styles) = layout_run_positioning_fixture();
-        runs[1].bidi_level = 1;
+        let (text, clusters, runs, styles) = layout_run_positioning_fixture_with_run1_direction(1);
         let cluster_end = clusters.starts.len();
         let line = FlowLine {
             typography: Default::default(),
@@ -4907,7 +1732,6 @@ mod tests {
             region_id: 2,
             transform_index: 3,
             clip_id: 4,
-            fragment_start: 0,
             fragment_count: 1,
             align: ALIGN_START,
             block_start: 0.0,
@@ -4950,15 +1774,6 @@ mod tests {
                 0.0,
                 JustifyControls::default(),
                 |_| None,
-                |_, _| {
-                    Some(FontGlyphExtents {
-                        x_min: 0,
-                        y_min: -200,
-                        x_max: 500,
-                        y_max: 700,
-                    })
-                },
-                None,
             )
             .unwrap();
 
@@ -4974,6 +1789,48 @@ mod tests {
             hard_break.segment_anchor,
             clusters.stable_ids[cluster_end - 1]
         );
+        let boundary = BoundaryShapeArena::default();
+        positioned.assert_occurrence_expansion(&clusters, &boundary);
+        let reverse = positioned
+            .occurrence_spans
+            .iter()
+            .find(|span| span.cluster_order == ClusterOrder::Reverse && span.cluster_count >= 2)
+            .expect("adjacent RTL clusters share a placement span");
+        let mut reverse_owners = Vec::new();
+        for start in reverse.semantic_start..reverse.semantic_start + reverse.source_glyph_count {
+            let mut cursor = positioned
+                .occurrence_cursor(start as usize, &clusters, &boundary)
+                .unwrap();
+            let projected = cursor.next_row().unwrap().unwrap();
+            let owner = projected.owner_cluster as usize;
+            reverse_owners.push(owner);
+            let first = clusters.glyph_starts[owner] as usize;
+            let end = first + clusters.glyph_counts[owner] as usize;
+            assert!(clusters.glyph_stable_ids[first..end].contains(&projected.semantic.stable_id));
+        }
+        assert!(reverse_owners.windows(2).all(|pair| pair[0] >= pair[1]));
+        assert!(reverse_owners[0] > *reverse_owners.last().unwrap());
+        for start in [
+            0,
+            1,
+            positioned.occurrence_count() / 2,
+            positioned.occurrence_count() - 1,
+        ] {
+            let mut cursor = positioned
+                .occurrence_cursor(start, &clusters, &boundary)
+                .unwrap();
+            let projected = cursor.next_row().unwrap().unwrap();
+            let owner = projected.owner_cluster as usize;
+            if projected.has_outline {
+                let first = clusters.glyph_starts[owner] as usize;
+                let end = first + clusters.glyph_counts[owner] as usize;
+                assert!(
+                    clusters.glyph_stable_ids[first..end].contains(&projected.semantic.stable_id)
+                );
+            } else {
+                assert_eq!(clusters.glyph_counts[owner], 0);
+            }
+        }
     }
 
     /// A line that ends in a space keeps that space but does not charge it to `advance`.
@@ -4993,7 +1850,6 @@ mod tests {
                 region_id: 1,
                 transform_index: 0,
                 clip_id: 0,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_START,
                 block_start: 0.0,
@@ -5121,80 +1977,87 @@ mod tests {
             justify: JustifyControls::default(),
         };
         let arena = |align: u8, slot_end: f64| FlowLayoutArena {
-            lines: vec![FlowLine { align, ..line }],
+            lines: vec![FlowLine { align, ..line }].into(),
             fragments: vec![FlowFragment {
                 slot_end,
                 ..fragment
-            }],
+            }]
+            .into(),
             drop_caps: alloc::vec::Vec::new(),
             ellipsis_threads: alloc::vec::Vec::new(),
-            recomposed_lines: None,
+            recomposed_lines: vec![],
+            recomposed_lines_retained: false,
+            fit_witnesses: vec![],
         };
         let equivalent = |pending: &FlowLayoutArena, committed: &FlowLayoutArena| {
             flow_positioning_equivalent(
-                pending, committed, &clusters, &bidi, typography, typography,
+                pending,
+                committed,
+                &clusters,
+                &bidi,
+                typography,
+                typography,
+                (
+                    &BoundaryShapeArena::default(),
+                    &BoundaryShapeArena::default(),
+                ),
             )
             .unwrap()
         };
+        let retained_equivalent =
+            |pending: &FlowLayoutArena,
+             committed: &FlowLayoutArena,
+             pending_typography: ThreadTypography,
+             committed_typography: ThreadTypography| {
+                let mut cursor = RetainedFlowLineCursor::new(committed).unwrap();
+                let mut fragments = pending.fragments.cursor_from(0).unwrap();
+                let line = pending.lines[0];
+                let fragments = fragments.take(usize::from(line.fragment_count)).unwrap();
+                // An inexact match keeps the line's topology and repeats its arithmetic.
+                matching_retained_line(
+                    line,
+                    &fragments,
+                    true,
+                    &mut cursor,
+                    &clusters,
+                    &bidi,
+                    pending_typography,
+                    committed_typography,
+                    (
+                        &BoundaryShapeArena::default(),
+                        &BoundaryShapeArena::default(),
+                        &mut Vec::new(),
+                    ),
+                )
+                .unwrap()
+                .filter(|matched| matched.exact)
+                .map(|matched| matched.index)
+            };
         // A start-aligned line ignores the right edge: widening is a no-op.
         assert!(equivalent(
             &arena(ALIGN_START, 17.0),
             &arena(ALIGN_START, 25.0)
         ));
-        let mut cursor = 0;
         assert_eq!(
-            equivalent_retained_line(
+            retained_equivalent(
                 &arena(ALIGN_START, 17.0),
-                0,
-                arena(ALIGN_START, 17.0).lines[0],
                 &arena(ALIGN_START, 25.0),
-                &mut cursor,
-                &clusters,
-                &bidi,
-                true,
                 typography(0),
                 typography(0),
-            )
-            .unwrap(),
+            ),
             Some(0),
-        );
-        let mut cursor = 0;
-        assert_eq!(
-            equivalent_retained_line(
-                &arena(ALIGN_START, 17.0),
-                0,
-                arena(ALIGN_START, 17.0).lines[0],
-                &arena(ALIGN_START, 25.0),
-                &mut cursor,
-                &clusters,
-                &bidi,
-                false,
-                typography(0),
-                typography(0),
-            )
-            .unwrap(),
-            None,
-            "nontrivial bidi takes the full positioning path"
         );
         let indented = ThreadTypography {
             first_line_indent: 2.0,
             justify: JustifyControls::default(),
         };
-        let mut cursor = 0;
         assert_eq!(
-            equivalent_retained_line(
+            retained_equivalent(
                 &arena(ALIGN_START, 17.0),
-                0,
-                arena(ALIGN_START, 17.0).lines[0],
                 &arena(ALIGN_START, 17.0),
-                &mut cursor,
-                &clusters,
-                &bidi,
-                true,
                 indented,
                 typography(0),
-            )
-            .unwrap(),
+            ),
             None,
             "a changed first-line indent cannot reuse positioned glyphs"
         );
@@ -5204,22 +2067,21 @@ mod tests {
             &arena(ALIGN_END, 25.0)
         ));
         let mut shifted_start = arena(ALIGN_END, 17.0);
-        shifted_start.fragments[0].slot_start = -2.0;
-        let mut cursor = 0;
+        assert!(
+            shifted_start
+                .fragments
+                .update(0, |fragment| {
+                    fragment.slot_start = -2.0;
+                })
+                .unwrap()
+        );
         assert_eq!(
-            equivalent_retained_line(
+            retained_equivalent(
                 &shifted_start,
-                0,
-                shifted_start.lines[0],
                 &arena(ALIGN_END, 17.0),
-                &mut cursor,
-                &clusters,
-                &bidi,
-                true,
                 typography(0),
                 typography(0),
-            )
-            .unwrap(),
+            ),
             None,
             "a moved slot start changes the published semantic line extent",
         );
@@ -5243,8 +2105,19 @@ mod tests {
             },
         };
         let justified_equivalent = |pending: &FlowLayoutArena, committed: &FlowLayoutArena| {
-            flow_positioning_equivalent(pending, committed, &clusters, &bidi, justified, justified)
-                .unwrap()
+            flow_positioning_equivalent(
+                pending,
+                committed,
+                &clusters,
+                &bidi,
+                justified,
+                justified,
+                (
+                    &BoundaryShapeArena::default(),
+                    &BoundaryShapeArena::default(),
+                ),
+            )
+            .unwrap()
         };
         assert!(!justified_equivalent(
             &arena(ALIGN_JUSTIFY, 17.0),
@@ -5254,28 +2127,89 @@ mod tests {
             &arena(ALIGN_JUSTIFY, 17.0),
             &arena(ALIGN_JUSTIFY, 17.0)
         ));
-        let mut cursor = 0;
         assert_eq!(
-            equivalent_retained_line(
+            retained_equivalent(
                 &arena(ALIGN_JUSTIFY, 17.0),
-                0,
-                arena(ALIGN_JUSTIFY, 17.0).lines[0],
                 &arena(ALIGN_JUSTIFY, 17.0),
-                &mut cursor,
-                &clusters,
-                &bidi,
-                true,
                 justified(0),
                 typography(0),
-            )
-            .unwrap(),
+            ),
             None,
             "changed justification controls cannot reuse a prior distribution"
         );
-        // A boundary-bearing fragment always takes the full path.
-        let mut with_boundary = arena(ALIGN_START, 17.0);
-        with_boundary.fragments[0].boundary_index = 0;
-        assert!(!equivalent(&with_boundary, &arena(ALIGN_START, 17.0)));
+        // An edge record is positioned from the boundary arena by index: the flows are
+        // equivalent only when both name the same index and the arenas hold the same island.
+        let with_edge = |slot_end: f64| {
+            let mut flow = arena(ALIGN_START, slot_end);
+            assert!(
+                flow.fragments
+                    .update(0, |fragment| {
+                        fragment.lead_index = 0;
+                    })
+                    .unwrap()
+            );
+            flow
+        };
+        let island = |glyph: u16| {
+            let mut boundary = BoundaryShapeArena::default();
+            boundary.records.push(BoundaryShape {
+                flow_thread_id: line.flow_thread_id,
+                source_run: 0,
+                cluster_start: 0,
+                cluster_end: 1,
+                text_end: 1,
+                source_binding_handle: 1,
+                source_font_handle: 1,
+                ellipsis_binding_handle: 0,
+                ellipsis_font_handle: 0,
+                source_glyph_start: 0,
+                source_glyph_count: 1,
+                ellipsis_glyph_start: 0,
+                ellipsis_glyph_count: 0,
+                line_start: true,
+            });
+            boundary.shape.glyph_ids.push(glyph);
+            boundary.shape.clusters.push(0);
+            boundary.shape.x_advances.push(640);
+            boundary.shape.y_advances.push(0);
+            boundary.shape.x_offsets.push(0);
+            boundary.shape.y_offsets.push(0);
+            boundary.shape.glyph_flags.push(0);
+            boundary.stable_ids.push(7);
+            boundary
+        };
+        let edge_equivalent =
+            |pending: &FlowLayoutArena,
+             committed: &FlowLayoutArena,
+             boundaries: (&BoundaryShapeArena, &BoundaryShapeArena)| {
+                flow_positioning_equivalent(
+                    pending, committed, &clusters, &bidi, typography, typography, boundaries,
+                )
+                .unwrap()
+            };
+        assert!(edge_equivalent(
+            &with_edge(17.0),
+            &with_edge(25.0),
+            (&island(3), &island(3))
+        ));
+        assert!(
+            !edge_equivalent(&with_edge(17.0), &with_edge(25.0), (&island(3), &island(4))),
+            "a reshaped island must be positioned again"
+        );
+        assert!(
+            !edge_equivalent(
+                &with_edge(17.0),
+                &arena(ALIGN_START, 17.0),
+                (&island(3), &island(3))
+            ),
+            "a line that gained an edge record must be positioned again"
+        );
+        let mut restamped = island(3);
+        restamped.stable_ids[0] = 8;
+        assert!(
+            !edge_equivalent(&with_edge(17.0), &with_edge(17.0), (&island(3), &restamped)),
+            "an island whose glyphs took other stable ids must be published again"
+        );
     }
 
     #[test]
@@ -5381,7 +2315,7 @@ mod tests {
                         cluster + 1,
                         &clusters,
                         placement_cluster,
-                        false,
+                        (false, 0),
                         cursor,
                         line.baseline,
                     )
@@ -5444,11 +2378,9 @@ mod tests {
                 0.0,
                 controls,
                 |_| None,
-                extents,
-                None,
             )
             .unwrap();
-        assert_eq!(gap_adjusted.glyphs.len(), 7);
+        assert_eq!(gap_adjusted.outlined_count(), 7);
         assert_eq!(gap_adjusted.placement.segment_count(), 7);
 
         let mut word_only = PositionedGlyphArena::default();
@@ -5470,11 +2402,9 @@ mod tests {
                 0.0,
                 JustifyControls::default(),
                 |_| None,
-                extents,
-                None,
             )
             .unwrap();
-        assert_eq!(word_only.glyphs.len(), 7);
+        assert_eq!(word_only.outlined_count(), 7);
         assert_eq!(word_only.placement.segment_count(), 4);
         assert_eq!(core::mem::size_of::<SegmentTranslation>(), 16);
     }
@@ -5504,7 +2434,6 @@ mod tests {
             region_id: 1,
             transform_index: 1,
             clip_id: 0,
-            fragment_start: 0,
             fragment_count: 1,
             align: ALIGN_JUSTIFY,
             block_start: 0.0,
@@ -5688,13 +2617,13 @@ mod tests {
                 region_id: 9,
                 transform_index: 9,
                 clip_id: 9,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_CENTER,
                 block_start: 0.0,
                 baseline: 8.0,
                 height: 10.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -5713,7 +2642,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let metrics = |_| {
@@ -5749,7 +2679,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -5777,11 +2709,61 @@ mod tests {
         assert_eq!(underline.block_extent, 0.5);
     }
 
+    /// A retained line's decoration records name glyphs by layout index, so a copy made after
+    /// the glyphs before the line changed in number moves both ends by that much and nothing
+    /// else. No edit reaches this today (a decorated paragraph repositions every line after an
+    /// edit before it); the copy must not go stale when retention widens.
+    #[test]
+    fn retained_decorations_follow_the_glyphs_laid_out_before_their_line() {
+        let record = DecorationRecord {
+            flags: crate::engine::frame::DECORATION_UNDERLINE,
+            style: 0,
+            color: 0xff00_00ff,
+            material_id: 3,
+            inline_start: 4.0,
+            inline_extent: 12.0,
+            block_start: 9.0,
+            block_extent: 0.5,
+            baseline: 8.0,
+            glyph_start: 16,
+            glyph_end: 19,
+            clip_id: 1,
+            region_id: 2,
+            flow_thread_id: 3,
+            transform_index: 4,
+        };
+        let mut arena = PositionedGlyphArena::default();
+        arena.extend_retained_decorations(&[record], 0).unwrap();
+        // One glyph more before the line, then six fewer.
+        arena.extend_retained_decorations(&[record], 1).unwrap();
+        arena
+            .extend_retained_decorations(&[record], 6_u32.wrapping_neg())
+            .unwrap();
+        assert_eq!(
+            arena.decorations,
+            [
+                record,
+                DecorationRecord {
+                    glyph_start: 17,
+                    glyph_end: 20,
+                    ..record
+                },
+                DecorationRecord {
+                    glyph_start: 10,
+                    glyph_end: 13,
+                    ..record
+                },
+            ]
+        );
+    }
+
     /// Decoration slice: a styled run with underline and line-through flags emits
     /// decoration records with geometry from the registered font's decoration metrics
     /// (fixture: underline -100/50, strikeout 300/50 at 1000 upem, font size 10).
     #[test]
     fn decorated_runs_emit_underline_and_line_through_records() {
+        // This fixture positions against an empty boundary source throughout.
+        let boundary = BoundaryShapeArena::default();
         let text = vec![0x61, 0x62, 0x0a];
         let mut style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
         style.decoration_flags = crate::engine::frame::DECORATION_UNDERLINE
@@ -5842,13 +2824,13 @@ mod tests {
                 region_id: 9,
                 transform_index: 9,
                 clip_id: 9,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_CENTER,
                 block_start: 0.0,
                 baseline: 8.0,
                 height: 10.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -5867,7 +2849,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let metrics = |_| {
@@ -5903,7 +2886,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -5921,10 +2906,29 @@ mod tests {
             )
             .unwrap();
 
-        assert_layout_plan_producer_invariants(&active);
-        assert_eq!(active.semantic_f32[6], [0.1, 0.1]);
-        assert_eq!(active.semantic_f32[7], [0.05, 0.05]);
-        assert_eq!(active.semantic_f32[8], [0.0, 0.0]);
+        assert_layout_plan_producer_invariants(
+            &active,
+            &clusters,
+            &boundary,
+            PositionedSourceContext {
+                styles: &styles,
+                clusters: &clusters,
+            },
+        );
+        for index in 0..active.outlined_count() {
+            let row = projected_row_at(
+                &active,
+                index,
+                PositionedSourceContext {
+                    styles: &styles,
+                    clusters: &clusters,
+                },
+                &boundary,
+            );
+            assert_eq!(row.f32(6), Some(0.1));
+            assert_eq!(row.f32(7), Some(0.05));
+            assert_eq!(row.f32(8), Some(0.0));
+        }
         assert_eq!(active.decorations.len(), 2);
         let underline = active.decorations[0];
         // Centered 12.0 advance in the 20.0 slot: run spans 4.0..16.0.
@@ -5934,6 +2938,9 @@ mod tests {
         // post underline position -100 at scale 0.01 in down-positive space: 8.0 + 1.0.
         assert_eq!(underline.block_start, 9.0);
         assert_eq!(underline.block_extent, 0.5);
+        // Both glyphs of the run, on the line's baseline.
+        assert_eq!((underline.glyph_start, underline.glyph_end), (0, 1));
+        assert_eq!(underline.baseline, 8.0);
         assert_eq!(underline.color, 0xff00_00ff);
         assert_eq!(underline.material_id, 17);
         assert_eq!(underline.clip_id, 9);
@@ -5955,7 +2962,9 @@ mod tests {
                 &active,
                 &flow,
                 Some(&flow),
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -5988,7 +2997,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6005,12 +3016,577 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert!(
-            plain.semantic_f32[SEMANTIC_F32_BASE_FIELD_COUNT..]
-                .iter()
-                .all(Vec::is_empty)
-        );
+        assert!(!plain.text_effects);
+        for index in 0..plain.outlined_count() {
+            let row = projected_row_at(
+                &plain,
+                index,
+                PositionedSourceContext {
+                    styles: &plain_styles,
+                    clusters: &clusters,
+                },
+                &boundary,
+            );
+            assert!(
+                (SEMANTIC_F32_BASE_FIELD_COUNT..SEMANTIC_F32_FIELD_COUNT)
+                    .all(|field| row.f32(field) == Some(0.0))
+            );
+        }
         assert_eq!(plain.decorations.len(), 0);
+    }
+
+    /// An ellipsis island longer than one numeric block: the run-local arena cuts a run every
+    /// 64 glyphs, and each block has its own anchor and a prefix that restarts at zero. Seventy
+    /// glyphs pitched 6.0 (advance 5.0, letter spacing 1.0) from a pen at 0.0 sit at 0, 6, … 414
+    /// and the marker at 420; the six glyphs of the second block are the ones a single
+    /// translation drew back at the pen origin.
+    #[test]
+    fn an_island_longer_than_one_numeric_block_is_drawn_at_its_pen() {
+        const ISLAND: u32 = 70;
+        let count = ISLAND as usize;
+        let text = vec![0x61; count];
+        let style = ResolvedStyle::test_typography(10.0, 1.0, 0.0);
+        let styles = [StyleSegment {
+            text_start: 0,
+            text_end: ISLAND,
+            style,
+        }];
+        let runs = [ShapingRun {
+            text_start: 0,
+            text_end: ISLAND,
+            script: u32::from_be_bytes(*b"Latn"),
+            direction: 0,
+            bidi_level: 0,
+            style,
+        }];
+        let mut clusters = ClusterArena {
+            starts: (0..ISLAND).collect(),
+            ends: (1..=ISLAND).collect(),
+            advances: vec![6.0; count],
+            units_per_em: vec![1_000.0; count],
+            flags: vec![CLUSTER_SAFE_BEFORE; count],
+            style_indexes: vec![0; count],
+            source_runs: vec![0; count],
+            binding_handles: vec![11; count],
+            font_handles: vec![1; count],
+            stable_ids: (1..=ISLAND).collect(),
+            glyph_starts: (0..ISLAND).collect(),
+            glyph_counts: vec![1; count],
+            glyph_ids: vec![1; count],
+            glyph_clusters: (0..ISLAND).collect(),
+            glyph_x_advances: vec![500; count],
+            glyph_x_offsets: vec![0; count],
+            glyph_y_offsets: vec![0; count],
+            glyph_shape_flags: vec![0; count],
+            glyph_stable_ids: (1_001..=1_000 + ISLAND).collect(),
+            index_at: (0..=ISLAND).collect(),
+            ..ClusterArena::default()
+        };
+        clusters.rebuild_layout_runs().unwrap();
+        let bidi = BidiAnalysis {
+            levels: vec![0; count],
+            classes: vec![0; count],
+            paragraph_starts: vec![0],
+            paragraph_ends: vec![ISLAND],
+            paragraph_levels: vec![0],
+            runs: vec![],
+        };
+        // The island is the whole line reshaped, then one marker glyph of advance 3.0.
+        let boundary = BoundaryShapeArena {
+            records: vec![BoundaryShape {
+                flow_thread_id: 7,
+                source_run: 0,
+                cluster_start: 0,
+                cluster_end: ISLAND,
+                text_end: ISLAND,
+                source_binding_handle: 11,
+                source_font_handle: 1,
+                ellipsis_binding_handle: 11,
+                ellipsis_font_handle: 1,
+                source_glyph_start: 0,
+                source_glyph_count: ISLAND,
+                ellipsis_glyph_start: ISLAND,
+                ellipsis_glyph_count: 1,
+                line_start: false,
+            }],
+            shape: ShapeArena {
+                runs: vec![],
+                glyph_ids: [vec![1; count], vec![45]].concat(),
+                clusters: (0..ISLAND).chain([ISLAND]).collect(),
+                x_advances: [vec![500; count], vec![300]].concat(),
+                y_advances: vec![0; count + 1],
+                x_offsets: vec![0; count + 1],
+                y_offsets: vec![0; count + 1],
+                glyph_flags: vec![0; count + 1],
+                beyond_pairs: Vec::new(),
+            },
+            stable_ids: (2_001..=2_001 + ISLAND).collect(),
+        };
+        let flow = FlowLayoutArena {
+            lines: vec![FlowLine {
+                typography: Default::default(),
+                flow_thread_id: 7,
+                region_id: 9,
+                transform_index: 9,
+                clip_id: 9,
+                fragment_count: 1,
+                align: ALIGN_START,
+                block_start: 0.0,
+                baseline: 8.0,
+                height: 10.0,
+            }]
+            .into(),
+            fragments: vec![FlowFragment {
+                line: ComposedLine {
+                    cluster_start: 0,
+                    cluster_end: ISLAND,
+                    text_start: 0,
+                    text_end: ISLAND,
+                    advance: 423.0,
+                    hung_advance: 0.0,
+                    hard_break: false,
+                    start_correction: Correction::ZERO,
+                    end_correction: Correction::ZERO,
+                },
+                slot_start: 0.0,
+                slot_end: 500.0,
+                flexible_end: false,
+                boundary_index: 0,
+                lead_index: NO_BOUNDARY,
+                tail_index: NO_BOUNDARY,
+            }]
+            .into(),
+            ..FlowLayoutArena::default()
+        };
+        let metrics = |_| {
+            Some(FontMetrics {
+                units_per_em: 1_000,
+                ascender: 800,
+                cap_height: 700,
+                x_height: 500,
+                height_fallbacks: 0,
+                descender: -200,
+                line_gap: 0,
+                underline_position: -100,
+                underline_thickness: 50,
+                strikeout_position: 300,
+                strikeout_size: 50,
+            })
+        };
+        let extents = |_, _| {
+            Some(FontGlyphExtents {
+                x_min: 0,
+                y_min: 0,
+                x_max: 500,
+                y_max: 700,
+            })
+        };
+        prepare_positioning_clusters(&mut clusters, &text, &runs, &styles, extents);
+        let mut index = IdentityIndex::default();
+        let mut active = PositionedGlyphArena::default();
+        let mut next_revision = 1;
+        let mut next_run_revision = 1;
+        active
+            .build(
+                &PositionedGlyphArena::default(),
+                &flow,
+                None,
+                flow.recomposed_line_ranges(),
+                &text,
+                &clusters,
+                &clusters,
+                &runs,
+                &runs,
+                &boundary,
+                &boundary,
+                &styles,
+                &bidi,
+                &mut index,
+                &mut next_revision,
+                &mut next_run_revision,
+                |_| ThreadTypography::default(),
+                |_| ThreadTypography::default(),
+                metrics,
+                extents,
+            )
+            .unwrap();
+
+        // The premise: the island's run spans two blocks, 64 glyphs and 6.
+        assert_eq!(active.replacement_runs[0].numeric_blocks.count, 2);
+        let blocks = active.replacement_run_local().blocks();
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|block| block.source_glyph_count)
+                .collect::<Vec<_>>(),
+            [64, 6, 1]
+        );
+        assert_eq!(active.replacement_run_local().cluster_prefixes()[64], 0.0);
+
+        assert_eq!(active.outlined_count(), count + 1);
+        for glyph in 0..count {
+            let placed = placed_semantic_at(&active, glyph, &clusters, &boundary);
+            assert_eq!(placed.inline_origin, 6.0 * glyph as f32, "glyph {glyph}");
+            assert_eq!(placed.block_origin, 8.0, "glyph {glyph}");
+            assert_eq!(
+                semantic_row_at(&active, glyph, &clusters, &boundary).stable_id,
+                2_001 + glyph as u32
+            );
+        }
+        assert_eq!(
+            placed_semantic_at(&active, count, &clusters, &boundary).inline_origin,
+            420.0
+        );
+        // One placed segment per block, each owning exactly its block's clusters and glyphs.
+        let segments: Vec<_> = active
+            .placement
+            .segment_rows()
+            .iter()
+            .map(|segment| {
+                (
+                    segment.numeric_block_ordinal,
+                    segment.run_cluster_start,
+                    segment.run_cluster_count,
+                    segment.source_glyph_start,
+                    segment.source_glyph_count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            segments,
+            [(0, 0, 64, 0, 64), (1, 64, 6, 64, 6), (0, 0, 1, 0, 1)]
+        );
+    }
+
+    /// One line of one-unit clusters, each a glyph of advance 5.0, cut for an ellipsis of
+    /// advance 3.0 in a slot 40.0 wide: clusters `..retained` stay the paragraph's,
+    /// `retained..island_end` are the island and the rest is truncated. `runs` are
+    /// `(text_end, bidi level)` in text order. Returns `(glyph id, inline origin)` in drawing
+    /// order: a paragraph glyph's id is 100 + its cluster, an island glyph's 200 + its cluster,
+    /// the marker's 45.
+    fn cut_line_rows(
+        text: &str,
+        run_ends: &[(u32, u8)],
+        paragraph_level: u8,
+        (retained, island_end): (u32, u32),
+    ) -> Vec<(u32, f32)> {
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        let length = u32::try_from(text.len()).unwrap();
+        let mut unicode = UnicodeAnalysis::default();
+        unicode.analyze(&text).unwrap();
+        let style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        let styles = [StyleSegment {
+            text_start: 0,
+            text_end: length,
+            style,
+        }];
+        let mut runs = Vec::new();
+        let mut shaped_runs = Vec::new();
+        let mut shaped_clusters = Vec::new();
+        let mut levels = Vec::new();
+        let mut text_start = 0;
+        for (index, (text_end, level)) in run_ends.iter().copied().enumerate() {
+            runs.push(ShapingRun {
+                text_start,
+                text_end,
+                script: u32::from_be_bytes(*b"Zyyy"),
+                direction: level & 1,
+                bidi_level: level,
+                style,
+            });
+            shaped_runs.push(ShapedRun {
+                source_run: u32::try_from(index).unwrap(),
+                binding_handle: 11,
+                font_handle: 1,
+                text_start,
+                text_end,
+                glyph_start: text_start,
+                glyph_count: text_end - text_start,
+            });
+            // A shaper emits a right-to-left run's glyphs in visual order.
+            if level & 1 == 0 {
+                shaped_clusters.extend(text_start..text_end);
+            } else {
+                shaped_clusters.extend((text_start..text_end).rev());
+            }
+            levels.extend((text_start..text_end).map(|_| level));
+            text_start = text_end;
+        }
+        assert_eq!(text_start, length);
+        let count = text.len();
+        let shape = ShapeArena {
+            runs: shaped_runs,
+            glyph_ids: shaped_clusters
+                .iter()
+                .map(|cluster| 100 + *cluster as u16)
+                .collect(),
+            clusters: shaped_clusters,
+            x_advances: vec![500; count],
+            y_advances: vec![0; count],
+            x_offsets: vec![0; count],
+            y_offsets: vec![0; count],
+            glyph_flags: vec![0; count],
+            beyond_pairs: Vec::new(),
+        };
+        let metrics = |_| {
+            Some(FontMetrics {
+                units_per_em: 1_000,
+                ascender: 800,
+                cap_height: 700,
+                x_height: 500,
+                height_fallbacks: 0,
+                descender: -200,
+                line_gap: 0,
+                underline_position: -100,
+                underline_thickness: 50,
+                strikeout_position: 300,
+                strikeout_size: 50,
+            })
+        };
+        let extents = |_, _| {
+            Some(FontGlyphExtents {
+                x_min: 0,
+                y_min: 0,
+                x_max: 500,
+                y_max: 700,
+            })
+        };
+        let mut clusters = ClusterArena::default();
+        clusters
+            .build(
+                ClusterBuildInput {
+                    text: &text,
+                    text_unit_ids: &(1..=length).collect::<Vec<_>>(),
+                    unicode: &unicode,
+                    styles: &styles,
+                    runs: &runs,
+                    shape: &shape,
+                },
+                metrics,
+            )
+            .unwrap();
+        assert_eq!(clusters.starts, (0..length).collect::<Vec<_>>());
+        clusters.glyph_stable_ids = (1..=length).collect();
+        prepare_positioning_clusters(&mut clusters, &text, &runs, &styles, extents);
+        let bidi = BidiAnalysis {
+            levels,
+            classes: vec![0; count],
+            paragraph_starts: vec![0],
+            paragraph_ends: vec![length],
+            paragraph_levels: vec![paragraph_level],
+            runs: vec![],
+        };
+        let source_run = runs
+            .iter()
+            .position(|run| run.text_start <= retained && retained < run.text_end)
+            .unwrap();
+        let island: Vec<u32> = if runs[source_run].direction & 1 == 0 {
+            (retained..island_end).collect()
+        } else {
+            (retained..island_end).rev().collect()
+        };
+        let island_count = u32::try_from(island.len()).unwrap();
+        let glyphs = island.len() + 1;
+        let boundary = BoundaryShapeArena {
+            records: vec![BoundaryShape {
+                flow_thread_id: 7,
+                source_run: u32::try_from(source_run).unwrap(),
+                cluster_start: retained,
+                cluster_end: island_end,
+                text_end: island_end,
+                source_binding_handle: 11,
+                source_font_handle: 1,
+                ellipsis_binding_handle: 11,
+                ellipsis_font_handle: 1,
+                source_glyph_start: 0,
+                source_glyph_count: island_count,
+                ellipsis_glyph_start: island_count,
+                ellipsis_glyph_count: 1,
+                line_start: false,
+            }],
+            shape: ShapeArena {
+                runs: vec![],
+                glyph_ids: island
+                    .iter()
+                    .map(|cluster| 200 + *cluster as u16)
+                    .chain([45])
+                    .collect(),
+                clusters: island.iter().copied().chain([island_end]).collect(),
+                x_advances: [vec![500; island.len()], vec![300]].concat(),
+                y_advances: vec![0; glyphs],
+                x_offsets: vec![0; glyphs],
+                y_offsets: vec![0; glyphs],
+                glyph_flags: vec![0; glyphs],
+                beyond_pairs: Vec::new(),
+            },
+            stable_ids: (2_001..=2_000 + u32::try_from(glyphs).unwrap()).collect(),
+        };
+        let flow = FlowLayoutArena {
+            lines: vec![FlowLine {
+                typography: Default::default(),
+                flow_thread_id: 7,
+                region_id: 9,
+                transform_index: 9,
+                clip_id: 9,
+                fragment_count: 1,
+                align: ALIGN_START,
+                block_start: 0.0,
+                baseline: 8.0,
+                height: 10.0,
+            }]
+            .into(),
+            fragments: vec![FlowFragment {
+                line: ComposedLine {
+                    cluster_start: 0,
+                    cluster_end: island_end,
+                    text_start: 0,
+                    text_end: island_end,
+                    advance: 5.0 * f64::from(island_end) + 3.0,
+                    hung_advance: 0.0,
+                    hard_break: false,
+                    start_correction: Correction::ZERO,
+                    end_correction: Correction::ZERO,
+                },
+                slot_start: 0.0,
+                slot_end: 40.0,
+                flexible_end: false,
+                boundary_index: 0,
+                lead_index: NO_BOUNDARY,
+                tail_index: NO_BOUNDARY,
+            }]
+            .into(),
+            ..FlowLayoutArena::default()
+        };
+        let mut index = IdentityIndex::default();
+        let mut active = PositionedGlyphArena::default();
+        let mut next_revision = 1;
+        let mut next_run_revision = 1;
+        active
+            .build(
+                &PositionedGlyphArena::default(),
+                &flow,
+                None,
+                flow.recomposed_line_ranges(),
+                &text,
+                &clusters,
+                &clusters,
+                &runs,
+                &runs,
+                &boundary,
+                &boundary,
+                &styles,
+                &bidi,
+                &mut index,
+                &mut next_revision,
+                &mut next_run_revision,
+                |_| ThreadTypography::default(),
+                |_| ThreadTypography::default(),
+                metrics,
+                extents,
+            )
+            .unwrap();
+        (0..active.outlined_count())
+            .map(|row| {
+                (
+                    u32::from(semantic_row_at(&active, row, &clusters, &boundary).glyph_id),
+                    placed_semantic_at(&active, row, &clusters, &boundary).inline_origin,
+                )
+            })
+            .collect()
+    }
+
+    /// The marker ends the line at the paragraph's level, so it is drawn at the line's end
+    /// edge: the left of a right-to-left line. The island is the last text before it, so it
+    /// is the next thing to its right, and the line's first cluster stays at the right edge.
+    /// Four clusters and the marker are 23.0 wide and start-aligned to the right of the
+    /// 40.0 slot, so the line begins at 17.0.
+    #[test]
+    fn a_right_to_left_line_draws_its_ellipsis_at_the_left_edge() {
+        assert_eq!(
+            cut_line_rows(
+                "\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4}\u{5d5}",
+                &[(6, 1)],
+                1,
+                (2, 4)
+            ),
+            [
+                (45, 17.0),
+                (203, 20.0),
+                (202, 25.0),
+                (101, 30.0),
+                (100, 35.0)
+            ]
+        );
+        // The whole line is the island.
+        assert_eq!(
+            cut_line_rows(
+                "\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4}\u{5d5}",
+                &[(6, 1)],
+                1,
+                (0, 4)
+            ),
+            [
+                (45, 17.0),
+                (203, 20.0),
+                (202, 25.0),
+                (201, 30.0),
+                (200, 35.0)
+            ]
+        );
+    }
+
+    /// The base direction decides the marker's side, not the direction of the text it follows.
+    #[test]
+    fn the_ellipsis_side_follows_the_paragraph_direction_in_mixed_text() {
+        // A left-to-right paragraph cut inside a right-to-left word: the marker ends the line
+        // on the right, and the island, the word's last retained letters, is the leftmost
+        // part of that word.
+        assert_eq!(
+            cut_line_rows(
+                "ab\u{5d0}\u{5d1}\u{5d2}\u{5d3}",
+                &[(2, 0), (6, 1)],
+                0,
+                (3, 4)
+            ),
+            [(100, 0.0), (101, 5.0), (203, 10.0), (102, 15.0), (45, 20.0)]
+        );
+        // A right-to-left paragraph cut inside a left-to-right word: the marker is at the
+        // left edge, and the island continues that word rightwards. Six clusters and the
+        // marker are 33.0 wide, so the line begins at 7.0.
+        assert_eq!(
+            cut_line_rows(
+                "\u{5d0}\u{5d1}abcd\u{5d2}",
+                &[(2, 1), (6, 2), (7, 1)],
+                1,
+                (4, 6)
+            ),
+            [
+                (45, 7.0),
+                (102, 10.0),
+                (103, 15.0),
+                (204, 20.0),
+                (205, 25.0),
+                (101, 30.0),
+                (100, 35.0)
+            ]
+        );
+        // A right-to-left paragraph of left-to-right text only: every cluster is at an even
+        // level, the marker still ends the line on the left.
+        assert_eq!(
+            cut_line_rows("abcdef", &[(6, 2)], 1, (2, 4)),
+            [
+                (45, 17.0),
+                (100, 20.0),
+                (101, 25.0),
+                (202, 30.0),
+                (203, 35.0)
+            ]
+        );
+        // And a left-to-right line is unchanged: clusters, island, marker.
+        assert_eq!(
+            cut_line_rows("abcdef", &[(6, 0)], 0, (2, 4)),
+            [(100, 0.0), (101, 5.0), (202, 10.0), (203, 15.0), (45, 20.0)]
+        );
     }
 
     /// Roadmap 11.13: the contract must represent a break-inserted hyphen glyph that has
@@ -6099,6 +3675,7 @@ mod tests {
                 x_offsets: vec![0],
                 y_offsets: vec![0],
                 glyph_flags: vec![0],
+                beyond_pairs: Vec::new(),
             },
             stable_ids: vec![777],
         };
@@ -6109,7 +3686,6 @@ mod tests {
                 region_id: 9,
                 transform_index: 9,
                 clip_id: 9,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_CENTER,
                 block_start: 0.0,
@@ -6122,7 +3698,6 @@ mod tests {
                 region_id: 9,
                 transform_index: 9,
                 clip_id: 9,
-                fragment_start: 1,
                 fragment_count: 1,
                 align: ALIGN_CENTER,
                 block_start: 10.0,
@@ -6131,7 +3706,7 @@ mod tests {
             },
         ];
         let flow = FlowLayoutArena {
-            lines: lines.to_vec(),
+            lines: lines.to_vec().into(),
             fragments: vec![
                 FlowFragment {
                     line: ComposedLine {
@@ -6171,7 +3746,8 @@ mod tests {
                     lead_index: NO_BOUNDARY,
                     tail_index: NO_BOUNDARY,
                 },
-            ],
+            ]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let metrics = |_| {
@@ -6207,7 +3783,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6233,31 +3811,56 @@ mod tests {
         assert_eq!(active.replacement_run_local().cluster_blocks(), [0]);
         assert_eq!(active.replacement_run_local().cluster_prefixes(), [0.0]);
 
-        assert_eq!(active.glyphs.len(), 5);
+        assert_eq!(active.outlined_count(), 5);
         // Line one centers its 15.0 advance (12.0 retained + 3.0 hyphen) in the 20.0 slot.
-        assert_eq!(active.placed_semantic_glyph(0).unwrap().inline_origin, 2.5);
-        assert_eq!(active.placed_semantic_glyph(1).unwrap().inline_origin, 8.5);
+        assert_eq!(
+            placed_semantic_at(&active, 0, &clusters, &boundary).inline_origin,
+            2.5
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 1, &clusters, &boundary).inline_origin,
+            8.5
+        );
         // The inserted hyphen follows the retained clusters with its own glyph identity.
-        assert_eq!(active.glyphs[2].glyph_id, 45);
-        assert_eq!(active.glyphs[2].stable_id, 777);
-        assert_eq!(active.placed_semantic_glyph(2).unwrap().inline_origin, 14.5);
-        assert_eq!(active.placed_semantic_glyph(2).unwrap().block_origin, 8.0);
+        assert_eq!(
+            semantic_row_at(&active, 2, &clusters, &boundary).glyph_id,
+            45
+        );
+        assert_eq!(
+            semantic_row_at(&active, 2, &clusters, &boundary).stable_id,
+            777
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 2, &clusters, &boundary).inline_origin,
+            14.5
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 2, &clusters, &boundary).block_origin,
+            8.0
+        );
         // The inserted glyph has no source cluster: its published cluster is the boundary
         // text position itself, while style and paint anchor to the neighbor cluster.
-        assert_eq!(active.semantic_glyphs[2].cluster, 2);
+        assert_eq!(semantic_row_at(&active, 2, &clusters, &boundary).cluster, 2);
         // The following line is unaffected by the inserted glyph.
-        assert_eq!(active.placed_semantic_glyph(3).unwrap().inline_origin, 4.0);
-        assert_eq!(active.placed_semantic_glyph(4).unwrap().inline_origin, 10.0);
-        assert_eq!(active.placed_semantic_glyph(3).unwrap().block_origin, 18.0);
-        // Every glyph, inserted included, receives a content revision.
-        assert_eq!(next_revision, 6);
+        assert_eq!(
+            placed_semantic_at(&active, 3, &clusters, &boundary).inline_origin,
+            4.0
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 4, &clusters, &boundary).inline_origin,
+            10.0
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 3, &clusters, &boundary).block_origin,
+            18.0
+        );
 
         let ellipsis_only_flow = FlowLayoutArena {
             lines: vec![FlowLine {
-                fragment_start: 0,
                 fragment_count: 1,
                 ..lines[0]
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 2,
@@ -6276,7 +3879,8 @@ mod tests {
                 boundary_index: 0,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let mut ellipsis_only = PositionedGlyphArena::default();
@@ -6288,7 +3892,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &ellipsis_only_flow,
                 None,
+                ellipsis_only_flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6305,13 +3911,20 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert_eq!(ellipsis_only.glyphs.len(), 1);
-        assert_eq!(ellipsis_only.glyphs[0].stable_id, 777);
+        assert_eq!(ellipsis_only.outlined_count(), 1);
+        assert_eq!(
+            semantic_row_at(&ellipsis_only, 0, &clusters, &boundary).stable_id,
+            777
+        );
 
+        active.mark_published();
+        let mut second_line_lines = flow.lines.iter().copied().collect::<Vec<_>>();
+        second_line_lines[1].baseline += 1.0;
         let retained = FlowLayoutArena {
-            lines: flow.lines.clone(),
+            lines: second_line_lines.into(),
             fragments: flow.fragments.clone(),
-            recomposed_lines: Some((1, 2)),
+            recomposed_lines: core::iter::once(1..2).collect(),
+            recomposed_lines_retained: true,
             ..FlowLayoutArena::default()
         };
         let mut next = PositionedGlyphArena::default();
@@ -6319,7 +3932,9 @@ mod tests {
             &active,
             &retained,
             Some(&flow),
+            retained.recomposed_line_ranges(),
             &text,
+            &clusters,
             &clusters,
             &runs,
             &runs,
@@ -6337,12 +3952,80 @@ mod tests {
         )
         .unwrap();
         next.placement
-            .validate_occurrences(next.glyphs.len())
+            .validate_occurrences(next.outlined_count())
             .unwrap();
+        assert_eq!(
+            placed_semantic_at(&next, 0, &clusters, &boundary).block_origin,
+            placed_semantic_at(&active, 0, &clusters, &boundary).block_origin,
+        );
+        assert_eq!(
+            placed_semantic_at(&next, 3, &clusters, &boundary).block_origin,
+            placed_semantic_at(&active, 3, &clusters, &boundary).block_origin + 1.0,
+        );
+        assert_eq!(
+            next.unpublished_source_intervals(false),
+            Some(core::slice::from_ref(&(3..5)))
+        );
+        // The clean first line contains the inserted boundary glyph. Its retained
+        // span must still project the replacement source and explicit text-end cluster.
+        assert!(next.occurrence_spans.iter().any(|span| {
+            span.source == GlyphSource::Boundary
+                && span.cluster_override == Some(2)
+                && span.line == SourceLine::Body(0)
+        }));
+
+        let mut first_line_lines = retained.lines.iter().copied().collect::<Vec<_>>();
+        first_line_lines[0].baseline += 2.0;
+        let first_line_edit = FlowLayoutArena {
+            lines: first_line_lines.into(),
+            fragments: flow.fragments.clone(),
+            recomposed_lines: core::iter::once(0..1).collect(),
+            recomposed_lines_retained: true,
+            ..FlowLayoutArena::default()
+        };
+        let mut newest = PositionedGlyphArena::default();
+        newest
+            .build(
+                &next,
+                &first_line_edit,
+                Some(&retained),
+                first_line_edit.recomposed_line_ranges(),
+                &text,
+                &clusters,
+                &clusters,
+                &runs,
+                &runs,
+                &boundary,
+                &boundary,
+                &styles,
+                &bidi,
+                &mut index,
+                &mut next_revision,
+                &mut next_run_revision,
+                |_| ThreadTypography::default(),
+                |_| ThreadTypography::default(),
+                metrics,
+                extents,
+            )
+            .unwrap();
+        assert_eq!(
+            placed_semantic_at(&newest, 0, &clusters, &boundary).block_origin,
+            placed_semantic_at(&next, 0, &clusters, &boundary).block_origin + 2.0,
+        );
+        assert_eq!(
+            placed_semantic_at(&newest, 3, &clusters, &boundary).block_origin,
+            placed_semantic_at(&next, 3, &clusters, &boundary).block_origin,
+        );
+        assert_eq!(
+            newest.unpublished_source_intervals(false),
+            Some(core::slice::from_ref(&(0..5)))
+        );
+        newest.mark_published();
+        assert_eq!(newest.unpublished_source_intervals(false), Some(&[][..]));
     }
 
     #[test]
-    fn positions_once_and_revisions_only_exact_content_changes() {
+    fn positioned_metadata_and_placement_match_literal_values_across_rebuilds() {
         let text = vec![0x61, 0x62, 0x0a];
         let style = ResolvedStyle::test_typography(10.0, 1.0, 0.0);
         let styles = [StyleSegment {
@@ -6397,13 +4080,13 @@ mod tests {
                 region_id: 9,
                 transform_index: 9,
                 clip_id: 9,
-                fragment_start: 0,
                 fragment_count: 1,
                 align: ALIGN_CENTER,
                 block_start: 0.0,
                 baseline: 8.0,
                 height: 10.0,
-            }],
+            }]
+            .into(),
             fragments: vec![FlowFragment {
                 line: ComposedLine {
                     cluster_start: 0,
@@ -6422,7 +4105,8 @@ mod tests {
                 boundary_index: NO_BOUNDARY,
                 lead_index: NO_BOUNDARY,
                 tail_index: NO_BOUNDARY,
-            }],
+            }]
+            .into(),
             ..FlowLayoutArena::default()
         };
         let metrics = |_| {
@@ -6449,6 +4133,7 @@ mod tests {
             })
         };
         prepare_positioning_clusters(&mut clusters, &text, &runs, &styles, extents);
+        let boundary = BoundaryShapeArena::default();
         let mut index = IdentityIndex::default();
         let mut active = PositionedGlyphArena::default();
         let mut next_revision = 1;
@@ -6458,7 +4143,9 @@ mod tests {
                 &PositionedGlyphArena::default(),
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6475,30 +4162,57 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert_layout_plan_producer_invariants(&active);
-        assert_eq!(active.glyphs.len(), 2);
-        assert_eq!(active.glyphs[0].content_revision, 1);
-        assert_eq!(active.glyphs[1].content_revision, 2);
-        assert_eq!(active.semantic_f32[0][0], -6.0);
-        assert_eq!(active.semantic_f32[0][1], 0.0);
-        assert_eq!(active.semantic_f32[1][0], -3.5);
-        assert_eq!(active.placed_semantic_glyph(0).unwrap().inline_origin, 4.0);
-        assert_eq!(active.placed_semantic_glyph(1).unwrap().inline_origin, 10.0);
-        assert_eq!(active.placed_semantic_glyph(0).unwrap().block_origin, 8.0);
-        assert_ne!(
-            active.semantic_f32[1][0],
-            active.placed_semantic_glyph(0).unwrap().block_origin
+        assert_layout_plan_producer_invariants(
+            &active,
+            &clusters,
+            &boundary,
+            PositionedSourceContext {
+                styles: &styles,
+                clusters: &clusters,
+            },
         );
-        assert_eq!(active.semantic_u32[0], [u32::MAX, u32::MAX]);
-        assert_eq!(next_revision, 3);
+        assert_eq!(active.outlined_count(), 2);
+        let context = PositionedSourceContext {
+            styles: &styles,
+            clusters: &clusters,
+        };
+        let active0 = projected_row_at(&active, 0, context, &boundary);
+        let active1 = projected_row_at(&active, 1, context, &boundary);
+        let active0_glyph = active0.glyph;
+        assert_eq!(active0.f32(0), Some(-6.0));
+        assert_eq!(active1.f32(0), Some(0.0));
+        assert_eq!(active0.f32(1), Some(-3.5));
+        assert_eq!(
+            placed_semantic_at(&active, 0, &clusters, &boundary).inline_origin,
+            4.0
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 1, &clusters, &boundary).inline_origin,
+            10.0
+        );
+        assert_eq!(
+            placed_semantic_at(&active, 0, &clusters, &boundary).block_origin,
+            8.0
+        );
+        assert_ne!(
+            active0.f32(1).unwrap(),
+            placed_semantic_at(&active, 0, &clusters, &boundary).block_origin
+        );
+        assert_eq!(
+            [active0.u32(0).unwrap(), active1.u32(0).unwrap()],
+            [u32::MAX, u32::MAX]
+        );
 
+        active.mark_published();
         let mut pending = PositionedGlyphArena::default();
         pending
             .build(
                 &active,
                 &flow,
                 None,
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6515,25 +4229,40 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert_layout_plan_producer_invariants(&pending);
-        assert_eq!(pending.glyphs[0].content_revision, 1);
-        assert_eq!(pending.glyphs[1].content_revision, 2);
-        assert_eq!(next_revision, 3);
+        assert_layout_plan_producer_invariants(
+            &pending,
+            &clusters,
+            &boundary,
+            PositionedSourceContext {
+                styles: &styles,
+                clusters: &clusters,
+            },
+        );
+        assert_eq!(pending.outlined_count(), 2);
 
         let retained_flow = FlowLayoutArena {
             lines: flow.lines.clone(),
             fragments: flow.fragments.clone(),
             ..FlowLayoutArena::default()
         };
-        flow.recomposed_lines = Some((0, 1));
-        flow.fragments[0].slot_start = 1.0;
-        flow.fragments[0].slot_end = 21.0;
+        flow.recomposed_lines = core::iter::once(0..1).collect();
+        flow.recomposed_lines_retained = true;
+        assert!(
+            flow.fragments
+                .update(0, |fragment| {
+                    fragment.slot_start = 1.0;
+                    fragment.slot_end = 21.0;
+                })
+                .unwrap()
+        );
         pending
             .build(
                 &active,
                 &flow,
                 Some(&retained_flow),
+                flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6550,34 +4279,48 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert!(pending.retained_static_geometry);
         assert_eq!(
-            pending.glyphs[0].inline_start,
-            active.glyphs[0].inline_start
+            projected_row_at(&pending, 0, context, &boundary)
+                .glyph
+                .inline_start,
+            active0_glyph.inline_start
         );
-        assert_eq!(pending.placed_semantic_glyph(0).unwrap().inline_origin, 5.0);
-        assert_eq!(pending.glyphs[0].content_revision, 1);
-        assert_eq!(pending.glyphs[1].content_revision, 2);
-        assert_eq!(pending.semantic_change_masks, [0, 0]);
-        assert_eq!(next_revision, 3);
+        assert_eq!(
+            placed_semantic_at(&pending, 0, &clusters, &boundary).inline_origin,
+            5.0
+        );
+        assert_eq!(
+            semantic_row_at(&pending, 0, &clusters, &boundary).placement_segment,
+            semantic_row_at(&active, 0, &clusters, &boundary).placement_segment
+        );
 
         let mut metadata_flow = FlowLayoutArena {
             lines: flow.lines.clone(),
             fragments: flow.fragments.clone(),
-            recomposed_lines: flow.recomposed_lines,
+            recomposed_lines: flow.recomposed_lines.clone(),
+            recomposed_lines_retained: flow.recomposed_lines_retained,
             ..FlowLayoutArena::default()
         };
-        metadata_flow.lines[0].region_id = 19;
-        metadata_flow.lines[0].flow_thread_id = 17;
-        metadata_flow.lines[0].transform_index = 29;
-        metadata_flow.lines[0].clip_id = 39;
+        assert!(
+            metadata_flow
+                .lines
+                .update(0, |line| {
+                    line.region_id = 19;
+                    line.flow_thread_id = 17;
+                    line.transform_index = 29;
+                    line.clip_id = 39;
+                })
+                .unwrap()
+        );
         let mut metadata_pending = PositionedGlyphArena::default();
         metadata_pending
             .build(
                 &active,
                 &metadata_flow,
                 Some(&retained_flow),
+                metadata_flow.recomposed_line_ranges(),
                 &text,
+                &clusters,
                 &clusters,
                 &runs,
                 &runs,
@@ -6594,375 +4337,342 @@ mod tests {
                 extents,
             )
             .unwrap();
-        assert!(metadata_pending.retained_static_geometry);
+        let metadata0 = projected_row_at(&metadata_pending, 0, context, &boundary);
+        let metadata1 = projected_row_at(&metadata_pending, 1, context, &boundary);
+        assert_eq!(metadata0.glyph.inline_start, active0_glyph.inline_start);
+        assert_eq!(metadata0.glyph.block_start, active0_glyph.block_start);
+        assert_eq!(metadata0.glyph.inline_extent, active0_glyph.inline_extent);
+        assert_eq!(metadata0.glyph.block_extent, active0_glyph.block_extent);
+        assert_eq!(metadata0.glyph.clip_id, 39);
         assert_eq!(
-            metadata_pending.glyphs[0].inline_start,
-            active.glyphs[0].inline_start
+            [metadata0.u32(2).unwrap(), metadata1.u32(2).unwrap()],
+            [19, 19]
         );
         assert_eq!(
-            metadata_pending.glyphs[0].block_start,
-            active.glyphs[0].block_start
+            [metadata0.u32(3).unwrap(), metadata1.u32(3).unwrap()],
+            [17, 17]
         );
         assert_eq!(
-            metadata_pending.glyphs[0].inline_extent,
-            active.glyphs[0].inline_extent
+            [metadata0.u32(4).unwrap(), metadata1.u32(4).unwrap()],
+            [29, 29]
         );
-        assert_eq!(
-            metadata_pending.glyphs[0].block_extent,
-            active.glyphs[0].block_extent
-        );
-        assert_eq!(metadata_pending.glyphs[0].clip_id, 39);
-        assert_eq!(metadata_pending.semantic_u32[2], [19, 19]);
-        assert_eq!(metadata_pending.semantic_u32[3], [17, 17]);
-        assert_eq!(metadata_pending.semantic_u32[4], [29, 29]);
-        assert_eq!(metadata_pending.semantic_change_masks, [u16::MAX, u16::MAX]);
-        assert_eq!(next_revision, 5);
 
-        active.placement.clear();
-        let mut reordered = PositionedGlyphArena::default();
-        reordered.glyphs.extend(active.glyphs.iter().rev().copied());
-        reordered
-            .semantic_glyphs
-            .extend(active.semantic_glyphs.iter().rev().copied());
-        for (index, glyph) in reordered.glyphs.iter_mut().enumerate() {
-            glyph.semantic_glyph_index = index as u32;
-        }
-        for field in 0..SEMANTIC_F32_FIELD_COUNT {
-            reordered.semantic_f32[field].extend(active.semantic_f32[field].iter().rev().copied());
-        }
-        for field in 0..SEMANTIC_U32_FIELD_COUNT {
-            reordered.semantic_u32[field].extend(active.semantic_u32[field].iter().rev().copied());
-        }
-        reordered
-            .assign_content_revisions(&active, &mut index, &mut next_revision, false)
-            .unwrap();
-        assert_eq!(reordered.glyphs[0].content_revision, 2);
-        assert_eq!(reordered.glyphs[1].content_revision, 1);
-        assert_eq!(reordered.semantic_change_masks, [0, 0]);
-        assert_eq!(next_revision, 5);
+        // The ordered producer still owns within-paragraph identity. Publication order
+        // is exercised with real paragraph mutations in state.rs.
+        assert_eq!(
+            [metadata0.glyph.stable_id, metadata1.glyph.stable_id],
+            [100, 200]
+        );
     }
 
     #[test]
-    fn retained_line_copy_rebases_local_placement_segments() {
-        let mut previous = PositionedGlyphArena::default();
-        previous.glyphs.push(LayoutGlyph {
-            stable_id: 1,
-            content_revision: 1,
-            placement_slot: 0,
-            semantic_glyph_index: 0,
-            binding_handle: 1,
-            font_handle: 1,
-            glyph_id: 1,
-            material_id: 0,
-            clip_id: 0,
-            depth_key: 0,
-            font_size: 16.0,
-            raster_pixel_ratio: 1.0,
-            inline_start: 0.0,
-            block_start: 0.0,
-            inline_extent: 1.0,
-            block_extent: 1.0,
-        });
-        previous.semantic_glyphs.push(PositionedSemanticGlyph {
-            stable_id: 1,
-            placement_segment: 5,
-            ..PositionedSemanticGlyph::default()
-        });
-        previous.line_glyph_starts.push(0);
-        previous.line_glyph_counts.push(1);
-        previous.line_decoration_starts.push(0);
-        previous.line_decoration_counts.push(0);
-        previous.semantic_line_glyph_starts.push(0);
-        previous.semantic_line_glyph_counts.push(1);
-        previous.semantic_line_inline_extents.push(1.0);
-        for field in &mut previous.semantic_f32[..SEMANTIC_F32_BASE_FIELD_COUNT] {
-            field.push(0.0);
-        }
-        for field in &mut previous.semantic_u32[..SEMANTIC_U32_BASE_FIELD_COUNT] {
-            field.push(0);
-        }
-
-        let mut next = PositionedGlyphArena::default();
-        next.append_retained_line(
-            &previous,
-            0,
-            Some(RetainedSegmentRemap {
-                previous_start: 5,
-                next_start: 2,
-                count: 1,
-            }),
-        )
-        .unwrap();
-
-        assert_eq!(next.semantic_glyphs[0].placement_segment, 2);
-    }
-
-    #[test]
-    fn retained_slot_reassignment_marks_the_exact_placement_delta() {
+    fn placement_binding_assigns_shifted_handles_per_segment() {
         let mut previous = fixture_position_results(0, 3, |_, _, _| {});
         let segment_count = previous.placement_segments().len();
         let keys = (1..=u32::try_from(segment_count).unwrap()).collect::<Vec<_>>();
         let mut initial_slots = PlacementSlotArena::default();
         initial_slots.prepare(&keys, 1).unwrap();
         let initial_handles = initial_slots.assignments().unwrap().to_vec();
-        let mut next_revision = 1;
-        previous
-            .semantic_change_masks
-            .resize(previous.glyphs.len(), 0);
-        previous
-            .bind_placement_handles(&initial_handles, None, &mut next_revision)
-            .unwrap();
+        previous.bind_placement_handles(&initial_handles).unwrap();
 
         let mut current = fixture_position_results(0, 3, |_, _, _| {});
-        for (glyph, retained) in current.glyphs.iter_mut().zip(&previous.glyphs) {
-            glyph.content_revision = retained.content_revision;
-        }
-        current
-            .semantic_change_masks
-            .resize(current.glyphs.len(), 0);
         let shifted_keys = core::iter::once(0)
             .chain(keys.iter().copied())
             .collect::<Vec<_>>();
         let mut shifted_slots = PlacementSlotArena::default();
         shifted_slots.prepare(&shifted_keys, 1).unwrap();
         let shifted_handles = shifted_slots.assignments().unwrap()[1..].to_vec();
-        current
-            .bind_placement_handles(&shifted_handles, Some(&previous), &mut next_revision)
-            .unwrap();
+        current.bind_placement_handles(&shifted_handles).unwrap();
 
         assert_eq!(
-            current.semantic_change_masks,
-            vec![SEMANTIC_PLACEMENT_SLOT_CHANGE; current.glyphs.len()]
-        );
-        assert_eq!(
-            current
-                .glyphs
-                .iter()
-                .map(|glyph| glyph.placement_slot)
+            (0..segment_count)
+                .map(|index| current.placement_handle(index))
                 .collect::<Vec<_>>(),
             shifted_handles
                 .iter()
-                .zip(current.placement.segment_instance_counts())
-                .flat_map(|(handle, count)| {
-                    core::iter::repeat_n(handle.slot().get(), usize::try_from(*count).unwrap())
-                })
+                .copied()
+                .map(Some)
                 .collect::<Vec<_>>()
         );
+        assert_eq!(
+            current.placement_instance_count().unwrap(),
+            current.outlined_count()
+        );
+        assert_ne!(previous.placement_handle(0), current.placement_handle(0));
     }
 
     #[test]
-    fn semantic_change_mask_abi_marks_instance_only_lanes_and_revision() {
-        let previous = fixture_position_results(0, 3, |_, _, _| {});
-        let mut next = fixture_position_results(0, 3, |_, _, _| {});
-        for field in [0, 2, 3, 4] {
-            next.semantic_u32[field][0] ^= 1;
-        }
-        next.text_effects = true;
-        let expected = (1 << 8) | (1 << 10) | (1 << 11) | (1 << 12) | SEMANTIC_EFFECTS_CHANGE;
+    fn placement_binding_rejects_bad_segment_cardinality_atomically() {
+        let mut positioned = fixture_position_results(0, 11, |_, _, _| {});
+        let count = positioned.placement_segments().len();
+        assert!(count >= 3);
+        let mut keys = (1..=u32::try_from(count).unwrap()).collect::<Vec<_>>();
+        let mut slots = PlacementSlotArena::default();
+        slots.prepare(&keys, 1).unwrap();
+        let accepted = slots.assignments().unwrap().to_vec();
+        positioned.bind_placement_handles(&accepted).unwrap();
+        positioned.mark_published();
+        slots.commit();
+        let before = (0..count)
+            .map(|index| positioned.placement_handle(index))
+            .collect::<Vec<_>>();
+        let retained_before = positioned.recomposed_glyphs_retained;
+        let source_intervals = positioned
+            .unpublished_source_intervals(false)
+            .unwrap()
+            .to_vec();
 
-        assert_eq!(next.semantic_change_mask(0, &previous, 0), expected);
-        next.semantic_change_masks.resize(next.glyphs.len(), 0);
-        let mut next_revision = 41;
-        next.assign_content_revision(0, &previous, Some(0), &mut next_revision)
-            .unwrap();
-        assert_eq!(next.semantic_change_masks[0], expected);
-        assert!(semantic_changes_preserve_plan_bindings(expected));
-        assert!(!semantic_changes_preserve_plan_bindings(1 << 9));
-        assert!(!semantic_changes_preserve_plan_bindings(
-            SEMANTIC_PLACEMENT_SLOT_CHANGE
-        ));
-        assert_eq!(next.glyphs[0].content_revision, 41);
-        assert_eq!(next_revision, 42);
+        keys[count - 2] += 100;
+        keys[count - 1] += 100;
+        slots.prepare(&keys, 2).unwrap();
+        let desired = slots.assignments().unwrap().to_vec();
+        assert_ne!(accepted, desired);
+        assert_eq!(
+            positioned.bind_placement_handles(&desired[..count - 1]),
+            Err(EngineError::InvalidRequest)
+        );
+        assert_eq!(
+            (0..count)
+                .map(|index| positioned.placement_handle(index))
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert_eq!(positioned.recomposed_glyphs_retained, retained_before);
+        assert_eq!(
+            positioned.unpublished_source_intervals(false),
+            Some(source_intervals.as_slice())
+        );
+
+        positioned.bind_placement_handles(&desired).unwrap();
+        assert_eq!(
+            (0..count)
+                .map(|index| positioned.placement_handle(index))
+                .collect::<Vec<_>>(),
+            desired.iter().copied().map(Some).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            positioned.placement_instance_count().unwrap(),
+            positioned.outlined_count()
+        );
+        // Accepted renderer revision overflow is exercised at publication in state.rs.
     }
 
     #[test]
-    fn converged_lines_assign_revisions_only_inside_the_recomposed_glyph_range() {
-        let glyph = |stable_id, revision| LayoutGlyph {
-            stable_id,
-            content_revision: revision,
-            placement_slot: 0,
-            semantic_glyph_index: stable_id - 1,
-            binding_handle: 1,
-            font_handle: 1,
-            glyph_id: stable_id,
-            material_id: 0,
-            clip_id: 0,
-            depth_key: 0,
-            font_size: 16.0,
-            raster_pixel_ratio: 1.0,
-            inline_start: stable_id as f32,
-            block_start: 0.0,
-            inline_extent: 8.0,
-            block_extent: 16.0,
+    fn placement_binding_checks_generation_when_numeric_slot_is_reused() {
+        let mut positioned = fixture_position_results(0, 1, |_, _, _| {});
+        assert_eq!(positioned.placement_segments().len(), 1);
+        let mut slots = PlacementSlotArena::default();
+        slots.prepare(&[1u32], 1).unwrap();
+        let old = slots.assignments().unwrap()[0];
+        positioned.bind_placement_handles(&[old]).unwrap();
+        assert_eq!(positioned.placement_handle(0), Some(old));
+        positioned.bind_placement_handles(&[old]).unwrap();
+        positioned.bind_placement_handles(&[old]).unwrap();
+        positioned.mark_published();
+        slots.commit();
+        slots.prepare(&[], 2).unwrap();
+        slots.commit();
+        slots.acknowledge(2).unwrap();
+        slots.prepare(&[2], 3).unwrap();
+        let next = slots.assignments().unwrap()[0];
+        assert_eq!(old.slot(), next.slot());
+        assert_ne!(old, next);
+        positioned.bind_placement_handles(&[next]).unwrap();
+        assert_eq!(positioned.placement_handle(0), Some(next));
+        assert_eq!(
+            positioned.placement_instance_count().unwrap(),
+            positioned.outlined_count()
+        );
+    }
+
+    #[test]
+    fn retained_placement_rejects_writer_precision_repartition_atomically() {
+        let (text, mut old, runs, styles) = layout_run_positioning_fixture();
+        let (_, mut next, _, _) = layout_run_positioning_fixture();
+        old.glyph_x_offsets[0] = 900_000;
+        next.glyph_x_offsets[0] = 900_000;
+        next.glyph_x_offsets[1] = -900_000;
+        next.glyph_x_offsets[2] = -900_000;
+        let extents = |_: u32, glyph_id: u32| {
+            Some(FontGlyphExtents {
+                x_min: -10,
+                y_min: -200,
+                x_max: (400 + glyph_id) as i32,
+                y_max: 700,
+            })
         };
-        let make_arena = || {
-            let mut arena = PositionedGlyphArena {
-                glyphs: vec![glyph(1, 10), glyph(2, 20), glyph(3, 30)],
-                ..PositionedGlyphArena::default()
-            };
-            arena
-                .semantic_glyphs
-                .extend([1, 2, 3].map(|stable_id| PositionedSemanticGlyph {
-                    stable_id,
-                    font_handle: 1,
-                    cluster: stable_id,
-                    glyph_id: stable_id as u16,
-                    flags: 0,
-                    font_size: 16.0,
-                    inline_origin: stable_id as f32,
-                    block_origin: 0.0,
-                    ..PositionedSemanticGlyph::default()
-                }));
-            for field in &mut arena.semantic_f32 {
-                field.extend([1.0, 2.0, 3.0]);
-            }
-            for field in &mut arena.semantic_u32 {
-                field.extend([1, 2, 3]);
-            }
-            arena
+        prepare_positioning_clusters(&mut old, &text, &runs, &styles, extents);
+        prepare_positioning_clusters(&mut next, &text, &runs, &styles, extents);
+        let ids = (1..=text.len() as u32).collect::<Vec<_>>();
+        let style_arena = StyleArena::default();
+        let canonical = RunCanonicalInput {
+            text: &text,
+            text_unit_ids: &ids,
+            style_arena: &style_arena,
+            styles: &styles,
+            shaping_runs: &runs,
         };
-        let previous = make_arena();
-        let mut next = make_arena();
-        next.semantic_f32[0][1] = 4.0;
-        next.recomposed_glyphs = Some(RecomposedGlyphRange {
-            previous_start: 1,
-            previous_end: 2,
-            next_start: 1,
-            next_end: 2,
-        });
-        let mut next_revision = 40;
-        next.assign_content_revisions(
-            &previous,
+        let mut revision = old.layout_runs().len() as u32 + 1;
+        next.finalize_layout_run_revisions(
+            &old,
+            canonical,
+            canonical,
             &mut IdentityIndex::default(),
-            &mut next_revision,
-            false,
+            &mut revision,
+            None,
         )
         .unwrap();
-        assert_eq!(
-            next.glyphs
-                .iter()
-                .map(|glyph| glyph.content_revision)
-                .collect::<Vec<_>>(),
-            [10, 40, 30]
+        assert_ne!(
+            old.layout_runs()[0].canonical_revision,
+            next.layout_runs()[0].canonical_revision
         );
-        assert_eq!(next.semantic_change_masks, [0, 1, 0]);
-        assert_eq!(next_revision, 41);
-
-        // A retained-line fallback outside the nominal range rematerializes revision-zero glyphs.
-        // It must force a full identity scan before commit.
-        let mut fallback = make_arena();
-        fallback.glyphs[0].content_revision = 0;
-        fallback.semantic_f32[0][1] = 4.0;
-        fallback.recomposed_glyphs = Some(RecomposedGlyphRange {
-            previous_start: 1,
-            previous_end: 2,
-            next_start: 1,
-            next_end: 2,
+        assert_eq!(old.starts, next.starts);
+        assert_eq!(old.ends, next.ends);
+        assert_eq!(old.glyph_counts, next.glyph_counts);
+        assert_eq!(old.layout_runs()[0].numeric_blocks.count, 1);
+        assert_eq!(next.layout_runs()[0].numeric_blocks.count, 2);
+        let mut previous = fixture_position_results(0, 2, |clusters, _, _| {
+            clusters.glyph_x_offsets[0] = 900_000;
         });
-        let mut fallback_revision = 50;
-        fallback
-            .assign_content_revisions(
-                &previous,
-                &mut IdentityIndex::default(),
-                &mut fallback_revision,
-                false,
+        previous.placement.finish_line(0).unwrap();
+        let mut candidate = PlacementState::default();
+        super::super::work_attribution::reset();
+        let result = candidate.append_retained_line(
+            &previous.placement,
+            RetainedLinePlacement {
+                line_index: 0,
+                old_fragment_start: 0,
+                new_fragment_start: 0,
+                instance_count: previous.outlined_count() as u32,
+            },
+            next.layout_runs(),
+            &[],
+            Some(RetainedRunCorrespondence {
+                previous_clusters: &old,
+                clusters: &next,
+                previous_runs: &runs,
+                runs: &runs,
+            }),
+        );
+        assert_eq!(result, Err(EngineError::InvalidRequest));
+        assert_eq!(
+            super::super::work_attribution::snapshot().placement_remap_numeric_partition,
+            1
+        );
+        assert!(candidate.segment_rows().is_empty());
+        assert!(candidate.translations().is_empty());
+        assert_eq!(candidate.instance_count().unwrap(), 0);
+        candidate
+            .append_retained_line(
+                &previous.placement,
+                RetainedLinePlacement {
+                    line_index: 0,
+                    old_fragment_start: 0,
+                    new_fragment_start: 0,
+                    instance_count: previous.outlined_count() as u32,
+                },
+                old.layout_runs(),
+                &[],
+                None,
             )
             .unwrap();
-        assert_eq!(
-            fallback
-                .glyphs
-                .iter()
-                .map(|glyph| glyph.content_revision)
-                .collect::<Vec<_>>(),
-            [10, 50, 30]
-        );
-        assert_eq!(fallback.semantic_change_masks, [0, 1, 0]);
-        assert_eq!(fallback_revision, 51);
+        assert_eq!(candidate.segment_rows(), previous.placement.segment_rows());
+        assert_eq!(candidate.translations(), previous.placement.translations());
     }
 
     #[test]
-    fn geometry_revision_scan_matches_full_semantic_comparison() {
-        let make_arena = |changed: bool, clip_id: u32| {
-            let glyph = LayoutGlyph {
-                stable_id: 1,
-                content_revision: 7,
-                placement_slot: 0,
-                semantic_glyph_index: 0,
-                binding_handle: 2,
-                font_handle: 3,
-                glyph_id: 4,
-                material_id: 5,
-                clip_id,
-                depth_key: PAINT_LAYER_GLYPH,
-                font_size: 16.0,
-                raster_pixel_ratio: 1.0,
-                inline_start: if changed { 13.0 } else { 8.0 },
-                block_start: if changed { 14.0 } else { 9.0 },
-                inline_extent: 10.0,
-                block_extent: 11.0,
-            };
-            let semantic = PositionedSemanticGlyph {
-                stable_id: 1,
-                font_handle: 3,
-                cluster: 12,
-                glyph_id: 4,
-                inline_origin: if changed { 13.0 } else { 8.0 },
-                block_origin: if changed { 14.0 } else { 9.0 },
-                ..PositionedSemanticGlyph::default()
-            };
-            let mut arena = PositionedGlyphArena {
-                glyphs: vec![glyph],
-                semantic_glyphs: vec![semantic],
-                ..PositionedGlyphArena::default()
-            };
-            for (field, values) in arena.semantic_f32.iter_mut().enumerate() {
-                values.push(if changed && field < 2 {
-                    20.0 + field as f32
-                } else {
-                    10.0 + field as f32
-                });
-            }
-            for (field, values) in arena.semantic_u32.iter_mut().enumerate() {
-                values.push(if changed && (2..5).contains(&field) {
-                    20 + field as u32
-                } else {
-                    10 + field as u32
-                });
-            }
-            arena
-        };
-        let assert_same_revisions =
-            |previous: &PositionedGlyphArena,
-             mut full: PositionedGlyphArena,
-             mut geometry: PositionedGlyphArena| {
-                let mut full_revision = 30;
-                full.assign_content_revisions(
-                    previous,
-                    &mut IdentityIndex::default(),
-                    &mut full_revision,
-                    false,
-                )
-                .unwrap();
-                let mut geometry_revision = 30;
-                geometry
-                    .assign_content_revisions(
-                        previous,
-                        &mut IdentityIndex::default(),
-                        &mut geometry_revision,
-                        true,
-                    )
-                    .unwrap();
-                assert_eq!(
-                    geometry.glyphs[0].content_revision,
-                    full.glyphs[0].content_revision
-                );
-                assert_eq!(geometry.semantic_change_masks, full.semantic_change_masks);
-                assert_eq!(geometry_revision, full_revision);
-            };
+    fn placed_rounding_can_hide_one_local_ink_ulp_without_changing_projected_local() {
+        let fixture = fixture_position_results(0, 3, |_, _, _| {});
+        let boundary = BoundaryShapeArena::default();
+        let semantic = semantic_row_at(&fixture, 0, &fixture.clusters, &boundary);
+        let projected = projected_row_at(&fixture, 0, fixture.context(), &boundary);
+        let mut nudged = semantic;
+        nudged.ink_inline_start = f32::from_bits(semantic.ink_inline_start.to_bits() + 1);
+        assert_ne!(
+            nudged.ink_inline_start.to_bits(),
+            semantic.ink_inline_start.to_bits()
+        );
+        assert_eq!(
+            fixture
+                .placed_occurrence(nudged)
+                .unwrap()
+                .ink_inline_start
+                .to_bits(),
+            fixture
+                .placed_occurrence(semantic)
+                .unwrap()
+                .ink_inline_start
+                .to_bits()
+        );
+        assert_eq!(
+            projected.glyph.inline_start.to_bits(),
+            semantic.inline_origin.to_bits()
+        );
+    }
 
-        let previous = make_arena(false, 1);
-        assert_same_revisions(&previous, make_arena(true, 1), make_arena(true, 1));
-        assert_same_revisions(&previous, make_arena(false, 2), make_arena(false, 2));
-        assert_same_revisions(&previous, make_arena(false, 1), make_arena(false, 1));
+    #[test]
+    fn translated_ink_preserves_projected_local_codec_fields() {
+        let previous = fixture_position_results(0, 3, |_, _, _| {});
+        let full = fixture_position_results(0, 3, |_, _, line| line.baseline += 2.0);
+        let boundary = BoundaryShapeArena::default();
+        assert_eq!(previous.outlined_count(), full.outlined_count());
+        for index in 0..previous.outlined_count() {
+            let old = projected_row_at(&previous, index, previous.context(), &boundary).glyph;
+            let next = projected_row_at(&full, index, full.context(), &boundary).glyph;
+            assert_eq!(old.inline_start, next.inline_start);
+            assert_eq!(old.block_start, next.block_start);
+            assert_eq!(old.inline_extent, next.inline_extent);
+            assert_eq!(old.block_extent, next.block_extent);
+        }
+        assert_ne!(
+            placed_semantic_at(&previous, 0, &previous.clusters, &boundary).ink_block_start,
+            placed_semantic_at(&full, 0, &full.clusters, &boundary).ink_block_start
+        );
+    }
+
+    #[test]
+    fn projected_instance_metadata_reads_current_style_and_line() {
+        let fixture = fixture_position_results(0, 3, |_, styles, line| {
+            styles[0].style.foreground_rgba = 0x1234_56ff;
+            line.region_id = 31;
+            line.flow_thread_id = 41;
+            line.transform_index = 51;
+        });
+        let boundary = BoundaryShapeArena::default();
+        let row = projected_row_at(&fixture, 0, fixture.context(), &boundary);
+        assert_eq!(row.u32(0), Some(0x1234_56ff));
+        assert_eq!(row.u32(2), Some(31));
+        assert_eq!(row.u32(3), Some(41));
+        assert_eq!(row.u32(4), Some(51));
+        // Accepted changed-column masks and binding reuse are exercised by
+        // state.rs::projected_accepted_instance_dependencies_track_declared_columns.
+    }
+
+    #[test]
+    fn clip_change_preserves_projected_local_geometry() {
+        let previous = fixture_position_results(0, 1, |_, _, line| line.clip_id = 1);
+        let next = fixture_position_results(0, 1, |_, _, line| line.clip_id = 2);
+        let boundary = BoundaryShapeArena::default();
+        let old = projected_row_at(&previous, 0, previous.context(), &boundary);
+        let new = projected_row_at(&next, 0, next.context(), &boundary);
+        assert_eq!(old.glyph.clip_id, 1);
+        assert_eq!(new.glyph.clip_id, 2);
+        assert_eq!(
+            old.glyph.inline_start.to_bits(),
+            new.glyph.inline_start.to_bits()
+        );
+        assert_eq!(
+            old.glyph.block_start.to_bits(),
+            new.glyph.block_start.to_bits()
+        );
+        assert_eq!(
+            old.glyph.inline_extent.to_bits(),
+            new.glyph.inline_extent.to_bits()
+        );
+        assert_eq!(
+            old.glyph.block_extent.to_bits(),
+            new.glyph.block_extent.to_bits()
+        );
+        assert_eq!(old.glyph.stable_id, new.glyph.stable_id);
     }
 }

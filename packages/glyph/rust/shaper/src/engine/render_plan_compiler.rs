@@ -108,10 +108,16 @@ enum PreparedStrategy {
     Ordered,
 }
 
+pub(crate) struct OwnedOutputScope<'a> {
+    pub previous_revision: u32,
+    pub scope: super::ordered_plan::RetainedOutputScope<'a>,
+}
+
 pub struct RenderPlanCompiler {
     ordered: OrderedPlanCompiler,
     session: SessionPlacementCompiler,
     prepared_strategy: PreparedStrategy,
+    canonical_owner_revision: Option<u32>,
 }
 
 impl Default for RenderPlanCompiler {
@@ -120,11 +126,21 @@ impl Default for RenderPlanCompiler {
             ordered: OrderedPlanCompiler::with_buffer_id_limit(CODEC_BUFFER_ID_LIMIT),
             session: SessionPlacementCompiler::default(),
             prepared_strategy: PreparedStrategy::None,
+            canonical_owner_revision: None,
         }
     }
 }
 
 impl RenderPlanCompiler {
+    pub(crate) fn requires_complete_placement_rows(
+        &self,
+        live_records: u32,
+        checkpoint: bool,
+    ) -> bool {
+        self.session
+            .requires_complete_rows(live_records, checkpoint)
+    }
+
     pub(crate) fn prepare_reuse(&mut self) -> Result<(), RenderPlanCompilerError> {
         if self.prepared_strategy != PreparedStrategy::None {
             return Err(RenderPlanCompilerError::AlreadyPrepared);
@@ -164,9 +180,6 @@ impl RenderPlanCompiler {
         publication_generation: u32,
         checkpoint: bool,
     ) -> Result<(), RenderPlanCompilerError> {
-        if self.prepared_strategy == PreparedStrategy::None {
-            return Err(RenderPlanCompilerError::NotPrepared);
-        }
         self.session
             .prepare(input, capability, publication_generation, checkpoint)?;
         Ok(())
@@ -181,6 +194,30 @@ impl RenderPlanCompiler {
         checkpoint: bool,
         publication_generation: u32,
         acknowledged_publication_generation: u32,
+    ) -> Result<(), RenderPlanCompilerError> {
+        self.prepare_owned(
+            codec,
+            capability_set,
+            input,
+            checkpoint,
+            publication_generation,
+            acknowledged_publication_generation,
+            None,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_owned(
+        &mut self,
+        codec: &ValidatedCodec,
+        capability_set: CapabilitySetId,
+        input: PlanInput<'_>,
+        checkpoint: bool,
+        publication_generation: u32,
+        acknowledged_publication_generation: u32,
+        output_scope: Option<OwnedOutputScope<'_>>,
+        bounds_changed: bool,
     ) -> Result<(), RenderPlanCompilerError> {
         if self.prepared_strategy != PreparedStrategy::None {
             return Err(RenderPlanCompilerError::AlreadyPrepared);
@@ -197,12 +234,21 @@ impl RenderPlanCompiler {
             self.prepared_strategy = PreparedStrategy::Empty;
             return Ok(());
         }
-        self.ordered.prepare(
+        let placement = self.session.view();
+        let bounds_changed = bounds_changed
+            || !placement.patches.is_empty()
+            || !placement.buffers.is_empty()
+            || !placement.retirements.is_empty();
+        self.ordered.prepare_scoped(
             codec,
             capability_set,
             input,
             checkpoint,
             publication_generation,
+            output_scope
+                .filter(|scope| self.canonical_owner_revision == Some(scope.previous_revision))
+                .map(|scope| scope.scope),
+            bounds_changed,
         )?;
         self.prepared_strategy = PreparedStrategy::Ordered;
         Ok(())
@@ -237,13 +283,27 @@ impl RenderPlanCompiler {
         Ok(view)
     }
 
+    pub(crate) fn commit_owned(&mut self, revision: u32) -> Result<(), RenderPlanCompilerError> {
+        self.commit()?;
+        self.canonical_owner_revision = Some(revision);
+        Ok(())
+    }
+
     pub fn commit(&mut self) -> Result<(), RenderPlanCompilerError> {
-        match self.prepared_strategy {
-            PreparedStrategy::None => return Err(RenderPlanCompilerError::NotPrepared),
-            PreparedStrategy::Empty => {}
-            PreparedStrategy::Ordered => self.ordered.commit()?,
+        if self.prepared_strategy == PreparedStrategy::None {
+            return Err(RenderPlanCompilerError::NotPrepared);
         }
-        self.session.commit();
+        if self.session.is_prepared() {
+            self.session.preflight_commit()?;
+        }
+        if self.prepared_strategy == PreparedStrategy::Ordered {
+            self.ordered.preflight_commit()?;
+        }
+        if self.prepared_strategy == PreparedStrategy::Ordered {
+            self.ordered.commit_preflighted();
+        }
+        self.session.commit_preflighted();
+        self.canonical_owner_revision = None;
         self.prepared_strategy = PreparedStrategy::None;
         Ok(())
     }
@@ -257,10 +317,22 @@ impl RenderPlanCompiler {
         self.prepared_strategy = PreparedStrategy::None;
     }
 
+    /// Whether the prepared view replaces the renderer's draw structure. An empty strategy
+    /// reuses what is live (or has never drawn anything), so it replaces nothing.
+    #[cfg(feature = "oracle")]
+    pub(crate) fn publishes_bindings(&self) -> bool {
+        self.prepared_strategy == PreparedStrategy::Ordered && self.ordered.publishes_bindings()
+    }
+
     pub fn buffer_bytes(&self, id: u32) -> Option<&[u8]> {
         self.session
             .buffer_bytes(id)
             .or_else(|| self.ordered.buffer_bytes(id))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn block_stats(&self) -> (usize, usize, usize, usize) {
+        self.ordered.block_stats()
     }
 
     #[cfg(test)]
@@ -274,6 +346,7 @@ mod tests {
     use alloc::vec;
 
     use super::*;
+    use crate::abi_contract::{PATCH_PAYLOAD_OFFSET, PATCH_RECORD_SIZE};
     use crate::engine::{
         codec::{
             BATCH_ORDER, BATCH_PROGRAM, BATCH_RESOURCE, BATCH_TECHNIQUE, BUFFER_USAGE_COPY_DST,
@@ -282,7 +355,9 @@ mod tests {
             ScalarType, TechniqueId,
         },
         plan_input::PlanGlyph,
-        render_plan::BUFFER_ORDERED_DIRECT,
+        render_plan::{BUFFER_ORDERED_DIRECT, PATCH_WRITE, SESSION_PLACEMENT_BUFFER_ID},
+        render_plan_wire::{encode_publication, plan_layout},
+        session_placement::SessionPlacementRow,
     };
 
     const CAPABILITY: CapabilitySetId = CapabilitySetId(1);
@@ -305,6 +380,428 @@ mod tests {
     }
 
     #[test]
+    fn compacted_primary_payload_rebases_real_session_write_in_wire() {
+        let codec = codec();
+        let first = glyph(1, ORDERED, 0);
+        let mut second = glyph(2, ORDERED, 0);
+        second.resource_id += 1;
+        second.resource_reference += 1;
+        let initial = [first, second];
+        let old_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 0.0,
+            block: 0.0,
+        }];
+        let next_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 3.0,
+            block: 0.0,
+        }];
+        let mut compiler = RenderPlanCompiler::default();
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &old_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                1,
+                true,
+            )
+            .unwrap();
+        prepare(&mut compiler, &codec, &initial, &[1.0, 2.0], true, 1, 0);
+        compiler.commit().unwrap();
+
+        let mut changed = initial;
+        changed[0].content_revision += 1;
+        changed[1].content_revision += 1;
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &next_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                2,
+                false,
+            )
+            .unwrap();
+        prepare(&mut compiler, &codec, &changed, &[1.0, 9.0], false, 2, 1);
+        let plan = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(
+            plan.patches.len(),
+            1,
+            "equal first physical batch is omitted"
+        );
+        assert_eq!(plan.patches[0].opcode, PATCH_WRITE);
+        assert_eq!(plan.payload, 9.0_f32.to_le_bytes());
+        assert!(!plan.session_payload.is_empty());
+        let session_write = plan
+            .session_patches
+            .iter()
+            .position(|patch| patch.opcode == PATCH_WRITE)
+            .unwrap();
+        let layout = plan_layout(plan).unwrap();
+        let mut encoded = vec![0; layout.byte_length as usize];
+        encode_publication(plan, &[], layout, &mut encoded).unwrap();
+        let primary_start = layout.payload_offset as usize;
+        assert_eq!(&encoded[primary_start..primary_start + 4], plan.payload);
+        assert_eq!(
+            &encoded[primary_start + 4..primary_start + 4 + plan.session_payload.len()],
+            plan.session_payload
+        );
+        let session_record = layout.patches.offset as usize
+            + (plan.patches.len() + session_write) * PATCH_RECORD_SIZE as usize;
+        let wire_offset = u32::from_le_bytes(
+            encoded
+                [session_record + PATCH_PAYLOAD_OFFSET..session_record + PATCH_PAYLOAD_OFFSET + 4]
+                .try_into()
+                .unwrap(),
+        );
+        assert_eq!(
+            wire_offset,
+            layout.payload_offset
+                + plan.payload.len() as u32
+                + plan.session_patches[session_write].payload_start
+        );
+        let expected_session_write = &plan.session_payload[plan.session_patches[session_write]
+            .payload_start as usize
+            ..(plan.session_patches[session_write].payload_start
+                + plan.session_patches[session_write].byte_length) as usize];
+        assert_eq!(
+            &encoded[wire_offset as usize..wire_offset as usize + expected_session_write.len()],
+            expected_session_write
+        );
+        let ids = plan
+            .buffers
+            .iter()
+            .map(|buffer| buffer.id)
+            .collect::<alloc::vec::Vec<_>>();
+        compiler.commit().unwrap();
+
+        let mut cold = RenderPlanCompiler::default();
+        cold.prepare_session(
+            SessionPlacementInput {
+                placement_rows: &next_rows,
+                placement_capacity: 1,
+            },
+            &capability(),
+            2,
+            true,
+        )
+        .unwrap();
+        prepare(&mut cold, &codec, &changed, &[1.0, 9.0], true, 2, 1);
+        cold.commit().unwrap();
+        for id in ids
+            .into_iter()
+            .chain(core::iter::once(SESSION_PLACEMENT_BUFFER_ID))
+        {
+            assert_eq!(compiler.buffer_bytes(id), cold.buffer_bytes(id));
+        }
+    }
+
+    #[test]
+    fn session_generation_mismatch_does_not_commit_ordered_or_placement_output() {
+        use crate::engine::render_plan::SESSION_PLACEMENT_BUFFER_ID;
+        use crate::engine::session_placement::SessionPlacementRow;
+
+        let codec = codec();
+        let glyphs = [glyph(1, ORDERED, 0)];
+        let x = [1.0];
+        let old_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 0.0,
+            block: 0.0,
+        }];
+        let next_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 4.0,
+            block: 0.0,
+        }];
+        let mut compiler = RenderPlanCompiler::default();
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &old_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                1,
+                true,
+            )
+            .unwrap();
+        prepare(&mut compiler, &codec, &glyphs, &x, true, 1, 0);
+        let accepted_plan = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        let accepted_ids: alloc::vec::Vec<_> = accepted_plan
+            .buffers
+            .iter()
+            .map(|buffer| buffer.id)
+            .collect();
+        compiler.commit_owned(1).unwrap();
+        let accepted_buffers: alloc::vec::Vec<_> = accepted_ids
+            .iter()
+            .map(|&id| (id, compiler.buffer_bytes(id).unwrap().to_vec()))
+            .collect();
+        let accepted_placement = compiler
+            .buffer_bytes(SESSION_PLACEMENT_BUFFER_ID)
+            .unwrap()
+            .to_vec();
+
+        let changed_x = [9.0];
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &next_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                2,
+                false,
+            )
+            .unwrap();
+        prepare(&mut compiler, &codec, &glyphs, &changed_x, true, 2, 1);
+        compiler.ordered.preflight_commit().unwrap();
+        compiler
+            .session
+            .invalidate_first_write_generation_for_test();
+
+        assert!(compiler.commit_owned(2).is_err());
+        assert_eq!(compiler.canonical_owner_revision, Some(1));
+        assert_eq!(
+            compiler.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID),
+            Some(accepted_placement.as_slice())
+        );
+        for (id, bytes) in accepted_buffers {
+            assert_eq!(compiler.buffer_bytes(id), Some(bytes.as_slice()));
+        }
+    }
+
+    #[test]
+    fn accepted_session_translation_proves_bounds_dirt_after_abort() {
+        use crate::engine::render_plan::SESSION_PLACEMENT_BUFFER_ID;
+        use crate::engine::session_placement::SessionPlacementRow;
+        let codec = codec();
+        let original = [glyph(1, ORDERED, 0), {
+            let mut second = glyph(2, ORDERED, 0);
+            second.transform_id = 2;
+            second
+        }];
+        let mut shifted = original;
+        for glyph in &mut shifted {
+            glyph.inline_start -= 3.0;
+            glyph.block_start += 11.0;
+        }
+        let old_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: 0.0,
+            block: 0.0,
+        }];
+        let next_rows = [SessionPlacementRow {
+            slot: 0,
+            inline: -3.0,
+            block: 11.0,
+        }];
+        fn input(glyphs: &[PlanGlyph]) -> PlanInput<'_> {
+            PlanInput {
+                glyphs,
+                placement_slots: &[0; 2],
+                semantic_change_masks: &[0; 2],
+                f32_fields: &[&[1.0, 2.0]],
+                u32_fields: &[],
+                order_independent: false,
+            }
+        }
+        let mut compiler = RenderPlanCompiler::default();
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &old_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                1,
+                true,
+            )
+            .unwrap();
+        compiler
+            .prepare_owned(
+                &codec,
+                CAPABILITY,
+                input(&original),
+                true,
+                1,
+                0,
+                None,
+                false,
+            )
+            .unwrap();
+        compiler.commit_owned(1).unwrap();
+        let accepted = compiler
+            .buffer_bytes(SESSION_PLACEMENT_BUFFER_ID)
+            .unwrap()
+            .to_vec();
+        let mut cold = RenderPlanCompiler::default();
+        cold.prepare_session(
+            SessionPlacementInput {
+                placement_rows: &next_rows,
+                placement_capacity: 1,
+            },
+            &capability(),
+            2,
+            true,
+        )
+        .unwrap();
+        cold.prepare_owned(&codec, CAPABILITY, input(&shifted), true, 2, 1, None, false)
+            .unwrap();
+        let expected = cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap();
+        let expected_primitives = expected.primitives.to_vec();
+        let expected_draws = expected.draws.to_vec();
+        assert_eq!(expected_primitives.len(), 2);
+        cold.commit_owned(2).unwrap();
+        // Both translated glyph summaries need the same complete output certificate.
+        let changed_scope = core::iter::once(0..2).collect::<alloc::vec::Vec<_>>();
+        for reject in [true, false] {
+            compiler
+                .prepare_session(
+                    SessionPlacementInput {
+                        placement_rows: &next_rows,
+                        placement_capacity: 1,
+                    },
+                    &capability(),
+                    2,
+                    false,
+                )
+                .unwrap();
+            compiler
+                .prepare_owned(
+                    &codec,
+                    CAPABILITY,
+                    input(&shifted),
+                    false,
+                    2,
+                    1,
+                    Some(OwnedOutputScope {
+                        previous_revision: 1,
+                        scope: super::super::ordered_plan::RetainedOutputScope::ChangedIntervals(
+                            &changed_scope,
+                            super::super::codec_gather::ChangedInputs::ALL,
+                        ),
+                    }),
+                    false,
+                )
+                .unwrap();
+            let plan = compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap();
+            assert_eq!(plan.primitives, expected_primitives);
+            assert_eq!(plan.draws, expected_draws);
+            assert_eq!(plan.primitives[1].inline_start, shifted[1].inline_start);
+            assert_eq!(plan.primitives[1].block_start, shifted[1].block_start);
+            assert!(plan.patches.is_empty());
+            assert!(plan.payload.is_empty());
+            assert!(!plan.session_patches.is_empty());
+            if reject {
+                compiler.abort();
+                assert_eq!(
+                    compiler.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID).unwrap(),
+                    accepted
+                );
+            } else {
+                compiler.commit_owned(2).unwrap();
+            }
+        }
+        assert_eq!(
+            compiler.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID),
+            cold.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID)
+        );
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &next_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                3,
+                false,
+            )
+            .unwrap();
+        compiler
+            .prepare_owned(
+                &codec,
+                CAPABILITY,
+                input(&shifted),
+                false,
+                3,
+                2,
+                Some(OwnedOutputScope {
+                    previous_revision: 2,
+                    scope: super::super::ordered_plan::RetainedOutputScope::ChangedIntervals(
+                        &[],
+                        super::super::codec_gather::ChangedInputs::ALL,
+                    ),
+                }),
+                false,
+            )
+            .unwrap();
+        let plan = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert!(plan.primitives.is_empty());
+        assert!(plan.draws.is_empty());
+        assert!(plan.session_patches.is_empty());
+        compiler.commit_owned(3).unwrap();
+        // Ordered preparation can fail after session preparation; abort must release that
+        // pending state without changing accepted placement bytes or blocking a later prepare.
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &old_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                4,
+                false,
+            )
+            .unwrap();
+        assert!(matches!(
+            compiler.prepare_owned(
+                &codec,
+                CAPABILITY,
+                input(&original),
+                false,
+                0,
+                3,
+                None,
+                false
+            ),
+            Err(RenderPlanCompilerError::InvalidIdentity)
+        ));
+        compiler.abort();
+        assert_eq!(
+            compiler.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID),
+            cold.buffer_bytes(SESSION_PLACEMENT_BUFFER_ID)
+        );
+        compiler.prepare_reuse().unwrap();
+        compiler.abort();
+        compiler
+            .prepare_session(
+                SessionPlacementInput {
+                    placement_rows: &next_rows,
+                    placement_capacity: 1,
+                },
+                &capability(),
+                4,
+                false,
+            )
+            .unwrap();
+        compiler.abort();
+    }
+
+    #[test]
     fn acknowledged_ordered_state_can_publish_an_empty_reuse_transaction() {
         let codec = codec();
         let glyphs = [glyph(1, ORDERED, 0)];
@@ -316,7 +813,8 @@ mod tests {
             .unwrap()
             .buffers[0]
             .id;
-        compiler.commit().unwrap();
+        compiler.commit_owned(1).unwrap();
+        assert_eq!(compiler.canonical_owner_revision, Some(1));
 
         compiler.prepare_reuse().unwrap();
         let plan = compiler
@@ -324,8 +822,103 @@ mod tests {
             .unwrap();
         assert!(plan.buffers.is_empty());
         assert!(plan.patches.is_empty());
-        compiler.commit().unwrap();
+        compiler.abort();
+        assert_eq!(compiler.canonical_owner_revision, Some(1));
+        compiler.prepare_reuse().unwrap();
+        compiler.commit_owned(2).unwrap();
+        assert_eq!(compiler.canonical_owner_revision, Some(2));
         assert!(compiler.buffer_bytes(buffer).is_some());
+        compiler.prepare_reuse().unwrap();
+        compiler.commit().unwrap();
+        assert_eq!(compiler.canonical_owner_revision, None);
+    }
+
+    #[test]
+    fn empty_owner_commit_does_not_authorize_aborted_input_mappings() {
+        let codec = codec();
+        let mut compiler = RenderPlanCompiler::default();
+        let mut control = RenderPlanCompiler::default();
+        let initial: alloc::vec::Vec<_> = (1..=6)
+            .map(|id| {
+                let mut value = glyph(id, ORDERED, 0);
+                value.resource_id += id % 2;
+                value
+            })
+            .collect();
+        let x = [1.0; 6];
+        for owner in [&mut compiler, &mut control] {
+            prepare(owner, &codec, &initial, &x, true, 1, 0);
+            owner.commit_owned(1).unwrap();
+        }
+        let mut rejected = initial.clone();
+        rejected.swap(0, 1);
+        prepare(&mut compiler, &codec, &rejected, &x, true, 2, 1);
+        compiler.abort();
+        // Empty publications advance the owning Rust revision, but do not rebuild
+        // the aborted ordered compiler's speculative input mappings.
+        for owner in [&mut compiler, &mut control] {
+            owner.prepare_reuse().unwrap();
+            owner.commit_owned(2).unwrap();
+        }
+        let mut next = initial.clone();
+        next[4].stable_id = 70;
+        next[5].stable_id = 71;
+        next[4].inline_extent = 10.0;
+        let input = PlanInput {
+            glyphs: &next,
+            placement_slots: &[0; 6],
+            semantic_change_masks: &[u16::MAX; 6],
+            f32_fields: &[&x],
+            u32_fields: &[],
+            order_independent: false,
+        };
+        let correspondence = [super::super::codec_gather::GatherCorrespondence {
+            old: super::super::codec_gather::GatherRange::records_for_test(4..6),
+            next: super::super::codec_gather::GatherRange::records_for_test(4..6),
+            owner: Some(1),
+        }];
+        super::super::work_attribution::reset();
+        compiler
+            .prepare_owned(
+                &codec,
+                CAPABILITY,
+                input,
+                false,
+                3,
+                2,
+                Some(OwnedOutputScope {
+                    previous_revision: 2,
+                    scope: super::super::ordered_plan::RetainedOutputScope::Replacement(
+                        &correspondence,
+                    ),
+                }),
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            super::super::work_attribution::snapshot().ordered_admission_visits,
+            6
+        );
+        control
+            .prepare(&codec, CAPABILITY, input, false, 3, 2)
+            .unwrap();
+        let actual = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        let expected = control
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert_eq!(actual.resources, expected.resources);
+        assert_eq!(actual.buffers, expected.buffers);
+        assert_eq!(actual.primitives, expected.primitives);
+        assert_eq!(actual.draws, expected.draws);
+        let buffers: alloc::vec::Vec<_> = actual.buffers.iter().map(|buffer| buffer.id).collect();
+        assert!(!buffers.is_empty());
+        compiler.commit_owned(3).unwrap();
+        control.commit_owned(3).unwrap();
+        for buffer in buffers {
+            assert_eq!(compiler.buffer_bytes(buffer), control.buffer_bytes(buffer));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

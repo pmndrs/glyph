@@ -69,6 +69,12 @@ const borrowedCluster: number = text.readGlyphs((layout) => {
 });
 void borrowedCluster;
 handle.draw(pass, { width: 640, height: 320 });
+// @ts-expect-error draw() throws a failure once, quoting the text; there is no failure to read.
+void text.error;
+// @ts-expect-error draw() throws what the frame found; there is no error callback.
+void text.onError;
+// @ts-expect-error Nor a construction option for one.
+handle.createText({ font, text: 'Hello', onError: () => undefined });
 handle('overlay').draw(pass, { width: 640, height: 320 });
 // @ts-expect-error Decoration lines are not part of the TypeGPU integration yet.
 text.update({ style: { decoration: { underline: true } } });
@@ -91,6 +97,9 @@ defineTypeGpuConfig({
     return d.vec4f(color.rgb.mul(tint.$), color.a * fragmentPosition.w);
   },
 });
+defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'nearest' });
+// @ts-expect-error Only 'linear' and 'nearest' are page filters.
+defineTypeGpuConfig({ root, format: 'rgba8unorm', bitmapFilter: 'point' });
 defineTypeGpuConfig({
   root,
   format: 'rgba8unorm',
@@ -115,3 +124,20 @@ handle('overlay').with(cameraGroup).draw(pass, { width: 640, height: 320 });
 handle.with(cameraLayout);
 // @ts-expect-error A bound draw view does not create or own text.
 bound.createText({ font, text: 'Hello' });
+
+// A config that publishes glyph facts tells its callbacks which glyph they draw; a two-parameter one is still a callback.
+defineTypeGpuConfig({
+  root,
+  format: 'rgba8unorm',
+  glyphFacts: true,
+  transformPosition: (position, viewport, glyphIndex, glyphOrigin) => {
+    'use gpu';
+    const phase: number = glyphIndex;
+    const local: d.v2f = position.xy.sub(glyphOrigin);
+    return d.vec4f(glyphOrigin.add(local.mul(phase)).div(viewport), position.z, 1);
+  },
+  transformColor: (color, _fragmentPosition, glyphIndex, glyphOrigin) => {
+    'use gpu';
+    return d.vec4f(glyphOrigin, d.f32(glyphIndex), color.a);
+  },
+});

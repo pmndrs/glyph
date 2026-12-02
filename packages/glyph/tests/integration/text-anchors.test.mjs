@@ -67,10 +67,10 @@ async function make(t, properties = {}, config) {
   return { handle, text };
 }
 
-test('measure exposes primary-face font dimensions and computed paragraph/line references without ink positioning', async (t) => {
+test('measure exposes primary-face font dimensions and computed paragraph/line references', async (t) => {
   const { text } = await make(t, { layout: { spaceBefore: 7, spaceAfter: 9 } });
   const metrics = text.measure();
-  assert.equal(metrics.inkBounds, undefined);
+  assert.ok(metrics.inkBounds && metrics.inkBounds.width > 0 && metrics.inkBounds.height > 0);
   assert.equal(metrics.lineCount, 2);
   assert.equal(text.measure(), metrics);
   const scale = 20 / 2048;
@@ -113,14 +113,14 @@ test('all anchor tokens resolve from measured box or named reference without res
   });
   const columns = text.glyphs();
   const initial = text.measure();
-  let queries = 0;
-  const measure = PlanTransport.prototype.measureParagraph;
-  PlanTransport.prototype.measureParagraph = function (...args) {
-    queries++;
-    return measure.apply(this, args);
+  let preparations = 0;
+  const prepare = PlanTransport.prototype.prepareParagraph;
+  PlanTransport.prototype.prepareParagraph = function (...args) {
+    preparations++;
+    return prepare.apply(this, args);
   };
   t.after(() => {
-    PlanTransport.prototype.measureParagraph = measure;
+    PlanTransport.prototype.prepareParagraph = prepare;
   });
   const yReferences = {
     top: 0,
@@ -156,7 +156,7 @@ test('all anchor tokens resolve from measured box or named reference without res
       assert.deepEqual(nextColumns.y, columns.y);
     }
   }
-  assert.equal(queries, 0, 'anchor-only updates must not cross the layout/shape engine');
+  assert.equal(preparations, 0, 'anchor-only updates must reuse the prepared layout and shape');
   text.constraints = { width: { mode: 'exact', size: 160 }, height: { mode: 'exact', size: 100 } };
   assert.deepEqual(text.measure().anchorOffset, { x: 0, y: 0 });
 });
@@ -227,8 +227,10 @@ test('empty, tight leading, sizing, dynamic text, mixed fonts and fallback retai
     text: '',
     constraints: { anchor: { y: 'first-baseline' } },
   });
-  assert.equal(text.measure().lineCount, 0);
-  assert.deepEqual(text.measure().anchorOffset, { x: 0, y: 0 });
+  // Empty text still has one line, so a first-baseline anchor has a baseline to stand on.
+  assert.equal(text.measure().lineCount, 1);
+  assert.deepEqual(text.measure().anchorOffset, { x: 0, y: -19.275390625 });
+  assert.equal(text.measure().anchorOffset.y, -text.measure().firstBaseline);
   text.text = 'x\n\nx';
   assert.equal(text.measure().lineCount, 3);
   for (const line of text.measure().lines)
@@ -289,8 +291,8 @@ test('Three draw transforms, bounds, glyph measures, carets, selection and split
       const base = text.measure();
       const ink = text.computeBoundingBox().clone();
       const glyphs = text.measureGlyphs();
-      const caret = text.caretForOffset(1);
-      const selection = text.selectionRects(0, 2);
+      const caret = text.caret({ offset: 1, affinity: 'downstream' });
+      const selection = text.rangeRects(0, 2);
       const beforeDraws = draws(scene).map((draw) => ({ draw, matrix: draw.matrix.clone() }));
       assert.ok(beforeDraws.length > 0);
       text.constraints = { anchor: { x: 'center', y: 'first-baseline' } };
@@ -303,11 +305,11 @@ test('Three draw transforms, bounds, glyph measures, carets, selection and split
       const changed = text.measureGlyphs();
       for (let i = 0; i < glyphs.length; i++)
         assert.ok(changed[i].drawnOrigin.equals(glyphs[i].drawnOrigin.clone().add(translation)));
-      const changedCaret = text.caretForOffset(1);
+      const changedCaret = text.caret({ offset: 1, affinity: 'downstream' });
       near(changedCaret.rect.x, caret.rect.x + offset.x, 'caret x');
       near(changedCaret.rect.y, caret.rect.y + offset.y, 'caret y');
-      assert.equal(text.caretAt(changedCaret.rect.x, changedCaret.rect.y).offset, 1);
-      const changedSelection = text.selectionRects(0, 2);
+      assert.equal(text.hitTest({ x: changedCaret.rect.x, y: changedCaret.rect.y }).offset, 1);
+      const changedSelection = text.rangeRects(0, 2);
       near(changedSelection[0].x, selection[0].x + offset.x, 'selection x');
       near(changedSelection[0].y, selection[0].y + offset.y, 'selection y');
       if (transformMode === 'direct') {
@@ -507,7 +509,7 @@ test('a rejected Three publication preserves the accepted anchor transform', asy
     material: rejected,
   });
   scene.updateMatrixWorld(true);
-  assert.equal(text.commitState().status, 'failed');
+  assert.equal(text.commitState().status, 'pending', 'the rejected input is not drawn');
   for (const { draw, matrix } of before)
     assert.ok(draw.matrix.equals(matrix), 'failed candidate retains accepted anchor placement');
   rejectMaterial = false;
@@ -560,7 +562,14 @@ test('inherited material rejection preserves accepted anchors in same-frame and 
           });
           if (sequence === 'already-rejected') {
             scene.updateMatrixWorld(true);
-            assert.equal(text.commitState().status, 'failed');
+            assert.throws(
+              () => {
+                scene.onBeforeRender();
+                scene.onAfterRender();
+              },
+              /intentional inherited material rejection/u,
+              'the render throws the rejected material',
+            );
             assert.ok(materialAttempts > 0);
           }
           if (sequence === 'query-staged') {
@@ -569,7 +578,7 @@ test('inherited material rejection preserves accepted anchors in same-frame and 
           }
           text.constraints = { anchor: { x: 'right', y: 'bottom' } };
           scene.updateMatrixWorld(true);
-          assert.equal(text.commitState().status, 'failed');
+          assert.equal(text.commitState().status, 'pending', 'the rejected input is not drawn');
           assert.ok(materialAttempts > 0, 'candidate actually reached the rejecting material factory');
           for (const { draw, matrix, transforms } of before) {
             assert.ok(draw.matrix.equals(matrix), 'rejected inherited material retains the accepted draw matrix');
@@ -635,7 +644,7 @@ test('inherited draw-order changes stay with a rejected material candidate', asy
       group.renderOrder = 3;
       text.constraints = { anchor: { x: 'right', y: 'bottom' } };
       scene.updateMatrixWorld(true);
-      assert.equal(text.commitState().status, 'failed');
+      assert.equal(text.commitState().status, 'pending', 'the rejected input is not drawn');
       assert.equal(draws(scene)[0].renderOrder, 1, 'draw order stays with the accepted material');
       assertDrawTranslation(draws(scene)[0], transformMode, accepted.x, -accepted.y, 'draw-order rejected anchor');
       rejectMaterial = false;

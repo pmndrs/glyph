@@ -5,7 +5,9 @@ import type { CodecIdFactory } from '../../config/codec.js';
 import type { PortableResourceGroupPayload, PortableTextureArrayPayload } from '../../config/resources.js';
 import type { TslSlugPageResources } from '../../shaders/tsl/index.js';
 import type { ThreeShaderSet } from './shader-set.js';
+import type { SlugGlyphTable } from './slug-glyph-table.js';
 import type { ThreeCodec } from '../schema.js';
+import type { BitmapFilter } from '../../raster/bitmap.js';
 import type { ThreeTextMaterial } from '../material.js';
 import {
   compiledThreeRasterPrograms,
@@ -28,7 +30,36 @@ export interface ThreeRenderResourceLease<Resource extends DisposableThreeRender
 }
 
 export interface RetainedSlugPage extends TslSlugPageResources {
+  /** One row of per-glyph constants per glyph the page draws; instances carry only the row. */
+  readonly glyphTable: SlugGlyphTable;
   readonly byteLength: number;
+  /**
+   * Makes the band curves of the glyph rows in `lane` resident. `lane` holds `stride` words per instance with the
+   * glyph table row first; `start` and `end` are instance indices.
+   */
+  use(lane: Uint32Array, start: number, end: number, stride: number): void;
+  dispose(): void;
+}
+
+/**
+ * One MSDF font's GPU state: an atlas holding only the glyphs that have been drawn, and the per-glyph table that
+ * says where each one is.
+ */
+export interface RetainedMsdfAtlas {
+  readonly texture: THREE.DataArrayTexture;
+  /** `rgba32float`, one texel per baked glyph record: `[left, top, width, height + layer * 4096]` in atlas texels. */
+  readonly glyphs: THREE.DataTexture;
+  readonly glyphsWidth: number;
+  /** `(atlas width, atlas height, field range in texels, plane units per em over field range)`. */
+  readonly metrics: THREE.Vector4;
+  /** The texture holds only the true distance, in its red channel. */
+  readonly singleChannel: boolean;
+  readonly byteLength: number;
+  /**
+   * Makes the atlas cells of the glyph rows in `lane` resident. `lane` holds `stride` values per instance with the
+   * glyph table row last; `start` and `end` are instance indices.
+   */
+  use(lane: Float32Array, start: number, end: number, stride: number): void;
   dispose(): void;
 }
 
@@ -45,12 +76,16 @@ export function createThreeCodec(
   descriptor: (programs: readonly CompiledThreeRasterProgram[]) => Codec['descriptor'],
   material: ThreeTextMaterial | undefined,
   shaders: ThreeShaderSet,
+  msdfSingleChannel = false,
+  bitmapFilter: BitmapFilter = 'linear',
 ): ThreeCodec {
   const programs = compiledThreeRasterPrograms(ids, transformMode);
   const resources = new ThreeRendererResources(
     new Map(programs.map((program) => [program.raster.id, program])),
     material,
     shaders,
+    msdfSingleChannel,
+    bitmapFilter,
   );
   let disposed = false;
   const codec: ThreeCodec = Object.freeze({
@@ -81,12 +116,17 @@ export class ThreeRendererResources {
   readonly material: ThreeTextMaterial | undefined;
   readonly #textureArrays = new Map<PortableTextureArrayPayload, RetainedThreeRenderResource<THREE.DataArrayTexture>>();
   readonly #slugPages = new Map<PortableResourceGroupPayload, RetainedThreeRenderResource<RetainedSlugPage>>();
+  readonly #msdfAtlases = new Map<PortableResourceGroupPayload, RetainedThreeRenderResource<RetainedMsdfAtlas>>();
   #disposed = false;
 
   constructor(
     programs: ReadonlyMap<string, CompiledThreeRasterProgram>,
     material: ThreeTextMaterial | undefined,
     readonly shaders: ThreeShaderSet,
+    /** MSDF atlases of this handle keep only the true-distance channel. */
+    readonly msdfSingleChannel = false,
+    /** The filter of every Bitmap page texture this handle creates: a Three texture carries its own sampler. */
+    readonly bitmapFilter: BitmapFilter = 'linear',
   ) {
     this.programs = programs;
     this.material = material;
@@ -112,8 +152,12 @@ export class ThreeRendererResources {
     return acquireRenderResource(this.#slugPages, key, create);
   }
 
-  get sharedRenderResourceCount(): number {
-    return this.#textureArrays.size + this.#slugPages.size;
+  acquireMsdfAtlasResource(
+    key: PortableResourceGroupPayload,
+    create: () => RetainedMsdfAtlas,
+  ): ThreeRenderResourceLease<RetainedMsdfAtlas> {
+    this.#assertActive();
+    return acquireRenderResource(this.#msdfAtlases, key, create);
   }
 
   dispose(): void {
@@ -121,7 +165,8 @@ export class ThreeRendererResources {
     this.#disposed = true;
     const textureFailure = disposeRenderResources(this.#textureArrays);
     const slugFailure = disposeRenderResources(this.#slugPages);
-    const failure = textureFailure ?? slugFailure;
+    const msdfFailure = disposeRenderResources(this.#msdfAtlases);
+    const failure = textureFailure ?? slugFailure ?? msdfFailure;
     if (failure !== undefined) throw failure;
   }
 

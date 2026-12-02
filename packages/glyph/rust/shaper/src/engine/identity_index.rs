@@ -1,12 +1,25 @@
 //! Reusable exact-identity lookup scratch with epoch-based clearing.
 
+use crate::cold_growth::ColdGrowth as _;
+
 use alloc::vec::Vec;
+
+use super::EngineError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IdentityIndexError {
     AllocationFailed,
     ArithmeticOverflow,
     DuplicateIdentity,
+}
+
+pub(super) fn identity_index_error(error: IdentityIndexError) -> EngineError {
+    match error {
+        IdentityIndexError::AllocationFailed | IdentityIndexError::ArithmeticOverflow => {
+            EngineError::ResultTooLarge
+        }
+        IdentityIndexError::DuplicateIdentity => EngineError::InvalidRequest,
+    }
 }
 
 #[derive(Default)]
@@ -105,7 +118,7 @@ fn hash(identity: u32) -> usize {
 
 fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), IdentityIndexError> {
     values
-        .try_reserve(additional)
+        .try_reserve_cold(additional)
         .map_err(|_| IdentityIndexError::AllocationFailed)
 }
 

@@ -1,0 +1,36 @@
+# glyph layout oracle reference v1
+case degenerate-newlines
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 0f2eeb0a77bfaf7d
+stage text identity 1 00ea694bfd5e8a07
+stage unicode value 6 be86a54b0e52e35c
+stage bidi value 8 dfac0cad26b62e72
+stage style value 26 8d0c807cc7ac1719
+stage cluster value 23 ef0413d1cee8cf06
+stage cluster identity 3 d10727a98e56064a
+stage cluster repr 8 49be7d448f3803ee
+stage run_local repr 2 e88ae3ca748de612
+stage flow value 35 87847d6d6615cb8f
+stage positioned value 3 ea7c8f981faac549
+stage positioned repr 12 548e16921ec412aa
+stage positioned identity 2 5c10e94097c5b835
+stage view identity 4 46d67d819f814b78
+stage view value 40 c7a07bfb711c83e7
+stage wire wire 1 225a4e918b39a2ff
+stage gpu identity 1 69866bfffb0d5726
+step 01 width 567
+class value 143 f738154f71fcb45c
+class identity 11 56e165ec1571d3f0
+class repr 22 8b9ccd697e3f714e
+class wire 1 bd88e0d82bed723e
+step 02 delete 3 at 0
+class value 115 daa2dd893bd08616
+class repr 1 cc2006c36bdeb2ed
+class identity 5 a0990d07726a5905
+class wire 1 947a7c384fff7f13
+step 03 max lines 3
+class value 115 daa2dd893bd08616
+class repr 1 cc2006c36bdeb2ed
+class identity 5 a0990d07726a5905
+class wire 1 74a7652b7b49aa0b

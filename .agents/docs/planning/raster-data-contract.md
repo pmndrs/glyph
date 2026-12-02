@@ -62,10 +62,7 @@ interface RasterReference {
   kind: string;
   extension: string;
   version: number;
-  source:
-    | { type: 'embedded' }
-    | { type: 'external'; uri: string }
-    | { type: 'external' };
+  source: { type: 'embedded' } | { type: 'external'; uri: string } | { type: 'external' };
 }
 ```
 
@@ -254,7 +251,12 @@ The quality-preserving V0 layout incorporates the existing uikit fork improvemen
 
 - normalized quadratic curves in RGBA16F;
 - endpoint sharing within each contour;
-- no curve's first/control texel may be the final texel of a row;
+- a curve is its first/control texel and the first half of the texel after it, which holds its end point;
+- no curve's first/control texel may be the final texel of a row; where a contour continues past that texel it holds
+  the point the curves on either side share (bakes up to 0.1.0 left it zero, and the runtime decoder restores it from
+  the next texel);
+- the second half of a contour's end texel is unused and zero, except on the final texel of a row with another contour
+  of the glyph after it, where it is nonzero so the texel cannot read as an older bake's empty one;
 - 16 horizontal and 16 vertical bands by default, declared per glyph;
 - identical curve-reference lists deduplicated across all bands of a glyph;
 - exact `u32` band headers;
@@ -322,7 +324,7 @@ interface SlugPage {
 }
 ```
 
-The curve dimensions come only from `curve.width` and `curve.height`. Header and reference arrays use declared two-dimensional storage grids so the exact serialized bytes can be uploaded to WebGL2 `R32UI` and `R16UI` textures without padding or repacking. Their source lengths are exactly `headerWidth × headerHeight × 4` and `referenceWidth × referenceHeight × 2`. Counts MUST fit their grid capacities; unused trailing texels MUST be zero. All dimensions are at least one and within the target device limits. WebGPU implementations may upload the same grids to integer textures or copy the same bytes into storage buffers while preserving logical linear indexing. Embedded sources are four-byte aligned in the GLB; external sources carry the same exact bytes and integrity checks. Curve and integer-texture sampling is nearest and uses one mip level.
+The curve dimensions come only from `curve.width` and `curve.height`, which need not be powers of two. The texels a glyph's curve span covers MUST lie inside the page; texels past the last glyph's span are zero. A bake sizes the page like the header and reference grids: as wide as its texels up to 4,096 and as many rows as it writes, so a page shorter than one row is a single row as wide as its texels. Bakes by `@pmndrs/glyph` 0.1.0 and earlier 0.2 previews rounded the row count up to a power of two from a two-texels-per-curve estimate and left whole zero rows; they remain valid. Header and reference arrays use declared two-dimensional storage grids so the exact serialized bytes can be uploaded to WebGL2 `R32UI` and `R16UI` textures without padding or repacking. Their source lengths are exactly `headerWidth × headerHeight × 4` and `referenceWidth × referenceHeight × 2`. Counts MUST fit their grid capacities; unused trailing texels MUST be zero. All dimensions are at least one and within the target device limits. WebGPU implementations may upload the same grids to integer textures or copy the same bytes into storage buffers while preserving logical linear indexing. Embedded sources are four-byte aligned in the GLB; external sources carry the same exact bytes and integrity checks. Curve and integer-texture sampling is nearest and uses one mip level.
 
 All three Slug resources for one logical page—curve, headers, and references—become resident as one page generation. A renderer MUST NOT expose a partially resident page to drawing. Concurrent requests deduplicate by raster identity, logical page index, selected variant, and device; cancellation or eviction of one generation cannot publish stale resources over a newer request.
 

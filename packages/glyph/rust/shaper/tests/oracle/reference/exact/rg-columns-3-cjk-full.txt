@@ -1,0 +1,91 @@
+# glyph layout oracle reference v1
+case rg-columns-3-cjk-full
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 1135b6121b97d859
+stage text identity 1 10d8a01e301e9bd5
+stage unicode value 6 9c07cfc800c6198a
+stage bidi value 8 a8641c6cffe0ae17
+stage style value 26 9bf2c2e0369f1ae0
+stage shaping_run value 5 113bb61c06182604
+stage shape value 14 90be16faa4575e9e
+stage cluster value 29 ddb7756f3099747a
+stage cluster identity 4 14836ddfcc2ba58f
+stage cluster repr 8 41bd7d43d0f1d7bb
+stage cluster cache 5 076b6c74a719fbb2
+stage run_local repr 16 b8286593bb4987da
+stage flow value 35 d0b293259e91a0dc
+stage positioned identity 3 ee85fafeae029a04
+stage positioned value 13 b8ae006e9d54ba79
+stage positioned repr 17 49cab7c0508aa44d
+stage public value 13 f0653bf305b5f42e
+stage public identity 1 a3a7c2f753064c0a
+stage view identity 4 61b9658653f30019
+stage view value 40 6fe6b6809601b33b
+stage wire wire 1 7479e29b8d63dffd
+stage gather identity 7 4e9c88186b72d1f8
+stage gather value 36 1724bf7ad1630ccc
+stage gpu identity 2 b0c9e31b9320729a
+stage gpu value 3 7916b337ff426917
+stage plan value 23 08fb8e1526e39863
+stage plan identity 7 b65a14036160df65
+step 01 insert in the first region
+class value 253 f9c5dc0e082cc784
+class identity 29 50bf068315d4e2c5
+class repr 41 e6678d94aa8602dd
+class cache 5 787c25e5584a2c5f
+class wire 1 434212a6ecccd20f
+step 02 delete in a later region
+class value 253 3986e522c05ccec0
+class identity 29 e3e6a53a1cdf1e00
+class repr 41 deca997ac3471e37
+class cache 5 66b6c983a5cb9c3e
+class wire 1 3b7f4f7cf768cfa8
+step 03 narrower measure
+class value 253 9384e3bb968e7cfc
+class identity 29 b51d58e519bbb4af
+class repr 41 13062b25f7f64964
+class cache 5 25ed881d012485b5
+class wire 1 3b2dabc0cefa02b9
+step 04 shorter regions
+class value 253 063050d14d76dfe8
+class identity 29 481d168dbde1dab8
+class repr 41 35df1ab9b6f387c4
+class cache 5 25ed881d012485b5
+class wire 1 a5218857c12a8a30
+step 05 three columns, wider gap
+class value 253 5896d712028a6b7e
+class identity 29 cec9668e0150d345
+class repr 41 3dffc59a576c2584
+class cache 5 25ed881d012485b5
+class wire 1 f37c8eaad3acca46
+step 06 one region
+class value 253 33519a14add6ec17
+class identity 29 7fb8f1f3ee50311f
+class repr 41 82d4bf639d9ff4db
+class cache 5 25ed881d012485b5
+class wire 1 812c20b39df86596
+step 07 the starting regions
+class value 253 3986e522c05ccec0
+class identity 29 d4642209570ead90
+class repr 41 deca997ac3471e37
+class cache 5 25ed881d012485b5
+class wire 1 80bb8487ecc6a275
+step 08 insert SpacedWord (5 units) at 247
+class value 253 20f350656a4884a2
+class identity 29 f5dd8af6246825e7
+class repr 41 bc061170aa1399c9
+class cache 5 e03f3211c9ecb69e
+class wire 1 020ed3f454c26254
+step 09 delete 3 at 161 + regions Columns { count: 3, gap: 12.0 } height 200 + metrics size 16 spacing 0 line 1.2 word 0
+class value 253 ce266b5f9aaa8883
+class identity 29 5e26d139a911bed4
+class repr 41 e863ba4ebf80af3d
+class cache 5 8f7b66c608cb3f5b
+class wire 1 b059ff19ca115e0f
+step 10 width 567
+class value 288 17b678bf07637cbe
+class identity 31 f0882eb5d69d499a
+class repr 61 63738396ce87b64d
+class cache 5 c5072d9487f7c713
+class wire 1 9dca321cc9286664

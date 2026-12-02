@@ -1,22 +1,43 @@
+use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
 use core::{
     cell::{Cell, RefCell},
     num::NonZeroU32,
 };
 
-use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
+use crate::{FontGlyphExtents, FontInkTable, FontMetrics, unicode::UnicodeAnalysis};
+
+mod breaks;
+mod build;
+mod diff;
+mod equality;
+mod layout_runs;
+mod placement;
+mod rebuild;
+mod splice;
+mod stable_ids;
+mod styles;
+pub(crate) use equality::runs_canonically_equal;
+use equality::*;
+pub(crate) use layout_runs::intrinsic_widths_from_facts;
+use layout_runs::*;
+pub(crate) use stable_ids::{
+    assign_stable_glyph_ids_from_view, canonical_revision_for_run, prepare_run_revision_index,
+};
+
+pub(crate) use diff::ClusterChanges;
+pub(crate) use splice::{RunWindow, SourceRunSplice};
 
 use super::{
     EngineError, FrameFault,
     frame::{WRAP_CHARACTER, WRAP_NONE, WRAP_WORD},
-    identity_index::{IdentityIndex, IdentityIndexError},
+    identity_index::{IdentityIndex, identity_index_error},
     line_composition::Correction,
-    run_local::{NumericBlockSpan, RunLocalArena},
+    reserve_vec as reserve,
+    run_local::{Inherited, NumericBlockSpan, RunLocalArena},
     shaping_state::{ShapeArena, ShapingRun},
     style_state::{ResolvedStyle, StyleArena, StyleSegment},
 };
-
-use super::run_local::{ClusterFinish, RunLocalBuildError, RunLocalGlyphInput};
 
 pub(crate) const CLUSTER_SAFE_BEFORE: u8 = 1 << 0;
 pub(crate) const CLUSTER_REQUIRED_BREAK: u8 = 1 << 1;
@@ -46,7 +67,20 @@ pub(crate) struct IntrinsicWidths {
     pub max_content_width: f64,
 }
 
-const NO_SOURCE_RUN: u32 = u32::MAX;
+/// Times one cluster-stage entry point for the stage bench; nothing without the feature.
+#[cfg(feature = "stage-bench")]
+use super::oracle::stage_bench::ClusterStageClock as StageClock;
+#[cfg(not(feature = "stage-bench"))]
+struct StageClock;
+#[cfg(not(feature = "stage-bench"))]
+impl StageClock {
+    #[inline(always)]
+    const fn start() -> Self {
+        Self
+    }
+}
+
+pub(crate) const NO_SOURCE_RUN: u32 = u32::MAX;
 pub(super) const SHAPING_CONTEXT: usize = 5;
 /// The most clusters an island may span and still be reshaped: real ones (a ligature, a contextual arrow) cover a
 /// few, so a longer chain is a font that flags every boundary unsafe, and its breaks stay uncorrected, as on main.
@@ -130,6 +164,105 @@ pub(crate) struct LayoutRun {
     pub canonical_revision: Option<RunCanonicalRevision>,
 }
 
+/// Exact normalized facts consumed by stable-ID and run-revision comparison. The view is sealed
+/// to this engine: General borrows its SoA lanes, Inline borrows its compact cluster/raw rows.
+/// Neither transition rebuilds the other owner's glyph arena merely to compare identities.
+#[derive(Clone, Copy)]
+pub(crate) struct CanonicalCluster {
+    pub text_start: u32,
+    pub text_end: u32,
+    pub stable_text_id: u32,
+    pub glyph_start: u32,
+    pub glyph_count: u32,
+    pub advance: f64,
+    pub advance_units: i64,
+    pub units_per_em: f64,
+    pub flags: u8,
+    pub style_index: u32,
+    pub source_run: u32,
+    pub font_handle: u32,
+    pub shaped: u8,
+    pub unsafe_before: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CanonicalGlyph {
+    pub stable_id: u32,
+    pub glyph_id: u16,
+    pub x_advance: i32,
+    pub x_offset: i32,
+    pub y_offset: i32,
+    pub flags: u16,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) trait CanonicalClusterView {
+    fn cluster_count(&self) -> usize;
+    fn cluster(&self, index: usize) -> Option<CanonicalCluster>;
+    fn glyph(&self, index: usize) -> Option<CanonicalGlyph>;
+    fn layout_run_count(&self) -> usize;
+    fn layout_run(&self, index: usize) -> Option<LayoutRun>;
+
+    // Identity assignment and run lookup only need these lanes. A General arena can
+    // carry them before its full canonical cluster and glyph facts are populated.
+    fn identity_cluster_count(&self) -> usize {
+        self.cluster_count()
+    }
+
+    fn stable_text_id(&self, index: usize) -> Option<u32> {
+        self.cluster(index).map(|cluster| cluster.stable_text_id)
+    }
+
+    fn glyph_span(&self, index: usize) -> Option<(u32, u32)> {
+        self.cluster(index)
+            .map(|cluster| (cluster.glyph_start, cluster.glyph_count))
+    }
+
+    fn stable_glyph_id(&self, index: usize) -> Option<u32> {
+        self.glyph(index).map(|glyph| glyph.stable_id)
+    }
+
+    /// The cluster arena behind this view, whose lanes can be compared directly.
+    fn cluster_arena(&self) -> Option<&ClusterArena> {
+        None
+    }
+}
+
+/// The run and its source facts must come from the same prepared owner.
+pub(crate) struct RunCanonicalSubject<'a> {
+    pub view: &'a dyn CanonicalClusterView,
+    pub run: LayoutRun,
+    pub input: RunCanonicalInput<'a>,
+}
+
+/// Candidate-only source-coordinate proof, reused across preparations without dropping capacity.
+#[derive(Default)]
+pub(crate) struct LayoutDirtyRanges {
+    pub ranges: Vec<core::ops::Range<u32>>,
+    pub valid: bool,
+}
+
+impl LayoutDirtyRanges {
+    pub fn clear(&mut self) {
+        self.ranges.clear();
+        self.valid = false;
+    }
+
+    fn record(&mut self, range: core::ops::Range<u32>) -> Result<(), EngineError> {
+        if let Some(last) = self.ranges.last_mut()
+            && last.end == range.start
+        {
+            last.end = range.end;
+        } else {
+            self.ranges
+                .try_reserve_cold(1)
+                .map_err(|_| EngineError::ResultTooLarge)?;
+            self.ranges.push(range);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct RunCanonicalInput<'a> {
     pub text: &'a [u16],
@@ -155,82 +288,11 @@ impl LayoutRunArena {
 
     fn push(&mut self, run: LayoutRun) -> Result<(), EngineError> {
         self.runs
-            .try_reserve(1)
+            .try_reserve_cold(1)
             .map_err(|_| EngineError::ResultTooLarge)?;
         self.runs.push(run);
         Ok(())
     }
-}
-
-fn summarize_unit_chunks(
-    units: &[i64],
-    flags: &[u8],
-    chunk_advance_sums: &mut Vec<i64>,
-    chunk_auxiliary_sums: &mut Vec<i64>,
-    chunk_flags_or: &mut Vec<u8>,
-) {
-    for (advances, flags) in units.chunks(LAYOUT_CHUNK).zip(flags.chunks(LAYOUT_CHUNK)) {
-        let advance_sum = sum_advance_units(advances);
-        let mut space_sum = 0_i64;
-        let mut flags_or = 0_u8;
-        for (advance, flag) in advances.iter().zip(flags) {
-            space_sum =
-                space_sum.saturating_add(*advance & -i64::from((*flag & CLUSTER_SPACE) >> 4));
-            flags_or |= *flag & CHUNK_SUMMARY_FLAGS;
-            flags_or |= CHUNK_NEGATIVE_ADVANCE * u8::from(*advance < 0);
-        }
-        // Flags tag this auxiliary as a space sum or a negative space-free maximum prefix;
-        // ordinary chunks keep zero so the summary needs no additional lane.
-        let auxiliary_sum =
-            if flags_or & (CHUNK_NEGATIVE_ADVANCE | CLUSTER_SPACE) == CHUNK_NEGATIVE_ADVANCE {
-                let mut prefix = 0_i64;
-                let mut maximum = 0_i64;
-                for &advance in advances {
-                    // A chunk contains at most 64 values bounded to +/-2^53, so
-                    // this exact prefix remains within +/-2^59.
-                    prefix += advance;
-                    maximum = maximum.max(prefix);
-                }
-                maximum
-            } else {
-                space_sum
-            };
-        chunk_advance_sums.push(advance_sum);
-        chunk_auxiliary_sums.push(auxiliary_sum);
-        chunk_flags_or.push(flags_or);
-    }
-}
-
-#[cfg(all(target_arch = "wasm32", feature = "simd128"))]
-fn sum_advance_units(advances: &[i64]) -> i64 {
-    use core::arch::wasm32::{i64x2_add, i64x2_extract_lane, i64x2_splat, v128, v128_load};
-
-    // A summary contains at most LAYOUT_CHUNK layout-unit values bounded to ±2^53, so every lane
-    // and the final reduction remain within ±2^59 and cannot overflow i64.
-    const ACCUMULATORS: usize = 4;
-    const VALUES_PER_GROUP: usize = ACCUMULATORS * 2;
-    let completed = advances.len() / VALUES_PER_GROUP * VALUES_PER_GROUP;
-    let mut sums = [i64x2_splat(0); ACCUMULATORS];
-    for start in (0..completed).step_by(VALUES_PER_GROUP) {
-        for (accumulator, sum) in sums.iter_mut().enumerate() {
-            // SAFETY: `completed` contains only complete eight-value groups.
-            let values = unsafe {
-                v128_load(
-                    advances
-                        .as_ptr()
-                        .add(start + accumulator * 2)
-                        .cast::<v128>(),
-                )
-            };
-            *sum = i64x2_add(*sum, values);
-        }
-    }
-    let vector_sum = sums.into_iter().fold(0_i64, |total, sum| {
-        total + i64x2_extract_lane::<0>(sum) + i64x2_extract_lane::<1>(sum)
-    });
-    advances[completed..]
-        .iter()
-        .fold(vector_sum, |total, advance| total + *advance)
 }
 
 #[cfg(not(all(target_arch = "wasm32", feature = "simd128")))]
@@ -304,6 +366,85 @@ pub(crate) struct ClusterArena {
     pub(super) ltr: bool,
     pub(super) layout_runs: LayoutRunArena,
     pub(super) run_local: RunLocalArena,
+    /// Build scratch: what each shaped run scales its clusters by.
+    pub(super) run_scales: Vec<build::RunScale>,
+    /// How these clusters pair with the previous arena's by stable text id, kept from glyph
+    /// identity assignment for the lane comparison that follows it while `aligned`.
+    pub(super) alignment: Vec<diff::Segment>,
+    pub(super) aligned: bool,
+    /// Which clusters differ from the arena this one replaces; see `ClusterChanges`.
+    pub(super) changes: ClusterChanges,
+    /// The clusters the last build spliced, until run-local geometry reads it.
+    pub(super) run_local_splice: Option<super::run_local_paragraph::RunLocalSplice>,
+    /// What the last build spliced, until the revision pass reads it.
+    pub(super) spliced: Option<diff::Spliced>,
+}
+
+impl CanonicalClusterView for ClusterArena {
+    fn cluster_count(&self) -> usize {
+        self.starts.len()
+    }
+
+    fn identity_cluster_count(&self) -> usize {
+        self.stable_ids.len()
+    }
+
+    fn stable_text_id(&self, index: usize) -> Option<u32> {
+        self.stable_ids.get(index).copied()
+    }
+
+    fn glyph_span(&self, index: usize) -> Option<(u32, u32)> {
+        Some((
+            *self.glyph_starts.get(index)?,
+            *self.glyph_counts.get(index)?,
+        ))
+    }
+
+    fn stable_glyph_id(&self, index: usize) -> Option<u32> {
+        self.glyph_stable_ids.get(index).copied()
+    }
+
+    fn cluster(&self, index: usize) -> Option<CanonicalCluster> {
+        Some(CanonicalCluster {
+            text_start: *self.starts.get(index)?,
+            text_end: *self.ends.get(index)?,
+            stable_text_id: *self.stable_ids.get(index)?,
+            glyph_start: *self.glyph_starts.get(index)?,
+            glyph_count: *self.glyph_counts.get(index)?,
+            advance: *self.advances.get(index)?,
+            advance_units: *self.advance_units.get(index)?,
+            units_per_em: *self.units_per_em.get(index)?,
+            flags: *self.flags.get(index)?,
+            style_index: *self.style_indexes.get(index)?,
+            source_run: *self.source_runs.get(index)?,
+            font_handle: *self.font_handles.get(index)?,
+            shaped: *self.shaped.get(index)?,
+            unsafe_before: *self.unsafe_before.get(index)?,
+        })
+    }
+
+    fn glyph(&self, index: usize) -> Option<CanonicalGlyph> {
+        Some(CanonicalGlyph {
+            stable_id: *self.glyph_stable_ids.get(index)?,
+            glyph_id: *self.glyph_ids.get(index)?,
+            x_advance: *self.glyph_x_advances.get(index)?,
+            x_offset: *self.glyph_x_offsets.get(index)?,
+            y_offset: *self.glyph_y_offsets.get(index)?,
+            flags: *self.glyph_shape_flags.get(index)?,
+        })
+    }
+
+    fn layout_run_count(&self) -> usize {
+        self.layout_runs.runs.len()
+    }
+
+    fn layout_run(&self, index: usize) -> Option<LayoutRun> {
+        self.layout_runs.runs.get(index).copied()
+    }
+
+    fn cluster_arena(&self) -> Option<&ClusterArena> {
+        Some(self)
+    }
 }
 
 pub(crate) struct ClusterBuildInput<'a> {
@@ -386,11 +527,27 @@ impl ClusterArena {
         slots.flatten().for_each(|slot| slot.set(None));
     }
 
+    /// Builds every lane from the shaped paragraph. Run-local ink is left to the next
+    /// geometry rebuild; `build_with_ink`, which the engine calls, fills it here.
+    #[cfg(test)]
     pub(crate) fn build(
         &mut self,
         input: ClusterBuildInput<'_>,
         metrics_for: impl Fn(u32) -> Option<FontMetrics>,
     ) -> Result<(), EngineError> {
+        self.build_with_ink(input, metrics_for, |_| None)
+    }
+
+    /// `build`, and the font-unit ink of every glyph beside the glyph stream, so the geometry
+    /// rebuild that follows asks no font. `ink_for` is asked once per stretch of clusters one
+    /// font owns.
+    pub(crate) fn build_with_ink<'ink>(
+        &mut self,
+        input: ClusterBuildInput<'_>,
+        metrics_for: impl Fn(u32) -> Option<FontMetrics>,
+        ink_for: impl Fn(u32) -> Option<FontInkTable<'ink>>,
+    ) -> Result<(), EngineError> {
+        let _clock = StageClock::start();
         let ClusterBuildInput {
             text,
             text_unit_ids,
@@ -407,830 +564,26 @@ impl ClusterArena {
         let boundaries = unicode.grapheme_boundaries();
         let count = boundaries.len().saturating_sub(1);
         self.reserve(text.len().max(count))?;
-        let mut style_index = 0usize;
-        for boundaries in boundaries.windows(2) {
-            let start = boundaries[0];
-            let end = boundaries[1];
-            while styles
-                .get(style_index)
-                .is_some_and(|style| style.text_end <= start)
-            {
-                style_index += 1;
-            }
-            let style = styles.get(style_index).ok_or(EngineError::InvalidRequest)?;
-            // A resolved segment is the merge of every style covering the same run of text, so no
-            // single style id owns the boundary that lands inside this cluster. The paragraph the
-            // per-paragraph loop attaches is the whole attribution this cause carries.
-            if style.text_start > start || style.text_end < end {
-                return Err(EngineError::StyleSplitsCluster(FrameFault::default()));
-            }
-            let hard_break = is_hard_break(text, start)?;
-            let space = text.get(start as usize) == Some(&0x20);
-            let word_spacing = if space { style.style.word_spacing } else { 0.0 };
-            self.starts.push(start);
-            self.ends.push(end);
-            self.advances.push(if hard_break {
-                0.0
-            } else {
-                f64::from(style.style.letter_spacing + word_spacing)
-            });
-            self.flags.push(match (hard_break, space) {
-                (true, _) => CLUSTER_HARD_BREAK,
-                (false, true) => CLUSTER_SPACE,
-                (false, false) => 0,
-            });
-            self.units_per_em.push(0.0);
-            self.style_indexes
-                .push(u32::try_from(style_index).map_err(|_| EngineError::ResultTooLarge)?);
-            self.source_runs.push(NO_SOURCE_RUN);
-            self.binding_handles.push(0);
-            self.font_handles.push(0);
-            self.stable_ids.push(
-                *text_unit_ids
-                    .get(usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?)
-                    .ok_or(EngineError::InvalidRequest)?,
-            );
-            self.glyph_starts.push(0);
-            self.glyph_counts.push(0);
-            self.shaped.push(0);
-            self.unsafe_before.push(0);
-        }
+        self.build_headers(text, text_unit_ids, boundaries, styles)?;
         self.build_index(text.len())?;
-        self.aggregate_shape(runs, shape, metrics_for)?;
+        self.run_local
+            .ink
+            .reset(shape.glyph_ids.len())
+            .map_err(|_| EngineError::ResultTooLarge)?;
+        let scope = build::ShapeScope {
+            clusters: 0..count,
+            source_runs: None,
+            glyph_base: 0,
+        };
+        if self.aggregate_shape(runs, shape, scope, metrics_for, ink_for)? {
+            self.run_local.keep_ink();
+        }
         self.rebuild_layout_runs_for_shaping(runs)?;
         self.apply_break_flags(unicode)?;
         self.refresh_layout_units()?;
+        #[cfg(test)]
+        super::work_attribution::record(|work| work.cluster_full_builds += 1);
         Ok(())
-    }
-
-    pub(crate) fn rebuild_source_run_if_topology_is_stable(
-        &mut self,
-        previous: &Self,
-        input: ClusterBuildInput<'_>,
-        source_run: u32,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-    ) -> Result<Option<(usize, usize)>, EngineError> {
-        let ClusterBuildInput {
-            text,
-            text_unit_ids,
-            unicode,
-            styles,
-            runs,
-            shape,
-        } = input;
-        let boundaries = unicode.grapheme_boundaries();
-        if text.len() != text_unit_ids.len()
-            || text_unit_ids.contains(&0)
-            || previous.index_at.len() != text.len().saturating_add(1)
-            || boundaries.len().saturating_sub(1) != previous.starts.len()
-            || boundaries
-                .windows(2)
-                .zip(&previous.starts)
-                .any(|(pair, start)| pair[0] != *start)
-            || boundaries
-                .windows(2)
-                .zip(&previous.ends)
-                .any(|(pair, end)| pair[1] != *end)
-            || shape.glyph_ids.len() != previous.glyph_ids.len()
-            || [
-                shape.clusters.len(),
-                shape.x_advances.len(),
-                shape.y_advances.len(),
-                shape.x_offsets.len(),
-                shape.y_offsets.len(),
-                shape.glyph_flags.len(),
-            ]
-            .iter()
-            .any(|length| *length != shape.glyph_ids.len())
-        {
-            return Ok(None);
-        }
-        let source_index = usize::try_from(source_run).map_err(|_| EngineError::InvalidRequest)?;
-        let source = *runs.get(source_index).ok_or(EngineError::InvalidRequest)?;
-        let cluster_start = previous
-            .starts
-            .binary_search(&source.text_start)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let cluster_end = previous
-            .ends
-            .binary_search(&source.text_end)
-            .map(|index| index + 1)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        if cluster_start >= cluster_end
-            || shape.runs.iter().any(|run| {
-                let start = usize::try_from(run.glyph_start).ok();
-                let end = start.and_then(|start| {
-                    usize::try_from(run.glyph_count)
-                        .ok()
-                        .and_then(|count| start.checked_add(count))
-                });
-                start.is_none()
-                    || end.is_none()
-                    || end.is_some_and(|end| end > shape.glyph_ids.len())
-            })
-        {
-            return Ok(None);
-        }
-        self.copy_from(previous)?;
-        self.ltr = all_ltr(runs);
-        for cluster in cluster_start..cluster_end {
-            let start = self.starts[cluster];
-            let end = self.ends[cluster];
-            let style_index = usize::try_from(self.style_indexes[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let style = styles.get(style_index).ok_or(EngineError::InvalidRequest)?;
-            if style.text_start > start || style.text_end < end {
-                self.clear();
-                return Ok(None);
-            }
-            let hard_break = is_hard_break(text, start)?;
-            let space = text.get(start as usize) == Some(&0x20);
-            let word_spacing = if space { style.style.word_spacing } else { 0.0 };
-            self.advances[cluster] = if hard_break {
-                0.0
-            } else {
-                f64::from(style.style.letter_spacing + word_spacing)
-            };
-            self.flags[cluster] = match (hard_break, space) {
-                (true, _) => CLUSTER_HARD_BREAK,
-                (false, true) => CLUSTER_SPACE,
-                (false, false) => 0,
-            };
-            self.units_per_em[cluster] = 0.0;
-            self.source_runs[cluster] = NO_SOURCE_RUN;
-            self.binding_handles[cluster] = 0;
-            self.font_handles[cluster] = 0;
-            self.stable_ids[cluster] = *text_unit_ids
-                .get(usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?)
-                .ok_or(EngineError::InvalidRequest)?;
-            self.glyph_counts[cluster] = 0;
-            self.shaped[cluster] = 0;
-            self.unsafe_before[cluster] = 0;
-        }
-        for shaped_run in shape.runs.iter().filter(|run| run.source_run == source_run) {
-            let metrics = metrics_for(shaped_run.font_handle)
-                .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-            if metrics.units_per_em == 0 {
-                return Err(EngineError::InvalidRequest);
-            }
-            let scale = f64::from(source.style.font_size) / f64::from(metrics.units_per_em);
-            let glyph_start =
-                usize::try_from(shaped_run.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-            let glyph_end = glyph_start
-                .checked_add(
-                    usize::try_from(shaped_run.glyph_count)
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .ok_or(EngineError::InvalidRequest)?;
-            for glyph in glyph_start..glyph_end {
-                let cluster = self.cluster_at(shape.clusters[glyph])?;
-                if cluster < cluster_start || cluster >= cluster_end {
-                    return Err(EngineError::InvalidRequest);
-                }
-                self.assign_cluster_ownership(cluster, *shaped_run)?;
-                self.shaped[cluster] = 1;
-                self.glyph_counts[cluster] = self.glyph_counts[cluster]
-                    .checked_add(1)
-                    .ok_or(EngineError::ResultTooLarge)?;
-                self.unsafe_before[cluster] |=
-                    u8::from(shape.glyph_flags[glyph] & GLYPH_UNSAFE_TO_BREAK != 0);
-                self.advances[cluster] += f64::from(shape.x_advances[glyph].unsigned_abs()) * scale;
-                self.units_per_em[cluster] = f64::from(metrics.units_per_em);
-            }
-        }
-        for shaped_run in shape.runs.iter().filter(|run| run.source_run == source_run) {
-            let metrics = metrics_for(shaped_run.font_handle)
-                .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-            self.fill_glyphless_run_ownership(
-                runs,
-                *shaped_run,
-                f64::from(metrics.units_per_em),
-                cluster_start,
-                cluster_end,
-            )?;
-        }
-        let adjacency_start = usize::try_from(previous.glyph_starts[cluster_start])
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let adjacency_end = usize::try_from(previous.glyph_starts[cluster_end - 1])
-            .ok()
-            .and_then(|start| {
-                usize::try_from(previous.glyph_counts[cluster_end - 1])
-                    .ok()
-                    .and_then(|count| start.checked_add(count))
-            })
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut cursor = adjacency_start;
-        for cluster in cluster_start..cluster_end {
-            self.glyph_starts[cluster] =
-                u32::try_from(cursor).map_err(|_| EngineError::ResultTooLarge)?;
-            cursor = cursor
-                .checked_add(
-                    usize::try_from(self.glyph_counts[cluster])
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .ok_or(EngineError::ResultTooLarge)?;
-            self.glyph_counts[cluster] = 0;
-        }
-        if cursor != adjacency_end {
-            self.clear();
-            return Ok(None);
-        }
-        for shaped_run in shape.runs.iter().filter(|run| run.source_run == source_run) {
-            let glyph_start =
-                usize::try_from(shaped_run.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-            let glyph_end = glyph_start
-                .checked_add(
-                    usize::try_from(shaped_run.glyph_count)
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .ok_or(EngineError::InvalidRequest)?;
-            for glyph in glyph_start..glyph_end {
-                let cluster = self.cluster_at(shape.clusters[glyph])?;
-                let ordinal = usize::try_from(self.glyph_counts[cluster])
-                    .map_err(|_| EngineError::InvalidRequest)?;
-                let destination = usize::try_from(self.glyph_starts[cluster])
-                    .ok()
-                    .and_then(|start| start.checked_add(ordinal))
-                    .ok_or(EngineError::ResultTooLarge)?;
-                self.glyph_ids[destination] = shape.glyph_ids[glyph];
-                self.glyph_clusters[destination] = shape.clusters[glyph];
-                self.glyph_x_advances[destination] = shape.x_advances[glyph];
-                self.glyph_x_offsets[destination] = shape.x_offsets[glyph];
-                self.glyph_y_offsets[destination] = shape.y_offsets[glyph];
-                self.glyph_shape_flags[destination] = shape.glyph_flags[glyph];
-                self.glyph_counts[cluster] = self.glyph_counts[cluster]
-                    .checked_add(1)
-                    .ok_or(EngineError::ResultTooLarge)?;
-            }
-        }
-        for cluster in cluster_start..cluster_end {
-            if self.shaped[cluster] != 0 && self.unsafe_before[cluster] == 0 {
-                self.flags[cluster] |= CLUSTER_SAFE_BEFORE;
-            }
-        }
-        self.rebuild_layout_runs_for_shaping(runs)?;
-        if cluster_start > 0 {
-            self.flags[cluster_start - 1] &= !(CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION);
-        }
-        for line_break in unicode.line_breaks() {
-            let Some(preceding) = self.break_target(line_break.position, line_break.required)
-            else {
-                continue;
-            };
-            if preceding < cluster_start.saturating_sub(1) || preceding >= cluster_end {
-                continue;
-            }
-            if line_break.required {
-                self.flags[preceding] |= CLUSTER_REQUIRED_BREAK;
-            } else {
-                self.mark_optional_break(preceding);
-            }
-        }
-        // A correction reshapes an island plus SHAPING_CONTEXT clusters either side of its boundary.
-        let first = self.island(cluster_start.max(1) - 1).0;
-        let last = self.island(cluster_end.min(self.starts.len() - 1)).1;
-        self.reset_break_corrections(
-            first.saturating_sub(SHAPING_CONTEXT),
-            last + SHAPING_CONTEXT,
-        );
-        self.refresh_layout_units()?;
-        Ok(Some((cluster_start, cluster_end)))
-    }
-
-    /// Re-derives the F16.16 advance stream from the f64 advances. Both public build
-    /// paths end here, so the streams can never disagree outside the rounding
-    /// contract.
-    pub(crate) fn refresh_layout_units(&mut self) -> Result<(), EngineError> {
-        self.advance_units.clear();
-        reserve(&mut self.advance_units, self.advances.len())?;
-        self.advance_units.extend(
-            self.advances
-                .iter()
-                .map(|advance| super::layout_units::layout_units_from_scaled(*advance)),
-        );
-        // Chunk-64 summaries (D-245): per 64-cluster chunk, the total advance, the
-        // tagged auxiliary described on `chunk_auxiliary_sums`, and the OR of every
-        // cluster flag plus summary-only markers.
-        // The fit skips whole fitting chunks through these sums — exact, because
-        // integer addition is associative — and resolves the last break position
-        // inside a chunk only when a break is actually needed. The tail chunk is
-        // summarized too; consumers gate on full-chunk availability themselves.
-        let chunk_count = self.advance_units.len().div_ceil(LAYOUT_CHUNK);
-        self.chunk_advance_sums.clear();
-        self.chunk_auxiliary_sums.clear();
-        self.chunk_flags_or.clear();
-        reserve(&mut self.chunk_advance_sums, chunk_count)?;
-        reserve(&mut self.chunk_auxiliary_sums, chunk_count)?;
-        reserve(&mut self.chunk_flags_or, chunk_count)?;
-        summarize_unit_chunks(
-            &self.advance_units,
-            &self.flags,
-            &mut self.chunk_advance_sums,
-            &mut self.chunk_auxiliary_sums,
-            &mut self.chunk_flags_or,
-        );
-        self.word_breaks.clear();
-        self.word_sidecar_mode = WordSidecarMode::Unbuilt;
-        self.placement_segment_anchors.clear();
-        Ok(())
-    }
-
-    /// Derives the word-root sidecar used by wrapping and stable placement segments.
-    /// Width-only reflow reuses the selected representation without another scan.
-    pub(crate) fn ensure_word_breaks(&mut self) -> Result<(), EngineError> {
-        if self.word_sidecar_mode != WordSidecarMode::Unbuilt {
-            return Ok(());
-        }
-        self.word_breaks.clear();
-        // Below one chunk, scalar composition is cheaper than allocating a sidecar.
-        if self.flags.len() < LAYOUT_CHUNK {
-            self.word_sidecar_mode = WordSidecarMode::Short;
-            return Ok(());
-        }
-        let mut opportunity_count = 0usize;
-        for &flags in &self.flags {
-            opportunity_count += usize::from(
-                flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0,
-            );
-        }
-        // Dense break streams stay on chunk/scalar composition; sparse records would rival the
-        // source lanes, while negative-prefix summaries preserve first-overflow semantics.
-        if opportunity_count.saturating_mul(2) >= self.flags.len() {
-            self.word_sidecar_mode = WordSidecarMode::Dense;
-            return Ok(());
-        }
-        reserve(&mut self.word_breaks, opportunity_count.saturating_add(1))?;
-        let mut advance_units = 0_i64;
-        let mut space_units = 0_i64;
-        for (index, (&advance, &flags)) in self.advance_units.iter().zip(&self.flags).enumerate() {
-            advance_units = advance_units.saturating_add(advance);
-            if flags & CLUSTER_SPACE != 0 {
-                space_units = space_units.saturating_add(advance);
-            }
-            if flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0 {
-                let Ok(segment_advance) = i32::try_from(advance_units) else {
-                    self.word_breaks.clear();
-                    self.word_sidecar_mode = WordSidecarMode::Overflow;
-                    return Ok(());
-                };
-                let Ok(segment_space) = i32::try_from(space_units) else {
-                    self.word_breaks.clear();
-                    self.word_sidecar_mode = WordSidecarMode::Overflow;
-                    return Ok(());
-                };
-                self.word_breaks.push(WordBreakRecord {
-                    cluster_end: u32::try_from(index + 1)
-                        .map_err(|_| EngineError::ResultTooLarge)?,
-                    advance_units: segment_advance,
-                    space_units: segment_space,
-                });
-                advance_units = 0;
-                space_units = 0;
-            }
-        }
-        let count = self.advance_units.len();
-        if count > 0
-            && self
-                .word_breaks
-                .last()
-                .is_none_or(|record| record.cluster_end as usize != count)
-        {
-            let Ok(segment_advance) = i32::try_from(advance_units) else {
-                self.word_breaks.clear();
-                self.word_sidecar_mode = WordSidecarMode::Overflow;
-                return Ok(());
-            };
-            let Ok(segment_space) = i32::try_from(space_units) else {
-                self.word_breaks.clear();
-                self.word_sidecar_mode = WordSidecarMode::Overflow;
-                return Ok(());
-            };
-            self.word_breaks.push(WordBreakRecord {
-                cluster_end: u32::try_from(count).map_err(|_| EngineError::ResultTooLarge)?,
-                advance_units: segment_advance,
-                space_units: segment_space,
-            });
-        }
-        self.word_sidecar_mode = WordSidecarMode::Sparse;
-        Ok(())
-    }
-
-    pub(crate) fn ensure_placement_segment_anchors(&mut self) -> Result<(), EngineError> {
-        if self.placement_segment_anchors.len() == self.starts.len() {
-            return Ok(());
-        }
-        if self.word_sidecar_mode == WordSidecarMode::Unbuilt {
-            return Err(EngineError::InvalidRequest);
-        }
-        self.placement_segment_anchors.clear();
-        reserve(&mut self.placement_segment_anchors, self.starts.len())?;
-        let mut covered = 0usize;
-        for run in &self.layout_runs.runs {
-            let run_start =
-                usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-            let run_end =
-                usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-            if run_start != covered || run_start >= run_end || run_end > self.starts.len() {
-                return Err(EngineError::InvalidRequest);
-            }
-            let run_anchor = *self
-                .stable_ids
-                .get(run_start)
-                .filter(|anchor| **anchor != 0)
-                .ok_or(EngineError::InvalidRequest)?;
-            let mut word_anchor = run_anchor;
-            for cluster in run_start..run_end {
-                let hard_break = self.flags[cluster] & CLUSTER_HARD_BREAK != 0
-                    && self.glyph_counts[cluster] == 0;
-                let anchor = if hard_break {
-                    self.stable_ids[cluster]
-                } else if self.word_sidecar_mode == WordSidecarMode::Dense {
-                    run_anchor
-                } else {
-                    word_anchor
-                };
-                if anchor == 0 {
-                    return Err(EngineError::InvalidRequest);
-                }
-                self.placement_segment_anchors.push(anchor);
-                if self.word_sidecar_mode != WordSidecarMode::Dense
-                    && self.flags[cluster]
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
-                    && cluster + 1 < run_end
-                {
-                    word_anchor = self.stable_ids[cluster + 1];
-                }
-            }
-            covered = run_end;
-        }
-        (covered == self.starts.len())
-            .then_some(())
-            .ok_or(EngineError::InvalidRequest)
-    }
-
-    /// Derives minimum-content and maximum-content inline extents from one scan over
-    /// the cluster arena, mirroring `line_composition`'s own break decisions so the
-    /// published intrinsics agree with what a zero-width and an unconstrained probe
-    /// would measure — without paying either probe.
-    ///
-    /// - `max_content_width`: the widest run between forced breaks (`REQUIRED_BREAK`
-    ///   or `HARD_BREAK`), with trailing spaces trimmed the way line ends trim them.
-    /// - `min_content_width`: the widest run that remains when soft breaks are also
-    ///   taken under `wrap`: after clusters flagged `ALLOWED_BREAK` for word wrap,
-    ///   before every `SAFE_BEFORE` boundary for character wrap, never under none.
-    ///
-    /// Widths come from the paragraph shaping, uncorrected at unsafe-to-break
-    /// boundaries, like Blink's fast min-content path; line layout is exact at the
-    /// breaks it takes.
-    pub(crate) fn intrinsic_widths(&self, wrap: u8) -> IntrinsicWidths {
-        let mut min_run = 0.0_f64;
-        let mut max_run = 0.0_f64;
-        let mut space_tail = 0.0_f64;
-        let mut min_content = 0.0_f64;
-        let mut max_content = 0.0_f64;
-        for index in 0..self.starts.len() {
-            let flags = self.flags[index];
-            if flags & (CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0 {
-                // A forced break terminates the segment. A required-break cluster is
-                // still part of its line (the breaker includes its advance); a hard
-                // break is the newline glyph itself and contributes nothing.
-                if flags & CLUSTER_REQUIRED_BREAK != 0 {
-                    let advance = self.advances[index];
-                    min_run += advance;
-                    max_run += advance;
-                    if flags & CLUSTER_SPACE != 0 {
-                        space_tail += advance;
-                    }
-                }
-                min_content = min_content.max(min_run - space_tail);
-                max_content = max_content.max(max_run - space_tail);
-                min_run = 0.0;
-                max_run = 0.0;
-                space_tail = 0.0;
-                continue;
-            }
-            let advance = self.advances[index];
-            min_run += advance;
-            max_run += advance;
-            space_tail = if flags & CLUSTER_SPACE != 0 {
-                space_tail + advance
-            } else {
-                0.0
-            };
-            // An unsafe break no space precedes may be refused by the fitter, so it is no opportunity here.
-            let can_break_after = match wrap {
-                WRAP_WORD => {
-                    flags & CLUSTER_ALLOWED_BREAK != 0
-                        && flags & (CLUSTER_BREAK_CORRECTION | CLUSTER_SPACE)
-                            != CLUSTER_BREAK_CORRECTION
-                }
-                WRAP_CHARACTER => {
-                    index + 1 == self.starts.len()
-                        || self.flags[index + 1] & CLUSTER_SAFE_BEFORE != 0
-                }
-                WRAP_NONE => false,
-                _ => false,
-            };
-            if can_break_after {
-                min_content = min_content.max(min_run - space_tail);
-                min_run = 0.0;
-                space_tail = 0.0;
-            }
-        }
-        min_content = min_content.max(min_run - space_tail);
-        max_content = max_content.max(max_run - space_tail);
-        IntrinsicWidths {
-            min_content_width: min_content.max(0.0),
-            max_content_width: max_content.max(0.0),
-        }
-    }
-
-    fn copy_from(&mut self, source: &Self) -> Result<(), EngineError> {
-        self.clear();
-        self.reserve(source.starts.len())?;
-        reserve(&mut self.glyph_ids, source.glyph_ids.len())?;
-        reserve(&mut self.glyph_clusters, source.glyph_clusters.len())?;
-        reserve(&mut self.glyph_x_advances, source.glyph_x_advances.len())?;
-        reserve(&mut self.glyph_x_offsets, source.glyph_x_offsets.len())?;
-        reserve(&mut self.glyph_y_offsets, source.glyph_y_offsets.len())?;
-        reserve(&mut self.glyph_shape_flags, source.glyph_shape_flags.len())?;
-        reserve(&mut self.glyph_stable_ids, source.glyph_stable_ids.len())?;
-        reserve(&mut self.index_at, source.index_at.len())?;
-        macro_rules! copy_lane {
-            ($field:ident) => {
-                self.$field.extend_from_slice(&source.$field);
-            };
-        }
-        copy_lane!(starts);
-        copy_lane!(ends);
-        copy_lane!(advances);
-        copy_lane!(units_per_em);
-        copy_lane!(flags);
-        copy_lane!(style_indexes);
-        copy_lane!(source_runs);
-        copy_lane!(binding_handles);
-        copy_lane!(font_handles);
-        copy_lane!(stable_ids);
-        copy_lane!(glyph_starts);
-        copy_lane!(glyph_counts);
-        copy_lane!(glyph_ids);
-        copy_lane!(glyph_clusters);
-        copy_lane!(glyph_x_advances);
-        copy_lane!(glyph_x_offsets);
-        copy_lane!(glyph_y_offsets);
-        copy_lane!(glyph_shape_flags);
-        copy_lane!(glyph_stable_ids);
-        copy_lane!(index_at);
-        copy_lane!(shaped);
-        copy_lane!(unsafe_before);
-        copy_lane!(break_corrections);
-        self.ltr = source.ltr;
-        self.layout_runs.reserve(source.layout_runs.runs.len())?;
-        self.layout_runs
-            .runs
-            .extend_from_slice(&source.layout_runs.runs);
-        Ok(())
-    }
-
-    /// Metric-only restyle over a retained shape: copies the previous arena and
-    /// re-derives the advance lanes from the adjacency stream under the CURRENT
-    /// styles — no topology walk, no scatter, no registry resolution, and the
-    /// stable glyph identities carry over verbatim. The aggregation replays the
-    /// full build exactly: same accumulation order (adjacency order preserves
-    /// per-cluster shaping order), same expressions, so the result is
-    /// bit-identical to a cold build under the new styles. Returns `Ok(None)`
-    /// when the previous arena cannot prove the styles still align, and the
-    /// caller falls back to the full build.
-    pub(crate) fn refresh_scales_from_stream(
-        &mut self,
-        previous: &Self,
-        styles: &[StyleSegment],
-    ) -> Result<Option<()>, EngineError> {
-        self.copy_from(previous)?;
-        let stream_len = self.glyph_ids.len();
-        if self.glyph_x_advances.len() != stream_len {
-            self.clear();
-            return Ok(None);
-        }
-        for cluster in 0..self.starts.len() {
-            let style_index = usize::try_from(self.style_indexes[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let Some(segment) = styles.get(style_index) else {
-                self.clear();
-                return Ok(None);
-            };
-            if segment.text_start > self.starts[cluster] || segment.text_end < self.ends[cluster] {
-                self.clear();
-                return Ok(None);
-            }
-            let flags = self.flags[cluster];
-            let word_spacing = if flags & CLUSTER_SPACE != 0 {
-                segment.style.word_spacing
-            } else {
-                0.0
-            };
-            let mut advance = if flags & CLUSTER_HARD_BREAK != 0 {
-                0.0
-            } else {
-                f64::from(segment.style.letter_spacing + word_spacing)
-            };
-            let glyph_start = usize::try_from(self.glyph_starts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let glyph_end = glyph_start
-                .checked_add(
-                    usize::try_from(self.glyph_counts[cluster])
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .ok_or(EngineError::InvalidRequest)?;
-            if glyph_end > stream_len {
-                self.clear();
-                return Ok(None);
-            }
-            if glyph_end > glyph_start {
-                let units_per_em = self.units_per_em[cluster];
-                if units_per_em == 0.0 {
-                    self.clear();
-                    return Ok(None);
-                }
-                let scale = f64::from(segment.style.font_size) / units_per_em;
-                for adjacency in glyph_start..glyph_end {
-                    advance += f64::from(self.glyph_x_advances[adjacency].unsigned_abs()) * scale;
-                }
-            }
-            self.advances[cluster] = advance;
-        }
-        self.reset_break_corrections(0, self.starts.len());
-        self.refresh_layout_units()?;
-        Ok(Some(()))
-    }
-
-    pub(crate) fn assign_stable_glyph_ids_in_range(
-        &mut self,
-        previous: &Self,
-        cluster_start: usize,
-        cluster_end: usize,
-        index: &mut IdentityIndex,
-        next_id: &mut u32,
-    ) -> Result<(), EngineError> {
-        index
-            .prepare(cluster_end.saturating_sub(cluster_start))
-            .map_err(identity_index_error)?;
-        for cluster in cluster_start..cluster_end {
-            index
-                .insert(
-                    previous.stable_ids[cluster],
-                    u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .map_err(identity_index_error)?;
-        }
-        *next_id = (*next_id).max(1);
-        for cluster in cluster_start..cluster_end {
-            let new_start = usize::try_from(self.glyph_starts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let new_count = usize::try_from(self.glyph_counts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let previous_cluster = index
-                .get(self.stable_ids[cluster])
-                .and_then(|value| usize::try_from(value).ok());
-            let previous_start = previous_cluster
-                .and_then(|cluster| previous.glyph_starts.get(cluster))
-                .copied()
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(0);
-            let previous_count = previous_cluster
-                .and_then(|cluster| previous.glyph_counts.get(cluster))
-                .copied()
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(0);
-            for ordinal in 0..new_count {
-                self.glyph_stable_ids[new_start + ordinal] = if ordinal < previous_count {
-                    previous.glyph_stable_ids[previous_start + ordinal]
-                } else {
-                    let allocated = *next_id;
-                    *next_id = next_id.checked_add(1).ok_or(EngineError::ResultTooLarge)?;
-                    allocated
-                };
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn assign_stable_glyph_ids(
-        &mut self,
-        previous: &Self,
-        index: &mut IdentityIndex,
-        next_id: &mut u32,
-    ) -> Result<(), EngineError> {
-        index
-            .prepare(previous.stable_ids.len())
-            .map_err(identity_index_error)?;
-        for (cluster, &stable_id) in previous.stable_ids.iter().enumerate() {
-            index
-                .insert(
-                    stable_id,
-                    u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .map_err(identity_index_error)?;
-        }
-        reserve(&mut self.glyph_stable_ids, self.glyph_ids.len())?;
-        self.glyph_stable_ids.resize(self.glyph_ids.len(), 0);
-        *next_id = (*next_id).max(1);
-        for cluster in 0..self.stable_ids.len() {
-            let new_start = usize::try_from(self.glyph_starts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let new_count = usize::try_from(self.glyph_counts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let previous_cluster = index
-                .get(self.stable_ids[cluster])
-                .and_then(|value| usize::try_from(value).ok());
-            let previous_start = previous_cluster
-                .and_then(|cluster| previous.glyph_starts.get(cluster))
-                .copied()
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(0);
-            let previous_count = previous_cluster
-                .and_then(|cluster| previous.glyph_counts.get(cluster))
-                .copied()
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or(0);
-            for ordinal in 0..new_count {
-                let stable_id = if ordinal < previous_count {
-                    *previous
-                        .glyph_stable_ids
-                        .get(previous_start + ordinal)
-                        .filter(|id| **id != 0)
-                        .ok_or(EngineError::InvalidRequest)?
-                } else {
-                    let allocated = *next_id;
-                    *next_id = next_id.checked_add(1).ok_or(EngineError::ResultTooLarge)?;
-                    allocated
-                };
-                *self
-                    .glyph_stable_ids
-                    .get_mut(new_start + ordinal)
-                    .ok_or(EngineError::InvalidRequest)? = stable_id;
-            }
-        }
-        Ok(())
-    }
-
-    /// Assigns canonical tokens after exact normalized run comparison; changed runs mint revisions.
-    /// Absolute offsets and temporary shaping-run ordinals are traversal cursors, not identity.
-    pub(crate) fn finalize_layout_run_revisions(
-        &mut self,
-        previous: &Self,
-        current: RunCanonicalInput<'_>,
-        committed: RunCanonicalInput<'_>,
-        index: &mut IdentityIndex,
-        next_revision: &mut u32,
-    ) -> Result<(), EngineError> {
-        index
-            .prepare(previous.layout_runs.runs.len())
-            .map_err(identity_index_error)?;
-        for (run_index, run) in previous.layout_runs.runs.iter().copied().enumerate() {
-            let anchor = previous.run_anchor(run)?;
-            index
-                .insert(
-                    anchor,
-                    u32::try_from(run_index).map_err(|_| EngineError::ResultTooLarge)?,
-                )
-                .map_err(identity_index_error)?;
-        }
-
-        for run_index in 0..self.layout_runs.runs.len() {
-            let run = self.layout_runs.runs[run_index];
-            let anchor = self.run_anchor(run)?;
-            let previous_run = index
-                .get(anchor)
-                .and_then(|previous_index| usize::try_from(previous_index).ok())
-                .and_then(|previous_index| previous.layout_runs.runs.get(previous_index).copied());
-            let retained = previous_run
-                .map(|candidate| {
-                    runs_canonically_equal(self, run, current, previous, candidate, committed)
-                })
-                .transpose()?
-                .filter(|equal| *equal)
-                .and_then(|_| previous_run.and_then(|candidate| candidate.canonical_revision));
-            let revision = match retained {
-                Some(revision) => revision,
-                None => RunCanonicalRevision::allocate(next_revision)?,
-            };
-            debug_assert_ne!(revision.get(), 0);
-            self.layout_runs.runs[run_index].canonical_revision = Some(revision);
-        }
-
-        Ok(())
-    }
-
-    fn run_anchor(&self, run: LayoutRun) -> Result<u32, EngineError> {
-        let cluster =
-            usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        self.stable_ids
-            .get(cluster)
-            .copied()
-            .filter(|anchor| *anchor != 0)
-            .ok_or(EngineError::InvalidRequest)
     }
 
     #[inline(never)]
@@ -1271,6 +624,20 @@ impl ClusterArena {
         islands.slots.clear();
         self.layout_runs.clear();
         self.run_local.clear();
+        self.aligned = false;
+        self.changes.reset();
+        self.run_local_splice = None;
+        self.spliced = None;
+        // An arena with no clusters answers like a fresh one, whatever it held before.
+        self.ltr = false;
+    }
+
+    /// Which clusters differ from the arena this one replaced, as of the last
+    /// `finalize_layout_run_revisions`. Nothing in the engine reads it yet: cache retention
+    /// across an edit is bounded by these ranges.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn changes(&self) -> &ClusterChanges {
+        &self.changes
     }
 
     pub(crate) fn layout_runs(&self) -> &[LayoutRun] {
@@ -1290,493 +657,19 @@ impl ClusterArena {
         self.placement_cluster_at(run, direction, cluster)
     }
 
-    pub(crate) fn placement_segment_monotone(
-        &self,
-        run: LayoutRun,
-        direction: u8,
-        cluster: usize,
-        stop_after_space: bool,
-    ) -> Result<(PlacementCluster, usize), EngineError> {
-        let placement = self.placement_cluster_at(run, direction, cluster)?;
-        if direction & 1 != 0 || self.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-            return Ok((placement, cluster + 1));
-        }
-        let run_end = usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        let mut segment_end = cluster + 1;
-        while segment_end < run_end
-            && self.placement_segment_anchors[segment_end] == placement.segment_anchor
-            && (!stop_after_space || self.flags[segment_end - 1] & CLUSTER_SPACE == 0)
-        {
-            segment_end += 1;
-        }
-        let run_start =
-            usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        let block_lane_start = usize::try_from(run.numeric_blocks.cluster_start)
-            .map_err(|_| EngineError::InvalidRequest)?;
-        let block_lane = block_lane_start
-            .checked_add(cluster - run_start)
-            .ok_or(EngineError::ResultTooLarge)?;
-        let block = *self
-            .run_local
-            .cluster_blocks()
-            .get(block_lane)
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut block_end = cluster + 1;
-        while block_end < segment_end
-            && self
-                .run_local
-                .cluster_blocks()
-                .get(block_lane_start + (block_end - run_start))
-                == Some(&block)
-        {
-            block_end += 1;
-        }
-        Ok((placement, block_end))
-    }
-
-    fn placement_cluster_at(
-        &self,
-        run: LayoutRun,
-        direction: u8,
-        cluster: usize,
-    ) -> Result<PlacementCluster, EngineError> {
-        let run_start =
-            usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-        let run_end = usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-        if cluster < run_start
-            || cluster >= run_end
-            || self.word_sidecar_mode == WordSidecarMode::Unbuilt
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        let run_offset = if direction & 1 == 0 {
-            cluster - run_start
-        } else {
-            run_end - cluster - 1
-        };
-        if self.flags[cluster] & CLUSTER_HARD_BREAK != 0 && self.glyph_counts[cluster] == 0 {
-            return Ok(PlacementCluster {
-                segment_anchor: self.stable_ids[cluster],
-                dense: false,
-                numeric_block_ordinal: u32::MAX,
-                block_local_prefix: 0.0,
-                block_anchor_inline: 0.0,
-                block_anchor_block: 0.0,
-            });
-        }
-        let block_lane = usize::try_from(run.numeric_blocks.cluster_start)
-            .map_err(|_| EngineError::InvalidRequest)?
-            .checked_add(run_offset)
-            .ok_or(EngineError::ResultTooLarge)?;
-        let block_index = *self
-            .run_local
-            .cluster_blocks()
-            .get(block_lane)
-            .filter(|index| **index != u32::MAX)
-            .ok_or(EngineError::InvalidRequest)?;
-        let block = *self
-            .run_local
-            .blocks()
-            .get(usize::try_from(block_index).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?;
-        let numeric_block_ordinal = block_index
-            .checked_sub(run.numeric_blocks.start)
-            .filter(|ordinal| *ordinal < run.numeric_blocks.count)
-            .ok_or(EngineError::InvalidRequest)?;
-        let segment_anchor = *self
-            .placement_segment_anchors
-            .get(cluster)
-            .filter(|anchor| **anchor != 0)
-            .ok_or(EngineError::InvalidRequest)?;
-        Ok(PlacementCluster {
-            segment_anchor,
-            dense: self.word_sidecar_mode == WordSidecarMode::Dense,
-            numeric_block_ordinal,
-            block_local_prefix: *self
-                .run_local
-                .cluster_prefixes()
-                .get(block_lane)
-                .ok_or(EngineError::InvalidRequest)?,
-            block_anchor_inline: block.anchor_inline,
-            block_anchor_block: block.anchor_block,
-        })
-    }
-
+    #[cfg(any(test, feature = "stage-bench"))]
     pub(crate) fn rebuild_run_local_geometry(
         &mut self,
         runs: &[ShapingRun],
         styles: &[StyleSegment],
         extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
     ) -> Result<(), EngineError> {
-        for run in &mut self.layout_runs.runs {
-            run.numeric_blocks = NumericBlockSpan::default();
-        }
-        let mut run_local = core::mem::take(&mut self.run_local);
-        run_local.clear();
-        let result = (|| {
-            for run_index in 0..self.layout_runs.runs.len() {
-                let run = self.layout_runs.runs[run_index];
-                let direction = usize::try_from(run.source_run)
-                    .ok()
-                    .and_then(|source| runs.get(source))
-                    .map(|run| run.direction)
-                    .or_else(|| (run.glyph_count == 0).then_some(0))
-                    .ok_or(EngineError::InvalidRequest)?;
-                let start =
-                    usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-                let end =
-                    usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-                let mut writer = run_local.begin_run();
-                if direction & 1 == 0 {
-                    for cluster in start..end {
-                        append_run_local_cluster(&mut writer, self, styles, cluster, extents_for)?;
-                    }
-                } else {
-                    for cluster in (start..end).rev() {
-                        append_run_local_cluster(&mut writer, self, styles, cluster, extents_for)?;
-                    }
-                }
-                self.layout_runs.runs[run_index].numeric_blocks =
-                    writer.finish().map_err(run_local_error)?;
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            run_local.clear();
-            for run in &mut self.layout_runs.runs {
-                run.numeric_blocks = NumericBlockSpan::default();
-            }
-        }
-        self.run_local = run_local;
-        result
+        self.rebuild_run_local_geometry_from(runs, styles, extents_for, None)
     }
 
     #[cfg(test)]
     pub(super) fn rebuild_layout_runs(&mut self) -> Result<(), EngineError> {
         self.rebuild_layout_runs_with(|left, right| left == right)
-    }
-
-    fn rebuild_layout_runs_for_shaping(&mut self, runs: &[ShapingRun]) -> Result<(), EngineError> {
-        self.rebuild_layout_runs_with(|left, right| {
-            match (
-                usize::try_from(left).ok().and_then(|index| runs.get(index)),
-                usize::try_from(right)
-                    .ok()
-                    .and_then(|index| runs.get(index)),
-            ) {
-                (Some(left), Some(right)) => {
-                    left.direction == right.direction
-                        && left.bidi_level == right.bidi_level
-                        && run_layout_compatible(left.style, right.style)
-                }
-                (None, None) => left == NO_SOURCE_RUN && right == NO_SOURCE_RUN,
-                _ => false,
-            }
-        })
-    }
-
-    fn rebuild_layout_runs_with(
-        &mut self,
-        compatible_source_runs: impl Fn(u32, u32) -> bool,
-    ) -> Result<(), EngineError> {
-        self.layout_runs.clear();
-        let mut cluster_start = 0usize;
-        while cluster_start < self.starts.len() {
-            let source_run = self.source_runs[cluster_start];
-            let font_handle = self.font_handles[cluster_start];
-            let mut cluster_end = cluster_start + 1;
-            while cluster_end < self.starts.len()
-                && compatible_source_runs(source_run, self.source_runs[cluster_end])
-                && self.font_handles[cluster_end] == font_handle
-            {
-                cluster_end += 1;
-            }
-            let glyph_start = self.glyph_starts[cluster_start];
-            let final_cluster = cluster_end - 1;
-            let glyph_end = self.glyph_starts[final_cluster]
-                .checked_add(self.glyph_counts[final_cluster])
-                .ok_or(EngineError::ResultTooLarge)?;
-            self.layout_runs.push(LayoutRun {
-                source_kind: LayoutRunSourceKind::Paragraph,
-                cluster_start: u32::try_from(cluster_start)
-                    .map_err(|_| EngineError::ResultTooLarge)?,
-                cluster_end: u32::try_from(cluster_end).map_err(|_| EngineError::ResultTooLarge)?,
-                glyph_start,
-                glyph_count: glyph_end
-                    .checked_sub(glyph_start)
-                    .ok_or(EngineError::InvalidRequest)?,
-                source_run,
-                font_handle,
-                numeric_blocks: NumericBlockSpan::default(),
-                canonical_revision: None,
-            })?;
-            cluster_start = cluster_end;
-        }
-        Ok(())
-    }
-
-    fn build_index(&mut self, text_length: usize) -> Result<(), EngineError> {
-        let mut cluster = 0usize;
-        for offset in 0..=text_length {
-            while self
-                .ends
-                .get(cluster)
-                .is_some_and(|end| *end <= offset as u32)
-            {
-                cluster += 1;
-            }
-            self.index_at
-                .push(u32::try_from(cluster).map_err(|_| EngineError::ResultTooLarge)?);
-        }
-        Ok(())
-    }
-
-    fn aggregate_shape(
-        &mut self,
-        runs: &[ShapingRun],
-        shape: &ShapeArena,
-        metrics_for: impl Fn(u32) -> Option<FontMetrics>,
-    ) -> Result<(), EngineError> {
-        if [
-            shape.clusters.len(),
-            shape.x_advances.len(),
-            shape.x_offsets.len(),
-            shape.y_offsets.len(),
-            shape.glyph_flags.len(),
-        ]
-        .iter()
-        .any(|length| *length != shape.glyph_ids.len())
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        let stream_len = shape.glyph_ids.len();
-        reserve(&mut self.glyph_ids, stream_len)?;
-        reserve(&mut self.glyph_clusters, stream_len)?;
-        reserve(&mut self.glyph_x_advances, stream_len)?;
-        reserve(&mut self.glyph_x_offsets, stream_len)?;
-        reserve(&mut self.glyph_y_offsets, stream_len)?;
-        reserve(&mut self.glyph_shape_flags, stream_len)?;
-        self.glyph_ids.resize(stream_len, 0);
-        self.glyph_clusters.resize(stream_len, 0);
-        self.glyph_x_advances.resize(stream_len, 0);
-        self.glyph_x_offsets.resize(stream_len, 0);
-        self.glyph_y_offsets.resize(stream_len, 0);
-        self.glyph_shape_flags.resize(stream_len, 0);
-        for shaped_run in &shape.runs {
-            let source_index =
-                usize::try_from(shaped_run.source_run).map_err(|_| EngineError::InvalidRequest)?;
-            let source = runs.get(source_index).ok_or(EngineError::InvalidRequest)?;
-            let metrics = metrics_for(shaped_run.font_handle)
-                .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-            if metrics.units_per_em == 0 {
-                return Err(EngineError::InvalidRequest);
-            }
-            let scale = f64::from(source.style.font_size) / f64::from(metrics.units_per_em);
-            let start =
-                usize::try_from(shaped_run.glyph_start).map_err(|_| EngineError::InvalidRequest)?;
-            let end = start
-                .checked_add(
-                    usize::try_from(shaped_run.glyph_count)
-                        .map_err(|_| EngineError::InvalidRequest)?,
-                )
-                .ok_or(EngineError::InvalidRequest)?;
-            for glyph in start..end {
-                let cluster = *shape
-                    .clusters
-                    .get(glyph)
-                    .ok_or(EngineError::InvalidRequest)?;
-                let cluster_index = self.cluster_at(cluster)?;
-                self.assign_cluster_ownership(cluster_index, *shaped_run)?;
-                self.shaped[cluster_index] = 1;
-                self.glyph_counts[cluster_index] = self.glyph_counts[cluster_index]
-                    .checked_add(1)
-                    .ok_or(EngineError::ResultTooLarge)?;
-                self.unsafe_before[cluster_index] |= u8::from(
-                    shape
-                        .glyph_flags
-                        .get(glyph)
-                        .is_some_and(|flags| flags & GLYPH_UNSAFE_TO_BREAK != 0),
-                );
-                self.advances[cluster_index] += f64::from(
-                    shape
-                        .x_advances
-                        .get(glyph)
-                        .copied()
-                        .ok_or(EngineError::InvalidRequest)?
-                        .unsigned_abs(),
-                ) * scale;
-                self.units_per_em[cluster_index] = f64::from(metrics.units_per_em);
-            }
-        }
-        for shaped_run in &shape.runs {
-            let metrics = metrics_for(shaped_run.font_handle)
-                .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-            self.fill_glyphless_run_ownership(
-                runs,
-                *shaped_run,
-                f64::from(metrics.units_per_em),
-                0,
-                self.starts.len(),
-            )?;
-        }
-        let mut glyph_start = 0_u32;
-        for index in 0..self.glyph_starts.len() {
-            self.glyph_starts[index] = glyph_start;
-            glyph_start = glyph_start
-                .checked_add(self.glyph_counts[index])
-                .ok_or(EngineError::ResultTooLarge)?;
-            self.glyph_counts[index] = 0;
-        }
-        if usize::try_from(glyph_start).ok() != Some(shape.glyph_ids.len()) {
-            return Err(EngineError::InvalidRequest);
-        }
-        if scatter_is_identity(shape) {
-            // The common simple-script shape leaves glyphs already in cluster
-            // order — the scatter permutation is the identity — so the payload
-            // columns fill by bulk copy and the counts recover from the prefix
-            // sums the starts pass just produced.
-            self.glyph_ids.copy_from_slice(&shape.glyph_ids);
-            self.glyph_clusters.copy_from_slice(&shape.clusters);
-            self.glyph_x_advances.copy_from_slice(&shape.x_advances);
-            self.glyph_x_offsets.copy_from_slice(&shape.x_offsets);
-            self.glyph_y_offsets.copy_from_slice(&shape.y_offsets);
-            self.glyph_shape_flags.copy_from_slice(&shape.glyph_flags);
-            for index in 0..self.glyph_starts.len() {
-                let next = self
-                    .glyph_starts
-                    .get(index + 1)
-                    .copied()
-                    .unwrap_or(glyph_start);
-                self.glyph_counts[index] = next - self.glyph_starts[index];
-            }
-        } else {
-            for shaped_run in &shape.runs {
-                let start = usize::try_from(shaped_run.glyph_start)
-                    .map_err(|_| EngineError::InvalidRequest)?;
-                let end = start
-                    .checked_add(
-                        usize::try_from(shaped_run.glyph_count)
-                            .map_err(|_| EngineError::InvalidRequest)?,
-                    )
-                    .ok_or(EngineError::InvalidRequest)?;
-                for glyph in start..end {
-                    let cluster = *shape
-                        .clusters
-                        .get(glyph)
-                        .ok_or(EngineError::InvalidRequest)?;
-                    let cluster_index = self.cluster_at(cluster)?;
-                    let ordinal = self.glyph_counts[cluster_index];
-                    let destination = self.glyph_starts[cluster_index]
-                        .checked_add(ordinal)
-                        .and_then(|value| usize::try_from(value).ok())
-                        .ok_or(EngineError::ResultTooLarge)?;
-                    if destination >= self.glyph_ids.len() {
-                        return Err(EngineError::InvalidRequest);
-                    }
-                    self.glyph_ids[destination] = shape.glyph_ids[glyph];
-                    self.glyph_clusters[destination] = shape.clusters[glyph];
-                    self.glyph_x_advances[destination] = shape.x_advances[glyph];
-                    self.glyph_x_offsets[destination] = shape.x_offsets[glyph];
-                    self.glyph_y_offsets[destination] = shape.y_offsets[glyph];
-                    self.glyph_shape_flags[destination] = shape.glyph_flags[glyph];
-                    self.glyph_counts[cluster_index] =
-                        ordinal.checked_add(1).ok_or(EngineError::ResultTooLarge)?;
-                }
-            }
-        }
-        for index in 0..self.starts.len() {
-            if self.shaped[index] != 0 && self.unsafe_before[index] == 0 {
-                self.flags[index] |= CLUSTER_SAFE_BEFORE;
-            }
-        }
-        Ok(())
-    }
-
-    fn assign_cluster_ownership(
-        &mut self,
-        cluster: usize,
-        shaped_run: super::shaping_state::ShapedRun,
-    ) -> Result<(), EngineError> {
-        let source_slot = &mut self.source_runs[cluster];
-        let binding_slot = &mut self.binding_handles[cluster];
-        let font_slot = &mut self.font_handles[cluster];
-        if *source_slot == NO_SOURCE_RUN {
-            *source_slot = shaped_run.source_run;
-            *binding_slot = shaped_run.binding_handle;
-            *font_slot = shaped_run.font_handle;
-        } else if *source_slot != shaped_run.source_run
-            || *binding_slot != shaped_run.binding_handle
-            || *font_slot != shaped_run.font_handle
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        Ok(())
-    }
-
-    /// Claims the clusters a shaped run covers but produced no glyphs for.
-    ///
-    /// A ligature absorbs its trailing graphemes: `fi` shapes to one glyph reported at
-    /// the first grapheme, so the second grapheme's cluster ends the glyph loop with no
-    /// owner. Positioning still walks that cluster and derives a scale from the owning
-    /// font, so the run's units-per-em is recorded here alongside the handles — ownership
-    /// and the scale it implies are established together, never one without the other.
-    fn fill_glyphless_run_ownership(
-        &mut self,
-        runs: &[ShapingRun],
-        shaped_run: super::shaping_state::ShapedRun,
-        units_per_em: f64,
-        allowed_start: usize,
-        allowed_end: usize,
-    ) -> Result<(), EngineError> {
-        let source_index =
-            usize::try_from(shaped_run.source_run).map_err(|_| EngineError::InvalidRequest)?;
-        let source = runs.get(source_index).ok_or(EngineError::InvalidRequest)?;
-        if shaped_run.text_start < source.text_start
-            || shaped_run.text_end > source.text_end
-            || shaped_run.text_start >= shaped_run.text_end
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        let cluster_start = self
-            .ends
-            .partition_point(|end| *end <= shaped_run.text_start);
-        let cluster_end = self
-            .starts
-            .partition_point(|start| *start < shaped_run.text_end);
-        if cluster_start < allowed_start
-            || cluster_end > allowed_end
-            || cluster_start >= cluster_end
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        for cluster in cluster_start..cluster_end {
-            if self.source_runs[cluster] != NO_SOURCE_RUN {
-                continue;
-            }
-            self.source_runs[cluster] = shaped_run.source_run;
-            self.binding_handles[cluster] = shaped_run.binding_handle;
-            self.font_handles[cluster] = shaped_run.font_handle;
-            self.units_per_em[cluster] = units_per_em;
-        }
-        Ok(())
-    }
-
-    fn apply_break_flags(&mut self, unicode: &UnicodeAnalysis) -> Result<(), EngineError> {
-        for line_break in unicode.line_breaks() {
-            let end = line_break.position;
-            if self.ends.is_empty() && end == 0 {
-                continue;
-            }
-            let Some(preceding) = self.break_target(end, line_break.required) else {
-                continue;
-            };
-            if line_break.required {
-                self.flags[preceding] |= CLUSTER_REQUIRED_BREAK;
-                continue;
-            }
-            self.mark_optional_break(preceding);
-        }
-        Ok(())
     }
 
     /// Whether a line may break after cluster `preceding` without reshaping: it is the last
@@ -1786,454 +679,27 @@ impl ClusterArena {
             .get(preceding + 1)
             .is_none_or(|flags| flags & CLUSTER_SAFE_BEFORE != 0)
     }
-
-    /// Records a UAX #14 optional opportunity that ends cluster `preceding`. A shaping-safe boundary is an allowed break outright. An unsafe boundary
-    /// is still a legal break — dropping it produces the short lines of #216 — so it is
-    /// allowed with a correction the fitter charges, provided one font owns both sides so
-    /// the island can be reshaped; across owners it is dropped.
-    fn mark_optional_break(&mut self, preceding: usize) {
-        if self.boundary_is_shaping_safe(preceding) {
-            self.flags[preceding] |= CLUSTER_ALLOWED_BREAK;
-        } else if self.ltr && self.same_owner(preceding, preceding + 1) {
-            self.flags[preceding] |= CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
-            // The correction lane exists only for paragraphs that have a correctable boundary.
-            self.break_corrections
-                .resize_with(self.starts.len(), Default::default);
-        }
-    }
-
-    /// Resolve a UAX #14 opportunity to the cluster it can act on, or discard it.
-    ///
-    /// The two standards disagree by design: UAX #14 LB9 does not attach a combining mark to a
-    /// preceding SPACE while UAX #29 GB9 does, so an opportunity can fall strictly inside a
-    /// grapheme cluster. A cluster is indivisible for layout, so an OPTIONAL opportunity there is
-    /// unusable and is discarded rather than promoted to the enclosing boundary -- promoting it
-    /// would manufacture a break UAX #14 never offered. A REQUIRED break must never be dropped, so
-    /// it acts on the cluster that contains it.
-    ///
-    /// `ends` is strictly increasing, so `partition_point` names the cluster ending at the offset
-    /// when the offset is a boundary and the cluster containing it otherwise. Both consumers of
-    /// `line_breaks()` route through here; writing the rule twice let them disagree about whether
-    /// an interior required break survives.
-    fn break_target(&self, position: u32, required: bool) -> Option<usize> {
-        let index = self.ends.partition_point(|end| *end < position);
-        let target = self.ends.get(index)?;
-        (*target == position || required).then_some(index)
-    }
-
-    fn cluster_at(&self, offset: u32) -> Result<usize, EngineError> {
-        let index = *self
-            .index_at
-            .get(usize::try_from(offset).map_err(|_| EngineError::InvalidRequest)?)
-            .ok_or(EngineError::InvalidRequest)?;
-        let index = usize::try_from(index).map_err(|_| EngineError::InvalidRequest)?;
-        if !self
-            .starts
-            .get(index)
-            .zip(self.ends.get(index))
-            .is_some_and(|(start, end)| *start <= offset && offset < *end)
-        {
-            return Err(EngineError::InvalidRequest);
-        }
-        Ok(index)
-    }
 }
 
-fn append_run_local_cluster(
-    writer: &mut super::run_local::RunLocalWriter<'_>,
-    clusters: &ClusterArena,
-    styles: &[StyleSegment],
-    cluster: usize,
-    extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
-) -> Result<(), EngineError> {
-    if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
-        return writer.push_detached_cluster().map_err(run_local_error);
-    }
-    let style = styles
-        .get(
-            usize::try_from(clusters.style_indexes[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?,
-        )
-        .ok_or(EngineError::InvalidRequest)?
-        .style;
-    let units_per_em = clusters.units_per_em[cluster];
-    if units_per_em == 0.0 {
-        return Err(EngineError::InvalidRequest);
-    }
-    let font_handle = clusters.font_handles[cluster];
-    let scale = f64::from(style.font_size) / units_per_em;
-    let start =
-        usize::try_from(clusters.glyph_starts[cluster]).map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(
-            usize::try_from(clusters.glyph_counts[cluster])
-                .map_err(|_| EngineError::InvalidRequest)?,
-        )
-        .ok_or(EngineError::InvalidRequest)?;
-    writer.begin_cluster().map_err(run_local_error)?;
-    for glyph in start..end {
-        let glyph_id = u32::from(clusters.glyph_ids[glyph]);
-        writer
-            .push_glyph(RunLocalGlyphInput {
-                source_glyph: u32::try_from(glyph).map_err(|_| EngineError::ResultTooLarge)?,
-                x_advance: clusters.glyph_x_advances[glyph],
-                x_offset: clusters.glyph_x_offsets[glyph],
-                y_offset: clusters.glyph_y_offsets[glyph],
-                baseline_shift: style.baseline_shift,
-                scale,
-                outline: extents_for(font_handle, glyph_id),
-            })
-            .map_err(run_local_error)?;
-    }
-    writer
-        .finish_cluster(ClusterFinish::Resync(clusters.advances[cluster]))
-        .map_err(run_local_error)
-}
-
-fn run_local_error(error: RunLocalBuildError) -> EngineError {
-    match error {
-        RunLocalBuildError::AllocationFailed => EngineError::ResultTooLarge,
-        RunLocalBuildError::InvalidSource | RunLocalBuildError::LocalGeometryOutOfRange => {
-            EngineError::InvalidRequest
-        }
-    }
-}
-
-fn is_hard_break(text: &[u16], start: u32) -> Result<bool, EngineError> {
-    let unit = *text
-        .get(usize::try_from(start).map_err(|_| EngineError::InvalidRequest)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    Ok(matches!(
-        unit,
-        0x0a | 0x0b | 0x0c | 0x0d | 0x85 | 0x2028 | 0x2029
-    ))
-}
-
-fn reserve<T>(values: &mut Vec<T>, capacity: usize) -> Result<(), EngineError> {
-    if values.capacity() < capacity {
-        values
-            .try_reserve_exact(capacity.saturating_sub(values.len()))
-            .map_err(|_| EngineError::ResultTooLarge)?;
-    }
-    Ok(())
-}
-
-/// True exactly when the build scatter's destination equals every glyph's own
-/// index: the shaped runs tile the glyph array in array order and the source
-/// cluster ids never decrease across it, so per-cluster ordinals assign
-/// sequentially. Simple-script LTR shaping satisfies this; any reordering
-/// (RTL, Indic) falls back to the per-glyph scatter.
-fn scatter_is_identity(shape: &ShapeArena) -> bool {
-    let mut cursor = 0_u64;
-    for run in &shape.runs {
-        if u64::from(run.glyph_start) != cursor {
-            return false;
-        }
-        cursor += u64::from(run.glyph_count);
-    }
-    cursor == shape.glyph_ids.len() as u64
-        && shape.clusters.windows(2).all(|pair| pair[0] <= pair[1])
-}
-
-fn runs_canonically_equal(
-    current_clusters: &ClusterArena,
-    current_run: LayoutRun,
-    current: RunCanonicalInput<'_>,
-    previous_clusters: &ClusterArena,
-    previous_run: LayoutRun,
-    previous: RunCanonicalInput<'_>,
-) -> Result<bool, EngineError> {
-    let current_clusters_range = run_cluster_range(current_clusters, current_run)?;
-    let previous_clusters_range = run_cluster_range(previous_clusters, previous_run)?;
-    if current_clusters_range.len() != previous_clusters_range.len()
-        || current_run.glyph_count != previous_run.glyph_count
-        || current_run.font_handle != previous_run.font_handle
-        || !run_text_equal(
-            current_clusters,
-            current_clusters_range.clone(),
-            current,
-            previous_clusters,
-            previous_clusters_range.clone(),
-            previous,
-        )?
-    {
-        return Ok(false);
-    }
-
-    for (current_cluster, previous_cluster) in current_clusters_range.zip(previous_clusters_range) {
-        let current_style = cluster_style(current_clusters, current_cluster, current.styles)?;
-        let previous_style = cluster_style(previous_clusters, previous_cluster, previous.styles)?;
-        if lane(&current_clusters.stable_ids, current_cluster)?
-            != lane(&previous_clusters.stable_ids, previous_cluster)?
-            || cluster_text_len(current_clusters, current_cluster)?
-                != cluster_text_len(previous_clusters, previous_cluster)?
-            || lane(&current_clusters.advances, current_cluster)?.to_bits()
-                != lane(&previous_clusters.advances, previous_cluster)?.to_bits()
-            || lane(&current_clusters.advance_units, current_cluster)?
-                != lane(&previous_clusters.advance_units, previous_cluster)?
-            || lane(&current_clusters.units_per_em, current_cluster)?.to_bits()
-                != lane(&previous_clusters.units_per_em, previous_cluster)?.to_bits()
-            || lane(&current_clusters.flags, current_cluster)?
-                != lane(&previous_clusters.flags, previous_cluster)?
-            || lane(&current_clusters.font_handles, current_cluster)?
-                != lane(&previous_clusters.font_handles, previous_cluster)?
-            || lane(&current_clusters.glyph_counts, current_cluster)?
-                != lane(&previous_clusters.glyph_counts, previous_cluster)?
-            || lane(&current_clusters.shaped, current_cluster)?
-                != lane(&previous_clusters.shaped, previous_cluster)?
-            || lane(&current_clusters.unsafe_before, current_cluster)?
-                != lane(&previous_clusters.unsafe_before, previous_cluster)?
-            || !cluster_direction_equal(
-                current_clusters,
-                current_cluster,
-                current,
-                previous_clusters,
-                previous_cluster,
-                previous,
-            )?
-            || !geometric_style_equal(
-                current_style,
-                current.style_arena,
-                previous_style,
-                previous.style_arena,
-            )
-            || !cluster_glyphs_equal(
-                current_clusters,
-                current_cluster,
-                previous_clusters,
-                previous_cluster,
-            )?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn run_cluster_range(
-    clusters: &ClusterArena,
-    run: LayoutRun,
-) -> Result<core::ops::Range<usize>, EngineError> {
-    let start = usize::try_from(run.cluster_start).map_err(|_| EngineError::InvalidRequest)?;
-    let end = usize::try_from(run.cluster_end).map_err(|_| EngineError::InvalidRequest)?;
-    if start >= end || end > clusters.starts.len() {
-        return Err(EngineError::InvalidRequest);
-    }
-    let first_glyph = lane(&clusters.glyph_starts, start)?;
-    let last = end - 1;
-    let glyph_end = lane(&clusters.glyph_starts, last)?
-        .checked_add(lane(&clusters.glyph_counts, last)?)
-        .ok_or(EngineError::InvalidRequest)?;
-    if first_glyph != run.glyph_start
-        || glyph_end
-            .checked_sub(run.glyph_start)
-            .filter(|count| *count == run.glyph_count)
-            .is_none()
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(start..end)
-}
-
-fn run_text_equal(
-    current_clusters: &ClusterArena,
-    current_range: core::ops::Range<usize>,
-    current: RunCanonicalInput<'_>,
-    previous_clusters: &ClusterArena,
-    previous_range: core::ops::Range<usize>,
-    previous: RunCanonicalInput<'_>,
-) -> Result<bool, EngineError> {
-    if current.text.len() != current.text_unit_ids.len()
-        || previous.text.len() != previous.text_unit_ids.len()
-    {
-        return Err(EngineError::InvalidRequest);
-    }
-    let current_text = run_text_range(current_clusters, current_range)?;
-    let previous_text = run_text_range(previous_clusters, previous_range)?;
-    let current_units = current
-        .text
-        .get(current_text.clone())
-        .ok_or(EngineError::InvalidRequest)?;
-    let previous_units = previous
-        .text
-        .get(previous_text.clone())
-        .ok_or(EngineError::InvalidRequest)?;
-    let current_ids = current
-        .text_unit_ids
-        .get(current_text)
-        .ok_or(EngineError::InvalidRequest)?;
-    let previous_ids = previous
-        .text_unit_ids
-        .get(previous_text)
-        .ok_or(EngineError::InvalidRequest)?;
-    Ok(current_units == previous_units && current_ids == previous_ids)
-}
-
-fn run_text_range(
-    clusters: &ClusterArena,
-    range: core::ops::Range<usize>,
-) -> Result<core::ops::Range<usize>, EngineError> {
-    let start = usize::try_from(
-        *clusters
-            .starts
-            .get(range.start)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let end = usize::try_from(
-        *clusters
-            .ends
-            .get(range.end - 1)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    if start >= end {
-        return Err(EngineError::InvalidRequest);
-    }
-    Ok(start..end)
-}
-
-fn cluster_text_len(clusters: &ClusterArena, cluster: usize) -> Result<u32, EngineError> {
-    clusters
-        .ends
-        .get(cluster)
-        .copied()
-        .and_then(|end| end.checked_sub(*clusters.starts.get(cluster)?))
-        .filter(|length| *length != 0)
-        .ok_or(EngineError::InvalidRequest)
+#[derive(Clone, Copy)]
+struct ClusterComparison {
+    text_equal: bool,
+    styles_unchanged: bool,
 }
 
 fn cluster_style(
-    clusters: &ClusterArena,
-    cluster: usize,
+    cluster: CanonicalCluster,
     styles: &[StyleSegment],
 ) -> Result<super::style_state::ResolvedStyle, EngineError> {
-    let index = usize::try_from(
-        *clusters
-            .style_indexes
-            .get(cluster)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
+    let index = usize::try_from(cluster.style_index).map_err(|_| EngineError::InvalidRequest)?;
     styles
         .get(index)
         .map(|segment| segment.style)
         .ok_or(EngineError::InvalidRequest)
 }
 
-fn geometric_style_equal(
-    current: super::style_state::ResolvedStyle,
-    current_arena: &StyleArena,
-    previous: super::style_state::ResolvedStyle,
-    previous_arena: &StyleArena,
-) -> bool {
-    current.font_stack_handle == previous.font_stack_handle
-        && current.font_size.to_bits() == previous.font_size.to_bits()
-        && current.letter_spacing.to_bits() == previous.letter_spacing.to_bits()
-        && current.word_spacing.to_bits() == previous.word_spacing.to_bits()
-        && current.baseline_shift.to_bits() == previous.baseline_shift.to_bits()
-        && current.direction == previous.direction
-        && current.bidi_override == previous.bidi_override
-        && current_arena.resolved_language(current) == previous_arena.resolved_language(previous)
-        && current_arena.resolved_features(current) == previous_arena.resolved_features(previous)
-}
-
 fn run_layout_compatible(left: ResolvedStyle, right: ResolvedStyle) -> bool {
     left.same_layout_sources(right)
-}
-
-fn cluster_direction_equal(
-    current_clusters: &ClusterArena,
-    current_cluster: usize,
-    current: RunCanonicalInput<'_>,
-    previous_clusters: &ClusterArena,
-    previous_cluster: usize,
-    previous: RunCanonicalInput<'_>,
-) -> Result<bool, EngineError> {
-    let current_source = lane(&current_clusters.source_runs, current_cluster)?;
-    let previous_source = lane(&previous_clusters.source_runs, previous_cluster)?;
-    match (current_source, previous_source) {
-        (NO_SOURCE_RUN, NO_SOURCE_RUN) => Ok(true),
-        (NO_SOURCE_RUN, _) | (_, NO_SOURCE_RUN) => Ok(false),
-        (current_index, previous_index) => {
-            let current_run = current
-                .shaping_runs
-                .get(usize::try_from(current_index).map_err(|_| EngineError::InvalidRequest)?)
-                .ok_or(EngineError::InvalidRequest)?;
-            let previous_run = previous
-                .shaping_runs
-                .get(usize::try_from(previous_index).map_err(|_| EngineError::InvalidRequest)?)
-                .ok_or(EngineError::InvalidRequest)?;
-            Ok(current_run.direction == previous_run.direction
-                && current_run.bidi_level == previous_run.bidi_level)
-        }
-    }
-}
-
-fn cluster_glyphs_equal(
-    current: &ClusterArena,
-    current_cluster: usize,
-    previous: &ClusterArena,
-    previous_cluster: usize,
-) -> Result<bool, EngineError> {
-    let current_range = cluster_glyph_range(current, current_cluster)?;
-    let previous_range = cluster_glyph_range(previous, previous_cluster)?;
-    Ok(glyph_slice(&current.glyph_ids, current_range.clone())?
-        == glyph_slice(&previous.glyph_ids, previous_range.clone())?
-        && glyph_slice(&current.glyph_x_advances, current_range.clone())?
-            == glyph_slice(&previous.glyph_x_advances, previous_range.clone())?
-        && glyph_slice(&current.glyph_x_offsets, current_range.clone())?
-            == glyph_slice(&previous.glyph_x_offsets, previous_range.clone())?
-        && glyph_slice(&current.glyph_y_offsets, current_range.clone())?
-            == glyph_slice(&previous.glyph_y_offsets, previous_range.clone())?
-        && glyph_slice(&current.glyph_shape_flags, current_range.clone())?
-            == glyph_slice(&previous.glyph_shape_flags, previous_range.clone())?
-        && glyph_slice(&current.glyph_stable_ids, current_range)?
-            == glyph_slice(&previous.glyph_stable_ids, previous_range)?)
-}
-
-fn cluster_glyph_range(
-    clusters: &ClusterArena,
-    cluster: usize,
-) -> Result<core::ops::Range<usize>, EngineError> {
-    let start = usize::try_from(
-        *clusters
-            .glyph_starts
-            .get(cluster)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let count = usize::try_from(
-        *clusters
-            .glyph_counts
-            .get(cluster)
-            .ok_or(EngineError::InvalidRequest)?,
-    )
-    .map_err(|_| EngineError::InvalidRequest)?;
-    let end = start
-        .checked_add(count)
-        .ok_or(EngineError::InvalidRequest)?;
-    Ok(start..end)
-}
-
-fn lane<T: Copy>(values: &[T], index: usize) -> Result<T, EngineError> {
-    values
-        .get(index)
-        .copied()
-        .ok_or(EngineError::InvalidRequest)
-}
-
-fn glyph_slice<T>(values: &[T], range: core::ops::Range<usize>) -> Result<&[T], EngineError> {
-    values.get(range).ok_or(EngineError::InvalidRequest)
-}
-
-fn identity_index_error(error: IdentityIndexError) -> EngineError {
-    match error {
-        IdentityIndexError::AllocationFailed | IdentityIndexError::ArithmeticOverflow => {
-            EngineError::ResultTooLarge
-        }
-        IdentityIndexError::DuplicateIdentity => EngineError::InvalidRequest,
-    }
 }
 
 #[cfg(test)]
@@ -2336,6 +802,16 @@ mod tests {
         index: &mut IdentityIndex,
         next_revision: &mut u32,
     ) {
+        finalize_fixture_with_dirty(current, previous, index, next_revision, None);
+    }
+
+    fn finalize_fixture_with_dirty(
+        current: &mut CanonicalFixture,
+        previous: &CanonicalFixture,
+        index: &mut IdentityIndex,
+        next_revision: &mut u32,
+        dirty: Option<(&mut LayoutDirtyRanges, bool)>,
+    ) {
         let current_input = RunCanonicalInput {
             text: &current.text,
             text_unit_ids: &current.text_unit_ids,
@@ -2358,6 +834,7 @@ mod tests {
                 previous_input,
                 index,
                 next_revision,
+                dirty,
             )
             .unwrap();
     }
@@ -2526,6 +1003,51 @@ mod tests {
     }
 
     #[test]
+    fn layout_dirty_ranges_require_exact_coordinates_and_safe_boundaries() {
+        let style = ResolvedStyle::test_typography(10.0, 0.0, 0.0);
+        let previous = canonical_fixture(
+            &[97, 98, 99, 100, 101],
+            &[10, 11, 12, 13, 14],
+            &[0; 5],
+            style,
+        );
+        let mut dirty = LayoutDirtyRanges::default();
+        let mut index = IdentityIndex::default();
+        let mut next_revision = 20;
+        for negative in 0..3 {
+            let mut current = canonical_fixture(
+                &[97, 120, 99, 121, 101],
+                &[10, 21, 12, 23, 14],
+                &[0; 5],
+                style,
+            );
+            if negative == 1 {
+                current.arena.starts[2] = 1;
+            } else if negative == 2 {
+                current.arena.flags[4] |= CLUSTER_BREAK_CORRECTION;
+            }
+            finalize_fixture_with_dirty(
+                &mut current,
+                &previous,
+                &mut index,
+                &mut next_revision,
+                Some((&mut dirty, false)),
+            );
+            if negative == 0 {
+                assert!(dirty.valid);
+                assert_eq!(dirty.ranges, [1..2, 3..4]);
+            } else {
+                assert!(!dirty.valid);
+            }
+        }
+        let capacity = dirty.ranges.capacity();
+        dirty.clear();
+        assert!(!dirty.valid);
+        assert!(dirty.ranges.is_empty());
+        assert_eq!(dirty.ranges.capacity(), capacity);
+    }
+
+    #[test]
     fn canonical_revision_reconciles_insertion_before_by_stable_anchor() {
         let style = ResolvedStyle::test_typography(16.0, 0.0, 0.0);
         let mut previous =
@@ -2544,6 +1066,131 @@ mod tests {
 
         assert_eq!(revisions(&current), [2, 1]);
         assert_eq!(next_revision, 3);
+    }
+
+    /// A paragraph of `ids.len()` one-unit clusters in one run, each drawn as its id's glyph.
+    fn changes_fixture(ids: &[u32], style: ResolvedStyle) -> CanonicalFixture {
+        let text: Vec<u16> = ids.iter().map(|id| *id as u16).collect();
+        let mut fixture = canonical_fixture(&text, ids, &vec![0; ids.len()], style);
+        stamp_revisions(&mut fixture, &[1]);
+        fixture
+    }
+
+    fn changes_between(
+        current: &mut CanonicalFixture,
+        previous: &CanonicalFixture,
+    ) -> Vec<[u32; 4]> {
+        finalize_fixture(current, previous, &mut IdentityIndex::default(), &mut 2);
+        assert!(!current.arena.changes().everything);
+        current
+            .arena
+            .changes()
+            .ranges
+            .iter()
+            .map(|range| {
+                [
+                    range.new.start,
+                    range.new.end,
+                    range.old.start,
+                    range.old.end,
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn cluster_changes_are_the_edits_and_nothing_else() {
+        let style = ResolvedStyle::test_typography(16.0, 0.0, 0.0);
+        let ids: Vec<u32> = (1..=300).collect();
+        let previous = changes_fixture(&ids, style);
+
+        // Nothing changed: no range, however many chunks the paragraph spans.
+        let mut same = changes_fixture(&ids, style);
+        assert!(changes_between(&mut same, &previous).is_empty());
+
+        // One cluster typed after the hundredth.
+        let mut typed = ids.clone();
+        typed.insert(100, 900);
+        let mut inserted = changes_fixture(&typed, style);
+        assert_eq!(
+            changes_between(&mut inserted, &previous),
+            [[100, 101, 100, 100]]
+        );
+
+        // Three edits in one request: a deletion, a cluster whose glyph changed in place, and
+        // an insertion. The clusters between them pair at the shift each edit leaves.
+        let mut edited = ids.clone();
+        edited.remove(9);
+        edited.insert(250, 901);
+        let mut three = changes_fixture(&edited, style);
+        three.arena.glyph_ids[149] = 7;
+        assert_eq!(
+            changes_between(&mut three, &previous),
+            [[9, 9, 9, 10], [149, 150, 150, 151], [250, 251, 251, 251]]
+        );
+
+        // The whole text replaced: one range over both arenas.
+        let replaced: Vec<u32> = (1_000..1_200).collect();
+        let mut all = changes_fixture(&replaced, style);
+        assert_eq!(changes_between(&mut all, &previous), [[0, 200, 0, 300]]);
+    }
+
+    #[test]
+    fn cluster_changes_cover_owner_break_and_advance_lanes() {
+        let style = ResolvedStyle::test_typography(16.0, 0.0, 0.0);
+        let ids: Vec<u32> = (1..=130).collect();
+        let previous = changes_fixture(&ids, style);
+        type Change = fn(&mut ClusterArena);
+        let changes: [(u32, Change); 6] = [
+            // The binding is paint, which a run revision ignores and a cache does not.
+            (3, |arena| arena.binding_handles[3] = 55),
+            (64, |arena| arena.flags[64] |= CLUSTER_ALLOWED_BREAK),
+            (65, |arena| arena.unsafe_before[65] = 1),
+            (70, |arena| arena.glyph_x_offsets[70] = 12),
+            (71, |arena| arena.glyph_shape_flags[71] = 1),
+            (129, |arena| arena.advances[129] = 2.0),
+        ];
+        for (cluster, change) in changes {
+            let mut current = changes_fixture(&ids, style);
+            change(&mut current.arena);
+            assert_eq!(
+                changes_between(&mut current, &previous),
+                [[cluster, cluster + 1, cluster, cluster + 1]]
+            );
+        }
+        // A metric the lanes do not carry changes every cluster, and the pairing stands.
+        let mut resized = changes_fixture(&ids, ResolvedStyle::test_typography(18.0, 0.0, 0.0));
+        assert_eq!(changes_between(&mut resized, &previous), [[0, 130, 0, 130]]);
+    }
+
+    #[test]
+    fn cluster_changes_withdraw_the_pairing_when_shaping_inputs_change() {
+        let style = ResolvedStyle::test_typography(16.0, 0.0, 0.0);
+        let ids: Vec<u32> = (1..=70).collect();
+        let previous = changes_fixture(&ids, style);
+        let everything = |current: &mut CanonicalFixture| {
+            finalize_fixture(current, &previous, &mut IdentityIndex::default(), &mut 2);
+            let changes = current.arena.changes();
+            changes.everything && changes.ranges.is_empty()
+        };
+
+        let mut redirected = changes_fixture(&ids, style);
+        redirected.arena.ltr = true;
+        assert!(everything(&mut redirected), "paragraph direction flag");
+
+        let mut other_stack = style;
+        other_stack.font_stack_handle = 9;
+        assert!(
+            everything(&mut changes_fixture(&ids, other_stack)),
+            "font stack"
+        );
+
+        let mut reshaped = changes_fixture(&ids, style);
+        reshaped.shaping_runs[0].script = 0x4772_656b;
+        assert!(everything(&mut reshaped), "run script");
+
+        // An arena that was never compared keeps nothing either.
+        assert!(changes_fixture(&ids, style).arena.changes().everything);
     }
 
     #[test]
@@ -2580,7 +1227,13 @@ mod tests {
         let mut paint_only = canonical_fixture(&[b'a' as u16], &[10], &[0], paint);
         paint_only.arena.binding_handles[0] = 999;
         let mut next_revision = 2;
+        super::super::work_attribution::reset();
         finalize_fixture(&mut paint_only, &previous, &mut index, &mut next_revision);
+        // Two arenas resolve their styles once per stretch of clusters that share them, and
+        // an equal run is never walked cluster by cluster.
+        let work = super::super::work_attribution::snapshot();
+        assert_eq!(work.canonical_style_resolutions, 0);
+        assert_eq!(work.canonical_cluster_comparisons, 0);
         assert_eq!(revisions(&paint_only), [1]);
         assert_eq!(next_revision, 2);
 
@@ -2755,6 +1408,7 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
+            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -2920,6 +1574,7 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
+            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -3002,6 +1657,7 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
+            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -3110,6 +1766,7 @@ mod tests {
             x_offsets: vec![0],
             y_offsets: vec![0],
             glyph_flags: vec![GLYPH_UNSAFE_TO_BREAK],
+            beyond_pairs: Vec::new(),
         };
         let mut clusters = ClusterArena::default();
         clusters
@@ -3149,6 +1806,185 @@ mod tests {
     }
 
     #[test]
+    fn rtl_numeric_chunks_preserve_glyphless_ownership_and_detached_breaks() {
+        for count in [63usize, 64, 65] {
+            for (glyphless, hard_break) in [(false, false), (true, false), (false, true)] {
+                let mut text = vec![0x05d0; count];
+                let middle = count / 2;
+                if hard_break {
+                    text[middle] = 0x000a;
+                }
+                let text_unit_ids: Vec<u32> = (1..=u32::try_from(count).unwrap()).collect();
+                let mut unicode = UnicodeAnalysis::default();
+                unicode.analyze(&text).unwrap();
+                let style = ResolvedStyle::test_typography(16.0, 0.0, 0.0);
+                let styles = [StyleSegment {
+                    text_start: 0,
+                    text_end: u32::try_from(count).unwrap(),
+                    style,
+                }];
+                let ranges = if hard_break {
+                    vec![0..middle, middle + 1..count]
+                } else {
+                    core::iter::once(0..count).collect::<Vec<_>>()
+                };
+                let mut runs = Vec::new();
+                let mut shape = ShapeArena::default();
+                for (source_run, range) in ranges.iter().enumerate() {
+                    let start = u32::try_from(range.start).unwrap();
+                    let end = u32::try_from(range.end).unwrap();
+                    runs.push(ShapingRun {
+                        text_start: start,
+                        text_end: end,
+                        script: u32::from_be_bytes(*b"Hebr"),
+                        direction: 5,
+                        bidi_level: 1,
+                        style,
+                    });
+                    let glyph_start = u32::try_from(shape.glyph_ids.len()).unwrap();
+                    for cluster in range.clone().rev() {
+                        // The neighboring unsafe glyph owns the omitted continuation, as in
+                        // the ligature fixture above; newline is outside both shaped runs.
+                        if glyphless && (cluster == 0 || cluster == count - 2) {
+                            continue;
+                        }
+                        shape.glyph_ids.push(u16::try_from(cluster + 1).unwrap());
+                        shape.clusters.push(u32::try_from(cluster).unwrap());
+                        shape.x_advances.push(500);
+                        shape.y_advances.push(0);
+                        shape.x_offsets.push(0);
+                        shape.y_offsets.push(0);
+                        shape.glyph_flags.push(
+                            if glyphless && (cluster == 1 || cluster == count - 1) {
+                                GLYPH_UNSAFE_TO_BREAK
+                            } else {
+                                0
+                            },
+                        );
+                    }
+                    shape.runs.push(ShapedRun {
+                        source_run: u32::try_from(source_run).unwrap(),
+                        binding_handle: 19,
+                        font_handle: 9,
+                        text_start: start,
+                        text_end: end,
+                        glyph_start,
+                        glyph_count: u32::try_from(shape.glyph_ids.len()).unwrap() - glyph_start,
+                    });
+                }
+                let mut clusters = ClusterArena::default();
+                clusters
+                    .build(
+                        ClusterBuildInput {
+                            text: &text,
+                            text_unit_ids: &text_unit_ids,
+                            unicode: &unicode,
+                            styles: &styles,
+                            runs: &runs,
+                            shape: &shape,
+                        },
+                        |_| {
+                            Some(FontMetrics {
+                                units_per_em: 1_000,
+                                ascender: 800,
+                                cap_height: 700,
+                                x_height: 500,
+                                height_fallbacks: 0,
+                                descender: -200,
+                                line_gap: 0,
+                                underline_position: -100,
+                                underline_thickness: 50,
+                                strikeout_position: 300,
+                                strikeout_size: 50,
+                            })
+                        },
+                    )
+                    .unwrap();
+                clusters
+                    .rebuild_run_local_geometry(&runs, &styles, |_, _| {
+                        Some(FontGlyphExtents {
+                            x_min: 0,
+                            y_min: 0,
+                            x_max: 500,
+                            y_max: 700,
+                        })
+                    })
+                    .unwrap();
+                assert_eq!(
+                    clusters.starts,
+                    (0..u32::try_from(count).unwrap()).collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    clusters.ends,
+                    (1..=u32::try_from(count).unwrap()).collect::<Vec<_>>()
+                );
+                assert_eq!(clusters.run_local().rows().len(), shape.glyph_ids.len());
+                let mut seen = vec![false; shape.glyph_ids.len()];
+                for row in clusters.run_local().rows() {
+                    let source = usize::try_from(row.source_glyph).unwrap();
+                    assert!(!seen[source], "each shaped glyph is emitted once");
+                    seen[source] = true;
+                    assert_eq!(
+                        clusters.run_local().row_for_source_glyph(row.source_glyph),
+                        Some(row)
+                    );
+                }
+                assert!(seen.iter().all(|value| *value));
+                for run in clusters.layout_runs() {
+                    let start = usize::try_from(run.cluster_start).unwrap();
+                    let end = usize::try_from(run.cluster_end).unwrap();
+                    let numeric_start = usize::try_from(run.numeric_blocks.cluster_start).unwrap();
+                    let mut prefix = 0.0f64;
+                    let mut block_prefix = 0.0f64;
+                    for (ordinal, cluster) in (start..end).rev().enumerate() {
+                        if ordinal % LAYOUT_CHUNK == 0 {
+                            block_prefix = prefix;
+                        }
+                        let block = clusters.run_local().cluster_blocks()[numeric_start + ordinal];
+                        if clusters.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
+                            assert_eq!(block, u32::MAX);
+                            assert_eq!(clusters.glyph_counts[cluster], 0);
+                            continue;
+                        }
+                        assert_eq!(clusters.font_handles[cluster], 9);
+                        assert_eq!(clusters.binding_handles[cluster], 19);
+                        assert_eq!(clusters.source_runs[cluster], run.source_run);
+                        if block == u32::MAX {
+                            // A glyphless final chunk retains shaping ownership, but the writer
+                            // allocates no numeric block without rows. It is not a hard break.
+                            assert_eq!(clusters.glyph_counts[cluster], 0);
+                            prefix += clusters.advances[cluster];
+                            continue;
+                        }
+                        let relative_block = block - run.numeric_blocks.start;
+                        assert_eq!(
+                            relative_block,
+                            u32::try_from(ordinal / LAYOUT_CHUNK).unwrap()
+                        );
+                        for glyph in clusters.glyph_starts[cluster]
+                            ..clusters.glyph_starts[cluster] + clusters.glyph_counts[cluster]
+                        {
+                            let row = clusters.run_local().row_for_source_glyph(glyph).unwrap();
+                            let anchor = clusters.run_local().blocks()
+                                [usize::try_from(block).unwrap()]
+                            .anchor_inline;
+                            assert_eq!(
+                                block_prefix + anchor + f64::from(row.inline_origin),
+                                prefix
+                            );
+                        }
+                        prefix += clusters.advances[cluster];
+                    }
+                }
+                if glyphless {
+                    assert_eq!(clusters.glyph_counts[0], 0);
+                    assert_eq!(clusters.glyph_counts[count - 2], 0);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reordered_glyph_offset_maps_to_its_containing_grapheme() {
         let text: Vec<u16> = "त्ये".encode_utf16().collect();
         let mut unicode = UnicodeAnalysis::default();
@@ -3185,6 +2021,7 @@ mod tests {
             x_offsets: vec![0],
             y_offsets: vec![0],
             glyph_flags: vec![GLYPH_UNSAFE_TO_BREAK],
+            beyond_pairs: Vec::new(),
         };
         let mut clusters = ClusterArena::default();
         clusters
@@ -3222,281 +2059,6 @@ mod tests {
     }
 
     #[test]
-    fn source_run_rebuild_resets_break_corrections_only_near_the_rebuilt_run() {
-        let text: Vec<u16> = "a".repeat(20).encode_utf16().collect();
-        let mut unicode = UnicodeAnalysis::default();
-        unicode.analyze(&text).unwrap();
-        let style = ResolvedStyle::test_typography(16.0, 1.0, 0.0);
-        let styles = [StyleSegment {
-            text_start: 0,
-            text_end: 20,
-            style,
-        }];
-        let run = |text_start, text_end| ShapingRun {
-            text_start,
-            text_end,
-            script: u32::from_be_bytes(*b"Latn"),
-            direction: 4,
-            bidi_level: 0,
-            style,
-        };
-        let runs = [run(0, 2), run(2, 20)];
-        let shaped = |source_run, text_start, text_end, glyph_start| ShapedRun {
-            source_run,
-            binding_handle: 19,
-            font_handle: 9,
-            text_start,
-            text_end,
-            glyph_start,
-            glyph_count: text_end - text_start,
-        };
-        let make_shape = |first_glyph| ShapeArena {
-            runs: vec![shaped(0, 0, 2, 0), shaped(1, 2, 20, 2)],
-            glyph_ids: std::iter::once(first_glyph).chain([1; 19]).collect(),
-            clusters: (0..20).collect(),
-            x_advances: vec![500; 20],
-            y_advances: vec![0; 20],
-            x_offsets: vec![0; 20],
-            y_offsets: vec![0; 20],
-            glyph_flags: vec![0; 20],
-        };
-        let metrics = |_| {
-            Some(FontMetrics {
-                units_per_em: 1_000,
-                ascender: 800,
-                cap_height: 700,
-                x_height: 500,
-                height_fallbacks: 0,
-                descender: -200,
-                line_gap: 0,
-                underline_position: -100,
-                underline_thickness: 50,
-                strikeout_position: 300,
-                strikeout_size: 50,
-            })
-        };
-        let ids: Vec<u32> = (1..=20).collect();
-        let shape = make_shape(1);
-        let input = |shape| ClusterBuildInput {
-            text: &text,
-            text_unit_ids: &ids,
-            unicode: &unicode,
-            styles: &styles,
-            runs: &runs,
-            shape,
-        };
-        let mut previous = ClusterArena::default();
-        previous.build(input(&shape), metrics).unwrap();
-        // A paragraph without a correctable boundary keeps no lane; size one as pricing would.
-        previous
-            .break_corrections
-            .resize_with(previous.starts.len(), Default::default);
-        let marker = Correction {
-            advance: 7,
-            space: 0,
-            trailing: 0,
-        };
-        for slot in previous.break_corrections.iter().flatten() {
-            slot.set(Some(marker));
-        }
-        let mut copy = ClusterArena::default();
-        copy.copy_from(&previous).unwrap();
-        assert!(
-            copy.break_corrections
-                .iter()
-                .flatten()
-                .all(|slot| slot.get().is_some())
-        );
-
-        let mut retained = ClusterArena::default();
-        retained
-            .rebuild_source_run_if_topology_is_stable(&previous, input(&shape), 0, metrics)
-            .unwrap()
-            .unwrap();
-        // Run 0 is clusters 0..2; the island after it plus 5 clusters of context reach slot 8.
-        let kept: Vec<bool> = retained
-            .break_corrections
-            .iter()
-            .map(|slot| slot[1].get().is_some())
-            .collect();
-        assert!(
-            kept[..8].iter().all(|kept| !kept),
-            "inside the rebuilt run and its context"
-        );
-        assert!(
-            kept[8..].iter().all(|kept| *kept),
-            "beyond the context survives"
-        );
-        assert_eq!(retained.island(9), (9, 10));
-
-        let mut restyled = ClusterArena::default();
-        restyled
-            .refresh_scales_from_stream(&previous, &styles)
-            .unwrap()
-            .unwrap();
-        assert!(
-            restyled
-                .break_corrections
-                .iter()
-                .flatten()
-                .all(|slot| slot.get().is_none())
-        );
-    }
-
-    #[test]
-    fn retained_source_run_rebuild_matches_the_cold_cluster_oracle() {
-        let old_text: Vec<u16> = "ab".encode_utf16().collect();
-        let new_text: Vec<u16> = "ac".encode_utf16().collect();
-        let mut old_unicode = UnicodeAnalysis::default();
-        old_unicode.analyze(&old_text).unwrap();
-        let mut new_unicode = UnicodeAnalysis::default();
-        new_unicode.analyze(&new_text).unwrap();
-        let style = ResolvedStyle::test_typography(16.0, 1.0, 0.0);
-        let styles = [StyleSegment {
-            text_start: 0,
-            text_end: 2,
-            style,
-        }];
-        let runs = [ShapingRun {
-            text_start: 0,
-            text_end: 2,
-            script: u32::from_be_bytes(*b"Latn"),
-            direction: 4,
-            bidi_level: 0,
-            style,
-        }];
-        let make_shape = |second_glyph, second_advance| ShapeArena {
-            runs: vec![ShapedRun {
-                source_run: 0,
-                binding_handle: 19,
-                font_handle: 9,
-                text_start: 0,
-                text_end: 2,
-                glyph_start: 0,
-                glyph_count: 2,
-            }],
-            glyph_ids: vec![1, second_glyph],
-            clusters: vec![0, 1],
-            x_advances: vec![500, second_advance],
-            y_advances: vec![0; 2],
-            x_offsets: vec![0; 2],
-            y_offsets: vec![0; 2],
-            glyph_flags: vec![0; 2],
-        };
-        let old_shape = make_shape(2, 500);
-        let new_shape = make_shape(3, 600);
-        let metrics = |_| {
-            Some(FontMetrics {
-                units_per_em: 1_000,
-                ascender: 800,
-                cap_height: 700,
-                x_height: 500,
-                height_fallbacks: 0,
-                descender: -200,
-                line_gap: 0,
-                underline_position: -100,
-                underline_thickness: 50,
-                strikeout_position: 300,
-                strikeout_size: 50,
-            })
-        };
-        let mut previous = ClusterArena::default();
-        previous
-            .build(
-                ClusterBuildInput {
-                    text: &old_text,
-                    text_unit_ids: &[10, 20],
-                    unicode: &old_unicode,
-                    styles: &styles,
-                    runs: &runs,
-                    shape: &old_shape,
-                },
-                metrics,
-            )
-            .unwrap();
-        let mut next_id = 1;
-        previous
-            .assign_stable_glyph_ids(
-                &ClusterArena::default(),
-                &mut IdentityIndex::default(),
-                &mut next_id,
-            )
-            .unwrap();
-        let mut cold = ClusterArena::default();
-        cold.build(
-            ClusterBuildInput {
-                text: &new_text,
-                text_unit_ids: &[10, 30],
-                unicode: &new_unicode,
-                styles: &styles,
-                runs: &runs,
-                shape: &new_shape,
-            },
-            metrics,
-        )
-        .unwrap();
-        let mut cold_next_id = next_id;
-        cold.assign_stable_glyph_ids(&previous, &mut IdentityIndex::default(), &mut cold_next_id)
-            .unwrap();
-        let mut retained = ClusterArena::default();
-        let (cluster_start, cluster_end) = retained
-            .rebuild_source_run_if_topology_is_stable(
-                &previous,
-                ClusterBuildInput {
-                    text: &new_text,
-                    text_unit_ids: &[10, 30],
-                    unicode: &new_unicode,
-                    styles: &styles,
-                    runs: &runs,
-                    shape: &new_shape,
-                },
-                0,
-                metrics,
-            )
-            .unwrap()
-            .unwrap();
-        let mut retained_next_id = next_id;
-        retained
-            .assign_stable_glyph_ids_in_range(
-                &previous,
-                cluster_start,
-                cluster_end,
-                &mut IdentityIndex::default(),
-                &mut retained_next_id,
-            )
-            .unwrap();
-        macro_rules! assert_lane {
-            ($field:ident) => {
-                assert_eq!(retained.$field, cold.$field, stringify!($field));
-            };
-        }
-        assert_lane!(starts);
-        assert_lane!(ends);
-        assert_lane!(advances);
-        assert_lane!(advance_units);
-        assert_lane!(units_per_em);
-        assert_lane!(flags);
-        assert_lane!(style_indexes);
-        assert_lane!(source_runs);
-        assert_lane!(binding_handles);
-        assert_lane!(font_handles);
-        assert_lane!(stable_ids);
-        assert_lane!(glyph_starts);
-        assert_lane!(glyph_counts);
-        assert_lane!(glyph_ids);
-        assert_lane!(glyph_clusters);
-        assert_lane!(glyph_x_advances);
-        assert_lane!(glyph_x_offsets);
-        assert_lane!(glyph_y_offsets);
-        assert_lane!(glyph_shape_flags);
-        assert_lane!(glyph_stable_ids);
-        assert_lane!(index_at);
-        assert_lane!(shaped);
-        assert_lane!(unsafe_before);
-        assert_eq!(retained_next_id, cold_next_id);
-    }
-
-    #[test]
     fn identity_scatter_admits_only_ordered_tiling_runs() {
         let shape = |glyph_start, clusters: Vec<u32>| ShapeArena {
             runs: vec![ShapedRun {
@@ -3515,6 +2077,7 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
+            beyond_pairs: Vec::new(),
         };
         assert!(scatter_is_identity(&shape(0, vec![0, 1, 2])));
         assert!(scatter_is_identity(&shape(0, vec![0, 0, 2])));
@@ -3564,6 +2127,7 @@ mod tests {
             x_offsets: vec![0; 3],
             y_offsets: vec![0; 3],
             glyph_flags: vec![0; 3],
+            beyond_pairs: Vec::new(),
         };
         let metrics = |_| {
             Some(FontMetrics {
@@ -3608,10 +2172,10 @@ mod tests {
             arena
         };
         let previous = build(old_style);
-        let cold = build(new_style);
+        let mut cold = build(new_style);
         let mut refreshed = ClusterArena::default();
         refreshed
-            .refresh_scales_from_stream(&previous, &segment(new_style))
+            .refresh_styles_from_stream(&previous, &segment(new_style), &run(new_style), true)
             .unwrap()
             .unwrap();
         macro_rules! assert_lane {
@@ -3646,17 +2210,62 @@ mod tests {
         assert_lane!(index_at);
         assert_lane!(shaped);
         assert_lane!(unsafe_before);
+        assert!(refreshed.ltr && cold.ltr);
+        // The direction flag follows the runs handed in, not the arena copied from.
+        let mut overridden = new_style;
+        overridden.bidi_override = true;
+        let mut redirected = ClusterArena::default();
+        redirected
+            .refresh_styles_from_stream(&previous, &segment(overridden), &run(overridden), true)
+            .unwrap()
+            .unwrap();
+        assert!(!redirected.ltr);
+        // An emptied arena answers like a fresh one.
+        let mut emptied = build(old_style);
+        emptied.clear();
+        assert_eq!(emptied.ltr, ClusterArena::default().ltr);
+        for arena in [&mut cold, &mut refreshed] {
+            arena.ensure_word_breaks().unwrap();
+            arena.ensure_placement_segment_anchors().unwrap();
+            arena
+                .rebuild_run_local_geometry(&run(new_style), &segment(new_style), |_, _| None)
+                .unwrap();
+        }
+        for (cold_run, refreshed_run) in cold.layout_runs().iter().zip(refreshed.layout_runs()) {
+            for cluster in cold_run.cluster_start as usize..cold_run.cluster_end as usize {
+                for stop_after_space in [false, true] {
+                    assert_eq!(
+                        refreshed.placement_segment_monotone(
+                            *refreshed_run,
+                            0,
+                            cluster,
+                            stop_after_space,
+                            text.len(),
+                        ),
+                        cold.placement_segment_monotone(
+                            *cold_run,
+                            0,
+                            cluster,
+                            stop_after_space,
+                            text.len(),
+                        ),
+                    );
+                }
+            }
+        }
         // The refresh must refuse styles that no longer cover the clusters.
         let mut misaligned = ClusterArena::default();
         assert!(
             misaligned
-                .refresh_scales_from_stream(
+                .refresh_styles_from_stream(
                     &previous,
                     &[StyleSegment {
                         text_start: 0,
                         text_end: 2,
                         style: new_style,
                     }],
+                    &run(new_style),
+                    true,
                 )
                 .unwrap()
                 .is_none()
@@ -3841,6 +2450,79 @@ mod tests {
         assert_eq!(dense.word_breaks.capacity(), 0);
         assert_eq!(dense.word_sidecar_mode, WordSidecarMode::Dense);
         assert!(dense.chunk_flags_or[0] & CHUNK_NEGATIVE_ADVANCE != 0);
+    }
+
+    #[test]
+    fn placement_segments_stop_at_the_first_boundary_with_linear_work() {
+        let count = LAYOUT_CHUNK * 64;
+        let text = vec![b'a' as u16; count];
+        let stable_ids = (1..=u32::try_from(count).unwrap()).collect::<Vec<_>>();
+        let mut fixture = canonical_fixture(
+            &text,
+            &stable_ids,
+            &vec![0; count],
+            ResolvedStyle::test_typography(10.0, 0.0, 0.0),
+        );
+        fixture
+            .arena
+            .flags
+            .fill(CLUSTER_ALLOWED_BREAK | CLUSTER_SAFE_BEFORE);
+        fixture.arena.refresh_layout_units().unwrap();
+        fixture.arena.ensure_word_breaks().unwrap();
+        fixture.arena.ensure_placement_segment_anchors().unwrap();
+        fixture
+            .arena
+            .rebuild_run_local_geometry(&fixture.shaping_runs, &fixture.styles, |_, _| None)
+            .unwrap();
+        let run = fixture.arena.layout_runs()[0];
+        assert_eq!(run.numeric_blocks.count as usize, count / LAYOUT_CHUNK);
+        super::super::work_attribution::reset();
+        for start in (0..count).step_by(LAYOUT_CHUNK) {
+            let (_, end) = fixture
+                .arena
+                .placement_segment_monotone(run, 0, start, false, count)
+                .unwrap();
+            assert_eq!(end, start + LAYOUT_CHUNK);
+        }
+        assert!(
+            super::super::work_attribution::snapshot().placement_segment_validation_visits <= count,
+            "numeric blocks must not rescan the remaining dense run",
+        );
+        fixture.arena.flags[7] |= CLUSTER_SPACE;
+        fixture.arena.placement_segment_anchors[12..].fill(13);
+        for (start, stop_after_space, limit, expected_end) in [
+            (0, false, count, 12),
+            (0, true, count, 8),
+            (0, false, 6, 6),
+            (12, false, count, LAYOUT_CHUNK),
+            (LAYOUT_CHUNK, false, count, LAYOUT_CHUNK * 2),
+        ] {
+            assert_eq!(
+                fixture
+                    .arena
+                    .placement_segment_monotone(run, 0, start, stop_after_space, limit)
+                    .unwrap()
+                    .1,
+                expected_end,
+            );
+        }
+        assert_eq!(
+            fixture
+                .arena
+                .placement_segment_monotone(run, 1, 12, false, count)
+                .unwrap()
+                .1,
+            13,
+        );
+        fixture.arena.flags[12] |= CLUSTER_HARD_BREAK;
+        assert_eq!(
+            fixture
+                .arena
+                .placement_segment_monotone(run, 0, 12, false, count)
+                .unwrap()
+                .1,
+            13,
+        );
     }
 
     #[test]

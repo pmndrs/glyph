@@ -1,4 +1,4 @@
-import { mul, vec3 } from 'three/tsl';
+import { float, mul, texture, vec2, vec3 } from 'three/tsl';
 import * as THREE from 'three/webgpu';
 import type { Node } from 'three/webgpu';
 
@@ -30,6 +30,11 @@ const slugOutput = slugShader(slugInstance, slugResources);
 
 const customMaterial = defineTextMaterial((context) => {
   const material = context.createDefaultMaterial();
+  // Every built-in context branch, decoration included, carries both stage-safe position nodes.
+  const paragraphPosition: Node<'vec3'> = context.paragraphPosition;
+  const rendererPosition: Node<'vec3'> = context.position;
+  void paragraphPosition;
+  void rendererPosition;
   material.depthTest = true;
   if (context.kind === 'glyph' && context.format === 'pmndrs.slug') material.opacityNode = context.shader.opacity;
   if (context.kind === 'decoration') material.colorNode = context.shader.color;
@@ -51,6 +56,66 @@ const warpedMaterial = defineTextMaterial((context) => {
     material.opacityNode = context.shader.coverageAt(context.shader.renderCoordinate.add(0.1));
   return material;
 });
+
+declare const image: THREE.Texture;
+declare const paragraphInkBounds: {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+};
+// A paragraph-space texture mapping read only in the fragment stage.
+const paragraphMappedMaterial = defineTextMaterial((context) => {
+  const material = context.createDefaultMaterial();
+  if (context.kind !== 'glyph' || context.format !== 'pmndrs.slug') return material;
+  const position = context.paragraphPosition;
+  const bottom = -(paragraphInkBounds.y + paragraphInkBounds.height);
+  const uv = vec2(
+    position.x.sub(paragraphInkBounds.x).div(paragraphInkBounds.width),
+    position.y.sub(bottom).div(paragraphInkBounds.height),
+  );
+  material.colorNode = texture(image, uv).rgb.mul(context.shader.color);
+  return material;
+});
+
+// One position node read in both stages: displaced in the vertex stage, interpolated in the fragment stage.
+const displacedMaterial = defineTextMaterial((context) => {
+  const material = context.createDefaultMaterial();
+  if (context.kind !== 'glyph' || context.format !== 'pmndrs.slug') return material;
+  const position = context.position;
+  material.positionNode = position.add(vec3(position.y.sin().mul(0.12), 0, 0));
+  material.colorNode = context.shader.color.mul(position.x.sin().mul(0.2).add(0.8));
+  return material;
+});
+
+// Every glyph context names the glyph a vertex or fragment belongs to. A decoration context carries the same two
+// names for the glyphs its rectangle runs under, with the index as the float it is along the rectangle.
+const perGlyphMaterial = defineTextMaterial((context) => {
+  const material = context.createDefaultMaterial();
+  // One expression for whatever is drawn: `float()` takes a glyph's uint and a decoration's float.
+  const shared: Node<'float'> = float(context.glyphIndex).mul(0.4).add(context.glyphOrigin.x);
+  void shared;
+  if (context.kind === 'decoration') {
+    const along: Node<'float'> = context.glyphIndex;
+    const first: Node<'vec3'> = context.glyphOrigin;
+    void along;
+    void first;
+    // @ts-expect-error A rectangle's index is interpolated, so it is not the integer a glyph's is.
+    const whole: Node<'uint'> = context.glyphIndex;
+    void whole;
+    return material;
+  }
+  const glyphIndex: Node<'uint'> = context.glyphIndex;
+  const glyphOrigin: Node<'vec3'> = context.glyphOrigin;
+  // A wave that scales each glyph about its own pen origin, staggered by its place in the layout.
+  const fromOrigin = context.paragraphPosition.sub(glyphOrigin);
+  material.positionNode = context.position.add(fromOrigin.mul(float(glyphIndex).mul(0.4).sin().mul(0.25)));
+  // @ts-expect-error The index is an unsigned integer, so it cannot stand in for a float phase unconverted.
+  const phase: Node<'float'> = context.glyphIndex;
+  void phase;
+  return material;
+});
+void perGlyphMaterial;
 
 const material = new THREE.MeshBasicNodeMaterial();
 material.positionNode = slugOutput.position;
@@ -84,6 +149,8 @@ void mtsdfOutlineCoverage;
 void slugCoverage;
 void slugWarpedCoverage;
 void warpedMaterial;
+void paragraphMappedMaterial;
+void displacedMaterial;
 void material;
 void bitmapMaterial;
 void wrongColor;

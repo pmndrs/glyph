@@ -23,23 +23,26 @@ use crate::engine::frame::{
     EXCLUSION_WRAP_LARGEST, LAST_LINE_AUTO, LAST_LINE_JUSTIFY, ORIENTATION_MIXED,
     ORIENTATION_SIDEWAYS, ORIENTATION_UPRIGHT, OVERFLOW_CLIP, OVERFLOW_ELLIPSIS, OVERFLOW_VISIBLE,
     PARAGRAPH_MUTATION_REMOVE, PARAGRAPH_MUTATION_UPSERT, RESULT_FLAG_CHECKPOINT,
-    RESULT_FLAG_RETAINED_HOST_TOPOLOGY, SEMANTIC_F32_BLOCK_EXTENT, SEMANTIC_F32_BLOCK_ORIGIN,
+    RESULT_FLAG_PARAGRAPH_REFUSED, RESULT_FLAG_RETAINED_HOST_TOPOLOGY,
+    RESULT_FLAG_ROOT_INVALIDATED, SEMANTIC_F32_BLOCK_EXTENT, SEMANTIC_F32_BLOCK_ORIGIN,
     SEMANTIC_F32_BLOCK_START, SEMANTIC_F32_FONT_SIZE, SEMANTIC_F32_FOREGROUND_ALPHA,
     SEMANTIC_F32_FOREGROUND_BLUE, SEMANTIC_F32_FOREGROUND_GREEN, SEMANTIC_F32_FOREGROUND_RED,
     SEMANTIC_F32_INLINE_EXTENT, SEMANTIC_F32_INLINE_ORIGIN, SEMANTIC_F32_INLINE_START,
     SEMANTIC_F32_INVERSE_FONT_SIZE, SEMANTIC_F32_OUTLINE_WIDTH_EM, SEMANTIC_F32_RASTER_PIXEL_RATIO,
     SEMANTIC_F32_SHADOW_OFFSET_X_EM, SEMANTIC_F32_SHADOW_OFFSET_Y_EM, SEMANTIC_U32_CLUSTER_ID,
-    SEMANTIC_U32_FLOW_THREAD_ID, SEMANTIC_U32_FOREGROUND_RGBA, SEMANTIC_U32_OUTLINE_RGBA,
-    SEMANTIC_U32_PLACEMENT_SLOT, SEMANTIC_U32_REGION_ID, SEMANTIC_U32_SHADOW_RGBA,
-    SEMANTIC_U32_STABLE_GLYPH_ID, SEMANTIC_U32_TRANSFORM_INDEX, SEMANTIC_VIEW_BORROWED_LAYOUT,
-    SEMANTIC_VIEW_LAYOUT_INSPECTION, SEMANTIC_VIEW_MEASUREMENT, SHAPE_POLYGON, SHAPE_RECTANGLE,
-    STYLE_FIELD_BASELINE_SHIFT, STYLE_FIELD_DECORATION, STYLE_FIELD_DIRECTION,
-    STYLE_FIELD_FEATURES, STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK, STYLE_FIELD_FOREGROUND,
-    STYLE_FIELD_LANGUAGE, STYLE_FIELD_LETTER_SPACING, STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MASK,
-    STYLE_FIELD_MATERIAL, STYLE_FIELD_OPACITY, STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO,
-    STYLE_FIELD_SHADOW, STYLE_FIELD_WORD_SPACING, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE,
-    STYLE_MUTATION_UPSERT, TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, WRAP_CHARACTER,
-    WRAP_NONE, WRAP_WORD, WRITING_HORIZONTAL_TB, WRITING_VERTICAL_LR, WRITING_VERTICAL_RL,
+    SEMANTIC_U32_FLOW_THREAD_ID, SEMANTIC_U32_FOREGROUND_RGBA, SEMANTIC_U32_GLYPH_INDEX,
+    SEMANTIC_U32_OUTLINE_RGBA, SEMANTIC_U32_PLACEMENT_SLOT, SEMANTIC_U32_REGION_ID,
+    SEMANTIC_U32_SHADOW_RGBA, SEMANTIC_U32_STABLE_GLYPH_ID, SEMANTIC_U32_TRANSFORM_INDEX,
+    SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS, SEMANTIC_VIEW_BORROWED_LAYOUT, SEMANTIC_VIEW_GLYPH_FACTS,
+    SEMANTIC_VIEW_LAYOUT_INSPECTION, SEMANTIC_VIEW_MEASUREMENT, SEMANTIC_VIEW_PRIOR_GLYPH_FACTS,
+    SHAPE_POLYGON, SHAPE_RECTANGLE, STYLE_FIELD_BASELINE_SHIFT, STYLE_FIELD_DECORATION,
+    STYLE_FIELD_DIRECTION, STYLE_FIELD_FEATURES, STYLE_FIELD_FONT_SIZE, STYLE_FIELD_FONT_STACK,
+    STYLE_FIELD_FOREGROUND, STYLE_FIELD_LANGUAGE, STYLE_FIELD_LETTER_SPACING,
+    STYLE_FIELD_LINE_HEIGHT, STYLE_FIELD_MASK, STYLE_FIELD_MATERIAL, STYLE_FIELD_OPACITY,
+    STYLE_FIELD_OUTLINE, STYLE_FIELD_RASTER_PIXEL_RATIO, STYLE_FIELD_SHADOW,
+    STYLE_FIELD_WORD_SPACING, STYLE_FLAG_ROOT, STYLE_MUTATION_REMOVE, STYLE_MUTATION_UPSERT,
+    TEXT_ENCODING_UTF16_LE, TEXT_MUTATION_REPLACE_UTF16, WRAP_CHARACTER, WRAP_NONE, WRAP_WORD,
+    WRITING_HORIZONTAL_TB, WRITING_VERTICAL_LR, WRITING_VERTICAL_RL,
 };
 use crate::engine::render_plan::{
     BUFFER_ORDERED_DIRECT, BUFFER_SESSION_SHARED, BufferRecord, CODEC_BUFFER_PLACEMENT,
@@ -55,9 +58,24 @@ use crate::engine::semantic_view::{
     SEMANTIC_LINE, SEMANTIC_PARAGRAPH_MEASUREMENT, SEMANTIC_RUN, SEMANTIC_SELECTION,
     SemanticRecord,
 };
-use crate::engine::{SemanticGlyph, layout_borrow::BorrowedLayoutDescriptor};
+use crate::engine::{
+    SemanticGlyph,
+    editing::{
+        Rect,
+        wire::{
+            TEXT_AFFINITY_DOWNSTREAM, TEXT_AFFINITY_UPSTREAM, TEXT_ARGUMENT_END,
+            TEXT_ARGUMENT_OFFSET, TEXT_ARGUMENT_START, TEXT_DIRECTION_BACKWARD,
+            TEXT_DIRECTION_DOWN, TEXT_DIRECTION_FORWARD, TEXT_DIRECTION_LEFT, TEXT_DIRECTION_RIGHT,
+            TEXT_DIRECTION_UP, TEXT_NO_BOUNDARY, TEXT_QUERY_CLIPPED, TEXT_QUERY_DOWNSTREAM,
+            TEXT_QUERY_SECONDARY, TEXT_REASON_INSIDE_GRAPHEME, TEXT_REASON_NOT_INTEGER,
+            TEXT_REASON_OUT_OF_RANGE, TEXT_REASON_REVERSED, TEXT_UNIT_GRAPHEME, TEXT_UNIT_LINE,
+            TEXT_UNIT_SENTENCE, TEXT_UNIT_WORD, TextQueryResult,
+        },
+    },
+    layout_borrow::BorrowedLayoutDescriptor,
+};
 
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 pub const SHAPER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const HARFRUST_VERSION: &str = "0.12.0";
 pub const HARFRUST_COMMIT: &str = "60b28ea22b5261710018d69c168a762bcb28794c";
@@ -587,6 +605,12 @@ layout!(
     BORROWED_LAYOUT_DESCRIPTOR_ALIGNMENT,
     BorrowedLayoutDescriptor
 );
+layout!(
+    TEXT_QUERY_RESULT_SIZE,
+    TEXT_QUERY_RESULT_ALIGNMENT,
+    TextQueryResult
+);
+layout!(TEXT_RECT_SIZE, TEXT_RECT_ALIGNMENT, Rect);
 layout!(
     BORROWED_GLYPH_RECORD_SIZE,
     BORROWED_GLYPH_RECORD_ALIGNMENT,
@@ -1872,6 +1896,35 @@ field_offset!(
     BorrowedLayoutDescriptor,
     glyph_count
 );
+field_offset!(TEXT_QUERY_FLAGS, TextQueryResult, flags);
+field_offset!(TEXT_QUERY_OFFSET, TextQueryResult, offset);
+field_offset!(TEXT_QUERY_END, TextQueryResult, end);
+field_offset!(TEXT_QUERY_LINE, TextQueryResult, line);
+field_offset!(TEXT_QUERY_LEVEL, TextQueryResult, level);
+field_offset!(TEXT_QUERY_X, TextQueryResult, x);
+field_offset!(TEXT_QUERY_Y, TextQueryResult, y);
+field_offset!(TEXT_QUERY_WIDTH, TextQueryResult, width);
+field_offset!(TEXT_QUERY_HEIGHT, TextQueryResult, height);
+field_offset!(TEXT_QUERY_SECONDARY_X, TextQueryResult, secondary_x);
+field_offset!(TEXT_QUERY_SECONDARY_Y, TextQueryResult, secondary_y);
+field_offset!(
+    TEXT_QUERY_SECONDARY_HEIGHT,
+    TextQueryResult,
+    secondary_height
+);
+field_offset!(TEXT_QUERY_ERROR_OFFSET, TextQueryResult, error_offset);
+field_offset!(TEXT_QUERY_ERROR_DETAIL, TextQueryResult, error_detail);
+field_offset!(
+    TEXT_QUERY_ERROR_TEXT_LENGTH,
+    TextQueryResult,
+    error_text_length
+);
+field_offset!(TEXT_QUERY_ERROR_BEFORE, TextQueryResult, error_before);
+field_offset!(TEXT_QUERY_ERROR_AFTER, TextQueryResult, error_after);
+field_offset!(TEXT_RECT_X, Rect, x);
+field_offset!(TEXT_RECT_Y, Rect, y);
+field_offset!(TEXT_RECT_WIDTH, Rect, width);
+field_offset!(TEXT_RECT_HEIGHT, Rect, height);
 field_offset!(BORROWED_GLYPH_STABLE_ID, SemanticGlyph, stable_id);
 field_offset!(BORROWED_GLYPH_FONT_HANDLE, SemanticGlyph, font_handle);
 field_offset!(BORROWED_GLYPH_CLUSTER, SemanticGlyph, cluster);
@@ -2022,9 +2075,6 @@ pub fn json() -> String {
             "fontCount": "pmndrs_glyph_shaper_font_count",
             "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
             "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
-            "glyphOutline": "pmndrs_glyph_shaper_glyph_outline",
-            "glyphOutlinePointer": "pmndrs_glyph_shaper_glyph_outline_ptr",
-            "glyphOutlineLength": "pmndrs_glyph_shaper_glyph_outline_len",
             "registerFontStack": "pmndrs_glyph_engine_register_font_stack",
             "disposeFontStack": "pmndrs_glyph_engine_dispose_font_stack",
             "fontStackCount": "pmndrs_glyph_engine_font_stack_count",
@@ -2036,6 +2086,7 @@ pub fn json() -> String {
             "codecCount": "pmndrs_glyph_engine_codec_count",
             "createRoot": "pmndrs_glyph_engine_create_root",
             "reserveRoot": "pmndrs_glyph_engine_reserve_root",
+            "resetRoot": "pmndrs_glyph_engine_reset_root",
             "disposeRoot": "pmndrs_glyph_engine_dispose_root",
             "rootCount": "pmndrs_glyph_engine_root_count",
             "requestPointer": "pmndrs_glyph_engine_request_ptr",
@@ -2046,10 +2097,19 @@ pub fn json() -> String {
             "textUpdate": "pmndrs_glyph_engine_update",
             "textUpdateBatch": "pmndrs_glyph_engine_update_batch",
             "measureParagraph": "pmndrs_glyph_engine_measure_paragraph",
+            "prepareBatch": "pmndrs_glyph_engine_prepare_batch",
             "borrowParagraphLayout": "pmndrs_glyph_engine_borrow_paragraph_layout",
-            "borrowParagraphGlyph": "pmndrs_glyph_engine_borrow_paragraph_glyph",
+            "borrowParagraphGlyphs": "pmndrs_glyph_engine_borrow_paragraph_glyphs",
             "copyGlyphs": "pmndrs_glyph_engine_copy_glyphs",
-            "copyDecorations": "pmndrs_glyph_engine_copy_decorations"
+            "copyDecorations": "pmndrs_glyph_engine_copy_decorations",
+            "textQueryPointer": "pmndrs_glyph_engine_text_query_ptr",
+            "textRectsPointer": "pmndrs_glyph_engine_text_rects_ptr",
+            "textCaret": "pmndrs_glyph_engine_text_caret",
+            "textHitTest": "pmndrs_glyph_engine_text_hit_test",
+            "textMove": "pmndrs_glyph_engine_text_move",
+            "textBoundary": "pmndrs_glyph_engine_text_boundary",
+            "textRangeRects": "pmndrs_glyph_engine_text_range_rects",
+            "textCheckRange": "pmndrs_glyph_engine_text_check_range"
         },
         "layouts": {
             "codecRequest": {
@@ -2473,6 +2533,37 @@ pub fn json() -> String {
                 "capHeightTop": SEMANTIC_CAP_HEIGHT_TOP,
                 "xHeightTop": SEMANTIC_X_HEIGHT_TOP
             },
+            "textQueryResult": {
+                "size": TEXT_QUERY_RESULT_SIZE,
+                "alignment": TEXT_QUERY_RESULT_ALIGNMENT,
+                "flags": TEXT_QUERY_FLAGS,
+                "offset": TEXT_QUERY_OFFSET,
+                "end": TEXT_QUERY_END,
+                "rectCount": TEXT_QUERY_END,
+                "line": TEXT_QUERY_LINE,
+                "level": TEXT_QUERY_LEVEL,
+                "x": TEXT_QUERY_X,
+                "y": TEXT_QUERY_Y,
+                "width": TEXT_QUERY_WIDTH,
+                "height": TEXT_QUERY_HEIGHT,
+                "secondaryX": TEXT_QUERY_SECONDARY_X,
+                "secondaryY": TEXT_QUERY_SECONDARY_Y,
+                "secondaryHeight": TEXT_QUERY_SECONDARY_HEIGHT,
+                "goalX": TEXT_QUERY_SECONDARY_X,
+                "errorOffset": TEXT_QUERY_ERROR_OFFSET,
+                "errorDetail": TEXT_QUERY_ERROR_DETAIL,
+                "errorTextLength": TEXT_QUERY_ERROR_TEXT_LENGTH,
+                "errorBefore": TEXT_QUERY_ERROR_BEFORE,
+                "errorAfter": TEXT_QUERY_ERROR_AFTER
+            },
+            "textRect": {
+                "size": TEXT_RECT_SIZE,
+                "alignment": TEXT_RECT_ALIGNMENT,
+                "x": TEXT_RECT_X,
+                "y": TEXT_RECT_Y,
+                "width": TEXT_RECT_WIDTH,
+                "height": TEXT_RECT_HEIGHT
+            },
             "borrowedLayoutDescriptor": {
                 "size": BORROWED_LAYOUT_DESCRIPTOR_SIZE,
                 "alignment": BORROWED_LAYOUT_DESCRIPTOR_ALIGNMENT,
@@ -2666,6 +2757,7 @@ pub fn json() -> String {
             }
         },
         "engine": {
+            "borrowedGlyphCapacity": crate::engine::layout_borrow::BORROWED_GLYPH_CAPACITY,
             "defaultRootTextCapacity": DEFAULT_ROOT_TEXT_CAPACITY,
             "frameFlags": {
                 "compositingIndependent": crate::engine::frame::FRAME_FLAG_COMPOSITING_INDEPENDENT
@@ -2697,7 +2789,8 @@ pub fn json() -> String {
                 "stableGlyphId": SEMANTIC_U32_STABLE_GLYPH_ID,
                 "outlineRgba": SEMANTIC_U32_OUTLINE_RGBA,
                 "shadowRgba": SEMANTIC_U32_SHADOW_RGBA,
-                "placementSlot": SEMANTIC_U32_PLACEMENT_SLOT
+                "placementSlot": SEMANTIC_U32_PLACEMENT_SLOT,
+                "glyphIndex": SEMANTIC_U32_GLYPH_INDEX
             },
             "paragraphMutationOpcodes": {
                 "upsert": PARAGRAPH_MUTATION_UPSERT,
@@ -2816,17 +2909,24 @@ pub fn json() -> String {
             },
             "resultFlags": {
                 "checkpoint": RESULT_FLAG_CHECKPOINT,
-                "retainedHostTopology": RESULT_FLAG_RETAINED_HOST_TOPOLOGY
+                "retainedHostTopology": RESULT_FLAG_RETAINED_HOST_TOPOLOGY,
+                "rootInvalidated": RESULT_FLAG_ROOT_INVALIDATED,
+                "paragraphRefused": RESULT_FLAG_PARAGRAPH_REFUSED
             },
             "semanticViewMasks": {
                 "all": SEMANTIC_VIEW_MEASUREMENT | SEMANTIC_VIEW_LAYOUT_INSPECTION,
                 "measurement": SEMANTIC_VIEW_MEASUREMENT,
                 "layoutInspection": SEMANTIC_VIEW_LAYOUT_INSPECTION,
-                "borrowedLayout": SEMANTIC_VIEW_BORROWED_LAYOUT
+                "borrowedLayout": SEMANTIC_VIEW_BORROWED_LAYOUT,
+                "glyphFacts": SEMANTIC_VIEW_GLYPH_FACTS,
+                "priorGlyphFacts": SEMANTIC_VIEW_PRIOR_GLYPH_FACTS,
+                "availableGlyphFacts": SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS
             },
             "measurementFlags": {
                 "overflowed": crate::engine::layout_query::MEASUREMENT_FLAG_OVERFLOWED,
-                "inkBounds": crate::engine::layout_query::MEASUREMENT_FLAG_INK_BOUNDS
+                "inkBounds": crate::engine::layout_query::MEASUREMENT_FLAG_INK_BOUNDS,
+                "glyphsDeferred": crate::engine::layout_query::MEASUREMENT_FLAG_GLYPHS_DEFERRED,
+                "priorGlyphFacts": crate::engine::layout_query::MEASUREMENT_FLAG_PRIOR_GLYPH_FACTS
             },
             "glyphFlags": {
                 "unsafeToBreak": crate::engine::shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK,
@@ -2880,6 +2980,43 @@ pub fn json() -> String {
                 "outputBytes": RETIRE_OUTPUT_BYTES
             }
         },
+        "textQuery": {
+            "flags": {
+                "secondary": TEXT_QUERY_SECONDARY,
+                "clipped": TEXT_QUERY_CLIPPED,
+                "downstream": TEXT_QUERY_DOWNSTREAM
+            },
+            "affinity": {
+                "upstream": TEXT_AFFINITY_UPSTREAM,
+                "downstream": TEXT_AFFINITY_DOWNSTREAM
+            },
+            "unit": {
+                "grapheme": TEXT_UNIT_GRAPHEME,
+                "word": TEXT_UNIT_WORD,
+                "sentence": TEXT_UNIT_SENTENCE,
+                "line": TEXT_UNIT_LINE
+            },
+            "direction": {
+                "forward": TEXT_DIRECTION_FORWARD,
+                "backward": TEXT_DIRECTION_BACKWARD,
+                "left": TEXT_DIRECTION_LEFT,
+                "right": TEXT_DIRECTION_RIGHT,
+                "up": TEXT_DIRECTION_UP,
+                "down": TEXT_DIRECTION_DOWN
+            },
+            "reason": {
+                "notInteger": TEXT_REASON_NOT_INTEGER,
+                "outOfRange": TEXT_REASON_OUT_OF_RANGE,
+                "reversed": TEXT_REASON_REVERSED,
+                "insideGrapheme": TEXT_REASON_INSIDE_GRAPHEME
+            },
+            "argument": {
+                "offset": TEXT_ARGUMENT_OFFSET,
+                "start": TEXT_ARGUMENT_START,
+                "end": TEXT_ARGUMENT_END
+            },
+            "noBoundary": TEXT_NO_BOUNDARY
+        },
         "status": {
             "ok": 0,
             "invalidHandle": 1,
@@ -2901,7 +3038,9 @@ pub fn json() -> String {
             "styleNestingInvalid": 17,
             "styleRootInvalid": 18,
             "fontMetricsMissing": 19,
-            "registrationInUse": 20
+            "registrationInUse": 20,
+            "textOffsetInvalid": 21,
+            "textQueryInvalid": 22
         }
     })
     .to_string()

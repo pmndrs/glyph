@@ -13,7 +13,12 @@ import { createRuntimeShaper, runtimeShaperEngineExports, type RuntimeShaper } f
 import { GlyphEngineStatusError } from './engine-error.js';
 import { GlyphHandleState, type GlyphHandleStateOptions } from './internal/handle-state.js';
 import type { FontHandle } from './identity.js';
-import type { PlanAcceptance, StagedRenderPlanner } from './internal/render-planner.js';
+import type {
+  PlanAcceptance,
+  StagedPlannerPreparation,
+  StagedPlannerRequest,
+  StagedRenderPlanner,
+} from './internal/render-planner.js';
 import { textShaperAbi } from './generated/text-shaper-abi.js';
 
 /** Options for constructing one independent Wasm shaping engine. */
@@ -30,6 +35,18 @@ export interface GlyphEngine {
 
 /** @internal One renderer-neutral root participating in the next engine-wide shape transaction. */
 export interface GlyphShapeParticipant {
+  /**
+   * Reconciles the root and stages its dirty paragraphs for the batch preparation. `measureAll` asks for every
+   * prepared paragraph's summary, which an explicit `glyph.prepare()` wants and a frame does not.
+   */
+  prepare(measureAll: boolean, holdObserved: boolean): StagedPlannerPreparation | undefined;
+  /** Runs once this root's paragraphs are all prepared, before anything is staged for publication. */
+  prepared(): void;
+  /**
+   * Runs the root's layout callbacks, after every root is prepared and before any is published. While any root's
+   * callbacks run, a write to a layout input of any text throws.
+   */
+  layout?(): void;
   stage(): StagedRenderPlanner | undefined;
   accepted(): void;
   rejected(error: unknown): void;
@@ -37,6 +54,7 @@ export interface GlyphShapeParticipant {
 
 /** @internal Stable invalidation and teardown channel for one registered shape participant. */
 export interface GlyphShapeRegistration {
+  readonly queued: boolean;
   invalidate(): void;
   dispose(): void;
 }
@@ -142,10 +160,20 @@ export function registerGlyphShapeParticipant(
   return glyphEngine._registerShapeParticipant(participant);
 }
 
-/** @internal Flushes every dirty root registered with one Glyph engine. */
-export function shapeGlyphEngine(glyphEngine: GlyphEngine): void {
+/** @internal Prepares every dirty paragraph of every dirty root in one engine call, without publishing. */
+export function prepareGlyphEngine(glyphEngine: GlyphEngine, measureAll = true): void {
   if (!(glyphEngine instanceof GlyphEngineImpl)) throw new TypeError('glyph engine was not created by this package');
-  glyphEngine._shape();
+  glyphEngine._prepare(measureAll);
+}
+
+/**
+ * @internal Flushes every dirty root registered with one Glyph engine. `prepared` says the caller already ran
+ * `prepare()` for this frame, so its layout phase is over: what became dirty since is prepared and published,
+ * except a text with a layout callback whose layout changed, which waits for the next frame's phase.
+ */
+export function shapeGlyphEngine(glyphEngine: GlyphEngine, prepared = false): void {
+  if (!(glyphEngine instanceof GlyphEngineImpl)) throw new TypeError('glyph engine was not created by this package');
+  glyphEngine._shape(prepared);
 }
 
 /** @internal Acquire one counted engine-local Wasm shaping registration. */
@@ -195,6 +223,11 @@ class GlyphEngineImpl implements GlyphEngine {
   #borrowedPlanActive = false;
   #shapeSettlementActive = false;
   #shapeActive = false;
+  #layoutPhaseActive = false;
+  /** A layout callback wrote something a root must publish: colour, opacity, material or a transform. */
+  #writtenInLayoutPhase = false;
+  /** Roots whose frame preparation failed: the same frame's publication leaves them for the next frame. */
+  readonly #failedFramePreparations = new Set<GlyphShapeRegistrationImpl>();
   #nextHandleOrdinal = 1;
 
   constructor(fontRegistry: EngineFontRegistry, shaper: RuntimeShaper) {
@@ -222,6 +255,7 @@ class GlyphEngineImpl implements GlyphEngine {
       () => this.#enterBorrowedPlan(),
       `${options.integration}/handle/${ordinal}`,
       () => this.#assertHandleLifecycleMutationAllowed(),
+      () => this.#layoutPhaseActive,
     );
     this.#handleStates.add(state);
     this.#nextHandleOrdinal = nextOrdinal;
@@ -237,7 +271,8 @@ class GlyphEngineImpl implements GlyphEngine {
     }
     this.#disposing = true;
     const report = (stage: string, error: unknown): void => {
-      if (DEV) console.warn(`glyph engine teardown continued after ${stage} failed: ${String(error)}`);
+      if (DEV && process.env.NODE_ENV !== 'production')
+        console.warn(`glyph engine teardown continued after ${stage} failed: ${String(error)}`);
     };
     for (const dispose of [...this.#disposeObservers]) {
       try {
@@ -342,12 +377,18 @@ class GlyphEngineImpl implements GlyphEngine {
   }
 
   /** @internal */
+  _isShapeParticipantQueued(registration: GlyphShapeRegistrationImpl): boolean {
+    return this.#dirtyShapeRegistrations.has(registration);
+  }
+
+  /** @internal */
   _invalidateShapeParticipant(registration: GlyphShapeRegistrationImpl): void {
     this.#assertActive();
     if (!this.#shapeRegistrations.has(registration)) {
       throw new Error('Glyph shape participant is not registered with this engine');
     }
     this.#dirtyShapeRegistrations.add(registration);
+    if (this.#layoutPhaseActive) this.#writtenInLayoutPhase = true;
   }
 
   /** @internal */
@@ -360,8 +401,45 @@ class GlyphEngineImpl implements GlyphEngine {
     this.#shapeRegistrations.delete(registration);
   }
 
-  /** @internal */
-  _shape(): void {
+  /**
+   * @internal Batch-prepares every dirty root and leaves each queued for the next `shape()`. A root whose
+   * preparation fails is told so and the failure is thrown after every other root was prepared.
+   */
+  _prepare(measureAll = true): void {
+    this.#assertActive();
+    if (this.#shapeActive) throw new Error('glyph.prepare() cannot run inside glyph.shape() or glyph.prepare()');
+    if (this.#dirtyShapeRegistrations.size === 0) return;
+    this.#shapeActive = true;
+    // A frame may prepare more than once before it publishes (a scheduler job, then the scene's own preparation
+    // object). A root that already failed this frame is not prepared again until the frame has published.
+    const failed = this.#failedFramePreparations;
+    const registrations = [...this.#dirtyShapeRegistrations].filter(
+      (registration) => measureAll || !failed.has(registration),
+    );
+    const outcomes: ShapeOutcome[] = [];
+    const errors = new Set<unknown>();
+    try {
+      this.#prepareShapeParticipants(registrations, outcomes, measureAll, false);
+      for (let index = 0; index < registrations.length; index += 1) {
+        const outcome = outcomes[index];
+        if (!isShapeFailure(outcome)) continue;
+        errors.add(outcome.error);
+        if (!measureAll) failed.add(registrations[index]!);
+        try {
+          registrations[index]!.rejected(outcome.error);
+        } catch (error) {
+          errors.add(error);
+        }
+      }
+    } finally {
+      this.#shapeActive = false;
+    }
+    if (errors.size === 1) throw errors.values().next().value;
+    if (errors.size > 1) throw new AggregateError(errors, 'multiple Glyph roots rejected prepare()');
+  }
+
+  /** @internal Prepares whatever is still dirty, then publishes: a paragraph is never laid out twice for one value. */
+  _shape(prepared = false): void {
     this.#assertActive();
     if (this.#shapeActive) throw new Error('glyph.shape() cannot be reentered');
     if (this.#dirtyShapeRegistrations.size === 0) return;
@@ -376,8 +454,25 @@ class GlyphEngineImpl implements GlyphEngine {
     outcomes.length = 0;
     let failure: ShapeFailure | undefined;
     try {
-      for (const registration of this.#dirtyShapeRegistrations) registrations.push(registration);
-      this.#dirtyShapeRegistrations.clear();
+      // A root that failed this frame's preparation was already told: it stays dirty, and the next frame
+      // prepares it again. Preparing it twice in one frame would repeat a failure that restarts the engine.
+      const failed = this.#failedFramePreparations;
+      for (const registration of this.#dirtyShapeRegistrations) {
+        if (prepared && failed.has(registration)) continue;
+        registrations.push(registration);
+        this.#dirtyShapeRegistrations.delete(registration);
+      }
+      failed.clear();
+      // A frame whose layout phase already ran still reconciles and prepares what the traversal changed since,
+      // so ordinary text is never a frame late. Only a text with a layout callback is held: it is published at a
+      // revision whose callback has run, which is the next frame's.
+      this.#writtenInLayoutPhase = false;
+      this.#prepareShapeParticipants(registrations, outcomes, false, prepared);
+      // What this call's layout callbacks painted is published by this call, not a frame later.
+      if (this.#writtenInLayoutPhase) {
+        this.#writtenInLayoutPhase = false;
+        this.#prepareShapeParticipants(registrations, outcomes, false, true);
+      }
       this.#stageShapeParticipants(registrations, staged, stagedRegistrationIndices, outcomes);
       if (staged.length !== 0) {
         try {
@@ -409,6 +504,130 @@ class GlyphEngineImpl implements GlyphEngine {
     if (failure !== undefined) throw failure.error;
   }
 
+  /** Reconciles each root, prepares all their dirty paragraphs in one engine call, then tells each root. */
+  #prepareShapeParticipants(
+    registrations: readonly GlyphShapeRegistrationImpl[],
+    outcomes: ShapeOutcome[],
+    measureAll: boolean,
+    holdObserved: boolean,
+  ): void {
+    const staged: StagedPlannerPreparation[] = [];
+    const stagedRegistrationIndices: number[] = [];
+    try {
+      for (let index = 0; index < registrations.length; index += 1) {
+        const registration = registrations[index]!;
+        if (registration.disposed || isShapeFailure(outcomes[index])) continue;
+        try {
+          const preparation = registration.prepare(measureAll, holdObserved);
+          if (preparation === undefined) continue;
+          staged.push(preparation);
+          stagedRegistrationIndices.push(index);
+        } catch (error) {
+          outcomes[index] = shapeFailure(error);
+        }
+      }
+      if (staged.length !== 0) this.#adoptPreparationBatch(staged, stagedRegistrationIndices, outcomes);
+    } finally {
+      for (const preparation of staged) {
+        try {
+          preparation.discardPreparation();
+        } catch {
+          // The root already recorded that its derived state must be rebuilt.
+        }
+      }
+    }
+    for (let index = 0; index < registrations.length; index += 1) {
+      const registration = registrations[index]!;
+      if (registration.disposed || isShapeFailure(outcomes[index])) continue;
+      try {
+        registration.prepared();
+      } catch (error) {
+        outcomes[index] = shapeFailure(error);
+      }
+    }
+    if (!holdObserved) this.#runLayoutPhase(registrations, outcomes);
+  }
+
+  /**
+   * The layout phase is engine-wide: every root is prepared before any callback runs, so a callback may read any
+   * text, and no callback may write a layout input of any text. It runs once per frame.
+   */
+  #runLayoutPhase(registrations: readonly GlyphShapeRegistrationImpl[], outcomes: ShapeOutcome[]): void {
+    this.#layoutPhaseActive = true;
+    try {
+      for (let index = 0; index < registrations.length; index += 1) {
+        const registration = registrations[index]!;
+        if (registration.disposed || isShapeFailure(outcomes[index])) continue;
+        try {
+          registration.layout();
+        } catch (error) {
+          outcomes[index] = shapeFailure(error);
+        }
+      }
+    } finally {
+      this.#layoutPhaseActive = false;
+    }
+  }
+
+  /** Makes the one batch-preparation call and hands each root its own answer; a root's failure stays its own. */
+  #adoptPreparationBatch(
+    staged: readonly StagedPlannerPreparation[],
+    stagedRegistrationIndices: readonly number[],
+    outcomes: ShapeOutcome[],
+  ): void {
+    try {
+      const exports = runtimeShaperEngineExports(this.#shaper);
+      const results = this.#callBatch(staged, exports.prepareBatch, 'prepare Glyph batch');
+      const layout = textShaperAbi.layouts.engineUpdateBatchEntry;
+      for (let stagedIndex = 0; stagedIndex < staged.length; stagedIndex += 1) {
+        const offset = stagedIndex * layout.size;
+        const status = results.view.getUint32(offset + layout.status, true);
+        const resultPointer = results.view.getUint32(offset + layout.resultPointer, true);
+        try {
+          if (resultPointer === 0) requireEngineStatus(status, 'prepare Glyph root');
+          staged[stagedIndex]!.adoptPreparation(resultPointer, results.memory);
+        } catch (error) {
+          outcomes[stagedRegistrationIndices[stagedIndex]!] = shapeFailure(error);
+        }
+      }
+    } catch (error) {
+      const batchError = shapeFailure(error);
+      for (const index of stagedRegistrationIndices) outcomes[index] ??= batchError;
+    }
+  }
+
+  /** Writes one entry per staged root into the shared batch arena and makes the single engine call. */
+  #callBatch(
+    staged: readonly StagedPlannerRequest[],
+    call: (entriesPointer: number, count: number) => number,
+    operation: string,
+  ): { readonly view: DataView; readonly memory: ArrayBuffer } {
+    const exports = runtimeShaperEngineExports(this.#shaper);
+    const count = staged.length;
+    if (count > exports.updateBatchCapacity()) {
+      requireEngineStatus(exports.reserveUpdateBatch(count), 'reserve Glyph batch');
+    }
+    const pointer = exports.updateBatchPointer();
+    if (pointer === 0) throw new GlyphEngineStatusError('resolve Glyph batch', textShaperAbi.status.resultTooLarge);
+    const layout = textShaperAbi.layouts.engineUpdateBatchEntry;
+    const byteLength = count * layout.size;
+    if (pointer + byteLength > exports.memory.buffer.byteLength) {
+      throw new RangeError('Glyph batch descriptor arena is out of bounds');
+    }
+    const view = new DataView(exports.memory.buffer, pointer, byteLength);
+    for (let index = 0; index < count; index += 1) {
+      const request = staged[index]!;
+      const offset = index * layout.size;
+      view.setUint32(offset + layout.rootId, request.rootId, true);
+      view.setUint32(offset + layout.requestLength, request.requestLength, true);
+      view.setUint32(offset + layout.resultPointer, 0, true);
+      view.setUint32(offset + layout.status, 0, true);
+    }
+    requireEngineStatus(call(pointer, count), operation);
+    const memory = exports.memory.buffer as ArrayBuffer;
+    return { view: new DataView(memory, pointer, byteLength), memory };
+  }
+
   #stageShapeParticipants(
     registrations: GlyphShapeRegistrationImpl[],
     staged: StagedRenderPlanner[],
@@ -417,7 +636,7 @@ class GlyphEngineImpl implements GlyphEngine {
   ): void {
     for (let index = 0; index < registrations.length; index += 1) {
       const registration = registrations[index]!;
-      if (registration.disposed) continue;
+      if (registration.disposed || isShapeFailure(outcomes[index])) continue;
       try {
         const planner = registration.stage();
         this.#dirtyShapeRegistrations.delete(registration);
@@ -441,30 +660,8 @@ class GlyphEngineImpl implements GlyphEngine {
     outcomes: ShapeOutcome[],
   ): void {
     const exports = runtimeShaperEngineExports(this.#shaper);
-    const count = staged.length;
-    if (count > exports.updateBatchCapacity()) {
-      requireEngineStatus(exports.reserveUpdateBatch(count), 'reserve Glyph shape batch');
-    }
-    const pointer = exports.updateBatchPointer();
-    if (pointer === 0)
-      throw new GlyphEngineStatusError('resolve Glyph shape batch', textShaperAbi.status.resultTooLarge);
+    const { view, memory: finalMemory } = this.#callBatch(staged, exports.textUpdateBatch, 'publish Glyph shape batch');
     const layout = textShaperAbi.layouts.engineUpdateBatchEntry;
-    const byteLength = count * layout.size;
-    if (pointer + byteLength > exports.memory.buffer.byteLength) {
-      throw new RangeError('Glyph shape batch descriptor arena is out of bounds');
-    }
-    let view = new DataView(exports.memory.buffer, pointer, byteLength);
-    for (let index = 0; index < count; index += 1) {
-      const planner = staged[index]!;
-      const offset = index * layout.size;
-      view.setUint32(offset + layout.rootId, planner.rootId, true);
-      view.setUint32(offset + layout.requestLength, planner.requestLength, true);
-      view.setUint32(offset + layout.resultPointer, 0, true);
-      view.setUint32(offset + layout.status, 0, true);
-    }
-    requireEngineStatus(exports.textUpdateBatch(pointer, count), 'publish Glyph shape batch');
-    const finalMemory = exports.memory.buffer as ArrayBuffer;
-    view = new DataView(finalMemory, pointer, byteLength);
     for (let stagedIndex = 0; stagedIndex < staged.length; stagedIndex += 1) {
       const registrationIndex = stagedRegistrationIndices[stagedIndex]!;
       const planner = staged[stagedIndex]!;
@@ -628,9 +825,25 @@ class GlyphShapeRegistrationImpl implements GlyphShapeRegistration {
     return this.#disposed;
   }
 
+  get queued(): boolean {
+    return this.#engine._isShapeParticipantQueued(this);
+  }
+
   invalidate(): void {
     if (this.#disposed) throw new Error('Glyph shape registration has been disposed');
     this.#engine._invalidateShapeParticipant(this);
+  }
+
+  prepare(measureAll: boolean, holdObserved: boolean): StagedPlannerPreparation | undefined {
+    return this.#participant.prepare(measureAll, holdObserved);
+  }
+
+  prepared(): void {
+    this.#participant.prepared();
+  }
+
+  layout(): void {
+    this.#participant.layout?.();
   }
 
   stage(): StagedRenderPlanner | undefined {

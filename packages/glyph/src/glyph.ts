@@ -1,6 +1,15 @@
-import { createGlyphEngine, shapeGlyphEngine, type GlyphEngine, type GlyphEngineOptions } from './glyph-engine.js';
+import {
+  createGlyphEngine,
+  prepareGlyphEngine,
+  shapeGlyphEngine,
+  type GlyphEngine,
+  type GlyphEngineOptions,
+} from './glyph-engine.js';
 import type { Codec, GlyphBindingSet, GlyphConfig, GlyphHandle, GlyphRoot } from './config/glyph.js';
 import { createConfiguredGlyphHandle } from './internal/configured-handle.js';
+
+/** @internal Canonical inspection access for the built-in integration, absent from published entry points. */
+export { configuredTextInspection } from './internal/configured-handle.js';
 import {
   createFontFace,
   FontFaceHandleStore,
@@ -13,7 +22,19 @@ import { glyphFontLibrary as processFontLibrary, type FontLibrary } from './load
 
 export interface Glyph {
   readonly initialized: boolean;
+  /**
+   * Starts the engine once. Callers during an attempt share its promise. An attempt that rejects (a failed Wasm
+   * request, compilation or ABI check) is forgotten, so the next call starts a new attempt with that call's options;
+   * the rejected promise stays rejected. Once an attempt succeeds every call returns its fulfilled promise.
+   */
   init(options?: GlyphEngineOptions): Promise<void>;
+  /**
+   * Prepares every text a setter left dirty, across all handles, in one engine call, without publishing, and
+   * keeps each one's measurement so a following `measure()` does not enter the engine again. Call it before
+   * reading many texts between frames; `shape()` and every read prepare on their own otherwise.
+   */
+  prepare(): void;
+  /** Prepares whatever is still dirty, then publishes every dirty root to its renderer. */
   shape(): void;
   handle<
     Root extends GlyphRoot,
@@ -38,6 +59,11 @@ class GlyphRuntime implements Glyph {
   readonly #handles = new Map<string, GlyphHandle>();
   readonly fontLibrary: FontLibrary;
   #engine: GlyphEngine | undefined;
+  /**
+   * Whether a renderer's frame was prepared and not yet published. Only a frame's own preparation sets it: an
+   * explicit `prepare()` is for reading, and must not make a later frame hold text it never saw.
+   */
+  #preparedSinceShape = false;
   #initializing: Promise<void> | undefined;
 
   constructor(fontLibrary: FontLibrary) {
@@ -50,9 +76,17 @@ class GlyphRuntime implements Glyph {
 
   init(options: GlyphEngineOptions = {}): Promise<void> {
     if (this.#initializing !== undefined) return this.#initializing;
-    const initializing = createGlyphEngine(options).then((engine) => {
-      this.#engine = engine;
-    });
+    const initializing: Promise<void> = createGlyphEngine(options).then(
+      (engine) => {
+        this.#engine = engine;
+      },
+      (error: unknown) => {
+        // A failed attempt is forgotten, so the next call starts a new one with its own options. The promise already
+        // handed out stays rejected, and rethrowing here keeps its rejection exactly as unhandled as before.
+        if (this.#initializing === initializing) this.#initializing = undefined;
+        throw error;
+      },
+    );
     this.#initializing = initializing;
     return initializing;
   }
@@ -125,9 +159,33 @@ class GlyphRuntime implements Glyph {
     return handle;
   }
 
+  prepare(): void {
+    const engine = this.#engine;
+    if (engine === undefined) throw new Error('await glyph.init() before calling glyph.prepare()');
+    prepareGlyphEngine(engine);
+  }
+
+  /** @internal */
+  _prepareFrame(): void {
+    const engine = this.#engine;
+    if (engine === undefined) return;
+    this.#preparedSinceShape = true;
+    prepareGlyphEngine(engine, false);
+  }
+
+  /** @internal */
+  _publishFrame(): void {
+    const engine = this.#engine;
+    if (engine === undefined) return;
+    const prepared = this.#preparedSinceShape;
+    this.#preparedSinceShape = false;
+    shapeGlyphEngine(engine, prepared);
+  }
+
   shape(): void {
     const engine = this.#engine;
     if (engine === undefined) throw new Error('await glyph.init() before calling glyph.shape()');
+    this.#preparedSinceShape = false;
     shapeGlyphEngine(engine);
   }
 
@@ -158,3 +216,20 @@ hot?.dispose((data) => {
   data.glyphRuntime = glyphRuntime;
 });
 export const glyph: Glyph = glyphRuntime;
+
+/**
+ * @internal Publishes for a renderer's frame. If {@link prepareGlyphFrame} already ran for this frame, its
+ * layout phase is over: what became dirty since is prepared and published, except a text with a layout callback
+ * whose layout changed, which is drawn by the next frame, after its callback. Otherwise this is `glyph.shape()`.
+ */
+export function publishGlyphFrame(): void {
+  glyphRuntime._publishFrame();
+}
+
+/**
+ * @internal Prepares for a renderer's frame: what `glyph.prepare()` does, except that only the texts someone
+ * will read have their summary returned. An explicit `glyph.prepare()` is for a caller about to read them all.
+ */
+export function prepareGlyphFrame(): void {
+  glyphRuntime._prepareFrame();
+}

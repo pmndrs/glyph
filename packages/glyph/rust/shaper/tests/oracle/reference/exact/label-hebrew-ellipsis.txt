@@ -1,0 +1,45 @@
+# glyph layout oracle reference v1
+case label-hebrew-ellipsis
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 92fbbe4063e1b454
+stage text identity 1 238f223d09246651
+stage unicode value 6 6518d1f26fc7db03
+stage bidi value 8 52564eafb644524a
+stage style value 26 02eed4cefae6485a
+stage shaping_run value 5 298777debac67b16
+stage shape value 14 c77854e67995da9a
+stage cluster value 29 f7f85475575a1aa1
+stage cluster identity 4 73e8b5828f055fd6
+stage cluster repr 8 e7aab67ee8d90cd5
+stage run_local repr 16 3011143c4a901320
+stage flow value 36 ef63855936464b73
+stage boundary value 28 9bc6ae8952d64ef2
+stage boundary identity 1 a98083543a12d1ba
+stage positioned identity 4 ba06c7975be6a639
+stage positioned value 20 d707df8cba3e8d49
+stage positioned repr 37 927d2395e74c8dda
+stage public value 13 14a1c436152bd076
+stage public identity 1 52bbce5a17823101
+stage view identity 4 f00eff6549f535de
+stage view value 40 5ddc89d9905e4574
+stage wire wire 1 57e59bd51440f1dd
+stage gather identity 7 365595610629ae78
+stage gather value 36 2854d2ba165e6b07
+stage gpu identity 2 9275949439e505c4
+stage gpu value 3 af5b4df36f6e1f3a
+step 01 replace 5 at 0 + direction 2 + width 120.015625 + direction 1
+class value 266 7b7f91d8cefca369
+class identity 24 a6d8bcffde9e5a38
+class repr 61 f9442d652ec7520a
+class wire 1 fc5e1b0d77e9b48b
+step 02 insert HardBreak (1 units) at 24
+class value 266 b3382a245e0e8a12
+class identity 24 7edc0c37fbb7cce5
+class repr 61 c1697c784ada9cbd
+class wire 1 a0ee5b7d0bef3bd0
+step 03 direction 2
+class value 266 174ec11c7407dd91
+class identity 24 42db451f27603df0
+class repr 61 09259a8294f26f45
+class wire 1 9cbc6372db17b876

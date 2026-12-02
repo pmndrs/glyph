@@ -1,3 +1,7 @@
+/// Maximum records returned by one borrowed inspection call. The Wasm state owns the scratch and grows it to
+/// the largest range requested, so a whole paragraph is one crossing.
+pub(crate) const BORROWED_GLYPH_CAPACITY: usize = 1 << 20;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct BorrowedLayoutDescriptor {

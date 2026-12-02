@@ -1,0 +1,75 @@
+# glyph layout oracle reference v1
+case fx-underline-colour-latin-measure-first
+step cold
+stage owner value 1 c7f92b4235467a6a
+stage text value 1 8600ad73a1a6c020
+stage text identity 1 a3a46d7c994fbdfd
+stage unicode value 6 ef36e5145be13849
+stage bidi value 8 c12d7b90e0cb00d6
+stage style value 26 4678f9455ed0b994
+stage shaping_run value 5 c04b2c99301561f8
+stage shape value 14 da305f304ef2f60f
+stage cluster value 29 439f36d3ec38d94b
+stage cluster identity 4 7709950db8e94e35
+stage cluster repr 11 7e5e853c660d5a1c
+stage cluster cache 5 ab968f21cb7a4012
+stage run_local repr 16 400061383a76cd67
+stage flow value 35 63c3af90ba3d6a98
+stage boundary value 28 d3dcb213712895b8
+stage boundary identity 1 edf58fbc86f25acf
+stage positioned identity 4 efd4e28be099e202
+stage positioned value 32 c60a503eabb79e17
+stage positioned repr 37 b61c5e19f5d9e847
+stage public value 13 c67d02748c564e5f
+stage public identity 1 2ad2ff017860f003
+stage view identity 4 2582fcb2bb4e9f98
+stage view value 40 cd7892bc1977a734
+stage wire wire 1 937dac5293df7cb7
+stage gather identity 7 993aca606064d3eb
+stage gather value 36 a2012f79019520ae
+stage gpu identity 2 86c34ed1e43d83b0
+stage gpu value 3 371bf5d8fb1e8fa6
+stage plan value 23 6e085fdd90adc5b0
+stage plan identity 7 b65a14036160df65
+step 01 recolour
+class value 280 8fae55328393cf96
+class identity 29 5bfc190c8978a681
+class repr 64 6d0e001b71a0ba42
+class cache 5 ab968f21cb7a4012
+class wire 1 94644a64afc43f2a
+step 02 recolour and width
+class value 280 6ca9119ed5c25246
+class identity 29 8ebd6c28da64b289
+class repr 64 b8dac8757781cc0e
+class cache 5 9671cfa50cb38fc4
+class wire 1 db5ebef06c143f99
+step 03 thicker
+class value 280 2b0499995d9f2963
+class identity 29 2ae5dd8a8c6523b1
+class repr 64 b8dac8757781cc0e
+class cache 5 9671cfa50cb38fc4
+class wire 1 d1584aacf6bcb96c
+step 04 double
+class value 280 42a5b103f72fdbef
+class identity 29 c1cd5c2db7fbb5c2
+class repr 64 b8dac8757781cc0e
+class cache 5 9671cfa50cb38fc4
+class wire 1 52d8fd3e7cbf69ca
+step 05 add strikethrough
+class value 280 60527768c123a1ce
+class identity 29 5c2098083771e96f
+class repr 64 b8dac8757781cc0e
+class cache 5 9671cfa50cb38fc4
+class wire 1 1485eb364e4cb1c5
+step 06 decoration off
+class value 268 193aac96557c4218
+class identity 29 e88fb0406f5b77f7
+class repr 64 b8dac8757781cc0e
+class cache 5 9671cfa50cb38fc4
+class wire 1 092cd7f4e719d47e
+step 07 decoration on with an edit
+class value 280 0e7692a1ef778eb6
+class identity 29 3f4b99fd6de94cc3
+class repr 64 e06874a6094ab5ee
+class cache 5 0f4bb9d81a500ee9
+class wire 1 b17ff52505aeaa23

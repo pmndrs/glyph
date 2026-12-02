@@ -1,3 +1,4 @@
+use crate::cold_growth::ColdGrowth as _;
 use alloc::vec::Vec;
 use core::slice;
 
@@ -43,6 +44,15 @@ const MAX_ARENA_BYTES: u32 = 64 * 1024 * 1024;
 pub(crate) struct UpdateBatchResult {
     pub result_pointer: u32,
     pub status: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FailureInfo {
+    pub status: u32,
+    pub fault: FrameFault,
+    pub required_request_capacity: u32,
+    pub required_result_capacity: u32,
+    pub flags: u32,
 }
 
 #[derive(Default)]
@@ -180,6 +190,12 @@ impl FrameTransport {
         self.request.capacity()
     }
 
+    /// The whole output arena, for the layout oracle to read a publication back natively.
+    #[cfg(feature = "oracle")]
+    pub fn result_bytes(&self) -> &[u8] {
+        self.output.bytes()
+    }
+
     pub fn result_capacity(&self) -> u32 {
         self.output.capacity()
     }
@@ -202,6 +218,20 @@ impl FrameTransport {
 
     pub fn request_at_current(&self, length: u32) -> Result<&[u8], u32> {
         self.request_at(self.request.pointer(), length)
+    }
+
+    /// The arena bytes after a request of `length` bytes, from the next 4-byte boundary. A batch
+    /// preparation states there which paragraphs' summaries it wants.
+    pub fn request_trailer(&self, length: u32) -> Result<&[u8], u32> {
+        let start = usize::try_from(length)
+            .ok()
+            .and_then(|length| length.checked_add(3))
+            .map(|end| end & !3)
+            .ok_or(STATUS_INVALID_REQUEST)?;
+        self.request
+            .bytes()
+            .get(start..)
+            .ok_or(STATUS_INVALID_REQUEST)
     }
 
     pub fn ensure_publish_capacity(&self, byte_length: u32) -> Result<(), u32> {
@@ -333,21 +363,18 @@ impl FrameTransport {
         &mut self,
         root_id: u32,
         revision: RootRevision,
-        status: u32,
-        fault: FrameFault,
-        required_request_capacity: u32,
-        required_result_capacity: u32,
+        failure: FailureInfo,
     ) -> usize {
         self.write_header(HeaderValues {
-            status,
-            fault,
-            flags: 0,
+            status: failure.status,
+            fault: failure.fault,
+            flags: failure.flags,
             root_id,
             revision,
             required_base_revision: revision.root,
             publication_generation: self.publication_generation,
-            required_request_capacity,
-            required_result_capacity,
+            required_request_capacity: failure.required_request_capacity,
+            required_result_capacity: failure.required_result_capacity,
             codec_handle: 0,
             capability_set: 0,
             codec_fingerprint: 0,
@@ -359,6 +386,7 @@ impl FrameTransport {
         self.output.pointer()
     }
 
+    #[inline(never)]
     fn write_header(&mut self, values: HeaderValues) {
         let result_capacity = self.output.capacity();
         let request_capacity = self.request.capacity();
@@ -518,7 +546,7 @@ impl AlignedArena {
         let target_blocks =
             usize::try_from(target).map_err(|_| STATUS_RESULT_TOO_LARGE)? / ARENA_ALIGNMENT;
         self.blocks
-            .try_reserve_exact(target_blocks - self.blocks.len())
+            .try_reserve_exact_cold(target_blocks - self.blocks.len())
             .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
         self.blocks
             .resize(target_blocks, ArenaBlock([0; ARENA_ALIGNMENT]));
@@ -786,10 +814,11 @@ mod tests {
         let failure = transport.publish_failure(
             3,
             RootRevision { engine: 1, root: 1 },
-            STATUS_INVALID_REQUEST,
-            FrameFault::default(),
-            512,
-            0,
+            FailureInfo {
+                status: STATUS_INVALID_REQUEST,
+                required_request_capacity: 512,
+                ..FailureInfo::default()
+            },
         );
         assert_eq!(failure, first);
         assert_eq!(transport.publication_generation, 1);
@@ -1039,3 +1068,6 @@ mod tests {
         write_u32(entry, ENGINE_UPDATE_BATCH_STATUS, status);
     }
 }
+
+#[cfg(test)]
+mod bitmap_replay_auth;

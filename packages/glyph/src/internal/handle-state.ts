@@ -3,16 +3,29 @@ import { GlyphEngineStatusError, setGlyphEngineStatusErrorDetails, type GlyphEng
 import type { Font } from '../font.js';
 import type { GlyphOutlineStore, GlyphOutlineView } from '../glyph-outline.js';
 import type { FontHandle } from '../identity.js';
-import { immutableFontStackFonts, type FontStack } from '../loaded-font.js';
+import { immutableFontResources, immutableFontStackFonts, type FontStack } from '../loaded-font.js';
+import type { BakedLayoutFeatureGaps } from './baked-layout-features.js';
+import { registeredFontLayoutFeatures } from './registered-font.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
-import { runtimeShaperEngineExports, type RuntimeShaper } from '../shaper.js';
+import { onRuntimeShaperRestart, runtimeShaperEngineExports, type RuntimeShaper } from '../shaper.js';
 import { compileRasterFont, type CompiledRasterFont } from '../config/raster.js';
 import type { PortableResource } from '../config/resources.js';
-import { createRenderPlanner, type RenderPlanner, type RenderPlannerOptions } from './render-planner.js';
+import {
+  createRenderPlanner,
+  restartRenderPlanner,
+  type RenderPlanner,
+  type RenderPlannerOptions,
+} from './render-planner.js';
 import { compileCodec, type CodecDescriptor, type CodecIdFactory } from '../config/codec.js';
 import { CodecIdScope } from './render-id.js';
 import { resolveRasterCodecInternal } from './raster-codec-registry.js';
-import { preparePlannerFrameUpdate, type PlannerFrameUpdate, writePreparedPlannerFrameUpdate } from './frame-wire.js';
+import {
+  clearPlannerFrameScratch,
+  createPlannerFrameScratch,
+  preparePlannerFrameUpdate,
+  type PlannerFrameUpdate,
+  writePreparedPlannerFrameUpdate,
+} from './frame-wire.js';
 import {
   assertGlyphId,
   createHandleIdFactory,
@@ -128,7 +141,6 @@ export interface PlanPublication {
 
 /** @internal Fixed-size lease for demand reads from one retained positioned paragraph. */
 export interface BorrowedLayoutPublication {
-  readonly publication: PlanPublication;
   readonly rootId: PlannerHandle;
   readonly paragraphId: ParagraphId;
   readonly generation: number;
@@ -220,6 +232,8 @@ interface RetainedHandleFontStackBinding {
   readonly identity: object;
   readonly handle: FontStackHandle;
   readonly bindings: readonly HandleFontBindingImpl[];
+  /** The fonts in the stack that dropped layout features at bake time. */
+  readonly layoutFeatureGaps: readonly BakedLayoutFeatureGaps[];
   leases: number;
   disposed: boolean;
 }
@@ -266,11 +280,19 @@ export class GlyphHandleState {
   readonly #ids = new GlyphIdScope();
   readonly #exports;
   readonly #owners: EngineRegistrationOwners;
-  readonly #planners = new Set<{ dispose(): void }>();
+  readonly #planners = new Set<RenderPlanner>();
   readonly #transports = new Set<PlanTransport>();
   readonly #codecs = new Set<CodecHandle>();
   readonly #fontStacks = new Map<FontStackHandle, readonly FontBindingHandle[]>();
   readonly #fontBindings = new Set<FontBindingHandle>();
+  /** What each font binding and codec was registered with, kept so a restarted engine can be told again. */
+  readonly #fontBindingBytes = new Map<
+    FontBindingHandle,
+    { readonly shapingFontHandle: FontHandle; readonly bytes: Uint8Array }
+  >();
+  readonly #codecBytes = new Map<CodecHandle, Uint8Array>();
+  readonly #stopObservingRestart: () => void;
+  readonly #layoutPhaseActive: (() => boolean) | undefined;
   readonly #installedCodecs = new Set<InstalledCodecRegistration>();
   readonly #retainedFontBindings = new WeakMap<object, RetainedHandleFontBinding>();
   readonly #liveRetainedFontBindings = new Set<RetainedHandleFontBinding>();
@@ -308,6 +330,7 @@ export class GlyphHandleState {
     enterEngineBorrow?: () => () => void,
     identityNamespace?: string,
     assertEngineLifecycleMutationAllowed?: () => void,
+    layoutPhaseActive?: () => boolean,
   ) {
     if (typeof options !== 'object' || options === null || Array.isArray(options)) {
       throw new TypeError('Glyph handle state options must be an object');
@@ -325,6 +348,40 @@ export class GlyphHandleState {
     this.#assertEngineAvailable = assertEngineAvailable;
     this.#enterEngineBorrow = enterEngineBorrow;
     this.#assertEngineLifecycleMutationAllowed = assertEngineLifecycleMutationAllowed;
+    this.#layoutPhaseActive = layoutPhaseActive;
+    this.#stopObservingRestart = onRuntimeShaperRestart(shaper, () => this.#restateAfterEngineRestart());
+  }
+
+  /**
+   * Restates everything this handle state registered, on the fresh engine instance that replaced a trapped one:
+   * font bindings, then the stacks naming them, then codecs, then each root. Planners then treat every text as
+   * unseen, so the next read or frame restates it from its current desired value.
+   */
+  #restateAfterEngineRestart(): void {
+    if (this.#disposed) return;
+    for (const [handle, { shapingFontHandle, bytes }] of this.#fontBindingBytes) {
+      this.#withBytes(bytes, (pointer, length) =>
+        requireStatus(
+          this.#exports.registerFontBinding(handle, shapingFontHandle, pointer, length),
+          'restate font binding',
+        ),
+      );
+    }
+    for (const [handle, fontHandles] of this.#fontStacks) {
+      const bytes = new Uint8Array(fontHandles.length * 4);
+      const view = new DataView(bytes.buffer);
+      for (const [index, fontHandle] of fontHandles.entries()) view.setUint32(index * 4, fontHandle, true);
+      this.#withBytes(bytes, (pointer) =>
+        requireStatus(this.#exports.registerFontStack(handle, pointer, fontHandles.length), 'restate font stack'),
+      );
+    }
+    for (const [handle, bytes] of this.#codecBytes) {
+      this.#withBytes(bytes, (pointer, length) =>
+        requireStatus(this.#exports.registerCodec(handle, pointer, length), 'restate render codec'),
+      );
+    }
+    for (const transport of this.#transports) transport.restateRoot();
+    for (const planner of this.#planners) restartRenderPlanner(planner);
   }
 
   /** @internal Fills `target` with views over the outline its font decoded when it loaded. */
@@ -452,6 +509,9 @@ export class GlyphHandleState {
         identity: stack,
         handle,
         bindings: Object.freeze(bindings),
+        layoutFeatureGaps: Object.freeze(
+          fonts.flatMap((font) => registeredFontLayoutFeatures(immutableFontResources(font).font) ?? []),
+        ),
         leases: 1,
         disposed: false,
       };
@@ -501,6 +561,7 @@ export class GlyphHandleState {
     handle: FontStackHandle;
     binding: HandleFontStackBinding;
     formats: readonly RasterFormatMetadata[];
+    layoutFeatureGaps: readonly BakedLayoutFeatureGaps[];
     dispose(): void;
   }> {
     this.#assertActive();
@@ -515,6 +576,7 @@ export class GlyphHandleState {
       handle: entry.state.handle,
       binding: retained,
       formats: Object.freeze(entry.state.bindings.map((fontBinding) => fontBinding.raster)),
+      layoutFeatureGaps: entry.state.layoutFeatureGaps,
       dispose: () => retained.dispose(),
     });
   }
@@ -659,6 +721,7 @@ export class GlyphHandleState {
         ),
       );
       this.#fontBindings.add(bindingHandle);
+      this.#fontBindingBytes.set(bindingHandle, { shapingFontHandle, bytes });
     } catch (error) {
       this.#rollbackClaim(this.#owners.fontBindings, bindingHandle, claimed);
       if (adopted) this.#ids.release(bindingHandle, 'font-binding');
@@ -680,6 +743,7 @@ export class GlyphHandleState {
     }
     requireStatus(this.#exports.disposeFontBinding(bindingHandle), 'dispose font binding');
     this.#fontBindings.delete(bindingHandle);
+    this.#fontBindingBytes.delete(bindingHandle);
     this.#releaseClaim(this.#owners.fontBindings, bindingHandle);
     this.#ids.release(bindingHandle, 'font-binding');
   }
@@ -736,6 +800,7 @@ export class GlyphHandleState {
         requireStatus(this.#exports.registerCodec(handle, pointer, length), 'register render codec'),
       );
       this.#codecs.add(handle);
+      this.#codecBytes.set(handle, bytes);
     } catch (error) {
       this.#rollbackClaim(this.#owners.codecs, handle, claimed);
       if (adopted) this.#ids.release(handle, 'codec');
@@ -750,6 +815,7 @@ export class GlyphHandleState {
     if (!this.#codecs.has(handle)) throw new Error(`render codec ${handle} is not owned by this Glyph handle state`);
     requireStatus(this.#exports.disposeCodec(handle), 'dispose render codec');
     this.#codecs.delete(handle);
+    this.#codecBytes.delete(handle);
     this.#releaseClaim(this.#owners.codecs, handle);
     this.#ids.release(handle, 'codec');
   }
@@ -762,7 +828,7 @@ export class GlyphHandleState {
   }
 
   /** @internal */
-  _detachPlanner(planner: { dispose(): void }): void {
+  _detachPlanner(planner: RenderPlanner): void {
     this.#planners.delete(planner);
   }
 
@@ -803,6 +869,11 @@ export class GlyphHandleState {
     }
   }
 
+  /** @internal Whether the engine is running layout callbacks, during which layout inputs are read-only. */
+  _layoutPhaseActive(): boolean {
+    return this.#layoutPhaseActive?.() === true;
+  }
+
   /** @internal */
   _allocatePlannerHandle(): PlannerHandle {
     this.#assertActive();
@@ -835,12 +906,19 @@ export class GlyphHandleState {
   dispose(): void {
     if (this.#disposed) return;
     this._assertEngineLifecycleMutationAllowed();
+    this.#stopObservingRestart();
+    for (const planner of this.#planners) planner.assertMutationAllowed();
+    for (const transport of this.#transports) transport.assertMutationAllowed();
+    let failurePresent = false;
     let failure: unknown;
     const attempt = (dispose: () => void): void => {
       try {
         dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
     };
     for (const planner of [...this.#planners]) attempt(() => planner.dispose());
@@ -868,18 +946,24 @@ export class GlyphHandleState {
       this.#codecs.size !== 0 ||
       this.#portablePayloads.size !== 0
     ) {
-      failure ??= new Error('Glyph handle state disposal left live registrations or payload leases');
+      if (!failurePresent) {
+        failurePresent = true;
+        failure = new Error('Glyph handle state disposal left live registrations or payload leases');
+      }
     } else {
       try {
         this.#ids.dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       } finally {
         this.#disposed = true;
         this.#onDispose?.();
       }
     }
-    if (failure !== undefined) throw failure;
+    if (failurePresent) throw failure;
   }
 
   #disposeRetainedFontBinding(state: RetainedHandleFontBinding): void {
@@ -1223,8 +1307,17 @@ export class PlanTransport {
   #epoch = 0;
   /** The epoch each issued borrow was published under, keyed by publication identity. */
   readonly #issued = new WeakMap<PlanPublication, number>();
-  #latestGeneration = 0;
+  readonly #issuedLayouts = new WeakMap<BorrowedLayoutPublication, number>();
   #stagedUpdate: { readonly requestLength: number; readonly initialMemoryBuffer: ArrayBuffer } | undefined;
+  #preparedMutationUnadopted = false;
+  #lastFailureInvalidatedRoot = false;
+  #lastFailureRefusedParagraph = false;
+  readonly #frameScratch = createPlannerFrameScratch();
+  /** Views over the whole request arena; they outlive a request and are rebuilt only when the arena or memory moves. */
+  #requestView: { readonly bytes: Uint8Array; readonly view: DataView } | undefined;
+  /** The request arena's address, which only `reserve` can move; zero until first resolved. */
+  #requestPointer = 0;
+  #resultHeader: DataView | undefined;
 
   /** @internal Plan transports are created by the render-planner implementation. */
   constructor(
@@ -1249,6 +1342,14 @@ export class PlanTransport {
     return this.#handle;
   }
 
+  /** @internal Rejects mutation while the retained request arena belongs to an encoded batch publication. */
+  assertMutationAllowed(): void {
+    this.#assertActive();
+    if (this.#stagedUpdate !== undefined) {
+      throw new Error('retained text cannot be mutated while its renderer publication is staged');
+    }
+  }
+
   /** Whether this transport's borrow expired after another answer, memory growth, or disposal. */
   isExpired(publication: PlanPublication): boolean {
     if (this.#issued.get(publication) === undefined) {
@@ -1271,6 +1372,8 @@ export class PlanTransport {
     resultCapacity = uint32(resultCapacity, 'result capacity');
     textCapacity = uint32(textCapacity, 'text capacity');
     this.#invalidate();
+    this.#requestPointer = 0;
+    this.#requestView = undefined;
     requireStatus(
       this.#exports.reserveRoot(this.#handle, requestCapacity, resultCapacity, textCapacity),
       'reserve render planner',
@@ -1284,20 +1387,28 @@ export class PlanTransport {
   stageUpdate(frame: PlannerFrameUpdate): number {
     this.#assertActive();
     if (this.#stagedUpdate !== undefined) throw new Error('text update request is already staged');
-    const request = preparePlannerFrameUpdate(frame);
-    this.#invalidate();
-    const requestLength = uint32(request.byteLength, 'text update byte length');
-    const initialMemoryBuffer = this.#exports.memory.buffer;
-    if (requestLength > this.#requestCapacity || requestLength > this.#exports.requestCapacity(this.#handle)) {
-      this.reserve(requestLength, this.#resultCapacity);
-    }
-    const requestPointer = this.#exports.requestPointer(this.#handle);
-    if (requestPointer === 0) {
-      throw engineStatusError('resolve text request arena', textShaperAbi.status.rootMissing);
-    }
-    writePreparedPlannerFrameUpdate(
-      request,
-      new Uint8Array(this.#exports.memory.buffer, requestPointer, requestLength),
+    const { requestLength, initialMemoryBuffer } = this.#writeFrameRequest(frame, 'text update byte length');
+    this.#stagedUpdate = { requestLength, initialMemoryBuffer };
+    return requestLength;
+  }
+
+  /**
+   * @internal Compile one root's batch preparation into its arena. `measured` names, in ascending order, the
+   * paragraphs whose summary the engine serializes; `'all'` asks for every prepared paragraph's.
+   */
+  stagePreparation(
+    frame: PlannerFrameUpdate,
+    measured: readonly number[] | 'all',
+    prior: readonly number[] = EMPTY_PARAGRAPH_IDS,
+  ): number {
+    this.#assertActive();
+    if (this.#stagedUpdate !== undefined) throw new Error('text update request is already staged');
+    const trailer = measured === 'all' ? ALL_PARAGRAPHS_MEASURED : measured;
+    const { requestLength, initialMemoryBuffer } = this.#writeFrameRequest(
+      frame,
+      'text preparation byte length',
+      trailer,
+      prior,
     );
     this.#stagedUpdate = { requestLength, initialMemoryBuffer };
     return requestLength;
@@ -1309,28 +1420,52 @@ export class PlanTransport {
     const staged = this.#stagedUpdate;
     if (staged === undefined) throw new Error('no text update request is staged');
     this.#stagedUpdate = undefined;
+    this.#lastFailureInvalidatedRoot = true;
     if (memoryBuffer !== this.#exports.memory.buffer) {
       throw new Error('text update batch supplied stale Wasm memory');
     }
-    if (resultPointer === 0) {
-      throw engineStatusError('publish text update', textShaperAbi.status.resultTooLarge);
-    }
-    const layout = textShaperAbi.layouts.engineResult;
-    if (resultPointer + layout.size > memoryBuffer.byteLength) {
-      throw new RangeError('text engine returned an out-of-bounds result header');
-    }
-    const header = new DataView(memoryBuffer, resultPointer, layout.size);
-    const status = header.getUint32(layout.status, true);
-    if (status !== textShaperAbi.status.ok) {
-      throw engineStatusError(
-        'publish text update',
-        status,
-        header.getUint32(layout.requiredRequestCapacity, true),
-        header.getUint32(layout.requiredResultCapacity, true),
-        headerFault(header),
-      );
-    }
+    const header = this.#acceptedResultHeader(resultPointer, memoryBuffer, 'publish text update');
+    // Rust has committed this candidate. Keep it marked unadopted until the planner has decoded
+    // and installed the publication into its accepted TypeScript state.
+    this.#preparedMutationUnadopted = true;
     return this.#decodeResult(header, resultPointer, memoryBuffer, staged.initialMemoryBuffer);
+  }
+
+  /**
+   * @internal Read the answer to a staged batch preparation. `consume` sees the requested semantic
+   * views synchronously; without it only the result extent is recorded.
+   */
+  consumeStagedPreparation(
+    resultPointer: number,
+    memoryBuffer: ArrayBuffer,
+    consume?: (publication: PlanPublication) => void,
+  ): void {
+    if (this.#disposed) throw new Error('plan transport is disposed');
+    const staged = this.#stagedUpdate;
+    if (staged === undefined) throw new Error('no text preparation request is staged');
+    this.#stagedUpdate = undefined;
+    // From here an error may follow Rust preparation writes; the owner rebuilds rather than retries.
+    this.#preparedMutationUnadopted = true;
+    this.#lastFailureInvalidatedRoot = true;
+    if (memoryBuffer !== this.#exports.memory.buffer) {
+      throw new Error('text preparation batch supplied stale Wasm memory');
+    }
+    const header = this.#preparedResultHeader(resultPointer, memoryBuffer, 'prepare text');
+    if (consume === undefined) this.#recordResultExtent(header, resultPointer, memoryBuffer);
+    else consume(this.#decodeResult(header, resultPointer, memoryBuffer, staged.initialMemoryBuffer));
+  }
+
+  /** @internal Whether the last rejected engine result invalidated Rust's derived root. */
+  get failureInvalidatedRoot(): boolean {
+    return this.#lastFailureInvalidatedRoot;
+  }
+
+  /**
+   * @internal Whether the last rejected preparation was confined to one paragraph: the engine emptied that
+   * paragraph, committed everything the request prepared before it, and left the rest of the root intact.
+   */
+  get failureRefusedParagraph(): boolean {
+    return this.#lastFailureRefusedParagraph;
   }
 
   /** @internal Abandon a staged request when the batch could not produce this planner's result. */
@@ -1340,77 +1475,123 @@ export class PlanTransport {
     this.#stagedUpdate = undefined;
   }
 
-  /** Answers one paragraph-scoped synchronous measurement without publishing. Result bytes stay readable only until the next Wasm call; revisions and renderer fences are untouched. */
-  measureParagraph(
+  /** Prepares one paragraph, synchronously exposing requested semantic bytes only to a consumer. */
+  prepareParagraph(
     requestFrame: PlannerFrameUpdate,
     paragraphId: ParagraphId,
-    maxOutputBytes: number,
-    onPreparationDiscarded?: () => void,
-  ): PlanPublication {
-    this.#assertActive();
-    const request = preparePlannerFrameUpdate(requestFrame);
-    assertGlyphId(paragraphId, 'paragraph', 'paragraph id');
-    maxOutputBytes = uint32(maxOutputBytes, 'paragraph measure max output bytes');
-    this.#invalidate();
-    const requestLength = uint32(request.byteLength, 'paragraph measure byte length');
-    const initialMemoryBuffer = this.#exports.memory.buffer;
-    if (requestLength > this.#requestCapacity || requestLength > this.#exports.requestCapacity(this.#handle)) {
-      this.reserve(requestLength, this.#resultCapacity);
-    }
-    let canRepairResultCapacity = true;
-    for (;;) {
-      const requestPointer = this.#exports.requestPointer(this.#handle);
-      if (requestPointer === 0) throw engineStatusError('resolve text request arena', textShaperAbi.status.rootMissing);
-      writePreparedPlannerFrameUpdate(
-        request,
-        new Uint8Array(this.#exports.memory.buffer, requestPointer, requestLength),
-      );
-      const resultPointer = this.#exports.measureParagraph(this.#handle, requestPointer, requestLength, paragraphId);
-      const memoryBuffer = this.#exports.memory.buffer;
-      if (resultPointer === 0) throw engineStatusError('measure paragraph', textShaperAbi.status.resultTooLarge);
-      const layout = textShaperAbi.layouts.engineResult;
-      if (resultPointer + layout.size > memoryBuffer.byteLength) {
-        throw new RangeError('text engine returned an out-of-bounds result header');
-      }
-      const header = new DataView(memoryBuffer, resultPointer, layout.size);
-      const status = header.getUint32(layout.status, true);
-      const requiredResultCapacity = header.getUint32(layout.requiredResultCapacity, true);
-      const availableResultCapacity = header.getUint32(layout.resultCapacity, true);
-      if (
-        status === textShaperAbi.status.resultTooLarge &&
-        canRepairResultCapacity &&
-        requiredResultCapacity <= maxOutputBytes &&
-        requiredResultCapacity > availableResultCapacity
-      ) {
-        onPreparationDiscarded?.();
-        canRepairResultCapacity = false;
-        this.reserve(requestLength, requiredResultCapacity);
-        continue;
-      }
-      if (status !== textShaperAbi.status.ok) {
-        throw engineStatusError(
-          'measure paragraph',
-          status,
-          header.getUint32(layout.requiredRequestCapacity, true),
-          requiredResultCapacity,
-          headerFault(header),
-        );
-      }
-      return this.#decodeResult(header, resultPointer, memoryBuffer, initialMemoryBuffer);
+    consumePublication?: (publication: PlanPublication) => void,
+  ): void {
+    this.assertMutationAllowed();
+    const { requestLength, requestPointer, initialMemoryBuffer } = this.#writeFrameRequest(
+      requestFrame,
+      'paragraph measure byte length',
+    );
+    // From this call onward, an error may follow Rust preparation writes. The owner must
+    // invalidate the derived root instead of retrying the same mutation against old state.
+    this.#preparedMutationUnadopted = true;
+    this.#lastFailureInvalidatedRoot = true;
+    const resultPointer = this.#exports.measureParagraph(this.#handle, requestPointer, requestLength, paragraphId);
+    const memoryBuffer = this.#exports.memory.buffer;
+    const header = this.#preparedResultHeader(resultPointer, memoryBuffer, 'measure paragraph');
+    if (consumePublication === undefined) {
+      this.#recordResultExtent(header, resultPointer, memoryBuffer);
+    } else {
+      consumePublication(this.#decodeResult(header, resultPointer, memoryBuffer, initialMemoryBuffer));
     }
   }
 
-  /** @internal Prepares positioning and returns only a fixed-size demand-read descriptor. */
-  borrowParagraphLayout(
-    request: PlannerFrameUpdate,
-    paragraphId: ParagraphId,
-    maxOutputBytes: number,
-    onPreparationDiscarded?: () => void,
-  ): BorrowedLayoutPublication {
-    const publication = this.measureParagraph(request, paragraphId, maxOutputBytes, onPreparationDiscarded);
-    if (publication.semanticViewCount !== 0) {
-      throw new TypeError('borrowed layout setup unexpectedly serialized semantic records');
+  /**
+   * Binds the header of an engine answer and throws the engine's status when it is a rejection, after recording
+   * whether that rejection invalidated the derived root.
+   */
+  #acceptedResultHeader(resultPointer: number, memoryBuffer: ArrayBuffer, operation: string): DataView {
+    if (resultPointer === 0) throw engineStatusError(operation, textShaperAbi.status.resultTooLarge);
+    const layout = textShaperAbi.layouts.engineResult;
+    if (resultPointer + layout.size > memoryBuffer.byteLength) {
+      throw new RangeError('text engine returned an out-of-bounds result header');
     }
+    const header = this.#boundResultHeader(memoryBuffer, resultPointer, layout.size);
+    const status = header.getUint32(layout.status, true);
+    const flags = header.getUint32(layout.flags, true);
+    this.#lastFailureInvalidatedRoot = (flags & textShaperAbi.engine.resultFlags.rootInvalidated) !== 0;
+    this.#lastFailureRefusedParagraph =
+      status !== textShaperAbi.status.ok && (flags & textShaperAbi.engine.resultFlags.paragraphRefused) !== 0;
+    if (status !== textShaperAbi.status.ok) {
+      throw engineStatusError(
+        operation,
+        status,
+        header.getUint32(layout.requiredRequestCapacity, true),
+        header.getUint32(layout.requiredResultCapacity, true),
+        headerFault(header),
+      );
+    }
+    return header;
+  }
+
+  /** As {@link #acceptedResultHeader}, for a preparation: a rejection that kept the root leaves nothing unadopted. */
+  #preparedResultHeader(resultPointer: number, memoryBuffer: ArrayBuffer, operation: string): DataView {
+    try {
+      return this.#acceptedResultHeader(resultPointer, memoryBuffer, operation);
+    } catch (error) {
+      if (resultPointer !== 0) this.#preparedMutationUnadopted = this.#lastFailureInvalidatedRoot;
+      throw error;
+    }
+  }
+
+  /** @internal Marks a successful Rust preparation whose authored state was adopted by TypeScript. */
+  acceptPreparedMutation(): void {
+    this.#preparedMutationUnadopted = false;
+  }
+
+  /** @internal Invalidates Rust-derived state after preparation committed but its TypeScript owner did not. */
+  invalidateUnadoptedMutation(): boolean {
+    if (!this.#preparedMutationUnadopted) return false;
+    this.#preparedMutationUnadopted = false;
+    this.#stagedUpdate = undefined;
+    this.#invalidate();
+    return true;
+  }
+
+  /** @internal Creates this root again on the engine instance that replaced a trapped one. */
+  restateRoot(): void {
+    if (this.#disposed) return;
+    requireStatus(
+      this.#exports.createRoot(this.#handle, this.#requestCapacity, this.#resultCapacity, this.#textCapacity),
+      'restate Glyph root',
+    );
+    this.#requestPointer = 0;
+    this.#requestView = undefined;
+    this.#resultHeader = undefined;
+    this.#preparedMutationUnadopted = false;
+    this.#lastFailureInvalidatedRoot = false;
+    this.#lastFailureRefusedParagraph = false;
+    this.#stagedUpdate = undefined;
+    this.#invalidate();
+  }
+
+  /** @internal Clears all derived root state while preserving its renderer publication fence. */
+  resetDerivedRoot(): void {
+    requireStatus(this.#exports.resetRoot(this.#handle), 'reset render planner state');
+    this.#requestPointer = 0;
+    this.#requestView = undefined;
+    this.#preparedMutationUnadopted = false;
+    this.#stagedUpdate = undefined;
+    this.#invalidate();
+  }
+
+  /** @internal Runs one editing query (`text-queries.ts`) against this root; its answer ends every layout borrow. */
+  textQuery<Result>(
+    run: (exports: ReturnType<typeof runtimeShaperEngineExports>, root: PlannerHandle) => Result,
+  ): Result {
+    this.#assertActive();
+    this.#invalidate();
+    return run(this.#exports, this.#handle);
+  }
+
+  /** @internal Borrows the current prepared positioning through a fixed-size demand descriptor. */
+  borrowParagraphLayout(paragraphId: ParagraphId): BorrowedLayoutPublication {
+    this.#assertActive();
+    this.#invalidate();
     const pointer = this.#exports.borrowParagraphLayout(this.#handle, paragraphId);
     const memoryBuffer = this.#exports.memory.buffer;
     const layout = textShaperAbi.layouts.borrowedLayoutDescriptor;
@@ -1421,18 +1602,49 @@ export class PlanTransport {
     if (rootId !== this.#handle || describedParagraph !== paragraphId) {
       throw new TypeError('borrowed layout descriptor identifies a different paragraph');
     }
-    return Object.freeze({
-      publication,
+    const publication: BorrowedLayoutPublication = Object.freeze({
       rootId,
       paragraphId: describedParagraph,
       generation: uint32Handle(view.getUint32(layout.generation, true), 'borrowed layout generation'),
       glyphCount: view.getUint32(layout.glyphCount, true),
     });
+    this.#issuedLayouts.set(publication, this.#epoch);
+    return publication;
   }
 
-  /** @internal Returns one fixed scratch glyph record during an active layout borrow, over current Wasm memory. */
-  borrowParagraphGlyph(layout: BorrowedLayoutPublication, index: number): DataView {
-    return this.#borrowParagraphRecord(layout, index);
+  /** @internal Throws once another answer, memory growth, or disposal has ended this layout borrow. */
+  assertLayoutBorrowed(layout: BorrowedLayoutPublication): void {
+    if (layout.rootId !== this.#handle || this.#disposed || this.#issuedLayouts.get(layout) !== this.#epoch) {
+      throw new Error('borrowed glyph layout has expired');
+    }
+  }
+
+  /** @internal Returns a bounded scratch range during an active layout borrow, over current Wasm memory. */
+  borrowParagraphGlyphs(layout: BorrowedLayoutPublication, start: number, count: number): DataView {
+    this.assertLayoutBorrowed(layout);
+    if (
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      count > textShaperAbi.engine.borrowedGlyphCapacity ||
+      !Number.isSafeInteger(start + count) ||
+      start + count > layout.glyphCount
+    ) {
+      throw new RangeError('borrowed layout glyph range is outside its bounds');
+    }
+    const pointer = this.#exports.borrowParagraphGlyphs(
+      this.#handle,
+      layout.paragraphId,
+      layout.generation,
+      start,
+      count,
+    );
+    const memoryBuffer = this.#exports.memory.buffer;
+    const record = textShaperAbi.layouts.borrowedGlyph;
+    const byteLength = checkedProduct(count, record.size, 'borrowed glyph range');
+    this.#assertBorrowedRange(pointer, byteLength, record.alignment, memoryBuffer, 'borrowed glyph records');
+    return new DataView(memoryBuffer, pointer, byteLength);
   }
 
   /** @internal Copies selected current glyph records into a complete query checkpoint. */
@@ -1444,7 +1656,6 @@ export class PlanTransport {
     maxOutputBytes: number,
   ): PlanPublication {
     this.#assertActive();
-    assertGlyphId(paragraphId, 'paragraph', 'paragraph id');
     if (stableIds === null || stableIds === undefined || stableIds.length === 0) {
       throw new TypeError('glyph copy needs at least one stable glyph id');
     }
@@ -1489,7 +1700,6 @@ export class PlanTransport {
     maxOutputBytes: number,
   ): PlanPublication {
     this.#assertActive();
-    assertGlyphId(paragraphId, 'paragraph', 'paragraph id');
     this.#invalidate();
     const initialMemoryBuffer = this.#exports.memory.buffer;
     const resultPointer = this.#exports.copyDecorations(
@@ -1523,20 +1733,6 @@ export class PlanTransport {
     return this.#decodeResult(header, resultPointer, memoryBuffer, initialMemoryBuffer);
   }
 
-  #borrowParagraphRecord(layout: BorrowedLayoutPublication, index: number): DataView {
-    if (layout.rootId !== this.#handle || this.#disposed || this.#issued.get(layout.publication) !== this.#epoch) {
-      throw new Error('borrowed glyph layout has expired');
-    }
-    if (!Number.isSafeInteger(index) || index < 0 || index >= layout.glyphCount) {
-      throw new RangeError('borrowed layout glyph index is outside its range');
-    }
-    const pointer = this.#exports.borrowParagraphGlyph(this.#handle, layout.paragraphId, layout.generation, index);
-    const memoryBuffer = this.#exports.memory.buffer;
-    const record = textShaperAbi.layouts.borrowedGlyph;
-    this.#assertBorrowedRange(pointer, record.size, record.alignment, memoryBuffer, 'borrowed glyph record');
-    return new DataView(memoryBuffer, pointer, record.size);
-  }
-
   #assertBorrowedRange(
     pointer: number,
     byteLength: number,
@@ -1561,12 +1757,7 @@ export class PlanTransport {
     initialMemoryBuffer: ArrayBuffer,
   ): PlanPublication {
     const layout = textShaperAbi.layouts.engineResult;
-    const byteLength = header.getUint32(layout.byteLength, true);
-    if (byteLength < layout.size || resultPointer + byteLength > memoryBuffer.byteLength) {
-      throw new RangeError('text engine returned an out-of-bounds publication');
-    }
-    this.#requestCapacity = header.getUint32(layout.requestCapacity, true);
-    this.#resultCapacity = header.getUint32(layout.resultCapacity, true);
+    const byteLength = this.#recordResultExtent(header, resultPointer, memoryBuffer);
     const publication: PlanPublication = {
       bytes: new Uint8Array(memoryBuffer, resultPointer, byteLength),
       memoryBuffer,
@@ -1584,15 +1775,28 @@ export class PlanTransport {
       drawCount: header.getUint32(layout.drawCount, true),
     };
     this.#issued.set(publication, this.#epoch);
-    this.#latestGeneration = Math.max(this.#latestGeneration, publication.publicationGeneration);
     return publication;
+  }
+
+  #recordResultExtent(header: DataView, resultPointer: number, memoryBuffer: ArrayBuffer): number {
+    const layout = textShaperAbi.layouts.engineResult;
+    const byteLength = header.getUint32(layout.byteLength, true);
+    if (byteLength < layout.size || resultPointer + byteLength > memoryBuffer.byteLength) {
+      throw new RangeError('text engine returned an out-of-bounds publication');
+    }
+    this.#requestCapacity = header.getUint32(layout.requestCapacity, true);
+    this.#resultCapacity = header.getUint32(layout.resultCapacity, true);
+    return byteLength;
   }
 
   dispose(): void {
     if (this.#disposed) return;
-    this.#assertEngineAvailable();
+    this.assertMutationAllowed();
     requireStatus(this.#exports.disposeRoot(this.#handle), 'dispose Glyph root');
     this.#stagedUpdate = undefined;
+    this.#requestView = undefined;
+    this.#resultHeader = undefined;
+    clearPlannerFrameScratch(this.#frameScratch);
     this.#invalidate();
     this.#disposed = true;
     this.#onDispose();
@@ -1602,7 +1806,86 @@ export class PlanTransport {
     if (this.#disposed) throw new Error('plan transport is disposed');
     this.#assertEngineAvailable();
   }
+
+  #writeFrameRequest(
+    frame: PlannerFrameUpdate,
+    lengthLabel: string,
+    measured?: readonly number[] | typeof ALL_PARAGRAPHS_MEASURED,
+    prior: readonly number[] = EMPTY_PARAGRAPH_IDS,
+  ): { requestLength: number; requestPointer: number; initialMemoryBuffer: ArrayBuffer } {
+    // The planner's arrays belong to this transport and are borrowed only until this synchronous write ends.
+    // No staged request or issued publication retains the descriptor or its authored frame.
+    try {
+      const request = preparePlannerFrameUpdate(frame, this.#frameScratch);
+      this.#invalidate();
+      const requestLength = uint32(request.byteLength, lengthLabel);
+      const initialMemoryBuffer = this.#exports.memory.buffer;
+      // A batch preparation states after its request which summaries it wants (a count, then the paragraph ids),
+      // then, the same way, which paragraphs' prior glyph facts it returns first.
+      const trailerOffset = (requestLength + 3) & ~3;
+      const measuredLength = measured === ALL_PARAGRAPHS_MEASURED ? 4 : 4 + (measured?.length ?? 0) * 4;
+      const arenaLength =
+        measured === undefined
+          ? requestLength
+          : uint32(trailerOffset + measuredLength + 4 + prior.length * 4, lengthLabel);
+      // The recorded capacity never exceeds the arena's, so a request that fits it needs no engine query.
+      if (arenaLength > this.#requestCapacity) this.reserve(arenaLength, this.#resultCapacity);
+      let requestPointer = this.#requestPointer;
+      if (requestPointer === 0) {
+        requestPointer = this.#exports.requestPointer(this.#handle);
+        if (requestPointer === 0) {
+          throw engineStatusError('resolve text request arena', textShaperAbi.status.rootMissing);
+        }
+        this.#requestPointer = requestPointer;
+      }
+      const memoryBuffer = this.#exports.memory.buffer;
+      let target = this.#requestView;
+      if (target === undefined || target.bytes.buffer !== memoryBuffer || target.bytes.byteLength < arenaLength) {
+        const capacity = this.#requestCapacity;
+        const bytes = new Uint8Array(memoryBuffer, requestPointer, capacity);
+        target = { bytes, view: new DataView(memoryBuffer, requestPointer, capacity) };
+        this.#requestView = target;
+      }
+      writePreparedPlannerFrameUpdate(request, target.bytes, target.view);
+      if (measured === ALL_PARAGRAPHS_MEASURED) target.view.setUint32(trailerOffset, MAX_U32, true);
+      else if (measured !== undefined) {
+        target.view.setUint32(trailerOffset, measured.length, true);
+        for (let index = 0; index < measured.length; index += 1) {
+          target.view.setUint32(trailerOffset + 4 + index * 4, measured[index]!, true);
+        }
+      }
+      if (measured !== undefined) {
+        const priorOffset = trailerOffset + measuredLength;
+        target.view.setUint32(priorOffset, prior.length, true);
+        for (let index = 0; index < prior.length; index += 1) {
+          target.view.setUint32(priorOffset + 4 + index * 4, prior[index]!, true);
+        }
+      }
+      return { requestLength, requestPointer, initialMemoryBuffer };
+    } finally {
+      clearPlannerFrameScratch(this.#frameScratch);
+    }
+  }
+
+  #boundResultHeader(memoryBuffer: ArrayBuffer, pointer: number, length: number): DataView {
+    let header = this.#resultHeader;
+    if (
+      header === undefined ||
+      header.buffer !== memoryBuffer ||
+      header.byteOffset !== pointer ||
+      header.byteLength !== length
+    ) {
+      header = new DataView(memoryBuffer, pointer, length);
+      this.#resultHeader = header;
+    }
+    return header;
+  }
 }
+
+const EMPTY_PARAGRAPH_IDS: readonly number[] = Object.freeze([]);
+
+/** The trailer value that asks a batch preparation for every prepared paragraph's summary. */
+const ALL_PARAGRAPHS_MEASURED = Symbol('all paragraphs measured');
 
 function requireStatus(status: number, operation: string): void {
   if (status !== textShaperAbi.status.ok) throw engineStatusError(operation, status);

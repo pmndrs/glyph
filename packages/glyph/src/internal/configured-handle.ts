@@ -1,3 +1,5 @@
+import type { TextEditingQueries } from '../text-editing.js';
+import { createTextEditingQueries } from './text-queries.js';
 import type { Font } from '../font.js';
 import {
   createGlyphHandleState,
@@ -28,6 +30,7 @@ import type {
   GlyphRoot,
   GlyphRootCreateOptions,
   GlyphRootServices,
+  TransformUpdate,
   GlyphRenderer,
   GlyphSchema,
   RendererContext,
@@ -44,13 +47,22 @@ import type {
   RetainedTextFlowInput,
   RetainedTextOptions,
   RetainedTextUpdate,
+  StagedPlannerPreparation,
   StagedRenderPlanner,
+  OwnedTextInspectionView,
 } from './render-planner.js';
-import { observeRenderPlannerDirty, stageRenderPlanner } from './render-planner.js';
+import {
+  assertTextUnitLimit,
+  observeRenderPlannerDirty,
+  ownedTextInspection,
+  stageRenderPlanner,
+  stageRenderPlannerPreparation,
+} from './render-planner.js';
 import { reuseOrCreateTextPropertySnapshot } from '../config/text-property.js';
-import { areOwnedSpansClusterAligned, inheritClusterAlignedSpans } from '../formatted-text.js';
+import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
 import type { BorrowedGlyphLayout } from '../layout.js';
 import { normalizeTextFlow, type TextFlow, type TextFlowBounds, type TextFlowShape } from '../text-properties.js';
+import { PostCommitError } from '../glyph-error.js';
 
 const DEFAULT_LIMITS: GlyphCommandLimits = Object.freeze({
   maxParagraphs: 4_096,
@@ -100,7 +112,13 @@ class ConfiguredHandleDomain<
   readonly #handleState: GlyphHandleState;
   readonly #codecRegistration;
   readonly #codec: CodecValue;
-  readonly #roots = new Map<string | undefined, Root>();
+  readonly #roots = new Map<
+    string | undefined,
+    Readonly<{
+      root: Root;
+      services: ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>;
+    }>
+  >();
   #copyLeases = 0;
   #infrastructureDisposed = false;
   #disposed = false;
@@ -156,7 +174,7 @@ class ConfiguredHandleDomain<
   #root(name: string | undefined): Root {
     this.#assertActive();
     const existing = this.#roots.get(name);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) return existing.root;
     const services = new ConfiguredRootServices<Bindings, RendererResult, Boundary, CodecValue>(
       this.#input.engine,
       this.#handleState,
@@ -190,7 +208,7 @@ class ConfiguredHandleDomain<
       if (!finalized || selected !== created || selected.name !== name || typeof selected.dispose !== 'function') {
         throw new TypeError('GlyphConfig.root.create() must return context.create(...)');
       }
-      this.#roots.set(name, selected);
+      this.#roots.set(name, { root: selected, services });
       return selected;
     } catch (error) {
       try {
@@ -210,24 +228,29 @@ class ConfiguredHandleDomain<
     disposeHost: (() => void) | undefined,
   ): Extension & GlyphRoot {
     let disposed = false;
-    const bound = new Map<PropertyKey, Function>();
+    const methods = new BoundMethods(extension);
     const dispose = (): void => {
       if (disposed) return;
       services._preflightLifecycleMutation();
       disposed = true;
       this.#roots.delete(name);
+      let failurePresent = false;
       let failure: unknown;
       try {
         services.dispose();
       } catch (error) {
+        failurePresent = true;
         failure = error;
       }
       try {
         disposeHost?.();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
-      if (failure !== undefined) throw failure;
+      if (failurePresent) throw failure;
     };
     return new Proxy(extension, {
       has: (target, property) =>
@@ -241,15 +264,7 @@ class ConfiguredHandleDomain<
         if (property === 'handle') return this.handle;
         if (property === 'disposed') return disposed;
         if (property === 'dispose') return dispose;
-        const value = Reflect.get(target, property, target);
-        if (typeof value !== 'function') return value;
-        let method = bound.get(property);
-        if (method === undefined) {
-          const next = value.bind(target);
-          bound.set(property, next);
-          method = next;
-        }
-        return method;
+        return methods.get(property, Reflect.get(target, property, target));
       },
       set: (target, property, value) => {
         if (property === 'name' || property === 'handle' || property === 'disposed' || property === 'dispose') {
@@ -267,7 +282,7 @@ class ConfiguredHandleDomain<
       }
       return this.#root(name);
     };
-    const bound = new Map<PropertyKey, Function>();
+    const methods = new BoundMethods(anonymous);
     const dispose = (): void => this.#dispose();
     return new Proxy(select, {
       has: (_target, property) =>
@@ -281,15 +296,7 @@ class ConfiguredHandleDomain<
         if (property === 'handle') return this.handle;
         if (property === 'disposed') return this.#disposed;
         if (property === 'dispose') return dispose;
-        const value = Reflect.get(anonymous, property, anonymous);
-        if (typeof value !== 'function') return value;
-        let method = bound.get(property);
-        if (method === undefined) {
-          const next = value.bind(anonymous);
-          bound.set(property, next);
-          method = next;
-        }
-        return method;
+        return methods.get(property, Reflect.get(anonymous, property, anonymous));
       },
       set: (_target, property, value) => {
         if (property === 'name' || property === 'handle' || property === 'disposed' || property === 'dispose') {
@@ -303,29 +310,40 @@ class ConfiguredHandleDomain<
   #dispose(): void {
     if (this.#disposed) return;
     this.#handleState._assertEngineLifecycleMutationAllowed();
+    for (const { services } of this.#roots.values()) services.assertMutationAllowed();
     this.#disposed = true;
+    let failurePresent = false;
     let failure: unknown;
-    for (const root of [...this.#roots.values()]) {
+    for (const { root } of [...this.#roots.values()]) {
       try {
         root.dispose();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
     }
     this.#roots.clear();
     try {
       this.#input.released(this.handle);
     } catch (error) {
-      failure ??= error;
+      if (!failurePresent) {
+        failurePresent = true;
+        failure = error;
+      }
     }
     if (this.#copyLeases === 0) {
       try {
         this.#disposeInfrastructure();
       } catch (error) {
-        failure ??= error;
+        if (!failurePresent) {
+          failurePresent = true;
+          failure = error;
+        }
       }
     }
-    if (failure !== undefined) throw failure;
+    if (failurePresent) throw failure;
   }
 
   #retainCopy(): () => void {
@@ -344,23 +362,31 @@ class ConfiguredHandleDomain<
   #disposeInfrastructure(): void {
     if (this.#infrastructureDisposed) return;
     this.#infrastructureDisposed = true;
+    let failurePresent = false;
     let failure: unknown;
     try {
       this.#codecRegistration.dispose();
     } catch (error) {
+      failurePresent = true;
       failure = error;
     }
     try {
       this.#codec.dispose?.();
     } catch (error) {
-      failure ??= error;
+      if (!failurePresent) {
+        failurePresent = true;
+        failure = error;
+      }
     }
     try {
       this.#handleState.dispose();
     } catch (error) {
-      failure ??= error;
+      if (!failurePresent) {
+        failurePresent = true;
+        failure = error;
+      }
     }
-    if (failure !== undefined) throw failure;
+    if (failurePresent) throw failure;
   }
 
   #assertActive(): void {
@@ -408,6 +434,8 @@ class ConfiguredRootServices<
   #stopObservingDirty: (() => void) | undefined;
   #shapeHooks: GlyphRootCreateOptions<Bindings, RendererResult, Boundary>['shape'];
   #forceShape = false;
+  /** What the root's `prepare` hook answered in this shape, consumed when the root is staged. */
+  #reconciled: import('../config/glyph.js').GlyphShapeOptions | false | undefined;
   #disposed = false;
 
   constructor(
@@ -450,14 +478,21 @@ class ConfiguredRootServices<
         requestCapacity: commands?.requestBytes ?? 64 * 1024,
         resultCapacity: commands?.resultBytes ?? 256 * 1024,
         textCapacity: commands?.textUnits ?? 64,
+        ...(commands?.maxTextUnits === undefined ? {} : { maxTextUnits: commands.maxTextUnits }),
       });
       registration = registerGlyphShapeParticipant(this.#engine, {
+        prepare: (measureAll, holdObserved) => this.#prepareShape(measureAll, holdObserved),
+        prepared: () => this.#shapeHooks?.prepared?.(),
+        layout: () => this.#shapeHooks?.layout?.(),
         stage: () => this.#stageShape(),
         accepted: () => this.#acceptShape(),
         rejected: (error) => this.#rejectShape(error),
       });
       const activeRegistration = registration;
-      stopObservingDirty = observeRenderPlannerDirty(planner, () => activeRegistration.invalidate());
+      stopObservingDirty = observeRenderPlannerDirty(planner, () => {
+        activeRegistration.invalidate();
+        this.#shapeHooks?.invalidated?.();
+      });
       this.#planner = planner;
       this.#target = target;
       this.#shapeHooks = options.shape;
@@ -488,19 +523,26 @@ class ConfiguredRootServices<
     state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
   ): GlyphTextController<Format, Bindings['materialInput'], Bindings['transformInput']> {
     const planner = this.#requiredPlanner();
+    planner.assertMutationAllowed();
     return new ConfiguredTextController(planner, this, state);
   }
 
-  invalidate(): void {
+  /** @internal */
+  _isShapeQueued(): boolean {
     this.#requiredPlanner();
+    return this.#shapeRegistration!.queued;
+  }
+
+  invalidate(): void {
+    this.assertMutationAllowed();
     this.#handleState._assertEngineMutationAllowed();
     this.#forceShape = true;
     this.#shapeRegistration!.invalidate();
   }
 
-  syncTransforms(): void {
+  syncTransforms(updates?: readonly TransformUpdate<Bindings['transform']>[]): void {
     this.#requiredPlanner();
-    this.#target!.syncTransforms();
+    this.#target!.syncTransforms(updates);
   }
 
   copy<Format extends RasterFormatMetadata>(
@@ -566,12 +608,22 @@ class ConfiguredRootServices<
     state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>,
   ): BoundTextState {
     const leases: Array<{ dispose(): void }> = [];
+    const materials = new Map<Bindings['materialInput'], HandleMaterialBinding>();
+    const retainMaterial = (input: Bindings['materialInput']): HandleMaterialBinding => {
+      let binding = materials.get(input);
+      if (binding === undefined) {
+        binding = this.#bindMaterial(input, leases);
+        materials.set(input, binding);
+      }
+      return binding;
+    };
     try {
       const font = this.#bindFontSelection(state.font);
       leases.push(font);
       const transform = this.#bindTransform(state.transform, leases);
-      const material = state.material === undefined ? undefined : this.#bindMaterial(state.material, leases);
-      const text = typeof state.text === 'string' ? state.text : this.#bindFormattedText(state.text, leases);
+      const material = state.material === undefined ? undefined : retainMaterial(state.material);
+      const text =
+        typeof state.text === 'string' ? state.text : this.#bindFormattedText(state.text, leases, retainMaterial);
       const flow = state.flow === undefined ? undefined : bindTextFlow(state.flow, transform);
       return {
         options: Object.freeze({
@@ -595,6 +647,7 @@ class ConfiguredRootServices<
   }
 
   bindParagraphOrderScope(scopeObject: object | undefined): number {
+    this.assertMutationAllowed();
     if (scopeObject === undefined) return 0;
     if (typeof scopeObject !== 'object' || scopeObject === null) {
       throw new TypeError('paragraph order scope must be an object');
@@ -615,8 +668,22 @@ class ConfiguredRootServices<
     this.#requiredPlanner();
   }
 
+  assertTextUnits(text: string): void {
+    assertTextUnitLimit(text, this.#config.commands?.maxTextUnits);
+  }
+
+  assertMutationAllowed(): void {
+    this.#requiredPlanner().assertMutationAllowed();
+  }
+
+  get layoutPhaseActive(): boolean {
+    return this.#handleState._layoutPhaseActive();
+  }
+
   _preflightLifecycleMutation(): void {
     this.#handleState._assertEngineLifecycleMutationAllowed();
+    const planner = this.#planner;
+    if (planner !== undefined && !planner.disposed) planner.assertMutationAllowed();
   }
 
   dispose(): void {
@@ -640,22 +707,21 @@ class ConfiguredRootServices<
   #bindFormattedText<Format extends RasterFormatMetadata>(
     input: GlyphFormattedText<Format, Bindings['materialInput']>,
     leases: Array<{ dispose(): void }>,
+    retainMaterial: (input: Bindings['materialInput']) => HandleMaterialBinding,
   ): RetainedFormattedText {
-    const mappedSpans = input.spans.map((span) => {
-      const font = span.font === undefined ? undefined : this.#bindFontSelection(span.font);
-      if (font !== undefined) leases.push(font);
-      const material = span.material === undefined ? undefined : this.#bindMaterial(span.material, leases);
-      return Object.freeze({
-        start: span.start,
-        end: span.end,
-        ...(font === undefined ? {} : { font }),
-        ...(material === undefined ? {} : { material }),
-        ...(span.style === undefined ? {} : { style: span.style }),
-      });
+    const mappedSpans = mapTextSpanBindings(input.spans, {
+      font: (selection) => {
+        const font = this.#bindFontSelection(selection);
+        leases.push(font);
+        return font;
+      },
+      material: retainMaterial,
     });
-    const spans = areOwnedSpansClusterAligned(input.text, input.spans)
-      ? inheritClusterAlignedSpans(input.text, input.spans, mappedSpans)
-      : Object.freeze(mappedSpans);
+    const spans = ownTextSpanRecords(undefined, mappedSpans, {
+      kind: 'core',
+      textLength: input.text.length,
+      featureScopeLabel: 'span style',
+    });
     return Object.freeze({
       text: input.text,
       spans,
@@ -758,13 +824,24 @@ class ConfiguredRootServices<
     return this.#planner;
   }
 
+  #prepareShape(measureAll: boolean, holdObserved: boolean): StagedPlannerPreparation | undefined {
+    const planner = this.#requiredPlanner();
+    this.#reconciled = this.#shapeHooks?.prepare?.();
+    if (this.#reconciled === false) return undefined;
+    return stageRenderPlannerPreparation(planner, measureAll, holdObserved);
+  }
+
   #stageShape(): StagedRenderPlanner | undefined {
     const planner = this.#requiredPlanner();
     const force = this.#forceShape;
     this.#forceShape = false;
-    const prepared = this.#shapeHooks?.prepare?.();
-    if (prepared === false) return undefined;
-    return stageRenderPlanner(planner, prepared, force);
+    const reconciled = this.#reconciled;
+    this.#reconciled = undefined;
+    if (reconciled === false) return undefined;
+    const staged = stageRenderPlanner(planner, reconciled, force);
+    // The renderer already draws what this root desires, so the root settles without a publication.
+    if (staged === undefined) this.#shapeHooks?.unchanged?.();
+    return staged;
   }
 
   #acceptShape(): void {
@@ -839,16 +916,24 @@ class ConfiguredTextController<
 
   update(state: GlyphTextState<Format, Bindings['materialInput'], Bindings['transformInput']>): void {
     this.#assertActive();
-    this.#services.assertTextCall();
+    this.#services.assertMutationAllowed();
     const snapshot = withOwnedTextPropertySnapshots(this.#state, this.#acceptedPropertyInputs, state);
     const reusableUpdate = reusablePlainTextUpdate(this.#state, snapshot);
     if (reusableUpdate !== undefined) {
-      this.#text.update(reusableUpdate);
+      let failure: PostCommitError | undefined;
+      try {
+        this.#text.update(reusableUpdate);
+      } catch (error) {
+        if (!(error instanceof PostCommitError)) throw error;
+        failure = error;
+      }
       this.#state = snapshot;
       acceptTextPropertyInputs(this.#acceptedPropertyInputs, state);
+      if (failure !== undefined) throw failure;
       return;
     }
     const next = this.#services.bind(snapshot);
+    let failure: PostCommitError | undefined;
     try {
       this.#text.update({
         ...next.options,
@@ -861,21 +946,50 @@ class ConfiguredTextController<
         flow: next.options.flow,
       });
     } catch (error) {
-      this.#disposeLeases(next.leases);
-      throw error;
+      if (error instanceof PostCommitError) failure = error;
+      else {
+        this.#disposeLeases(next.leases);
+        throw error;
+      }
     }
     const previous = this.#bound;
     this.#bound = next;
     this.#state = snapshot;
     acceptTextPropertyInputs(this.#acceptedPropertyInputs, state);
-    this.#disposeLeases(previous.leases);
+    try {
+      this.#disposeLeases(previous.leases);
+    } catch (error) {
+      if (failure === undefined)
+        failure = new PostCommitError('text update was accepted, but lease cleanup failed', error);
+    }
+    if (failure !== undefined) throw failure;
   }
 
   updateParagraphOrder(order: number, scope: object | undefined, rank: number): void {
     this.#assertActive();
-    this.#services.assertTextCall();
+    this.#services.assertMutationAllowed();
     const orderRank = normalizeParagraphOrderRank(rank);
     this.#text.updateOrder(order, this.#services.bindParagraphOrderScope(scope), orderRank);
+  }
+
+  get refusal(): unknown {
+    return this.#text.refusal;
+  }
+
+  get keepMeasured(): boolean {
+    return this.#text.keepMeasured;
+  }
+
+  set keepMeasured(value: boolean) {
+    this.#text.keepMeasured = value;
+  }
+
+  preparedMeasurement() {
+    return this.#text.preparedMeasurement();
+  }
+
+  get awaitsPreparation(): boolean {
+    return this.#text.awaitsPreparation;
   }
 
   measure() {
@@ -900,6 +1014,22 @@ class ConfiguredTextController<
     this.#assertActive();
     this.#services.assertTextCall();
     return this.#text.readGlyphs(read);
+  }
+
+  readonly editing: TextEditingQueries = createTextEditingQueries({
+    run: (query) => {
+      this.#assertActive();
+      this.#services.assertTextCall();
+      return this.#text.textQuery(query);
+    },
+    anchorOffset: () => this.measure().anchorOffset,
+    stateReplacement: (replacement) => this.#text.stateReplacement(replacement),
+  });
+
+  /** @internal Reuses the retained planner's owned columns for an integration query. */
+  ownedInspection(): OwnedTextInspectionView {
+    this.#assertActive();
+    return ownedTextInspection(this.#text);
   }
 
   belongsTo(services: object): boolean {
@@ -931,6 +1061,14 @@ class ConfiguredTextController<
   #assertActive(): void {
     if (this.#disposed) throw new Error('Glyph Text controller has been disposed');
   }
+}
+
+/** @internal Reads a configured text's planner-owned canonical inspection for Three's private placement path. */
+export function configuredTextInspection(text: object): OwnedTextInspectionView {
+  if (!(text instanceof ConfiguredTextController)) {
+    throw new TypeError('text inspection source must be a live configured Text controller');
+  }
+  return text.ownedInspection();
 }
 
 function withOwnedTextPropertySnapshots<Format extends RasterFormatMetadata, MaterialInput, TransformInput>(
@@ -1086,4 +1224,38 @@ function textFlowShapeBounds(shape: TextFlowShape): TextFlowBounds {
     blockEnd = Math.max(blockEnd, block);
   }
   return [inlineStart, blockStart, inlineEnd, blockEnd];
+}
+
+/**
+ * Binds the functions a lifecycle proxy forwards from its target, once per function, so a detached method call keeps its
+ * receiver and repeated reads compare equal. A function an accessor returns (a callback such as a Three root's
+ * `onInvalidate`) is the caller's value rather than a method: it is returned as written, so reading it back yields the
+ * same function. Replacing a function property is seen by the next read either way.
+ */
+class BoundMethods {
+  readonly #target: object;
+  readonly #bound = new Map<PropertyKey, Readonly<{ source: Function; method: Function }>>();
+
+  constructor(target: object) {
+    this.#target = target;
+  }
+
+  get(property: PropertyKey, value: unknown): unknown {
+    if (typeof value !== 'function') return value;
+    const cached = this.#bound.get(property);
+    if (cached?.source === value) return cached.method;
+    if (isAccessor(this.#target, property)) return value;
+    const method = value.bind(this.#target);
+    this.#bound.set(property, Object.freeze({ source: value, method }));
+    return method;
+  }
+}
+
+/** Whether `property` resolves, on `target` or its prototype chain, to a getter rather than a data property. */
+function isAccessor(target: object, property: PropertyKey): boolean {
+  for (let owner: object | null = target; owner !== null; owner = Object.getPrototypeOf(owner)) {
+    const descriptor = Object.getOwnPropertyDescriptor(owner, property);
+    if (descriptor !== undefined) return !('value' in descriptor);
+  }
+  return false;
 }

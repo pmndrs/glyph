@@ -150,8 +150,8 @@ export interface RasterCodecProgramOptions {
  * Assemble one engine CodecProgram from a registered renderer-neutral raster Codec.
  *
  * The program publishes the technique's schema buffers followed by the host system buffers:
- * `stableGlyphId`, `placementSlot`, and `transformIndex` when `system` declares it. Every one of
- * them binds to each draw, so the total must fit `capabilitySet.maxBuffersPerDraw`; an indexed
+ * `stableGlyphId`, `placementSlot`, `transformIndex` when `system` declares it, and `glyphFacts`
+ * when it declares that. Every one of them binds to each draw, so the total must fit `capabilitySet.maxBuffersPerDraw`; an indexed
  * transform program therefore needs one more buffer per draw than its direct counterpart.
  * Throws a RangeError at assembly time when the assembled program exceeds that limit.
  */
@@ -168,6 +168,8 @@ export function createRasterCodecProgram<Format extends RasterFormatMetadata, Sc
 const compiledRasterFonts = new WeakSet<object>();
 const compiledFonts = new WeakMap<object, CompiledRasterFont>();
 const MISSING_RESOURCE = 0xffff_ffff;
+// Installed when this module loads, not at the first compile, so a font loaded afterwards compiles its binding at load.
+installRasterCodecFontCompiler(compileRegisteredRasterFont);
 /** Register one portable raster Codec by its RasterFormat id. */
 export function registerRasterCodec<
   const Format extends RasterFormatMetadata,
@@ -191,7 +193,6 @@ export function compileRasterFont<Format extends RasterFormatMetadata>(
   ids: CodecIdFactory = new CodecIdScope(),
 ): CompiledRasterFont | undefined {
   assertCodecIdFactory(ids, 'raster font compiler ids');
-  installRasterCodecFontCompiler(compileRegisteredRasterFont);
   const resources = immutableFontResources(font);
   return compileImmutableFontRaster(font, {
     cacheKey: immutableFontVariantIdentity(font),

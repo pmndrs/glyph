@@ -13,6 +13,7 @@
   "dependencies": {
     "@base-ui/react": "1.6.0",
     "@fontsource-variable/geist": "5.3.0",
+    "@pixi/3d": "catalog:pixi3d",
     "@pmndrs/glyph": "workspace:*",
     "@pmndrs/glyph-example-raster": "workspace:*",
     "@pmndrs/glyph-example-renderer": "workspace:*",
@@ -23,6 +24,7 @@
     "clsx": "2.1.1",
     "koota": "0.6.6",
     "lucide-react": "1.27.0",
+    "pixi.js": "catalog:pixi3d",
     "react": "catalog:renderer",
     "react-dom": "catalog:renderer",
     "shadcn": "4.16.0",
@@ -35,9 +37,12 @@
   },
   "devDependencies": {
     "@babel/core": "8.0.1",
+    "@jridgewell/trace-mapping": "0.3.31",
     "@pmndrs/labs": "0.9.0",
+    "@react-three/test-renderer": "catalog:renderer",
     "@rolldown/plugin-babel": "0.2.3",
     "@tailwindcss/vite": "4.2.1",
+    "@tresjs/core": "5.8.3",
     "@types/babel__core": "7.20.5",
     "@types/node": "24.13.3",
     "@types/react": "19.2.14",
@@ -46,6 +51,7 @@
     "@vitejs/plugin-react": "6.0.1",
     "babel-plugin-react-compiler": "1.0.0",
     "eslint-plugin-react-you-might-not-need-an-effect": "1.0.1",
+    "happy-dom": "20.14.0",
     "oxfmt": "0.35.0",
     "oxlint": "1.75.0",
     "playwright": "1.61.1",
@@ -53,6 +59,7 @@
     "unplugin-typegpu": "0.12.2",
     "vite": "8.1.5",
     "vitest": "4.1.11",
-    "vitexec": "0.1.17"
+    "vitexec": "0.1.17",
+    "vue": "3.5.42"
   }
 }

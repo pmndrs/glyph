@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
+import { ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 import { slugOriginalFootprintControl } from './support/slug-footprint-control.mts';
 
@@ -35,6 +36,10 @@ interface ComposeProofResult {
   readonly slugNonlinearSamples: number;
   readonly slugNonlinearMaxByteDelta: number;
   readonly slugNonlinearByteBound: number;
+}
+
+interface SlugProofResult extends RasterProofResult {
+  readonly rowEndOppositePixels: number;
 }
 
 interface MsdfProofResult extends RasterProofResult {
@@ -230,14 +235,13 @@ try {
       `${expected} Slug publication`,
       page.waitForFunction(
         () =>
-          (window as typeof window & { targetV1SlugReady?: Promise<RasterProofResult> }).targetV1SlugReady !==
-          undefined,
+          (window as typeof window & { targetV1SlugReady?: Promise<SlugProofResult> }).targetV1SlugReady !== undefined,
       ),
     );
     const result = await withinDeadline(
       `${expected} Slug result`,
       page.evaluate(
-        () => (window as typeof window & { targetV1SlugReady: Promise<RasterProofResult> }).targetV1SlugReady,
+        () => (window as typeof window & { targetV1SlugReady: Promise<SlugProofResult> }).targetV1SlugReady,
       ),
     );
     if (errors.length !== 0) throw new Error(`${expected} Slug browser errors: ${errors.join(' | ')}`);
@@ -255,6 +259,10 @@ try {
       result.gpuBytes <= 0
     )
       throw new Error(`${expected} target-v1 Slug output is not visibly populated: ${JSON.stringify(result)}`);
+    // 96 px against the parity scenes' 200 px: 0 pixels when the row-end curves end where they should, 655 when
+    // they end at the glyph origin.
+    if (result.rowEndOppositePixels > ROW_END_OPPOSITE_PIXELS)
+      throw new Error(`${expected} Slug and MSDF disagree on row-end glyphs: ${JSON.stringify(result)}`);
     process.stdout.write(`${expected} slug: ${JSON.stringify(result)}\n`);
     await page.close();
   }

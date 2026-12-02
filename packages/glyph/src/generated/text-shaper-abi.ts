@@ -62,6 +62,7 @@ export const textShaperAbi = {
       "end": 3,
       "start": 1
     },
+    "borrowedGlyphCapacity": 1048576,
     "bufferStrategies": {
       "orderedDirect": 1,
       "sessionShared": 3
@@ -131,8 +132,10 @@ export const textShaperAbi = {
       "justify": 2
     },
     "measurementFlags": {
+      "glyphsDeferred": 4,
       "inkBounds": 2,
-      "overflowed": 1
+      "overflowed": 1,
+      "priorGlyphFacts": 8
     },
     "overflowModes": {
       "clip": 2,
@@ -164,7 +167,9 @@ export const textShaperAbi = {
     },
     "resultFlags": {
       "checkpoint": 1,
-      "retainedHostTopology": 2
+      "paragraphRefused": 8,
+      "retainedHostTopology": 2,
+      "rootInvalidated": 4
     },
     "retirementKinds": {
       "buffer": 2,
@@ -205,6 +210,7 @@ export const textShaperAbi = {
       "clusterId": 1,
       "flowThreadId": 3,
       "foregroundRgba": 0,
+      "glyphIndex": 9,
       "outlineRgba": 6,
       "placementSlot": 8,
       "regionId": 2,
@@ -214,9 +220,12 @@ export const textShaperAbi = {
     },
     "semanticViewMasks": {
       "all": 3,
+      "availableGlyphFacts": 32,
       "borrowedLayout": 4,
+      "glyphFacts": 8,
       "layoutInspection": 2,
-      "measurement": 1
+      "measurement": 1,
+      "priorGlyphFacts": 16
     },
     "styleFields": {
       "all": 65535,
@@ -269,7 +278,7 @@ export const textShaperAbi = {
   "functions": {
     "abiVersion": "pmndrs_glyph_shaper_abi_version",
     "allocate": "pmndrs_glyph_shaper_alloc",
-    "borrowParagraphGlyph": "pmndrs_glyph_engine_borrow_paragraph_glyph",
+    "borrowParagraphGlyphs": "pmndrs_glyph_engine_borrow_paragraph_glyphs",
     "borrowParagraphLayout": "pmndrs_glyph_engine_borrow_paragraph_layout",
     "codecCount": "pmndrs_glyph_engine_codec_count",
     "copyDecorations": "pmndrs_glyph_engine_copy_decorations",
@@ -284,11 +293,9 @@ export const textShaperAbi = {
     "fontBindingCount": "pmndrs_glyph_engine_font_binding_count",
     "fontCount": "pmndrs_glyph_shaper_font_count",
     "fontStackCount": "pmndrs_glyph_engine_font_stack_count",
-    "glyphOutline": "pmndrs_glyph_shaper_glyph_outline",
-    "glyphOutlineLength": "pmndrs_glyph_shaper_glyph_outline_len",
-    "glyphOutlinePointer": "pmndrs_glyph_shaper_glyph_outline_ptr",
     "initialize": "pmndrs_glyph_shaper_initialize",
     "measureParagraph": "pmndrs_glyph_engine_measure_paragraph",
+    "prepareBatch": "pmndrs_glyph_engine_prepare_batch",
     "registerCodec": "pmndrs_glyph_engine_register_codec",
     "registerFont": "pmndrs_glyph_shaper_register_font",
     "registerFontBinding": "pmndrs_glyph_engine_register_font_binding",
@@ -297,9 +304,18 @@ export const textShaperAbi = {
     "requestPointer": "pmndrs_glyph_engine_request_ptr",
     "reserveRoot": "pmndrs_glyph_engine_reserve_root",
     "reserveUpdateBatch": "pmndrs_glyph_engine_reserve_update_batch",
+    "resetRoot": "pmndrs_glyph_engine_reset_root",
     "retainedFontBytes": "pmndrs_glyph_shaper_retained_font_bytes",
     "rootCount": "pmndrs_glyph_engine_root_count",
     "shapePlanCount": "pmndrs_glyph_shaper_shape_plan_count",
+    "textBoundary": "pmndrs_glyph_engine_text_boundary",
+    "textCaret": "pmndrs_glyph_engine_text_caret",
+    "textCheckRange": "pmndrs_glyph_engine_text_check_range",
+    "textHitTest": "pmndrs_glyph_engine_text_hit_test",
+    "textMove": "pmndrs_glyph_engine_text_move",
+    "textQueryPointer": "pmndrs_glyph_engine_text_query_ptr",
+    "textRangeRects": "pmndrs_glyph_engine_text_range_rects",
+    "textRectsPointer": "pmndrs_glyph_engine_text_rects_ptr",
     "textUpdate": "pmndrs_glyph_engine_update",
     "textUpdateBatch": "pmndrs_glyph_engine_update_batch",
     "updateBatchCapacity": "pmndrs_glyph_engine_update_batch_capacity",
@@ -866,6 +882,37 @@ export const textShaperAbi = {
       "ppem": 0,
       "reserved": 4,
       "size": 8
+    },
+    "textQueryResult": {
+      "alignment": 8,
+      "end": 8,
+      "errorAfter": 100,
+      "errorBefore": 96,
+      "errorDetail": 88,
+      "errorOffset": 80,
+      "errorTextLength": 92,
+      "flags": 0,
+      "goalX": 56,
+      "height": 48,
+      "level": 16,
+      "line": 12,
+      "offset": 4,
+      "rectCount": 8,
+      "secondaryHeight": 72,
+      "secondaryX": 56,
+      "secondaryY": 64,
+      "size": 112,
+      "width": 40,
+      "x": 24,
+      "y": 32
+    },
+    "textRect": {
+      "alignment": 8,
+      "height": 24,
+      "size": 32,
+      "width": 16,
+      "x": 0,
+      "y": 8
     }
   },
   "memory": "memory",
@@ -892,9 +939,48 @@ export const textShaperAbi = {
     "styleNestingInvalid": 17,
     "styleRangeInvalid": 15,
     "styleRootInvalid": 18,
-    "styleSplitsCluster": 16
+    "styleSplitsCluster": 16,
+    "textOffsetInvalid": 21,
+    "textQueryInvalid": 22
   },
-  "version": 1,
+  "textQuery": {
+    "affinity": {
+      "downstream": 1,
+      "upstream": 0
+    },
+    "argument": {
+      "end": 2,
+      "offset": 0,
+      "start": 1
+    },
+    "direction": {
+      "backward": 1,
+      "down": 5,
+      "forward": 0,
+      "left": 2,
+      "right": 3,
+      "up": 4
+    },
+    "flags": {
+      "clipped": 2,
+      "downstream": 4,
+      "secondary": 1
+    },
+    "noBoundary": -1,
+    "reason": {
+      "insideGrapheme": 3,
+      "notInteger": 0,
+      "outOfRange": 1,
+      "reversed": 2
+    },
+    "unit": {
+      "grapheme": 0,
+      "line": 3,
+      "sentence": 2,
+      "word": 1
+    }
+  },
+  "version": 2,
   "versions": {
     "fontFormat": 0,
     "harfrust": "0.12.0",

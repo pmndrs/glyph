@@ -1,6 +1,8 @@
+// Labs selects bench files by the tag text they contain; the three-span rows here carry @prepare-spans.
 import { assert, bench, group } from '@pmndrs/labs';
 
 import {
+  endFrame,
   borrowedGlyphChecksum,
   createLabels,
   createTextBatch,
@@ -8,6 +10,14 @@ import {
   disposeTextBatch,
   inspectDraws,
 } from './fixture.ts';
+import {
+  assertSpanLayout,
+  coldLabelLayouts,
+  finishSpan,
+  prepareSpans,
+  spanBench,
+  splitRowName,
+} from './prepare-spans.ts';
 
 group('1,000-label stress @stress', () => {
   bench('toggle one group containing 1000 retained labels @batch @visibility @publication', function* () {
@@ -19,7 +29,7 @@ group('1,000-label stress @stress', () => {
       visible = !visible;
       created.textGroup.visible = visible;
       created.scene.updateMatrixWorld(true);
-      if (created.textGroup.error !== undefined) throw created.textGroup.error;
+      endFrame(created.scene);
       return created.textGroup.textCount;
     };
     update();
@@ -39,7 +49,7 @@ group('1,000-label stress @stress', () => {
     const created = createLabels(1_000);
     for (const [index, label] of created.labels.entries()) label.renderOrder = index;
     created.scene.updateMatrixWorld(true);
-    if (created.textGroup.error !== undefined) throw created.textGroup.error;
+    endFrame(created.scene);
     let reversed = false;
     const textCount = yield () => {
       reversed = !reversed;
@@ -47,7 +57,7 @@ group('1,000-label stress @stress', () => {
         label.renderOrder = reversed ? created.labels.length - index : index;
       }
       created.scene.updateMatrixWorld(true);
-      if (created.textGroup.error !== undefined) throw created.textGroup.error;
+      endFrame(created.scene);
       return created.textGroup.textCount;
     };
     assert.equal(textCount, created.labels.length);
@@ -58,7 +68,7 @@ group('1,000-label stress @stress', () => {
     const created = createLabels(1_000);
     for (const [index, label] of created.labels.entries()) label.renderOrder = index;
     created.scene.updateMatrixWorld(true);
-    if (created.textGroup.error !== undefined) throw created.textGroup.error;
+    endFrame(created.scene);
     let reversed = false;
     const textCount = yield () => {
       reversed = !reversed;
@@ -68,7 +78,7 @@ group('1,000-label stress @stress', () => {
       created.scene.updateMatrixWorld(true);
       created.labels[0]!.text = reversed ? 'edited alpha' : 'edited bravo';
       created.scene.updateMatrixWorld(true);
-      if (created.textGroup.error !== undefined) throw created.textGroup.error;
+      endFrame(created.scene);
       return created.textGroup.textCount;
     };
     assert.equal(textCount, created.labels.length);
@@ -120,24 +130,36 @@ group('1,000-label stress @stress', () => {
     disposeLabels(created);
   });
 
-  bench('publish 1024 retained Text instances @batch @publication', function* () {
-    const created = createTextBatch(1_024);
-    let alternate = false;
-    const textCount = yield () => {
-      alternate = !alternate;
-      const prefix = alternate ? 'bravo' : 'alpha';
-      for (const [index, text] of created.texts.entries()) {
-        text.text = `${prefix} ${String(index).padStart(4, '0')}`;
+  for (const span of prepareSpans) {
+    const tags = span === 'frame' ? '@batch @publication @bulk-1024-profile @frontier' : '@batch';
+    spanBench(splitRowName('publish 1024 retained Text instances', span, tags), function* () {
+      const cold = (['alpha', 'bravo'] as const).map((prefix) =>
+        coldLabelLayouts(Array.from({ length: 1_024 }, (_, index) => `${prefix} ${String(index).padStart(4, '0')}`)),
+      );
+      const created = createTextBatch(1_024);
+      const frame = () => {
+        created.scene.updateMatrixWorld(true);
+        endFrame(created.scene);
+      };
+      let alternate = false;
+      const textCount = yield () => {
+        alternate = !alternate;
+        const prefix = alternate ? 'bravo' : 'alpha';
+        for (const [index, text] of created.texts.entries()) {
+          text.text = `${prefix} ${String(index).padStart(4, '0')}`;
+        }
+        finishSpan(span, created.texts, frame);
+        return created.textGroup.textCount;
+      };
+      assert.equal(textCount, created.texts.length);
+      if (span === 'frame') {
+        assert(
+          created.texts.every((text) => text.commitState().status === 'committed'),
+          'every retained Text must complete publication',
+        );
       }
-      created.scene.updateMatrixWorld(true);
-      if (created.textGroup.error !== undefined) throw created.textGroup.error;
-      return created.textGroup.textCount;
-    };
-    assert.equal(textCount, created.texts.length);
-    assert(
-      created.texts.every((text) => text.commitState().status === 'committed'),
-      'every retained Text must complete publication',
-    );
-    disposeTextBatch(created);
-  });
+      assertSpanLayout(span, created.texts, cold[alternate ? 1 : 0]!);
+      disposeTextBatch(created);
+    });
+  }
 });

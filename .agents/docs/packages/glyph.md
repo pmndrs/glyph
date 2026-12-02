@@ -91,6 +91,18 @@ sources:
   - id: three-api
     resource: ../../../packages/glyph/src/three.ts
     title: Three.js public exports
+  - id: pixi3d-api
+    resource: ../../../packages/glyph/src/pixi3d.ts
+    title: PixiJS 3D public exports
+  - id: pixi3d-renderer
+    resource: ../../../packages/glyph/src/pixi3d/internal/renderer.ts
+    title: PixiJS 3D retained command-buffer renderer
+  - id: pixi3d-shaders
+    resource: ../../../packages/glyph/scripts/generate-pixi3d-shaders.mjs
+    title: Build-time TypeGPU shader resolution for PixiJS 3D
+  - id: pixi3d-parity
+    resource: ../../../benches/scripts/verify-pixi3d-parity.mts
+    title: PixiJS 3D real-device pixel parity with Three
   - id: three-text
     resource: ../../../packages/glyph/src/three/text.ts
     title: Three.js retained text lifecycle
@@ -139,12 +151,128 @@ sources:
   - id: msdfgen-cli
     resource: https://github.com/Chlumsky/msdfgen/blob/v1.13/main.cpp
     title: Pinned msdfgen CLI scanline and error-correction configuration
+  - id: glyph-static-check
+    resource: ../../../packages/glyph/scripts/check-static.mts
+    title: Shared built-package static verification workflow
 generated:
   by: openai-codex/gpt-6
-  at: '2026-10-13T18:42:06Z'
+  at: '2026-10-15T04:31:23Z'
 ---
 
 # Package reference: `@pmndrs/glyph`
+
+## Active held refactor: preparation before publication
+
+One edit inside one shaping run reshapes a window of that run and splices it between the retained glyphs. The window runs from a cluster boundary before the edit to one after it; a refused end is moved out and probed again up to three times, and the whole run is the fallback. A boundary qualifies when no glyph of the retained shape flags it unsafe to concatenate, or when it lies between two clusters outside the edit that stand alone: nothing but a pair adjustment of two adjacent glyphs reaches into or out of either (the HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, kept in `ShapeArena::beyond_pairs` beside the published glyph flags, never in them). The fresh shape has to agree: the same boundary unflagged, or the same two clusters standing alone with the same glyphs. A font that kerns through a legacy `kern` table is windowed the same way: its adjacent pairs are simple pairs, and because HarfRust flags such a run whole or not at all, a window is taken only when the probe's `kern_table_flagged()` and the retained flags agree on which. Arabic in fonts that flag every cluster, and a `kern` state machine, still reshape the whole run. This replaced the ASCII-anchor experiment (a font screen and a fixed two-anchor window for single-font printable-ASCII paragraphs), deleted on 2026-11-24 with its font screen, nominal-glyph bootstrap, printable-ASCII facts and registration serial. See the [edit windows section](../planning/wasm-size-reduction.md) for the argument and measurements, the [font survey](../log/2026-11-24-font-window-survey.md) for which fonts get windows, and the [HELD rope ASCII-anchor WIP checkpoint](../log/2026-11-20-held-rope-ascii-anchor-wip.md) for the experiment.
+
+The accepted [preparation/publication decision](../planning/decisions/retained-prepare-publish.md) is the contract for
+current ropes work, except for the setter rule, which the [deferred, never-stale preparation
+decision](../planning/decisions/deferred-never-stale-preparation.md) supersedes for 0.2.0: a setter validates and marks
+the paragraph dirty and makes no engine call; a read prepares that paragraph on demand; `glyph.prepare()` or the frame
+prepares every remaining dirty paragraph in one call. Preparation, prepared queries/copies, and renderer publication
+share one Rust layout pipeline. Publication consumes dirty ranges; it does not repeat layout. Old speculative/rollback
+descriptions below, and any text that says a setter prepares, are historical evidence superseded by those decisions. Main query-first behavior remains the correctness control;
+combined performance, size, failure-boundary, and visual gates are open in the [tracker](../planning/publication-frontier.md).
+
+A failure found while rendering is thrown, never reported to a callback ([render-time failures
+decision](../planning/decisions/render-time-errors-throw.md)); no integration has an `onError`. A refused paragraph, a
+renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
+one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
+entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
+TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
+microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
+left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
+bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
+siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
+that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
+restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once. `failure-inventory`,
+`frame-layout-phase` and the shared `preparation-model` scenario drive this through `tests/support/three-render.mjs`,
+which performs the traversal and Scene hooks `renderer.render()` does.
+
+Prepared inspection retains intrinsic flow and, when clipping requires it, positioned glyphs in the existing stage
+owner. Reads and explicit semantic publication reuse these results until semantic or geometry stages change. Split
+uses the same owned source layout that selected its glyph identities, then reconciles origins against its independently
+realized renderer records. Renderer-only publication keeps text/style/geometry mutation sections empty.
+
+Publication request construction keeps its pending-owner snapshot and emits removals before lifecycle upserts.
+One pending pass independently emits order mutations; an owner may require order work without a lifecycle change.
+Nonempty mutation arrays belong to that invocation. Empty mutation outputs and the six unused semantic sections
+reuse the existing frozen request list. The transport borrows these readonly lists only during its synchronous
+prepare/write call and retains neither the frame nor its descriptors. This removes intermediate map/filter/spread
+arrays and fresh empty lists without pooling mutable arrays or changing publication revisions and retry ownership.
+
+Text preflight and paragraph preparation now share one candidate text, changed-range discovery and Unicode result.
+Complete caller validation precedes adoption into the existing paragraph stages; queries and renderer publication
+reuse the prepared revision. Request-local metadata routes existing inactive buffers, a matching reserved implicit
+paragraph, or owned fallback storage when pending state must remain intact. The fallback is consumed within the call,
+not retained as another text cache. The explicit reservation contract and cumulative size/performance gates remain
+under validation in the tracker.
+Sparse shaping uses one window discovery and execution pipeline for equal-length replacements. Length-changing edits
+and unsafe boundaries use the same pipeline's complete run scope. An empty insertion or deletion endpoint may select a nonempty drawable run; unchanged old/new run identity, offset correspondence and resolved shaping dependencies must still agree. This keeps hard-break edits within the affected run without cutting an unproved concat seam. The 4,000-glyph midpoint insertion/removal fixture verifies one 351/350-unit shaping call and cold shape, flow and positioning parity. Frozen346→1e edit comparisons improve Inter edit+measure3.74→2.58ms and edit+publish4.91→3.80ms; the shaper adds234 gzip bytes. These bounded results do not clear cumulative size, final main/release comparisons or visual gates. The local insertion/deletion prototype was retired
+after broader Amiri ligature-rejoining coverage exposed incomplete shaping; its narrow bounded-work result did not
+establish correctness or elapsed benefit. The complete sole-run storage-transfer experiment is also retired after its common edit suite showed no classified
+speedups and two slower paint-span workloads. The existing range-composition executor remains authoritative; frozen
+experiments, unresolved publication work, and cumulative size/performance gates are recorded in the tracker.
+
+Ordered and compositing-independent publication now share one draw-span reducer and emitter. Exact changed glyph
+intervals authorize clean committed summaries; independent traversal maps those intervals to physical batch slots
+using existing scratch, while ordered traversal uses logical intervals. Current draw heads, storage, resources and
+order remain authoritative. Dense or structural work uses the same reducer. Both former mode-specific loops are
+retired. The native 1,000-owner discriminator reduces10 changed glyph summaries in both modes, preserving cold-host
+output. Native457 and Node1,042 tests pass. Frozen8c15 package changes only the shaper versus1e (+576raw/+337gzip bytes);
+the single paired edit-sized run has0faster/2slower/53neutral, including32.376→34.123ms for1,000-label repeated edit/read/publication. This addition remains an unaccepted diagnostic draft; batching-scope attribution and cumulative size/readiness remain open in the tracker.
+
+Each retained Text also owns its style-identity slots. The existing style compiler mints a canonical ID only when
+that slot first appears, then reuses it for updates, removal and replay. Slots survive shrink/regrow and failed
+candidates, share the owner's preparation state, and clear on disposal. No public identity helper or alternate
+style compiler is introduced. Focused coverage checks wire identities and mint counts independently of layout
+measurement parity; elapsed-time and final delivery-size evidence remain required.
+
+Formatted input validates each authored span against the incoming text and normalizes its style before reusing an
+unchanged owned slot. This single pass lazily creates a replacement array, allocates only changed span objects, and
+reuses unchanged slots across text-value changes; it replaces the checked-array/second-pass helper.
+
+Placement and gather preparation share the dirty-owner renderer order, but authorize retained ranges separately.
+Gather needs unchanged source counts and compatible decoration records. Placement needs each changed owner's
+placement-segment count to match its retained occurrence range; changed glyph counts alone do not require a full-root
+placement walk. A changed placement topology still uses the existing complete reconciliation and refreshes ranges.
+Retained gather also refreshes current cluster ordinals independently of stable Codec cluster identities. An ordinal
+change invalidates derived primitive metadata even when the Codec columns and ink bounds remain unchanged; zero-mask
+and position-only updates use the same gather and metadata-dirt mechanism.
+Within a retained gather cursor, resolved program input counts, dependency masks and static position-only classification
+are reused for matching capability, technique, variant and exact semantic mask. Selection and binding rejection precede
+speculative semantic reads; legacy dynamic fields preserve the prior fallible read order. The same packed field writer,
+four-lane Codec and ordered physical compiler retain ownership. Native deleted-read evidence does not establish a dense
+latency gain; the measured whole variant is preserved for combination and remains unaccepted for performance in the
+[frontier](../planning/publication-frontier.md).
+
+A retained owner also declares what its glyph rows can differ in. Preparation records, per paragraph and since its last
+publication, whether a stage that authors what a paragraph-run glyph projects was staged: text, Unicode, bidi, styles,
+shaping runs, shaping or clusters. While none was, as in a width, alignment or flow-geometry change, the retained gather
+pairs each row with the accepted row by stable identity, reads only identity and ink origin, and compares only the
+inputs a placement span decides (font size, placement slot, region, flow thread and transform index). A source row
+remembers whether it was read from the paragraph's runs, because a boundary glyph can carry a run glyph's identity under
+another shape; the first chunk that holds a boundary glyph, a changed identity or a changed clip returns the rest of
+the owner to the full comparison. A test build still projects every input and fails if a skipped one differs. The
+gather reports which Codec inputs changed in any record, and the ordered compiler does not execute or compare a buffer
+that reads none of them where every instance kept its input and physical slot. Records, revisions, change masks and
+published bytes are the same as the full comparison produces.
+
+Count-changing dirty owners now share one appended gather envelope. Dirty rows use the existing Codec-directed writer;
+intervening clean rows extend the already-gathered columns and share source-rope ranges. One frozen old/current
+correspondence ledger separates source and emitted coordinates and identifies dirty owners versus clean gaps.
+The existing splice kernel applies the envelope's net delta once; owner offsets reconcile once in renderer order.
+Selection changes at unchanged source count use this transaction after a retained-stream stop, including every earlier
+frontier owner so its dirt is preserved. The one-owner executor and repeated per-owner suffix updates are retired;
+single-owner/tail cases use the shared transaction. The ordered planner still needs correspondence to retain clean
+admission and copy moved physical rows without Codec execution; gather-only work does not complete dirty publication.
+Cold output/work-count proof passes; elapsed and cumulative source/binary-size gates remain open in the tracker.
+
+Ordinary and four-wide aligned output lanes share one splice helper. When replacement rows fit the removed range,
+it copies the replacement before closing the gap; growth keeps the overlap-safe rotation. This avoids a second suffix
+move for shrinking replacements without allocating scratch storage. Native composition coverage passes; elapsed
+validation remains open in the frontier tracker.
 
 Status: foundation merged; stable and canary publishing configured while publishing-feature stacks continue
 
@@ -156,6 +284,22 @@ then cut its stable tag from the reviewed commit after CI passes.
 semver target and excludes CI or commit-history narration. The package-owned
 [`MIGRATION-0.2.md`](../../../packages/glyph/MIGRATION-0.2.md) is the task-oriented path from 0.1 to 0.2; it links the
 archived rename commands and keeps deferred API work out of shipped claims.
+
+The `glyph:shaper-profile-artifact` diagnostic workflow builds with the same release shaper settings and Binaryen pass list, retaining function names in an isolated Cargo target. It requires a frozen package archive and refuses any difference in the ordered non-custom Wasm sections. Optional `--source-root <worktree>` selects the source checkout independently of the diagnostic tooling checkout, so main-based artifacts can be profiled without incorporating draft runtime changes. Its output must remain outside both checkouts' `dist` directories. The final diagnostic artifact consists of the original release sections plus the optimized candidate's name section; it never replaces `dist`. Its manifest records archive, release, diagnostic and executable-section hashes, tool versions, source root/revision/dirty state and final function-index names. Names identify optimized functions; merged and inlined work may not map to a single Rust source function.
+
+The `glyph:shaper-optimizer-ablation` workflow is a frozen local experiment reproducer for authenticated checkpoint `60d3c26f` and its stored compiler input. It refuses other control archives, tool versions or flags, requires control Wasm byte equality and permits exactly one treatment archive member delta. It writes only ignored package cache artifacts, including matching named Wasm and provenance. The approved four-block experiment was rejected; production optimization is unchanged. See the [local ablation receipt](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-16/optimizer-ablation.json).
+
+Style-boundary preflight carries the final text length already validated over its immutable committed text and mutation batch; each boundary check no longer replays mutation range/length validation. Interior boundaries still resolve mutation correspondence and classify the actual UTF-16 pair. Authored and effective style coordinates each retain numeric range checks; an effective coordinate reuses its authored counterpart’s boundary result only when equal. Distinct coordinates, features, fonts, root-style requirements and error faults retain their checks. This is private scalar evidence reuse, with no retained cache, Unicode parser, API/ABI or preparation/publication lifetime change.
+
+Paragraph preparation creates a borrowed `PlanPublication` only when its caller supplies a synchronous semantic consumer. Ordinary preparation requesting no semantic view still executes Rust preparation, validate result status/extent and adopt capacities, but retain no publication bytes or lease. Demanded summaries use the full decoder synchronously; its bytes expire at the next Wasm call and the summary reader copies owned values. Actual renderer publication and independent copies keep the same full decoder and epoch lifetime checks. The transport owns this distinction through one shared extent/capacity step; the planner controls demand from its existing measurement state.
+
+`glyph:shaper-combination-artifacts` owns the diagnostic composition of the preserved preparation/optimizer experiments. It accepts three explicitly pinned package archives and pinned compiler provenance, verifies their full member differences, and derives cleanup-only and combined archives by replacing only the packed Wasm. Both JavaScript states share exact Wasm bytes within each compiler-policy column. It authenticates the archived named executable, reports compression methods separately and writes only ignored outputs; derived experimental archives are not production builds. It changes no runtime compiler policy, semantic executor or public call contract. The [combination receipt](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-16/preparation-compiler-combination.json) records correctness, clock-confounded timing and named preservation for future combinations.
+
+Sparse retained gather now feeds the existing sorted dirty-owner frontier and owner-local unpublished source intervals into one ordered rope traversal. Ranges that intersect the same leaf are handled before that leaf is reconstructed, so owner boundaries no longer repeat leaf and ancestor copies. The one-owner entry point adapts to the same stream and glyph callback. Borrowed semantic column views carry no copied text/glyph data; authoritative gather ranges retain the distinction between source glyphs and emitted rows, including clean decorated owners. Topology stops identify the owner and local source offset before the existing suffix builder resumes. Source-tree errors preserve the previous root, and the existing cache-invalid publication failure path rebuilds the mutated column workspace.
+
+The ordered compiler submits sparse coalesced dirty physical slots in one ordered rope traversal. Instance updates and per-batch patch ranges share one borrowed coalescer; the former per-range root walks are retired. Complete physical admission, state derivation, comparison and replacement now share the existing ordered updater. Changed leaves allocate once at their first replacement, copying the leaf and overwriting each replaced row; all-Keep leaves preserve sharing. The rope's tree core is type-erased (leaves hold record bytes at the type's stride beside a per-type summary function), so split, join, balance, append and the ordered update's tree walk compile once for every record type, while iteration, cursors, point lookup and the ordered update's per-record loop over one leaf (one indirect call per leaf, then a typed, inlined loop) stay typed. A local candidate root and existing pending dirty scratch keep accepted state intact, and the caller resets pending scratch before a retained-admission miss falls back. After successful nonempty complete traversal proves every row changed, exact leaf partitions and midpoint tree shape determine whether already-computed records need repacking through the existing exact builder. This preserves dense compaction in the same 32-record layout; fragmented roots can add O(K) node inspection and an extra candidate root at peak. Sparse, mixed and all-Keep paths do not acquire that complete shape inspection. Cached validated program counts supply full input masks; partial masks retain dependency selection. No parallel record store, semantic executor, persistent cache or API/ABI change is introduced. The frontier records exact cold-output, failure and performance gates; implementation alone does not establish parity.
+
+The integrated stream passes 399 native unit tests and independent outline/Unicode controls, including cold output, sparse dirty islands, clean decorated gaps, recordless owners, growth/shrink Stop and failure recovery. Its first rebuilt package passes all 990 package/integration Node tests. Final formatter and Clippy cleanup passes the shared static gate and repeated native suite. These checks prove correctness at those boundaries; final artifact size, fuzz, browser and comparative performance remain separate gates for the draft frontier.
 
 ## Ownership
 
@@ -197,7 +341,7 @@ configurable intermediate decoder and ordinary renderer code receives no numeric
 The producer boundary is the proof boundary. Application and integration inputs are validated where they enter the public
 GlyphConfig services; package-owned retained state is then trusted. Rust validates raw ABI requests where memory safety
 requires it and emits the canonical publication layout. JavaScript reads that package-owned publication directly rather
-than rescanning every table, scalar, and registration on every frame.
+than rescanning every table, scalar, and registration on every frame. Private paragraph transport calls receive IDs minted by the retained planner; they retain active-root, borrow, range and Rust ownership checks without repeating the global identity-registry lookup. Caller-authored Codec and stable-glyph IDs still validate at their public boundary.
 Rust encoder and transport tests pin every emitted table span and payload rebase, while multi-handle product tests prove
 root, Codec, and font ownership across a shared engine batch. A failed owned invariant is a package defect covered by those
 tests, not an application-facing recovery path repeated in the hot runtime.
@@ -224,10 +368,13 @@ The Three adapter owns Codec and transform storage attributes; detached `Glyphs`
 storage. Their owners call `BufferAttribute.dispose()` when the storage retires. Three r185/r186 does not connect that
 event to WebGPU storage cleanup, and geometry disposal only reaches attributes on initialized draw geometries. For
 those verified revisions, each committed draw records the actual renderer's canonical attribute manager on first
-render encounter. Attribute disposal then asks each still-live manager to delete its allocation, including material-only
-placement storage. This preserves sibling draws and releases storage after an unrendered replacement or final owner
-disposal without holding a renderer alive. The private compatibility path is limited to r185/r186; later revisions
-follow their own attribute-disposal lifecycle and require separate validation.
+render encounter. Attribute disposal then asks each still-live manager to delete its allocation, including the
+material-only session placement table. This preserves sibling draws and releases storage after an unrendered
+replacement or final owner disposal without holding a renderer alive. The private compatibility path is limited to
+r185/r186; later revisions follow their own attribute-disposal lifecycle and require separate validation. MSDF atlases,
+their glyph tables and Slug pages (header, band-curve and glyph-table textures) are not draw-geometry attributes: they
+stay behind reference-counted renderer-resource leases, so retiring one draw never releases them and the last lease
+releases each texture once.
 
 The `/core` entry contains only renderer-neutral integration authoring operations, including construction of placement
 snapshots from package-produced inspection data and renderer-owned drawn origins. Package registries and identity maps, compiled
@@ -240,6 +387,15 @@ config helpers.
 
 Browser ESM delivery uses the private `content-digest` module filename to avoid URL filters matching `fingerprint`. Public fingerprint names, hash vectors, cache headers and artifact identities remain unchanged. The installed-package browser consumer rejects matching requests and proves both Worker baking and font loading, with an explicit blocking negative control. This models a filename filter; it does not claim coverage of every browser extension.
 
+Browser-targeted ESM imports of every browser entry (`.`, `/core`, `/three`, `/typegpu`, `/three/typegpu`, `/pixi3d`)
+evaluate Glyph's own modules without a Node `process` global. The private development-diagnostics gate reads
+`process.env.NODE_ENV` when Node supplies it and remains off in untransformed browser modules without `process`. Vite's
+development server injects `import.meta.hot` and replaces `NODE_ENV`, retaining diagnostics even with custom modes.
+Library builds leave `hot` undefined; when they do not replace `NODE_ENV`, process-free browser imports keep
+diagnostics off. Production builds eliminate teardown diagnostics through Vite's `DEV` flag or the literal `NODE_ENV`
+comparisons at the guarded call sites. The `typegpu` peer itself reads `process.env.NODE_ENV` unguarded, so the
+TypeGPU entries still need a bundler or a `process` shim for that peer.
+
 | Subpath                         | Purpose                                                                                                          |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `@pmndrs/glyph`                 | Root runtime, built-in format selection, font/raster types, fallback stacks, text authoring, and layout results. |
@@ -250,6 +406,7 @@ Browser ESM delivery uses the private `content-digest` module filename to avoid 
 | `@pmndrs/glyph/vue/*`           | Typed Bitmap, MSDF, and Slug Vue composables.                                                                    |
 | `@pmndrs/glyph/typegpu`         | Direct TypeGPU configuration, retained text, and drawing into caller-owned passes.                               |
 | `@pmndrs/glyph/three/typegpu`   | Experimental Three integration using TypeGPU-backed shader adapters.                                             |
+| `@pmndrs/glyph/pixi3d`          | PixiJS 3D configuration, retained `Container3D` text, materials, and shader bits for WebGPU and WebGL2.          |
 | `@pmndrs/glyph/shaders/tsl`     | Standalone native TSL raster shaders.                                                                            |
 | `@pmndrs/glyph/shaders/typegpu` | Standalone TypeGPU stages, schemas, slots, accessors, and composition helpers.                                   |
 | `@pmndrs/glyph/bake`            | Node file/project baking, inspection, and freshness operations used by the CLI.                                  |
@@ -301,34 +458,65 @@ native TSL only for the writable inter-stage varying and the matrix-compatible d
 compiles the staged Slug graph through Three's WGSL and GLSL node builders and guards unique shared-function declarations,
 both bounded band loops and terminators, and cross-backend builtin compatibility.
 
+A baked curve is the texel a band reference names (start and control point) and the first half of the texel after it
+(end point, which is the next curve's start within a contour). No curve starts on the last texel of a 4,096-texel curve
+row; where a contour continues past that texel, the packer (`rust/slug-core/src/packer.rs`) writes the point the curves
+on either side share into it. Bakes up to 0.1.0 left it zero, so the curve before it ended at the glyph origin and the
+glyph drew with a missing piece or a wedge: about one curve per row, 16 glyphs of full Inter and 19 of Dancing Script.
+`decodeSlugData` copies the point back from the next texel once per glyph, so `SlugBandResidency` and every renderer
+read old artifacts correctly without a rebake. One 0.1.0 case cannot be told apart and is decoded as continued: a
+contour that ends at exactly (0, 0) on a row's last texel with another contour of the glyph after it. Current bakes set
+the unused half of that end texel so it is never zero. The packer tests cover the three row-end cases; the Slug baker
+test zeroes the shared points of a fresh Inter bake and requires the decoded curves to equal the fresh ones;
+`benchmark:v1-bitmap` (both shader sets, WebGPU and WebGL2), `benchmark:typegpu-parity` and `benchmark:pixi3d-parity`
+draw eight affected Inter glyphs through Slug and MSDF and allow 16 pixels lit by only one of them (measured 0 or 1;
+6,416 at 200 px and 655 at 96 px with the repair disabled on a 0.1.0 bake).
+
+A curve page holds the rows the packer writes, sized like the header and reference grids: `grid(texels, 4096)`, so a
+page shorter than one row is a single row as wide as its texels. Bakes up to 0.1.0 rounded a two-texels-per-curve
+estimate up to a power-of-two row count, which left 49% to 69% of each page as zero rows. No reader needs that shape:
+the decoder and validator take any declared size that holds every glyph's span, `SlugBandResidency` reads baked texels
+by linear index, and 0.1.0 uploaded the page as a nearest-sampled texture addressed `(index % width, index / width)`.
+The estimate still assigns glyphs to pages. The packer tests cover empty, one-curve, full-row, one-past-a-row and
+row-end-skip pages; the Slug baker test pads a fresh Inter bake back to 64 rows and requires the same decoded data.
+
 `typegpu`, `@typegpu/three`, and `@typegpu/gl` are optional peers because their runtime identities must be shared with the
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.4, TypeGPU 0.12.5,
-`@typegpu/gl` 0.12.4, and `@typegpu/three` 0.12.1. Development dependencies remain pinned independently.
+`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. Development dependencies remain pinned independently;
+`@pixi/3d` and `pixi.js` come from the `pixi3d` catalog.
 Shared renderer development versions come from the `renderer` catalog in `pnpm-workspace.yaml`; public peer ranges remain
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
-`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`; 9.7.0 is the selected
-stable v9 baseline. The adapter imports the common R3F entry. R3F v9 applications provide an initialized
-`WebGPURenderer` through the async `gl` factory; v10 applications can also use `/webgpu`.
-Glyph registers named host constructors because v10's root and `/webgpu` entries share a catalogue but have
-separate factory-extension counters. Factory registration from both entries can otherwise replace Glyph's constructors.
-Until R3F shares its runtime across entries, mixing them adds about 41 kB gzip in the example application
-(verified with alpha.4 and canary.d91831d). Adapter-only package-size checks externalize peers; the production
-R3F hello-world measurement includes the complete consumer graph so pull-request comparisons expose this cost.
-The v10 alpha.4 baseline supports the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
+`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
+and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
+develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
+catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
+R3F v9 applications provide an initialized `WebGPURenderer` through the async `gl` factory. From alpha.6 the v10 root
+entry renders with `WebGPURenderer` by default, takes a renderer factory or options through `renderer`, and throws
+on `gl` (which belongs to `/legacy`); `/webgpu` still works but is deprecated and goes away in the first beta, so the
+example application and benches import the root entry.
+Glyph registers named host constructors because v10's root and `/webgpu` entries shared a catalogue but had
+separate factory-extension counters through alpha.4, so factory registration from both entries could replace Glyph's
+constructors. Alpha.6 builds every entry from one shared core module; the named registration stays for the alpha.4
+floor. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
+complete consumer graph.
+Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4.
 
-`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph, then copies that distribution, source, and focused
-tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
+`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph (`--prebuilt` reuses the checkout's `dist`), then
+copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
-source/declaration fixtures, shader generation, and React lifecycles. V10 checks exercise both the root and `/webgpu`
-entries. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
-using Playwright Chromium. The existing lifecycle suite includes the cross-entry host registration regression.
+source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
+job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0) and with
+`--fiber 10.0.0-alpha.6`; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+`--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
+using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
 Compatibility coverage includes host registration, font leases, retained updates, and WebGPU/WebGL2 rendering
@@ -342,8 +530,44 @@ executable before `dist` exists. Direct mode accepts one input/output pair, a co
 Unicode subsetting through the package-owned Fontations/Skera baker Wasm, and independently selected embedded Bitmap,
 MSDF, and Slug rasters. The prepared source bytes feed the core shaping bake and every selected raster bake; neither the
 CLI nor the programmatic `@pmndrs/glyph/bake` path invokes a platform font tool. `--check`
-publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output. It calls the
-same `bakeFont` host as programmatic consumers rather than maintaining an example-only composition path.
+publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output; a missing
+output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
+0.1.0's no-op `--yes` is gone. Any bake failure, whether from the Node layer or a baker, prints one
+`REASON: message (path)` line and exits 1, and so does a font input the CLI cannot open (`INPUT_UNREADABLE`) or a
+file-system failure on a named output, its sibling temporary file or a directory on the way to it (`OUTPUT_UNWRITABLE`);
+a file-system failure at any other path keeps its stack. An argument error prints its message and the usage and exits 2. Every value-taking option accepts `--name value` or `--name=value`; an inline value is verbatim, so it may start with
+a dash. Skera 0.5.1 has no CFF/CFF2 subsetter, so the baker subsets that table itself
+(`font-baker/src/postscript_outlines.rs`, [decision](../planning/decisions/cff-subset-outline-table.md)): a Unicode
+subset of a CFF-flavoured source holds charstrings only for the glyphs its `cmap` and `GSUB` reach (and the components
+of `seac` composites), renumbered in source order like a TrueType subset. Charstrings are copied, the subroutines they
+call are renumbered and the rest dropped, the charset and FDSelect are rebuilt, and unused strings are emptied; the
+rewritten table is kept only if read-fonts' evaluator reports the same commands, hints and width for every kept glyph,
+and otherwise subroutines keep their numbers and no charstring byte changes. Preparation runs Skera once with retained
+glyph IDs to read back the kept glyphs and once more to renumber them. A table the baker cannot read fails the bake
+with `SUBSETTING_FAILED`; there is no whole-face fallback.
+
+Every bake prepares its source through the same Skera plan, with or without `--unicodes`: a bake without it prepares
+every code point, keeping source glyph IDs, the glyph count and a CFF source's outline table as it is, so the original
+source still rasterizes it. Skera has no legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph
+IDs in a subset and carries the table whole; a subset then kerns like a full bake, and a CFF face's outline table has an
+empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
+default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
+The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
+`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
+runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
+removes, and the shaping floor in `font-baker/src/layout_features.rs` (`ccmp locl rvrn mark mkmk curs rlig rclt`, the
+direction and complex-script features) cannot be removed. The preparation reports added tags the font lacks
+(`missingLayoutFeatures`) and the source tags it dropped (`droppedLayoutFeatures`); the core bake records the dropped
+tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
+`GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
+(`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
+bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
+bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
+(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
+prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
+`internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
+from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
+consumers rather than maintaining an example-only composition path.
 
 Project discovery uses Oxc Parser 0.150.0 for JS/JSX/TS/TSX syntax, Oxc Walker 1.1.1 for lexical scopes, and Oxc Resolver 11.24.2 for
 module resolution, including tsconfig paths and TypeScript source extension aliases. It scans `src` by default or the
@@ -432,8 +656,10 @@ second renderer/runtime object to applications.
 `Text` publishes ink through Three's object-level `boundingBox` contract and carries one package-private shared empty
 `BufferGeometry` marker so `Box3.setFromObject()` visits those bounds in ordinary and precise modes. The marker has no
 vertex payload, child, draw, per-Text allocation, serialization, or raycast behavior. Before the first rendered frame,
-Box3 requests one positioned measurement containing only the paragraph summary and lines; later traversal reuses the
-revision-aware measurement cache. An aggregate layout query with unknown ink does not mark the Three bounds cache
+Box3 consumes ink from the prepared revision. A requested summary may already contain ink; if it is still unknown,
+the explicit bounds demand materializes owned prepared glyph columns and derives paragraph and line ink from those
+columns. It does not repeat authored shaping or require renderer publication. Later traversal reuses the
+revision-aware measurement cache. A summary with unknown ink does not mark the Three bounds cache
 current or clear known same-revision ink. Zero glyphs prove a valid empty box; positioned spaces retain a finite
 zero-height extent. Drei Center/Bounds can therefore consume transformed paragraph boxes without coupling
 authored objects to renderer-owned batch meshes or copying the per-glyph columns.
@@ -452,9 +678,16 @@ adapter; they are not public properties and do not force `@pmndrs/glyph/three` t
 implementation uses one package-private Three construction bridge because it creates the same retained Three objects;
 that bridge does not create another runtime or an alternate renderer integration API.
 
-Glyph initialization retains one settled `Promise<void>` forever, whether it fulfills or rejects: concurrent and later
-`glyph.init()` calls receive the same object. Initialization failure is fatal for that module lifetime, so an error path
-cannot repeatedly allocate large Wasm memories; a full page or module replacement is the retry boundary. In browsers
+Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
+every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
+its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
+error path cannot loop allocating Wasm memories: the React and Vue default handles keep the rejected default-handle
+promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
+`onErrorCaptured`) and re-renders start nothing. React's `GlyphErrorBoundary` `reset` forgets it, starting one new
+attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
+precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
+`GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
+passes through it to the enclosing boundary. In browsers
 every default Wasm asset (the text shaper, the runtime-bake worker's font baker, and the Bitmap, MSDF and Slug bakers)
 is fetched and handed to `WebAssembly.compileStreaming`, so compilation overlaps the download and HTTP compression is
 decoded by the network stack. Streaming is attempted before inspecting response MIME or type. Following wasm-bindgen's
@@ -480,21 +713,23 @@ objects with the R3F host and are constructed during its commit rather than in a
 therefore pre-render a hidden text or whole text group, while R3F retains visibility and eventual disposal ownership.
 
 Structural `txt`/`span` values and nested React `<Text>` are the only public rich-text authoring paths. They compile one
-immutable string and internal span records, then resolve their derived joins onto the extended grapheme-cluster grid
-before a frame is built (D-265). Public `Text` and `Text.set()` inputs reject a parallel raw `spans` field;
-callers therefore cannot forge offsets, split a cluster, or keep a mutable range table synchronized with text. Internal
-alignment remains a compiler backstop because concatenation can fuse the tail of one fragment with the head of the next.
+immutable string and internal span records while preserving authored UTF-16 join offsets. Rust resolves those ranges
+against its pinned grapheme boundaries during preparation, including when a text edit changes cluster boundaries
+(D-265). Public `Text` and `Text.set()` inputs reject a parallel raw `spans` field; callers therefore cannot forge
+offsets or maintain a separate mutable range table. TypeScript validates and snapshots caller-owned styles, while Rust
+owns grapheme alignment and retained style ranges.
 
 A frame the engine refuses names its cause and the input that caused it (D-267). Six caller-actionable statuses --
 `styleRangeInvalid`, `styleSplitsCluster`, `styleNestingInvalid`, `styleRootInvalid`, `fontStackMissing`,
 `fontMetricsMissing` -- are separated from `invalidRequest`, which keeps every internal invariant violation and names
 nothing. Each carries the offending paragraph and style in two u32s of the result header's existing tail padding, so the
-header size and every prior field offset are unchanged. `/three` re-raises them as `TextFrameError`, whose `rejection` is
-a discriminated union over the cause and affected `Text`; span bookkeeping remains private to the structural compiler.
+header size and every prior field offset are unchanged. `/three` once exported a `TextFrameError` that resolved the cause
+onto the affected `Text`; nothing threw it, and it was removed with every `onError`, so a frame rejection is thrown as the
+engine's own error. Span bookkeeping remains private to the structural compiler.
 
 Publicly constructible frame inputs are validated where they enter `Text`, `TextGroup`, Codec assembly, or
 font registration; malformed data never waits for scene traversal to fail. A residual engine rejection therefore names an
-internal invariant defect through `TextFrameError` while the last committed draw state remains live. Renderer preparation is
+internal invariant defect, reported on the text and the root, while the last committed draw state remains live. Renderer preparation is
 separate: if an engine-accepted publication cannot realize its resources or material, Three discards the candidate, keeps
 the last accepted draw state and fences, and retains the error. It does not retry unchanged frames. Explicit material or
 other renderer-relevant invalidation requests a checkpoint from the last consumed command revision. A malformed emitted plan
@@ -517,19 +752,44 @@ exact format, while `face.slug.load()` loads only that exact declared format. `f
 main GLB without fetching sidecars and returns its frozen, ordered format keys. Successful calls preserve Promise and
 result identity; rejected calls are evicted for retry. The consuming handle supplies its configured default key when an
 undeclared face is passed to Text; imperative Three rejects an unloaded selected format before creating retained state.
-Explicit `Text.measure()` and `Text.glyphs()` calls synchronously query one Text through its selected handle. They may pay
-one additional Wasm crossing, but do not traverse a scene, publish commands, or realize renderer resources. Normal
-rendering still publishes every dirty root through one `glyph.shape()` crossing. A query reconciles render-active root
-members plus the explicitly queried Text; querying an attached sibling cannot bind an unrelated detached Text, while a
-detached Text can still measure or inspect itself without entering the rendered batch. The former renderer-free
-`createParagraph()` path was removed because its private engine, handle, Codec, planner, font bindings, and caches
-duplicated the GlyphConfig pipeline (D-339).
+`Text.measure()` and `Text.glyphs()` prepare the paragraph selected by their handle if a setter left it dirty, then answer. Prepared reads
+look up the current desired revision independently of renderer acceptance and Scene membership; they do not traverse a
+scene, publish commands, realize renderer resources, or initiate another semantic preparation. A first read may establish
+an absent binding through the same preparation producer. Normal rendering publishes dirty roots through `glyph.shape()`.
+The former renderer-free `createParagraph()` path was removed because its private engine, handle, Codec, planner, font
+bindings, and caches duplicated the GlyphConfig pipeline (D-339).
 
-The Three root keeps only the current detached query publicly bound and parks at most one preceding detached controller
-outside active publication membership. Alternating two detached measurements or inspections therefore reuses each
-controller's revision-aware semantic cache without accumulating removal rows, while a third distinct query evicts the
-single parked controller. Scene publication also evicts that slot. This bound permits at most one dormant core
-inspection cache; `Text.glyphs()` still returns freshly copied, caller-owned columns on every call.
+Setter preparation omits unchanged authored geometry from the same engine request. Normalized owned layout and constraint
+snapshots retain identity for equivalent assignments, including Three's complete state updates; text and paint changes
+therefore reuse Rust's committed geometry. Transform binding changes and explicit flow or inline-object assignments retain
+geometry invalidation. Font or metric changes still reflow through the existing engine using that retained geometry.
+
+Native test-only work attribution separates setter measurement/query serialization from final semanticViews:none publication, with cold-shape/full-gather oracles outside the counted phases. The bulk fixture distinguishes per-owner work from per-glyph work using 1,024 ten-glyph labels; it is a work-count diagnostic, not timing evidence for the Inter Labs font.
+
+Unchanged committed style structure reuses its validated nesting/order during text-only preparation. The same validator still checks the new UTF-16 length and style/feature endpoints plus registered font stacks; changed or new styles also run structural validation and resolution. Failed preparation preserves committed text/styles and permits the next valid assignment.
+
+Three publication revision preparation and settlement use the existing pending-measurement owners. Rejection retains those
+owners for retry; detached query cache transfers preserve their pending membership. Fixed capacity uses staged UTF-16 units
+maintained at successful updates and lifecycle changes, rather than summing every bound Text during publication. Hierarchy
+reconciliation and transform synchronization remain separate observations of the live Three scene.
+
+During Scene traversal, a root already present in the engine's dirty-registration Set skips the redundant presentation
+preflight; its existing preparation still reconciles current hierarchy, materials and order. Unqueued roots retain the
+preflight so raw Three mutations are observed without staging clean roots. Queue membership is package-private, consumed
+before staging, and removed on rejection, deferral and disposal; pending measurement owners do not authorize implicit
+retry. This adds no dirty flag, cache or publication executor.
+
+Alternating reads of two detached paragraphs already prepared by their setters preserve both bindings and their cached
+measurements. The regression makes 8,193 measurement reads followed by 8,193 owned glyph reads with no further preparation
+or renderer publication. `Text.glyphs()` still returns freshly copied caller-owned columns. The existing owned inspection
+cache retains its outline reader and font stores once per prepared layout; returned copies keep independent columns and
+can read outlines after Text or Font disposal. A successful setter invalidates that cache, while a rejected setter preserves
+the previous prepared inspection. Owned inspection and demand promotion copy bounded ranges of up to 32 records directly
+from prepared positioning into the same typed columns; scalar reads request one record through the same private range
+export. Its fixed scratch belongs to the Wasm instance and is independent of the publication output budget. Sparse
+borrowing counts successful record fetches in this same inspection owner. Once demand reaches the prepared glyph count, the next callback materializes through the existing inspection-copy producer before caller entry; descriptor, invalid and expired reads contribute no demand. Promotion never occurs after a callback and preserves borrowed expiry/mutation guards. Publication membership remains
+separate from semantic preparation lifetime; the older detached-query fallback has not yet been retired from every
+binding transition, so this evidence does not establish completion of the setter-first integration.
 
 `Text.readGlyphs(callback)` replaces `withGlyphs` without a compatibility alias. The
 [archived migration](../../skills/codemod/codemods/2026-09-24-read-glyphs/instructions.md) preserves callback return values,
@@ -601,8 +861,10 @@ realizes decorations as separate ordered draw objects. The same `defineTextMater
 receives a `kind: 'glyph' | 'decoration'` discriminated context and may keep or override the default flat-quad TSL
 material without mutating the glyph draw. `ThreeTextMaterialContextMap` supplies the exact built-in payloads and is the
 augmentation point for a custom Three program's literal format and output types; it does not add an untyped string
-fallback. Only glyph branches carry a raster `format`; `pmndrs.decoration` remains an internal Codec/command-buffer
-technique identifier. Decorated command-buffer gathers rebuild their output, counting and appending each paint pass
+fallback. Only glyph branches carry a raster `format`; `pmndrs.decoration` remains a Codec/command-buffer technique
+identifier, not a raster format. Its schema and program (`decorationSchema`, `createDecorationCodecProgram`) live in
+`src/config/decoration.ts` and are exported from `/core` so other renderers publish the same rows; `/core` also exports
+`SlugBandResidency`, the per-glyph Slug band residency every renderer shares. Decorated command-buffer gathers rebuild their output, counting and appending each paint pass
 directly from the retained contiguous decoration slice without a transient filtered allocation; the undecorated retained
 fast path is unchanged.
 
@@ -620,6 +882,54 @@ restrictions, and storage corruption are transparent misses followed by the same
 
 ## Retained frame transaction
 
+Draft #292 is rebased onto main2f62d6ba, including the merged query-first copy contract. Durable paragraph
+preparation retains the transaction Codec binding when commit_measure consumes the speculative transaction;
+copying therefore uses that same prepared paragraph before first publication, without manufacturing another query
+or publishing its source. Inspection reads do not serialize full semantic result buffers. Publication capacity
+failure/growth is tested at the actual command-result boundary. The integrated native suite and focused copy/lifetime
+controls pass; combined performance and binary-size gates remain open.
+
+The current slice preflights each ordered text-mutation batch against its evolving UTF-16 length before touching pending
+text storage. The same range/length checker serves preflight and application; resulting Unicode validity remains part of
+the existing Unicode-analysis pass. Invalid offsets reject before the first text edit, including a bad later edit after
+a valid prefix. Ordered render-plan and session-placement commits also validate all pending write ranges and buffer
+generations before either mutates accepted output; batch provenance keeps ordered commit linear and checkpoint
+allocation snapshots remain valid. These slices do not yet retire preparation rollback or prove the full accepted-state
+failure contract in D-373. If Rust commits a measurement but TypeScript fails before adopting it, the transport marks
+that root's derived state unusable; the next explicit operation resets only the Rust planner state, replays live accepted
+TypeScript inputs through the same paragraph-preparation executor, and forces a renderer checkpoint. Rust reset keeps
+the root transport and renderer-owned buffers intact. A real-font regression injects this boundary failure, confirms
+renderer bytes stay unchanged, and checks recovery against a fresh build. This covers the cross-language non-adoption
+case; preparation's internal undo lanes and the complete post-write failure contract remain open. A matched four-block
+`edit-sized` package A/B measured 0 faster, 1 slower, 45 neutral and 1
+clock-confounded skipped workload. Median workload p50 moved from 0.895 to 0.904 ms. The sole slower result was
+1,000-label same-length engine publication, 1.75 to 1.89 ms (+0.140 ms, +8.5%; p=.029; 95% interval +2.4..+13.2%).
+The 1,000-label edit/read cases were neutral. Optimized Wasm grew 1,464 bytes and the package archive 1,099 bytes.
+This hardening slice establishes no performance gain; the combined publication gate remains open.
+
+Caller style batches now receive a root-count preflight before preparation. Rust sorts and collapses duplicate style IDs
+with the same last-write rule as application, then merge-walks those keys with retained styles in O(U log U + S + U)
+work, reusing paragraph-owned scratch (or planner scratch for a new paragraph). This removes the prior repeated scan of
+the whole mutation batch per retained style. A deterministic work-count test verifies linear merge growth and scratch
+reuse. This check complements text-range preflight; performance remains gated on the exact installed-package A/B below.
+
+`Staged<T>` keeps a committed Rust baseline beside a reusable preparation candidate so incremental stages can derive
+the next value and recycle allocation capacity. That baseline is not the renderer's in-flight frame or an old-render
+fallback. Renderer-owned bytes remain unchanged until acceptance; an unexpected failure after Rust writes invalidates
+the derived root and the next explicit operation rebuilds accepted authored state through the same preparation path.
+The candidate can still be discarded before commit when a request changes, but that is internal candidate selection,
+not restoration of a previously published renderer frame.
+
+The ordered draw compiler may consume retained, revision-authenticated changed intervals to reuse an unchanged draw
+span's stored bounds, semantic summary and count. It emits every current record through the canonical emitter; changed
+spans keep the same dense reduction body. Reuse requires unchanged physical storage, accepted ordered mode, disjoint
+input dirt, and unchanged current split boundaries. The gather producer records changed bounds and semantic IDs even
+with zero paint masks; an exact scope includes that metadata. Session buffers publish separately and do not mutate the
+gathered glyph summaries. Prepared mode is separate from accepted mode; abort does not advance
+it, and special reorder revokes the witness on acceptance. Complete-dirt, structural, checkpoint and independent work
+use the existing compilation paths. Full draw-table output still costs proportionally to draw count. This bounded slice
+is implemented but its correctness, delivery size and end-to-end performance gates are pending in the frontier tracker.
+
 Every handle owns one anonymous root, and `handle(name)` idempotently selects named sibling roots. Each root owns one Rust
 command-buffer stream and one renderer publication boundary. It may bind to at most one Three `Scene`, discovered from its attached Text
 members by object identity; a root name is stable semantic/customization metadata, not a `Scene.uuid`. A second Scene
@@ -628,28 +938,47 @@ nestable for scene hierarchy, transform/visibility inheritance, material selecti
 does not create another planner or publication stream. Capacity is immutable `ThreeConfig` policy shared
 by the anonymous and named roots of one handle; selecting different policy means creating another handle from
 `defineThreeConfig(...)`, not mutating a live root. Per-root, group, Text, and span material selection remains retained
-scene state because it describes authored presentation rather than renderer policy. A traversal sends only changed
-paragraph sections:
+scene state because it describes authored presentation rather than renderer policy. A bound `Text.set()` or property
+assignment synchronously prepares its current semantic/layout state in Rust before returning. A changed text assignment
+uses one full existing-wire UTF-16 replacement; Rust performs packed sparse comparison for same-length candidates and
+scalar-aligned prefix/suffix discovery for length changes. `measure()` reads the prepared fixed-size summary, borrowed
+glyph demand addresses prepared positioning directly; explicit inspection or recurring full-record demand materializes the same owned inspection. A
+traversal publishes renderer commands from that preparation. The ownership split is:
 
-- text replacement sends text plus any dependent style/geometry state;
-- font, spans, shaping style, paint, raster ratio, or material compare the complete normalized span batch with the last
-  engine-adopted state and send only changed compact style rows plus removed tail rows;
-- content-box changes send geometry;
+- a setter sends full changed text plus only changed compact style rows, removed style tails, and changed geometry;
+- traversal does not replay text/style/geometry after setter preparation and sends only remaining renderer
+  lifecycle/order demand;
 - transform and visibility changes update Three's renderer-local sidecar without calling Wasm;
 - an empty or normalized-equal update sends nothing.
 
-Formatted-text compilers resolve cluster boundaries once and freeze their span arrays. A package-private WeakMap records
-the exact array and text value, so React and Vue may preserve that proof while replacing span records to bind fonts and
-Three may skip duplicate Unicode segmentation. A separately authored raw array is still validated in full; when its text
-and every boundary equal the previous normalized value, that value proves the new records remain aligned in both Three
-and the retained planner. Changed text or boundaries, malformed UTF-16, and unproven first inputs still take the normal
-cluster-alignment path. Three also marks each deeply frozen span-style snapshot with package-private WeakSet provenance;
-the material- and font-binding maps preserve both proofs, and the retained planner adopts that canonical formatted input
-instead of rebuilding a second span snapshot. It still scans every incoming batch because callers provide no change
-indices, but it retains equal record/array identities and derives sparse style upserts/removals against the engine-adopted
-state. Pre-adoption discard retains those pending changes; a renderer rejection occurs after adoption and uses the
-existing complete-checkpoint recovery. A caller-authored style, including a merely frozen object, has no ownership proof
-and is still cloned and deeply frozen at the owning boundary.
+A summary-only read (no `glyphFacts` view, no inspection) commits flow layout and leaves positioning owed against the
+predecessor its commit keeps in each stage's pending slot; publication, glyph, ink, copy and editing reads and the next
+preparation of the paragraph settle it with the eager inputs, so retention, placement segments and canonical revisions
+equal an eager positioning
+([decision](../planning/decisions/summary-only-reads-defer-positioning.md)). Its measurement carries no glyph facts
+(`GLYPHS_DEFERRED`); the TypeScript summary computes them on first read, from a later read, the prior facts the next
+preparation of that paragraph returns first, or the publication that positions it. An engine restart discards the
+measured preparation, so the planner keeps a lease on the measured desired state and re-derives the facts by preparing
+it (incremental equals cold) on first read, before that paragraph is prepared again, or before it is disposed; a text
+edited since is restated at its desired value by its next preparation. Two exceptions keep that off hot
+paths: TypeScript reads also set `availableGlyphFacts`, so a paragraph positioned once preparation ends (an inline leaf,
+or a width whose lines positioning already describes) carries its facts at no cost; and a text whose caller read the
+facts of its last summary asks for them up front (`glyphFacts`) on its next read, observing again whether they are read.
+The oracle never sets `availableGlyphFacts`, so equal oracle requests still return equal records. A measurement decides
+whether its visible layout fell short with `flow_consumed_clusters`, not a full `flow_extents` line measurement.
+Prepared measurement totals, glyph spans and ink use the same positioned representation. The obsolete line-only
+preparation selector, repair branch and flow-level glyph-total fallback are retired; production query/update entry points
+always supply a shaper and complete positioning. No-shaper fixtures remain test-only. Equivalent geometry retains the
+committed flow/positioned pair, while full clipped inspection positions its intrinsic scratch before consumption.
+The bounded retirement passes 330 focused engine tests, all static gates including 11 Rust fmt/Clippy gates, a fresh
+package build, and 971 compiled-Wasm package/integration tests. Performance acceptance remains separate.
+
+Formatted-text adapters snapshot caller-owned styles and preserve authored ranges through React, Vue, Three, and the
+retained planner. They do not run a JavaScript grapheme pass or carry range-provenance brands. Rust stores both authored
+and resolved style offsets, re-resolves retained styles when text changes, and omits collapsed ranges from cascade
+resolution while retaining their source offsets for future edits. The JS grapheme implementation is test-only and
+supplies an independent conformance oracle. Style values remain validated at the caller boundary; renderer adapters
+bind fonts and materials without becoming a second range authority.
 
 Three's ordinary scene traversal owns world-matrix composition. The root observes Text membership and ancestor state,
 publishes semantic changes once at its renderer-owned draw node, and patches root-relative transforms through a separate
@@ -680,7 +1009,28 @@ The 0.2 release regression source exercises that manual contract with 1,000 reta
 alternating top-level `auto` and explicit `group` row boundaries in indexed and direct transform modes. It checks row
 and ancestor hide/restore after initial acceptance, unrelated-row visibility, zero visibility-only Wasm updates and
 renderer publications, retained mesh and buffer identity, and a hidden row edit/reflow whose current draw output appears
-on restoration. This coverage does not add automatic off-screen culling; that remains deferred.
+on restoration. Off-screen culling is automatic and separate from that manual contract: every built-in Bitmap, MSDF,
+Slug and decoration draw is `frustumCulled`, and its `boundingSphere` is computed lazily from the committed Codec
+records it draws (quad origin and extent, placement table, per-record transform rows, detached glyph matrices), keyed
+by the versions of the attributes it reads, so a static draw does one version comparison per buffer per frustum test
+and the publication path does no bounds work. MSDF quads never leave their cell whatever the outline, shadow or trim;
+pixel snapping cannot move an outside quad inside; Slug quads are padded by their own extent for the screen-space
+fringe. The local radius compensates for Three's `Sphere.applyMatrix4` under sheared draw matrices. A caller material
+factory is culled by the same bound grown on every side by its declared `boundsPadding` (draw-local units, the space of
+`context.position`), or never when declared `frustumCulled: false`; draws of external raster programs and supplied
+geometry stay unculled because their record layout is not Glyph's. A batched draw is culled only when the union of its
+members is outside. Three's `frustumCulled = false` on a `Text`, an enclosing `TextGroup` or a `Glyphs` makes every
+draw placing its records report an unbounded sphere, so in indexed mode its whole batch stays drawn; each of those
+objects compares the flag in its per-frame matrix visit, and a draw re-reads its members only after such a change, a
+reparenting, a new transform table, or a change of its records. A `Text` learns of a reparenting from its root's
+listeners on its ancestors; a `Glyphs`, which no root tracks, compares whether some scope enclosing it opts out in its
+matrix visit (an ancestor walk, only once any scope has opted out), so a deeper ancestor moving into or out of an
+opted-out `TextGroup` is seen. `benchmark:frustum-culling` proves culled and unculled
+pixels identical on both backends, including a displacing material at its declared maximum, with half that padding
+as a pixel-detected negative control. Its R3F lane drives the same oracle through Fiber's frame loop and
+`@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
+siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
+on a fresh renderer, in both transform modes.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,
@@ -688,19 +1038,166 @@ draws, or retirements. Recordless source glyphs remain in retained semantic stat
 permutation exactly as they are from Codec output. Any incompatible topology falls back to ordinary retained compilation.
 The packed-artifact Labs case over 1,000 labels measured 6.62 ms to 3.85 ms p50 (-41.8%, p=.002) with the other 18 matched
 benchmarks neutral.
-An active paragraph with no authored text, style, constraint, or inline-object span skips paragraph preparation when it
-also has no pending staged state. A speculative measurement query leaves staged paragraph state, so the next ordinary
-frame still prepares that paragraph to resolve the transaction even when the frame edits only a sibling. Codec and
-font-binding invalidation remain gather concerns; this preparation skip adds no alternate gather or publication path.
+An active paragraph with no authored text, style, constraint, or inline-object span skips redundant paragraph
+preparation when it has no pending setter transaction. Successful setter preparation commits independently of renderer
+plan revision and acknowledgement; a later ordinary frame gathers the newer preparation without replaying semantic
+input, even when another paragraph triggered publication. Codec and font-binding invalidation remain gather concerns;
+this preparation skip adds no alternate gather or publication path. Preparation transactions retain a fallibly reserved,
+sorted frontier of stable paragraph IDs. A measurement commit adopts only those touched paragraphs through the shared
+paragraph commit operation; lifecycle adoption remains independent, and renderer publication still owns its existing
+revision fence. A separate compact unpublished-owner frontier carries successful preparations to publication, using
+the paragraph's existing dirty flag for membership; measurement settles only staged owners and publication settles their
+union once. Abort preserves previously committed owners, while lifecycle removal retires their IDs before reuse.
+Admission reserves frontier growth before mutation, so settlement adds no allocation or failure boundary.
+The existing gather cursor reuses exact cached source/output ranges for unchanged paragraphs. A compact journal clears
+only prior nonzero mask ranges at retained begin; clean ranges only advance cursors. One mask writer owns journal updates,
+with capacity reserved before rows mutate and suffix truncation retiring the matching journal tail.
+Dirty/placement/lifecycle changes and shifted endpoints retain the same gather/suffix-rebuild
+algorithm. Semantic preparation indexes authored mutation owners and already-staged IDs only, preserving authored order
+through existing sort scratch; duplicate semantic-order vectors are retired. With an exact gather cache key and unchanged
+source counts, undecorated publication sorts only changed owners by lifecycle-owned renderer index and joins clean cached
+ranges in the same gather loop. Measurement-time lifecycle changes invalidate that authorization. Count, decoration or
+cache changes use the existing broad gather and suffix rebuild. Placement occurrence order and its sorted key index
+now use slot-ID records in the existing retained rope, with keys owned by dense slots and staged roots adopted only
+at Rust commit. Canonical index comparisons resolve dense occupants; pending indices are not searched. Full and dirty scopes merge sorted
+old/new key streams through one reconciliation body; the former sorted/indexed structural executors are removed.
+Changed logical keys allocate fresh physical slots through the same dense allocator and acknowledgement quarantine.
+Unchanged-count dirty owners supply only their binding rows; actual buffer replacement and checkpoints require complete
+rows through the existing session compiler. Lifecycle adoption invalidates cached occurrence ranges. Abort retains
+canonical roots and restores the exact free-slot stack. Native cold/seeded tests pass, including nonzero clean-row
+preservation across capacity growth and checkpoint retry. The first optimized artifact passes 971 package tests but
+grows Wasm by 21,419 raw / 6,714 gzip bytes. Slot-ID consolidation reduces that growth to 16,072 raw / 6,103 gzip
+bytes; 971 Node tests and static gates pass. Exact installed-package Labs reports 12 faster, 33 neutral and two excluded
+cases, with no comparable slowdown: the 1,000-label 100-edit immediate-read/publication case falls from 102.01 to
+73.25 ms. This is a publication win against the frozen local control, not release-0.1.0 parity or complete #247 acceptance.
+The cumulative size gate remains open. Matched-ABI visuals pass MTSDF dynamic layout on WebGPU/WebGL2 and Slug rich text
+on WebGPU. Exact artifact identities and exclusions live in the retained assignment design.
+The next ordered-consumer slice replaces canonical/pending instance vectors with the existing retained rope and removes
+the retained semantic-mask field and full dirty-record rediscovery. Gather's emitted-record intervals carry a private
+committed-owner revision proof; rebuilds, decorations and shifted selections revoke it. Generic callers use complete
+scope through the same executor. Complete admission traverses physical batches sequentially; sparse scope maps only
+changed input intervals. Borrowed draw/writer iterators avoid per-record tree queries. Commit adopts the proof and abort
+preserves the prior owner. Full native verification passes 360 unit tests, six outline oracles and Unicode conformance,
+including mixed-batch multileaf and seeded cold-output oracles. Source review, static gates, optimized build and 971
+Node tests pass. Shaper growth is now 28,663 raw / 10,281 gzip bytes over control, including another 4,178 gzip bytes
+over compact placement; the size gate remains open. Exact installed `edit-sized` Labs finishes with 13 faster, six slower,
+27 neutral and one timing-mode exclusion. Immediate read/publication improves 102.14→68.75 ms, but 1,000-label
+first length-changing scene publication regresses 5.71→6.47 ms. This cut is not merge-ready. The subsequent correction
+reuses admission-validated instances from existing dirty scratch and uses shared packed-leaf construction for full layout
+and rank reorder. It retires both per-record instance construction loops and the duplicate test-only chunk builder.
+Append adopts its candidate root only after every chunk succeeds. Review, 361 native tests, outline/Unicode oracles and
+static gates, optimized build and 971 Node tests pass. Correction shaper is 1,551,366 raw / 571,239 gzip bytes,
++11,738 gzip versus control. Growth profile median improves 3.84→3.55 ms but control is 3.16 ms; no corrected Labs
+verdict is claimed. Size and performance gates remain open. Compact dirty scratch is restored while retaining bulk
+construction; independent review, static/native checks and build pass. This isolation is 1,547,984 raw / 570,028 gzip,
+recovering 1,211 gzip bytes from the combined correction but remaining +10,527 over control. All 971 Node tests pass; growth profile median 3.91 ms versus control 3.16 ms. Separate profiles do not prove
+scratch causality; neither performance nor cumulative size gate passes. Single-paragraph
+scattered edits remain a separate integration gate.
+The trailing-owner count-change spike extends the existing private producer proof with a clean emitted prefix.
+The shared complete admission/layout retains each accepted physical batch prefix and rebuilds only the tail, then uses
+the same batch preparation/writer. Initial eligibility requires every batch retain a clean record and stable membership;
+other cases use full scope. Mapping scratch has Invalid/Current/RebuiltPending ownership, preventing aborted full
+rebuilds or empty commits from authorizing stale prefix mappings. Successful tail replacement marks existing binding
+dirt conservatively even at unchanged emitted counts, preserving draw identity/bounds. Independent review, static checks,
+three focused regressions, 363 native tests, outline/Unicode, optimized build and 971 Node tests pass.
+Frozen shaper is 1,551,337 raw / 570,621 gzip bytes (+11,120 gzip versus prepared control); cumulative size gate fails.
+Last-label growth/publication profile median is 1.557→1.450 ms and p95 2.320→2.172 ms.
+Four-block exact installed edit-sized Labs completes: 14 faster / one slower / 32 neutral, all comparable.
+1,000-label 100-edit immediate read/publication improves 99.97→68.63 ms and interleaved publication
+143.03→108.00 ms. Small color-only scene regresses 432.10→469.08 µs; first growth is neutral 5.87→6.07 ms.
+Prepared control is neither current main nor released 0.1.0; release parity and the cumulative size gate remain open.
+Draw/resource/binding walks and count-changing placement reconciliation remain broad. This does not clear #247
+or prove the single-paragraph ASCII case. Shaper formatting is a package-owned named maintenance workflow.
+The [compact frontier tracker](../planning/publication-frontier.md) records the current validation checkpoint.
+The following shared draw aggregation cleanup fuses bounds and semantic-ID reduction into the existing draw acceptance
+traversal. It retires repeated physical rope span walks and shares a concrete accumulator with unchanged public bounds
+helper signatures. Independent review, static checks, explicit expected bounds/semantic/nonfinite/abort regression and
+364 native tests plus outline/Unicode and optimized build pass. Frozen shaper is 1,550,403 raw / 570,198 gzip,
+recovering 423 gzip bytes but remaining +10,697 over prepared control. Compiled JS and four other Wasm modules are
+unchanged. All 971 Node tests pass; causally settled exact-artifact MTSDF dynamic layout on WebGPU/WebGL2 and Slug
+rich text on WebGPU render successfully and captures are inspected. Cleanup-versus-prefix exact Labs completes:
+46 neutral, zero classified faster/slower, one incompatible timing-mode exclusion. Immediate read/publication
+68.71→67.91 ms and interleaved 108.88→107.45 ms are neutral. No FPS or release-readiness claim.
+The next slice replaces the flow and positioned single-envelope fields with reusable coalesced interval scratch on
+their existing owners. One current-preparation/style proof gates retained line copying and revision comparison. A concrete
+run-correspondence check preserves source anchors, owners, glyph counts and numeric blocks through the shared placement
+executor; failed proof positions the line normally. Its existing monotone validator is bounded by the segment endpoint.
+The authentic 192-line/2,304-glyph full-assignment fixture positions/revision-compares 60 then 24 glyphs, copying 2,244 then
+2,280 clean rows. These are work counters, not time savings. Paint/effects and numeric-prefix changes match complete cold
+output. A 16-run local-edit fixture retains most rows with zero global lookup visits; distant edits across differently sized
+runs still require complete flow. Global lookup preparation remains at most once per retained-line call for reordered runs.
+The same gather updater always refreshes structural placement slots, including codecs without u32 operands. Regression
+and full-gather checks cover this existing main defect. Independent source review closes all accepted findings; focused
+and multiline seeded cold/gather/abort tests pass. Full native/outline/Unicode passed before the final local lookup bound;
+the final bound has focused/static validation. Optimized build and all 971 Node tests pass. Shaper is 1,552,801 raw /
+571,224 gzip (+1,026 gzip versus draw cleanup, +11,723 prepared control); size remains held. Shipped JavaScript and four
+other Wasm modules are unchanged. Exact artifact MTSDF WebGPU/WebGL2 dynamic-layout and Slug WebGPU rich-text probes
+pass and captures are inspected. Four-block assignment Labs versus draw cleanup: six neutral, no exclusions or classified
+speedups/regressions. Scattered preparation 24.64→24.82 ms; scattered SET/publication 27.97→28.17 ms. This does not
+demonstrate a speedup in the 8,192-paint-span Inter workload; size and downstream interval publication remain open.
+No second rope, shaper or positioning executor; paragraph-wide gather/binding snapshots remain explicit integration work.
+The following cleanup consolidates four endpoints into one range only after existing endpoint equality/count admission,
+and shares base/effect semantic-copy loops with current-only effect zero filling. Production shrinks 27 lines; focused,
+static/build/971 Node and independent source review pass. Shaper shrinks 761 raw / 198 gzip to 1,552,040 / 571,026;
+still +11,525 gzip over prepared control. JS/other Wasm unchanged; scoped cleanup Labs completes with six neutral and
+no skips. Scattered preparation 24.42→24.78 ms and SET/publication 27.50→27.92 ms; no measured speedup.
+The next publication slice removes the duplicate whole-paragraph output journal and borrows the existing nonzero emitted
+mask ranges for ordered admission. Existing source/record cache, identity/topology, decoration, abort and checkpoint
+authority remains. Four focused regressions and independent source review pass, including successive measured SETs and
+pure structural placement dirt without codec operands. Gather still scans source rows. Static/all 370 native + outline/
+Unicode/build/971 Node tests pass. Shaper saves another 258 raw / 206 gzip bytes: 1,551,782 / 570,820, still +11,319 gzip
+prepared control. JS/other Wasm unchanged; installed assignment Labs is six neutral/no skips, scattered SET/publication
+27.71→28.12 ms; no measured speedup. Exact-artifact dynamic MTSDF WebGPU/WebGL2 and rich-text Slug WebGPU pass;
+all captures inspected. An exact Inter discriminator locates whole-run
+shaping extent reused as flow dirt: 85 state-equal earlier
+lines cannot stop, all 308 lines recompose, and placement remap is never attempted. Detailed next-slice constraints and
+cold oracles remain in the assignment design; no wall-time or release-parity claim follows from these counters.
+The following test-only Inter proof retains 18,415/18,432 complete local snapshots after scattered full-run shaping;
+only 17 source units differ in 13 islands. Formatter, focused cold/gather/abort oracle and static checks pass. This
+establishes sparse local evidence, not production flow or placement authority; no production code changed in that slice.
+The publication consumer checkpoint builds successfully and passes 971 package/integration Node tests. Its added
+seeded gather oracle runs four fixed seeds with 64 edits each, comparing glyphs, sources, masks, placement slots and
+all field columns against a fresh gather through length changes, recordless rows, no-ops and discarded-candidate retry.
+This tests gather/cache transitions; separate lifecycle cold oracles remain the authority for paragraph rollback.
+The isolated rope consumer integration
+replaces flow-line/fragment vectors and absolute fragment-start bookkeeping with one COW tree representation, retained
+fragment/source summaries and ordered leaf cursors. Proven shaping windows bound wrapping/reconvergence through the
+existing line composer. Native engine tests pass; current Wasm/browser/Labs/size gates remain pending, and no rope
+speedup is claimed. Whole-root publication discovery remains follow-up work. Cursor extraction now skips leaves/subtrees by record summaries and
+returns the same node-relative range type as ordinary rope ranges. It no longer clones iterator stacks or walks records
+before range consumers; retained-line lookahead uses that cursor's peek/advance operations. Retained record ropes keep a logical32-record leaf limit while physical Vec capacity grows with demand. Clearing a uniquely owned root leaf reuses its node and buffer as logically empty scratch; shared leaves and branch roots are released normally, and empty scratch roots never become branch children. Placement reconciliation feeds existing packed appends through32-slot stack chunks, flushing before retained key gaps to preserve index and occurrence order. These are storage policies in the same rope and placement executors, not another pool or publication representation. Exact-artifact timing and cumulative size acceptance remain separate gates.
+Test-only counters now distinguish new positioning, completed retained payload copies, gather visits and publication
+settlement. Real shaping fonts with controlled render rectangles and cold preparation oracles confirm one-label edits
+position one glyph at 10/100/1,000 labels. Range reuse reduces publication to one glyph walk and one settlement, while
+paragraph traversal remains root-wide. The later sparse-owner/mask-journal native checkpoint passes 337 engine tests;
+fresh package/browser/Labs verification remains pending. A 200-character sparse
+assignment still positions all 200 glyphs; geometry-only reflow copies 200 records and 34,000 counted native bytes.
+These counts exclude placement/run-local storage, metadata, UTF-16 and failed partial copies; they are neither timings
+nor total memory traffic. The attribution checkpoint passes 331 native engine tests, static checks and docs validation.
 Core preflights uniqueness only when a paragraph is created or its base lifecycle order changes, and validates the final
 nonremoved desired set rather than each update in isolation. Atomic base-order swaps therefore remain valid, duplicate
 final slots fail before serialization, and rank-only Billboard frames avoid the scan entirely; Rust retains the same
-authoritative validation at the ABI boundary. An accepted rank-only frame commits revisions without repeating cached
-paragraph measurement calls or bounding-box publication.
+authoritative validation at the ABI boundary. Eager semantic preparation does not install an existing paragraph's
+pending renderer order: it prepares against the paragraph's last Rust-installed order and carries the desired order to
+the complete publication. A new binding whose final slot is still occupied selects a creation-only free preparation
+order; reads cannot observe it, and publication installs the complete adapter base order and explicit sibling ranks. An accepted rank-only
+frame commits revisions without repeating cached paragraph measurement calls or bounding-box publication.
+The JavaScript planner indexes successfully prepared owners awaiting publication. Lifecycle/order serialization and
+desired-state settlement consume that index rather than scanning unchanged Text states. Rust adoption retires each
+settled owner; renderer rejection retains the existing acknowledgment/checkpoint contract. Removal deletes the live
+pending owner and queues its existing lifecycle retirement; empty publication retains the publisher until disposal.
+The same planner retains one frozen complete transform table. Successful membership changes and root or ordered flow
+transform handle changes invalidate it before binding release; ordinary edits and renderer retries reuse it. Existing
+desired and committed leases protect those handles, and removal invalidates membership before ordinal recycling.
 Each traversed Text reports only its own current Scene. When that Scene and the renderer-owned draw object are unchanged,
-observation returns without allocating or scanning sibling Text instances. A full membership scan is reserved for an
-actual Scene transition or a detached draw object, including recovery after a host clears and reattaches the authored
-scene tree.
+that individual observation returns without allocating or scanning sibling Text instances. Root traversal still
+authenticates active membership, including raw ancestor removal/reparenting, and reconciles presentation before
+publication. Reconciliation iterates the entries Map directly, deleting removed entries before staging new ones;
+it no longer allocates a copied keys array. The existing desired-membership Set remains authoritative for this pass.
+Presentation resolution observes the same ancestry and validates order before cache reuse. Its shared field comparison
+returns the existing frozen presentation when unchanged, allocating a new object only on a miss or field change.
+Scene transitions and detached draw objects also trigger observation, including recovery after a host clears and
+reattaches the authored tree.
 
 Rust publishes one revision containing:
 
@@ -747,7 +1244,7 @@ Three preparation remains the rejection boundary: a material factory or other re
 accepted renderer branch and core revision live. Once commit starts retiring the old host branch, publication is
 irreversible. A caller-owned `dispose` or final matrix-update callback that throws after that point is therefore reported
 only after Three and the retained planner accept the same candidate. The public shaping call still throws that callback
-error and the affected Text/TextGroup records it, while `commitState()` reports the newly accepted revision; later
+error, while `commitState()` reports the newly accepted revision; later
 visibility, transforms, and render order continue from that publication rather than from a rejected-core split state.
 The commit installs the candidate resource, transform, draw, and batch-scope authority before invoking any host add,
 remove, geometry-disposal, or resource-disposal callback; it retains the previous draw array only as the local retirement
@@ -757,28 +1254,23 @@ notification remains pending and publishes through the ordinary next shape call.
 Public Text, root, and handle disposal first use the engine's existing mutation gate, so a disposal attempted from a
 borrowed publication callback rejects before changing lifecycle flags, root membership, or shape participation. Text
 preflights at the root-membership boundary even when it is detached and has no publication entry. The same gate remains
-closed until every shape participant captured for settlement has consumed its outcome, so an earlier root's `onError`
-cannot dispose a later root or handle and suppress its accepted-publication failure. Error attribution snapshots the
-publication's Text and live-group ownership, carries the accepted/rejected classification to both, installs every internal
-state, and only then invokes guarded notifications. The root retains only that error-path group ownership: replacement
-updates it, successful publication clears current Text state plus the retained group set directly without copying
-participants or rediscovering ancestry, and group disposal releases the group from the same set and clears its terminal
-error state after lifecycle preflight. The root admits only the outermost attribution through state installation and user
-notifications, so callback-driven scene traversal cannot replace that in-flight failure with a secondary reconciliation
-or transform error. One bounded root publication-cycle flag extends that ownership from preparation, before any captured
+closed until every shape participant captured for settlement has consumed its outcome, so application code that runs
+during settlement (a matrix override reached by an accepted hook's transform synchronization) cannot dispose a later root
+or handle and suppress its accepted-publication failure. One bounded root publication-cycle flag extends that ownership from preparation, before any captured
 root can consume renderer commands, through accepted or rejected settlement. A traversal failure raised while that cycle
 is active is retained in one explicit-value wrapper. The renderer's existing retirement wrapper remains the primary when
 present; otherwise the deferred traversal failure enters the same accepted hook and public throw instead of being lost.
 This root ownership covers cross-root callbacks both before a later root commits and after it commits but before its hook,
 and clears on every adapter skip, rejection, acceptance, throw settlement, or disposal exit. Nested traversal and ordinary
-Text edits remain allowed throughout, and the successful hot path allocates no participant or ancestry snapshot. Disposed
-groups cannot be reacquired by later attribution. Arbitrary callback throws, including
-`undefined`, `null`, and `0`, retain their identity through `onError` and the public shaping throw. The
-accepted hook also preserves that retirement value if reentrant notification changes hierarchy and the following initial
+Text edits remain allowed throughout, and the successful hot path allocates no participant or ancestry snapshot. Arbitrary callback throws, including
+`undefined`, `null`, and `0`, retain their identity through the public shaping throw. The
+accepted hook also preserves that retirement value if a callback changes hierarchy and the following initial
 transform synchronization throws: synchronization errors surface when no earlier publication failure exists, and failed
-initial synchronization remains pending for a later publication retry. The historical `Text.error`/`TextGroup.error`
-getters still return `undefined` for both no error and a thrown `undefined`; internal presence state keeps `commitState()`
-and later replacement/clearing deterministic without expanding that public API. Final renderer teardown after a throwing
+initial synchronization remains pending for a later publication retry. There is no per-text error state
+([decision](../planning/decisions/render-time-errors-throw.md), amended 2026-11-23): a failure is only thrown, and
+`commitState()` has no `failed` status. A refusal is thrown as a `GlyphError` whose message quotes the first 40
+UTF-16 units of the text and the cause (`render-failures.ts`); the planner creates it once per refusal, so the
+once-per-failure throw keys on its identity, and a refused text reads `pending`. Final renderer teardown after a throwing
 Three disposal listener remains an inherited total-cleanup limitation owned by a separate follow-up; this publication
 correction does not broaden into it.
 
@@ -821,7 +1313,17 @@ and return an ordinary keyed `TextFlowExclusion`; declared projection error cons
 convex hull. Geometry wholly behind the text plane produces no exclusion. Neither helper reads depth/GPU pixels nor
 claims hidden-surface or material-coverage exactness.
 
-The shared paragraph layout surface also admits a same-source `dropCap` with a bounded line span, cap-height text-top or
+`ParagraphLayout.overflow` decides what happens to text that does not fit a fixed `height` in a thread's last region
+(the only region, the last column, the last `flow` region) ([decision](../planning/decisions/overflow-visible-clip-swap.md)).
+A line's line box fits when `block_start + height <= foot`, straddles when `block_start < foot < block_start + height`,
+and is outside when `block_start >= foot`; no band starts at or below a region's foot, so no mode lays out an outside
+line. The default `'visible'` keeps the straddling line (`composition_block_end` in `flow_composition/threads.rs` lets
+it reach past the foot); `'clip'` and `'ellipsis'` drop it, and `'ellipsis'` ends the last fitting line in an
+ellipsis. Layout reads read the drawn layout in every mode. `measure().overflowed` reports the overflow and
+`contentHeight` the full intrinsic extent in every mode. No mode assigns a clip id; the clip-identity plumbing that
+integrators see (`ClipIdentity`, binding-input `clip`, codec `batch.clip`, region `clip`) stays and carries zero.
+
+The shared paragraph layout surface also admits a same-source `dropCap` (its type, `DropCapLayout`, is a root export) with a bounded line span, cap-height text-top or
 baseline alignment, logical side, inline/block margins, and an optional caller-authored simple contour normalized over
 the generated cap exclusion box. Text-top alignment uses the shaping face's retained OpenType `sCapHeight` against the
 surrounding stack's first available font and synthesizes `.66em` when the metric is absent; line-box leading therefore
@@ -849,6 +1351,17 @@ compiler alone lowers them into the strike-major wire table. Three validates dec
 semantics when a variant registers, then validates every retained payload attribute when a font is bound, before device
 realization. Material contexts retain the discriminated `PortableResource` union rather than erasing typed payloads
 to `unknown`.
+
+The existing scalar and SIMD Codec loops own initialized register/output scratch for one invocation, reusing it
+across records or four-record groups. Validated def-before-use, complete store coverage and reverse dependency masks
+ensure every active read observes a definition from the current record/group; inactive scratch is not emitted.
+The scalar helper owns its loop and is called only for a nonempty tail; SIMD scratch is initialized only when a group
+exists. No scratch crosses calls or programs. The current finite predicate, preflight, output ordering, error prefix,
+padding and partial-buffer rules remain. This changes repeated initialization work, not the executor, wire format or
+semantic authority. Candidate shipping byte/error oracles and package/downstream/browser checks pass. Optimized scratch clears sit
+outside all executor loops, and the compiled frame remains1536 bytes. Memory observations and same-method size
+checks are recorded; elapsed acceptance remains open for the
+[current wave](../log/2026-10-20-held-codec-scratch-request-wave.md).
 
 CPU reference renderers and allocation diagnostics may pair `compileRasterFont()` with `readCompiledRasterFont()`.
 The authenticated read-only view resolves schema field names, strike rows, selected resources, and portable payloads
@@ -885,6 +1398,39 @@ root policy states draw order.
 
 `materialId` is explicit through the frame ABI and command buffer. Three maps it to a `defineTextMaterial()` factory. Material
 identity may split draws without forcing a second copy of the canonical glyph buffers.
+A material can also be told which glyph it is drawing: the glyph's index in its text's layout order (the index
+`glyphs()` reports it at, counting blanks, in drawn order through a right-to-left run, one per ligature, continuing
+across lines, fonts and formats) and its pen origin on the baseline. Both come from one host system buffer,
+`glyphFacts`, a record of four floats: the index is the engine's one semantic input for it, converted to a float
+(exact up to 2^24), and the origin lanes store the pen origin every technique body already loads, relative to the placement slot. They are
+opt-in, because they are 16 bytes per glyph instance gathered for every text of a handle: Three, TypeGPU and PixiJS 3D each publish
+them only for a handle created with `glyphFacts: true`; a TypeGPU config without it compiles the programs it compiled
+before the facts existed. Three hands a glyph material context `glyphIndex` and
+`glyphOrigin` nodes (the origin in `paragraphPosition` space) through the same stage-selecting node as the positions,
+TypeGPU passes them to its callbacks in the pixels of `position`, and PixiJS 3D gives a recipe whose bits declare it
+the `aGlyphFacts` attribute. A decoration rectangle says which glyphs it runs under through the same lane: every
+`DecorationRecord` carries the layout index of the glyph at its inline start and at its inline end (a line's glyphs
+are indexed in visual order, so the first is always the leftmost of a horizontal line, whatever the direction of the
+text) and the line's baseline, and decoration rows fill the three F32 lanes after the rectangle with them. A
+decoration program publishes them only when its host declares `glyphFacts`
+(`createDecorationCodecProgram({ system: { glyphFacts } })`): the record is the first glyph's pen origin, its index,
+and the last glyph's index in the lane a glyph row leaves unused. Three declares it for a `glyphFacts: true` handle and
+hands a decoration material context `glyphIndex` as a float mixed along the rectangle (exactly each end glyph's index
+at its end) and `glyphOrigin` as the first glyph's origin; PixiJS 3D decorations still draw with their own flat
+material and take no recipe bits, and TypeGPU draws no decorations. A decoration row has no identity but its ordinal,
+so its content revision is the revision the update commits, which no earlier gather used. The index is a position that an edit shifts, never an identity;
+on a detached `Glyphs` both are what `split()` captured. A codec that publishes the index makes the gather visit a
+whole paragraph whenever a retained line's first layout index moved, since no other input of its records changed.
+Built-in Three material contexts expose two stage-safe position nodes: `paragraphPosition` is the unanchored, +Y-up
+paragraph coordinate before detached-glyph and owner transforms, and `position` is the final draw-local coordinate.
+Indexed owner transforms enter `position`; direct owner transforms stay on the draw mesh's matrix. The material
+realizer builds both only for a custom factory, as a private stage-selecting node: the raw position graph in the vertex
+stage and a `vertexStage()` varying of it in the fragment stage. A plain `vertexStage()` varying read from the vertex
+stage loses a TypeGPU-backed graph's `positionLocal` on WebGL2, and the raw graph read from a fragment would rerun
+Slug's coverage-varying assignment there. The default material keeps the raw graph and constructs neither node; its
+compiled shaders are unchanged. Its private raw-context union names only the four built-in producers, so external
+`ThreeTextMaterialContextMap` augmentations keep their own contracts. `glyphs().inkBounds` shares the paragraph origin
+with +Y down. A factory receives untrimmed MSDF quads; only the default material trims them.
 
 MSDF material shaders publish `fillDistance`, `trueDistance`, and `pixelRange` alongside their coverage outputs (D-365).
 Both Three configurations use the same `TslMsdfShaderOutput` type; raw TypeGPU `msdfFragment()` and
@@ -914,7 +1460,10 @@ it; the sampled GPU frame remained a separate 1–5 ms concern.
 
 `createFontStack()` accepts fonts from one runtime in explicit fallback order. Members may use different raster formats.
 The font carries both shaping identity and raster binding, so `Text` has no redundant format property. Rust resolves the
-font for each cluster and partitions the command buffer according to the active renderer's supported Codec programs.
+font for each extended grapheme cluster and partitions the command buffer according to the active renderer's supported
+Codec programs. A grapheme moves to the next font of the stack whole when any glyph of it is missing, so a ZWNJ, a
+prepended mark's digit or any other Extend or Prepend code point that HarfRust reports as a cluster of its own stays in
+its base's font.
 
 This permits an MSDF or Bitmap prose font to fall back to a Slug emoji font while keeping third-party renderers safe: an
 unregistered raster format fails at the Codec boundary instead of producing an unsupported draw.
@@ -1001,23 +1550,26 @@ a caller can cache one shape per key. A fallback glyph reads from the font that 
 A line keeps its midpoint as its control point, so code that ignores the flag still draws it. Contours keep the source
 order and winding for nonzero filling, and blank glyphs return no contours.
 
-**Decoding.** The shaper decodes with read-fonts, which HarfRust already links: TrueType simple and composite glyphs
+**Decoding.** The `rust/glyph-outline` crate decodes with read-fonts, and `font-baker.wasm` exports it: TrueType simple and composite glyphs
 follow Skrifa's FreeType-style unscaled loader, and CFF uses read-fonts' charstring evaluator. A TrueType glyph nests
 composites at most 32 levels deep and places at most 65,535 components and 65,535 points, so a crafted font cannot make a
 decode unbounded. TrueType outlines are exact; each CFF cubic becomes Slug's `DEFAULT_CUBIC_SUBDIVISIONS` (four)
 equal-parameter quadratics through its shared split, within about 1.15 font units on the CFF fixtures. The decoder writes
-em-space `f32` points with the contour ends and line flags into one word-aligned result. The decoder adds 64,956 raw bytes
-(24,677 gzip) to `text-shaper.wasm`; Skrifa's outline drawing measured 97 KB gzip in the same shaper and cannot be
-trimmed by feature. `font-baker.wasm` draws no outlines: the bake validator decodes every glyph with the runtime decoder,
-so a bake cannot ship an outline the runtime would refuse. Variation axes and a runtime-bake outline option are not
+em-space `f32` points with the contour ends and line flags into one word-aligned result. Until 2026-11-22 the decoder
+lived in `text-shaper.wasm`, where every page paid 62,603 raw / 23,502 gzip bytes for it; only fonts baked with
+`outlines` use it, so it moved to the font baker, which the runtime already loads on demand. The baker crate builds at
+`opt-level = "z"`; the decoder crate, read-fonts and slug-core override it to `3`, because at `z` a 65,535-glyph CFF
+decode took about twice as long. The bake validator decodes every glyph with the same decoder, so a bake cannot ship an
+outline the runtime would refuse. Variation axes and a runtime-bake outline option are not
 implemented.
 
 **Loading.** The loader decodes every glyph behind the load promise, where the artifact fetch already dominates, into one
 store the font owns: the columns of every glyph's view back to back plus a per-glyph offset table. A read is then plain
 data with no engine memory, and a later outlined bake of a font that first loaded without outlines adds its store to the
-deduplicated font. The decode runs in a fresh shaper instance compiled from the module the engine shared, so a
-caller-supplied `glyph.init({ wasm })` decodes too, or from the default module when a font loads before the engine
-starts. Natively over every glyph: Inter 2,937 glyphs in 3.6 ms to 1.37 MB, Source Serif 4 2.1 ms to 0.85 MB, Font
+deduplicated font. The decode runs in a fresh instance of `font-baker.wasm`, compiled once per page the first time an
+outline font loads (`src/internal/glyph-outline-decoder.ts`); fonts without outlines never fetch it for this. Cold
+(module compile included) in Node, interleaved eight times each: Noto Sans CJK JP's 65,535 CFF glyphs median 375 ms
+through the baker against 371 ms through the shaper it replaced, Inter 11 to 12 ms against 12 to 15 ms. Natively over every glyph: Inter 2,937 glyphs in 3.6 ms to 1.37 MB, Source Serif 4 2.1 ms to 0.85 MB, Font
 Awesome 3.9 ms to 1.62 MB, Amiri 6,710 glyphs in 13.3 ms to 5.06 MB, and Noto Sans CJK JP 65,535 glyphs in 757 ms to
 129 MB. The planned triplet stream (#244) replaces this with a faster decode into a smaller i16 store.
 
@@ -1069,28 +1621,89 @@ The compiler-owned query record grows from 76 to 84 bytes for two shifted height
 fields carry font ascent/descent/cap height/x-height and line flags carry fallback provenance. Render/Codec records and
 default publications do not grow. Explicit glyph inspection also pays the eight-byte record increase; ordinary
 `measure()` remains proportional to line count and copies no per-glyph arrays. This incompatible semantic query change
-uses [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
-unversioned modules and mismatched revisions are rejected. Failed public initialization retains its existing fatal module-lifetime contract.
+introduced [shaper ABI 1](../planning/decisions/shaper-abi-1.md), with an exact version bootstrap before module initialization;
+unversioned modules and mismatched revisions are rejected. The editing query exports raised the revision to 2, under the
+same exact-match rule ([migration](../../../packages/glyph/MIGRATION-0.2.md#deploy-custom-wasm-with-the-matching-javascript)). Failed public initialization retains its existing fatal module-lifetime contract.
 
 Same-source dropped initials contribute cap/x-height dimensions, provenance and absolute top references to the first
 logical measurement line, while the body strut continues to own ascent, descent, leading and baselines. Baseline and
 text-top alignment are covered independently with authored Inter/Amiri fonts.
 
-Publication emits no semantic readback by default. A renderer that needs current local bounds requests the measurement
-sidecar on the same update; core copies it into the retained text cache before target acceptance, so plan publication and
-bounds cost one Wasm hop. Every semantic mutation invalidates that cache immediately. `Text.measure()` then answers from
-the cache or explicitly measures current desired state, while `Text.glyphs()` similarly requests the positioned
-inspection lane. `Text.readGlyphs()` prepares that same state without emitting the full inspection table and copies only
-explicitly indexed records. None of these queries traverses matrices, realizes renderer resources, flips publication
-slots, or burns a revision.
+Caller-authored styles enter one validating snapshot producer. The existing property ownership registry distinguishes
+ordinary frozen snapshots from validated immutable styles; the existing span registry records feature-scope validation
+only after cluster alignment and feature validation succeed. Font/material mapping inherits that authority only when
+bounds and style identity remain unchanged. Three and planner consumers reuse that producer authority rather than
+walking the same feature schemas again. Changed text length or scope still validates absolute feature ranges synchronously;
+a defaulted end before an explicit start is rejected before mutation. No end-to-end speedup is established yet.
+
+Disposed text retains its desired binding leases in the existing removed-state entry until publication consumes its Rust
+paragraph removal, or root teardown destroys the Rust root. Public disposal is terminal before this internal retirement
+fence. A later setter can consume pending Rust removals without releasing bindings still protected by the publication
+lifetime. An empty Three host retains its existing publication adapter until explicit root teardown; it can settle
+pending Rust removals and publish later additions through the same executor. All four last-label retirement cases pass.
+The [assignment plan](../planning/retained-text-assignment.md#lifetime-state-machine-and-ownership-fences)
+records the ownership claims and separate preparation, compilation and renderer-acceptance transitions. The earlier
+expanded authoring/framework/Three lane passed 178/184 before the publication correction below; its six failures were
+indexed/direct patch-only width reflow and multi-set cold-renderer equivalence, including their parent tests.
+
+The subsequent local Rust publication correction retains gather-cache ownership across semantic preparation and carries
+placement identities plus unpublished semantic masks through the same positioned arena. Masks clear at publication
+commit; order-only reuse requires no pending prepared changes. All 331 Rust unit tests, the full Wasm build and the
+184-test authoring/framework/Three lane pass, including retained width-only draws, multi-set cold-renderer equivalence
+and prepared paint/metrics plus sibling reordering. Labs remain pending. This does not clear the branch for landing.
+
+Integration of main `9cbee175` retains its accepted-error attribution and retirement flow. A failed root recipe preserves
+its error before planner creation; 152 focused Three/engine tests pass. The broader diagnostic run passed 967/970 Node
+tests. Terminal cleanup after throwing renderer disposal is now corrected and all 16 FontFace/controller tests pass on
+the rebuilt package. The clipped-inspection correction replaces the unversioned intrinsic positioned scratch with an
+ordinary accepted/pending inspection stage: measurement and borrowed glyph demand select the same prepared revision;
+abort restores its previous selection and glyph records. Its real-shaper commit/abort/retry regression passes. The full
+package build succeeds and all 28 focused FontFace/unsafe-break tests pass, including retained-versus-cold clipping,
+ellipsis, changed text, max-lines and empty text. The fresh integrated run passes all 971 package/integration tests,
+all deterministic fuzz and font-baker lanes, strict TypeScript checks and TypeScript linting. After formatting and
+Clippy corrections, the final full built-package check on `dd937d3b` exits successfully, including all 11 Rust crate
+Clippy gates. An unused production measurement wrapper is test-only; production retains one encoder. All 34
+placement-filtered Rust tests pass. The expanded multiline indexed/direct cold-renderer sequence also passes within
+the 131-test Three lane. Scoped review finds no introduced actionable correctness defects. Diagnostic paired profiles
+still show root-size-dependent preparation and publication work; see the [stable checkpoint](../planning/retained-text-assignment.md#stable-checkpoint-and-xi-integration-boundary--2026-10-09).
+Focused Labs remains pending. This does not clear #247 or justify landing the preparation branch.
+
+Publication emits no semantic readback by default. A read or the frame's batch preparation commits the
+current Rust preparation and a fixed-size measurement sidecar (a setter only marks the paragraph dirty); renderer-plan revision, publication
+generation, and acknowledgement do not advance. `Text.measure()` and `measureInk()` read that cache.
+`Text.readGlyphs()` borrows selected records directly from the same prepared positioned arena. Repeated dense demand promotes the existing inspection storage before the next callback; sparse demand remains sparse. `Text.glyphs()` returns independent caller-owned columns from the shared inspection producer. Reads do not reconstruct text/style/geometry input, prepare
+another semantic candidate, traverse matrices, realize renderer resources, or publish.
+
+Three's private placement queries use this same core-owned inspection, rather than a separate revision-keyed cache.
+Core readiness also requires the accepted publication checkpoint to match the current checkpoint: a derived-root
+rebuild can replace glyph identities without editing an unchanged sibling. Outline readers are attached once to owned
+columns; public inspections still copy those columns, and split copies its layout into independent storage. The
+unchanged-sibling regression covers direct split before and after recovery publication following a fault after real
+preparation; the pre-correction package fails both sequences with stale selection identities.
+
+The profiled assignment cleanup keeps the existing property-equality walker but allocates graph correspondence only
+for nested objects, preserving cycles and alias topology. ID hashing streams the same UTF-8 bytes through bounded
+synchronous scratch instead of allocating a byte array per identity; seeded malformed-surrogate/boundary tests and
+existing collision fixtures preserve the wire contract. Resolved text ownership adopts the producer's acquisition
+ledger directly, retiring a second full span walk and its temporary arrays. The same ledger handles partial cleanup
+and lifetime release; no second owner or rollback representation is introduced.
 
 Integration authors can pass one package-produced `GlyphLayoutInspection`, its source text, and renderer-owned drawn
-origins to `/core`'s `createGlyphPlacements()`. The resulting read-only placement view exposes cluster-aware carets and
-selection geometry without making private modules public or creating a second layout engine. `caretForOffset()` maps a
-UTF-16 selection-collapse offset to the leading edge of its owning shaped cluster: interior surrogate and combining
-offsets pin to the cluster start, and an ambiguous bidi boundary chooses that cluster's leading affinity. A soft-wrap
-boundary starts the following line; offsets in an LF or CRLF gap remain at the preceding line end. Three mirrors the
-same query on `Text`.
+origins to `/core`'s `createGlyphPlacements()`. The resulting read-only placement view addresses the layout as glyphs,
+words and lines. Carets, hit testing, movement, unit boundaries and range rectangles are not derived there: the engine
+answers them (`rust/shaper/src/engine/editing/`) over the prepared layout, one call and one fixed record each, and the
+host reaches them through `GlyphTextController.editing` (`src/text-editing.ts`). Offsets are UTF-16 code units on the
+engine's grapheme boundaries and an invalid one throws `TextOffsetError`; a position carries an affinity that tells the
+end of a wrapped line from the start of the next and the two sides of a bidi boundary. `replace(start, end, insert)`
+validates through the same engine call, states its range to the planner so the engine is told exactly that edit, and
+rebases spans by one rule shared with the engine through `tests/fixtures/span-rebase-vectors.json`. Three `Text`,
+TypeGPU text and `Pixi3DText` expose the five queries and `replace`; each `replace` is the same host call, and
+the PixiJS 3D entry exports `TextOffsetError` as `/three` does.
+
+Layout behaviour fixed for 0.2.0: empty, `"\n"` and `"\n\n"` text have 1, 2 and 3 lines and report a known, empty ink
+box; an ellipsis follows the paragraph direction and its line fits its slot, with hung spaces charged to it; lone
+surrogates draw as U+FFFD, one unit for one unit, with no count and no API. Inline objects are deferred to 0.3.0 and are
+not part of the public surface.
 
 A same-build isolation over one 21,805-glyph paragraph measured 0.002 ms for an unchanged publication, 0.174 ms for the
 aggregate measurement sidecar, and 0.582 ms for full glyph inspection. Three requests only aggregate measurement and
@@ -1107,16 +1720,11 @@ by the next ordinary publication; this change does not resolve the remaining who
 Unchanged semantic reads reuse their bound controller without resolving renderer presentation. Placement and copy reads
 resolve desired presentation before using renderer geometry. Pending copies apply desired draw order while retaining
 the accepted draw offset within a shared batch.
-A sibling query may restart speculative glyph identities without changing an owned semantic inspection. Independent
-copies resolve selections from that inspection into the freshly prepared identities, and detached renderer metadata
-is captured after the copy from the same preparation. Pending placement reads consult the shared inspection cache;
-committed placement reads retain their Three cache.
-The existing Rust glyph-ID allocator reserves its high-water mark when a successful query exposes identities.
-Those IDs cannot be recycled into another paragraph after cancellation, so a foreign selection fails naturally in Rust.
-Ordinary publication retires semantic inspections displaced by lifecycle changes, using the existing preparation
-bindings as its proof; failed queries and transport capacity-repair retries release that proof. The transport
-notifies the same owner before a hidden retry, including sparse-borrow setup. Accepted layout sidecars remain cached;
-pending Three placement snapshots are not promoted.
+Each successful query accepts its prepared identities in Rust before returning. The glyph-ID high-water mark advances
+with that accepted preparation, so an ID exposed by measurement or inspection cannot later be assigned to a sibling.
+Independent copies resolve selections from the same accepted positioned records. Pending placement reads use the
+shared inspection cache; committed placement reads retain their Three cache. Query and copy operations do not publish
+renderer state or release an in-flight renderer-owned frame.
 
 Queries carry pending paragraph creations and ordering changes even when the queried paragraph is already committed
 in Rust. A rejected first renderer publication followed by an over-budget sibling therefore remains queryable: reads
@@ -1124,34 +1732,26 @@ and independent copies do not acknowledge the rejected source or publish the sib
 clears the structural flag when the existing pending-paragraph/removal counters prove the root is clean, so later
 copy queries do not resend neutral lifecycle rows.
 
-An explicit query before first render carries the complete desired paragraph lifecycle and applies text, style, and
-geometry mutations only for the queried paragraph. It serializes paragraph-order rows only for nonremoved paragraphs
-whose scoped rank is still pending publication; a semantic-only query therefore does not resend stable ranks, while
-sequential queries preserve every rank in the pending transaction. Sequential queries extend one speculative batch
-candidate. The next ordinary publication adopts matching prepared work and publishes the batch once instead of shaping
-twice; a geometry-only mismatch reuses the semantic prefix and recomputes only flow and positioning. Unchanged
-measurements and inspections remain cached until the next semantic mutation.
+Every `measureParagraph` call is one synchronous preparation and acceptance. Rust validates the complete request before
+mutating candidate stage storage, applies the desired lifecycle, and prepares only the queried paragraph through the
+same retained executor used by publication. After the result sidecar encodes successfully, `commit_measure` accepts the
+prepared stage values and advances the preparation revision before Wasm returns. It does not advance renderer-plan
+revision, publication generation, gather state, or renderer acknowledgement. The host copies the result from the
+borrowed transport before its next Wasm call.
 
-The engine additionally exports `pmndrs_glyph_engine_measure_paragraph`, a paragraph-scoped synchronous query beside
-`pmndrs_glyph_engine_update`. It reuses the update request layout with the queried paragraph as an ABI argument, runs
-validation and speculative preparation for that paragraph only, and writes the header plus semantic table into the
-borrowed result arena without publishing: no publication-generation bump, no revision advance, and no
-renderer-fence acknowledgment. The host must copy the records out before its next update call (host lease). The query
-terminates leave-committed, so the following ordinary frame proceeds from pre-measure revisions with no checkpoint
-hazard.
+There is no cross-call speculative transaction, input-fingerprint adoption path, or later publication handoff. A
+subsequent query starts from the accepted Rust preparation and reuses unchanged text, style, shaping, flow, and
+positioning state; the unpublished-owner frontier carries accepted changes to a later publication. Pending sibling
+creation, removal, and ordering are prepared and accepted with the query's lifecycle, while only the requested
+paragraph's semantic mutation is prepared. `copy_glyphs` and `copy_decorations` read these accepted positioned records.
 
-The prepared pending state is retained as one speculative render-planner transaction. Sequential queries extend it while the
-committed revision, lifecycle input, and the queried paragraph's text/style input fingerprints still match — a
-geometry-only follow-up query re-runs just geometry, flow, and positioning over the retained semantic prefix, and
-identities extend linearly from the transaction's high-water marks instead of rolling back between queries. Any
-fingerprint mismatch rebuilds cold with results identical to a fresh preparation.
-
-The committing frame adopts the transaction instead of discarding it: when the frame's lifecycle input matches, its
-identity counters continue from the transaction's reserved high-water marks, and each paragraph whose text/style/geometry
-inputs fingerprint-match its speculative pending state skips preparation entirely — the stable glyph identities a query
-reported stay valid in the committed frame. A paragraph whose prefix matches but whose geometry changed re-runs only the
-geometry/flow/positioning tail; anything else prepares cold. A frame whose inputs do not match the transaction drops it
-leave-committed at entry, so committed state never observes an unadopted query.
+If an unexpected failure occurs after preparation writes begin or the result cannot be delivered, Wasm invalidates the
+derived Rust root and surfaces that call's error. It does not restore an undo snapshot, retry the mutation, or return a
+stale measurement. TypeScript retains its accepted authored state; the next explicit operation rebuilds the derived
+root through the same executor, and the next explicit renderer publication is a checkpoint. Tests verify that this
+recovery matches a cold build and leaves renderer-owned bytes unchanged across the failed publication. The paired
+`Staged<T>` arenas remain because the candidate is built beside prior input needed for incremental comparison and
+reused allocation; discarding a candidate is not a rollback of accepted state.
 
 The semantic values preserve information useful to callers:
 
@@ -1266,7 +1866,41 @@ and 5,362 glyphs.
 
 Bitmap vertex pixel snapping is an explicit immutable Three/R3F option and defaults off. The unsnapped graph uses the
 ordinary model-view-projection position so shared-root or camera animation preserves subpixel movement; callers targeting
-a pixel-art presentation can opt in without changing shaping, layout, or render-plan records.
+a pixel-art presentation can opt in without changing shaping, layout, or render-plan records. It has one name,
+one default (`false`) and one rule in every renderer: Three, `/three/typegpu`, R3F and Vue (`Text` and `TextGroup`; an
+enclosing group's stated value wins), direct TypeGPU (`createText({ pixelSnapping })`, construction-fixed) and PixiJS 3D
+(`createText({ pixelSnapping })`, construction-fixed); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
+corner of a Bitmap glyph quad is rounded onto the physical pixel grid after projection by `snapClipAxis` (TypeGPU
+canonical, mirrored in TSL, generated for PixiJS 3D): to the nearest boundary, except that a corner within 1/256 px
+above a halfway point rounds down. Strike quads at whole-pixel text positions sit exactly halfway (baselines on half
+pixels), and `round()` sent the two edges of one quad different ways through float error and WGSL's round-half-to-even,
+stretching it by a pixel; the threshold keeps every 1:1 quad whole, so snapped linear and nearest reads agree. MSDF and
+Slug glyphs ignore the option. The decorations of a snapped text (Three, PixiJS 3D; TypeGPU draws none) snap their
+inline edges as glyph corners do and are placed along the block axis from their line's snapped baseline
+(`snapDecorationClipAxis`): the baseline rounds by the glyphs' rule, then the rectangle's offset from it and its
+thickness (at least one pixel) round by the same rule, so an underline keeps one whole-pixel distance from the snapped
+glyphs at every sub-pixel position. Every decoration program publishes the line's baseline as the one-float
+`decorationSchema.buffers.baseline` lane (lane 4 of a decoration row); only a snapped decoration reads it (Three binds
+it as storage, PixiJS 3D copies it into the snapped mesh's `aGlyphDecorationSnap` attribute). Direct TypeGPU uses the
+viewport given to `draw()` as the pixel grid (exact when it is the attachment's size in device pixels) and compiles the
+snapped Bitmap program only when a snapped text first draws; PixiJS 3D reads the physical pass viewport from
+`camera.uLightTileTransform` as Slug's dilation does and appends an internal snap bit (`afterTransform`) to a snapped
+text's Bitmap and decoration materials. Unsnapped texts compile exactly the programs they did before.
+
+Bitmap page filtering is a handle-wide config option with one name and two values in every renderer:
+`bitmapFilter: 'linear' | 'nearest'` on `defineThreeConfig` (`/three`, `/three/typegpu`, and so R3F and Vue through
+the handle they are given), `defineTypeGpuConfig` and `definePixi3DConfig`. `'linear'` (default) is the clamp-to-edge
+filtered read every renderer has always used; `'nearest'` reads the nearest texel with no mip, for pixel-art fonts drawn
+scaled or off the pixel grid. It is sampler state, never text or glyph state: Three sets the page texture's filters
+(Three's WebGPU backend lowers a nearest texture to a `textureLoad` at `floor(uv * size)`; WebGL2 samples it through a
+nearest sampler), direct TypeGPU creates the page sampler with it (identical WGSL), and PixiJS 3D sets the page
+sources' `scaleMode` (identical shader bits). Strike selection and baked bytes are unchanged and it is independent of
+`pixelSnapping`. Each handle owns its page textures, so two handles with different filters over one font hold two
+textures and never share a sampler or draw. Where a pixel centre lies exactly on a texel edge (quads on half pixels at
+1:1 or at whole-number scales), nearest picks a side by convention, and a texel load and a hardware sampler may pick
+differently; `benchmark:typegpu-parity` and `benchmark:pixi3d-parity` hold a `bitmap-nearest` scene placed off those
+edges to Three with no pixel over the tolerance. `/shaders/typegpu` hosts choose by the sampler they bind with
+`TypeGpuBitmapPageLayout`.
 
 WebGPU may alias compatible Wasm-backed typed arrays. Three's WebGL2 PBO path owns a padded array and therefore requires
 one retained copy. The architecture does not add complexity to pretend WebGL2 can preserve a Wasm alias it replaces.
@@ -1292,6 +1926,11 @@ that trusted wire data through the integration's schema and resource resolver, t
 display-list children and exposes the closed semantic `GlyphInstanceKind` union, while numeric wire identities,
 projection state, and publication settlement remain private. An integration therefore implements one host-realization
 step rather than selecting or invoking a second decoder.
+
+Projection retains renderer-accepted buffer generations separately from Rust-canonical publication state. When a new
+generation replaces an accepted binding, projection emits that accepted binding's retirement through the existing
+command list, deduplicating any matching Rust retirement. This also covers recovery after a renderer rejects a resize;
+discarded candidate bindings never enter accepted ownership. Candidate maps settle only on acceptance.
 
 Codec authoring similarly exposes only the identity vocabulary an integration can legitimately declare:
 `id.buffer`, `id.technique`, `id.program`, and `id.resource`. Numeric identities for installed Codecs, font bindings,
@@ -1333,6 +1972,11 @@ movement remains the explicit lazy `FontFace.clone()` operation; render-plan tra
 The former direct planner/transport update path is also gone: it had no production caller and would have restored one
 Wasm crossing per root beside the staged batch. The example renderer proves TypeGPU and WebGPU realization directly
 against the same borrowed Rust command buffer.
+
+The `glyph:static-check` workflow runs the same static implementation used by the full package `check`: strict
+TypeScript and emitted declarations, TypeScript lint/format, and Rust format/Clippy for every maintained crate. It requires
+a current built distribution and does not rebuild or run tests. The full `check` still runs its complete build and test
+lane before invoking these shared static gates.[^glyph-static-check]
 
 ## Current correctness evidence
 
@@ -1418,15 +2062,19 @@ are unchanged.
 
 [^msdfgen-cli]: msdfgen 1.13 `main.cpp`, scanline defaults and post-generation error-correction configuration.
 
-Direct TypeGPU text owns its position coordinates separately from semantic text state. Position-only updates write the
-uniform without staging a semantic publication; unchanged coordinates do not write it again. Mixed updates validate
-and stage semantic changes before moving the uniform, so rejected caller input preserves the accepted position.
+Direct TypeGPU text owns its position coordinates separately from semantic text state. Every TypeGPU program
+(Bitmap, MSDF, Slug) is indexed: it reads each Text's offset from the renderer's transform table, and `TypeGpuResource`
+has only `bind`. Position-only updates write that Text's 8-byte table record at the next draw without staging a
+semantic publication; unchanged coordinates do not write it again. Mixed updates validate and stage semantic changes
+before moving the record, so rejected caller input preserves the accepted position.
 
 Planner frames are prepared as validated records and written directly into the retained Wasm request arena, including
 paragraph queries. The single UTF-16 payload loop packs two code units into each little-endian 32-bit write,
 with one 16-bit tail for odd lengths; its helper receives only the destination view, payload offset and text, and
 allocates no intermediate text buffer. The writer respects the arena view's
-byte offset and clears reused storage before encoding. Query
+byte offset and clears reused storage before encoding. The transport reuses only primitive payload-offset scratch and
+exact-memory-bound request/header views; it releases encoded language references after each synchronous write.
+Prepared descriptors stay call-local, and issued publication identities remain independent and epoch-checked. Query
 requests retain minimal text mutations; removal requests include only paragraphs previously published. Output growth
 invalidates prior borrowed results and rewrites the request before retrying, preserving the existing acceptance fence.
 
@@ -1437,10 +2085,18 @@ equal positions, and records only the changed islands for downstream invalidatio
 retained clusters derives every dirty window and glyph cursor for both LTR and RTL runs. One scope-driven executor then
 handles bounded windows or a whole run and collapses its chunks back into the canonical retained shaped run. Window
 splicing is admitted only when retained and new HarfRust `UNSAFE_TO_CONCAT` flags prove the boundaries safe with full
-source-run context; font fallback, unsafe boundaries, topology changes, and unequal lengths use the broad scopes or
-existing fallback pipeline. Multiple internal islands deliberately take a full flow-layout rebuild because line
-convergence currently accepts only one dirty offset. The retained storage remains compact vectors rather than a claimed
-rope, pending end-to-end transfer and comparison measurements. Public Three integration coverage repeatedly assigns full
+source-run context, or, for one edit of any length, when the clusters beside the boundary stand alone in both shapes;
+font fallback, boundaries the fresh shape keeps refusing, and topology changes use the broad scopes or existing
+fallback pipeline. The existing canonical cluster comparison also produces coalesced layout dirt when source
+coordinates, counts and safe boundaries remain compatible. The shared flow/placement executor uses those intervals to
+retain converged clean line islands; shaping windows no longer independently determine layout invalidation. Missing
+correspondence, unsafe corrected boundaries, changed base direction, geometry/metrics or ellipsis retain full flow.
+Candidate dirt is revoked on abort, adoption and explicit reset, with scratch capacity retained. The block/line summaries
+and rope consumers remain in the existing pipeline; strict numeric-basis proof still limits retained placement reuse.
+After exact cluster-coordinate admission, the shared comparison trusts the resolved-style producer's unchanged-metrics
+proof instead of resolving geometric styles again. Whole-run text/unit identity remains authoritative; changed-cluster
+text uses checked absolute slices, with source direction/script/bidi still compared against the actual shaping runs.
+Public Three integration coverage repeatedly assigns full
 strings through `Text.set`, publishes both retained and freshly created `Text` objects, and compares every public semantic
 glyph and line column except retained glyph identities across safe-boundary RTL, ligature/combining/bidi/surrogate risk,
 font-fallback entry and exit, and renderer rejection followed by explicit retry. A two-paragraph lifecycle regression
@@ -1451,10 +2107,10 @@ its layout, and proves an unchanged constrained sibling still measures and publi
 
 The Rust command buffer is the only glyph-packing implementation. Rust is also the production authority for Unicode
 analysis: the generator emits the compact Script/Script_Extensions and line-break tables consumed by the shaper, and
-the full TypeScript paragraph analyzer has been retired. The JavaScript `findGraphemeBoundaries` helper remains a real
-runtime dependency while authored rich-text spans are normalized synchronously before the shape boundary; its complete
-Unicode 17 GraphemeBreakTest gate is retained beside an independent gate over Rust's analysis. Mutation tests keep a
-test-only line-break oracle so their expected topology is not derived from the engine under test.
+the full TypeScript paragraph analyzer has been retired. Rust also resolves authored rich-text span ranges against its
+grapheme boundaries before shaping, so no production JavaScript grapheme segmenter or range-provenance cache remains.
+The independent Unicode 17 grapheme oracle is test-only; mutation tests also keep a test-only line-break oracle so their
+expected topology is not derived from the engine under test.
 
 The former TypeScript `RasterRuntime`, raster
 candidate/commit transaction, `select`, `createStorage`, and `writeStorage` surfaces are deleted from production source
@@ -1614,11 +2270,13 @@ run was 19.42/6.59/3.10/14.24 ms median; process-separated samples support no re
 reduction, not causal attribution.
 
 The canonical direct benchmark loads the packaged `dist/text-shaper.wasm`: Cargo release optimization, LTO, one codegen
-unit, default-on `simd128`, stripping, and `wasm-opt -Oz --enable-simd` have already run. On the identical Rust artifact,
-Binaryen `-O3` and `-O4` added 11,976 and 13,661 raw bytes without a demonstrated latency improvement. The
-evidence-backed pipeline is now `--merge-similar-functions -Oz --merge-similar-functions -Oz` (D-244): the merge pass
-finds nothing after `-Oz` alone, but sandwiched runs remove 8,248 raw bytes from the shaper and 29,289 across the four
-bakers with hot-path lanes unchanged within noise. Explicit `#[inline(never)]` stage seams in the update path measured
+unit, default-on `simd128`, stripping, and `wasm-opt` with `--enable-simd` have already run. The D-244 merge sandwich
+stays: `--merge-similar-functions` before each level pass finds nothing after a level pass alone, but sandwiched runs
+removed 8,248 raw bytes from the shaper and 29,289 across the four bakers. The bakers keep `-Oz`; the shaper's level is
+`-O3` since the [shaper build flags decision](../planning/decisions/shaper-build-flags-2026-11.md): on one Rust input
+`-O3` and `-Oz` time the same in the browser headline and the engine Labs, and `-O3` is 753 gzip bytes smaller (7,473
+raw larger). `-O4` is 2-4% slower on the engine lanes. `-Zfmt-debug=none` and `-Zlocation-detail=none` leave the Rust
+output byte-identical under `-Cpanic=immediate-abort`. Explicit `#[inline(never)]` stage seams in the update path measured
 size-neutral (+241 raw) and were rejected — the large export body is stage aggregation, not duplication.
 
 SIMD expansion follows recorded kernel-lab admission (D-245). The complete scalar/auto-vectorized/explicit comparison
@@ -1673,14 +2331,15 @@ and 2.76× faster. This proves the migration comparison on this machine; it does
 objective. Local-edit p95 remains about 6 ms and high-variance, while width p95 ranges from 4.29 to 4.75 ms across
 raster formats.
 
-The paragraph-scoped synchronous measure (11.17) closes that objective for the explicit measure shape. At the same
+Historical paragraph-scoped synchronous measure work (11.17) closed that objective for the old explicit-query shape. At the same
 22,000-glyph corpus and cadence, the new `measure-query` lane answers the identical alternating widths as the
 `column-resize` lane through `pmndrs_glyph_engine_measure_paragraph`: 1.815 ms median / 1.930 ms p95 / 3.0% RSD with
 zero patches and zero publication bytes, beside the full update's 2.996 ms median / 4.483 ms p95 / 21.7% RSD in the
 same run — the first width-change lane under the 4 ms p95 objective, recorded in the
 [measure-query record](../../../benches/fixtures/results/rust-layout-bitmap-measure-a42c976-darwin-arm64.json).
-The variance collapse follows from what the query skips: no gather, no plan compile, no publication packing, and no
-revision burn, so the following ordinary frame adopts the speculative layout instead of paying a checkpoint rebuild.
+The variance collapse followed from what that query skipped: gather, plan compile, publication packing, and renderer
+revision burn. The retained setter cutover no longer presents this cached number as end-to-end assignment performance;
+fresh Labs must include normalization, full-input encoding, and durable Rust preparation before publication.
 
 The preceding unchanged 22,000-glyph localized-edit lane measured the complete production `pmndrs_glyph_engine_update` plus Bitmap render
 plan at 2.607 ms median / 6.184 ms p95 after 40 warmups over 101 updates. The fast ASCII-letter path reuses Unicode and
@@ -1697,8 +2356,9 @@ patches, and roughly 1.2 KiB written. The 1,153,122-byte optimized shaper is 5,8
 and retained high-water memory is 80.19 MiB. The fast class approaches 1 ms; the break-sensitive p95 remains open.
 
 The ordered-direct compiler additionally retains committed glyph-to-batch and glyph-to-slot topology while Codec,
-capability, glyph count, and every physical storage key remain compatible. It still validates every glyph and stable
-identity; the first storage mismatch falls back to complete batch discovery. Three consecutive optimized runs measured
+capability, glyph count, and every physical storage key remain compatible. The initial admission path validated every
+glyph and stable identity; current authenticated range admission is described below. Storage mismatch still falls back
+to the same complete batch discovery. Three consecutive optimized runs measured
 1.164/5.761, 1.153/5.740, and 1.155/5.738 ms median/p95, versus the preceding 1.314/5.863 ms checkpoint. The optimized
 shaper is 1,157,311 raw bytes, a 4,189-byte increase, and retained high-water memory is 79.81 MiB. The repeated median gain
 is established; the roughly 5.74 ms p95 and 81.4–81.6% RSD still fail the tail-latency gate.
@@ -1723,9 +2383,19 @@ or growth, and pending retirement all retain complete compilation. The productio
 Inter glyph, commits independent compositing, changes only foreground paint, and proves the skip survives abort/retry;
 the public Three test separately proves a color assignment emits that production compositing policy and retains the
 accepted draw. A focused 1,000-glyph single-draw case proves this branch does not walk the accepted draw span, but
-retained topology still confirms every glyph and rebuilds root-wide pending instance state. Overall preparation therefore
-remains root-scaled; no latency gain or edit-sized gate closure is claimed until the serialized Labs measurement owned by
-the parent review.
+complete admission confirms every glyph. Internal root updates can authorize sparse instance changes through the same
+rope-backed consumer using authenticated changed-output intervals; canonical commit and abort govern that proof.
+Count-changing suffix metadata and complete draw compilation can still scale with root size. The early measurements
+above predate these consumers; current scoped results and open gates live in the publication frontier checklist.
+
+Resource lifecycle compilation enumerates admitted pending batch keys instead of every glyph. Each key carries full
+resource identity; retained admission or full fallback preserves first-occurrence order. Deduplication, conflict checks,
+checkpoint/generation actions, decoration omission and abort/retry use the same compiler. Buffer/draw compilation is
+unchanged; this removes only resource rediscovery. Independent review, focused cold/applied-host tests, full native/Node
+and build/pack pass. The optimized shaper changes -37 raw/+24 gzip bytes; JS and baker binaries stay identical.
+Checkpoint-relative Labs found one faster and 46 neutral edit-sized workloads, six neutral assignment workloads, and no
+slower or skipped results. Three matching-source/exact-Wasm WebGPU/WebGL2 probes passed with inspected captures.
+This does not establish a broad resource-key timing win or release-wide parity.
 
 The retained-publication regression suite replays emitted allocation/write/retirement records into a test host and
 compares active buffer bytes and draw metadata against both forced full checkpoints and fresh cold compilers over 4,096
@@ -1809,17 +2479,15 @@ the reported fragment advance in both directions), required positional run-topol
 metric-only scale refresh (a metrics restyle can merge adjacent runs and dangle retained run indices), and
 collapsed the build's payload scatter to bulk copies when shaped runs tile the glyph array in cluster order.
 
-The measure-query stretch target is met: a measurement-only query now skips the per-glyph positioning tail —
-measurement derives at line level from flow and clusters, glyph totals from the adjacency stream and boundary
-records, and the committing frame runs exactly the missing tail once, proven byte-identical to a never-measured
-control by an integration test. The lane moved from 1.82–1.90 ms to 0.458 ms median / 0.607 ms p95 (−75%,
-three interleaved rounds), inside the plan's 0.6–0.9 ms objective; the earlier attribution of the residual floor
-to the fit walk was wrong — the floor was the positioning tail. The identity-order scatter reclaimed the
-retained-stream cost on the edit lanes (suffix and splice both −1.6%, three rounds); font-size pays +1.2% for the
-correctness admissions and remains ~11% below the pre-stream baseline. Still open: the committing-resize
-p95-under-4-ms objective. The tail is structural, not noise — 4.42–4.49 p95 against a 2.8 ms median on both sides
-of every round — and belongs to break-sensitive full recomposition; the productized interactive width path is the
-measure query above, and the raw full-update tail remains the documented open gate.
+Historical lazy-query evidence showed that omitting per-glyph positioning moved the measurement-only lane from
+1.82–1.90 ms to 0.458 ms median / 0.607 ms p95 (−75%, three interleaved rounds). The setter-first retained contract
+supersedes that runtime shape: a successful assignment now prepares positioning as part of the durable revision so
+immediate metric and glyph reads agree and do no later preparation. Those older measurements remain attribution
+evidence for the cost of positioning, not a benchmark claim for the new end-to-end setter path. The identity-order
+scatter reclaimed the retained-stream cost on the edit lanes (suffix and splice both −1.6%, three rounds); font-size
+pays +1.2% for the correctness admissions and remains ~11% below the pre-stream baseline. Still open and requiring
+fresh setter-inclusive evidence: the committing-resize p95-under-4-ms objective. The historical tail was structural,
+not noise — 4.42–4.49 p95 against a 2.8 ms median — and belongs to break-sensitive full recomposition.
 
 Per-sample attribution (the benchmark's `--samples` dump, 101 widening reps at 22k glyphs) later replaced that
 characterization with measured structure: the resize distribution has three classes, none of them noise. A third of
@@ -1836,8 +2504,10 @@ That short-circuit is landed. `flow_positioning_equivalent` proves, per fragment
 range, the computed pen origin (slot start plus indent shift plus alignment offset), and the justify distribution
 against the committed flow — exactly the inputs positioning consumes — and the geometry-only update path then
 aborts the pending flow, retains committed positioning, and commits the new constraint, which the equivalence
-proof is precisely the license for. End alignment, centering, justified spans with changed slot spans, and
-boundary-bearing flows fail the proof and take the full path; a unit matrix pins each discrimination and an
+proof is precisely the license for. End alignment, centering and justified spans with changed slot spans fail the
+proof and take the full path. A flow whose fragments carry boundary records (an ellipsis cut or corrected-break
+edges) or that has a drop cap passes only when it names the same record indexes as the committed flow over an equal
+boundary arena (records, glyph lanes and stable ids) and its drop caps are equal field for field; a unit matrix pins each discrimination and an
 integration sequence drives adopt → relayout → adopt across the equivalence boundary. Measured at the same
 101-rep widening sweep: the zero-publication class (34 of 101 frames) drops from ~3.2 ms to 0.357 ms median
 (−89%), the published classes are unchanged, and every other lane is neutral over two interleaved rounds. The
@@ -1870,6 +2540,11 @@ the same pass that prices it (`line_edge_records`, boundary-shape records beside
 line shaped by itself. A line that ends at one, unless a space ends it, draws the island it closes shaped alone too
 (the tail record, `FlowFragment::tail_index`), as Blink reshapes a line end that no breakable space
 precedes (so only at positioning-only breaks); a hanging space keeps the paragraph's glyphs, as browsers keep the terminating space in the shaping run. Extra glyphs an edge record draws beyond its cluster's paragraph glyphs keep the stable ids of the previous layout's records, found by the text unit of their cluster and their ordinal (`previous_edge_ids`), so an edit that moves offsets keeps them. An island a boundary prices is the island its line edge draws, so one shaping serves both and is kept with the cluster arena (`ClusterArena::islands`): a relayout over the same clusters, such as a width change, shapes nothing, and an edit rebuilds the arena empty.
+Each line fit records the widest width its tests admitted and the narrowest they refused (`FitWitness`; every read of
+the measure goes through `LineFit::within`). A rebuild that changes geometry alone offers the committed flow's
+witnesses to the new build, which reuses a fit whose start cursor matches and whose range holds the new measure and
+runs the fitter for every other line; output is unchanged by construction and proven against whole builds
+([experiments-reflow-2026-11-22.md](../planning/experiments-reflow-2026-11-22.md)).
 Edge records lay out cluster by cluster, so spans that split only paint or decoration keep their own extents and
 justification. A paragraph with a right-to-left or overridden run marks no unsafe break as correctable, as on main, so its widths and drawn glyphs cannot disagree (known limitation until edge records follow visual order). Optional language-resource imports,
 including a versioned linear-memory ABI that can move language tables out of the default Wasm payload, are tracked in
@@ -1877,7 +2552,9 @@ including a versioned linear-memory ABI that can move language tables out of the
 
 After composition, start-aligned lines whose semantic range, fragment order, indent, baseline, transform, clip, slot
 origin, and final-line state are unchanged copy their committed positioned SoA slices even when a wider slot changes
-only its unused end. Retained lines copy their indexed decoration slice with their glyph and semantic slices; a changed
+only its unused end. When no cluster stage was prepared, both sides read one cluster arena, so a retained paragraph
+span keeps its glyphs without re-proving its run, range and outline pattern: only its segment and line are new.
+Retained lines copy their indexed decoration slice with their glyph and semantic slices; a changed
 slot start invalidates reuse because it changes the published semantic line extent. Nontrivial bidi, center/end
 alignment, justification changes, boundary reshaping, and any changed line geometry take the full positioning path. At 22,000 glyphs and 101 widening updates, the final candidate measured
 1.882/4.553 ms median/p95 versus exact remote main's 2.991/5.256 ms. The dedicated measurement query measured
@@ -1982,14 +2659,225 @@ prepares placement anchors as an explicit subsequent step.
 Retained geometry-only positioning has a matching guarded path for visually trivial, boundary-free, undecorated text. It
 reuses committed glyph-local, raster, and effect rows, copies compact placement metadata, and refreshes clip, region,
 thread, and transform metadata. Internal positioned semantic rows keep local origin and ink coordinates plus their
-placement-segment index; pure placement changes therefore preserve their content revision and do not dirty static Codec
-position inputs. Public borrowed/full glyph queries and CPU/plan ink bounds compose absolute f32 values lazily from the
+placement-segment index. Pure placement changes retain local Codec inputs. Absolute cached plan bounds must refresh when
+translation changes, using gather's ordered f32 addition, without falsely marking local Codec origins dirty. Gather owns
+that derived metadata and forwards a scalar bounds-change fact into existing binding compilation; unchanged local GPU
+inputs retain their revisions and masks. Changed immutable primitive bounds require publication. The integrated source
+uses existing accepted session placement bytes to preserve translation dirt across abort/retry without marking a fresh
+gather as changed. Session preparation precedes ordered binding preparation; abort cleans up both. Full native/package
+correctness passes; performance and cumulative size remain held in the [publication tracker](../planning/publication-frontier.md).
+Public borrowed/full
+glyph queries and CPU/plan ink bounds compose absolute f32 values lazily from the
 authoritative segment translation. Plan gather requires that positioned semantic row and translation and derives semantic
 identity from the same row; malformed internal input is rejected rather than interpreting local coordinates as absolute or
 falling back to a parallel semantic lane. Retained gather resolves only genuinely changed Codec dependencies without repeating
-font selection, raster resource lookup, full `PlanGlyph` construction, or glyph-position arithmetic. Stable/glyph/font
+font selection, raster resource lookup, or full `PlanGlyph` construction. Stable/glyph/font
 identity and exact outline presence authenticate retained rows; any mismatch aborts the candidate. Other changes use the
 general authorities.
+
+Copied complete placement spans retain their bound slot-and-generation handle after source/run/count correspondence.
+Coverage-growing merge, extension or instance append revokes that proof. The shared binding executor skips glyph rows
+only for an exact retained handle; otherwise it applies the same slot/revision/mask rule for prepared and committed
+callers. Committed publication reserves an indexed journal of changed handles and glyph fields before mutation. Abort
+restores those entries; late revision overflow also restores the revision cursor. Successful publication clears the
+existing journal. Dense paragraph glyph snapshots, duplicate mutation loops and full after-write comparison/restore
+walks are retired; segment-count/handle traversal and whole-source gather remain. Static, cold/rollback/generation and
+complete native/package checks pass; exact-artifact speed/size gates remain in the publication tracker.
+
+The local publication frontier replaces gather's source Vec with the existing retained rope. Record/selected-count summaries map authenticated source intervals to emitted rows, including recordless glyphs. The single retained row executor consumes accumulated unpublished positioning intervals; measurement retains that proof, publication clears it, and transactional binding restores it on abort. The consolidated walker retires iterator/tuple scratch and stops at the first suffix mismatch. The actual-positioning journal records numeric-remap fallback work and retires the post-loop flow-only envelope; existing correspondence and rollback fences remain. The same gather executor now admits ordered count-changing owners through one replacement envelope, sharing clean source gaps and moving emitted flat fields once; source and emitted deltas remain independent. Frozen gather-only Labs proves seven faster and one neutral multi-owner case, at +1,990 gzip bytes versus its immediate control. The next unfrozen planner slice consumes that old/new correspondence in the existing admission, layout and patch executor. It captures one scratch old physical slot per new input before overwriting mappings, admits dirty rows, rebases CPU instance indices and copies clean moved buffer bytes without Codec execution. New batch keys, removed batches and checkpoints use the same complete reconciliation. Planner correctness, elapsed and size gates remain open; gather timings do not validate the new planner. Commit authorizes reuse, while abort revokes speculative shifted metadata. Static, native/Unicode, package and scoped cold/seeded tests pass. Actual Inter visits/gather fall 18,432→13,752, but latest large-paragraph assignment Labs remains neutral. Clean-suffix copy artifact dd65dd1e adds 7,571 gzip bytes versus fda6856d; count-changing Labs proves 1,000 first-label length-change engine publication 5.72→4.20 ms and scene publication 6.02→4.42 ms, with four faster/zero slower/42 neutral/one clock-confounded skip. Three exact-artifact GPU captures pass and are inspected. Repeated edit/read/publication remains neutral. Suffix byte movement and owner metadata work remain. This is unfinished performance work, not release-ready behavior; exact artifacts and gates live in the publication tracker.
+The later per-owner sparse gather loop is retired: the preceding retained stream either completes or clears
+retaining before broad append. The stream, multi-owner replacement and broad writer remain the active paths;
+this reachability simplification has no measured speed claim.
+
+The E3 shared-layout experiment selected whole-run shaping for admitted short broad edits and complete gather
+reset for certified dense owner frontiers, preserving sparse owners and one executor. Its independent cold gathered
+and physical-byte oracle and scoped package/downstream gates pass. The complete same-machine matrix does not admit
+it as live: dense and sparse direct-prior p50 worsen, allocator work and shaper size rise, and clock/control movement
+limits causal attribution. Preserve its entire correct production variant before restoring the preceding a829/28fd
+source. E3 is preserved in full at734dae75 and `experiments/held-shared-layout-hybrid-measured-20261020`; live package source is restored to exact a829/28fd. Fresh package check exits0 and all947shipped dist members match saved28fd. The
+[wave record](../log/2026-10-20-held-shared-layout-hybrid-wave.md) and
+[portable packet](https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-shared-layout-hybrid-local-2026-10-20/README.md) own exact scope and
+source-choice state. Fresh independent Sol High owns the comparative reset and next ownership plan. No second
+executor, cache, Unicode parser or storage model is selected; parity remains open.
+
+A test-only transport child can replay the exact requests and registration bytes captured from the actual Bitmap
+package fixture through the same native engine and wire owners. It reproduces initialization, root/frame capacity,
+query receipt and publication-generation lifetimes before byte-comparing encoded results. The trace-requiring test
+is explicitly ignored in ordinary suites and executed by the named benchmark authentication workflow. It adds no
+shipping entry, Wasm export, parser, semantic executor or storage. One-root direct entry replay excludes native
+batch processing, host buffer contents, allocation and latency claims. The
+[authentication log](../log/2026-10-20-bitmap-native-replay-authentication.md) records the fixed-source evidence and
+review corrections; product performance parity remains unresolved.
+
+The same test-only transport replay now supports a field/physical-work ledger at existing native owners. Counters include accumulated semantic masks, accepted positioned source counts, actual gather dependency reads/writes (including attempted position-only reads before fallback), prepared modes, Codec work and ordered comparison/suppression/emitted bytes. Reuse paths report count availability explicitly. No production executor or ABI is added. The [work ledger log](../log/2026-10-20-bitmap-native-work-ledger.md) owns the exact-source gates and independent corrections; native counts do not establish latency or seven-family parity.
+
+The frame request header uses direct checked writes rather than constructing 35 field/value tuples per setter;
+validation labels, field order and little-endian encoding are preserved. The saved bulk profile attributes 20.960 ms
+self samples to the former header writer across 20,000 sets. Compiled ABI 7/7, focused Rust, Unicode, static and
+docs checks pass. Frozen d96→7620 publication Labs matches 82 cases (30 faster/52 neutral); the 512-label rewrite
+is faster, while the 1,024-label publication p50 −3.7% is neutral under the 5% delta threshold. Baseline drift 5.1%
+and unrelated row movement limit causal attribution. This wave removes 598 raw/254 gzip Wasm bytes and adds
+1,233 raw/120 gzip frame-wire.js bytes; tarball grows 235 bytes. The bulk/main regression and overall size gate remain.
+The shared-empty-input experiment is retired. Its exact ABI/setter/recovery tests passed, but seven paired batch
+cases yielded six neutral verdicts and one clock-confounded skip, while JS added 77 gzip bytes. The two source files
+are restored to the authenticated 7620 header candidate; archived artifacts preserve the experiment's evidence.
+No pool or additional preparation executor remains.
+
+The pending paint-partition correction compares effective styles over the shared refinement of old/new ranges.
+Changed paint boundaries refresh the existing shaping-run descriptors and cluster style-index mapping without
+declaring metric dirt. The cluster refresh preserves layout summaries and boundary caches when geometry is unchanged;
+flow preparation uses the actual geometry-change result. Focused cold-output tests pass with actual Amiri ligature,
+combining-grapheme, Fredoka boundary-cache and later-width-edit preconditions. Native/Unicode and root build pass.
+Frozen candidate 3a397e92 adds 1,442 raw/761 system gzip9 shaper bytes versus 7620; the frame-wire/render-planner
+JavaScript hashes are identical. Four-block style Labs matches 17/17: changing-boundary preparation improves
+11.063→6.163 ms p50 and prep+publication 12.984→8.086 ms; 15 controls are neutral. Independent cold geometry/paint
+checks pass. Batch controls match 7/7, all neutral; 1,024 labels remain 30.688 ms p50. Cumulative release/main, size
+and live gates remain open. This private change preserves public signatures and ABI exports.
+
+Certified equal-length ASCII-letter edits retain shaping-run metadata when Unicode, bidi and resolved styles remain
+unchanged. The certificate preserves script ranges and hard-break positions; it does not preserve the changed glyph
+shapes. The existing shaping executor consumes the active run metadata and still reshapes changed text, using its
+ordinary safe-window or whole-run rules. Cold, uncertified and style-dependent changes rebuild metadata normally.
+This adds no retained cache, public API or ABI field. The consolidated build/static gate, 469 native tests and
+1,045 Node tests pass. Frozen archive58eeb9d4 contains shaper33898e22:1,590,687 raw/596,144 Node-zlib gzip bytes,
+127 raw/161 gzip bytes above9a0e. End-to-end timings still describe9a0e; final current-source performance remains open.
+
+The retained gather cleanup removes legacy tail-prefix discovery and its empty-correspondence scope fallback.
+Actual replacement correspondence already owns retained provenance; broad fallback uses ordinary ordered admission.
+The two private gather wrappers now return unit. Native empty-output and existing recordless-source/cold rendered
+snapshot coverage pass; rebuilt package tests include adapter lease preservation. Frozen c42e70a6 reduces shaper by
+330 raw/216 system gzip9 bytes against 3a, with unchanged JavaScript. Four-block batch Labs matches 7/7,
+all neutral: 1,024 setters plus publication is 29.438→30.439 ms p50 and 32.899→34.433 ms p99;
+512-label rewrite p99 moves 15.733→17.062 ms. No speed win is claimed. No new output executor is introduced.
+
+The private replacement scope now derives its clean prefix from the first correspondence record, instead of
+accepting a second independently supplied prefix. Empty correspondence uses ordinary complete admission. This
+retires the legacy prefix-only interpretation after gather stopped emitting it; seeded tail/abort fixtures use
+real owner correspondence. The shared ordered writer and public APIs are unchanged. Validation and size for
+this follow-up pass: 437 native units plus outline/Unicode conformance and cold rendered/abort/malformed
+scope comparisons. Production shrinks by 13 lines; frozen 53d93a62 shaper shrinks 166 raw/51 system gzip9
+bytes versus c42. Four-block multi-owner Labs matches 8/8, all neutral; tails are mixed. No speed benefit is claimed.
+
+The subsequent demand-summary slice uses the same Rust preparation and inspection helpers. Setters prepare layout
+with no measurement sidecar for unqueried labels; once requested, a summary remains current on edits. First query
+materializes a missing summary before any borrowed glyph callback. Three renderer acceptance refreshes already-requested
+bounds from current cached summaries, preserving returned mutable Box3 references. Unqueried Text bounds stay
+lazy; explicit measure()/boundingBox materialize them through a closed unrequested/dirty/current cache state. The publication helper now
+forwards the borrowed-layout bit, matching query line glyph spans. Native/cold query-publication and static gates pass,
+along with 197/197 focused package tests, 142/142 strengthened Three tests and 38/38 TypeGPU checks. The requested
+Box3 refresh oracle still requires48 updates and passes. Frozen package4afe4ba2 adds32raw/31gzip Wasm bytes
+versus53d; cumulative Wasm growth versusmain is166,424raw/66,169gzip bytes and remains a reduction gate.
+Four-block current-main @batch matches7/7 with1 faster/5 slower/1 neutral and no correctness errors:
+edit+measure one of100 labels improves .211375→.166833ms p50, while1024 setters+publication regresses
+20.370666→26.812376ms p50 (23.295125→30.598917ms p99). Bulk parity remains failed. Subsequent frozen full/main report matches121 with119 comparable:
+71 faster/18 slower/30 neutral/2 timing-mode exclusions; median workload p50 2.490→1.770ms. Baseline drift5.5%.
+Published0.1.0 uses those saved candidate timings:116 comparable,88 faster/9 slower/19 neutral/3 exclusions;
+median3.010→1.900ms. Two candidate-only outline cases are not counted as speedups; separate-run variability applies.
+Bulk1024 still costs5.10ms more thanmain and5.73ms more than0.1.0. No reported baseline correctness errors; these
+CPU workloads do not prove GPU/FPS or release readiness. Exact reports live under the linked frontier tracker.
+
+The next source slice retires a repeated retained-style validation walk when mutations are empty and grapheme
+normalization leaves ranges unchanged. Planner preflight already checks text-dependent ranges/features; engine
+registration rejects disposal of stacks referenced by active paragraphs. Mutated/realigned style validation remains
+because it supplies resolver order. Native437/outline/Unicode and static gates pass; strengthened existing fixtures
+assert exact retained-feature/surrogate faults before preparation and font lifetime across measure/publication.
+Rebuilt071ccfe4 passes focused Node183/183; Wasm is1,621,711raw/599,984gzip bytes,803/198 fewer than4af.
+Four-block4af→071 assignments are six neutral; batch has one slower/six neutral, rewrite256+0.48ms (+7.7%,p=.029)
+with differing baseline/candidate clocks. Performance acceptance remains open. Full-suite results above describe4af. Public signatures
+and ABI are unchanged.
+
+The equal-flow runtime experiment was rejected after cold/native438/Node183 correctness passed but paired
+assignment12/batch6/style16 controls were neutral (two clock exclusions; style noisy). Its source/tests/patch/b114
+artifact/results remain archived. The current restored package is byte-identical to071: full native437/conformance,
+static and scoped build/pack pass. No earlier improvements were reverted. The shared monospaced assignment coverage
+remains and exposes~190ms broad preparation versus~21ms proportional preparation. Two exact071 execution CPU
+captures attribute about70% self samples to authenticated `decode_utf16_range_into`. Our caller decodes entire
+UTF-16 context prefixes/suffixes; pinned HarfRust0.12.0 consumes only five codepoints per side. The prescribed
+correction bounds context decoding and scratch capacity to that existing scalar contract, preserving the full item
+and independent surrogate/slice semantics. Native438/conformance and rebuilt Node183 pass. Exact071→d73b paired
+assignment is2 faster/10 neutral/no skips: monospaced broad preparation188.37→21.93ms and edit plus publication
+192.20→26.95ms. Primary retains the30-net-production-line fix; Wasm grows1,212raw/217gzip bytes, all JS/other Wasm
+are identical. Batch/cold/style controls are complete; cumulative size and live acceptance remain open. Full d73b versus main
+reports60 faster/16 slower/50 neutral/one exclusion, median2.545→2.230ms. Bulk1024publication remains
+20.68→26.73ms and512rewrite11.61→14.19ms. Published0.1.0 versus the same saved candidate reports
+89 faster/2 slower/24 neutral/10 exclusions, but119.1% baseline clock drift prevents release-wide clearance. These
+different-font timings do not establish causation or frame-rate behavior.
+
+Setter preparation and ordinary publication share semantic record grouping and projected-owner validation.
+The single-paragraph request validates its known owner and borrows the validated batches directly;
+publication emits routing spans in the same loop. Neither uses the retired measure cursor helpers.
+The empty semantic request preserves its early return. Exact7f579d correctness gates pass; all seven paired
+batch cases are neutral, so this consolidation establishes a smaller implementation, not faster execution.
+Shaper size is1,622,359raw/599,655gzip bytes; cumulative growth versus main remains an open gate.
+
+The material-lease candidate retains each exact material identity once per existing owner: configured
+binding maps authored inputs, and resolved text maps the resulting live bindings. Root, span and inline
+references share their owner's lease; accepted/desired owners remain independent. No global cache or
+numeric-handle shortcut is used. Caller disposal, failed-input cleanup, distinct material routing and
+final retirement have focused coverage. Accepted artifactdf5a771a passes154focused and all1,025Node tests,
+static/build and the authenticated15scene/three-raster hero probe onWebGPU/DPR2. All Wasms and declarations
+match7f, while runtime JS grows59gzip bytes. Four-block assignment comparison reports2faster/12neutral:
+shared-material preparation32.22→24.34ms and publication32.46→25.81ms. Candidate18.5%clock drift and9.3%
+between-run difference limit magnitude precision; no broader release parity is established.
+The cold control reports three neutral cases. The frozen style replacement reports 17 neutral cases,
+with unchanged benchmark-input digests and no correctness errors. The first style run failed that
+integrity guard and is excluded from validation; its output remains preserved.
+
+The next isolated Three span-nesting candidate2a86f521 traverses already ordered spans directly and
+sorts numeric original indices only when needed, sharing one nesting/duplicate traversal. Range,
+surrogate and binding checks remain. Static/build and199focused tests pass, including96seeded
+pairwise-oracle cases. Its four-block assignment comparison againstdf5 reports14faster/0slower:
+scattered publication24.08→22.81ms, broad25.93→24.41ms, unchanged preparation5.65→4.27ms.
+The module adds107gzip bytes; allfive Wasms and224declarations are identical. FullNode passes1,027tests,
+and style controls report2faster/15neutral/0slower with noisy baseline limits. Primary accepts the slice
+for the paired assignment improvement, not an attributed color speedup.
+Authenticated2a86 hero verification passes all15scenes/three rasters onWebGPU/DPR2, with268source
+files/five Wasms matching before/after. Primary viewed the saved image; one unidentified404 remains
+in logs and no runtime error was reported. The new warmed profile attributes149/150ms self to the
+snapshot comparator in flat/depth, motivating the existing-registry own-key slice described below.
+GlobalrAF cadence is separate from rendered FPS. Full landscape and cumulative Wasm growth
+gates remain open.
+
+Accepted snapshot-key artifact5735b0b6 caches only immutable own-key lists in the existing ownership
+registry. One comparator continues to read values and unowned caller keys, preserving cycles, alias
+topology, symbols, nonenumerable keys, NaN/-0 and dynamic accessor values. Static/build,207focused and
+all1,029Node tests pass. Four-block assignment reports5faster/9neutral/0slower; scattered publication
+22.89→21.64ms and unchanged publication4.38→3.98ms. Cold controls are3neutral; style is1faster/16neutral
+with13.7%baseline clock drift. The module adds77gzip bytes; allWasms/declarations remain identical.
+This does not retire the remaining duplicate span normalization or clear cumulative size/performance.
+
+The next intermediate cutover shares Three/core span snapshot and identity reuse in
+`src/config/text-span-owner.ts`. Each boundary retains its original range/error policy; canonical
+records copy only declared span fields, own styles and preserve exact binding references. Live binding
+checks remain downstream. Static/build and57focused tests pass; production delta+78/−73. Binding
+provenance and removal of downstream re-copying are still pending, so this is not a measured speedup
+or final acceptance. See the publication frontier checklist and `shared-span-owner-proof/` receipts.
+
+The subsequent data-provenance cutover connects both binding projections to that same owner and
+removes configured inherited re-snapshotting and planner normalizeTextInput. Frozen static/build,
+64focused and all1,042Node tests pass; shaperSHA4c607d02 remains unchanged. Packed candidate14da7ced
+adds128production lines and771summed-module-gzip JS bytes; allfiveWasms and existing declarations
+match5735. Four-block paired assignment reports3faster/4slower/7neutral: shared-material scattered
+set/publication23.21→21.20ms, but unchanged cases regress0.29–0.41ms. Clock midpoint drift is−1.83%.
+The source remains held for performance/size acceptance. The scope guard candidatea475 still reports
+unchanged-case slowdowns with7.1%baseline clock drift. Diagnostic callback profiles attribute25,127µs
+self to the shared owner versus11,000µs to old Three reuse; these are sampled totals, not latency.
+Primary reviewed a one-function policy hoist (net+4lines) with format/static/build,12focused and docs
+passing. Its paired assignment/byte gate is queued. No authenticated current hero result exists.
+Proofs: `binding-cutover-{acceptance,scope-guard,unchanged-profile,policy-hoist}/`; these gates do not
+establish that the frontier is solved.
+
+Authenticated7f source/Wasm browser verification covers Dynamic Layout MTSDF on WebGPU and WebGL2.
+The same ASCII hero app passes its all15scene/raster/projection/reduced-motion assertions with7f and
+pinned-main c2 on WebGPU/DPR2; primary inspected final captures without an introduced visible defect.
+These scoped captures do not prove full backend/DPR parity or paired frame-time performance. Other browser
+matrix cells, cumulative size and full release acceptance remain open in the compact tracker.
+
+Retained ordered admission normalizes one nonempty exact whole-input interval to the existing complete physical
+ordered walk after mapping, codec, capability and input-count gates. Sparse, empty and multiple intervals retain their
+scope; the shared admission body still verifies canonical input mapping, identities and semantic masks. Cold A/B/A
+batch-order and abort/retry oracles pass. This removes leaf-local fetches in complete dirt; exact stress Labs remains
+neutral, so this is not evidence of release parity or a publication timing win.
 
 Placement-slot identity follows the stable occurrence source rather than the run's geometry revision. Paragraph,
 boundary-source, and ellipsis runs remain distinct source kinds, but changing font metrics or other canonical run geometry
@@ -2050,7 +2938,7 @@ texture nor an additional Codec buffer or draw. Direct TypeGPU remains a proof-o
 choice no longer exceeds the contract it advertises.
 
 The planner-scoped placement allocator reconciles compact CPU placement topology transactionally and quarantines retired
-slots until renderer acknowledgement. Its focused lifecycle tests validate reorder, retirement, acknowledgement,
+slots until renderer acknowledgement. Adjacent occurrence ranges with contiguous input ranges coalesce during existing subset admission; complete root coverage uses the same sorted reconciliation executor without per-key sparse searches or repeated occurrence-rope replacement. Sparse gaps keep their original scope. Its focused lifecycle tests validate reorder, retirement, acknowledgement,
 abort/retry, and stale-slot reuse directly; there is no parallel run allocator, canonical-update mode, batch identity, or
 draw identity. Its desired and occupied values are the planner's `PlacementLogicalKey` directly; the former generic
 one-field wrappers carried no additional invariant and are removed. The standalone M1 visual-span and multi-fragment
@@ -2206,6 +3094,57 @@ The Three split is exercised through `pnpm scripts run benchmark:v1-bitmap`, wit
 The split verification on 2026-09-07 passed both browser workflows. Bitmap produced 3,109 lit pixels with native TSL and 2,685 with the experimental shaders on each backend; custom Bitmap composition likewise produced 2,642 versus 2,185. MTSDF and Slug lit-pixel counts matched in these fixtures. These checks establish rendering and lifecycle behavior, not complete visual parity; the Bitmap difference remains a reason to keep the experimental entry separate.
 
 Published distributions include hidden JavaScript source maps and referenced declaration maps. The build rebases staging-relative source paths onto the packaged source tree before atomically publishing dist; packed-package checks verify every map source and declaration reference resolves inside the installed package. Hidden JS maps add install bytes but no runtime imports or browser map requests. The repository-only raster-baker profiler is excluded together with its source and maps.
+
+## PixiJS 3D integration
+
+`@pmndrs/glyph/pixi3d` adapts the public `GlyphConfig` and portable raster contracts to the official `@pixi/3d` release
+(0.1.x on npm, MIT; optional peers `@pixi/3d` `>=0.1.0 <0.2` and `pixi.js` `>=8.23.0 <9`) with no patch to either PixiJS package. It is a subpath of this package,
+like `/three` and `/typegpu`: the source lives in `src/pixi3d.ts` and `src/pixi3d/`, it imports package modules
+directly, and `@pixi/3d` and `pixi.js` are optional peers that no other entry imports.
+
+Each text is a `Container3D`. The Codec uses ordered direct draws. A publication decodes the retained lanes on the CPU
+and realizes each draw span as `Mesh3D` children: multi-record spans get expanded per-vertex attributes; a one-record
+span stores its lanes in PixiJS 3D's native material row on one canonical quad, so independent characters share a
+native instanced draw. Native transforms, visibility and sorting stay authoritative; positions are not baked into
+vertices per frame.
+
+- **Bitmap** uploads each `r8unorm` page widened to RGBA (a mixed-format WebGL batch otherwise drops the red channel).
+- **MSDF** exchanges the atlas `pages` token for the baked pages with `msdfBakedPages` and uploads every page; each
+  instance's cell, UV bounds and layer come from the font's `glyphs` table on the CPU, and the `effect` lane supplies
+  shadow offset and outline width. Fill, outline and shadow are composed by Glyph's `msdfRender`.
+- **Slug** uploads the band headers whole and keeps band curves resident per glyph through `SlugBandResidency`,
+  admitted before any row is read. Its texture is allocated once at the page's largest grid, so growth never rebinds a
+  material. Integer words ride in nearest-sampled `rgba8unorm` texels because material textures are float-sampled.
+- **Decorations** use `createDecorationCodecProgram` and a shared unlit material in linear colour space, so their
+  paint is encoded for display like the default text material's.
+
+Shader math is the TypeGPU library in `src/shaders/typegpu`, resolved to WGSL and GLSL by
+`scripts/generate-pixi3d-shaders.mjs` into the committed `src/pixi3d/generated/shaders.ts`; the entry imports no
+TypeGPU. The package test reruns the generator with `--check` after the build, so a shader-library change that alters
+the resolved source fails until the module is regenerated. GLSL ES 3.0 rejects derivatives anywhere in a vertex shader
+and PixiJS 3D's `gl.header` reaches both stages, so MSDF and Slug put their derivative-taking helpers in
+`gl.fragment.header`. Slug dilation recovers the physical viewport from `camera.uLightTileTransform`, which 0.1.0 still
+derives from a fixed 16×9 light grid.
+
+Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` accept
+placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by `glyph.shape()`
+and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted `glyph.shape()` (an unchanged root defers it, since a
+throw from that hook would reject the root); it was silent before the render-time throw decision. Text provides desired measurements, ink, glyph columns,
+the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `replace`) and native bounds; `split()` returns independently disposable glyph and decoration snapshots.
+`Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
+`BaseMaterial3D`.
+
+Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells; Bitmap
+quads are not snapped to the pixel grid; draw order between overlapping texts is PixiJS 3D's sort, so there is no
+ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
+
+Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
+the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
+`/shaders/typegpu` graphs import no PixiJS module; the packed-package test installs a PixiJS-only consumer and proves
+the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 32 scenes
+through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
+the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
+measured numbers.
 
 ## Retained host topology publication
 

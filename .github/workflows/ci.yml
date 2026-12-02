@@ -27,7 +27,10 @@ on:
           - cold
           - edit
           - edit-sized
+          - multi-owner
           - assignment
+          - prepare-spans
+          - adapters
           - full
       baseline_version:
         description: Published Glyph release to compare (for example 0.1.0; blank uses canary)
@@ -174,6 +177,7 @@ jobs:
           workspaces: |
             packages/glyph/rust/bitmap-baker -> target
             packages/glyph/rust/font-baker -> target
+            packages/glyph/rust/glyph-outline -> target
             packages/glyph/rust/mtsdf-admission -> target
             packages/glyph/rust/mtsdf-baker -> target
             packages/glyph/rust/mtsdf-core -> target
@@ -183,6 +187,7 @@ jobs:
             packages/glyph/rust/slug-baker -> target
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
+            packages/glyph/rust/wasm-abi -> target
           cache-bin: false
           cache-workspace-crates: false
           cache-on-failure: false
@@ -323,6 +328,7 @@ jobs:
           workspaces: |
             packages/glyph/rust/bitmap-baker -> target
             packages/glyph/rust/font-baker -> target
+            packages/glyph/rust/glyph-outline -> target
             packages/glyph/rust/mtsdf-admission -> target
             packages/glyph/rust/mtsdf-baker -> target
             packages/glyph/rust/mtsdf-core -> target
@@ -332,6 +338,7 @@ jobs:
             packages/glyph/rust/slug-baker -> target
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
+            packages/glyph/rust/wasm-abi -> target
           cache-bin: false
           cache-workspace-crates: false
           cache-on-failure: false
@@ -339,12 +346,6 @@ jobs:
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Provision authenticated vendored HarfBuzz utilities
-        run: |
-          pnpm scripts run fixture:harfbuzz:provision
-          pnpm scripts run fixture:harfbuzz:provision -- --version=14.2.0
-          printf '%s\n' "$GITHUB_WORKSPACE/benches/.cache/harfbuzz/14.2.0/build/util" >> "$GITHUB_PATH"
 
       - name: Select rolling runner Chromium
         shell: bash
@@ -365,6 +366,14 @@ jobs:
 
       - name: Check core package
         run: pnpm --filter @pmndrs/glyph check
+
+      # Type checks and Node React lifecycles against the declared minimum peers, reusing the build above.
+      # The --browser part stays manual.
+      - name: Check minimum peers (Fiber 9.7.0, React 19.0.0)
+        run: pnpm scripts run glyph:peer-check -- --prebuilt
+
+      - name: Check Fiber 10.0.0-alpha.6 peers
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 10.0.0-alpha.6
 
       - name: Pack candidate package for performance reporting
         run: |

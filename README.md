@@ -75,7 +75,7 @@ const [x, y] = [glyphInkX[0], glyphInkY[0]];
 
 Use `@pmndrs/glyph/react` for @react-three/fiber integration.
 
-R3F 9.7+ and v10 are supported. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu).
+R3F 9.7+ and the v10 prereleases are supported; the v10 baseline tested here is 10.0.0-alpha.6. For v9, pass an initialized `WebGPURenderer` through Canvas's async `gl` factory. v10's default `Canvas` already renders with `WebGPURenderer` (falling back to WebGL2) and takes a custom renderer through `renderer`, not `gl`. See the [R3F WebGPU setup guide](https://r3f.docs.pmnd.rs/api/canvas#webgpu). Alpha.6 also moved `useRenderPipeline` to `@react-three/tsl` and made the `physics` frame phase a fixed step, so animate text in the default `update` phase; the [0.2 migration guide](packages/glyph/MIGRATION-0.2.md#move-a-react-three-fiber-v10-application-to-1000-alpha6) lists what changes for Glyph.
 
 ```tsx
 import { GlyphProvider, Text, TextGroup, useSlug } from '@pmndrs/glyph/react';
@@ -89,7 +89,7 @@ useSlug.preload('/fonts/Inter.font.glb');
 
 A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere under the provider. The provider also acts as an optional Suspense and Error boundary to handle glyph errors or suspend while loading fonts.
 
-Check out the [React Three Fiber playground](apps/r3f-playground/README.md) example for more details.
+Check out the [React Three Fiber playground](apps/r3f-hello-world/README.md) example for more details.
 
 ## TypeGPU
 
@@ -122,6 +122,38 @@ handle.draw(pass, { width: canvas.clientWidth, height: canvas.clientHeight });
 ```
 
 See the [TypeGPU hello world](apps/typegpu-hello-world/README.md) example for more details.
+
+## PixiJS 3D
+
+Use `@pmndrs/glyph/pixi3d` with [PixiJS 3D](https://github.com/pixijs/3d) (`@pixi/3d` 0.1 and `pixi.js` 8.23 or later,
+installed alongside Glyph). Bitmap, MSDF and Slug draw on PixiJS 3D's WebGPU and WebGL2 backends.
+
+```ts
+import { View3D } from '@pixi/3d';
+import { glyph, slug } from '@pmndrs/glyph';
+import { Pixi3DConfig } from '@pmndrs/glyph/pixi3d';
+import { Application } from 'pixi.js';
+
+const app = new Application();
+await app.init({ preference: 'webgpu', resizeTo: window });
+const view = new View3D({ autoResize: true });
+app.stage.addChild(view);
+
+await glyph.init();
+const handle = glyph.handle('scene', Pixi3DConfig);
+const font = glyph.fontFace('/fonts/inter.font.glb', { format: slug });
+await font.load();
+
+const text = handle.createText({ font, text: 'Hello, PixiJS 3D', style: { fontSize: 0.5, color: '#ffffff' } });
+view.root.addChild(text);
+app.ticker.add(() => glyph.shape());
+```
+
+A text is a `Container3D`: position, rotate and parent it like any other node. Text uses PixiJS 3D's lit `Material3D` by
+default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
+`FlatMaterial`. Shader math is Glyph's TypeGPU library resolved at build time to WGSL and GLSL, so this entry has no
+TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
+draws untrimmed quads, Bitmap quads are not snapped to the pixel grid, and overlapping texts follow PixiJS 3D's own sort.
 
 ## TresJS (Vue)
 

@@ -5,6 +5,7 @@ import interCompressedFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz
 import showcaseManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import { proveDetachedRasterParity } from './v1-detached-proof';
 import { countV1DecorationRecords, countV1RasterPixels, V1_DECORATION_COLOR, v1GlyphDraw } from './v1-decoration-proof';
+import { proveSlugRowEnd } from './v1-slug-row-end-proof';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
 import { createBenchmarkThreeRoot, disposeBenchmarkThreeRoot } from './three-root';
 
@@ -26,6 +27,8 @@ interface TargetV1SlugResult {
   readonly detachedFirstFrameMatches: boolean;
   readonly detachedSameFrameWriteMatches: boolean;
   readonly gpuBytes: number;
+  /** Pixels only one of Slug and MSDF lights on glyphs with a curve that ends on the last texel of a curve row. */
+  readonly rowEndOppositePixels: number;
 }
 
 window.targetV1SlugReady = render();
@@ -87,6 +90,8 @@ async function render(): Promise<TargetV1SlugResult> {
     const retainedDraw = v1GlyphDraw(rootDraws(scene));
     const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, 256, 128);
     const { decorationPixels, litPixels } = countV1RasterPixels(pixels);
+    const gpuBytes = text.gpuBytes;
+    const rowEndOppositePixels = await proveSlugRowEnd(renderer, target, fontFace);
     return {
       backend: renderer.backend instanceof THREE.WebGLBackend ? 'webgl2' : 'webgpu',
       decorationPixels,
@@ -98,7 +103,8 @@ async function render(): Promise<TargetV1SlugResult> {
       retainedStorage: retainedDraw?.geometry.getAttribute('_pmndrsGlyph_geometry') === firstStorage,
       detachedFirstFrameMatches,
       detachedSameFrameWriteMatches,
-      gpuBytes: text.gpuBytes,
+      gpuBytes,
+      rowEndOppositePixels,
     };
   } finally {
     text?.removeFromParent();

@@ -11,11 +11,12 @@ import * as THREE from 'three/webgpu';
 
 // The identity lane is named by the codec contract that packs it, not by a literal here.
 import { PLACEMENT_SLOT_BUFFER_ID, STABLE_GLYPH_BUFFER_ID, TRANSFORM_BUFFER_ID } from '../../dist/three/codec.js';
+import { assertCommitted } from './three-render.mjs';
 
 export const IDENTITY_LANE = `_pmndrsGlyph_${STABLE_GLYPH_BUFFER_ID}`;
 export const PLACEMENT_SLOT_LANE = `_pmndrsGlyph_${PLACEMENT_SLOT_BUFFER_ID}`;
-const SLUG_BAND_COUNTS_LANE = `_pmndrsGlyph_${slugSchema.buffers.bandCounts.id}`;
-const SLUG_PLACEMENT_SLOT_COMPONENT = 2;
+const SLUG_GLYPH_LANE = `_pmndrsGlyph_${slugSchema.buffers.glyph.id}`;
+const SLUG_PLACEMENT_SLOT_COMPONENT = 1;
 const TRANSFORM_INDEX_LANE = `_pmndrsGlyph_${TRANSFORM_BUFFER_ID}`;
 const TRANSFORM_TABLE = '_pmndrsGlyphTransforms';
 
@@ -170,6 +171,7 @@ export function assertMatchesFreshBuild(font, mounted, paragraphs, context) {
     for (const [index, entry] of got.paragraphs.entries()) {
       const expected = want.paragraphs[index];
       const where = `${context}: paragraph ${index}`;
+      assertCommitted(mounted.nodes[index], `${where}: renderer publication failed`);
       assert.equal(entry.glyphCount, expected.glyphCount, `${where} glyph count`);
       assert.equal(entry.lineCount, expected.lineCount, `${where} line count`);
       assert.deepEqual(entry.glyphIds, expected.glyphIds, `${where} glyph ids`);
@@ -210,11 +212,11 @@ export function assertMatchesFreshBuild(font, mounted, paragraphs, context) {
           );
           continue;
         }
-        if (name === SLUG_BAND_COUNTS_LANE) {
+        if (name === SLUG_GLYPH_LANE) {
           assertEqualExceptComponent(
             draw.attributes[name],
             expected.attributes[name],
-            4,
+            2,
             SLUG_PLACEMENT_SLOT_COMPONENT,
             `${context}: draw ${index} packed ${name}`,
           );
@@ -229,7 +231,7 @@ export function assertMatchesFreshBuild(font, mounted, paragraphs, context) {
   }
 }
 
-/** Three packs Slug's lifecycle-local placement slot into bandCounts.z; the remaining band-count lanes stay geometric. */
+/** Three packs Slug's lifecycle-local placement slot into the glyph lane's second component; the glyph row stays exact. */
 function assertEqualExceptComponent(actual, expected, width, omitted, where) {
   assert.equal(actual.length, expected.length, `${where} length`);
   for (let index = 0; index < actual.length; index += 1) {
@@ -282,7 +284,7 @@ function identityPositions(scene, draw, where) {
 /** Assert a paragraph actually shaped what it was handed, so a green run is not a green blank. */
 export function assertShaped(mounted, context, { minimumGlyphs = 1 } = {}) {
   for (const [index, node] of mounted.nodes.entries()) {
-    assert.equal(node.error, undefined, `${context}: paragraph ${index} reported ${String(node.error?.message)}`);
+    assertCommitted(node, `${context}: paragraph ${index} reported ${node.commitState().status}`);
     const measured = node.measure();
     assert.notEqual(measured, undefined, `${context}: paragraph ${index} lost its committed layout metrics`);
     assert.equal(measured.missingGlyphCount, 0, `${context}: paragraph ${index} produced .notdef glyphs`);

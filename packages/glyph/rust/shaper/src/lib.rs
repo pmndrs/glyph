@@ -1,17 +1,21 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![recursion_limit = "256"]
+use crate::cold_growth::ColdGrowth as _;
 
 extern crate alloc;
 
 mod abi_contract;
 pub mod bidi;
+mod cold_growth;
 pub mod engine;
+mod language_tags;
 pub mod line_break;
-pub mod outline;
 pub mod unicode;
 #[cfg_attr(not(any(target_arch = "wasm32", test)), allow(dead_code))]
 mod wire;
 
+#[cfg(all(target_arch = "wasm32", feature = "oracle"))]
+mod oracle_wasm;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -29,7 +33,7 @@ std::thread_local! {
 }
 use harfrust::{
     BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
-    ShapeOptions, ShapePlan, ShaperData, Tag, UnicodeBuffer,
+    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
     font::{BuiltinFontFuncs, FontFuncs},
 };
 use read_fonts::TableProvider;
@@ -59,10 +63,17 @@ pub const STATUS_STYLE_NESTING_INVALID: u32 = 17;
 pub const STATUS_STYLE_ROOT_INVALID: u32 = 18;
 pub const STATUS_FONT_METRICS_MISSING: u32 = 19;
 pub const STATUS_REGISTRATION_IN_USE: u32 = 20;
+/// An editing query was given an offset it cannot use: not a whole number in range, a reversed
+/// range, or inside a grapheme. The query's result record says which, and the nearest boundaries.
+pub const STATUS_TEXT_OFFSET_INVALID: u32 = 21;
+/// An editing query was given a point, goal, unit, direction or affinity it cannot use.
+pub const STATUS_TEXT_QUERY_INVALID: u32 = 22;
 
 const MAX_CACHED_PLANS_PER_FONT: usize = 64;
 const DEFAULT_SHAPE_BUFFER_CAPACITY: usize = 32_768;
 const DEFAULT_SHAPE_FEATURE_CAPACITY: usize = 128;
+// HarfRust 0.12.0's buffer stores at most five pre- or post-context codepoints.
+const HARFRUST_CONTEXT_LIMIT: usize = 5;
 
 pub struct ShaperRegistry {
     /// Registered fonts in ascending handle order as dense parallel arrays. The
@@ -139,6 +150,9 @@ pub(crate) struct FontGlyphExtents {
 struct CachedPlan {
     key: PlanKey,
     plan: ShapePlan,
+    /// The characters this plan shapes to their nominal glyphs whatever surrounds them, derived
+    /// once with the plan; `None` when the plan runs a stage that view does not model.
+    simple: Option<SimpleTextPlan>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -194,12 +208,12 @@ impl ShaperRegistry {
             return Err(STATUS_RESULT_TOO_LARGE);
         }
         self.context_codepoints
-            .try_reserve_exact(
-                DEFAULT_SHAPE_BUFFER_CAPACITY.saturating_sub(self.context_codepoints.len()),
+            .try_reserve_exact_cold(
+                HARFRUST_CONTEXT_LIMIT.saturating_sub(self.context_codepoints.len()),
             )
             .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
         self.shape_features
-            .try_reserve_exact(DEFAULT_SHAPE_FEATURE_CAPACITY)
+            .try_reserve_exact_cold(DEFAULT_SHAPE_FEATURE_CAPACITY)
             .map_err(|_| STATUS_RESULT_TOO_LARGE)
     }
 
@@ -303,6 +317,12 @@ impl ShaperRegistry {
         if self.font_handles.get(last) == Some(&handle) {
             return Some(last);
         }
+        self.search_font_index(handle)
+    }
+
+    // The memo hit above is inlined into every caller; the search is not.
+    #[inline(never)]
+    fn search_font_index(&self, handle: u32) -> Option<usize> {
         let index = self.font_handles.binary_search(&handle).ok()?;
         self.last_font.set(index);
         Some(index)
@@ -320,6 +340,20 @@ impl ShaperRegistry {
             availability: &font.availability,
         }
         .raw_extent_for_glyph(usize::try_from(glyph).ok()?)
+    }
+
+    /// The shaping SFNT a font was registered with: the tables the baker kept, `GDEF` among them.
+    pub(crate) fn font_sfnt(&self, handle: u32) -> Option<&[u8]> {
+        Some(self.fonts[self.font_index(handle)?].sfnt.as_slice())
+    }
+
+    /// The font's ink boxes as one table, for a caller that reads many glyphs of one font.
+    pub(crate) fn font_ink_table(&self, handle: u32) -> Option<FontInkTable<'_>> {
+        let font = &self.fonts[self.font_index(handle)?];
+        Some(FontInkTable {
+            records: &font.extents,
+            availability: &font.availability,
+        })
     }
 
     pub fn dispose_font(&mut self, handle: u32) -> u32 {
@@ -371,7 +405,7 @@ impl ShaperRegistry {
         }
         let index = self.font_index(font_handle).ok_or(STATUS_FONT_MISSING)?;
         let font = &mut self.fonts[index];
-        let shaped = shape_segment(
+        let (shaped, simple) = shape_segment(
             font,
             text,
             run,
@@ -379,7 +413,40 @@ impl ShaperRegistry {
             &mut self.shape_buffer,
             &mut self.context_codepoints,
             &mut self.shape_features,
+            SimpleText::Allowed,
         )?;
+        #[cfg(test)]
+        if simple {
+            engine::work_attribution::record(|work| {
+                work.simple_text_calls += 1;
+                work.simple_text_utf16_units +=
+                    range.item_end.saturating_sub(range.item_start) as usize;
+            });
+        }
+        // Tests and the layout oracle shape every accepted item a second time with HarfRust and
+        // require the same glyphs, so each run they make proves the simple path on its inputs.
+        #[cfg(any(test, feature = "oracle"))]
+        if simple {
+            let mut reference_buffer = Some(UnicodeBuffer::new());
+            let (reference, _) = shape_segment(
+                font,
+                text,
+                run,
+                range,
+                &mut reference_buffer,
+                &mut self.context_codepoints,
+                &mut self.shape_features,
+                SimpleText::Refused,
+            )?;
+            assert!(
+                same_glyph_buffers(&shaped, &reference),
+                "simple-text shaping differs from HarfRust for units {}..{}",
+                range.item_start,
+                range.item_end,
+            );
+        }
+        #[cfg(not(any(test, feature = "oracle")))]
+        let _ = simple;
         let result = consume(&shaped);
         self.shape_buffer = Some(shaped.clear());
         result
@@ -416,6 +483,40 @@ impl ShaperRegistry {
     }
 }
 
+/// Whether an item may take the simple-text path. The reference shaping that verifies it may not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SimpleText {
+    Allowed,
+    #[cfg(any(test, feature = "oracle"))]
+    Refused,
+}
+
+/// Every column the engine reads from a shaped item.
+#[cfg(any(test, feature = "oracle"))]
+fn same_glyph_buffers(left: &harfrust::GlyphBuffer, right: &harfrust::GlyphBuffer) -> bool {
+    let rows = |buffer: &harfrust::GlyphBuffer| {
+        buffer
+            .glyph_infos()
+            .iter()
+            .zip(buffer.glyph_positions())
+            .map(|(info, position)| {
+                (
+                    info.glyph_id,
+                    info.cluster,
+                    info.flags().to_bits(),
+                    position.x_advance,
+                    position.y_advance,
+                    position.x_offset,
+                    position.y_offset,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    rows(left) == rows(right)
+}
+
+/// Shapes one item, and says whether the simple-text path produced it without HarfRust.
+#[allow(clippy::too_many_arguments)]
 fn shape_segment(
     font: &mut RegisteredFont,
     text: &[u16],
@@ -424,7 +525,8 @@ fn shape_segment(
     buffer_slot: &mut Option<UnicodeBuffer>,
     context_codepoints: &mut Vec<u32>,
     features: &mut Vec<Feature>,
-) -> Result<harfrust::GlyphBuffer, u32> {
+    simple_text: SimpleText,
+) -> Result<(harfrust::GlyphBuffer, bool), u32> {
     let mut buffer = buffer_slot.take().ok_or(STATUS_INVALID_REQUEST)?;
     match shape_segment_inner(
         font,
@@ -450,20 +552,39 @@ fn shape_segment(
         }
     };
     let shaper = font.data.shaper(&font_ref).build();
-    let Some(plan) = font.plans.last().map(|cached| &cached.plan) else {
+    let Some(cached) = font.plans.last_mut() else {
         *buffer_slot = Some(buffer);
         return Err(STATUS_INVALID_REQUEST);
     };
+    if simple_text == SimpleText::Allowed
+        && let Some(simple) = cached.simple.as_mut()
+    {
+        match simple.shape(&shaper, &cached.plan, buffer) {
+            Ok(shaped) => return Ok((shaped, true)),
+            Err(unshaped) => buffer = unshaped,
+        }
+    }
     let mut extents = FlatExtents {
         records: &font.extents,
         availability: &font.availability,
     };
-    Ok(shaper.shape(
-        buffer,
-        ShapeOptions::new()
-            .features(features)
-            .plan(Some(plan))
-            .font_funcs(Some(&mut extents)),
+    // The reference shaping that verifies a simple item is not work the product does.
+    #[cfg(test)]
+    if simple_text == SimpleText::Allowed {
+        engine::work_attribution::record(|work| {
+            work.harfrust_calls += 1;
+            work.harfrust_utf16_units += range.item_end.saturating_sub(range.item_start) as usize;
+        });
+    }
+    Ok((
+        shaper.shape(
+            buffer,
+            ShapeOptions::new()
+                .features(features)
+                .plan(Some(&cached.plan))
+                .font_funcs(Some(&mut extents)),
+        ),
+        false,
     ))
 }
 
@@ -498,11 +619,16 @@ fn shape_segment_inner(
     } else {
         let font_ref = FontRef::new(&font.sfnt).map_err(|_| STATUS_INVALID_FONT)?;
         let shaper = font.data.shaper(&font_ref).build();
-        let plan = ShapePlan::new(
+        let language_tags = language
+            .as_ref()
+            .map(|language| language_tags::resolve(language.as_bytes()))
+            .unwrap_or_default();
+        let plan = ShapePlan::new_with_language_tags(
             &shaper,
             direction,
             Some(script),
             language.as_ref(),
+            language_tags.as_slice(),
             features,
         );
         if font.plans.len() == MAX_CACHED_PLANS_PER_FONT {
@@ -521,23 +647,30 @@ fn shape_segment_inner(
                 })
                 .collect(),
         };
-        font.plans.push(CachedPlan { key, plan });
+        let simple = SimpleTextPlan::new(&shaper, &plan);
+        font.plans.push(CachedPlan { key, plan, simple });
     }
 
     buffer.clear();
     add_utf16_range(buffer, text, range.item_start, range.item_end)?;
     if range.context_start < range.item_start {
-        decode_utf16_range_into(
+        decode_context_range_into(
             text,
             range.context_start,
             range.item_start,
+            ContextDirection::Before,
             context_codepoints,
         )?;
-        context_codepoints.reverse();
         buffer.set_pre_context_codepoints(context_codepoints);
     }
     if range.item_end < range.context_end {
-        decode_utf16_range_into(text, range.item_end, range.context_end, context_codepoints)?;
+        decode_context_range_into(
+            text,
+            range.item_end,
+            range.context_end,
+            ContextDirection::After,
+            context_codepoints,
+        )?;
         buffer.set_post_context_codepoints(context_codepoints);
     }
     buffer.set_direction(direction);
@@ -581,7 +714,7 @@ fn shape_features(
 ) -> Result<(), u32> {
     output.clear();
     output
-        .try_reserve(run.features.len())
+        .try_reserve_cold(run.features.len())
         .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
     output.extend(run.features.iter().map(|feature| {
         let global = feature.start <= range.item_start && feature.end >= range.item_end;
@@ -593,6 +726,38 @@ fn shape_features(
         }
     }));
     Ok(())
+}
+
+/// A registered font's glyph ink boxes: eight bytes per glyph and one availability bit.
+#[derive(Clone, Copy)]
+pub(crate) struct FontInkTable<'a> {
+    records: &'a [u8],
+    availability: &'a [u8],
+}
+
+impl FontInkTable<'_> {
+    /// `[x_min, y_min, x_max, y_max]` in font units and whether the glyph has an outline; zeros
+    /// and `false` for a glyph the font has no outline for.
+    #[inline]
+    pub(crate) fn units(&self, glyph: u16) -> ([i16; 4], bool) {
+        let glyph = usize::from(glyph);
+        let available = self
+            .availability
+            .get(glyph >> 3)
+            .is_some_and(|byte| byte & (1 << (glyph & 7)) != 0);
+        match self.records.get(glyph * 8..glyph * 8 + 8) {
+            Some(record) if available => (
+                [
+                    i16::from_le_bytes([record[0], record[1]]),
+                    i16::from_le_bytes([record[2], record[3]]),
+                    i16::from_le_bytes([record[4], record[5]]),
+                    i16::from_le_bytes([record[6], record[7]]),
+                ],
+                true,
+            ),
+            _ => ([0; 4], false),
+        }
+    }
 }
 
 struct FlatExtents<'a> {
@@ -666,17 +831,17 @@ fn add_utf16_range(
     Ok(())
 }
 
-#[cfg(test)]
-fn decode_utf16_range(text: &[u16], start: u32, end: u32) -> Result<Vec<u32>, u32> {
-    let mut decoded = Vec::new();
-    decode_utf16_range_into(text, start, end, &mut decoded)?;
-    Ok(decoded)
+#[derive(Clone, Copy, Debug)]
+enum ContextDirection {
+    Before,
+    After,
 }
 
-fn decode_utf16_range_into(
+fn decode_context_range_into(
     text: &[u16],
     start: u32,
     end: u32,
+    direction: ContextDirection,
     decoded: &mut Vec<u32>,
 ) -> Result<(), u32> {
     let start = usize::try_from(start).map_err(|_| STATUS_INVALID_REQUEST)?;
@@ -684,13 +849,37 @@ fn decode_utf16_range_into(
     let units = text.get(start..end).ok_or(STATUS_INVALID_REQUEST)?;
     decoded.clear();
     decoded
-        .try_reserve(units.len())
+        .try_reserve_exact_cold(HARFRUST_CONTEXT_LIMIT.min(units.len()))
         .map_err(|_| STATUS_RESULT_TOO_LARGE)?;
-    let mut local = 0;
-    while local < units.len() {
+
+    let selected_start = match direction {
+        ContextDirection::Before => {
+            let mut selected_start = units.len();
+            let mut selected_count = 0;
+            while selected_start > 0 && selected_count < HARFRUST_CONTEXT_LIMIT {
+                let last = selected_start - 1;
+                selected_start -= if (0xdc00..=0xdfff).contains(&units[last])
+                    && last > 0
+                    && (0xd800..=0xdbff).contains(&units[last - 1])
+                {
+                    2
+                } else {
+                    1
+                };
+                selected_count += 1;
+            }
+            selected_start
+        }
+        ContextDirection::After => 0,
+    };
+    let mut local = selected_start;
+    while local < units.len() && decoded.len() < HARFRUST_CONTEXT_LIMIT {
         let (character, consumed) = decode_scalar(units, local);
         decoded.push(character as u32);
         local += consumed;
+    }
+    if matches!(direction, ContextDirection::Before) {
+        decoded.reverse();
     }
     Ok(())
 }
@@ -801,6 +990,9 @@ fn valid_extents(glyph_count: usize, extents: &[u8], availability: &[u8]) -> boo
 pub fn shaper_abi_json() -> alloc::string::String {
     abi_contract::json()
 }
+
+#[cfg(test)]
+mod simple_text_tests;
 
 #[cfg(test)]
 mod tests {
@@ -918,15 +1110,171 @@ mod tests {
         assert_eq!(registry.dispose_font(1), STATUS_FONT_MISSING);
     }
 
+    /// Shapes `text` as one Latin run through the registry and returns each glyph's advance.
+    fn latin_advances(
+        registry: &mut ShaperRegistry,
+        font_handle: u32,
+        text: &str,
+        features: &[FeatureRecord],
+    ) -> Vec<i32> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let run = ShapeRunRef {
+            text_start: 0,
+            text_end: u32::try_from(units.len()).unwrap(),
+            script: u32::from_be_bytes(*b"Latn"),
+            language: None,
+            features,
+            direction: 0,
+            cluster_level: 0,
+            flags: 0,
+        };
+        registry
+            .with_shaped_run(font_handle, &units, run, |glyphs| {
+                Ok(glyphs
+                    .glyph_positions()
+                    .iter()
+                    .map(|position| position.x_advance)
+                    .collect())
+            })
+            .expect("fixture text shapes")
+    }
+
+    // HarfRust reaches the legacy OpenType `kern` table through its AAT cache. The in-tree fork
+    // is built without AAT, and these two fonts have no GPOS, so the kerned advances below exist
+    // only if that path survived. The parity suite in `vendor/harfrust-parity` compares every
+    // pair against the unforked release; this pins the product's own entry point.
     #[test]
-    fn utf16_decoder_preserves_absolute_clusters_and_replaces_unpaired_surrogates() {
+    fn legacy_kern_table_kerns_fonts_without_gpos() {
+        const CHERRY_CREAM_SODA: &[u8] = include_bytes!(
+            "../../../../../vendor/harfrust-parity/fonts/cherry-cream-soda/CherryCreamSoda-Regular.ttf"
+        );
+        const SYNCOPATE_KERN_ONLY: &[u8] = include_bytes!(
+            "../../../../../vendor/harfrust-parity/fonts/syncopate/Syncopate-Regular-kernonly-SYNTH.ttf"
+        );
+        let kerning_off = [FeatureRecord {
+            tag: u32::from_be_bytes(*b"kern"),
+            value: 0,
+            start: 0,
+            end: u32::MAX,
+        }];
+        for (handle, sfnt, glyph_count, kerned, unkerned) in [
+            // Advances recorded from the crates.io HarfRust 0.12.0 release, before the fork.
+            (
+                1,
+                CHERRY_CREAM_SODA,
+                228_usize,
+                [860, 772, 634, 728],
+                [860, 731, 614, 748],
+            ),
+            (
+                2,
+                SYNCOPATE_KERN_ONLY,
+                370,
+                [1603, 1614, 1431, 1995],
+                [1665, 1675, 1452, 2015],
+            ),
+        ] {
+            let mut registry = ShaperRegistry::default();
+            let extents = alloc::vec![0u8; glyph_count * 8];
+            let availability = alloc::vec![0u8; glyph_count.div_ceil(8)];
+            assert_eq!(
+                registry.register_font(handle, sfnt, &extents, &availability, 0, 0),
+                STATUS_OK
+            );
+            assert_eq!(latin_advances(&mut registry, handle, "AVTo", &[]), kerned);
+            assert_eq!(
+                latin_advances(&mut registry, handle, "AVTo", &kerning_off),
+                unkerned
+            );
+        }
+    }
+
+    #[test]
+    fn utf16_item_shaping_replaces_unpaired_surrogates() {
         let text = [b'A' as u16, 0xd83d, 0xde00, 0xd800, b'B' as u16];
         let mut buffer = UnicodeBuffer::new();
         add_utf16_range(&mut buffer, &text, 1, 5).unwrap();
         assert_eq!(buffer.len(), 3);
+        let mut decoded = Vec::new();
+        decode_context_range_into(&text, 1, 5, ContextDirection::After, &mut decoded).unwrap();
+        assert_eq!(decoded, [0x1f600, 0xfffd, 0x42]);
+    }
+
+    #[test]
+    fn context_decoder_matches_utf16_and_caps_both_directions_at_five_scalars() {
+        fn assert_contexts_match(text: &[u16]) {
+            for start in 0..=text.len() {
+                for end in start..=text.len() {
+                    let units = &text[start..end];
+                    let expected = core::char::decode_utf16(units.iter().copied())
+                        .map(|decoded| decoded.unwrap_or(char::REPLACEMENT_CHARACTER) as u32)
+                        .collect::<Vec<_>>();
+                    for direction in [ContextDirection::Before, ContextDirection::After] {
+                        let mut expected = expected.clone();
+                        match direction {
+                            ContextDirection::Before => expected.reverse(),
+                            ContextDirection::After => {}
+                        }
+                        expected.truncate(HARFRUST_CONTEXT_LIMIT);
+                        let mut decoded = Vec::new();
+                        decode_context_range_into(
+                            text,
+                            u32::try_from(start).unwrap(),
+                            u32::try_from(end).unwrap(),
+                            direction,
+                            &mut decoded,
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            decoded, expected,
+                            "text={text:?}, range={start}..{end}, direction={direction:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        let alphabet = [0x0041, 0xd83d, 0xde00];
+        for length in 0usize..=6 {
+            for encoded in 0..alphabet.len().pow(length as u32) {
+                let mut value = encoded;
+                let mut text = Vec::with_capacity(length);
+                for _ in 0..length {
+                    text.push(alphabet[value % alphabet.len()]);
+                    value /= alphabet.len();
+                }
+                assert_contexts_match(&text);
+            }
+        }
+
+        let mut long = alloc::vec![0x0041; 128];
+        long.extend([0xd83d, 0xde00]);
+        let mut decoded = Vec::new();
+        decode_context_range_into(
+            &long,
+            0,
+            u32::try_from(long.len()).unwrap(),
+            ContextDirection::Before,
+            &mut decoded,
+        )
+        .unwrap();
+        assert_eq!(decoded, [0x1f600, 0x41, 0x41, 0x41, 0x41]);
+        assert_eq!(decoded.len(), HARFRUST_CONTEXT_LIMIT);
+
+        decode_context_range_into(
+            &long,
+            0,
+            u32::try_from(long.len()).unwrap(),
+            ContextDirection::After,
+            &mut decoded,
+        )
+        .unwrap();
+        assert_eq!(decoded, [0x41_u32; HARFRUST_CONTEXT_LIMIT]);
+        assert_eq!(decoded.len(), HARFRUST_CONTEXT_LIMIT);
+
         assert_eq!(
-            decode_utf16_range(&text, 1, 5).unwrap(),
-            [0x1f600, 0xfffd, 0x42]
+            decode_context_range_into(&long, 0, u32::MAX, ContextDirection::After, &mut decoded),
+            Err(STATUS_INVALID_REQUEST)
         );
     }
 

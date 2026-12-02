@@ -28,16 +28,26 @@ sources:
   - id: 'fragment-relative-reflow'
     resource: '../planning/fragment-relative-reflow.md'
     title: 'Fragment-relative reflow and LayoutRun placement'
+  - id: publication-frontier
+    resource: ../planning/publication-frontier.md
+    title: Compact publication frontier checkpoint and task tracker
   - id: 'release-0-2-tracker'
     resource: 'https://github.com/pmndrs/glyph/issues/253'
     title: '0.2.0 release integration and evidence tracker'
 
 generated:
   by: openai-codex/gpt-6
-  at: '2026-10-10T23:36:28Z'
+  at: '2026-10-12T11:22:21Z'
 ---
 
 # Canonical implementation roadmap
+
+## Current held implementation wave
+
+The [retained preparation/publication decision](../planning/decisions/retained-prepare-publish.md) and
+[compact tracker](../planning/publication-frontier.md) define the current work: finish one Rust preparation pipeline,
+reuse it for synchronous queries and independent copies, then publish dirty renderer data without relayout.
+Validate each slice and the integrated candidate. Ropes remain unmerged and no release/tag/demo merge is authorized.
 
 This is the only active execution order.
 
@@ -68,18 +78,17 @@ performance parity are established, with remaining Xi rope integration and #247 
 Do not land the unvalidated preparation/rope branches to satisfy the release date. [#299](https://github.com/pmndrs/glyph/pull/299)
 supersedes [#240](https://github.com/pmndrs/glyph/pull/240): synchronous placement reads and `split()` query current desired
 layout without publishing the source batch. Public signatures remain unchanged. #299 merged as `9022bb40` after
-review, all five CI jobs and eight-block glyph Labs passed (2 faster, 0 slower, 10 neutral, 0 excluded); #240's
-publish-on-read implementation remains held. This bounded follow-up does
-not close #247's edit-sized publication frontier.
+review, all five CI jobs and eight-block glyph Labs passed (2 faster, 0 slower, 10 neutral, 0 excluded); #240 was closed as superseded. The edit-sized publication frontier remains open for 0.3.0.
 
 - [x] Land manual batch visibility validation and package-owned breaking-change migration guidance (#284, #281).
 - [x] Pass full CI for merged runtime checkpoint `8122d97e`, including browser/packed-consumer checks and full Labs (run 37997996053).
-- [ ] Reconcile release-wide performance against published 0.1.0. A fresh full comparison against the frozen merged-main `9022bb40` CI package is running, alongside the full release source review. The supplemental four-block full comparison against pre-query main `30391d02` reports 56 faster, 3 slower, 43 neutral and 2 timing-mode exclusions, with no correctness errors. Median workload p50 moves from 2.560 to 2.085 ms; workloads above 3 ms fall from 48 to 41. Remaining slowdowns add 43–51 µs each; baseline clock drift is 8.3%. This is broad improvement, not strict every-case parity. The [complete report](https://github.com/pmndrs/glyph/issues/253#issuecomment-6101717975) preserves all timings and exclusions.
+- [ ] Reconcile release-wide performance against published 0.1.0 at merged main `4e25a96a`. The completed historical four-block `9022bb40` run had 53 faster, 4 slower, 47 neutral and 2 clock-confounded workloads. Current-main correctness, visual and comparison evidence remains open in the release audit. [Historical Labs report](https://github.com/pmndrs/glyph/issues/253#issuecomment-6103523441). [Release tracker](https://github.com/pmndrs/glyph/issues/253).
 - [x] Land complete merged-feature release notes (#288, main `653d7969`).
 - [ ] Prepare and validate the 0.2.0 manifest and release package after the performance cut is accepted.
 - [ ] Obtain explicit authorization and publish only after the release gates pass. Pushing a stable `v0.2.0` tag invokes npm publication; do not push that tag as a preparation step.
 
-The [release tracker](https://github.com/pmndrs/glyph/issues/253) carries exact-head CI/Labs evidence and exclusions.
+Keep generated release reports in ignored output directories. Use the release tracker to record exact-head CI/Labs
+evidence, exclusions, and links to archived reports. [Release tracker](https://github.com/pmndrs/glyph/issues/253).
 Rope implementation continues in parallel through the existing preparation/publication design, preserving synchronous
 reads, assignment ergonomics and cold/full correctness oracles. Automatic off-screen culling, variable fonts and
 bindless remain deferred.
@@ -276,7 +285,7 @@ Item 1.2 is closed. Item 1.3 is now the active dependency; it replaces local/con
 - [x] The package real-font E2E is mandatory and verifies fixture identity before invoking the compiled Wasm package.
 - [x] The shared interactive/headless baker target defaults to the canonical bytes and produces deterministic GLB output; local upload remains an explicit override.
 - [x] The UTF-16 corpus covers kerning and ligature toggles, decomposed marks, supplementary decode, variation selectors, spaces, and explicit newline.
-- [x] Repository commands generate HarfRust 0.12.0 and HarfBuzz 13.0.0 JSON oracles and refuse incompatible engine inputs.
+- [x] Repository commands generate HarfRust 0.12.0 and HarfBuzz 13.0.0 JSON oracles and refuse incompatible engine inputs. The HarfBuzz oracles are frozen data since 2026-11-24; their generator was removed with the HarfBuzz tools ([decision](../planning/decisions/remove-harfbuzz-tools.md)).
 - [x] A differential test proves core shaping equality and fixes the exact unsafe-to-concat flag-delta inventory.
 - [x] The deterministic HTML/CSS reference records exact font/text/style/viewport/browser inputs and a hashed PNG.
 - [x] Pin the remaining bitmap, paragraph, GLB, malformed-input, GPU-readback, maximum-cardinality, and empty identity contract fixtures.
@@ -358,7 +367,7 @@ Item 2.3 is closed. Exact goldens bind split, combined-embedded, combined-extern
 - [x] `bakeProject` consumes the canonical static discovery report, groups and deduplicates one source deterministically, and dynamically imports only each already-verified ESM baker entry.
 - [x] Project discovery uses Oxc parsing, scopes, and resolution without a consumer TypeScript compiler; isolated tarball installation proves actual CLI baking and application-module non-execution.
 - [x] The thin native-ESM `glyph bake` command covers conventional project defaults, repeatable entry/asset-root options, mirrored output roots, human output, JSON output, command-specific help, malformed arguments, and diagnostic exit status.
-- [x] `glyph glyphs` exposes Unicode mappings and retained `post`/CFF names through pinned `hb-info`, filters exact names, and emits either JSON or a compressed set accepted by `glyph bake --unicodes`; synthetic `gidN` labels are never promoted to semantic names.
+- [x] `glyph glyphs` exposes Unicode mappings and retained `post`/CFF names through the font baker's inspection, filters exact names, and emits either JSON or a compressed set accepted by `glyph bake --unicodes`; synthetic `gidN` labels are never promoted to semantic names.
 - [x] Exact Inter embedded/external goldens, mixed embedded/external raster composition, and repeated project runs prove authoritative byte and output-report determinism.
 - [x] Writes use same-directory exclusive temporary files, file synchronization, atomic rename, cancellation cleanup, source/output overlap checks, unique targets, and single-filename artifact IDs.
 - [x] The completed report records phase and total timing, before/after RSS, explicitly labeled process-lifetime peak RSS, output paths/roles/bytes/hashes, container bytes, and raw/gzip/Brotli transport bytes.
@@ -978,6 +987,11 @@ Windfoil, browser-time JIT, MLIR, GPU shaping, runtime variation axes, and autom
 ### Milestone 11.x — incremental update correctness
 
 Closes the class of defect behind the displaced-record-slot corruption, in dependency order. Each step is verifiable against the gate the previous step establishes; none may regress the incremental fast path, and each carries its own A/B evidence per D-060.
+
+The publication frontier is targeted at 0.3.0. The November ASCII-anchor WIP remains held pending complete-operation
+comparisons across the seven fixed families. The 0.2.0 release has a separate parity gate against published 0.1.0.
+[#247 publication frontier](https://github.com/pmndrs/glyph/issues/247). [Publication frontier history](../planning/publication-frontier.md).
+[Retained assignment design](../planning/retained-text-assignment.md).
 
 - [x] a differential oracle through the packed instanced attributes, covering every edit class that moves a glyph between record slots, on Bitmap, MSDF and Slug (D-261);
 - [x] repack a record slot handed to another glyph identity, and stop narrowing registers for pushed rows that have no prior value;
