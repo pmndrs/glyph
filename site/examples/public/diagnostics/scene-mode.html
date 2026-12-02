@@ -1,0 +1,220 @@
+<!doctype html><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Two live scenes after an in-scene "Run": does each box keep its own picture?</title>
+<style>
+  body {
+    font:
+      14px/1.5 ui-monospace,
+      Menlo,
+      monospace;
+    background: #111;
+    color: #ddd;
+    margin: 1.5rem;
+  }
+  h1 {
+    font-size: 16px;
+  }
+  iframe {
+    width: 100%;
+    height: 1000px;
+    border: 1px solid #555;
+    background: #fff;
+  }
+  button {
+    font: inherit;
+    padding: 4px 10px;
+    margin-right: 8px;
+  }
+  .bad {
+    color: #ff6b6b;
+  }
+  .ok {
+    color: #7bd88f;
+  }
+  pre {
+    white-space: pre-wrap;
+  }
+</style>
+<h1>The introduction's object showcase and physics scenes, live together</h1>
+<p>
+  The frame below is the real introduction page. This page reads both boxes' canvases on every animation frame and
+  counts the frames on which one box held the other's picture. Press <b>Drive it</b> to click an object and then the
+  scene's own "Run" pill, or do it by hand in the frame; the counts keep running either way. If a box flickers on screen
+  while the counts stay 0, the canvases are right and the fault is in how the browser composites them: say so, and press
+  <b>Stop reading</b> to see whether the reading itself changes what you see.
+</p>
+<p id="ua"></p>
+<p>
+  <button id="drive">Drive it</button><button id="toggle">Stop reading</button><button id="copy">Copy report</button>
+</p>
+<pre id="out">loading the page…</pre>
+<iframe id="page" src="/docs/getting-started/introduction" title="The introduction page"></iframe>
+<script type="module">
+  const out = document.getElementById('out');
+  const frameElement = document.getElementById('page');
+  document.getElementById('ua').textContent = navigator.userAgent + ' | dpr ' + devicePixelRatio;
+  const SHOWCASE = '#introduction-object-showcase-proxy';
+  const PHYSICS = '#introduction-physics-proxy';
+  const [W, H] = [64, 36];
+  const scratch = document.createElement('canvas');
+  scratch.width = W;
+  scratch.height = H;
+  const context = scratch.getContext('2d', { willReadFrequently: true });
+  const read = (proxy) => {
+    const canvas = proxy.shadowRoot?.querySelector('canvas');
+    if (!canvas || canvas.width === 0) return undefined;
+    context.clearRect(0, 0, W, H);
+    context.drawImage(canvas, 0, 0, W, H);
+    const pixels = context.getImageData(0, 0, W, H).data;
+    const luma = new Float32Array(W * H);
+    let ink = 0;
+    for (let index = 0; index < luma.length; index += 1) {
+      luma[index] = 0.2126 * pixels[4 * index] + 0.7152 * pixels[4 * index + 1] + 0.0722 * pixels[4 * index + 2];
+      if (Math.max(pixels[4 * index], pixels[4 * index + 1], pixels[4 * index + 2]) > 48) ink += 1;
+    }
+    return ink === 0 ? undefined : luma;
+  };
+  const distance = (a, b) => {
+    let sum = 0;
+    for (let index = 0; index < a.length; index += 1) sum += Math.abs(a[index] - b[index]);
+    return sum / a.length;
+  };
+  const raf = (view) => new Promise((next) => view.requestAnimationFrame(next));
+  const until = async (view, test) => {
+    while (!test()) await raf(view);
+  };
+
+  const report = {
+    reading: true,
+    frames: 0,
+    showcaseHeldPhysics: 0,
+    physicsHeldShowcase: 0,
+    showcaseTurns: 0,
+    physicsTurns: 0,
+    longFrames: 0,
+    states: '',
+    scenes: '',
+    mounts: '',
+    frame: '',
+    backend: '',
+    steps: [],
+  };
+  const render = () => {
+    const wrong = report.showcaseHeldPhysics + report.physicsHeldShowcase + report.showcaseTurns + report.physicsTurns;
+    out.className = report.frames === 0 ? '' : wrong === 0 ? 'ok' : 'bad';
+    out.textContent = 'RESULT ' + JSON.stringify(report, null, 1);
+    window.__result = report;
+  };
+
+  await new Promise((loaded) => frameElement.addEventListener('load', loaded, { once: true }));
+  const view = frameElement.contentWindow;
+  const page = frameElement.contentDocument;
+  await until(
+    view,
+    () => page.querySelector(SHOWCASE) && page.querySelector(PHYSICS) && page.querySelector('glyph-explainer-root'),
+  );
+  const showcase = page.querySelector(SHOWCASE);
+  const physics = page.querySelector(PHYSICS);
+  const root = page.querySelector('glyph-explainer-root');
+  {
+    const top = showcase.getBoundingClientRect().top;
+    const bottom = physics.getBoundingClientRect().bottom;
+    view.scrollBy(0, (top + bottom) / 2 - view.innerHeight / 2);
+  }
+  out.textContent = 'waiting for both scenes to go live…';
+  await until(
+    view,
+    () => showcase.getAttribute('data-glyph-state') === 'live' && physics.getAttribute('data-glyph-state') === 'live',
+  );
+
+  // Every animation frame: what each box holds, against what the other holds now and held a frame ago.
+  const history = { showcase: [], physics: [] };
+  const turns = (list, sample) => {
+    const [twoBefore, before] = list.length === 2 ? list : [undefined, list.at(-1)];
+    if (before === undefined || twoBefore === undefined) return false;
+    const step = distance(sample, before);
+    return step > 0.3 && distance(sample, twoBefore) < step * 0.25;
+  };
+  let previousAt = performance.now();
+  const watch = async () => {
+    for (;;) {
+      await raf(view);
+      const now = performance.now();
+      if (now - previousAt > 34) report.longFrames += 1;
+      previousAt = now;
+      report.states = `${showcase.getAttribute('data-glyph-state')}, ${physics.getAttribute('data-glyph-state')}`;
+      report.scenes = `${showcase.frameScene}, ${physics.frameScene}`;
+      report.mounts = root.getAttribute('data-glyph-mounts');
+      report.frame = root.getAttribute('data-glyph-frame');
+      report.backend = root.getAttribute('data-glyph-backend');
+      if (report.reading) {
+        const [a, b] = [read(showcase), read(physics)];
+        report.frames += 1;
+        if (a && b) {
+          if ([b, ...history.physics].some((theirs) => distance(a, theirs) < 2)) report.showcaseHeldPhysics += 1;
+          if ([a, ...history.showcase].some((theirs) => distance(b, theirs) < 2)) report.physicsHeldShowcase += 1;
+          if (turns(history.showcase, a)) report.showcaseTurns += 1;
+          if (turns(history.physics, b)) report.physicsTurns += 1;
+          history.showcase = [...history.showcase, a].slice(-2);
+          history.physics = [...history.physics, b].slice(-2);
+        }
+      }
+      if (report.frames % 15 === 0) render();
+    }
+  };
+  void watch();
+
+  const press = async (x, y) => {
+    const box = showcase.getBoundingClientRect();
+    const point = root.mapProxyPoint(showcase, { x: x * box.width, y: y * box.height });
+    const target = { proxyId: showcase.id };
+    const input = (type, buttons) => root.sendInput({ type, buttons, pointerId: 1, value: 'mouse', ...point }, target);
+    input('pointermove', 0);
+    input('pointerdown', 1);
+    await raf(view);
+    await raf(view);
+    input('pointerup', 0);
+  };
+  const frames = async (count) => {
+    for (let frame = 0; frame < count; frame += 1) await raf(view);
+  };
+  document.getElementById('drive').addEventListener('click', async () => {
+    // An object is where the picture is most saturated; search a coarse grid of the box for the click that opens
+    // the panel, then press the "Run" pill where `object-showcase/ui-layout.ts` puts it.
+    const before = read(showcase);
+    let opened = false;
+    for (const [x, y] of [
+      [0.5, 0.62],
+      [0.42, 0.55],
+      [0.6, 0.7],
+      [0.5, 0.5],
+      [0.35, 0.6],
+      [0.65, 0.6],
+    ]) {
+      await press(x, y);
+      await frames(120);
+      const after = read(showcase);
+      if (before && after && distance(before, after) > 8) {
+        opened = true;
+        report.steps.push(`object clicked at ${x}, ${y}`);
+        break;
+      }
+    }
+    if (!opened) {
+      report.steps.push('no click opened the panel; click an object and "Run" by hand');
+      return render();
+    }
+    const box = showcase.getBoundingClientRect();
+    await press((box.width - 30 - 48) / box.width, (box.height - 30 - 17) / box.height);
+    report.steps.push(`"Run" pressed at frame ${report.frames}`);
+    render();
+  });
+  document.getElementById('toggle').addEventListener('click', (event) => {
+    report.reading = !report.reading;
+    event.target.textContent = report.reading ? 'Stop reading' : 'Read again';
+    report.steps.push(`${report.reading ? 'reading' : 'not reading'} from frame ${report.frames}`);
+    render();
+  });
+  document.getElementById('copy').addEventListener('click', () => {
+    void navigator.clipboard?.writeText(`${navigator.userAgent}\n${JSON.stringify(report)}`);
+  });
+</script>

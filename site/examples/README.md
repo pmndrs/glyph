@@ -51,11 +51,14 @@ inside the one they have. Both have to work, so nothing is registered once at lo
   nearest the viewport centre hold the leases, and a holder keeps its lease until another proxy is nearer by a fifth
   of the viewport: without that margin a page resting where two are equally far trades the lease on every pixel of
   movement and mounts a scene each time. The proxy the reader last acted on keeps a lease while it is in view.
-- **Frames.** The host renders every live scene of a root into one shared surface, one after another. A proxy
-  copies its frame into its own canvas, and draws it only under the ticket it issued for its current lease and
-  scene, so a frame rendered for another proxy, another scene or an earlier lease is never shown.
-  `/examples/diagnostics/shared-surface.html` tests the presentation itself in the browser that opens it: two
-  colours through one shared WebGPU surface, three ways, three schedules, both canvases read back.
+- **Frames.** The host renders every live scene of a root into one shared surface, one after another in one
+  animation-frame task. Each frame is taken off the surface by transfer and becomes the contents of its proxy's
+  `bitmaprenderer` canvas, so no pixel is copied on the way to the page. A proxy takes a frame only under the
+  ticket it issued for its current lease and scene, so a frame rendered for another proxy, another scene or an
+  earlier lease is never shown. Two pages test this in the browser that opens them:
+  `/examples/diagnostics/shared-surface.html` puts two colours through one shared WebGPU surface, three ways on
+  three schedules, and reads both canvases back; `/examples/diagnostics/scene-mode.html` frames the introduction,
+  presses the object showcase's own "Run" pill and counts the frames on which either box held the other's picture.
 - **Where stills live.** An example's is `examples/public/thumbnails/<slug>.webp`, captured at the entry's aspect.
   A scene a docs page owns, such as the introduction's, is in `docs/assets/posters/<set>/`, and its root names that
   base in `posters`. `scripts/posters.test.ts` fails when a proxy or an example has none.
