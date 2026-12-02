@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
 import type { ParityCapture, ParityPerf } from '../src/typegpu-parity-contract.ts';
+import { oppositeCoverage, ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -142,6 +143,7 @@ try {
     `${row(['scene', 'lit px', 'GPU ms', 'vs Three: differ', 'over', 'max', 'lost', 'vs capture: differ', 'over', 'max', 'lost'])}\n`,
   );
   process.stdout.write(`${row(Array.from({ length: 11 }, () => '---'))}\n`);
+  let msdfRowEnd: Uint8Array | undefined;
   for (const scene of scenes) {
     if (selected !== undefined && !selected.includes(scene)) continue;
     const capture: ParityCapture = await page.evaluate(
@@ -194,6 +196,14 @@ try {
     if (process.argv.includes('--where')) {
       for (const at of threeDifference?.where ?? []) process.stdout.write(`    Three   ${at}\n`);
       for (const at of baselineDifference?.where ?? []) process.stdout.write(`    capture ${at}\n`);
+    }
+    if (scene === 'msdf-row-end') msdfRowEnd = candidate;
+    if (scene === 'slug-row-end' && msdfRowEnd !== undefined) {
+      const count = oppositeCoverage(candidate, msdfRowEnd);
+      process.stdout.write(`    TypeGPU Slug against TypeGPU MSDF: ${String(count)} opposite pixels\n`);
+      if (count > ROW_END_OPPOSITE_PIXELS) {
+        failures.push(`${scene}: Slug and MSDF disagree on ${String(count)} whole pixels`);
+      }
     }
     if (lit < 100) failures.push(`${scene}: the TypeGPU renderer drew ${String(lit)} lit pixels`);
     // Every scene, Bitmap included, is held to Three with no pixel over the tolerance.

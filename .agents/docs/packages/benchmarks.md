@@ -467,7 +467,7 @@ unless it carries one `benchmark:<suite>` label. `benchmark:full` overrides focu
 benchmark labels are rejected as ambiguous. A push to `main` runs `full` on the candidate alone: the canary release
 published for that same push would otherwise be installed as its own baseline. Manual dispatch exposes the same suite
 choice and compares with the canary. Available focused suites are `layout`, `measure`, `glyphs`, `publication`, `spans`,
-`batch`, `style`, `reflow`, `stress`, `cold`, and `edit`; `spans` isolates the 1,000-label trailing-span mutation, while
+`batch`, `style`, `reflow`, `stress`, `cold`, `edit`, and the standalone `adapters`; `spans` isolates the 1,000-label trailing-span mutation, while
 `edit` types one character into a long Inter or Fredoka paragraph and measures it or publishes a frame.
 The `assignment` suite isolates one 18,432-unit paragraph with 8,192 alternating paint spans. The same declaration helper now runs both Inter and authenticated DotGothic16 fonts; the six original names remain unchanged and six monospaced rows are added. Font loading and scene input generation remain outside timed full assignments. The mono fixture declares both authenticated strikes16/32; partial16-only configuration does not match its baked raster key. It compares unchanged,
 scattered-character, and broad-character full assignments in paired setter-plus-immediate-measurement and
@@ -484,13 +484,42 @@ in the retained report. New shared-material rows improve by7.88ms preparation an
 establish release-wide parity or frame rate.
 `full` does not run browser observations, native/Worker profiles, or correctness and release gates.
 
+The standalone `adapters` suite (`benchmark:adapters`, or `--suite adapters`) times the React, Vue and TypeGPU adapters
+through their public entries from the installed artifact. `full` names every bench file except those carrying the
+`@adapters` tag, so main-branch runs and the 220-identity full coverage check are unchanged. For this suite the runner
+adds React Three Fiber and `@react-three/test-renderer` 10.0.0-alpha.6, Vue 3.5.42, Tres 5.8.3 and happy-dom 20.14.0 to
+each consumer (the versions `benches` pins; a workflow test holds them equal), and installs the same artifact a second
+time beside Fiber 9.7.0 and test renderer 9.1.1, the declared Fiber 9 minimum, passed as
+`GLYPH_LABS_FIBER_V9_PACKAGE_ROOT`. Every consumer receives a one-line `labs-consumer-import.mjs`, so a bench imports
+`@pmndrs/glyph/react`, `vue` and the peers with Node's ESM conditions and the package `exports` map, as an application
+would; no adapter row reads `dist/` paths. Both lockfiles are preserved in the report.
+
+Four adapters run the same rows: React under Fiber 10.0.0-alpha.6 and under 9.7.0 (React 19.2.8 for both, through the
+test renderer with `frameloop: 'never'` and memoized label components, as Vue's are), Vue through a real `TresCanvas` in happy-dom with a stub renderer, and TypeGPU
+through `defineTypeGpuConfig` on the publication suite's recording root. Labs runs in Node, so no row touches a WebGPU
+device: TypeGPU rows measure CPU adapter and publication work, and React and Vue rows publish each commit with one
+explicit Three frame (`updateMatrixWorld` plus the scene render hooks) instead of a real renderer. The test renderer's
+mock calls `scene.onBeforeRender` without `onAfterRender`, so its frame loop is never advanced. Rows: mount 100 labels
+with a freshly loaded font (tagged `@adapters-cold`; Wasm initialization is a process singleton and stays outside
+timing), edit one label's text among 100, change one label's font size among 100, reflow one paragraph by width,
+mount and unmount 10 labels beside 100, edit one label's text among 1,000, and either re-render 1,000 formatted labels
+with equal fresh props (React and Vue) or move 1,000 labels by position only (TypeGPU). Each steady row renders both
+states in setup, requires them to differ in glyph count, height or line count, requires every timed call to advance
+the changed label's committed revision (or the TypeGPU publication count), and compares the final scene with the
+recorded expectation. Cold and churn rows check every call's mounted-text count and drawn glyphs. The re-render row
+checks that all 1,000 label components rendered on every call and that the candidate republished nothing; the
+position row requires 1,000 position writes per call and, for the candidate, no publication. Only APIs present in
+0.1.0, main and the 0.2.0 candidate are used (`split`, `onError`, `onLayout` and canvas `gl`/`renderer` props are not
+exercised), so no version shim is needed. A missing consumer variable fails the row instead of skipping it.
+
 The `publication` suite includes 1,000 retained labels receiving equivalent style, layout, and constraint snapshots.
 It uses the installed package's Three instance through the shared fixture, warms the update before timing, and checks
 glyph identities/positions and realized draw counts afterward. It also measures position-only updates of 1,000 TypeGPU
 labels through a recording host: CPU adapter and publication work, not GPU execution. Artifact role is passed to the
-workloads so older canaries may publish while the candidate must keep semantic publication idle. Framework workloads
-measure equivalent formatted flow updates at the shared Three normalization boundary and Vue's installed snapshot
-helper; they do not time React component rendering. Warm setup and untimed glyph checks guard the formatted flow case.
+workloads so older canaries may publish while the candidate must keep semantic publication idle. One framework-shaped
+workload remains here: equivalent formatted flow updates at the shared Three normalization boundary, guarded by warm
+setup and untimed glyph checks. The rows that imported `dist/vue/internal/*` and `dist/formatted-text.js` (Vue
+snapshot reuse and framework span binding) are retired; the `adapters` suite times those paths through public entries.
 The trailing-span oracle inspects the realized scene after timing, including text and glyph counts, borrowed positions,
 draw topology, and the selected red or blue Bitmap paint lane. `benchmark:publication-profile` runs that same installed-
 artifact workload with separate set/stage and commit timings plus V8 CPU and sampled-heap profiles.
@@ -954,9 +983,9 @@ The package-size lane measures the item 8.1 MTSDF kernel separately from the cov
 
 Inter and Amiri retain their established roles. A pinned static Noto Sans Devanagari face adds the Indic lane without weakening the baker's explicit variable-font rejection. Advanced Shaping recommends a script-appropriate font for each case but exposes every baked fixture so a human can inspect coverage failures instead of having the selection silently locked. The CJK default is a frozen HarfBuzz 13 subset of the authored Noto Sans CJK JP case; DotGothic16 remains available and explicitly labeled as pixel style. The subset is showcase evidence, not an answer to complete CJK distribution: the full 65,535-glyph Noto face remains the authoritative shaping/paragraph oracle and Milestone 13 owns chunked raster paging.
 
-The Japanese showcase subset and the `harfbuzz.json` shaping references are frozen HarfBuzz 13.0.0 output; the repository no longer provisions, builds, or runs any HarfBuzz command-line tool, and CI downloads none. `fixture:japanese-showcase:check` authenticates the committed subset rather than rebuilding it: font size, SHA-256 and source fingerprint against its manifest, license against the source license, the full Noto source against `derivedFrom`, and the Advanced Shaping corpus against `corpusSha256`, so a corpus change fails with a note that the subset cannot be regenerated in-repo. The baker's own Skera preparation is no substitute: it has no CFF subsetter, and preparing the same 74 code points from Noto Sans CJK JP yields 15,986,844 bytes against the committed 38,092. The `benches/fixtures/shaping/*/harfbuzz.json` files can no longer be regenerated in-repo either; `src/benchmark/fixtures.test.ts` still compares them statically with the HarfRust references, and the paragraph contracts keep them as `independentOracle` pointers that `fixture:paragraph-contracts:check` authenticates. [Decision](../planning/decisions/remove-harfbuzz-tools.md).
+The Japanese showcase subset and the `harfbuzz.json` shaping references are frozen HarfBuzz 13.0.0 output; the repository no longer provisions, builds, or runs any HarfBuzz command-line tool, and CI downloads none. `fixture:japanese-showcase:check` authenticates the committed subset rather than rebuilding it: font size, SHA-256 and source fingerprint against its manifest, license against the source license, the full Noto source against `derivedFrom`, and the Advanced Shaping corpus against `corpusSha256`, so a corpus change fails with a note that the subset cannot be regenerated in-repo. The baker's own preparation subsets the same 74 code points from Noto Sans CJK JP to the same 155 glyphs in 37,440 bytes against the committed 38,092 ([decision](../planning/decisions/cff-subset-outline-table.md)), but as a different file, so the fixture stays frozen. The `benches/fixtures/shaping/*/harfbuzz.json` files can no longer be regenerated in-repo either; `src/benchmark/fixtures.test.ts` still compares them statically with the HarfRust references, and the paragraph contracts keep them as `independentOracle` pointers that `fixture:paragraph-contracts:check` authenticates. [Decision](../planning/decisions/remove-harfbuzz-tools.md).
 
-Cross-renderer pixel checks use Three on WebGPU as the reference, at the same 832×600 camera and fixtures and a default channel tolerance of 8/255. `benchmark:typegpu-parity` compares direct TypeGPU with Three for 15 MSDF scenes, 5 Slug scenes and the Bitmap scene with no pixel allowed over the tolerance, plus saved captures under `render-reference/typegpu-start` for nine MSDF scenes and Bitmap; a pixel may leave its capture only towards Three. The Bitmap scene equals Three exactly since 2026-11-25, when the TypeGPU Bitmap read changed from a nearest-texel load to the linear sample Three makes (it had differed in 29,588 pixels over 8/255); its capture still records the nearest-texel output. `benchmark:pixi3d-parity` compares PixiJS 3D on WebGPU and WebGL2 with Three for 10 MSDF, 9 Slug and 8 Bitmap scenes, with budgets only where a difference is intended (0.05% for Three's trimmed MSDF effect quads and WebGL Slug edges, 2% for WebGL Bitmap edges). No harness compares TypeGPU with PixiJS 3D directly, Three on WebGL2 is never a reference, and CI runs neither harness; CI's `benchmark:v1-bitmap` renders Three only.
+Cross-renderer pixel checks use Three on WebGPU as the reference, at the same 832×600 camera and fixtures and a default channel tolerance of 8/255. `benchmark:typegpu-parity` compares direct TypeGPU with Three for 16 MSDF scenes, 6 Slug scenes and the Bitmap scene with no pixel allowed over the tolerance, plus saved captures under `render-reference/typegpu-start` for nine MSDF scenes and Bitmap; a pixel may leave its capture only towards Three. The Bitmap scene equals Three exactly since 2026-11-25, when the TypeGPU Bitmap read changed from a nearest-texel load to the linear sample Three makes (it had differed in 29,588 pixels over 8/255); its capture still records the nearest-texel output. `benchmark:pixi3d-parity` compares PixiJS 3D on WebGPU and WebGL2 with Three for 11 MSDF, 10 Slug and 11 Bitmap scenes, with budgets only where a difference is intended (0.05% for Three's trimmed MSDF effect quads and WebGL Slug edges, 2% for WebGL Bitmap edges). No harness compares TypeGPU with PixiJS 3D directly, Three on WebGL2 is never a reference, and CI runs neither harness; CI's `benchmark:v1-bitmap` renders Three only. Both parity harnesses and the v1 Slug proof also hold Slug to MSDF on Inter glyphs whose curve end point is the last texel of a curve row (`src/row-end-coverage.ts`): at most 16 pixels may be lit by only one technique, against a measured 0 or 1 and 6,416 (200 px) or 655 (96 px) when those curves end at the glyph origin.
 
 The browser product also carries the React 19 subpath proofs. A shared registry target mounts public nested `<Text>` through a real React Three Fiber root backed by `WebGPURenderer`, retains one forwarded core object through width reflow and canonical restoration, matches pinned natural/narrow paragraph oracles, verifies two span paints in one draw, and submits a real renderer frame over three deterministic samples. Teardown explicitly disposes that retained paragraph before its target-owned font because R3F defers ordinary host disposal to idle priority; the later host disposal is idempotent. The live pending-resource probe intercepts the exact composed Inter request behind a manually released promise, observes the Suspense fallback before publication, releases the request without a timer, then proves the registered font key and all 2,937 glyphs before deterministic cleanup. The test renderer remains confined to package integration evidence and does not enter the product registry or application dependencies.
 
@@ -1077,7 +1106,7 @@ Browser frame, GPU, and input-latency observations remain Vitexec or Playwright 
 conformance remain deterministic gates rather than timing benchmarks.
 
 The installed-package publication suite includes warm retained-label normalization, framework-shaped formatted-flow
-updates, Vue snapshot reuse, TypeGPU position-only updates, and raw trailing-span changes. The batch suite also toggles
+updates, TypeGPU position-only updates, and raw trailing-span changes; framework components are timed by `adapters`. The batch suite also toggles
 one authored boundary containing 1,000 retained labels. Each case warms once before its timed yield and checks its
 semantic result afterward with package-owned counts, encoded bytes,
 borrowed glyph checksums, or draw topology. Compatibility probes and old-canary adapters run once during fixture setup;

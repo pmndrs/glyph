@@ -17,10 +17,27 @@ export const PACKAGE_LABS_SUITES = [
   'bulk-1024-profile',
   'frontier',
   'prepare-spans',
+  'adapters',
   'full',
 ] as const;
 
 export type PackageLabsSuite = (typeof PACKAGE_LABS_SUITES)[number];
+
+/**
+ * Suites that `full` leaves out. The `adapters` suite installs framework peers and a second Fiber v9 consumer, so it
+ * runs only when selected, keeping the main-branch `full` run and its identity count unchanged.
+ */
+export const STANDALONE_PACKAGE_LABS_SUITES = ['adapters'] as const satisfies readonly PackageLabsSuite[];
+
+/**
+ * The bench files `full` runs, as Labs labels relative to its bench directory: every file except those carrying a
+ * standalone suite's tag. Labs selects a file by the tag text it contains, so the same text excludes it here.
+ */
+export function fullSuiteBenchFiles(files: readonly { readonly label: string; readonly source: string }[]): string[] {
+  return files
+    .filter(({ source }) => !STANDALONE_PACKAGE_LABS_SUITES.some((suite) => source.includes(`@${suite}`)))
+    .map(({ label }) => label);
+}
 
 interface PackageLabsEvent {
   readonly eventName: string;

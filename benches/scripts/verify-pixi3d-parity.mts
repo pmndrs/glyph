@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
 import type { Pixi3DBackend, Pixi3DParityCapture } from '../src/pixi3d-parity-contract.ts';
+import { oppositeCoverage, ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -125,6 +126,7 @@ try {
     process.stdout.write(`\nPixiJS 3D on ${backend} against Three on WebGPU\n\n`);
     process.stdout.write(`${row(['scene', 'meshes', 'lit px (Three)', 'over', 'over %', 'max', 'lost', 'budget'])}\n`);
     process.stdout.write(`${row(Array.from({ length: 8 }, () => '---'))}\n`);
+    let msdfRowEnd: Uint8Array | undefined;
     for (const scene of scenes) {
       if (selected !== undefined && !selected.includes(scene)) continue;
       const capture: Pixi3DParityCapture = await page.evaluate(async (name) => {
@@ -156,6 +158,19 @@ try {
             [rgba, capture.width, capture.height] as const,
           );
           await writeFile(resolve(outDirectory, `${scene}.${suffix}.png`), Buffer.from(png, 'base64'));
+        }
+      }
+      if (scene === 'msdf-row-end') msdfRowEnd = decode(capture.three);
+      if (scene === 'slug-row-end' && msdfRowEnd !== undefined) {
+        for (const [name, image] of [
+          [`PixiJS 3D on ${backend}`, pixi],
+          ['Three', decode(capture.three)],
+        ] as const) {
+          const count = oppositeCoverage(image, msdfRowEnd);
+          process.stdout.write(`    ${name} Slug against Three MSDF: ${String(count)} opposite pixels\n`);
+          if (count > ROW_END_OPPOSITE_PIXELS) {
+            failures.push(`${backend} ${scene}: ${name} Slug and MSDF disagree on ${String(count)} whole pixels`);
+          }
         }
       }
       if (difference.lit < 100) failures.push(`${scene}: Three lit only ${String(difference.lit)} pixels`);

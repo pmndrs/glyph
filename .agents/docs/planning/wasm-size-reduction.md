@@ -674,6 +674,10 @@ sorts lower to `u64` keys and share the shaper's `[u64]` sort: `tag << 32 | posi
 (`seq` is the position) and the stable tag order of `map_features`, and all six `lookup_map_t` fields pack into 52 bits
 and unpack after the sort (see `vendor/harfrust/GLYPH-FORK.md`; the fork parity tests pass in both configurations).
 
+Reversed on 2026-12-01: `sort_pairs` has its own `(u64, u32)` instantiation again (`+1,178` gzip). Through the shared
+comparator a 9,000-pair sort took about 0.19 ms instead of 0.09 ms, and the Labs row that reorders 1,000 unchanged
+labels sorts every published instance each frame. `sort_pairs_by` keeps the comparator copy for keys that do not lower.
+
 Speed: headline harness, 7 fresh-browser loads per arm, each cut against the one before it, and
 `benchmark:headline-bidi-edit` with 5 rounds per cut. The host carried other lanes (load average 5 to 15) and, during
 the fork-key cut's run, this lane's own oracle gates. No row moved beyond its ranges. The rope cut's first run read

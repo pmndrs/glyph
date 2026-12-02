@@ -179,7 +179,10 @@ decision](../planning/decisions/render-time-errors-throw.md)); no integration ha
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
 one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. A failure the next frame finds again is standing and is not rethrown; Glyph's
+TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
+microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
+left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
 that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
@@ -277,8 +280,10 @@ The release workflow publishes main-branch pushes under npm's `canary` tag. A pu
 publishes under `latest` only when it matches the package manifest version exactly. Both paths build and check the
 package before publishing through the existing npm trusted publisher. Prepare each release's version separately,
 then cut its stable tag from the reviewed commit after CI passes.
-`packages/glyph/CHANGELOG.md` is the hand-authored user-facing release record; its Unreleased section declares the next
-semver target and excludes CI or commit-history narration. The package-owned
+`packages/glyph/CHANGELOG.md` is the hand-authored user-facing release record; each release has one `## <version> — <date>`
+entry, dated when its stable tag is pushed, and excludes CI or commit-history narration. The manifest says `0.2.0`, so
+`main` canaries are named `0.2.0-canary-<sha8>-<yyyymmdd>` (the
+[0.2.0 runbook](../planning/release-0.2.0-runbook.md) covers tagging). The package-owned
 [`MIGRATION-0.2.md`](../../../packages/glyph/MIGRATION-0.2.md) is the task-oriented path from 0.1 to 0.2; it links the
 archived rename commands and keeps deferred API work out of shipped claims.
 
@@ -455,6 +460,28 @@ native TSL only for the writable inter-stage varying and the matrix-compatible d
 compiles the staged Slug graph through Three's WGSL and GLSL node builders and guards unique shared-function declarations,
 both bounded band loops and terminators, and cross-backend builtin compatibility.
 
+A baked curve is the texel a band reference names (start and control point) and the first half of the texel after it
+(end point, which is the next curve's start within a contour). No curve starts on the last texel of a 4,096-texel curve
+row; where a contour continues past that texel, the packer (`rust/slug-core/src/packer.rs`) writes the point the curves
+on either side share into it. Bakes up to 0.1.0 left it zero, so the curve before it ended at the glyph origin and the
+glyph drew with a missing piece or a wedge: about one curve per row, 16 glyphs of full Inter and 19 of Dancing Script.
+`decodeSlugData` copies the point back from the next texel once per glyph, so `SlugBandResidency` and every renderer
+read old artifacts correctly without a rebake. One 0.1.0 case cannot be told apart and is decoded as continued: a
+contour that ends at exactly (0, 0) on a row's last texel with another contour of the glyph after it. Current bakes set
+the unused half of that end texel so it is never zero. The packer tests cover the three row-end cases; the Slug baker
+test zeroes the shared points of a fresh Inter bake and requires the decoded curves to equal the fresh ones;
+`benchmark:v1-bitmap` (both shader sets, WebGPU and WebGL2), `benchmark:typegpu-parity` and `benchmark:pixi3d-parity`
+draw eight affected Inter glyphs through Slug and MSDF and allow 16 pixels lit by only one of them (measured 0 or 1;
+6,416 at 200 px and 655 at 96 px with the repair disabled on a 0.1.0 bake).
+
+A curve page holds the rows the packer writes, sized like the header and reference grids: `grid(texels, 4096)`, so a
+page shorter than one row is a single row as wide as its texels. Bakes up to 0.1.0 rounded a two-texels-per-curve
+estimate up to a power-of-two row count, which left 49% to 69% of each page as zero rows. No reader needs that shape:
+the decoder and validator take any declared size that holds every glyph's span, `SlugBandResidency` reads baked texels
+by linear index, and 0.1.0 uploaded the page as a nearest-sampled texture addressed `(index % width, index / width)`.
+The estimate still assigns glyphs to pages. The packer tests cover empty, one-curve, full-row, one-past-a-row and
+row-end-skip pages; the Slug baker test pads a fresh Inter bake back to 64 rows and requires the same decoded data.
+
 `typegpu`, `@typegpu/three`, and `@typegpu/gl` are optional peers because their runtime identities must be shared with the
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
@@ -483,14 +510,15 @@ Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. 
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4.
 
-`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph, then copies that distribution, source, and focused
-tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
+`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph (`--prebuilt` reuses the checkout's `dist`), then
+copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
-source/declaration fixtures, shader generation, and React lifecycles. V10 checks exercise both the root and `/webgpu`
-entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. The check is
-manual (no CI job runs it); on 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
+job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0) and with
+`--fiber 10.0.0-alpha.6`; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
 `--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
-using Playwright Chromium. The existing lifecycle suite includes the cross-entry host registration regression.
+using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
 Compatibility coverage includes host registration, font leases, retained updates, and WebGPU/WebGL2 rendering
@@ -507,14 +535,24 @@ CLI nor the programmatic `@pmndrs/glyph/bake` path invokes a platform font tool.
 publishes only to temporary storage and compares the complete GLB byte-for-byte with the requested output; a missing
 output (or glyph map) is reported as `STALE_OUTPUT` (`STALE_GLYPH_MAP`) before any bake. The CLI never prompts, and
 0.1.0's no-op `--yes` is gone. Any bake failure, whether from the Node layer or a baker, prints one
-`REASON: message (path)` line and exits 1; an argument error prints its message and the usage and exits 2. Skera 0.5.1 has no CFF/CFF2 subsetter, so a CFF-flavoured source is subset with retained
-glyph IDs and keeps its source `CFF `/`CFF2` table, which stays valid for every retained glyph; the subset carries every
-charstring, and only the rasters shrink to the selection.
+`REASON: message (path)` line and exits 1, and so does a font input the CLI cannot open (`INPUT_UNREADABLE`) or a
+file-system failure on a named output, its sibling temporary file or a directory on the way to it (`OUTPUT_UNWRITABLE`);
+a file-system failure at any other path keeps its stack. An argument error prints its message and the usage and exits 2. Every value-taking option accepts `--name value` or `--name=value`; an inline value is verbatim, so it may start with
+a dash. Skera 0.5.1 has no CFF/CFF2 subsetter, so the baker subsets that table itself
+(`font-baker/src/postscript_outlines.rs`, [decision](../planning/decisions/cff-subset-outline-table.md)): a Unicode
+subset of a CFF-flavoured source holds charstrings only for the glyphs its `cmap` and `GSUB` reach (and the components
+of `seac` composites), renumbered in source order like a TrueType subset. Charstrings are copied, the subroutines they
+call are renumbered and the rest dropped, the charset and FDSelect are rebuilt, and unused strings are emptied; the
+rewritten table is kept only if read-fonts' evaluator reports the same commands, hints and width for every kept glyph,
+and otherwise subroutines keep their numbers and no charstring byte changes. Preparation runs Skera once with retained
+glyph IDs to read back the kept glyphs and once more to renumber them. A table the baker cannot read fails the bake
+with `SUBSETTING_FAILED`; there is no whole-face fallback.
 
 Every bake prepares its source through the same Skera plan, with or without `--unicodes`: a bake without it prepares
-every code point, keeping source glyph IDs and the glyph count, so the original source still rasterizes it. Skera has no
-legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph IDs in a subset and carries the table
-whole; a subset then kerns like a full bake. Every preparation keeps the `.notdef` outline, which hb-subset drops by
+every code point, keeping source glyph IDs, the glyph count and a CFF source's outline table as it is, so the original
+source still rasterizes it. Skera has no legacy `kern` subsetter, so a face with a `kern` table also keeps source glyph
+IDs in a subset and carries the table whole; a subset then kerns like a full bake, and a CFF face's outline table has an
+empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
 The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
 `--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
@@ -3098,14 +3136,14 @@ the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `repl
 `Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
 `BaseMaterial3D`.
 
-Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells; Bitmap
-quads are not snapped to the pixel grid; draw order between overlapping texts is PixiJS 3D's sort, so there is no
+Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
+decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
 ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
 `/shaders/typegpu` graphs import no PixiJS module; the packed-package test installs a PixiJS-only consumer and proves
-the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 27 scenes
+the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.

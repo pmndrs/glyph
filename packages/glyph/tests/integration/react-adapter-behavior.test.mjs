@@ -6,6 +6,7 @@ import { glyph } from '@pmndrs/glyph';
 import { Text as ThreeText, TextGroup as ThreeTextGroup, ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphProvider, Text, TextGroup } from '@pmndrs/glyph/react';
 import { adapterBehavior, adapterFont } from '../support/adapter-behavior.mjs';
+import { renderScene } from '../support/three-render.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.self ??= globalThis;
@@ -210,6 +211,37 @@ test('React: an unmounted canvas hands a shared root back with the frame request
     }
   } finally {
     handle.dispose();
+    font.dispose();
+  }
+});
+
+test('React: text still publishes after the test renderer advances frames it cannot draw', async () => {
+  const font = await adapterFont();
+  let text;
+  const tree = (content) =>
+    createElement(
+      Text,
+      {
+        font: font.face,
+        ref: (value) => {
+          if (value !== null) text = value;
+        },
+      },
+      content,
+    );
+  const renderer = await create(tree('before'), { frameloop: 'demand' });
+  try {
+    let scene = text;
+    while (scene.parent !== null) scene = scene.parent;
+    renderScene(scene);
+    assert.equal(text.commitState().status, 'committed');
+    // Each step is a real `renderer.render` that throws after `Scene.onBeforeRender`: no device backs the canvas.
+    await renderer.advanceFrames(1, 16);
+    await renderer.update(tree('after'));
+    renderScene(scene);
+    assert.equal(text.commitState().status, 'committed', 'an abandoned render does not stop publication');
+  } finally {
+    await renderer.unmount();
     font.dispose();
   }
 });

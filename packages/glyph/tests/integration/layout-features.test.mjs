@@ -218,6 +218,57 @@ test('a default bake of a face too large to prepare keeps it as it is and says s
   );
 });
 
+test('CLI option values bake the same font as the next argument or after =', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-cli-forms-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const separate = join(root, 'separate.font.glb');
+  const inline = join(root, 'inline.font.glb');
+  // `-liga,tnum` starts with a dash, so it must not be read as the next option in either form.
+  const forms = [
+    [
+      separate,
+      [
+        '--input',
+        sourceSerifPath,
+        '--output',
+        separate,
+        '--unicodes',
+        'U+0020-007E',
+        '--layout-features',
+        '-liga,tnum',
+      ],
+    ],
+    [
+      inline,
+      [`--input=${sourceSerifPath}`, `--output=${inline}`, '--unicodes=U+0020-007E', '--layout-features=-liga,tnum'],
+    ],
+  ];
+  const reports = [];
+  for (const [output, argv] of forms) {
+    const io = captureIo();
+    assert.equal(await runCli(['bake', ...argv, '--bitmap=16', '--json'], io.io), 0, io.stderr());
+    reports.push(JSON.parse(io.stdout()));
+    assert.ok((await readFile(output)).byteLength > 0);
+  }
+  assert.ok(reports[0].preparation.droppedLayoutFeatures.includes('liga'), '-liga removed the feature');
+  assert.ok(!reports[0].preparation.droppedLayoutFeatures.includes('tnum'), 'tnum kept the feature');
+  assert.deepEqual(reports[1].preparation, reports[0].preparation);
+  assert.deepEqual(await readFile(inline), await readFile(separate));
+
+  for (const [argv, message] of [
+    [['--input=', '--bitmap', '16'], /^--input requires a value/],
+    [['--input', sourceSerifPath, '--unicodes='], /^--unicodes requires a value/],
+    [['--input', sourceSerifPath, '--layout-features', '--bitmap', '16'], /^--layout-features requires a value/],
+    [['--input', sourceSerifPath, '--json=yes'], /^--json does not take a value/],
+    [['--input', sourceSerifPath, '--msdf=em-size=32,bogus=1'], /^Unknown --msdf setting: bogus/],
+    [['--input', sourceSerifPath, '--input-file=x'], /^Unknown argument: --input-file/],
+  ]) {
+    const io = captureIo();
+    assert.equal(await runCli(['bake', ...argv], io.io), 2, argv.join(' '));
+    assert.match(io.stderr(), message);
+  }
+});
+
 test('malformed, contradictory and shaping-floor selections are input errors', async (t) => {
   for (const [value, message] of [
     ['smcpx', /--layout-features token 0 must be '\*', or a four-character OpenType tag/],

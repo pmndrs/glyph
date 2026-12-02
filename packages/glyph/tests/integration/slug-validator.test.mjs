@@ -126,6 +126,34 @@ test('rejects malformed RGBA16F KTX2 data and nonzero integer-grid tails', async
   await rejectsWithCode(embedded.bytes, 'GPU_BUDGET', { ...context, limits: { maxGpuBytes: 1 } });
 });
 
+test('accepts a curve page of any declared size that holds every glyph curve span', async () => {
+  // The glyph's curve span is five texels. A page holds them in exactly the rows they need, in a single row as wide as
+  // they are, or with zero rows to spare; nothing requires a power-of-two height or a 4,096-texel row.
+  for (const [width, height] of [
+    [4, 2],
+    [5, 1],
+    [4, 3],
+    [2, 3],
+  ]) {
+    const validated = await validateSlugArtifact(makeArtifact(width, height).bytes, context);
+    assert.deepEqual([validated.pages[0].curveWidth, validated.pages[0].curveHeight], [width, height]);
+  }
+});
+
+test('rejects a curve page that cannot hold its glyphs or does not match its texture', async () => {
+  // Four texels cannot hold a five-texel span.
+  await rejectsWithCode(makeArtifact(4, 1).bytes, 'CURVE_RANGE');
+  // In one-texel rows every texel ends a row, where no curve may start.
+  await rejectsWithCode(makeArtifact(1, 5).bytes, 'CURVE_ROW_BOUNDARY');
+  // A declared size the KTX2 image does not have.
+  const taller = structuredClone(embedded.document);
+  taller.extensions.PMNDRS_font_slug.pages[0].curve.height = 3;
+  await rejectsWithCode(buildGlb(taller, embedded.binary), 'KTX2_VARIANT');
+  const empty = structuredClone(embedded.document);
+  empty.extensions.PMNDRS_font_slug.pages[0].curve.height = 0;
+  await rejectsWithCode(buildGlb(empty, embedded.binary), 'SCHEMA_MINIMUM');
+});
+
 async function rejectsWithCode(bytes, code, validationContext = context) {
   await assert.rejects(
     validateSlugArtifact(bytes, validationContext),
@@ -133,9 +161,9 @@ async function rejectsWithCode(bytes, code, validationContext = context) {
   );
 }
 
-function makeArtifact() {
+function makeArtifact(curveWidth = 4, curveHeight = 2) {
   const records = makeRecords();
-  const curve = makeRgba16fKtx2(4, 2, new Uint8Array(64));
+  const curve = makeRgba16fKtx2(curveWidth, curveHeight, new Uint8Array(curveWidth * curveHeight * 8));
   const headers = new Uint8Array(16);
   const headerView = new DataView(headers.buffer);
   headerView.setUint32(0, 1 << 16, true);
@@ -172,8 +200,8 @@ function makeArtifact() {
         pages: [
           {
             curve: {
-              width: 4,
-              height: 2,
+              width: curveWidth,
+              height: curveHeight,
               mipLevelCount: 1,
               colorSpace: 'linear',
               variants: [

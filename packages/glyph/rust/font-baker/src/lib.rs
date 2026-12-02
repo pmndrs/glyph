@@ -17,6 +17,8 @@ mod sfnt;
 #[cfg(feature = "subsetting")]
 mod layout_features;
 #[cfg(feature = "subsetting")]
+mod postscript_outlines;
+#[cfg(feature = "subsetting")]
 mod source_font;
 
 #[cfg(target_arch = "wasm32")]

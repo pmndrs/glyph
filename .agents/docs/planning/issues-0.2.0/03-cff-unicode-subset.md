@@ -15,7 +15,9 @@ generated:
 # Issue 03: `glyph bake --unicodes` loses the outlines of every CFF font
 
 - **Severity:** ship-blocker (CFF sources are documented as supported; CJK fonts, the main reason to subset, are CFF)
-- **Status:** fixed — CFF/CFF2 sources subset with retained glyph IDs and keep their source outline table; Rust and CLI tests cover name-keyed and CID-keyed fonts
+- **Status:** fixed, then superseded by [issue 19](19-cff-subset-packages-whole-font.md): the fix below made CFF subsets
+  bake but kept the whole font in them. Preparation now subsets the outline table and renumbers the glyphs
+  ([decision](../decisions/cff-subset-outline-table.md))
 
 ## What happens
 
@@ -46,11 +48,13 @@ selects no raster (shaping only) does not fail; it silently produces a font with
 4. **Write a CFF subsetter / upgrade skera.** No skera release with one exists at the pinned version; writing one is
    a project of its own.
 
-## Chosen fix
+## Chosen fix (superseded)
 
 Option 3 now, option 4 later. The prepared font is correct for every glyph it keeps; the unsubset charstrings cost
 size (a CJK subset still carries every outline in `CFF `), but rasters only contain the selected glyphs, which is where
-the bake's output size goes. `write-fonts` (already linked through skera) assembles the subset tables plus the source
+the bake's output size goes. That last claim was wrong: the raster bakers draw every retained glyph ID that has an
+outline, so the rasters covered nearly the whole font ([issue 19](19-cff-subset-packages-whole-font.md)); option 4 is
+now in place. `write-fonts` (already linked through skera) assembles the subset tables plus the source
 outline table.
 
 ## Test that will prove it

@@ -12,6 +12,7 @@ import {
   type GlyphSceneInput,
 } from './channel';
 import { advancePooledRoots } from './frame-scheduler';
+import { GlyphFrameGate, type GlyphFrameTicket } from './frame-ticket';
 import { GlyphLeasePolicy, type GlyphActivation } from './lease-policy';
 import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
 import { beginGlyphRender, completeGlyphRender } from './render-readiness';
@@ -52,7 +53,13 @@ type GlyphProxyHandle = HTMLElement & {
   bind(root: GlyphOffscreenRootElement): void;
   channelId: string;
   refreshPoster(): void;
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string): void;
+  admit(scene: string): GlyphFrameTicket;
+  copy(
+    surface: OffscreenCanvas | HTMLCanvasElement,
+    frame: GlyphSurfaceSize,
+    opaque: boolean,
+    ticket: GlyphFrameTicket,
+  ): void;
   releaseFrame(): void;
   rootId: string | undefined;
   scene: string;
@@ -82,6 +89,8 @@ type GlyphRenderSlot = {
   resizing: boolean;
   resizeToken: number;
   renderToken: number;
+  /** What the proxy issued when this slot took its lease; every frame the slot renders is delivered under it. */
+  ticket: GlyphFrameTicket | undefined;
   size: GlyphSurfaceSize;
 };
 
@@ -502,6 +511,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
         this.#pendingInputs.delete(proxy);
       }
       if ((isNewProxy && !resumes) || slot.scene !== scene) this.#render(slot, scene);
+      else if (isNewProxy) slot.ticket = proxy.admit(scene);
     }
 
     for (const proxy of this.#proxies) {
@@ -565,6 +575,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       resizing: false,
       resizeToken: 0,
       renderToken: 0,
+      ticket: undefined,
       size: this.#frameSize,
     };
     this.#slots.set(pool.index, slot);
@@ -622,6 +633,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     const token = beginGlyphRender(slot);
     this.#resetSlot(slot);
     slot.scene = scene;
+    slot.ticket = slot.proxy?.admit(scene);
     this.setAttribute('data-glyph-mounts', String(++this.#mounts));
     slot.store = slot.r3f.render(
       createElement(
@@ -758,11 +770,12 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     // A slot's frame goes only to the proxy that asked for the scene it holds. Between a proxy being given
     // another scene and the slot taking it, the slot still holds the old one.
     const scene = slot.scene;
-    if (scene === undefined || scene !== this.#sceneFor(proxy)) return;
+    const ticket = slot.ticket;
+    if (scene === undefined || ticket === undefined || scene !== this.#sceneFor(proxy)) return;
     renderer.setViewport(0, 0, this.#frameSize.width, this.#frameSize.height);
     renderGlyphPresentation(renderer, state);
     const copyStartedAt = performance.now();
-    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), scene);
+    proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), ticket);
     const copyElapsed = performance.now() - copyStartedAt;
     this.#copyMs = this.#copyMs === 0 ? copyElapsed : this.#copyMs * 0.8 + copyElapsed * 0.2;
   }
@@ -801,8 +814,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       );
       this.#refreshVirtualFrame();
       if (this.#statsEnabled) this.#renderer?.info.reset();
-      // Step every logical root once. Each root owns a render-phase presenter which renders and
-      // copies immediately, before the following root overwrites the shared host surface.
+      // Step every logical root once, in this one task. Each root owns a render-phase presenter which renders
+      // and hands its frame over immediately, before the following root renders into the shared host surface.
       advancePooledRoots(
         activeSlots.map((slot) => slot.store),
         timestamp,
@@ -1000,6 +1013,7 @@ export class GlyphProxyElement extends HTMLElement {
   #presenter: GlyphPresenter | undefined;
   #root: GlyphOffscreenRootElement | undefined;
   #instanceId = `glyph-proxy-${++proxyInstanceId}`;
+  #gate = new GlyphFrameGate(this.#instanceId);
   #onRootReady = () => this.#bind();
 
   get rootId() {
@@ -1096,6 +1110,7 @@ export class GlyphProxyElement extends HTMLElement {
 
   /** The lease ended: stop at the last frame. A proxy that never received one keeps showing its poster. */
   releaseFrame() {
+    this.#gate.close();
     cancelAnimationFrame(this.#fadeInRaf);
     this.#fadeInRaf = 0;
     if (!this.#hasFrame) {
@@ -1125,14 +1140,25 @@ export class GlyphProxyElement extends HTMLElement {
     return this.#frameScene;
   }
 
-  copy(surface: OffscreenCanvas | HTMLCanvasElement, frame: GlyphSurfaceSize, opaque: boolean, scene: string) {
+  /** Take a lease on a scene: only frames delivered under the ticket this returns are drawn. */
+  admit(scene: string): GlyphFrameTicket {
+    return this.#gate.admit(scene);
+  }
+
+  copy(
+    surface: OffscreenCanvas | HTMLCanvasElement,
+    frame: GlyphSurfaceSize,
+    opaque: boolean,
+    ticket: GlyphFrameTicket,
+  ) {
     const canvas = this.#canvas;
-    if (!canvas) return;
+    // Checked here, at delivery: the frame is drawn only if it is still the one this proxy is waiting for.
+    if (!canvas || !this.#gate.accepts(ticket)) return;
     const resolved = presentSurface(canvas, this.#presenter, surface, frame, opaque);
     if (!resolved) return;
     this.#presenter = resolved;
     this.#frameCount += 1;
-    this.#frameScene = scene;
+    this.#frameScene = ticket.scene;
     this.#showFrame();
   }
 
@@ -1327,6 +1353,17 @@ canvas { top: 50%; left: 50%; transform: translate(-50%, -50%); }
 :host([fit='cover']) canvas { top: 0; left: 0; width: 100% !important; height: 100% !important; transform: none; object-fit: cover; }
 `;
 
+/**
+ * Hands the host's frame to a proxy.
+ *
+ * Every proxy of a root is presented from one shared surface, which the host renders the next scene into straight
+ * after, in the same task. The frame is taken off the surface with `transferToImageBitmap` and becomes the
+ * contents of the proxy's `bitmaprenderer` canvas: no pixel is copied, and the surface is left a new frame for the
+ * next scene. `examples/public/diagnostics/shared-surface.html` (served at
+ * `/examples/diagnostics/shared-surface.html`) checks this path, and the two that copy, in the browser it is opened
+ * in. A surface must never be read with `drawImage(surface)` here: WebKit answers a second read in one task with
+ * the first frame.
+ */
 function presentSurface(
   canvas: HTMLCanvasElement,
   presenter: GlyphPresenter | undefined,
@@ -1340,6 +1377,9 @@ function presentSurface(
     typeof surface.transferToImageBitmap === 'function';
   const pixelWidth = Math.max(1, Math.round(frame.width * frame.dpr));
   const pixelHeight = Math.max(1, Math.round(frame.height * frame.dpr));
+  // A surface of another size than the frame was rendered before a resize; it is not this proxy's. The renderer
+  // rounds its buffer down where this rounds to nearest, so a pixel of difference is the same size.
+  if (Math.abs(surface.width - pixelWidth) > 1 || Math.abs(surface.height - pixelHeight) > 1) return presenter;
   if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
     canvas.width = pixelWidth;
     canvas.height = pixelHeight;
@@ -1347,8 +1387,8 @@ function presentSurface(
   canvas.style.width = `${frame.width}px`;
   canvas.style.height = `${frame.height}px`;
 
-  // Every proxy consumes the same complete frame. The bitmap-renderer path transfers
-  // ownership directly; HTML performs the centered crop without another pixel blit.
+  // Every proxy consumes the same complete frame. The bitmap-renderer path transfers ownership directly; HTML
+  // performs the centered crop without another pixel blit.
   const resolved =
     presenter ??
     (transferable
@@ -1359,11 +1399,13 @@ function presentSurface(
     resolved.transferFromImageBitmap(surface.transferToImageBitmap());
   } else if ('drawImage' in resolved) {
     resolved.imageSmoothingEnabled = false;
+    if (!opaque) resolved.clearRect(0, 0, pixelWidth, pixelHeight);
     if (transferable) {
       const bitmap = surface.transferToImageBitmap();
       resolved.drawImage(bitmap, 0, 0);
       bitmap.close();
     } else {
+      // Only where there is no OffscreenCanvas, and so one visible canvas per root to read.
       resolved.drawImage(surface, 0, 0);
     }
   }

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Marks a committed slot a requested identity already claimed during one reorder.
+const CLAIMED: u32 = 1 << 31;
+
 impl OrderedPlanCompiler {
     /// Reorders one unchanged aggregate draw by copying committed records into their next physical
     /// order. Multi-draw batches fall back because changing their physical spans requires
@@ -27,6 +30,7 @@ impl OrderedPlanCompiler {
             || self.instances.len() != stable_ids.len()
             || self.input_batches.len() != stable_ids.len()
             || self.input_slots.len() != stable_ids.len()
+            || stable_ids.len() > sort::MAX_PAIRS
         {
             return Ok(false);
         }
@@ -120,14 +124,28 @@ impl OrderedPlanCompiler {
         let mut reordered = false;
         let mut chunk = [InstanceState::default(); LEAF_CAPACITY];
         let mut chunk_len = 0;
+        // A paragraph's glyphs carry ascending identities, so the identity after a match is
+        // usually the next sorted one; only a paragraph boundary pays for the search.
+        let mut expected = 0;
         for (next_slot, &stable_id) in stable_ids.iter().enumerate() {
-            let Ok(found) = self
-                .sort_pairs
-                .binary_search_by_key(&u64::from(stable_id), |pair| pair.0)
-            else {
-                return Ok(false);
+            let key = u64::from(stable_id);
+            let found = if self.sort_pairs.get(expected).map(|pair| pair.0) == Some(key) {
+                expected
+            } else {
+                let Ok(found) = self.sort_pairs.binary_search_by_key(&key, |pair| pair.0) else {
+                    return Ok(false);
+                };
+                found
             };
-            let old_slot = self.sort_pairs[found].1;
+            expected = found + 1;
+            // Slots stay below `MAX_PAIRS`, so the top bit marks a committed instance already
+            // claimed: an identity requested twice is not a permutation of the committed draw.
+            let claim = &mut self.sort_pairs[found].1;
+            if *claim & CLAIMED != 0 {
+                return Ok(false);
+            }
+            let old_slot = *claim;
+            *claim |= CLAIMED;
             reordered |= old_slot as usize != next_slot;
             let mut instance = *self
                 .instances
@@ -153,19 +171,6 @@ impl OrderedPlanCompiler {
         self.pending_instances
             .append_records(&chunk[..chunk_len])
             .map_err(|_| OrderedPlanError::AllocationFailed)?;
-        self.sort_pairs.clear();
-        reserve(&mut self.sort_pairs, self.batch_cursors.len())?;
-        for &old_slot in &self.batch_cursors {
-            self.sort_pairs.push((u64::from(old_slot), 0));
-        }
-        sort::sort_pairs(&mut self.sort_pairs);
-        if self
-            .sort_pairs
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
-            return Ok(false);
-        }
 
         let first_id = *stable_ids
             .first()
