@@ -321,6 +321,80 @@ test('Three: a failure found by a nested render is thrown when the outermost ren
   );
 });
 
+// Three r185/r186 call `Scene.onAfterRender` as the last statement of a render, outside any `finally`, so a render
+// that throws after `Scene.onBeforeRender` never calls it. Each entry is the hook sequence one such render leaves.
+const abandonedRenders = [
+  [
+    // An application's `Object3D.onBeforeRender`, or a material that fails to build, throws while drawing.
+    'a render that throws while drawing',
+    (scene) => {
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+    },
+  ],
+  [
+    // The R3F test renderer's `advanceFrames(1)` steps its loop twice over a renderer that cannot draw.
+    'two renders in a row that throw while drawing',
+    (scene) => {
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+    },
+  ],
+  [
+    // A shadow, reflection or pass render of the Scene throws from inside the render that started it.
+    'a nested render that throws',
+    (scene) => {
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+      scene.onAfterRender();
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+    },
+  ],
+  [
+    // An application wrapped the hook after the root bound the Scene, and its own code throws first.
+    'an onAfterRender wrapper that throws before the hook it wraps',
+    (scene) => {
+      const wrapped = scene.onAfterRender;
+      scene.onAfterRender = () => {
+        throw new Error('application hook failed');
+      };
+      scene.updateMatrixWorld();
+      scene.onBeforeRender();
+      assert.throws(() => scene.onAfterRender(), /application hook failed/);
+      scene.onAfterRender = wrapped;
+    },
+  ],
+];
+
+for (const [name, abandon] of abandonedRenders) {
+  test(`Three: later frames still publish after ${name}`, async (t) => {
+    const { scene, add, render } = threeScene(t);
+    const label = add('label');
+    render();
+    assert.equal(label.commitState().status, 'committed');
+
+    abandon(scene);
+    // The render was a synchronous call, so it is over once the code that made it has returned.
+    await Promise.resolve();
+
+    const failure = new Error('callback failed');
+    label.onLayout = () => {
+      throw failure;
+    };
+    label.text = 'changed after the abandoned render';
+    assert.throws(render, (error) => error.cause === failure, 'the next render is outermost and throws what it found');
+    label.onLayout = undefined;
+    label.text = 'changed again';
+    render();
+    assert.equal(label.commitState().status, 'committed');
+  });
+}
+
 test('Three: an invalid value names the property the caller wrote', async (t) => {
   const { add } = threeScene(t);
   const label = add('label');

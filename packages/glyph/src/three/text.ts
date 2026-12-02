@@ -366,8 +366,20 @@ export class ThreeRootHost {
   readonly #prepareObject: ThreePrepareObject;
   /** A Scene named by `attach()` before any traversal discovered it. */
   #attachedScene: THREE.Scene | undefined;
-  /** How many `renderer.render` calls are inside one another on this root's Scene; above zero is a nested pass. */
+  /**
+   * How many `renderer.render` calls are inside one another on this root's Scene; above zero is a nested pass.
+   * A render is a synchronous call, so the count is only meaningful until the code that began it returns.
+   */
   #renderDepth = 0;
+  #renderDepthExpires = false;
+  /**
+   * Runs once the call stack that began a render has unwound, when no render can still be in progress. Three
+   * calls `onAfterRender` last and outside any `finally`, so a render that threw never ended the count it began.
+   */
+  readonly #expireRenderDepth = (): void => {
+    this.#renderDepthExpires = false;
+    this.#renderDepth = 0;
+  };
   #restoreSceneHooks: (() => void) | undefined;
   /** The private objects wait for a traversal to return before they move to the bound Scene or leave the old one. */
   #placementPending = false;
@@ -1179,10 +1191,16 @@ export class ThreeRootHost {
    * target and drawing the frame, where a throw from inside the traversal would leave the renderer drawing into
    * its internal output target.
    *
+   * Three does not call `onAfterRender` when a render throws after `onBeforeRender` (a draw's own
+   * `onBeforeRender`, a material that fails to build, another hook on this Scene), so the count is not trusted
+   * past the synchronous call that raised it: the first `onBeforeRender` of a task queues a microtask that
+   * returns it to zero. A microtask cannot run inside a render, so it never ends a nesting still in progress.
+   *
    * `compileAsync` also calls `onBeforeRender`, after its traversal, but never `onAfterRender` and never a draw's
-   * `onBeforeRender`. It is not counted, or the root would stop publishing; and the compiling renderer is
-   * registered as a holder of the storage of every draw in the compiled object, since compiling may allocate it.
-   * That includes draws outside this root, such as a `split()` copy, which no root's draws would otherwise name.
+   * `onBeforeRender`. It is not counted, as it renders nothing a traversal could be nested in; and the compiling
+   * renderer is registered as a holder of the storage of every draw in the compiled object, since compiling may
+   * allocate it. That includes draws outside this root, such as a `split()` copy, which no root's draws would
+   * otherwise name.
    */
   #countRenders(scene: THREE.Scene): () => void {
     const before = scene.onBeforeRender;
@@ -1195,6 +1213,10 @@ export class ThreeRootHost {
           compiled.traverse((object) => trackDrawRenderer(object, renderer));
         } else {
           host.#renderDepth += 1;
+          if (!host.#renderDepthExpires) {
+            host.#renderDepthExpires = true;
+            queueMicrotask(host.#expireRenderDepth);
+          }
         }
         before.apply(this, parameters);
       },
