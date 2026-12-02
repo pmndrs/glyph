@@ -483,14 +483,15 @@ Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. 
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
 `@typegpu/gl` 0.12.4.
 
-`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph, then copies that distribution, source, and focused
-tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
+`mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph (`--prebuilt` reuses the checkout's `dist`), then
+copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
-source/declaration fixtures, shader generation, and React lifecycles. V10 checks exercise both the root and `/webgpu`
-entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. The check is
-manual (no CI job runs it); on 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
+job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0) and with
+`--fiber 10.0.0-alpha.6`; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
 `--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
-using Playwright Chromium. The existing lifecycle suite includes the cross-entry host registration regression.
+using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
 `--fiber`, `--react` and `--typegpu` overrides allow checking a candidate without changing workspace installs.
 Compatibility coverage includes host registration, font leases, retained updates, and WebGPU/WebGL2 rendering

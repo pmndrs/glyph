@@ -1,8 +1,8 @@
 /* @workflow {
   "name": "glyph:peer-check",
   "summary": "Check published declarations, shaders and React lifecycles against minimum peers in an isolated install.",
-  "requirements": "Workspace dependencies and network access. Optional --three, --fiber, --react and --typegpu exact versions override the declared floors. --browser also requires Playwright Chromium and verifies custom WebGPURenderer rendering.",
-  "writes": "Temporarily builds Glyph and creates an ignored .cache/peer-versions consumer, which is removed on exit; never changes workspace dependencies or lockfile."
+  "requirements": "Workspace dependencies and network access. Optional --three, --fiber, --react and --typegpu exact versions override the declared floors. --browser also requires Playwright Chromium and verifies custom WebGPURenderer rendering; add --software-gpu to render it with SwiftShader. --prebuilt reuses an existing packages/glyph/dist from this checkout instead of building it.",
+  "writes": "Builds Glyph unless --prebuilt and creates an ignored .cache/peer-versions consumer, which is removed on exit; never changes workspace dependencies or lockfile."
 } */
 import { spawn } from 'node:child_process';
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
@@ -23,6 +23,8 @@ const { values } = parseArgs({
     react: { type: 'string' },
     typegpu: { type: 'string' },
     browser: { type: 'boolean', default: false },
+    prebuilt: { type: 'boolean', default: false },
+    'software-gpu': { type: 'boolean', default: false },
   },
 });
 const versions = Object.fromEntries(
@@ -55,7 +57,7 @@ const consumer = await mkdtemp(join(cache, 'consumer-'));
 const glyph = join(consumer, 'packages/glyph');
 const example = join(consumer, 'packages/glyph-example-raster');
 try {
-  await run('pnpm', ['--filter', '@pmndrs/glyph', 'build'], workspace);
+  if (!values.prebuilt) await run('pnpm', ['--filter', '@pmndrs/glyph', 'build'], workspace);
   await Promise.all([mkdir(glyph, { recursive: true }), mkdir(example, { recursive: true })]);
   for (const name of ['bin', 'src', 'dist', 'tests'])
     await cp(join(source, name), join(glyph, name), { recursive: true });
@@ -128,6 +130,8 @@ try {
       'tests/package/typegpu-three-authority.test.mjs',
       'tests/integration/three-shader.test.mjs',
       'tests/integration/react-lease-lifecycle.test.mjs',
+      'tests/integration/react-init-retry.test.mjs',
+      'tests/integration/react-init-app-retry.test.mjs',
       'tests/integration/text-mutation-span-alignment.test.mjs',
     ],
     glyph,
@@ -141,13 +145,17 @@ try {
       [
         '--test',
         'tests/integration/react-lease-lifecycle.test.mjs',
+        'tests/integration/react-init-retry.test.mjs',
+        'tests/integration/react-init-app-retry.test.mjs',
         'tests/integration/text-mutation-span-alignment.test.mjs',
       ],
       glyph,
       { ...process.env, PMNDRS_GLYPH_R3F_ENTRY: 'webgpu' },
     );
   }
-  if (values.browser) await checkReactBrowser(glyph, entries, fiberV10 ? 'renderer' : 'gl');
+  if (values.browser) {
+    await checkReactBrowser(glyph, entries, fiberV10 ? 'renderer' : 'gl', values['software-gpu']);
+  }
 } finally {
   await rm(consumer, { recursive: true, force: true });
 }
