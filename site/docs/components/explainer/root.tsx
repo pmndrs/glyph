@@ -11,7 +11,7 @@ import {
   type GlyphOutboundMessage,
   type GlyphSceneInput,
 } from './channel';
-import { runInSeparateTasks } from './frame-scheduler';
+import { advancePooledRoots } from './frame-scheduler';
 import { GlyphFrameGate, type GlyphFrameTicket } from './frame-ticket';
 import { GlyphLeasePolicy, type GlyphActivation } from './lease-policy';
 import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
@@ -68,7 +68,7 @@ type GlyphProxyHandle = HTMLElement & {
 type GlyphR3fRoot = ReturnType<typeof createRoot>;
 type GlyphR3fStore = ReturnType<GlyphR3fRoot['render']>;
 type GlyphR3fCamera = ReturnType<GlyphR3fStore['getState']>['camera'];
-type GlyphPresenter = CanvasRenderingContext2D;
+type GlyphPresenter = CanvasRenderingContext2D | ImageBitmapRenderingContext;
 type GlyphSlotPresentationState = GlyphPresentationState<
   Parameters<WebGPURenderer['render']>[0],
   Parameters<WebGPURenderer['render']>[1]
@@ -156,9 +156,6 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   #reconciling = false;
   #readyEventSent = false;
   #mounts = 0;
-  #rendering = false;
-  #tasks: MessageChannel | undefined;
-  #queued: (() => void)[] = [];
 
   protected abstract createScene(props: GlyphSceneProps): ReactNode;
 
@@ -216,10 +213,6 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   disconnectedCallback() {
     this.#started = false;
     this.#running = false;
-    this.#rendering = false;
-    this.#queued = [];
-    this.#tasks?.port1.close();
-    this.#tasks = undefined;
     cancelAnimationFrame(this.#raf);
     cancelAnimationFrame(this.#visibilityRaf);
     this.#visibilityRaf = 0;
@@ -807,8 +800,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       return;
     }
     this.#drainEvents();
-    // A frame whose scenes are still being rendered, one per task, is not started again.
-    if (!this.#rendering && timestamp - this.#lastFrame >= 1000 / 60 - 1) {
+    if (timestamp - this.#lastFrame >= 1000 / 60 - 1) {
       if (this.#previousRenderedAt !== -Infinity) {
         const elapsed = timestamp - this.#previousRenderedAt;
         this.#frameMs = this.#frameMs === 0 ? elapsed : this.#frameMs * 0.8 + elapsed * 0.2;
@@ -821,37 +813,18 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       );
       this.#refreshVirtualFrame();
       if (this.#statsEnabled) this.#renderer?.info.reset();
-      // Step every logical root once, each in a task of its own. A root owns a render-phase presenter which
-      // renders and copies immediately; the next root renders into the shared host surface in the next task.
-      this.#rendering = true;
-      runInSeparateTasks(
-        activeSlots.map((slot) => () => {
-          // Between tasks the root may have left the page or the slot lost its lease or its scene.
-          if (this.#started && slot.proxy !== undefined && this.#slots.get(slot.pool.index)?.store === slot.store) {
-            slot.store.getState().advance(timestamp);
-          }
-        }),
-        (run) => this.#afterThisTask(run),
-        () => {
-          this.#rendering = false;
-          if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
-        },
+      // Step every logical root once, in this one task. Each root owns a render-phase presenter which renders
+      // and hands its frame over immediately, before the following root renders into the shared host surface.
+      advancePooledRoots(
+        activeSlots.map((slot) => slot.store),
+        timestamp,
       );
+      if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
     }
     this.#publishStats(timestamp);
     this.#running = false;
     this.#updateLoop();
   };
-
-  /** Runs `run` in a new task, ahead of the next animation frame. */
-  #afterThisTask(run: () => void) {
-    if (this.#tasks === undefined) {
-      this.#tasks = new MessageChannel();
-      this.#tasks.port1.onmessage = () => this.#queued.shift()?.();
-    }
-    this.#queued.push(run);
-    this.#tasks.port2.postMessage(undefined);
-  }
 
   #mountStatsPanel() {
     const panel = document.createElement('div');
@@ -1380,16 +1353,15 @@ canvas { top: 50%; left: 50%; transform: translate(-50%, -50%); }
 `;
 
 /**
- * Copies the host's frame into the proxy's own canvas.
+ * Hands the host's frame to a proxy.
  *
- * Every proxy of a root is drawn from one shared surface, which the host renders the next scene into straight
- * after, in the same task. Two things follow, and both were measured (see `examples/public/diagnostics/shared-surface.html`, served at `/examples/diagnostics/shared-surface.html`):
- *
- * - The frame is taken off the surface with `transferToImageBitmap`, not read with `drawImage(surface)`. WebKit
- *   keeps the image it read from a WebGPU canvas for the rest of the task, so a second proxy reading the surface
- *   after the second render gets the first scene. A transfer takes the frame and leaves the surface a new one.
- * - The proxy draws that image into its own canvas and closes it, so it owns its pixels. Keeping the transferred
- *   image as the canvas's contents leaves the proxy showing whatever storage the browser handed over.
+ * Every proxy of a root is presented from one shared surface, which the host renders the next scene into straight
+ * after, in the same task. The frame is taken off the surface with `transferToImageBitmap` and becomes the
+ * contents of the proxy's `bitmaprenderer` canvas: no pixel is copied, and the surface is left a new frame for the
+ * next scene. `examples/public/diagnostics/shared-surface.html` (served at
+ * `/examples/diagnostics/shared-surface.html`) checks this path, and the two that copy, in the browser it is opened
+ * in. A surface must never be read with `drawImage(surface)` here: WebKit answers a second read in one task with
+ * the first frame.
  */
 function presentSurface(
   canvas: HTMLCanvasElement,
@@ -1398,6 +1370,10 @@ function presentSurface(
   frame: GlyphSurfaceSize,
   opaque: boolean,
 ): GlyphPresenter | undefined {
+  const transferable =
+    typeof OffscreenCanvas === 'function' &&
+    surface instanceof OffscreenCanvas &&
+    typeof surface.transferToImageBitmap === 'function';
   const pixelWidth = Math.max(1, Math.round(frame.width * frame.dpr));
   const pixelHeight = Math.max(1, Math.round(frame.height * frame.dpr));
   // A surface of another size than the frame was rendered before a resize; it is not this proxy's. The renderer
@@ -1410,17 +1386,27 @@ function presentSurface(
   canvas.style.width = `${frame.width}px`;
   canvas.style.height = `${frame.height}px`;
 
-  // Every proxy consumes the same complete frame; HTML performs the centered crop.
-  const resolved = presenter ?? canvas.getContext('2d', { alpha: !opaque }) ?? undefined;
+  // Every proxy consumes the same complete frame. The bitmap-renderer path transfers ownership directly; HTML
+  // performs the centered crop without another pixel blit.
+  const resolved =
+    presenter ??
+    (transferable
+      ? (canvas.getContext('bitmaprenderer', { alpha: !opaque }) ?? undefined)
+      : (canvas.getContext('2d', { alpha: !opaque }) ?? undefined));
   if (resolved === undefined) return undefined;
-  if (!opaque) resolved.clearRect(0, 0, pixelWidth, pixelHeight);
-  if (typeof OffscreenCanvas === 'function' && surface instanceof OffscreenCanvas) {
-    const image = surface.transferToImageBitmap();
-    resolved.drawImage(image, 0, 0);
-    image.close();
-  } else {
-    // Only where there is no OffscreenCanvas, and so one visible canvas per root to read.
-    resolved.drawImage(surface, 0, 0);
+  if (transferable && 'transferFromImageBitmap' in resolved) {
+    resolved.transferFromImageBitmap(surface.transferToImageBitmap());
+  } else if ('drawImage' in resolved) {
+    resolved.imageSmoothingEnabled = false;
+    if (!opaque) resolved.clearRect(0, 0, pixelWidth, pixelHeight);
+    if (transferable) {
+      const bitmap = surface.transferToImageBitmap();
+      resolved.drawImage(bitmap, 0, 0);
+      bitmap.close();
+    } else {
+      // Only where there is no OffscreenCanvas, and so one visible canvas per root to read.
+      resolved.drawImage(surface, 0, 0);
+    }
   }
   return resolved;
 }
