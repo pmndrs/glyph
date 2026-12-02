@@ -93,12 +93,24 @@ export interface FrustumCullingCostReport {
   readonly parity: readonly CostParity[];
 }
 
+/**
+ * One change proved identical with culling on and off, then rendered once more with every surviving draw given the
+ * bound it had before the change: the channels that differ from the unculled frame are what a draw that wrongly kept
+ * its measurement would have dropped. `required` cases fail the run at zero.
+ */
+export interface StaleBoundControl {
+  readonly name: string;
+  readonly staleChannels: number;
+  readonly required: boolean;
+}
+
 export interface FrustumCullingReport {
   readonly backend: 'webgpu' | 'webgl2';
   readonly transformMode: 'indexed' | 'direct';
   readonly threeRevision: string;
   readonly cases: readonly ParityCase[];
   readonly negativeControlDetected: boolean;
+  readonly staleBounds: readonly StaleBoundControl[];
   readonly materialCulling: MaterialCullingReport;
   readonly optOut: OptOutReport;
   readonly r3fLifecycle: R3fLifecycleReport;

@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:frustum-culling", "summary": "Prove automatic Three frustum culling renders identically to unculled draws (Bitmap, MSDF effects, Slug; edges, shear, grazing perspective, edits, removal, detached glyphs, second pass, caller materials culled by declared padding with an undersized-padding negative control, frustumCulled: false materials, and Three's frustumCulled = false on Text, TextGroup and Glyphs), run an R3F lifecycle scene through Fiber's own frame loop (off-screen mount, entry, off-screen edit, re-entry, TextGroup unmount beside siblings, canvas unmount with renderer disposal and remount) and time many mostly off-screen labels with culling on and off. --cost instead times publication and frames on all-, mostly-, barely- and never-visible scenes and one large text (steady, edits in and out of view, camera moves, reorder, mount/unmount) with culling on, unculled, and opted out per TextGroup and per material, interleaved over rounds.", "requirements": "Built Glyph, the workspace React Three Fiber, project Chromium with WebGPU and WebGL2, and the Inter Bitmap, MTSDF and Slug fixtures. Optional --labels=<n> and --samples=<n> size the timing scene (with --cost: --labels defaults to 1000, --samples=<even n> per workload per round, --rounds=<n>); --output=<path> saves the raw report; --software-gpu selects SwiftShader (compatibility evidence only).", "writes": "Optional external JSON report; no tracked artifacts." } */
+/* @workflow { "name": "benchmark:frustum-culling", "summary": "Prove automatic Three frustum culling renders identically to unculled draws (Bitmap, MSDF effects, Slug; edges, shear, grazing perspective, edits, removal, detached glyphs, second pass, bounds retained across same-count and length-changing edits, mounts, removals, reorders and opt-outs with a stale-bound negative control for each, caller materials culled by declared padding with an undersized-padding negative control, frustumCulled: false materials, and Three's frustumCulled = false on Text, TextGroup and Glyphs), run an R3F lifecycle scene through Fiber's own frame loop (off-screen mount, entry, off-screen edit, re-entry, TextGroup unmount beside siblings, canvas unmount with renderer disposal and remount) and time many mostly off-screen labels with culling on and off. --cost instead times publication and frames on all-, mostly-, barely- and never-visible scenes and one large text (steady, edits in and out of view, camera moves, reorder, mount/unmount) with culling on, unculled, and opted out per TextGroup and per material, interleaved over rounds.", "requirements": "Built Glyph, the workspace React Three Fiber, project Chromium with WebGPU and WebGL2, and the Inter Bitmap, MTSDF and Slug fixtures. Optional --labels=<n> and --samples=<n> size the timing scene (with --cost: --labels defaults to 1000, --samples=<even n> per workload per round, --rounds=<n>); --output=<path> saves the raw report; --software-gpu selects SwiftShader (compatibility evidence only).", "writes": "Optional external JSON report; no tracked artifacts." } */
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
@@ -75,6 +75,17 @@ async function runProof(origin: string): Promise<void> {
       process.stdout.write(
         `${backend}/${transforms}: ${String(report.cases.length)} identical cases (${String(culledCases)} with culled draws); negative control detected\n`,
       );
+      const required = report.staleBounds.filter((control) => control.required);
+      process.stdout.write(
+        `  retained bounds: ${String(report.staleBounds.length)} changes identical; with each draw's bound from before ` +
+          `the change, ${String(required.length)} required controls changed pixels\n`,
+      );
+      for (const control of report.staleBounds) {
+        process.stdout.write(
+          `    ${control.name}: stale bound changed ${String(control.staleChannels)} channels` +
+            `${control.required ? '' : ' (not required: no draw in view keeps a wrong bound here)'}\n`,
+        );
+      }
       const { materialCulling: material, optOut } = report;
       process.stdout.write(
         `  caller material: undeclared displacement culled with its source ${String(material.undeclaredPops)}; ` +
