@@ -375,6 +375,13 @@ jobs:
       - name: Check Fiber 10.0.0-alpha.6 peers
         run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 10.0.0-alpha.6
 
+      # The newest React the peer range admits, under each Fiber line that accepts it.
+      - name: Check React 19.3.1 peers (Fiber 9.8.2)
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 9.8.2 --react 19.3.1
+
+      - name: Check React 19.3.1 peers (Fiber 10.0.0-alpha.6)
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 10.0.0-alpha.6 --react 19.3.1
+
       - name: Pack candidate package for performance reporting
         run: |
           mkdir -p benches/.cache/labs-candidate

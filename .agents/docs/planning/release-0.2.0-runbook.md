@@ -84,10 +84,9 @@ mise exec -- pnpm scripts run glyph:peer-check -- --browser --fiber 10.0.0-alpha
 - An application that stays on `0.1.0` can still load its existing `.font.glb` files with the canary (format 0 is
   unchanged), and a `--unicodes` bake of a CFF font (`.otf`) succeeds.
 
-**Known install failure.** `npm install @pmndrs/glyph three` without a React pin fails with `ERESOLVE` for 0.1.0 and
-0.2.0 alike: the `suspend-react` dependency's non-optional `react` peer makes npm install React 19.3.1, outside Glyph's
-optional `react` peer range `>=19.0.0 <19.3`. pnpm resolves React 19.2.x and succeeds. Decide before tagging whether
-0.2.0 ships with this (see step 4).
+**Install without a React pin.** `npm install @pmndrs/glyph three` failed with `ERESOLVE` for 0.1.0 because the
+`suspend-react` dependency's `react` peer makes npm install the newest React (19.3.1), outside 0.1.0's optional `react`
+peer range `>=19.0.0 <19.3`. 0.2.0 declares `>=19.0.0 <20`; confirm the bare install resolves from the canary.
 
 ## 3. Collect the remaining #253 evidence
 
@@ -130,8 +129,6 @@ Post the results on #253. The owner decides from them whether to tag or fix firs
 
 Owner decisions to settle before the tag:
 
-- The npm `ERESOLVE` install failure (step 2): ship as is with a README note, or widen the `react` peer after testing
-  React 19.3.
 - The changelog date (step 5) and whether the canary soak is long enough.
 
 ## 5. Date the changelog
