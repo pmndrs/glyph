@@ -16,6 +16,7 @@ import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import type { Pixi3DBackend, Pixi3DParityProof } from './pixi3d-parity-contract';
+import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
 
@@ -76,6 +77,19 @@ function sizes(technique: Technique, script: Script = 'latin'): Scene {
     y += size * 1.2 + 2;
   }
   return { technique, items };
+}
+
+/** The row-end glyphs at 200 px. The driver holds Slug to MSDF on this scene. */
+function rowEnd(technique: Technique): Scene {
+  return {
+    technique,
+    items: ROW_END_TEXTS.map((text, index) => ({
+      text,
+      x: 16,
+      y: 16 + index * 280,
+      style: { fontSize: 200, color: '#ffffff' },
+    })),
+  };
 }
 
 function effects(): Scene {
@@ -199,7 +213,9 @@ const scenes: Readonly<Record<string, Scene>> = {
   'msdf-edit': edited('msdf'),
   'msdf-width': { ...paragraph('msdf', 520), widenedFrom: 260 },
   'msdf-persp': { ...sizes('msdf'), perspective: true },
+  'msdf-row-end': rowEnd('msdf'),
   'slug-sizes': sizes('slug'),
+  'slug-row-end': rowEnd('slug'),
   'slug-paragraph': paragraph('slug', 380),
   'slug-labels': labels('slug'),
   'slug-devanagari': sizes('slug', 'devanagari'),

@@ -23,6 +23,7 @@ import interSlugFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import showcaseManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import type { Counters, FontCost, GlyphFactsProof, ParityPerf, ParityProof } from './typegpu-parity-contract';
+import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
 
@@ -70,6 +71,20 @@ interface Scene {
   /** Every text of both renderers is constructed with `pixelSnapping: true`. */
   readonly snapped?: boolean;
 }
+
+/** Two rows of 200 px glyphs; see the `msdf-row-end` and `slug-row-end` scenes. */
+function rowEndScene(font: FontName): Scene {
+  return {
+    items: ROW_END_TEXTS.map((text, index) => ({
+      font,
+      text,
+      x: 16,
+      y: 16 + index * 280,
+      style: { fontSize: 200, color: '#ffffff' },
+    })),
+  };
+}
+
 const counters = emptyCounters();
 installCounters();
 window.typegpuParity = start();
@@ -326,6 +341,9 @@ const scenes: Readonly<Record<string, Scene>> = {
       ...labelScene(200, 'slug').items.map((item) => ({ ...item, y: item.y + 200 })),
     ],
   },
+  // Glyphs with a curve that ends on the last texel of a curve row. The driver holds Slug to MSDF on this pair.
+  'msdf-row-end': rowEndScene('inter'),
+  'slug-row-end': rowEndScene('slug'),
   // Glyphs arrive over six frames, fill only (Slug draws no effects): band curves become resident across frames and grow past several
   // doublings of the resident texture.
   'slug-arriving': arrivingScene(() => 'slug'),
