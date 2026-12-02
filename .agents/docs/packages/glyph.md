@@ -458,6 +458,20 @@ native TSL only for the writable inter-stage varying and the matrix-compatible d
 compiles the staged Slug graph through Three's WGSL and GLSL node builders and guards unique shared-function declarations,
 both bounded band loops and terminators, and cross-backend builtin compatibility.
 
+A baked curve is the texel a band reference names (start and control point) and the first half of the texel after it
+(end point, which is the next curve's start within a contour). No curve starts on the last texel of a 4,096-texel curve
+row; where a contour continues past that texel, the packer (`rust/slug-core/src/packer.rs`) writes the point the curves
+on either side share into it. Bakes up to 0.1.0 left it zero, so the curve before it ended at the glyph origin and the
+glyph drew with a missing piece or a wedge: about one curve per row, 16 glyphs of full Inter and 19 of Dancing Script.
+`decodeSlugData` copies the point back from the next texel once per glyph, so `SlugBandResidency` and every renderer
+read old artifacts correctly without a rebake. One 0.1.0 case cannot be told apart and is decoded as continued: a
+contour that ends at exactly (0, 0) on a row's last texel with another contour of the glyph after it. Current bakes set
+the unused half of that end texel so it is never zero. The packer tests cover the three row-end cases; the Slug baker
+test zeroes the shared points of a fresh Inter bake and requires the decoded curves to equal the fresh ones;
+`benchmark:v1-bitmap` (both shader sets, WebGPU and WebGL2), `benchmark:typegpu-parity` and `benchmark:pixi3d-parity`
+draw eight affected Inter glyphs through Slug and MSDF and allow 16 pixels lit by only one of them (measured 0 or 1;
+6,416 at 200 px and 655 at 96 px with the repair disabled on a 0.1.0 bake).
+
 `typegpu`, `@typegpu/three`, and `@typegpu/gl` are optional peers because their runtime identities must be shared with the
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
@@ -3119,7 +3133,7 @@ ordered `TextGroup` and CSS under/over decoration order is not enforced where a 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
 `/shaders/typegpu` graphs import no PixiJS module; the packed-package test installs a PixiJS-only consumer and proves
-the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 27 scenes
+the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.

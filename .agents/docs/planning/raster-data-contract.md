@@ -251,7 +251,12 @@ The quality-preserving V0 layout incorporates the existing uikit fork improvemen
 
 - normalized quadratic curves in RGBA16F;
 - endpoint sharing within each contour;
-- no curve's first/control texel may be the final texel of a row;
+- a curve is its first/control texel and the first half of the texel after it, which holds its end point;
+- no curve's first/control texel may be the final texel of a row; where a contour continues past that texel it holds
+  the point the curves on either side share (bakes up to 0.1.0 left it zero, and the runtime decoder restores it from
+  the next texel);
+- the second half of a contour's end texel is unused and zero, except on the final texel of a row with another contour
+  of the glyph after it, where it is nonzero so the texel cannot read as an older bake's empty one;
 - 16 horizontal and 16 vertical bands by default, declared per glyph;
 - identical curve-reference lists deduplicated across all bands of a glyph;
 - exact `u32` band headers;
