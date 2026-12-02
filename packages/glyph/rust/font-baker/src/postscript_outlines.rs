@@ -446,12 +446,9 @@ impl<'a> PostScriptOutlines<'a> {
         // Each Private DICT is followed by its local subroutines, so the dict's `Subrs` offset is its own length.
         let mut privates = Vec::new();
         for (private, subrs) in self.privates.iter().zip(&programs.local_subrs) {
-            let mut dict = copy_dict_without(private.dict, &[SUBRS])?;
-            if !subrs.is_empty() {
-                let offset = dict.len() + OPERAND_BYTES + SUBRS.len();
-                push_entry(&mut dict, &[offset], SUBRS)?;
-            }
-            privates.push((dict, subrs));
+            let subrs_offset = |offset| [(SUBRS, (!subrs.is_empty()).then(|| vec![offset]))];
+            let length = rewrite_dict(private.dict, &subrs_offset(0))?.len();
+            privates.push((rewrite_dict(private.dict, &subrs_offset(length))?, subrs));
         }
 
         // The operands are fixed-width, so a DICT sized with placeholder offsets has its final length.
@@ -508,36 +505,35 @@ impl<'a> PostScriptOutlines<'a> {
     }
 
     /// The Top DICT with the subset's offsets, as the table stores it: the one object of an INDEX in `CFF `, and as
-    /// it is after the header in `CFF2`. Every entry that holds no offset is copied; `Encoding` is dropped, as an
-    /// OpenType font maps characters through `cmap`.
+    /// it is after the header in `CFF2`. `Encoding` is dropped, as an OpenType font maps characters through `cmap`.
     fn top_dict(&self, offsets: &Offsets) -> Result<Vec<u8>, BakeError> {
-        let mut dict = copy_dict_without(
+        let name_keyed_private = self.font_dicts.is_none()
+            && self.privates.iter().any(|private| !private.dict.is_empty());
+        let offset = |present: bool, offset: usize| present.then(|| vec![offset]);
+        let dict = rewrite_dict(
             self.top_dict,
             &[
-                CHARSET,
-                ENCODING,
-                CHARSTRINGS,
-                PRIVATE,
-                FD_ARRAY,
-                FD_SELECT,
-                VARIATION_STORE,
+                (CHARSET, offset(self.charset.is_some(), offsets.charset)),
+                (ENCODING, None),
+                (CHARSTRINGS, offset(true, offsets.charstrings)),
+                (
+                    PRIVATE,
+                    name_keyed_private.then(|| vec![offsets.private.0, offsets.private.1]),
+                ),
+                (
+                    FD_ARRAY,
+                    offset(self.font_dicts.is_some(), offsets.fd_array),
+                ),
+                (
+                    FD_SELECT,
+                    offset(self.fd_select.is_some(), offsets.fd_select),
+                ),
+                (
+                    VARIATION_STORE,
+                    offset(self.variation_store.is_some(), offsets.variation_store),
+                ),
             ],
         )?;
-        if self.charset.is_some() {
-            push_entry(&mut dict, &[offsets.charset], CHARSET)?;
-        }
-        push_entry(&mut dict, &[offsets.charstrings], CHARSTRINGS)?;
-        if self.font_dicts.is_some() {
-            push_entry(&mut dict, &[offsets.fd_array], FD_ARRAY)?;
-        } else if self.privates.iter().any(|private| !private.dict.is_empty()) {
-            push_entry(&mut dict, &[offsets.private.0, offsets.private.1], PRIVATE)?;
-        }
-        if self.fd_select.is_some() {
-            push_entry(&mut dict, &[offsets.fd_select], FD_SELECT)?;
-        }
-        if self.variation_store.is_some() {
-            push_entry(&mut dict, &[offsets.variation_store], VARIATION_STORE)?;
-        }
         if self.cff2 {
             return Ok(dict);
         }
@@ -552,9 +548,10 @@ impl<'a> PostScriptOutlines<'a> {
         if let Some(font_dicts) = &self.font_dicts {
             let mut dicts = Vec::new();
             for (font_dict, &(length, offset)) in font_dicts.iter().zip(private_ranges) {
-                let mut dict = copy_dict_without(font_dict, &[PRIVATE])?;
-                push_entry(&mut dict, &[length, offset], PRIVATE)?;
-                dicts.push(dict);
+                dicts.push(rewrite_dict(
+                    font_dict,
+                    &[(PRIVATE, Some(vec![length, offset]))],
+                )?);
             }
             write_index(
                 &mut index,
@@ -1317,15 +1314,38 @@ fn dict_entries(dict: &[u8]) -> Result<Vec<DictEntry<'_>>, BakeError> {
     Ok(entries)
 }
 
-fn copy_dict_without(dict: &[u8], dropped: &[&[u8]]) -> Result<Vec<u8>, BakeError> {
-    let mut copy = Vec::with_capacity(dict.len() + 4 * (OPERAND_BYTES + 2));
+/// `dict` with the entries of the operators in `replaced` rewritten: `Some(operands)` writes the entry with these
+/// operands where the source has it, or at the end when the source has none; `None` drops it. Every other entry is
+/// copied as stored, in its place.
+fn rewrite_dict(
+    dict: &[u8],
+    replaced: &[(&[u8], Option<Vec<usize>>)],
+) -> Result<Vec<u8>, BakeError> {
+    let mut written = vec![false; replaced.len()];
+    let mut rewritten = Vec::with_capacity(dict.len() + replaced.len() * (2 * OPERAND_BYTES + 2));
     for entry in dict_entries(dict)? {
-        if !dropped.contains(&entry.operator) {
-            copy.extend_from_slice(entry.operands);
-            copy.extend_from_slice(entry.operator);
+        match replaced
+            .iter()
+            .position(|(operator, _)| *operator == entry.operator)
+        {
+            Some(number) => {
+                if let (Some(operands), false) = (&replaced[number].1, written[number]) {
+                    push_entry(&mut rewritten, operands, entry.operator)?;
+                    written[number] = true;
+                }
+            }
+            None => {
+                rewritten.extend_from_slice(entry.operands);
+                rewritten.extend_from_slice(entry.operator);
+            }
         }
     }
-    Ok(copy)
+    for ((operator, operands), written) in replaced.iter().zip(written) {
+        if let (Some(operands), false) = (operands, written) {
+            push_entry(&mut rewritten, operands, operator)?;
+        }
+    }
+    Ok(rewritten)
 }
 
 fn push_entry(dict: &mut Vec<u8>, operands: &[usize], operator: &[u8]) -> Result<(), BakeError> {
