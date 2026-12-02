@@ -232,9 +232,20 @@ function workloadsFor(
       label.text = `${sample % 2 === 0 ? 'Edited' : 'Label'} ${String(row * 10 + 3)}`;
       return [label];
     };
+  // The record buffers are root-wide: an edit that changes a label's glyph count moves the records of every draw
+  // after it, and one that keeps the count writes only its own. Row 0 is published first, the last row last.
+  const editInPlace: Step = (sample) => {
+    const label = world().labels[0]![3]!;
+    label.text = `${sample % 2 === 0 ? 'Lobed' : 'Label'} 3`;
+    return [label];
+  };
+  const lastRow = world().labels.length - 1;
   const workloads: [string, Step][] = [steady];
-  if (inView > 0) workloads.push(['edit one label in view', edit(0)]);
+  if (inView > 0) {
+    workloads.push(['edit one label in view', edit(0)], ['edit one label in view, same glyph count', editInPlace]);
+  }
   if (inView < 10) workloads.push(['edit one label off screen', edit(9)]);
+  workloads.push(['edit one label in the last row', edit(lastRow)]);
   workloads.push(
     [
       'move the camera (labels enter and leave)',
