@@ -244,6 +244,9 @@ fn validate_config(config: PackerConfig) -> Result<(), PackError> {
     Ok(())
 }
 
+/// An upper bound on a glyph's curve texels wherever it starts (a curve, a possible row-end texel
+/// before it, and one end point per contour), used only to assign glyphs to pages; a page is sized
+/// to the texels `curves_end` lays out.
 fn estimate_curve_texels(glyph: &GlyphGeometry) -> Result<usize, PackError> {
     validate_contours(glyph)?;
     glyph
@@ -280,16 +283,15 @@ fn pack_page(
     plans
         .try_reserve_exact(group.len())
         .map_err(|_| PackError::Allocation)?;
-    let mut estimated_curve_texels = 0_usize;
+    let row = usize::from(config.curve_width);
+    let mut curve_count = 0_usize;
     let mut header_count = 0_usize;
     let mut reference_count = 0_usize;
     for glyph_index in group {
         let GlyphForPacking::Present { geometry, .. } = glyphs[*glyph_index] else {
             return Err(PackError::InvalidContour);
         };
-        estimated_curve_texels = estimated_curve_texels
-            .checked_add(estimate_curve_texels(geometry)?)
-            .ok_or(PackError::ArithmeticOverflow)?;
+        curve_count = curves_end(geometry, row, curve_count)?;
         header_count = header_count
             .checked_add(geometry.bands.horizontal.len())
             .and_then(|value| value.checked_add(geometry.bands.vertical.len()))
@@ -301,20 +303,15 @@ fn pack_page(
         plans.push(plan);
     }
 
-    let used_curve_rows = div_ceil(
-        estimated_curve_texels.max(1),
-        usize::from(config.curve_width),
-    )?;
-    let curve_height = used_curve_rows
-        .checked_next_power_of_two()
-        .ok_or(PackError::ArithmeticOverflow)?;
-    if curve_height > usize::from(config.page_curve_rows) {
+    // The curve page holds exactly the rows written, like the header and reference grids: a page
+    // shorter than one row is as wide as its texels, and the last row's unused tail is zero. A
+    // reader addresses texels linearly with the declared width, which equals the packing row
+    // width whenever a row end falls inside the page.
+    let (curve_width, curve_height, curve_capacity) = grid(curve_count, config.curve_width)?;
+    if curve_height > config.page_curve_rows {
         return Err(PackError::GlyphTooLarge);
     }
-    let curve_texels = usize::from(config.curve_width)
-        .checked_mul(curve_height)
-        .ok_or(PackError::ArithmeticOverflow)?;
-    let curve_byte_len = curve_texels
+    let curve_byte_len = curve_capacity
         .checked_mul(8)
         .ok_or(PackError::ArithmeticOverflow)?;
     let mut curve_bytes = zeroed_bytes(curve_byte_len)?;
@@ -400,13 +397,14 @@ fn pack_page(
             curve_reference_count: to_u32(glyph_reference_count)?,
         };
     }
+    debug_assert_eq!(curve_cursor, curve_count);
     debug_assert_eq!(header_cursor, header_count);
     debug_assert_eq!(reference_cursor, reference_count);
 
     Ok(SlugPage {
         metadata: SlugPageMetadata {
-            curve_width: config.curve_width,
-            curve_height: u16::try_from(curve_height).map_err(|_| PackError::U16Overflow)?,
+            curve_width,
+            curve_height,
             header_count: to_u32(header_count)?,
             header_width,
             header_height,
@@ -496,14 +494,13 @@ fn write_curves(
         // alone would still need it. Clippy sees only the `map` use.
         #[allow(clippy::needless_range_loop)]
         for curve_index in start..end {
-            if *cursor % row == row - 1 {
+            let curve_texel = curve_start(*cursor, row)?;
+            if curve_texel != *cursor && curve_index > start {
                 // A curve never starts on a row's last texel. The curve before it in this contour
                 // still reads its end point there, so the texel holds the point the two share.
-                if curve_index > start {
-                    write_endpoint_texel(output, *cursor, glyph.curves[curve_index].p0)?;
-                }
-                *cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
+                write_endpoint_texel(output, *cursor, glyph.curves[curve_index].p0)?;
             }
+            *cursor = curve_texel;
             let local = cursor
                 .checked_sub(glyph_base)
                 .ok_or(PackError::ArithmeticOverflow)?;
@@ -528,6 +525,35 @@ fn write_curves(
         *cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
     }
     Ok(map)
+}
+
+/// The texel a curve starts on when the next free texel is `cursor`: the one after it when
+/// `cursor` is the last texel of a `row`-texel row.
+fn curve_start(cursor: usize, row: usize) -> Result<usize, PackError> {
+    if cursor % row == row - 1 {
+        cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)
+    } else {
+        Ok(cursor)
+    }
+}
+
+/// The next free texel after `write_curves` lays `glyph` out from `cursor`, without writing it.
+fn curves_end(glyph: &GlyphGeometry, row: usize, mut cursor: usize) -> Result<usize, PackError> {
+    for (contour_index, contour_start) in glyph.contour_starts.iter().enumerate() {
+        let start = usize::from(*contour_start);
+        let end = glyph
+            .contour_starts
+            .get(contour_index + 1)
+            .map_or(glyph.curves.len(), |value| usize::from(*value));
+        for _ in start..end {
+            cursor = curve_start(cursor, row)?
+                .checked_add(1)
+                .ok_or(PackError::ArithmeticOverflow)?;
+        }
+        // The contour's end point.
+        cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
+    }
+    Ok(cursor)
 }
 
 fn write_curve_texel(
@@ -908,6 +934,114 @@ mod tests {
             vec![],
         );
         assert_eq!(texel(&pack_one(&alone), 3), [0.0; 4]);
+    }
+
+    fn single_contour(count: usize) -> GlyphGeometry {
+        geometry(
+            (0..count).map(|index| curve(index as f32 * 0.5)).collect(),
+            vec![0],
+            vec![Band {
+                curve_indices: (0..count as u16).collect(),
+            }],
+            vec![],
+        )
+    }
+
+    fn page_shape(glyphs: &[GlyphForPacking<'_>], curve_width: u16) -> (u16, u16, usize) {
+        let packed = pack_glyphs(
+            glyphs,
+            PackerConfig {
+                curve_width,
+                page_curve_rows: 64,
+                header_width: curve_width,
+                reference_width: curve_width,
+            },
+        )
+        .unwrap();
+        assert_eq!(packed.pages.len(), 1);
+        let page = &packed.pages[0];
+        (
+            page.metadata.curve_width,
+            page.metadata.curve_height,
+            page.curve_bytes.len(),
+        )
+    }
+
+    fn present(geometry: &GlyphGeometry) -> GlyphForPacking<'_> {
+        GlyphForPacking::Present {
+            plane_bounds: [0; 4],
+            geometry,
+        }
+    }
+
+    #[test]
+    fn a_curve_page_holds_only_the_texels_written() {
+        // No glyph: one zero texel, the smallest page a reader accepts.
+        assert_eq!(
+            page_shape(&[GlyphForPacking::Missing], DEFAULT_CURVE_WIDTH),
+            (1, 1, 8)
+        );
+        // One curve: its texel and its end point, in a row no wider than they are.
+        assert_eq!(
+            page_shape(&[present(&single_contour(1))], DEFAULT_CURVE_WIDTH),
+            (2, 1, 16)
+        );
+        // Seven curves and their end point fill an eight-texel row exactly.
+        assert_eq!(page_shape(&[present(&single_contour(7))], 8), (8, 1, 64));
+        // An eighth curve may not start on texel 7, which holds the shared point; the curve and
+        // its end point open a second row, and the rest of that row is zero.
+        let eight = single_contour(8);
+        assert_eq!(page_shape(&[present(&eight)], 8), (8, 2, 128));
+        let packed = pack_glyphs(
+            &[present(&eight)],
+            PackerConfig {
+                curve_width: 8,
+                page_curve_rows: 64,
+                header_width: 8,
+                reference_width: 8,
+            },
+        )
+        .unwrap();
+        assert_eq!(packed.records[0].curve_span_texels, 10);
+        assert!(
+            packed.pages[0].curve_bytes[80..]
+                .iter()
+                .all(|byte| *byte == 0)
+        );
+        // A row-end texel a contour skips counts, as do the glyphs before it on the page.
+        let skipping = geometry(
+            vec![curve(0.0), curve(0.5), curve(2.0)],
+            vec![0, 2],
+            vec![Band {
+                curve_indices: vec![0, 1, 2],
+            }],
+            vec![],
+        );
+        assert_eq!(page_shape(&[present(&skipping)], 4), (4, 2, 64));
+        assert_eq!(
+            page_shape(&[present(&single_contour(1)), present(&skipping)], 4),
+            (4, 2, 64)
+        );
+    }
+
+    #[test]
+    fn a_contour_across_several_row_ends_is_sized_to_its_last_texel() {
+        // Curves on texels 0-2, 4-6 and 8-9 around the shared points on 3 and 7, and the end
+        // point on 10: three four-texel rows, not the four a worst-case estimate would round to.
+        let glyph = single_contour(8);
+        assert_eq!(page_shape(&[present(&glyph)], 4), (4, 3, 96));
+        let packed = pack_glyphs(
+            &[present(&glyph)],
+            PackerConfig {
+                curve_width: 4,
+                page_curve_rows: 64,
+                header_width: 4,
+                reference_width: 4,
+            },
+        )
+        .unwrap();
+        assert_eq!(references(&packed), [0, 1, 2, 4, 5, 6, 8, 9]);
+        assert_eq!(resolved(&packed), glyph.curves);
     }
 
     #[test]
