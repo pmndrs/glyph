@@ -31,8 +31,9 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
    the rest of the CI job to surface anything hiding behind it. Nothing else lands before this.
 2. **Owner decisions** (each blocks one item below):
    - #320: `glyph.init()` retries after every rejection, or only after a transient one (fetch, compile), ABI rejection staying sticky.
-   - #312: a CFF subset silently keeps the whole CFF table (ours; one CJK character prepares 15.98 of 16.47 MB), fails unless
-     `allowWholeFaceFallback` (the PR), or keeps ours and warns.
+   - #312: superseded on `experiments/sil-cff`: the baker subsets the CFF table, so one CJK character prepares 3,864 bytes
+     and neither the whole-table copy nor `allowWholeFaceFallback` is needed
+     ([decision](decisions/cff-subset-outline-table.md), proposed).
    - #315: keep the Tres example's three draws, or switch it to `batching="shared"` and expect two.
    - #313 (mixed-direction corrected breaks): 0.3.0, since it moves line breaks and needs an approved oracle re-freeze.
    - API names and surface added since `sil-green-70`: `glyphFacts`, `bitmapFilter` per handle, `pixelSnapping` getters,
