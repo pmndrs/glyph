@@ -54,6 +54,8 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
    retarget #325 to `main` and merge it with a merge commit, which makes #292, #301, #302 and #310 merged by ancestry.
    Never squash: 742 commits with 112 merges cannot be replayed. Then close #311, #314, #316, #319, #303 and #315.
 6. **Tag and publish** `0.2.0` after a green `main` run, as its own step.
+   #325 merged on 2026-12-02 (`c40f9c55f`); the [release runbook](release-0.2.0-runbook.md) carries steps 4 and 6 from
+   there.
 7. **After 0.2.0.** Docs site and the Living Page hero (`experiments/sil-site-hero` carries both) as their own PR; #313,
    #269 (needs HarfRust `variations` restored), stable glyph id for materials, PixiJS 3D decoration materials.
 

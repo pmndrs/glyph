@@ -153,7 +153,8 @@ A text is a `Container3D`: position, rotate and parent it like any other node. T
 default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
 `FlatMaterial`. Shader math is Glyph's TypeGPU library resolved at build time to WGSL and GLSL, so this entry has no
 TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
-draws untrimmed quads, Bitmap quads are not snapped to the pixel grid, and overlapping texts follow PixiJS 3D's own sort.
+draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
+3D's own sort.
 
 ## TresJS (Vue)
 

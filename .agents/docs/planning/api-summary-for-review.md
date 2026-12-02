@@ -11,7 +11,8 @@ generated:
 # Public API summary for owner review
 
 **Compared.** Published `@pmndrs/glyph@0.1.0` (tag `v0.1.0`: `package.json` `exports` and `dist/**/*.d.ts`) against
-`experiments/segment-indexed-layout` after `sil-green-49` (`packages/glyph/package.json` `exports`, checked against
+`experiments/segment-indexed-layout` after `sil-green-49`, with later lanes' names added through `sil-green-90` (the tree
+`main` carries after #325) (`packages/glyph/package.json` `exports`, checked against
 `src/` and `tests/types/`). The one entry point added is `./pixi3d` (section 1); none was removed. The name lists were
 taken by resolving every `export … from` of each entry point. Behaviour rows cite the source that implements them.
 Deferred to 0.3.0 and **not** part of this release: inline objects (no public input or result; icons go through the font
@@ -116,6 +117,7 @@ Entry points below: root = `@pmndrs/glyph`; `three` also applies to `three/typeg
 | shaders/tsl `TslSlugPageResources`         | `headerTexture, headerWidth, curveTexture, curveWidth, referenceTexture, referenceWidth`                                                    | `headerTexture, headerWidth, bandCurveTexture, bandCurveWidth` (one `rgba32uint` texel per band entry)                                                  |
 | shaders/typegpu                            | `slugCurveTexelSlot`, `slugCurveWidthAccessor`, `slugReferenceTexelSlot`, `slugReferenceWidthAccessor`                                      | `slugBandCurveTexelSlot`, `slugBandCurveWidthAccessor`. The reference pair is removed.                                                                  |
 | shaders/typegpu `SlugShaderPage`           | `loadHeader, headerWidth, loadCurve, curveWidth, loadReference, referenceWidth`                                                             | `loadHeader, headerWidth, loadBandCurve, bandCurveWidth`                                                                                                |
+| shaders/typegpu `TypeGpuBitmapPageLayout`  | entry `page`; the canonical Bitmap fragment loads the nearest texel                                                                         | entries `page` and `sampler` (filtering); the fragment samples through it, so a host binds a linear clamp-to-edge (or nearest) sampler                  |
 | three                                      | `Text.caretAt(x, y)`, `Text.selectionRects(start, end)`                                                                                     | `hitTest` then `caret`; `rangeRects`. They no longer return `undefined` and never snap, clip or swap: they throw `TextOffsetError`.                     |
 | root, three                                | type `GlyphCaret` (`offset`, `line`, `leading`, `rect`)                                                                                     | `TextPosition` and `TextCaret`. `leading` becomes `TextPosition.affinity`, with `TextCaret.secondary` for the other side of a bidi boundary.            |
 | three, react, vue                          | `Text.onError`, `TextGroup.onError`, R3F `<Text onError>` and `<TextGroup onError>`, the Vue `error` event                                  | Removed. A failure found while rendering is thrown from `renderer.render()`, once ([decision](decisions/render-time-errors-throw.md)).                  |
@@ -198,7 +200,8 @@ class TextOffsetError extends GlyphError<'invalid-offset'> {
 }
 ```
 
-The old `caretAt`, `caretForOffset` and `selectionRects` and the `GlyphCaret` type are removed (section 3). Caret
+The old `caretAt` and `selectionRects` (and `caretForOffset`, which only `0.1.0-canary` builds had) and the `GlyphCaret`
+type are removed (section 3). Caret
 drawing, selection state, clipboard, undo, keyboard, pointer and input-method sessions stay with the application.
 
 ### (d) Error surface (built)
@@ -222,7 +225,7 @@ The dispositions of every failure are in the [failure inventory](failure-invento
 6. Root hooks `prepared()` and `unchanged()`: keep these names, or use `afterPrepare()` and `skipped()`?
 7. `TextGroupBatching` values `'auto' | 'shared' | 'group'`: keep them?
 8. **Decided: `(text, layout)`, on summary change, and `glyph.prepare()` runs it.** `onLayout`: one `(text, layout)` signature or an event object; fire only when the summary changes, or on every preparation; and should `glyph.prepare()` run it?
-9. **Decided: replaced.** The editing methods replace `caretAt`, `caretForOffset` and `selectionRects` with no aliases, and throw `TextOffsetError` instead of snapping, clipping or swapping.
+9. **Decided: replaced.** The editing methods replace `caretAt`, `selectionRects` and the canary-only `caretForOffset` with no aliases, and throw `TextOffsetError` instead of snapping, clipping or swapping.
 10. **Decided: `'upstream' | 'downstream'`.** Affinity values.
 11. **Decided: no session.** `text.edit()`, `setMarkedText` and the marked range were dropped; `replace` and `TextOffsetError` stay, and `GlyphErrorCode` gained `'invalid-offset'` and `'invalid-input'`.
 12. **Decided: `replace` rebases spans.** Inserted text takes the style of the grapheme before it.

@@ -280,8 +280,10 @@ The release workflow publishes main-branch pushes under npm's `canary` tag. A pu
 publishes under `latest` only when it matches the package manifest version exactly. Both paths build and check the
 package before publishing through the existing npm trusted publisher. Prepare each release's version separately,
 then cut its stable tag from the reviewed commit after CI passes.
-`packages/glyph/CHANGELOG.md` is the hand-authored user-facing release record; its Unreleased section declares the next
-semver target and excludes CI or commit-history narration. The package-owned
+`packages/glyph/CHANGELOG.md` is the hand-authored user-facing release record; each release has one `## <version> — <date>`
+entry, dated when its stable tag is pushed, and excludes CI or commit-history narration. The manifest says `0.2.0`, so
+`main` canaries are named `0.2.0-canary-<sha8>-<yyyymmdd>` (the
+[0.2.0 runbook](../planning/release-0.2.0-runbook.md) covers tagging). The package-owned
 [`MIGRATION-0.2.md`](../../../packages/glyph/MIGRATION-0.2.md) is the task-oriented path from 0.1 to 0.2; it links the
 archived rename commands and keeps deferred API work out of shipped claims.
 
@@ -3134,8 +3136,8 @@ the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `repl
 `Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
 `BaseMaterial3D`.
 
-Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells; Bitmap
-quads are not snapped to the pixel grid; draw order between overlapping texts is PixiJS 3D's sort, so there is no
+Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
+decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
 ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
