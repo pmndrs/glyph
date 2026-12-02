@@ -157,16 +157,16 @@ function parseGlyphArguments(argv: readonly string[]): GlyphArguments {
   let json = false;
   let unicodeSet = false;
   let help = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]!;
+  const cursor = new ArgumentCursor(argv);
+  for (let argument = cursor.next(); argument !== undefined; argument = cursor.next()) {
     if (argument === '--help' || argument === '-h') {
       help = true;
     } else if (argument === '--font-face-index') {
       if (fontFaceIndexSet) throw new TypeError('--font-face-index may be provided only once');
       fontFaceIndexSet = true;
-      fontFaceIndex = nonnegativeInteger(valueAfter(argv, ++index, argument), argument);
+      fontFaceIndex = nonnegativeInteger(cursor.value(argument), argument);
     } else if (argument === '--name') {
-      names.push(valueAfter(argv, ++index, argument));
+      names.push(cursor.value(argument));
     } else if (argument === '--json') {
       json = true;
     } else if (argument === '--unicode-set') {
@@ -305,64 +305,55 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
   let check = false;
   let json = false;
   let help = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]!;
+  const cursor = new ArgumentCursor(argv);
+  for (let argument = cursor.next(); argument !== undefined; argument = cursor.next()) {
     if (argument === '--help' || argument === '-h') {
       help = true;
     } else if (argument === '--json') {
       json = true;
     } else if (argument === '--project-root') {
-      projectRoot = valueAfter(argv, ++index, argument);
+      projectRoot = cursor.value(argument);
     } else if (argument === '--output-root') {
-      outputRoot = valueAfter(argv, ++index, argument);
+      outputRoot = cursor.value(argument);
     } else if (argument === '--entry') {
-      entries.push(valueAfter(argv, ++index, argument));
+      entries.push(cursor.value(argument));
     } else if (argument === '--asset-root') {
-      assetRoots.push(valueAfter(argv, ++index, argument));
+      assetRoots.push(cursor.value(argument));
     } else if (argument === '--input') {
-      input = uniqueValue(input, valueAfter(argv, ++index, argument), argument);
+      input = uniqueValue(input, cursor.value(argument), argument);
     } else if (argument === '--output') {
-      output = uniqueValue(output, valueAfter(argv, ++index, argument), argument);
+      output = uniqueValue(output, cursor.value(argument), argument);
     } else if (argument === '--glyph-map') {
-      glyphMap = uniqueValue(glyphMap, valueAfter(argv, ++index, argument), argument);
+      glyphMap = uniqueValue(glyphMap, cursor.value(argument), argument);
     } else if (argument === '--font-face-index') {
       if (fontFaceIndexSet) throw new TypeError('--font-face-index may be provided only once');
       fontFaceIndexSet = true;
-      fontFaceIndex = nonnegativeInteger(valueAfter(argv, ++index, argument), argument);
+      fontFaceIndex = nonnegativeInteger(cursor.value(argument), argument);
     } else if (argument === '--outlines') {
       if (outlines) throw new TypeError('--outlines may be provided only once');
       outlines = true;
     } else if (argument === '--bitmap') {
       if (bitmapStrikes !== undefined) throw new TypeError('--bitmap may be provided only once');
-      bitmapStrikes = bitmapStrikeList(valueAfter(argv, ++index, argument));
+      bitmapStrikes = bitmapStrikeList(cursor.value(argument));
     } else if (argument === '--msdf') {
       if (msdf) throw new TypeError('--msdf may be provided only once');
       msdf = true;
-      // The settings are optional and follow the flag, the way --bitmap's
-      // strike list does. Anything beginning with a dash is the next flag, so a
-      // bare --msdf keeps meaning "the defaults".
-      const next = argv[index + 1];
-      if (next !== undefined && !next.startsWith('-')) {
-        msdfOptions = parseMsdfOptions(argv[++index]!);
-      }
+      // A bare --msdf keeps meaning "the defaults".
+      const settings = cursor.optionalValue();
+      if (settings !== undefined) msdfOptions = parseMsdfOptions(settings);
     } else if (argument === '--slug') {
       if (slug) throw new TypeError('--slug may be provided only once');
       slug = true;
-      // Optional settings follow the flag exactly as --msdf's do.
-      const nextSlugArgument = argv[index + 1];
-      if (nextSlugArgument !== undefined && !nextSlugArgument.startsWith('-')) {
-        slugOptions = parseSlugOptions(argv[++index]!);
-      }
+      const settings = cursor.optionalValue();
+      if (settings !== undefined) slugOptions = parseSlugOptions(settings);
     } else if (argument === '--unicodes') {
       if (unicodeRanges !== undefined) throw new TypeError('--unicodes may be provided only once');
-      unicodeRanges = parseUnicodeSet(valueAfter(argv, ++index, argument));
+      unicodeRanges = parseUnicodeSet(cursor.value(argument));
     } else if (argument === '--layout-features') {
       if (layoutFeaturesSet) throw new TypeError('--layout-features may be provided only once');
       layoutFeaturesSet = true;
-      // A removal token such as `-liga` starts with a dash; only another `--` option ends the value.
-      const value = argv[++index];
-      if (value === undefined || value.startsWith('--')) throw new TypeError(`${argument} requires a value`);
-      layoutFeatures = parseLayoutFeatures(value);
+      // A removal token such as `-liga` starts with a dash; only another `--` option ends a separate value.
+      layoutFeatures = parseLayoutFeatures(cursor.value(argument, 'single-dash'));
     } else if (argument === '--check') {
       check = true;
     } else if (argument === '--split') {
@@ -700,12 +691,65 @@ function positiveInteger(value: string, label: string): number {
   return parsed;
 }
 
-function valueAfter(argv: readonly string[], index: number, option: string): string {
-  const value = argv[index];
-  if (value === undefined || value.startsWith('-')) {
-    throw new TypeError(`${option} requires a value`);
+/**
+ * Walks one command's arguments. Every option that takes a value accepts it as the next argument (`--input font.ttf`)
+ * or after `=` in the same argument (`--input=font.ttf`). An inline value is taken verbatim, so it may begin with a
+ * dash; a separate value must not look like the next option. A flag given an inline value is rejected.
+ */
+class ArgumentCursor {
+  readonly #argv: readonly string[];
+  #index = -1;
+  #option: string | undefined;
+  #inline: string | undefined;
+
+  constructor(argv: readonly string[]) {
+    this.#argv = argv;
   }
-  return value;
+
+  /** Moves to the next argument and returns it, without any inline `=value`; `undefined` once all are read. */
+  next(): string | undefined {
+    if (this.#inline !== undefined) throw new TypeError(`${this.#option} does not take a value`);
+    this.#index += 1;
+    const argument = this.#argv[this.#index];
+    const separator = argument?.startsWith('--') === true ? argument.indexOf('=') : -1;
+    this.#option = separator < 0 ? argument : argument!.slice(0, separator);
+    this.#inline = separator < 0 ? undefined : argument!.slice(separator + 1);
+    return this.#option;
+  }
+
+  /**
+   * The current option's required value. A separate value starting with `-` is the next option, unless `dashes` is
+   * `'single-dash'`, for values such as `-liga` where only a `--` argument is.
+   */
+  value(option: string, dashes: 'none' | 'single-dash' = 'none'): string {
+    const inline = this.#takeInline();
+    if (inline !== undefined) {
+      if (inline === '') throw new TypeError(`${option} requires a value`);
+      return inline;
+    }
+    const value = this.#argv[this.#index + 1];
+    if (value === undefined || value.startsWith(dashes === 'none' ? '-' : '--')) {
+      throw new TypeError(`${option} requires a value`);
+    }
+    this.#index += 1;
+    return value;
+  }
+
+  /** The current option's optional value: inline, or a following argument that does not start with `-`. */
+  optionalValue(): string | undefined {
+    const inline = this.#takeInline();
+    if (inline !== undefined) return inline;
+    const value = this.#argv[this.#index + 1];
+    if (value === undefined || value.startsWith('-')) return undefined;
+    this.#index += 1;
+    return value;
+  }
+
+  #takeInline(): string | undefined {
+    const inline = this.#inline;
+    this.#inline = undefined;
+    return inline;
+  }
 }
 
 async function packageVersion(): Promise<string> {
@@ -771,6 +815,8 @@ Options:
   --unicode-set          Emit a compressed set for glyph bake --unicodes
   -h, --help             Show this help
 
+An option's value may follow it as the next argument or after "=": --name=globe.
+
 Examples:
   glyph glyphs fa-solid-900.ttf --name globe --json
   glyph glyphs fa-solid-900.ttf --name globe --name earth-americas --unicode-set
@@ -784,7 +830,8 @@ function bakeUsage(): string {
 
 Bake one known font directly, or discover glyph.fontFace() declarations in a project.
 Direct options and discovery options cannot be mixed. With no bake options, discovery
-scans the current project and writes beside each source asset.
+scans the current project and writes beside each source asset. An option's value may
+follow it as the next argument or after "=": --layout-features=-liga.
 
 Direct font options:
   --input <path>         Source TTF, OTF, TTC, or OTC font

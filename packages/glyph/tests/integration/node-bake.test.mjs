@@ -582,12 +582,16 @@ test('the CLI surfaces font-provided icon names as JSON and reusable Unicode set
   const unicodeSet = captureIo();
   assert.equal(
     await runCli(
-      ['glyphs', fileURLToPath(iconFontUrl), '--name', 'globe', '--name', 'earth-americas', '--unicode-set'],
+      ['glyphs', fileURLToPath(iconFontUrl), '--name=globe', '--name', 'earth-americas', '--unicode-set'],
       unicodeSet.io,
     ),
     0,
   );
   assert.equal(unicodeSet.stdout(), 'U+F0AC,U+F57D,U+1F30E,U+1F310\n');
+
+  const flagValue = captureIo();
+  assert.equal(await runCli(['glyphs', fileURLToPath(iconFontUrl), '--json=true'], flagValue.io), 2);
+  assert.match(flagValue.stderr(), /^--json does not take a value/);
 });
 
 async function projectFixture(secondStrike = 16, options = {}) {
