@@ -131,24 +131,7 @@ test('decodes the row-end curve texels of a 0.1.0 bake to the points a current b
     descriptor: slugDescriptor(),
   });
   const bytes = baked.artifacts.find(({ role }) => role === 'raster').bytes;
-  const decode = (artifact) => {
-    const { document, views } = glbViews(artifact);
-    return slug.decode(
-      { handle: 7, sourceFingerprint, shapingFingerprint, glyphCount: 2937 },
-      {
-        font: 7,
-        handle: 11,
-        kind: 'slug',
-        extension: SLUG_EXTENSION,
-        version: 0,
-        rasterKey,
-        extensionData: document.extensions[SLUG_EXTENSION],
-        view: (index) => views[index],
-        resource: async ({ bufferView }) => views[bufferView],
-        dispose() {},
-      },
-    );
-  };
+  const decode = (artifact) => decodeInterSlug(artifact, sourceFingerprint, rasterKey);
   const current = await decode(bytes);
   const [page] = current.pages;
   assert.equal(current.pages.length, 1);
@@ -187,6 +170,43 @@ test('decodes the row-end curve texels of a 0.1.0 bake to the points a current b
   const level = Number(new DataView(ktx.buffer, ktx.byteOffset).getBigUint64(80, true));
   for (const texel of new Set(shared)) ktx.fill(0, level + texel * 8, level + texel * 8 + 8);
   assert.deepEqual((await decode(legacy)).pages[0].curveBytes, curves);
+});
+
+test('decodes a power-of-two-high curve page, as every bake before exact sizing wrote, to the same curves', async () => {
+  const { source, sourceFingerprint, core } = await setup();
+  const rasterKey = slugDescriptorRasterKey();
+  const bytes = (
+    await slugBakerFromCore(core).bake({
+      font: { source, sourceFingerprint, fontFaceIndex: 0, glyphCount: 2937, shapingFingerprint },
+      rasterKey,
+      packaging: { artifact: 'embedded' },
+      descriptor: slugDescriptor(),
+    })
+  ).artifacts.find(({ role }) => role === 'raster').bytes;
+  const current = await decodeInterSlug(bytes, sourceFingerprint, rasterKey);
+  const [page] = current.pages;
+  // A bake holds the rows it writes. Earlier bakes rounded a worst-case estimate of two texels per curve up to a
+  // power-of-two row count and left the rows past the last glyph zero; for this font that was 64 rows.
+  assert.equal(page.curveWidth, 4096);
+  assert.ok(page.curveHeight < 64, `${page.curveHeight} rows`);
+
+  const legacy = withCurveHeight(bytes, 64);
+  await validateSlugArtifact(legacy, {
+    rasterKey,
+    sourceFingerprint,
+    shapingFingerprint,
+    glyphCount: 2937,
+    glyphIdWidth: 16,
+    descriptor: slugDescriptor(),
+  });
+  const decoded = await decodeInterSlug(legacy, sourceFingerprint, rasterKey);
+  const [legacyPage] = decoded.pages;
+  assert.equal(legacyPage.curveHeight, 64);
+  assert.deepEqual(decoded.records, current.records);
+  assert.deepEqual(legacyPage.headerBytes, page.headerBytes);
+  assert.deepEqual(legacyPage.referenceBytes, page.referenceBytes);
+  assert.deepEqual(legacyPage.curveBytes.subarray(0, page.curveBytes.byteLength), page.curveBytes);
+  assert.ok(legacyPage.curveBytes.subarray(page.curveBytes.byteLength).every((byte) => byte === 0));
 });
 
 test('surfaces structured identity failures before rasterizing', async () => {
@@ -315,6 +335,70 @@ test('copies segmented Slug artifacts in bounded chunks and releases Wasm owners
   assert.deepEqual(chunkOffsets, [0, 4, 8]);
   assert.equal(releases, 1);
 });
+
+function decodeInterSlug(artifact, sourceFingerprint, rasterKey) {
+  const { document, views } = glbViews(artifact);
+  return slug.decode(
+    { handle: 7, sourceFingerprint, shapingFingerprint, glyphCount: 2937 },
+    {
+      font: 7,
+      handle: 11,
+      kind: 'slug',
+      extension: SLUG_EXTENSION,
+      version: 0,
+      rasterKey,
+      extensionData: document.extensions[SLUG_EXTENSION],
+      view: (index) => views[index],
+      resource: async ({ bufferView }) => views[bufferView],
+      dispose() {},
+    },
+  );
+}
+
+/** The same Slug artifact with its single curve page extended by zero rows to `height`. */
+function withCurveHeight(artifact, height) {
+  const { document, views } = glbViews(artifact);
+  const curve = document.extensions[SLUG_EXTENSION].pages[0].curve;
+  const index = curve.variants[0].source.bufferView;
+  const ktx = views[index];
+  const header = new DataView(ktx.buffer, ktx.byteOffset, ktx.byteLength);
+  const levelOffset = Number(header.getBigUint64(80, true));
+  const levelLength = curve.width * height * 8;
+  const padded = new Uint8Array(levelOffset + levelLength);
+  padded.set(ktx);
+  const paddedHeader = new DataView(padded.buffer);
+  paddedHeader.setUint32(24, height, true);
+  paddedHeader.setBigUint64(88, BigInt(levelLength), true);
+  paddedHeader.setBigUint64(96, BigInt(levelLength), true);
+  curve.height = height;
+  const parts = views.map((view, at) => (at === index ? padded : view));
+  let length = 0;
+  document.bufferViews = parts.map((part) => {
+    length = (length + 3) & ~3;
+    const view = { buffer: 0, byteOffset: length, byteLength: part.byteLength };
+    length += part.byteLength;
+    return view;
+  });
+  length = (length + 3) & ~3;
+  document.buffers = [{ byteLength: length }];
+  const binary = new Uint8Array(length);
+  parts.forEach((part, at) => binary.set(part, document.bufferViews[at].byteOffset));
+  const json = new TextEncoder().encode(JSON.stringify(document));
+  const jsonLength = (json.byteLength + 3) & ~3;
+  const output = new Uint8Array(28 + jsonLength + length);
+  output.fill(0x20, 20, 20 + jsonLength);
+  const glb = new DataView(output.buffer);
+  glb.setUint32(0, 0x4654_6c67, true);
+  glb.setUint32(4, 2, true);
+  glb.setUint32(8, output.byteLength, true);
+  glb.setUint32(12, jsonLength, true);
+  glb.setUint32(16, 0x4e4f_534a, true);
+  output.set(json, 20);
+  glb.setUint32(20 + jsonLength, length, true);
+  glb.setUint32(24 + jsonLength, 0x004e_4942, true);
+  output.set(binary, 28 + jsonLength);
+  return output;
+}
 
 function glbViews(bytes) {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
