@@ -481,6 +481,7 @@ fn write_curves(
     output: &mut [u8],
 ) -> Result<Vec<u16>, PackError> {
     let glyph_base = *cursor;
+    let row = usize::from(width);
     let mut map = Vec::new();
     map.try_reserve_exact(glyph.curves.len())
         .map_err(|_| PackError::Allocation)?;
@@ -495,7 +496,12 @@ fn write_curves(
         // alone would still need it. Clippy sees only the `map` use.
         #[allow(clippy::needless_range_loop)]
         for curve_index in start..end {
-            if *cursor % usize::from(width) == usize::from(width) - 1 {
+            if *cursor % row == row - 1 {
+                // A curve never starts on a row's last texel. The curve before it in this contour
+                // still reads its end point there, so the texel holds the point the two share.
+                if curve_index > start {
+                    write_endpoint_texel(output, *cursor, glyph.curves[curve_index].p0)?;
+                }
                 *cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
             }
             let local = cursor
@@ -511,7 +517,14 @@ fn write_curves(
             *cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
         }
         let last = glyph.curves.get(end - 1).ok_or(PackError::InvalidContour)?;
-        write_endpoint_texel(output, *cursor, last.p2)?;
+        // Bakes before the row-end texel carried the shared point left it zero, and the decoder
+        // repairs a zero row-end texel inside a glyph from the texel after it
+        // (`raster/internal/slug-decoder.ts`). A contour that ends at exactly (0, 0) there, with
+        // another contour after it, would read the same, so the unused second half of such an end
+        // texel is set.
+        let before_next_contour = *cursor % row == row - 1 && end < glyph.curves.len();
+        let unused = if before_next_contour { 1.0 } else { 0.0 };
+        write_half_texel(output, *cursor, [last.p2.x, last.p2.y, unused, 0.0])?;
         *cursor = cursor.checked_add(1).ok_or(PackError::ArithmeticOverflow)?;
     }
     Ok(map)
@@ -777,46 +790,124 @@ mod tests {
         assert!(packed.record_bytes[40..48].iter().all(|value| *value == 0));
     }
 
+    fn row_config() -> PackerConfig {
+        PackerConfig {
+            curve_width: 4,
+            page_curve_rows: 4,
+            header_width: 4,
+            reference_width: 4,
+        }
+    }
+
+    fn pack_one(glyph: &GlyphGeometry) -> PackedSlug {
+        pack_glyphs(
+            &[GlyphForPacking::Present {
+                plane_bounds: [0; 4],
+                geometry: glyph,
+            }],
+            row_config(),
+        )
+        .unwrap()
+    }
+
+    fn texel(packed: &PackedSlug, index: usize) -> [f32; 4] {
+        let bytes = &packed.pages[0].curve_bytes;
+        core::array::from_fn(|channel| f16_bits_to_f32(u16_at(bytes, index * 8 + channel * 2)))
+    }
+
+    fn references(packed: &PackedSlug) -> Vec<u16> {
+        let count = packed.records[0].curve_reference_count as usize;
+        (0..count)
+            .map(|index| u16_at(&packed.pages[0].reference_bytes, index * 2))
+            .collect()
+    }
+
+    /// Every curve as a reader resolves it: the referenced texel and the first half of the next.
+    fn resolved(packed: &PackedSlug) -> Vec<Quadratic> {
+        references(packed)
+            .into_iter()
+            .map(|reference| {
+                let [x0, y0, x1, y1] = texel(packed, usize::from(reference));
+                let [x2, y2, ..] = texel(packed, usize::from(reference) + 1);
+                Quadratic {
+                    p0: Point::new(x0, y0),
+                    p1: Point::new(x1, y1),
+                    p2: Point::new(x2, y2),
+                }
+            })
+            .collect()
+    }
+
     #[test]
-    fn shares_endpoints_and_pads_before_a_row_boundary_pair() {
+    fn a_curve_before_a_row_end_reads_its_end_point_from_the_row_end_texel() {
+        let curves = vec![curve(0.0), curve(0.5), curve(1.0), curve(1.5)];
         let glyph = geometry(
-            vec![curve(0.0), curve(0.5), curve(1.0), curve(1.5)],
+            curves.clone(),
             vec![0],
             vec![Band {
                 curve_indices: vec![0, 1, 2, 3],
             }],
             vec![],
         );
-        let packed = pack_glyphs(
-            &[GlyphForPacking::Present {
-                plane_bounds: [0; 4],
-                geometry: &glyph,
+        let packed = pack_one(&glyph);
+        assert_eq!(packed.records[0].curve_span_texels, 6);
+        // The fourth curve may not start on texel 3, the last of its row.
+        assert_eq!(references(&packed), [0, 1, 2, 4]);
+        assert_eq!(texel(&packed, 3), [1.5, 0.0, 0.0, 0.0]);
+        assert_eq!(resolved(&packed), curves);
+    }
+
+    #[test]
+    fn a_contour_that_would_start_on_a_row_end_leaves_that_texel_empty() {
+        // Two curves and their end point fill texels 0..3; the second contour moves to texel 4.
+        let curves = vec![curve(0.0), curve(0.5), curve(2.0)];
+        let glyph = geometry(
+            curves.clone(),
+            vec![0, 2],
+            vec![Band {
+                curve_indices: vec![0, 1, 2],
             }],
-            PackerConfig {
-                curve_width: 4,
-                page_curve_rows: 4,
-                header_width: 4,
-                reference_width: 4,
-            },
-        )
-        .unwrap();
-        let record = packed.records[0];
-        assert_eq!(record.curve_span_texels, 6);
-        let refs = &packed.pages[0].reference_bytes;
-        assert_eq!(
-            [
-                u16_at(refs, 0),
-                u16_at(refs, 2),
-                u16_at(refs, 4),
-                u16_at(refs, 6),
-            ],
-            [0, 1, 2, 4]
+            vec![],
         );
-        assert!(
-            packed.pages[0].curve_bytes[3 * 8..4 * 8]
-                .iter()
-                .all(|value| *value == 0)
+        let packed = pack_one(&glyph);
+        assert_eq!(references(&packed), [0, 1, 4]);
+        assert_eq!(texel(&packed, 3), [0.0; 4]);
+        assert_eq!(resolved(&packed), curves);
+    }
+
+    #[test]
+    fn a_contour_end_on_a_row_end_is_not_an_empty_texel_when_a_contour_follows() {
+        // The first contour ends at exactly (0, 0) on texel 3, which a bake older than the shared
+        // row-end point would have left zero when a contour continued past it.
+        let closing = Quadratic {
+            p0: Point::new(1.0, 0.0),
+            p1: Point::new(0.5, 0.5),
+            p2: Point::new(0.0, 0.0),
+        };
+        let curves = vec![curve(0.0), curve(0.5), closing, curve(2.0)];
+        let glyph = geometry(
+            curves.clone(),
+            vec![0, 3],
+            vec![Band {
+                curve_indices: vec![0, 1, 2, 3],
+            }],
+            vec![],
         );
+        let packed = pack_one(&glyph);
+        assert_eq!(references(&packed), [0, 1, 2, 4]);
+        assert_eq!(texel(&packed, 3), [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(resolved(&packed), curves);
+
+        // The glyph's last contour has nothing after it to be mistaken for.
+        let alone = geometry(
+            curves[..3].to_vec(),
+            vec![0],
+            vec![Band {
+                curve_indices: vec![0, 1, 2],
+            }],
+            vec![],
+        );
+        assert_eq!(texel(&pack_one(&alone), 3), [0.0; 4]);
     }
 
     #[test]
