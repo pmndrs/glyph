@@ -30,6 +30,7 @@ on:
           - multi-owner
           - assignment
           - prepare-spans
+          - adapters
           - full
       baseline_version:
         description: Published Glyph release to compare (for example 0.1.0; blank uses canary)
