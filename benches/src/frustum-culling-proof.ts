@@ -4,12 +4,14 @@ import * as THREE from 'three/webgpu';
 import { uniform, vec3 } from 'three/tsl';
 
 import type {
+  FrustumCullingCostReport,
   FrustumCullingReport,
   MaterialCullingReport,
   OptOutReport,
   TimingSample,
   TimingWorkload,
 } from './frustum-culling-contract';
+import { measureCullingCost } from './frustum-culling-cost';
 import { CullingProof, HEIGHT, WIDTH, countChanged, countLit, createRenderTarget } from './frustum-culling-frame';
 import { r3fLifecycle } from './frustum-culling-r3f';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
@@ -19,6 +21,7 @@ import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticat
 declare global {
   interface Window {
     frustumCullingReady: Promise<FrustumCullingReport>;
+    frustumCullingCostReady: Promise<FrustumCullingCostReport>;
   }
 }
 
@@ -27,7 +30,7 @@ const msdfFontUrl = '/fixtures/rendering/inter-mtsdf.font.glb.gz';
 const slugFontUrl = '/fixtures/rendering/inter-slug.font.glb.gz';
 
 type AnyText = Text<typeof bitmap> | Text<typeof msdf> | Text<typeof slug>;
-type BitmapFace = ReturnType<typeof bitmapFace>;
+export type BitmapFace = ReturnType<typeof bitmapFace>;
 type MsdfFace = ReturnType<typeof msdfFace>;
 type SlugFace = ReturnType<typeof slugFace>;
 
@@ -51,7 +54,49 @@ interface LabelScene {
   readonly edgeLabels: readonly AnyText[];
 }
 
-window.frustumCullingReady = prove();
+if (new URLSearchParams(location.search).get('mode') === 'cost') window.frustumCullingCostReady = cost();
+else window.frustumCullingReady = prove();
+
+/** Times publication and frames with culling on against each way of turning it off; asserts no lane changes pixels. */
+async function cost(): Promise<FrustumCullingCostReport> {
+  await glyph.init();
+  const query = new URLSearchParams(location.search);
+  const transformMode = query.get('transforms') === 'direct' ? 'direct' : 'indexed';
+  const renderer = new THREE.WebGPURenderer({
+    antialias: false,
+    forceWebGL: query.get('backend') === 'webgl2',
+    trackTimestamp: true,
+  });
+  const target = createRenderTarget();
+  const handle = glyph.handle('frustum-culling-cost', defineThreeConfig({ transformMode }));
+  const font = bitmapFace();
+  try {
+    renderer.setSize(WIDTH, HEIGHT, false);
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setClearColor(0x000000, 1);
+    await renderer.init();
+    await font.load();
+    return await measureCullingCost(
+      renderer,
+      [handle('culled'), handle('material-opt-out')],
+      font,
+      target,
+      transformMode,
+      {
+        labels: Number(query.get('labels') ?? 1_000),
+        rounds: Number(query.get('rounds') ?? 6),
+        samples: Number(query.get('samples') ?? 8),
+      },
+    );
+  } finally {
+    handle.dispose();
+    font.dispose();
+    target.dispose();
+    renderer.dispose();
+  }
+}
 
 async function prove(): Promise<FrustumCullingReport> {
   await glyph.init();
