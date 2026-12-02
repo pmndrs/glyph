@@ -199,6 +199,8 @@ const caret = text.caret(position); // TextCaret: { rect, line, level, secondary
 const selection = text.rangeRects(Math.min(start, end), Math.max(start, end));
 ```
 
+Code written against a `0.1.0-canary` that called `caretForOffset(offset)` uses `text.caret({ offset, affinity })`.
+
 What changes in behaviour, not only in name:
 
 - **Nothing is snapped or clipped.** `selectionRects` swapped a reversed range and clipped one that ran past the text.
@@ -235,7 +237,7 @@ global error handler:
 try {
   renderer.render(scene, camera);
 } catch (error) {
-  report(error); // e.g. 'Glyph text "Hello, wor…" was not drawn: …' (the engine's error is `cause`)
+  report(error); // e.g. 'Glyph text "Hello" was not drawn: …' (the engine's error is `cause`)
 }
 ```
 
@@ -369,7 +371,7 @@ to read the nearest texel of a pixel-art strike, as the integrations do under `b
 same either way. The integrations take that choice per handle, through `defineThreeConfig`, `defineTypeGpuConfig` or
 `definePixi3DConfig({ bitmapFilter: 'nearest' })`; `'linear'` is the default and the 0.1.0 `/three` read.
 
-## Read glyph facts after `measure()` deliberately
+## Read glyph counts and ink bounds after `measure()` deliberately
 
 `measure()` returns the same `ParagraphLayoutSummary` fields as before. A read that only needs the paragraph's box,
 lines and baselines no longer positions glyphs: `glyphCount`, `missingGlyphCount`, `inkBounds` and each line's
