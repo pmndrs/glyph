@@ -472,6 +472,14 @@ test zeroes the shared points of a fresh Inter bake and requires the decoded cur
 draw eight affected Inter glyphs through Slug and MSDF and allow 16 pixels lit by only one of them (measured 0 or 1;
 6,416 at 200 px and 655 at 96 px with the repair disabled on a 0.1.0 bake).
 
+A curve page holds the rows the packer writes, sized like the header and reference grids: `grid(texels, 4096)`, so a
+page shorter than one row is a single row as wide as its texels. Bakes up to 0.1.0 rounded a two-texels-per-curve
+estimate up to a power-of-two row count, which left 49% to 69% of each page as zero rows. No reader needs that shape:
+the decoder and validator take any declared size that holds every glyph's span, `SlugBandResidency` reads baked texels
+by linear index, and 0.1.0 uploaded the page as a nearest-sampled texture addressed `(index % width, index / width)`.
+The estimate still assigns glyphs to pages. The packer tests cover empty, one-curve, full-row, one-past-a-row and
+row-end-skip pages; the Slug baker test pads a fresh Inter bake back to 64 rows and requires the same decoded data.
+
 `typegpu`, `@typegpu/three`, and `@typegpu/gl` are optional peers because their runtime identities must be shared with the
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.

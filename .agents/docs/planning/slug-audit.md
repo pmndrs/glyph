@@ -181,7 +181,7 @@ Disposition:
 - power-of-two texture heights;
 - nearest sampling.
 
-This is the strongest direct port candidate. The hard-coded width of 4096 and power-of-two rationale should be revalidated against target WebGPU/WebGL backends and actual compression/upload paths. Integer-valued data stored in floats is a portability tradeoff worth measuring against storage buffers or integer textures in the new renderer matrix.
+This is the strongest direct port candidate. The hard-coded width of 4096 and power-of-two rationale should be revalidated against target WebGPU/WebGL backends and actual compression/upload paths. (Revalidated for 0.2.0: no reader needs a power-of-two height. 0.1.0 uploads the curve page with nearest sampling and integer `(index % width, index / width)` addressing, and 0.2.0 renderers upload only resident band curves, so the packer writes exact rows and a page shorter than one row is as wide as its texels.) Integer-valued data stored in floats is a portability tradeoff worth measuring against storage buffers or integer textures in the new renderer matrix.
 
 Disposition:
 
