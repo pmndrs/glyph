@@ -16,6 +16,10 @@ export class TypeGpuTransform {
   x = 0;
   y = 0;
   revision = 0;
+  /** @internal The revision its renderer's transform table holds; a transform belongs to one renderer. */
+  uploadedRevision = -1;
+  /** @internal Whether its renderer already lists it among the offsets to upload at the next draw. */
+  queued = false;
   /** The write path text.ts uses. */
   readonly position: { write(value: readonly [number, number]): void };
   constructor(changed: (transform: TypeGpuTransform) => void) {
@@ -104,9 +108,8 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   #bindings = new Map<TypeGpuResource, readonly BindingEntry[]>();
   #table: TransformTable;
   #records = new Map<TypeGpuTransform, number>();
-  /** Revision of each transform the table holds. */
-  #uploaded = new WeakMap<TypeGpuTransform, number>();
-  #changed = new Set<TypeGpuTransform>();
+  /** Transforms written since the last draw, each listed once. */
+  #changed: TypeGpuTransform[] = [];
   #disposed = false;
   constructor(root: TgpuRoot) {
     this.#root = root;
@@ -115,7 +118,9 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   }
   /** The dirty hook every TypeGpuTransform of this root reports to. */
   readonly transformChanged = (transform: TypeGpuTransform): void => {
-    this.#changed.add(transform);
+    if (transform.queued) return;
+    transform.queued = true;
+    this.#changed.push(transform);
   };
   draw(
     pass: TgpuRenderPass | GPURenderPassEncoder,
@@ -231,7 +236,7 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
     this.#buffers.clear();
     this.#bindings.clear();
     this.#records.clear();
-    this.#changed.clear();
+    this.#changed.length = 0;
     this.#placementTable = undefined;
     this.#spans = [];
     this.#targets = [];
@@ -312,7 +317,7 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   ): void {
     const changed: [TypeGpuTransform, number][] = [];
     for (const [transform, record] of records) {
-      if (previous?.get(transform) === record && this.#uploaded.get(transform) === transform.revision) continue;
+      if (previous?.get(transform) === record && transform.uploadedRevision === transform.revision) continue;
       changed.push([transform, record]);
     }
     if (changed.length === 0) return;
@@ -330,7 +335,7 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
           record * TRANSFORM_RECORD_BYTES,
           new Float32Array([transform.x, transform.y]),
         );
-        this.#uploaded.set(transform, transform.revision);
+        transform.uploadedRevision = transform.revision;
       }
       return;
     }
@@ -340,22 +345,24 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
       if (record < low || record >= high) continue;
       offsets[(record - low) * 2] = transform.x;
       offsets[(record - low) * 2 + 1] = transform.y;
-      this.#uploaded.set(transform, transform.revision);
+      transform.uploadedRevision = transform.revision;
     }
     queue.writeBuffer(this.#table.gpu, low * TRANSFORM_RECORD_BYTES, offsets);
   }
   #uploadChangedTransforms(): void {
-    if (this.#changed.size === 0) return;
+    if (this.#changed.length === 0) return;
     const value = new Float32Array(2);
     for (const transform of this.#changed) {
+      transform.queued = false;
+      if (transform.uploadedRevision === transform.revision) continue;
+      const record = this.#records.get(transform);
+      if (record === undefined) continue;
       value[0] = transform.x;
       value[1] = transform.y;
-      const record = this.#records.get(transform);
-      if (record === undefined || this.#uploaded.get(transform) === transform.revision) continue;
       this.#root.device.queue.writeBuffer(this.#table.gpu, record * TRANSFORM_RECORD_BYTES, value);
-      this.#uploaded.set(transform, transform.revision);
+      transform.uploadedRevision = transform.revision;
     }
-    this.#changed.clear();
+    this.#changed.length = 0;
   }
 }
 
