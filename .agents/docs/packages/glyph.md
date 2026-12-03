@@ -1018,21 +1018,36 @@ on restoration. Off-screen culling is automatic and separate from that manual co
 Slug and decoration draw is `frustumCulled`, and its `boundingSphere` is computed lazily from the committed Codec
 records it draws (quad origin and extent, placement table, per-record transform rows, detached glyph matrices), keyed
 by the versions of the attributes it reads, so a static draw does one version comparison per buffer per frustum test
-and the publication path does no bounds work. MSDF quads never leave their cell whatever the outline, shadow or trim;
+and the publication path does no bounds work. Those record buffers are root-wide, so a publication bumps their
+versions for every draw; a draw measures its records again only when its run moved or resized, when the publication
+wrote inside the bytes of its run, or when a placement entry its records name changed value. Each retained buffer
+keeps the byte ranges of its last four committed uploads with the attribute version each found (`BufferWrites`:
+the upload ranges the commit already has, so recording them adds no pass); a draw walks them back to the upload
+that found the version it last saw, and one that missed more publications than the log holds measures again. Uploads
+are the only writes to a retained buffer, which is what makes those ranges everything the draw missed. A same-count
+edit therefore re-measures one draw. An edit that changes a glyph count still re-measures every draw after it: the
+engine publishes the moved tail as rewritten bytes, with nothing that says the records at the new offset are the
+ones at the old, so a moved run's bound is not rebased. MSDF quads never leave their cell whatever the outline,
+shadow or trim;
 pixel snapping cannot move an outside quad inside; Slug quads are padded by their own extent for the screen-space
 fringe. The local radius compensates for Three's `Sphere.applyMatrix4` under sheared draw matrices. A caller material
 factory is culled by the same bound grown on every side by its declared `boundsPadding` (draw-local units, the space of
 `context.position`), or never when declared `frustumCulled: false`; draws of external raster programs and supplied
 geometry stay unculled because their record layout is not Glyph's. A batched draw is culled only when the union of its
 members is outside. Three's `frustumCulled = false` on a `Text`, an enclosing `TextGroup` or a `Glyphs` makes every
-draw placing its records report an unbounded sphere, so in indexed mode its whole batch stays drawn; each of those
+draw placing its records report an unbounded sphere, so in indexed mode its whole batch stays drawn; such a draw
+measures nothing while opted out (an indexed draw whose records changed reads their transform indices up to the
+first opted-out member) and measures once it opts back in; each of those
 objects compares the flag in its per-frame matrix visit, and a draw re-reads its members only after such a change, a
 reparenting, a new transform table, or a change of its records. A `Text` learns of a reparenting from its root's
 listeners on its ancestors; a `Glyphs`, which no root tracks, compares whether some scope enclosing it opts out in its
 matrix visit (an ancestor walk, only once any scope has opted out), so a deeper ancestor moving into or out of an
 opted-out `TextGroup` is seen. `benchmark:frustum-culling` proves culled and unculled
 pixels identical on both backends, including a displacing material at its declared maximum, with half that padding
-as a pixel-detected negative control. Its R3F lane drives the same oracle through Fiber's frame loop and
+as a pixel-detected negative control. Its retained-bound cases (same-count edit, a length change before other draws,
+cancelling length changes, an off-screen edit that then enters view, mount, removal, reorder, an edit while opted
+out) are each rendered once more with every surviving draw given its bound from before the change, and the pixel
+oracle must see the dropped glyphs. Its R3F lane drives the same oracle through Fiber's frame loop and
 `@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
 siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
 on a fresh renderer, in both transform modes.

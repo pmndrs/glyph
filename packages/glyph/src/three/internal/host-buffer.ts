@@ -19,6 +19,39 @@ export interface RetainedBuffer {
   readonly capacityRecords: number;
   readonly array: ScalarArray;
   readonly attribute: THREE.StorageInstancedBufferAttribute;
+  /** The bytes the last few committed uploads wrote: see {@link BufferWrites}. */
+  readonly writes: BufferWrites;
+}
+
+/**
+ * The last few uploads committed to one retained buffer, newest at `head`. Each span is one publication: the
+ * attribute versions it took the buffer between and the bytes it wrote. Uploads are the only writes to a retained
+ * buffer, so a reader that last read it at some version has missed the ranges of every span back to the one that
+ * starts there and nothing else: what it derived from bytes outside them still holds. A reader older than the log
+ * finds no such span and starts over.
+ */
+export interface BufferWrites {
+  readonly spans: readonly WriteSpan[];
+  head: number;
+}
+
+interface WriteSpan {
+  /** The attribute version the upload found: what a reader current before it last saw. */
+  from: number;
+  /** Flat `[start, end)` byte pairs covering every written byte; `length` of them are current. */
+  readonly ranges: number[];
+  length: number;
+}
+
+/** A draw tested every frame needs one span; a few more cover draws that skipped a frame's test. */
+const LOGGED_UPLOADS = 4;
+
+/** A log that matches no reader until the buffer's first committed upload. */
+export function bufferWrites(): BufferWrites {
+  return {
+    spans: Array.from({ length: LOGGED_UPLOADS }, () => ({ from: -1, ranges: [], length: 0 })),
+    head: 0,
+  };
 }
 
 export type StagedBufferOperation =
@@ -172,7 +205,35 @@ function commitBufferOperation(operation: StagedBufferOperation): void {
 }
 
 function commitBufferUpload(upload: StagedBufferUpload): void {
-  for (const range of upload.ranges ?? [upload]) commitBufferRange(upload.buffer, range.start, range.end);
+  const { attribute, writes } = upload.buffer;
+  writes.head = (writes.head + 1) % LOGGED_UPLOADS;
+  const span = writes.spans[writes.head]!;
+  span.from = attribute.version;
+  let length = 0;
+  for (const range of upload.ranges ?? [upload]) {
+    commitBufferRange(upload.buffer, range.start, range.end);
+    span.ranges[length] = range.start;
+    span.ranges[length + 1] = range.end;
+    length += 2;
+  }
+  span.length = length;
+}
+
+/**
+ * Whether a reader that last read `buffer` at attribute version `seen` can keep what it derived from the bytes in
+ * `[start, end)`: every write since is logged and none overlaps them.
+ */
+export function unwrittenSince(buffer: RetainedBuffer, seen: number, start: number, end: number): boolean {
+  const { spans, head } = buffer.writes;
+  for (let back = 0; back < LOGGED_UPLOADS; back += 1) {
+    const span = spans[(head - back + LOGGED_UPLOADS) % LOGGED_UPLOADS]!;
+    const { ranges } = span;
+    for (let index = 0; index < span.length; index += 2) {
+      if (ranges[index]! < end && ranges[index + 1]! > start) return false;
+    }
+    if (span.from === seen) return true;
+  }
+  return false;
 }
 
 function commitBufferRange(buffer: RetainedBuffer, start: number, end: number): void {
