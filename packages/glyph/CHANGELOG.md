@@ -108,6 +108,9 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Fixed
 
+- `npm install @pmndrs/glyph three` no longer fails with `ERESOLVE`: the optional `react` peer range is now
+  `>=19.0.0 <20` (was `<19.3`). React 19.0.0 and React Three Fiber 9.7.0 remain the minimums; React 19.3.1 is checked
+  under Fiber 9.8.2 and 10.0.0-alpha.6.
 - Fixed Slug glyphs drawn with a missing piece or a wedge to the glyph origin. In a font with more than 4,095 curve texels, about one curve per 4,096 read (0, 0) as its end point, in 0.1.0 as well: 16 glyphs of full Inter (among them `ò`, `я` and `Ё`) and 19 of Dancing Script (among them `M` and `W`). New bakes store the point, and fonts baked earlier draw correctly without a rebake.
 - Bitmap text drawn by `@pmndrs/glyph/typegpu`, by `@pmndrs/glyph/three/typegpu` and by the canonical `/shaders/typegpu` fragment is now filtered like `/three` and `/pixi3d` Bitmap text. These three read the strike's nearest texel, so a strike drawn between pixels or at a size other than its own (an 11 px label from a 16 px strike, a 24 px line from a 32 px one) came out aliased and did not match the other renderers. Text on its strike's own pixel grid is unchanged. Hosts binding `TypeGpuBitmapPageLayout` themselves see Breaking.
 - `glyph.init()` can be retried after it rejects (a failed Wasm request, compilation or ABI check): the next call starts a new attempt with its own options, while callers during an attempt still share it. It returned the same rejected promise forever. React and Vue Text that started a failed initialization report it once to the error boundary (`onErrorCaptured` in Vue) and do not retry on re-render; `GlyphErrorBoundary`'s `reset` starts one new attempt, and an application with its own boundary awaits `glyph.init()` before remounting.

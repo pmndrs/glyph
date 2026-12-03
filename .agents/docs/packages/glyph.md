@@ -493,7 +493,10 @@ Shared renderer development versions come from the `renderer` catalog in `pnpm-w
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
-`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
+`Activity` and effect events. The React range is `>=19.0.0 <20`: Glyph's adapter uses only public React 19 APIs, so the ceiling
+is left to the renderer (Fiber 9.8.2 and 10.0.0-alpha.6 accept React below 19.4; Fiber 9.7.0 below 19.3). The workspace
+develops on React 19.2.8 because the Fiber 9.7.0 floor and the published 0.1.0 Labs baseline both require React below
+19.3; CI checks React 19.3.1 under Fiber 9.8.2 and 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
 and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
 develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
 catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
@@ -515,8 +518,8 @@ copies that distribution, source, and focused tests into a temporary isolated co
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
 source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
 entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
-job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0) and with
-`--fiber 10.0.0-alpha.6`; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0), with
+`--fiber 10.0.0-alpha.6`, and with `--react 19.3.1` under Fiber 9.8.2 and 10.0.0-alpha.6; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
 `--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
 using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
