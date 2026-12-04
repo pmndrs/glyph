@@ -55,9 +55,9 @@ interface SiblingPreparation {
 const exec = promisify(execFile);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const workspaceGlyph = resolve(root, '../packages/glyph');
-const threeVersion = option('--three-version=') ?? '0.186.1';
-if (threeVersion !== '0.185.1' && threeVersion !== '0.186.1') {
-  throw new Error('three-version must be 0.185.1 or 0.186.1');
+const threeVersion = option('--three-version=') ?? '0.187.0';
+if (threeVersion !== '0.185.1' && threeVersion !== '0.186.1' && threeVersion !== '0.187.0') {
+  throw new Error('three-version must be 0.185.1, 0.186.1 or 0.187.0');
 }
 const glyphTgz = option('--glyph-tgz=');
 const scenario = option('--scenario=') ?? 'single';
