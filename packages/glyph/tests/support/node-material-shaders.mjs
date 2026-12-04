@@ -46,7 +46,8 @@ export function compileNodeMaterialBackends(mesh, options) {
   };
 }
 
-function uninitializedRenderer(backend) {
+/** A renderer that never gets a device: enough for a node builder to generate shader source. */
+export function uninitializedRenderer(backend = 'webgpu') {
   const renderer = new THREE.WebGPURenderer({
     canvas: offscreenCanvasStandIn(),
     antialias: false,
@@ -56,6 +57,10 @@ function uninitializedRenderer(backend) {
   // pages with `textureLoad` through nearest sampling, so no optional filtering
   // feature can change the generated source; the conservative answer is `false`.
   renderer.hasFeature = () => false;
+  // Three r187 builders share bind groups through the renderer's bindings, which exist only once a device does,
+  // and skip the sharing when the renderer has none (`undefined`; before `init` the field is `null`). Sharing
+  // deduplicates GPU bind groups and changes no generated source.
+  renderer._bindings = undefined;
   return renderer;
 }
 

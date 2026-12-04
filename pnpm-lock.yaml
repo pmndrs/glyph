@@ -32,8 +32,8 @@ catalogs:
       specifier: 19.2.8
       version: 19.2.8
     three:
-      specifier: 0.185.1
-      version: 0.185.1
+      specifier: 0.187.0
+      version: 0.187.0
     typegpu:
       specifier: 0.12.5
       version: 0.12.5
@@ -83,7 +83,7 @@ importers:
         version: link:../../packages/glyph
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       react:
         specifier: catalog:renderer
         version: 19.2.8
@@ -92,7 +92,7 @@ importers:
         version: 19.2.8(react@19.2.8)
       three:
         specifier: catalog:renderer
-        version: 0.185.1
+        version: 0.187.0
     devDependencies:
       '@babel/core':
         specifier: 8.0.1
@@ -110,8 +110,8 @@ importers:
         specifier: 19.2.3
         version: 19.2.3(@types/react@19.2.14)
       '@types/three':
-        specifier: 0.185.4
-        version: 0.185.4
+        specifier: 0.187.0
+        version: 0.187.0
       '@vitejs/plugin-react':
         specifier: 6.0.1
         version: 6.0.1(@rolldown/plugin-babel@0.2.3(@babel/core@8.0.1)(@babel/runtime@7.29.7)(rolldown@1.3.4)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)))(babel-plugin-react-compiler@1.0.0)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
@@ -141,10 +141,10 @@ importers:
         version: link:../../packages/glyph
       '@tresjs/core':
         specifier: 5.12.0
-        version: 5.12.0(three@0.185.1)(vue@3.5.46(typescript@7.0.2))
+        version: 5.12.0(three@0.187.0)(vue@3.5.46(typescript@7.0.2))
       three:
-        specifier: 0.185.1
-        version: 0.185.1
+        specifier: 0.187.0
+        version: 0.187.0
       vue:
         specifier: 3.5.46
         version: 3.5.46(typescript@7.0.2)
@@ -153,8 +153,8 @@ importers:
         specifier: 24.13.3
         version: 24.13.3
       '@types/three':
-        specifier: 0.185.4
-        version: 0.185.4
+        specifier: 0.187.0
+        version: 0.187.0
       '@vitejs/plugin-vue':
         specifier: 6.0.8
         version: 6.0.8(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))(vue@3.5.46(typescript@7.0.2))
@@ -230,13 +230,13 @@ importers:
         version: link:../packages/glyph-example-renderer
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       '@typegpu/gl':
         specifier: catalog:renderer
         version: 0.12.4(typegpu@0.12.5)
       '@typegpu/three':
         specifier: catalog:renderer
-        version: 0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.185.1)(typegpu@0.12.5)
+        version: 0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.187.0)(typegpu@0.12.5)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
@@ -266,7 +266,7 @@ importers:
         version: 3.6.0
       three:
         specifier: catalog:renderer
-        version: 0.185.1
+        version: 0.187.0
       tw-animate-css:
         specifier: 1.4.0
         version: 1.4.0
@@ -291,7 +291,7 @@ importers:
         version: 0.9.0(patch_hash=b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455)
       '@react-three/test-renderer':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react@19.2.8)(three@0.185.1)
+        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
       '@rolldown/plugin-babel':
         specifier: 0.2.3
         version: 0.2.3(@babel/core@8.0.1)(@babel/runtime@7.29.7)(rolldown@1.3.4)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
@@ -300,7 +300,7 @@ importers:
         version: 4.3.5(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
       '@tresjs/core':
         specifier: 5.12.0
-        version: 5.12.0(three@0.185.1)(vue@3.5.46(typescript@7.0.2))
+        version: 5.12.0(three@0.187.0)(vue@3.5.46(typescript@7.0.2))
       '@types/babel__core':
         specifier: 7.20.5
         version: 7.20.5
@@ -314,8 +314,8 @@ importers:
         specifier: 19.2.3
         version: 19.2.3(@types/react@19.2.14)
       '@types/three':
-        specifier: 0.185.4
-        version: 0.185.4
+        specifier: 0.187.0
+        version: 0.187.0
       '@vitejs/plugin-react':
         specifier: 6.0.1
         version: 6.0.1(@rolldown/plugin-babel@0.2.3(@babel/core@8.0.1)(@babel/runtime@7.29.7)(rolldown@1.3.4)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)))(babel-plugin-react-compiler@1.0.0)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
@@ -385,19 +385,19 @@ importers:
         version: 0.1.0(pixi.js@8.23.0)
       '@react-three/fiber':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+        version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       '@react-three/test-renderer':
         specifier: catalog:renderer
-        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react@19.2.8)(three@0.185.1)
+        version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
       '@tresjs/core':
         specifier: 5.12.0
-        version: 5.12.0(three@0.185.1)(vue@3.5.46(typescript@7.0.2))
+        version: 5.12.0(three@0.187.0)(vue@3.5.46(typescript@7.0.2))
       '@typegpu/gl':
         specifier: catalog:renderer
         version: 0.12.4(typegpu@0.12.5)
       '@typegpu/three':
         specifier: catalog:renderer
-        version: 0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.185.1)(typegpu@0.12.5)
+        version: 0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.187.0)(typegpu@0.12.5)
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3
@@ -405,8 +405,8 @@ importers:
         specifier: 19.2.14
         version: 19.2.14
       '@types/three':
-        specifier: 0.185.4
-        version: 0.185.4
+        specifier: 0.187.0
+        version: 0.187.0
       '@unicode/unicode-17.0.0':
         specifier: 1.6.17
         version: 1.6.17
@@ -442,7 +442,7 @@ importers:
         version: 19.2.8
       three:
         specifier: catalog:renderer
-        version: 0.185.1
+        version: 0.187.0
       tsdown:
         specifier: 0.22.14
         version: 0.22.14(oxc-resolver@11.24.2)(tsx@4.23.13)(typescript@7.0.2)
@@ -478,8 +478,8 @@ importers:
         specifier: 24.13.3
         version: 24.13.3
       '@types/three':
-        specifier: 0.185.4
-        version: 0.185.4
+        specifier: 0.187.0
+        version: 0.187.0
       oxfmt:
         specifier: 0.35.0
         version: 0.35.0
@@ -488,7 +488,7 @@ importers:
         version: 1.75.0
       three:
         specifier: catalog:renderer
-        version: 0.185.1
+        version: 0.187.0
       typegpu:
         specifier: catalog:renderer
         version: 0.12.5
@@ -2193,8 +2193,8 @@ packages:
   '@types/stats.js@0.17.4':
     resolution: {integrity: sha512-jIBvWWShCvlBqBNIZt0KAshWpvSjhkwkEu4ZUcASoAvhmrgAUI2t1dXrjSL4xXVLB4FznPrIsX3nKXFl/Dt4vA==}
 
-  '@types/three@0.185.4':
-    resolution: {integrity: sha512-gAsBIC07NIFrxjbf7tH2t71c38uulFfk/RFoC7FNBSjMRAQ8J1x/RBvusX0N5PJouaYFJawXQqfCQ0RKUx/1nA==}
+  '@types/three@0.187.0':
+    resolution: {integrity: sha512-v+vKNarUtk4n2QRZ4+CN5ygMM0ARUjXjIQl0R/unMUfmStFeVqGbgqarbrpoGTXRZoulSH16ePrVJVxPJEbMUA==}
 
   '@types/validate-npm-package-name@4.0.2':
     resolution: {integrity: sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw==}
@@ -3934,8 +3934,8 @@ packages:
   text-table@0.2.0:
     resolution: {integrity: sha512-N+8UisAXDGk8PFXP4HAzVR9nbfmVJ3zYLAWiTIoqC5v5isinhr+r5uaO8+7r3BMfuNIufIsA7RdpVgacC2cSpw==}
 
-  three@0.185.1:
-    resolution: {integrity: sha512-5aojFCXKwnjBRZvUnt3WFfEcvUJgkN5LlijRFN95hMy8WVkG4I0QNcJE+OuWvuJ0bOdStrbfXn0pkd6/QyiAlg==}
+  three@0.187.0:
+    resolution: {integrity: sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==}
 
   tiny-invariant@1.3.3:
     resolution: {integrity: sha512-+FbBPE1o9QAYvviau/qC5SE3caw21q3xkvWKBtja5vgqOWIHHJ3ioaq1VPfn/Szqctz2bU/oYeKd9/z5BL+PVg==}
@@ -5319,7 +5319,7 @@ snapshots:
     dependencies:
       quansync: 1.0.0
 
-  '@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)':
+  '@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)':
     dependencies:
       '@babel/runtime': 7.29.7
       '@pmndrs/scheduler': 0.3.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -5329,7 +5329,7 @@ snapshots:
       react-use-measure: 2.1.7(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       scheduler: 0.28.0
       suspend-react: 0.1.3(react@19.2.8)
-      three: 0.185.1
+      three: 0.187.0
       use-sync-external-store: 1.6.0(react@19.2.8)
       zustand: 5.0.14(@types/react@19.2.14)(react@19.2.8)(use-sync-external-store@1.6.0(react@19.2.8))
     optionalDependencies:
@@ -5338,11 +5338,11 @@ snapshots:
       - '@types/react'
       - immer
 
-  '@react-three/test-renderer@10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1))(react@19.2.8)(three@0.185.1)':
+  '@react-three/test-renderer@10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)':
     dependencies:
-      '@react-three/fiber': 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.185.1)
+      '@react-three/fiber': 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
       react: 19.2.8
-      three: 0.185.1
+      three: 0.187.0
 
   '@rolldown/binding-android-arm-eabi@1.2.6':
     optional: true
@@ -5554,13 +5554,13 @@ snapshots:
       tailwindcss: 4.3.5
       vite: 8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)
 
-  '@tresjs/core@5.12.0(three@0.185.1)(vue@3.5.46(typescript@7.0.2))':
+  '@tresjs/core@5.12.0(three@0.187.0)(vue@3.5.46(typescript@7.0.2))':
     dependencies:
       '@pmndrs/pointer-events': 6.6.30
       '@vue/devtools-api': 8.2.1
       '@vueuse/core': 15.1.0(vue@3.5.46(typescript@7.0.2))
       radashi: 12.9.8
-      three: 0.185.1
+      three: 0.187.0
       vue: 3.5.46(typescript@7.0.2)
 
   '@ts-morph/common@0.27.0':
@@ -5587,10 +5587,10 @@ snapshots:
       tinyest: 0.3.3
       typegpu: 0.12.5
 
-  '@typegpu/three@0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.185.1)(typegpu@0.12.5)':
+  '@typegpu/three@0.12.1(@typegpu/gl@0.12.4(typegpu@0.12.5))(three@0.187.0)(typegpu@0.12.5)':
     dependencies:
       '@typegpu/gl': 0.12.4(typegpu@0.12.5)
-      three: 0.185.1
+      three: 0.187.0
       typegpu: 0.12.5
 
   '@types/babel__core@7.20.5':
@@ -5653,7 +5653,7 @@ snapshots:
 
   '@types/stats.js@0.17.4': {}
 
-  '@types/three@0.185.4':
+  '@types/three@0.187.0':
     dependencies:
       '@dimforge/rapier3d-compat': 0.12.0
       '@tweenjs/tween.js': 23.1.3
@@ -7263,7 +7263,7 @@ snapshots:
 
   text-table@0.2.0: {}
 
-  three@0.185.1: {}
+  three@0.187.0: {}
 
   tiny-invariant@1.3.3: {}
 

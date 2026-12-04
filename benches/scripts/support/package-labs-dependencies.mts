@@ -10,7 +10,7 @@ export function installedCoreDependencies(glyph: string) {
 export function installedPackageDependencies(glyph: string) {
   return {
     ...installedCoreDependencies(glyph),
-    three: '0.185.1',
+    three: '0.187.0',
     typegpu: '0.12.5',
   } as const;
 }

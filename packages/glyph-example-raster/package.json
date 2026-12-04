@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@types/node": "24.13.3",
-    "@types/three": "0.185.4",
+    "@types/three": "0.187.0",
     "oxfmt": "0.35.0",
     "oxlint": "1.75.0",
     "three": "catalog:renderer",
@@ -66,7 +66,7 @@
     "vitest": "4.1.12"
   },
   "peerDependencies": {
-    "three": ">=0.185.0 <0.186",
+    "three": ">=0.185.0",
     "typegpu": ">=0.12.5 <0.13"
   },
   "peerDependenciesMeta": {

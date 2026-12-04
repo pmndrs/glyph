@@ -372,6 +372,11 @@ jobs:
       - name: Check minimum peers (Fiber 9.7.0, React 19.0.0)
         run: pnpm scripts run glyph:peer-check -- --prebuilt
 
+      # The workspace runs the newest Three. The floor above and this step are the only runs of the r185/r186
+      # storage-release path.
+      - name: Check Three 0.186.1 peers
+        run: pnpm scripts run glyph:peer-check -- --prebuilt --three 0.186.1
+
       - name: Check Fiber 10.0.0-alpha.6 peers
         run: pnpm scripts run glyph:peer-check -- --prebuilt --fiber 10.0.0-alpha.6
 

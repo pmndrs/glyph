@@ -123,7 +123,7 @@ async function mountCanvas(backend: 'webgpu' | 'webgl2', previous?: CullingProof
   const dispose = renderer.dispose.bind(renderer);
   renderer.dispose = () => {
     disposed = true;
-    dispose();
+    return dispose();
   };
   const advance = () => state().advance(performance.now());
   const scene = state().scene;

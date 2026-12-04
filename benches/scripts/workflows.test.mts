@@ -246,7 +246,7 @@ test('installs the optional peers exercised by installed-package Labs', () => {
   assert.deepEqual(installedPackageDependencies('file:archives/glyph.tgz'), {
     '@pmndrs/glyph': 'file:archives/glyph.tgz',
     react: reactVersion,
-    three: '0.185.1',
+    three: '0.187.0',
     typegpu: '0.12.5',
   });
 });

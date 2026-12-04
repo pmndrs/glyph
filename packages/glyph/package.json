@@ -245,7 +245,7 @@
     "@typegpu/three": "catalog:renderer",
     "@types/node": "24.13.3",
     "@types/react": "19.2.14",
-    "@types/three": "0.185.4",
+    "@types/three": "0.187.0",
     "@unicode/unicode-17.0.0": "1.6.17",
     "@webgpu/types": "0.1.74",
     "binaryen": "129.0.0",
