@@ -9,10 +9,10 @@ import { ExampleStage } from './stage';
  * the name, and that it is planned. Honest, and it keeps a page's markup
  * ahead of its examples without pretending.
  */
-export function Planned({ scene, onReady }: GlyphSceneProps) {
+export function Planned({ frame, scene, onReady }: GlyphSceneProps) {
   const inter = useMsdf(INTER);
   return (
-    <ExampleStage options={{}} onReady={onReady}>
+    <ExampleStage frame={frame} options={{}} onReady={onReady}>
       <Text
         font={inter}
         style={{ fontSize: 0.7, color: PAPER, letterSpacing: 0.01 }}

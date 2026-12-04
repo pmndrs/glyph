@@ -1,10 +1,11 @@
 import { OrthographicCamera as DreiOrthographicCamera } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber/webgpu';
 import { useEffect, useLayoutEffect, type ReactNode } from 'react';
-import { AgXToneMapping, NoToneMapping, PerspectiveCamera, type WebGPURenderer } from 'three/webgpu';
+import { AgXToneMapping, NoToneMapping, PerspectiveCamera } from 'three/webgpu';
 
 import type { StageOptions } from '../../../../examples/src/catalog/types';
 import { GROUND, WORLD_WIDTH } from '../../../../examples/src/theme';
+import type { GlyphFrameSettings } from '../../explainer/page';
 
 export const FOV = 32;
 
@@ -16,10 +17,12 @@ export const FOV = 32;
  * Suspense boundary as the scene.
  */
 export function ExampleStage({
+  frame,
   options,
   onReady,
   children,
 }: {
+  readonly frame: GlyphFrameSettings;
   readonly options: StageOptions;
   readonly onReady: () => void;
   readonly children: ReactNode;
@@ -27,7 +30,7 @@ export function ExampleStage({
   return (
     <>
       <color args={[GROUND]} attach="background" />
-      <ToneMapping lit={options.lit === true} />
+      <ToneMapping frame={frame} lit={options.lit === true} />
       {options.orthographic ? <PixelCamera /> : <FitWidth />}
       {options.lit && <StudioLights />}
       {children}
@@ -36,18 +39,12 @@ export function ExampleStage({
   );
 }
 
-function ToneMapping({ lit }: { readonly lit: boolean }) {
-  const renderer = useThree((state) => state.renderer);
+/** Lit scenes are drawn through AgX and the rest untouched. The setting is this scene's own: see `GlyphFrameSettings`. */
+function ToneMapping({ frame, lit }: { readonly frame: GlyphFrameSettings; readonly lit: boolean }) {
   useLayoutEffect(() => {
-    const previous = renderer.toneMapping;
-    setToneMapping(renderer, lit ? AgXToneMapping : NoToneMapping);
-    return () => setToneMapping(renderer, previous);
-  }, [lit, renderer]);
+    frame.setToneMapping(lit ? AgXToneMapping : NoToneMapping);
+  }, [frame, lit]);
   return null;
-}
-
-function setToneMapping(renderer: WebGPURenderer, toneMapping: WebGPURenderer['toneMapping']): void {
-  renderer.toneMapping = toneMapping;
 }
 
 function Ready({ onReady }: { readonly onReady: () => void }) {
