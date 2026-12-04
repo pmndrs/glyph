@@ -487,7 +487,10 @@ consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers 
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.4, TypeGPU 0.12.5,
-`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. Development dependencies remain pinned independently;
+`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
+develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
+floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
+through the renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
 `@pixi/3d` and `pixi.js` come from the `pixi3d` catalog.
 Shared renderer development versions come from the `renderer` catalog in `pnpm-workspace.yaml`; public peer ranges remain
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
