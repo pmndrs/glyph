@@ -28,8 +28,10 @@ const pull: Box = { left: 0, top: 0, right: 0, bottom: 0 };
 const disc: Disc = { x: 0, y: 0, radius: 0 };
 
 /**
- * Carry the column count and the page width to where they were asked to be, on springs that overshoot a little,
- * as a gutter let go of would. A held spread follows its hand instead. The page's light and ink ease the same way.
+ * Carry the column count and the page width to where they were asked to be, on springs that do not overshoot: the
+ * letters stand exactly where each frame's layout puts them, so a gutter that passed its mark and came back would
+ * break a paragraph one way for a frame and then the other. A held spread follows its hand instead. The page's
+ * light and ink ease the same way.
  */
 export function springSpread(world: World): void {
   const spread = world.get(Spread)!;
@@ -48,10 +50,10 @@ export function springSpread(world: World): void {
     } else {
       columnSpring.value = columns;
       columnSpring.velocity = columnsVelocity;
-      spring.update(columnSpring, spread.columnsTarget, 0.62, 0.58, delta);
+      spring.update(columnSpring, spread.columnsTarget, 0.62, 1, delta);
       widthSpring.value = width;
       widthSpring.velocity = widthVelocity;
-      spring.update(widthSpring, spread.widthTarget, 0.7, 0.62, delta);
+      spring.update(widthSpring, spread.widthTarget, 0.7, 1, delta);
       const settledColumns =
         Math.abs(columnSpring.value - spread.columnsTarget) < 1.5e-3 && Math.abs(columnSpring.velocity) < 1e-2;
       const settledWidth =
