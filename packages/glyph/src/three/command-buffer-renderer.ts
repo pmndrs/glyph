@@ -17,6 +17,7 @@ import { syncMsdfDraws } from './internal/msdf-draws.js';
 import { syncSlugDraws } from './internal/slug-residency.js';
 import { ThreeTransformSynchronizer, type ThreeTransformState } from './transform-synchronizer.js';
 import {
+  bufferWrites,
   commitBufferMutations,
   commitTransforms,
   includeMutationRange,
@@ -542,6 +543,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
         capacityRecords: command.capacityRecords,
         array,
         attribute,
+        writes: bufferWrites(),
       };
       buffers.set(command.buffer, retained);
       if (codecBufferId === 'placement') {

@@ -487,7 +487,7 @@ establish release-wide parity or frame rate.
 The standalone `adapters` suite (`benchmark:adapters`, or `--suite adapters`) times the React, Vue and TypeGPU adapters
 through their public entries from the installed artifact. `full` names every bench file except those carrying the
 `@adapters` tag, so main-branch runs and the 220-identity full coverage check are unchanged. For this suite the runner
-adds React Three Fiber and `@react-three/test-renderer` 10.0.0-alpha.6, Vue 3.5.42, Tres 5.8.3 and happy-dom 20.14.0 to
+adds React Three Fiber and `@react-three/test-renderer` 10.0.0-alpha.6, Vue 3.5.46, Tres 5.12.0 and happy-dom 21.0.4 to
 each consumer (the versions `benches` pins; a workflow test holds them equal), and installs the same artifact a second
 time beside Fiber 9.7.0 and test renderer 9.1.1, the declared Fiber 9 minimum, passed as
 `GLYPH_LABS_FIBER_V9_PACKAGE_ROOT`. Every consumer receives a one-line `labs-consumer-import.mjs`, so a bench imports

@@ -6,7 +6,7 @@ import { slug, slugSchema } from '../../raster/slug.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeResolvedMaterialBinding } from '../schema.js';
 import type { DrawGeometry } from './geometry.js';
-import type { RetainedBuffer, ThreeBufferBindingId } from './host-buffer.js';
+import { unwrittenSince, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
 import type { ThreeHostResource, TransformRealization } from './render-state.js';
 import { cullingGeneration, cullingOptOutObserved, optsOutOfCulling } from './culling-scope.js';
 
@@ -132,10 +132,11 @@ const unboundedSphere = Object.freeze(new THREE.Sphere(new THREE.Vector3(), Infi
  * A glyph or decoration draw whose frustum test reads a conservative bound of every quad it currently draws.
  *
  * Three's frustum test reads `boundingSphere` from the object before falling back to its geometry, so the bound lives
- * on the draw and the geometry keeps the unit quad Three sorts by. The bound is recomputed lazily on the first test
- * after anything it reads changed: a static draw costs one version comparison per buffer per test. A draw that places a
- * record of an object opted out with `frustumCulled = false` reports an unbounded sphere, so a batch with one such
- * member is drawn whole.
+ * on the draw and the geometry keeps the unit quad Three sorts by. The bound is cached: a static draw costs one
+ * version comparison per buffer per test, and after a publication only a draw whose own records it wrote, moved or
+ * resized measures them again (see {@link DrawBounds}). A draw that places a record of an object opted out with
+ * `frustumCulled = false` reports an unbounded sphere without measuring, so a batch with one such member is drawn
+ * whole.
  */
 export class GlyphDraw extends THREE.Mesh {
   #bounds: DrawBounds | undefined;
@@ -161,91 +162,169 @@ export class GlyphDraw extends THREE.Mesh {
   }
 }
 
-/** The cached bound of one draw and the buffer versions it was computed from. */
+/**
+ * The cached bound of one draw and what it was measured from.
+ *
+ * The record buffers are shared by every draw of a root, so a publication bumps their versions for all of them. A
+ * draw whose run kept its start and count measures again only when a publication wrote inside the bytes of that run,
+ * which each retained buffer logs ({@link unwrittenSince}), or changed a placement entry its records name, which it
+ * compares by value. A run that moved or resized always measures again: a length-changing edit rewrites every later
+ * record, and nothing a publication carries says the records now at the new offset are the ones measured at the old.
+ */
 class DrawBounds {
+  // Declared in the order they are needed: what every frustum test reads, then what a measurement writes, then the
+  // member opt-out, read only once some object has opted out. A steady draw touches the least of the object it can.
   readonly #source: DrawBoundsSource;
-  /** Attributes whose contents the per-record pass reads; the transform table is composed separately. */
-  readonly #recordAttributes: readonly THREE.BufferAttribute[];
-  readonly #recordVersions: Int32Array;
+  /** Every attribute the measurement reads: the record buffers', then the placement table's, then the matrices. */
+  readonly #attributes: readonly THREE.BufferAttribute[];
+  /** The version each of those attributes was last seen at. */
+  readonly #versions: Int32Array;
   #recordStart = -1;
   #recordCount = -1;
+  /** The records changed since they were measured: an opted-out draw defers the measurement. */
+  #unmeasured = true;
+  /** The record boxes changed since the draw box was built from them. */
+  #boxStale = true;
   #tableVersion = -1;
-  /** Six scalars (min xyz, max xyz) per transform identity when indexed, else one for the whole draw. */
-  readonly #recordBoxes = new Map<number, Float64Array>();
-  readonly #box = new THREE.Box3();
-  readonly #sphere = new THREE.Sphere();
-  readonly #corner = new THREE.Vector3();
+  #empty = true;
   /** The draw matrix's linear part the sphere was fitted under; translation moves a sphere exactly. */
   readonly #linear = new Float64Array(9).fill(Number.NaN);
-  #empty = true;
+  readonly #sphere = new THREE.Sphere();
+  readonly #box = new THREE.Box3();
+  /** Six scalars (min xyz, max xyz) per transform identity when indexed, else one for the whole draw. */
+  readonly #recordBoxes = new Map<number, Float64Array>();
+  /** Every box a measurement has needed; the first `#boxesUsed` are the current measurement's, in the map above. */
+  readonly #boxPool: Float64Array[] = [];
+  #boxesUsed = 0;
+  /** `slot, x, y` for each placement entry the measured records name, as the measurement read it. */
+  readonly #placements: number[] = [];
+  #placementsLength = 0;
+  /** The retained buffers read per record, in the order their attributes lead {@link #attributes}. */
+  readonly #recordBuffers: readonly RetainedBuffer[];
+  readonly #corner = new THREE.Vector3();
   /** The transform table and opt-out generation the member opt-out was read under. */
   #memberTransforms: ReadonlyMap<number, THREE.Object3D> | undefined;
   #memberGeneration = -1;
   #optedOut = false;
+  /** The opt-out was read from the records the draw places now. */
+  #membersCurrent = false;
+  /** The object a direct draw's one transform named when its opt-out was read. */
+  #directMember: THREE.Object3D | undefined;
 
   constructor(source: DrawBoundsSource) {
     this.#source = source;
     const buffers = [source.origin.buffer, source.size.buffer];
-    if (source.placement !== undefined) buffers.push(source.placement.slot.buffer, source.placement.table);
+    if (source.placement !== undefined) buffers.push(source.placement.slot.buffer);
     if (source.indexed !== undefined) buffers.push(source.indexed.indices);
-    const attributes: THREE.BufferAttribute[] = [...new Set(buffers.map((buffer) => buffer.attribute))];
+    this.#recordBuffers = [...new Set(buffers)];
+    const attributes: THREE.BufferAttribute[] = this.#recordBuffers.map((buffer) => buffer.attribute);
+    if (source.placement !== undefined) attributes.push(source.placement.table.attribute);
     if (source.glyphTransforms !== undefined) attributes.push(source.glyphTransforms);
-    this.#recordAttributes = attributes;
-    this.#recordVersions = new Int32Array(attributes.length).fill(-1);
+    this.#attributes = attributes;
+    this.#versions = new Int32Array(attributes.length).fill(-1);
   }
 
   sphere(draw: THREE.Mesh): THREE.Sphere {
-    const recordsChanged = this.#observeRecords(draw);
-    const optedOut = this.#observeOptOut(recordsChanged);
-    const table = this.#source.indexed?.table;
-    const boxChanged = recordsChanged || (table !== undefined && table.version !== this.#tableVersion);
-    if (boxChanged) {
-      if (table === undefined) this.#copyDirectBox();
-      else {
-        this.#tableVersion = table.version;
-        this.#composeTransforms(table.array as Float32Array);
-      }
-      this.#empty = this.#box.isEmpty();
-      if (!this.#empty && this.#source.padding !== 0) this.#box.expandByScalar(this.#source.padding);
-    }
-    if (this.#empty) return emptySphere;
-    if (observeLinearPart(draw.matrixWorld.elements, this.#linear) || boxChanged) this.#fitSphere(draw.matrixWorld);
-    // The bound stays current while opted out, so opting back in needs no change to be observed.
-    return optedOut ? unboundedSphere : this.#sphere;
-  }
-
-  /** Re-measures the records when the run or any attribute they are read from changed since the last test. */
-  #observeRecords(draw: THREE.Mesh): boolean {
     const start = (draw.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
     const count = (draw.geometry as THREE.InstancedBufferGeometry).instanceCount;
-    let changed = start !== this.#recordStart || count !== this.#recordCount;
-    const attributes = this.#recordAttributes;
+    const moved = start !== this.#recordStart || count !== this.#recordCount;
+    if (moved || !this.#versionsCurrent()) this.#observeRecords(start, count, moved);
+    // An opted-out draw is never tested against its bound, so nothing below is brought up to date for it; every
+    // change stays pending in the state it was observed into until the draw opts back in.
+    if (this.#observeOptOut()) return unboundedSphere;
+    if (this.#unmeasured) this.#measureRecords(this.#recordStart, this.#recordCount);
+    const table = this.#source.indexed?.table;
+    const boxChanged = this.#boxStale || (table !== undefined && table.version !== this.#tableVersion);
+    if (boxChanged) this.#buildBox(table);
+    if (this.#empty) return emptySphere;
+    if (observeLinearPart(draw.matrixWorld.elements, this.#linear) || boxChanged) this.#fitSphere(draw.matrixWorld);
+    return this.#sphere;
+  }
+
+  /** Whether every attribute the measurement reads is at the version the last test saw: all a steady draw pays. */
+  #versionsCurrent(): boolean {
+    const attributes = this.#attributes;
+    const versions = this.#versions;
     for (let index = 0; index < attributes.length; index += 1) {
-      const version = attributes[index]!.version;
-      if (this.#recordVersions[index] === version) continue;
-      this.#recordVersions[index] = version;
-      changed = true;
+      if (versions[index] !== attributes[index]!.version) return false;
     }
-    if (!changed) return false;
-    this.#recordStart = start;
-    this.#recordCount = count;
-    this.#measureRecords(start, count);
     return true;
   }
 
+  /**
+   * Acknowledges every attribute's version and marks the records unmeasured when the run moved or resized
+   * (`changed`), or when since the last test a publication wrote inside the run's bytes or changed a placement
+   * entry its records name, or a detached `Glyphs` wrote a matrix (it writes them itself, one record at a time,
+   * with no log of which).
+   */
+  #observeRecords(start: number, count: number, changed: boolean): void {
+    const attributes = this.#attributes;
+    const versions = this.#versions;
+    const buffers = this.#recordBuffers;
+    let index = 0;
+    for (; index < buffers.length; index += 1) {
+      const version = attributes[index]!.version;
+      const seen = versions[index]!;
+      if (seen === version) continue;
+      versions[index] = version;
+      if (changed) continue;
+      const buffer = buffers[index]!;
+      const recordBytes = buffer.vectorWidth * buffer.array.BYTES_PER_ELEMENT;
+      changed = !unwrittenSince(buffer, seen, start * recordBytes, (start + count) * recordBytes);
+    }
+    const { placement } = this.#source;
+    if (placement !== undefined) {
+      if (versions[index] !== attributes[index]!.version) {
+        versions[index] = attributes[index]!.version;
+        changed ||= this.#placementsChanged(placement.table.array);
+      }
+      index += 1;
+    }
+    if (index < attributes.length && versions[index] !== attributes[index]!.version) {
+      versions[index] = attributes[index]!.version;
+      changed = true;
+    }
+    if (!changed) return;
+    this.#recordStart = start;
+    this.#recordCount = count;
+    this.#unmeasured = true;
+    this.#membersCurrent = false;
+  }
+
+  /** Whether any placement entry the measured records name no longer holds the offset they were measured with. */
+  #placementsChanged(table: RetainedBuffer['array']): boolean {
+    const placements = this.#placements;
+    for (let index = 0; index < this.#placementsLength; index += 3) {
+      const offset = placements[index]! * 2;
+      if (table[offset] !== placements[index + 1] || table[offset + 1] !== placements[index + 2]) return true;
+    }
+    return false;
+  }
+
   /** Re-reads whether any member opts out when the records, the transform table or some scope's flag changed. */
-  #observeOptOut(recordsChanged: boolean): boolean {
+  #observeOptOut(): boolean {
     if (!cullingOptOutObserved()) return false;
     const { members } = this.#source;
     const transforms = members.transforms();
     const generation = cullingGeneration();
-    if (!recordsChanged && transforms === this.#memberTransforms && generation === this.#memberGeneration) {
+    const sameScopes = transforms === this.#memberTransforms && generation === this.#memberGeneration;
+    if (members.direct !== undefined) {
+      // One member, whatever its records are; a publication's new table usually still names the same object.
+      if (sameScopes) return this.#optedOut;
+      const member = transforms.get(members.direct);
+      const unchanged = member === this.#directMember && generation === this.#memberGeneration;
+      this.#memberTransforms = transforms;
+      this.#memberGeneration = generation;
+      this.#directMember = member;
+      if (!unchanged) this.#optedOut = optsOutOfCulling(member);
       return this.#optedOut;
     }
+    if (this.#membersCurrent && sameScopes) return this.#optedOut;
     this.#memberTransforms = transforms;
     this.#memberGeneration = generation;
+    this.#membersCurrent = true;
     let optedOut = false;
-    if (members.direct !== undefined) optedOut = optsOutOfCulling(transforms.get(members.direct));
+    if (this.#unmeasured) optedOut = this.#someRecordOptsOut(transforms);
     else {
       for (const transform of this.#recordBoxes.keys()) {
         if (!optsOutOfCulling(transforms.get(transform))) continue;
@@ -257,14 +336,36 @@ class DrawBounds {
     return optedOut;
   }
 
-  #copyDirectBox(): void {
-    const box = this.#recordBoxes.get(0);
-    if (box === undefined) {
-      this.#box.makeEmpty();
-      return;
+  /** The member opt-out of an indexed draw whose records are not measured: read from their transform indices. */
+  #someRecordOptsOut(transforms: ReadonlyMap<number, THREE.Object3D>): boolean {
+    const indices = this.#source.indexed!.indices.array;
+    const end = this.#recordStart + this.#recordCount;
+    let transform = -1;
+    for (let record = this.#recordStart; record < end; record += 1) {
+      const recordTransform = indices[record]!;
+      if (recordTransform === transform) continue;
+      transform = recordTransform;
+      if (optsOutOfCulling(transforms.get(transform))) return true;
     }
-    this.#box.min.set(box[0]!, box[1]!, box[2]!);
-    this.#box.max.set(box[3]!, box[4]!, box[5]!);
+    return false;
+  }
+
+  /** Rebuilds the draw-local box from the record boxes, placed by the transform table when indexed. */
+  #buildBox(table: THREE.StorageInstancedBufferAttribute | undefined): void {
+    this.#boxStale = false;
+    if (table !== undefined) {
+      this.#tableVersion = table.version;
+      this.#composeTransforms(table.array as Float32Array);
+    } else {
+      const box = this.#recordBoxes.get(0);
+      if (box === undefined) this.#box.makeEmpty();
+      else {
+        this.#box.min.set(box[0]!, box[1]!, box[2]!);
+        this.#box.max.set(box[3]!, box[4]!, box[5]!);
+      }
+    }
+    this.#empty = this.#box.isEmpty();
+    if (!this.#empty && this.#source.padding !== 0) this.#box.expandByScalar(this.#source.padding);
   }
 
   /**
@@ -310,8 +411,14 @@ class DrawBounds {
     const tableArray = placement?.table.array;
     const indices = indexed?.indices.array;
     const matrices = glyphTransforms?.array as Float32Array | undefined;
-    const boxes = this.#recordBoxes;
-    boxes.clear();
+    this.#recordBoxes.clear();
+    this.#boxesUsed = 0;
+    this.#unmeasured = false;
+    this.#boxStale = true;
+    // Rewritten in place: truncating the array would allocate its storage again on every measurement.
+    const placements = this.#placements;
+    let placementsLength = 0;
+    let placed = -1;
     // The extent of the current run of records sharing one transform, in paragraph space (y down).
     let left = Infinity;
     let top = Infinity;
@@ -321,7 +428,7 @@ class DrawBounds {
     for (let record = start; record < start + count; record += 1) {
       const recordTransform = indices === undefined ? 0 : indices[record]!;
       if (recordTransform !== transform) {
-        if (transform !== -1) unionQuadExtent(boxes, transform, left, top, right, bottom);
+        if (transform !== -1) this.#unionQuadExtent(transform, left, top, right, bottom);
         transform = recordTransform;
         left = top = Infinity;
         right = bottom = -Infinity;
@@ -333,9 +440,19 @@ class DrawBounds {
       const width = sizeArray[sizeOffset]!;
       const height = sizeArray[sizeOffset + 1]!;
       if (slotArray !== undefined && tableArray !== undefined) {
-        const slot = slotArray[record * slotStride + slotLane]! * 2;
-        x += tableArray[slot]!;
-        y += tableArray[slot + 1]!;
+        const slot = slotArray[record * slotStride + slotLane]!;
+        const offsetX = tableArray[slot * 2]!;
+        const offsetY = tableArray[slot * 2 + 1]!;
+        // Neighbouring records mostly share a slot, so remembering each change of slot remembers every entry read.
+        if (slot !== placed) {
+          placed = slot;
+          placements[placementsLength] = slot;
+          placements[placementsLength + 1] = offsetX;
+          placements[placementsLength + 2] = offsetY;
+          placementsLength += 3;
+        }
+        x += offsetX;
+        y += offsetY;
       }
       // Shaders place `origin + corner * size` for corners in [0, 1].
       let x0 = x;
@@ -358,7 +475,7 @@ class DrawBounds {
         y1 += pad;
       }
       if (matrices !== undefined) {
-        unionTransformedQuad(boxes, transform, matrices, record * 16, x0, y0, x1, y1);
+        this.#unionTransformedQuad(transform, matrices, record * 16, x0, y0, x1, y1);
         continue;
       }
       // Comparisons skip a NaN corner, which the GPU discards with its triangle.
@@ -367,7 +484,57 @@ class DrawBounds {
       if (x1 > right) right = x1;
       if (y1 > bottom) bottom = y1;
     }
-    if (transform !== -1) unionQuadExtent(boxes, transform, left, top, right, bottom);
+    if (transform !== -1) this.#unionQuadExtent(transform, left, top, right, bottom);
+    this.#placementsLength = placementsLength;
+  }
+
+  /**
+   * The box of one transform identity in this measurement, empty when first asked for. Boxes are kept between
+   * measurements: allocating one per transform each time costs more than measuring a short run.
+   */
+  #transformBox(transform: number): Float64Array {
+    let box = this.#recordBoxes.get(transform);
+    if (box === undefined) {
+      const pool = this.#boxPool;
+      const used = this.#boxesUsed;
+      box = used < pool.length ? pool[used]! : (pool[used] = new Float64Array(6));
+      this.#boxesUsed = used + 1;
+      box[0] = box[1] = box[2] = Infinity;
+      box[3] = box[4] = box[5] = -Infinity;
+      this.#recordBoxes.set(transform, box);
+    }
+    return box;
+  }
+
+  /** Unions one paragraph-space extent (y down) into a transform's draw-local box; shaders negate y. */
+  #unionQuadExtent(transform: number, left: number, top: number, right: number, bottom: number): void {
+    if (!(left <= right)) return;
+    const box = this.#transformBox(transform);
+    expandBox(box, left, -bottom, 0);
+    expandBox(box, right, -top, 0);
+  }
+
+  /** Unions the four corners of one quad placed by its detached glyph matrix. */
+  #unionTransformedQuad(
+    transform: number,
+    matrices: Float32Array,
+    offset: number,
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+  ): void {
+    const box = this.#transformBox(transform);
+    for (let corner = 0; corner < 4; corner += 1) {
+      const x = (corner & 1) === 0 ? x0 : x1;
+      const y = -((corner & 2) === 0 ? y0 : y1);
+      expandBox(
+        box,
+        matrices[offset]! * x + matrices[offset + 4]! * y + matrices[offset + 12]!,
+        matrices[offset + 1]! * x + matrices[offset + 5]! * y + matrices[offset + 13]!,
+        matrices[offset + 2]! * x + matrices[offset + 6]! * y + matrices[offset + 14]!,
+      );
+    }
   }
 
   /** Places each transform identity's box with its current table row; a hidden (zero) row draws nothing. */
@@ -389,54 +556,6 @@ class DrawBounds {
         box.expandByPoint(corner);
       }
     }
-  }
-}
-
-function transformBox(boxes: Map<number, Float64Array>, transform: number): Float64Array {
-  let box = boxes.get(transform);
-  if (box === undefined) {
-    box = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-    boxes.set(transform, box);
-  }
-  return box;
-}
-
-/** Unions one paragraph-space extent (y down) into a transform's draw-local box; shaders negate y. */
-function unionQuadExtent(
-  boxes: Map<number, Float64Array>,
-  transform: number,
-  left: number,
-  top: number,
-  right: number,
-  bottom: number,
-): void {
-  if (!(left <= right)) return;
-  const box = transformBox(boxes, transform);
-  expandBox(box, left, -bottom, 0);
-  expandBox(box, right, -top, 0);
-}
-
-/** Unions the four corners of one quad placed by its detached glyph matrix. */
-function unionTransformedQuad(
-  boxes: Map<number, Float64Array>,
-  transform: number,
-  matrices: Float32Array,
-  offset: number,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-): void {
-  const box = transformBox(boxes, transform);
-  for (let corner = 0; corner < 4; corner += 1) {
-    const x = (corner & 1) === 0 ? x0 : x1;
-    const y = -((corner & 2) === 0 ? y0 : y1);
-    expandBox(
-      box,
-      matrices[offset]! * x + matrices[offset + 4]! * y + matrices[offset + 12]!,
-      matrices[offset + 1]! * x + matrices[offset + 5]! * y + matrices[offset + 13]!,
-      matrices[offset + 2]! * x + matrices[offset + 6]! * y + matrices[offset + 14]!,
-    );
   }
 }
 

@@ -487,13 +487,19 @@ consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers 
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.4, TypeGPU 0.12.5,
-`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. Development dependencies remain pinned independently;
+`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
+develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
+floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
+through the renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
 `@pixi/3d` and `pixi.js` come from the `pixi3d` catalog.
 Shared renderer development versions come from the `renderer` catalog in `pnpm-workspace.yaml`; public peer ranges remain
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
 React's `use` establishes the React 19 floor; benchmark and example applications additionally use React 19.2
-`Activity` and effect events. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
+`Activity` and effect events. The React range is `>=19.0.0 <20`: Glyph's adapter uses only public React 19 APIs, so the ceiling
+is left to the renderer (Fiber 9.8.2 and 10.0.0-alpha.6 accept React below 19.4; Fiber 9.7.0 below 19.3). The workspace
+develops on React 19.2.8 because the Fiber 9.7.0 floor and the published 0.1.0 Labs baseline both require React below
+19.3; CI checks React 19.3.1 under Fiber 9.8.2 and 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
 and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
 develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
 catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
@@ -515,8 +521,8 @@ copies that distribution, source, and focused tests into a temporary isolated co
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
 source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
 entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
-job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0) and with
-`--fiber 10.0.0-alpha.6`; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0), with
+`--fiber 10.0.0-alpha.6`, and with `--react 19.3.1` under Fiber 9.8.2 and 10.0.0-alpha.6; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
 `--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
 using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
@@ -1015,21 +1021,36 @@ on restoration. Off-screen culling is automatic and separate from that manual co
 Slug and decoration draw is `frustumCulled`, and its `boundingSphere` is computed lazily from the committed Codec
 records it draws (quad origin and extent, placement table, per-record transform rows, detached glyph matrices), keyed
 by the versions of the attributes it reads, so a static draw does one version comparison per buffer per frustum test
-and the publication path does no bounds work. MSDF quads never leave their cell whatever the outline, shadow or trim;
+and the publication path does no bounds work. Those record buffers are root-wide, so a publication bumps their
+versions for every draw; a draw measures its records again only when its run moved or resized, when the publication
+wrote inside the bytes of its run, or when a placement entry its records name changed value. Each retained buffer
+keeps the byte ranges of its last four committed uploads with the attribute version each found (`BufferWrites`:
+the upload ranges the commit already has, so recording them adds no pass); a draw walks them back to the upload
+that found the version it last saw, and one that missed more publications than the log holds measures again. Uploads
+are the only writes to a retained buffer, which is what makes those ranges everything the draw missed. A same-count
+edit therefore re-measures one draw. An edit that changes a glyph count still re-measures every draw after it: the
+engine publishes the moved tail as rewritten bytes, with nothing that says the records at the new offset are the
+ones at the old, so a moved run's bound is not rebased. MSDF quads never leave their cell whatever the outline,
+shadow or trim;
 pixel snapping cannot move an outside quad inside; Slug quads are padded by their own extent for the screen-space
 fringe. The local radius compensates for Three's `Sphere.applyMatrix4` under sheared draw matrices. A caller material
 factory is culled by the same bound grown on every side by its declared `boundsPadding` (draw-local units, the space of
 `context.position`), or never when declared `frustumCulled: false`; draws of external raster programs and supplied
 geometry stay unculled because their record layout is not Glyph's. A batched draw is culled only when the union of its
 members is outside. Three's `frustumCulled = false` on a `Text`, an enclosing `TextGroup` or a `Glyphs` makes every
-draw placing its records report an unbounded sphere, so in indexed mode its whole batch stays drawn; each of those
+draw placing its records report an unbounded sphere, so in indexed mode its whole batch stays drawn; such a draw
+measures nothing while opted out (an indexed draw whose records changed reads their transform indices up to the
+first opted-out member) and measures once it opts back in; each of those
 objects compares the flag in its per-frame matrix visit, and a draw re-reads its members only after such a change, a
 reparenting, a new transform table, or a change of its records. A `Text` learns of a reparenting from its root's
 listeners on its ancestors; a `Glyphs`, which no root tracks, compares whether some scope enclosing it opts out in its
 matrix visit (an ancestor walk, only once any scope has opted out), so a deeper ancestor moving into or out of an
 opted-out `TextGroup` is seen. `benchmark:frustum-culling` proves culled and unculled
 pixels identical on both backends, including a displacing material at its declared maximum, with half that padding
-as a pixel-detected negative control. Its R3F lane drives the same oracle through Fiber's frame loop and
+as a pixel-detected negative control. Its retained-bound cases (same-count edit, a length change before other draws,
+cancelling length changes, an off-screen edit that then enters view, mount, removal, reorder, an edit while opted
+out) are each rendered once more with every surviving draw given its bound from before the change, and the pixel
+oracle must see the dropped glyphs. Its R3F lane drives the same oracle through Fiber's frame loop and
 `@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
 siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
 on a fresh renderer, in both transform modes.

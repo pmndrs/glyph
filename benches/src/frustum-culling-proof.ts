@@ -4,12 +4,15 @@ import * as THREE from 'three/webgpu';
 import { uniform, vec3 } from 'three/tsl';
 
 import type {
+  FrustumCullingCostReport,
   FrustumCullingReport,
   MaterialCullingReport,
   OptOutReport,
+  StaleBoundControl,
   TimingSample,
   TimingWorkload,
 } from './frustum-culling-contract';
+import { measureCullingCost } from './frustum-culling-cost';
 import { CullingProof, HEIGHT, WIDTH, countChanged, countLit, createRenderTarget } from './frustum-culling-frame';
 import { r3fLifecycle } from './frustum-culling-r3f';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
@@ -19,6 +22,7 @@ import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticat
 declare global {
   interface Window {
     frustumCullingReady: Promise<FrustumCullingReport>;
+    frustumCullingCostReady: Promise<FrustumCullingCostReport>;
   }
 }
 
@@ -27,7 +31,7 @@ const msdfFontUrl = '/fixtures/rendering/inter-mtsdf.font.glb.gz';
 const slugFontUrl = '/fixtures/rendering/inter-slug.font.glb.gz';
 
 type AnyText = Text<typeof bitmap> | Text<typeof msdf> | Text<typeof slug>;
-type BitmapFace = ReturnType<typeof bitmapFace>;
+export type BitmapFace = ReturnType<typeof bitmapFace>;
 type MsdfFace = ReturnType<typeof msdfFace>;
 type SlugFace = ReturnType<typeof slugFace>;
 
@@ -51,7 +55,49 @@ interface LabelScene {
   readonly edgeLabels: readonly AnyText[];
 }
 
-window.frustumCullingReady = prove();
+if (new URLSearchParams(location.search).get('mode') === 'cost') window.frustumCullingCostReady = cost();
+else window.frustumCullingReady = prove();
+
+/** Times publication and frames with culling on against each way of turning it off; asserts no lane changes pixels. */
+async function cost(): Promise<FrustumCullingCostReport> {
+  await glyph.init();
+  const query = new URLSearchParams(location.search);
+  const transformMode = query.get('transforms') === 'direct' ? 'direct' : 'indexed';
+  const renderer = new THREE.WebGPURenderer({
+    antialias: false,
+    forceWebGL: query.get('backend') === 'webgl2',
+    trackTimestamp: true,
+  });
+  const target = createRenderTarget();
+  const handle = glyph.handle('frustum-culling-cost', defineThreeConfig({ transformMode }));
+  const font = bitmapFace();
+  try {
+    renderer.setSize(WIDTH, HEIGHT, false);
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setClearColor(0x000000, 1);
+    await renderer.init();
+    await font.load();
+    return await measureCullingCost(
+      renderer,
+      [handle('culled'), handle('material-opt-out')],
+      font,
+      target,
+      transformMode,
+      {
+        labels: Number(query.get('labels') ?? 1_000),
+        rounds: Number(query.get('rounds') ?? 6),
+        samples: Number(query.get('samples') ?? 8),
+      },
+    );
+  } finally {
+    handle.dispose();
+    font.dispose();
+    target.dispose();
+    renderer.dispose();
+  }
+}
 
 async function prove(): Promise<FrustumCullingReport> {
   await glyph.init();
@@ -93,6 +139,7 @@ async function prove(): Promise<FrustumCullingReport> {
     await secondPassCase(proof, labels, passTarget);
     const materialCulling = await materialCases(proof, labels);
     const optOut = await optOutCases(proof, labels);
+    const staleBounds = await retainedBoundCases(proof, labels, transformMode);
     const negativeControlDetected = await negativeControl(proof, labels);
     for (const label of [...labels.edgeLabels, labels.standalone]) label.dispose();
     const timings = await measure(
@@ -111,6 +158,7 @@ async function prove(): Promise<FrustumCullingReport> {
       threeRevision: THREE.REVISION,
       cases: proof.cases,
       negativeControlDetected,
+      staleBounds,
       materialCulling,
       optOut,
       r3fLifecycle: r3f,
@@ -472,6 +520,186 @@ async function optOutCases(proof: CullingProof, labels: LabelScene): Promise<Opt
   place(labels, -80, 20);
   labels.standalone.position.x = -120;
   return { memberCalls, standaloneCalls, groupCalls, glyphsCalls };
+}
+
+type BoundedDraw = THREE.Mesh & { boundingSphere?: THREE.Sphere | null };
+
+/** The bound every culled draw reports now, to be given back to it after a change. */
+function captureBounds(proof: CullingProof): Map<THREE.Mesh, THREE.Sphere> {
+  proof.scene.updateMatrixWorld(true);
+  const bounds = new Map<THREE.Mesh, THREE.Sphere>();
+  for (const draw of drawsOf(proof.scene) as BoundedDraw[]) {
+    if (draw.frustumCulled && draw.boundingSphere != null) bounds.set(draw, draw.boundingSphere.clone());
+  }
+  return bounds;
+}
+
+/**
+ * Proves the current state identical with culling on and off, then renders it with every draw that survived the
+ * change reporting the bound captured before it. That is the fault a draw makes by keeping its measurement when
+ * the change reached its records; where the change must have reached a draw in view, the pixel oracle has to see it.
+ */
+async function retainedBoundCase(
+  proof: CullingProof,
+  controls: StaleBoundControl[],
+  name: string,
+  before: ReadonlyMap<THREE.Mesh, THREE.Sphere>,
+  required: boolean,
+): Promise<void> {
+  await proof.parity(name, 'visible');
+  const reference = await proof.frame(false);
+  const kept = drawsOf(proof.scene).filter((draw) => before.has(draw));
+  for (const draw of kept) {
+    Object.defineProperty(draw, 'boundingSphere', { configurable: true, value: before.get(draw) });
+  }
+  const stale = await proof.frame(true);
+  for (const draw of kept) Reflect.deleteProperty(draw, 'boundingSphere');
+  const staleChannels = countChanged(reference.bytes, stale.bytes);
+  if (required && staleChannels === 0) {
+    throw new Error(`${name}: bounds kept from before the change were not detected by the pixel oracle`);
+  }
+  controls.push({ name, staleChannels, required });
+}
+
+/**
+ * Changes after which only some draws measure their records again. Rows of narrow labels sit left of the view; the
+ * same number of wide glyphs brings a label's ink into it, so a draw that kept its bound across such an edit is
+ * culled with its ink on screen. Record buffers are root-wide, so an edit that changes a glyph count moves the
+ * records of every later draw, and a reparenting hands draws the runs of their neighbours with no record rewritten.
+ */
+async function retainedBoundCases(
+  proof: CullingProof,
+  labels: LabelScene,
+  transformMode: 'indexed' | 'direct',
+): Promise<StaleBoundControl[]> {
+  const controls: StaleBoundControl[] = [];
+  const { root, bitmapFont: font } = labels;
+  place(labels, 600, 0);
+  labels.standalone.position.x = 600;
+  const narrow = (count = 24) => 'i'.repeat(count);
+  const wide = (count = 24) => 'W'.repeat(count);
+  const style = { color: '#ffffff', fontSize: 16 } as const;
+  const rows: TextGroup[] = [];
+  const members: Text<typeof bitmap>[] = [];
+  for (let row = 0; row < 3; row += 1) {
+    const group = root.createTextGroup({ batching: 'group' });
+    group.position.y = 40 - row * 36;
+    for (let column = 0; column < 2; column += 1) {
+      const label = root.createText({ font, text: narrow(), style });
+      label.position.set(-380 - column * 60, 0, 0);
+      group.add(label);
+      members.push(label);
+    }
+    proof.scene.add(group);
+    rows.push(group);
+  }
+  const visible = root.createText({ font, text: 'In view', style });
+  visible.position.set(40, -30, 0);
+  proof.scene.add(visible);
+  const check = (name: string, before: ReadonlyMap<THREE.Mesh, THREE.Sphere>, required = true) =>
+    retainedBoundCase(proof, controls, name, before, required);
+  const reset = async () => {
+    for (const label of members) label.text = narrow();
+    await proof.parity('retained bounds: rows narrow and off-screen');
+  };
+  await reset();
+
+  let before = captureBounds(proof);
+  members[2]!.text = wide();
+  await check('same-count edit widens a middle label into view', before);
+
+  await reset();
+  before = captureBounds(proof);
+  members[0]!.text = narrow(40);
+  members[4]!.text = wide();
+  await check('a longer first label moves later records while one of them is widened', before);
+
+  members[4]!.text = narrow();
+  await proof.parity('retained bounds: the moved rows are off-screen again');
+  before = captureBounds(proof);
+  members[5]!.text = wide();
+  await check('a label whose records were moved is then widened', before);
+
+  await reset();
+  before = captureBounds(proof);
+  members[0]!.text = narrow(8);
+  members[1]!.text = narrow(40);
+  members[3]!.text = wide();
+  await check('length changes that cancel before a label widened in the same publication', before);
+
+  // An edit off screen, then a move with no publication: the bound that moves must be the edited one.
+  await reset();
+  before = captureBounds(proof);
+  members[4]!.text = wide(40);
+  members[4]!.position.x = 900;
+  await proof.parity('retained bounds: a label edited off-screen');
+  members[4]!.position.x = -700;
+  await check('a label edited off-screen then enters the view', before);
+  members[4]!.position.x = -380;
+
+  // Mount and removal between draws: a row, a standalone label and a second row, created and so published in that
+  // order. In indexed mode draws with one material are interchangeable, so when the label joins the row before it
+  // that row's run lengthens over the label's records and each later draw takes the run after its own, with no
+  // record rewritten. A direct draw belongs to one label, whose bound a move leaves right.
+  await reset();
+  const rebinds = transformMode === 'indexed';
+  const host = root.createTextGroup({ batching: 'group' });
+  const tail = root.createTextGroup({ batching: 'group' });
+  const far = root.createText({ font, text: narrow(), style });
+  const joining = root.createText({ font, text: 'Joining', style });
+  const after = root.createText({ font, text: 'After', style });
+  host.position.y = 60;
+  far.position.x = -380;
+  joining.position.set(-60, 24, 0);
+  after.position.set(-60, -44, 0);
+  host.add(far);
+  tail.add(after);
+  proof.scene.add(host, joining, tail);
+  await proof.parity('retained bounds: a standalone label between two rows');
+  before = captureBounds(proof);
+  host.add(joining);
+  joining.position.y -= host.position.y;
+  await check('a label mounted into the row published before it', before, rebinds);
+  before = captureBounds(proof);
+  proof.scene.add(joining);
+  joining.position.y += host.position.y;
+  await check('a label removed from its row', before, false);
+  before = captureBounds(proof);
+  proof.scene.remove(host);
+  await check('a row removed before its siblings', before, rebinds);
+  before = captureBounds(proof);
+  members[5]!.text = wide();
+  await check('a label after the removed row is widened', before);
+  for (const label of [far, joining, after]) label.dispose();
+  tail.removeFromParent();
+
+  // Reorder: the rows and a member change their order in the display list, then a reordered label is edited.
+  await reset();
+  members[2]!.text = wide();
+  before = captureBounds(proof);
+  proof.scene.remove(rows[1]!);
+  proof.scene.add(rows[1]!);
+  await check('a visible row reordered after its siblings', before, false);
+  before = captureBounds(proof);
+  rows[2]!.remove(members[4]!);
+  rows[2]!.add(members[4]!);
+  members[4]!.text = wide();
+  await check('a member reordered within its row and widened', before);
+
+  // An opted-out row keeps no measurement current; opting back in must bring back the bound of what it draws now.
+  await reset();
+  before = captureBounds(proof);
+  rows[1]!.frustumCulled = false;
+  members[3]!.text = wide(30);
+  await proof.parity('retained bounds: a row edited while opted out');
+  rows[1]!.frustumCulled = true;
+  await check('the row opts back in after its edit', before);
+
+  for (const label of [...members, visible]) label.dispose();
+  for (const group of rows) group.removeFromParent();
+  place(labels, -80, 20);
+  labels.standalone.position.x = -120;
+  return controls;
 }
 
 /** A bound that excludes visible glyphs must fail the pixel oracle. */
