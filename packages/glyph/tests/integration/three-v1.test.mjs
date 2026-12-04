@@ -4989,7 +4989,7 @@ test('a root that empties and revives reuses or releases its storage instead of 
   group.add(label);
   scene.add(group);
   scene.updateMatrixWorld();
-  const { renderer, deleted } = storageReleaseRenderer();
+  const { renderer, deleted } = storageReleaseRenderer(t);
   const bound = new Set();
   const draw = () => {
     const draws = rootDraws(scene);
@@ -5059,7 +5059,7 @@ test('a draw compiled and never rendered releases its storage through the compil
   const label = three.createText({ font, text: 'Compiled only' });
   group.add(label);
   scene.add(group);
-  const { renderer, deleted } = storageReleaseRenderer();
+  const { renderer, deleted } = storageReleaseRenderer(t);
   compileWith(renderer, scene);
   const storage = new Set(rootDraws(scene).flatMap((draw) => sharedStorageOf(draw)));
   assert.ok(storage.size > 0);
@@ -5094,7 +5094,7 @@ test('a split copy compiled and never rendered releases its storage through the 
   const holder = new THREE.Group();
   holder.add(detached);
   scene.add(holder);
-  const { renderer, deleted } = storageReleaseRenderer();
+  const { renderer, deleted } = storageReleaseRenderer(t);
   compileWith(renderer, scene);
   const detachedDraws = detached.children.filter((child) => child.isMesh);
   const storage = new Set(detachedDraws.flatMap((draw) => sharedStorageOf(draw)));
@@ -5115,7 +5115,6 @@ test('a split copy compiled and never rendered releases its storage through the 
 
 // Three r185/r186 free storage only through the renderer's attribute manager; BufferAttribute.dispose alone leaks (#317).
 test('Three releases every storage kind a drawn text binds through each renderer, once its last owner retires', async (t) => {
-  assert.ok(['185', '186'].includes(THREE.REVISION), 'the installed Three needs the attribute-manager bridge');
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
   t.after(() => font.dispose());
@@ -5128,7 +5127,7 @@ test('Three releases every storage kind a drawn text binds through each renderer
   second.add(secondLabel);
   scene.add(first, second);
   scene.updateMatrixWorld();
-  const renderers = [storageReleaseRenderer(), storageReleaseRenderer()];
+  const renderers = [storageReleaseRenderer(t), storageReleaseRenderer(t)];
   const draws = rootDraws(scene);
   for (const { renderer } of renderers) drawWith(renderer, draws);
   const geometryStorage = new Set(draws.flatMap((draw) => sharedStorageOf(draw)));
@@ -5153,7 +5152,14 @@ test('Three releases every storage kind a drawn text binds through each renderer
     new Set(glyphStorage).size,
     'disposing detached Glyphs releases its per-glyph transform storage through the renderer that drew it',
   );
-  assert.deepEqual(renderers[1].deleted, [], 'a renderer that never drew the detached copy is not asked to release it');
+  if (!threeReleasesStorageOnDispose) {
+    assert.deepEqual(
+      renderers[1].deleted,
+      [],
+      'a renderer that never drew the detached copy is not asked to release it',
+    );
+  }
+  renderers[1].deleted.length = 0;
   renderers[0].deleted.length = 0;
 
   first.dispose();
@@ -9581,9 +9587,35 @@ function observeGeometryReleases(draws) {
   return { attachedBefore, atDispose };
 }
 
-/** A renderer stand-in exposing only the Three r185/r186 attribute manager whose delete path frees GPU storage. */
-function storageReleaseRenderer() {
+/**
+ * How the installed Three frees a storage attribute's GPU buffer. r185/r186 free it only when the renderer's
+ * attribute manager deletes it, which the package asks for (#317). From r187 the manager listens for the
+ * attribute's own `dispose` event, so the package only disposes the attribute.
+ */
+const threeReleasesStorageOnDispose = Number(THREE.REVISION) >= 187;
+const storageDisposalRecorders = new Set();
+if (threeReleasesStorageOnDispose) {
+  const dispose = THREE.BufferAttribute.prototype.dispose;
+  THREE.BufferAttribute.prototype.dispose = function recordStorageDisposal() {
+    if (this.isStorageInstancedBufferAttribute === true || this.isStorageBufferAttribute === true) {
+      for (const deleted of storageDisposalRecorders) deleted.push(this);
+    }
+    dispose.call(this);
+  };
+}
+
+/**
+ * A renderer stand-in that records each storage attribute the installed Three would free: on r185/r186 those its
+ * attribute manager is asked to delete, from r187 those that are disposed. From r187 the release is not per
+ * renderer, so every stand-in records every disposal.
+ */
+function storageReleaseRenderer(t) {
   const deleted = [];
+  if (threeReleasesStorageOnDispose) {
+    storageDisposalRecorders.add(deleted);
+    t.after(() => storageDisposalRecorders.delete(deleted));
+    return { deleted, renderer: {} };
+  }
   return {
     deleted,
     renderer: {

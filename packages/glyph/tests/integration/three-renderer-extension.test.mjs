@@ -15,6 +15,7 @@ import {
 } from '../../dist/loaded-font.js';
 import { FontRegistry } from '../../dist/loader.js';
 import {
+  bufferWrites,
   commitBufferMutations,
   markStorageAttributeUpdated,
   transformAttribute,
@@ -118,6 +119,7 @@ test('retained storage uses version-driven uploads and repacks a detached vec3 u
     capacityRecords: 2,
     array,
     attribute,
+    writes: bufferWrites(),
   };
   const payload = new Uint8Array(new Float32Array([40, 50, 60]).buffer);
   commitBufferMutations({

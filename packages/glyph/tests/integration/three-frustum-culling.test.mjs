@@ -416,3 +416,296 @@ for (const transformMode of ['indexed', 'direct']) {
     label.dispose();
   });
 }
+
+/** Whether a label is drawn and its ink reaches the 200 x 100 view of {@link viewCamera}. */
+function inkReachesView(label) {
+  for (let node = label; node !== null; node = node.parent) {
+    if (!node.visible) return false;
+    if (node.isScene) break;
+    if (node.parent === null) return false;
+  }
+  const ink = label.computeBoundingBox();
+  if (ink.isEmpty()) return false;
+  const world = ink.clone().applyMatrix4(label.matrixWorld);
+  return world.max.x >= -100 && world.min.x <= 100 && world.max.y >= -50 && world.min.y <= 50;
+}
+
+/**
+ * The layout engine's ink box is the oracle: after a frame is published, every label whose ink reaches the view lies
+ * inside the bound of a draw the renderer would submit. A bound kept from before a change that moved ink into view
+ * fails it.
+ */
+function assertVisibleInkSubmitted(scene, camera, labels, stage) {
+  const submitted = submittedDraws(scene, camera);
+  assertInkSubmitted(submitted, labels.filter(inkReachesView), stage);
+}
+
+for (const transformMode of ['indexed', 'direct']) {
+  test(`${transformMode} bounds kept across a publication miss nothing it changed`, async (t) => {
+    const three = await cullingHandle(t, transformMode);
+    const font = await loadFont({ baked: { bytes: await readFile(bitmapFontUrl) } }, bitmap({ strikes: [16] }));
+    t.after(() => font.dispose());
+    const scene = new THREE.Scene();
+    const camera = viewCamera();
+    const style = { fontSize: 16 };
+    // Three rows published in order, each left of the view; narrow glyphs keep a label there and wide ones of the
+    // same count bring its ink into view.
+    const rows = [];
+    const labels = [];
+    for (let row = 0; row < 3; row += 1) {
+      const group = three.createTextGroup({ batching: 'group' });
+      group.position.y = 30 - row * 30;
+      for (let column = 0; column < 2; column += 1) {
+        const label = three.createText({ font, text: 'i'.repeat(24), style });
+        label.position.set(-360 - column * 120, 0, 0);
+        group.add(label);
+        labels.push(label);
+      }
+      scene.add(group);
+      rows.push(group);
+    }
+    const check = (stage) => assertVisibleInkSubmitted(scene, camera, labels, stage);
+    assert.equal(submittedDraws(scene, camera).length, 0, 'every row starts off-screen');
+
+    labels[2].text = 'W'.repeat(24);
+    scene.updateMatrixWorld(true);
+    assert.ok(inkReachesView(labels[2]), 'the wide glyphs reach the view');
+    check('an edit that keeps the glyph count widens a middle label into view');
+    labels[2].text = 'i'.repeat(24);
+    assert.equal(submittedDraws(scene, camera).length, 0, 'and narrows it out again');
+
+    // A longer first label moves the records of every later draw; they are still measured where they now are.
+    labels[0].text = 'i'.repeat(40);
+    check('a longer first label moves later records');
+    labels[4].text = 'W'.repeat(24);
+    check('a moved label is then edited into view');
+    labels[4].text = 'i'.repeat(24);
+    labels[0].text = 'i'.repeat(8);
+    labels[5].text = 'W'.repeat(24);
+    check('a shorter first label and a later label widened in one publication');
+    labels[5].text = 'i'.repeat(24);
+
+    // Two counts that cancel leave a later run at its old start and length with every record between rewritten.
+    labels[0].text = 'i'.repeat(16);
+    labels[1].text = 'i'.repeat(16);
+    check('two length changes that cancel');
+    labels[2].text = 'W'.repeat(24);
+    labels[0].text = 'i'.repeat(20);
+    labels[1].text = 'i'.repeat(12);
+    check('cancelling length changes before a label widened in the same publication');
+    labels[2].text = 'i'.repeat(24);
+
+    // Mounts, removals and reorders between draws, each followed by an edit of a label they moved.
+    const mounted = three.createText({ font, text: 'W'.repeat(30), style });
+    mounted.position.set(-360, 0, 0);
+    rows[0].add(mounted);
+    labels.push(mounted);
+    check('a label mounted into the first row reaches the view');
+    labels[3].text = 'W'.repeat(24);
+    check('a label after the mount is widened');
+    mounted.removeFromParent();
+    check('the mounted label is removed');
+    labels[3].text = 'i'.repeat(24);
+    labels[5].text = 'W'.repeat(24);
+    check('a label after the removal is widened');
+    rows[2].remove(labels[5]);
+    rows[0].add(labels[5]);
+    check('a visible label moves to another row');
+    scene.remove(rows[1]);
+    scene.add(rows[1]);
+    labels[2].text = 'W'.repeat(24);
+    check('a row reordered after its siblings is edited');
+    rows[0].remove(labels[0]);
+    rows[0].add(labels[0]);
+    labels[0].text = 'W'.repeat(40);
+    check('a member reordered within its row is edited');
+
+    // Removing the first row publishes no record: the draws that remain take over other runs of unwritten bytes.
+    for (const label of labels) label.text = 'i'.repeat(24);
+    labels[2].text = 'W'.repeat(24);
+    check('one middle label is wide before the first row leaves');
+    scene.remove(rows[0]);
+    check('the first row is removed and the rows after it stay drawn');
+    scene.add(rows[0]);
+    check('the first row is added back after its siblings');
+
+    // A draw nobody tests misses a publication: a later one that writes elsewhere must not vouch for it. An underline
+    // is read from its own records alone, with no placement entry to give the change away.
+    for (const label of labels) label.text = 'i'.repeat(24);
+    const underlined = { fontSize: 16, decoration: { underline: true } };
+    const alone = three.createTextGroup({ batching: 'group' });
+    const ruled = three.createText({ font, text: 'i'.repeat(4), style: underlined });
+    ruled.position.x = -300;
+    alone.add(ruled);
+    scene.add(alone);
+    labels[4].style = underlined;
+    assert.equal(submittedDraws(scene, camera).length, 0, 'the underlined labels start off-screen');
+    alone.visible = false;
+    ruled.text = 'W'.repeat(40);
+    submittedDraws(scene, camera);
+    // The other underline's draw has caught up with the hidden edit; this one rewrites only its own rectangle.
+    labels[4].text = 'M'.repeat(24);
+    labels[4].position.x = -900;
+    submittedDraws(scene, camera);
+    alone.visible = true;
+    const shown = submittedDraws(scene, camera);
+    assertInkSubmitted(shown, [ruled], 'a row edited while hidden is shown after another publication');
+    assert.ok(
+      shown.some((draw) => draw.userData.pmndrsGlyphPrimitiveKind === 'decoration'),
+      'the underline widened while hidden is drawn once shown',
+    );
+    labels[4].style = style;
+    labels[4].position.x = -360;
+    ruled.dispose();
+    alone.dispose();
+
+    // Alignment moves the glyphs of a line by its placement entry alone.
+    for (const label of labels) label.text = 'i'.repeat(24);
+    labels[3].constraints = { width: { mode: 'exact', size: 500 } };
+    labels[3].position.x = -560;
+    assert.equal(submittedDraws(scene, camera).length, 0, 'a start-aligned label in a wide box is off-screen');
+    labels[3].layout = { align: 'end' };
+    scene.updateMatrixWorld(true);
+    assert.ok(inkReachesView(labels[3]), 'aligned to the end of its box the label reaches the view');
+    check('a label moved by its alignment');
+    labels[3].layout = { align: 'start' };
+    assert.equal(submittedDraws(scene, camera).length, 0, 'and culled again at the start');
+    labels[3].constraints = {};
+    labels[3].position.x = -360;
+
+    // An off-screen edit followed by a move into view: the bound measured after the edit is the one that moves.
+    for (const label of labels) label.text = 'i'.repeat(24);
+    assert.equal(submittedDraws(scene, camera).length, 0, 'every label is narrow and off-screen again');
+    labels[4].text = 'W'.repeat(60);
+    labels[4].position.x = 400;
+    assert.equal(submittedDraws(scene, camera).length, 0, 'a label edited off-screen stays culled');
+    labels[4].position.x = -700;
+    check('and enters the view by its edited extent');
+
+    for (const label of labels) label.dispose();
+    for (const group of rows) group.dispose();
+  });
+
+  test(`${transformMode} a draw that takes over records nothing rewrote is measured again`, async (t) => {
+    const three = await cullingHandle(t, transformMode);
+    const font = await loadFont({ baked: { bytes: await readFile(bitmapFontUrl) } }, bitmap({ strikes: [16] }));
+    t.after(() => font.dispose());
+    const scene = new THREE.Scene();
+    const camera = viewCamera();
+    const style = { fontSize: 16 };
+    const first = three.createTextGroup({ batching: 'group' });
+    const second = three.createTextGroup({ batching: 'group' });
+    const far = three.createText({ font, text: 'far', style });
+    const joining = three.createText({ font, text: 'joining', style });
+    const after = three.createText({ font, text: 'after', style });
+    far.position.set(-600, 0, 0);
+    joining.position.set(-40, 30, 0);
+    after.position.set(-40, -20, 0);
+    first.add(far);
+    second.add(after);
+    // Published in this order, so the standalone label's records sit between the two rows'.
+    scene.add(first, joining, second);
+    const labels = [far, joining, after];
+    assertVisibleInkSubmitted(scene, camera, labels, 'a standalone label between two rows');
+    // The first row's run lengthens over the label's records and each later draw takes the run after its own; the
+    // publication rewrites none of them.
+    first.add(joining);
+    assertVisibleInkSubmitted(scene, camera, labels, 'the label joins the row published before it');
+    scene.add(joining);
+    assertVisibleInkSubmitted(scene, camera, labels, 'and leaves it');
+    scene.remove(first);
+    assertVisibleInkSubmitted(scene, camera, labels, 'the first row is removed');
+    for (const label of labels) label.dispose();
+    first.dispose();
+    second.dispose();
+  });
+
+  test(`${transformMode} a seeded sequence of edits, mounts, moves and opt-outs never culls ink in view`, async (t) => {
+    const three = await cullingHandle(t, transformMode);
+    const font = await loadFont({ baked: { bytes: await readFile(bitmapFontUrl) } }, bitmap({ strikes: [16] }));
+    t.after(() => font.dispose());
+    const scene = new THREE.Scene();
+    const camera = viewCamera();
+    let state = 0x9e3779b9;
+    const random = (bound) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return Math.floor((state / 0x1_0000_0000) * bound);
+    };
+    const text = (count) => (random(2) === 0 ? 'i' : 'W').repeat(count);
+    const groups = Array.from({ length: 4 }, (_, index) => {
+      const group = three.createTextGroup({ batching: 'group' });
+      group.position.y = 36 - index * 24;
+      scene.add(group);
+      return group;
+    });
+    const parents = [...groups, scene];
+    const labels = [];
+    const mount = () => {
+      const label = three.createText({ font, text: text(1 + random(30)), style: { fontSize: 16 } });
+      label.position.set(-500 + random(500), random(8), 0);
+      parents[random(parents.length)].add(label);
+      labels.push(label);
+    };
+    for (let index = 0; index < 12; index += 1) mount();
+    const sameCount = (label) => (label.text = text(label.text.length));
+    const anyGroup = () => groups[random(groups.length)];
+    const operations = [
+      // An edit that keeps the glyph count writes only its own records, so it is drawn most often: every other
+      // draw must keep its bound and this one must not.
+      sameCount,
+      sameCount,
+      sameCount,
+      sameCount,
+      (label) => (label.text = text(1 + random(40))),
+      (label) => (label.position.x = -500 + random(600)),
+      (label) => (label.visible = !label.visible),
+      (label) => (label.frustumCulled = !label.frustumCulled),
+      (label) => (label.layout = { align: ['start', 'center', 'end'][random(3)] }),
+      (label) => (label.constraints = random(2) === 0 ? {} : { width: { mode: 'exact', size: 100 + random(500) } }),
+      (label) => {
+        const parent = label.parent;
+        label.removeFromParent();
+        parent.add(label);
+      },
+      (label) => parents[random(parents.length)].add(label),
+      () => (anyGroup().position.x = random(120) - 60),
+      () => {
+        const group = anyGroup();
+        group.frustumCulled = !group.frustumCulled;
+      },
+      () => {
+        const group = anyGroup();
+        group.visible = !group.visible;
+      },
+      () => {
+        const group = anyGroup();
+        if (group.parent === null) scene.add(group);
+        else scene.remove(group);
+      },
+      (label) => {
+        if (labels.length <= 6) return;
+        labels.splice(labels.indexOf(label), 1);
+        label.dispose();
+      },
+      () => {
+        if (labels.length < 20) mount();
+      },
+    ];
+    let culled = 0;
+    for (let step = 0; step < 1_500; step += 1) {
+      // Up to three changes share one publication.
+      const names = [];
+      for (let change = random(3); change >= 0; change -= 1) {
+        const operation = random(operations.length);
+        operations[operation](labels[random(labels.length)]);
+        names.push(operation);
+      }
+      const stage = `step ${String(step)} (operations ${names.join(', ')})`;
+      assertVisibleInkSubmitted(scene, camera, labels, stage);
+      culled += glyphDraws(scene).length - submittedDraws(scene, camera).length;
+    }
+    assert.ok(culled > 0, 'the sequence leaves draws off-screen for the frustum test to cull');
+    for (const label of labels) label.dispose();
+    for (const group of groups) group.dispose();
+  });
+}

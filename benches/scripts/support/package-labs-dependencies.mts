@@ -10,7 +10,7 @@ export function installedCoreDependencies(glyph: string) {
 export function installedPackageDependencies(glyph: string) {
   return {
     ...installedCoreDependencies(glyph),
-    three: '0.185.1',
+    three: '0.187.0',
     typegpu: '0.12.5',
   } as const;
 }
@@ -34,7 +34,7 @@ export function installedAdapterDependencies(glyph: string, fiber: AdapterFiberL
   return {
     ...installedPackageDependencies(glyph),
     ...adapterFibers[fiber],
-    ...(fiber === 'pinned' ? { vue: '3.5.42', '@tresjs/core': '5.8.3', 'happy-dom': '20.14.0' } : {}),
+    ...(fiber === 'pinned' ? { vue: '3.5.46', '@tresjs/core': '5.12.0', 'happy-dom': '21.0.4' } : {}),
   };
 }
 

@@ -1,5 +1,6 @@
 import { attribute } from 'three/tsl';
 import * as THREE from 'three/webgpu';
+import { uninitializedRenderer } from './node-material-shaders.mjs';
 import { atlasTextureArray } from '../../dist/three/internal/portable-resource.js';
 import { bitmapShader as typegpuBitmapShader } from '../../dist/three/typegpu/internal/bitmap-shader.js';
 
@@ -39,25 +40,9 @@ export function extractBitmapTslShader({ pixelSnapping, bitmapShader = typegpuBi
   material.colorNode = shader.color;
   material.opacityNode = shader.opacity;
 
-  const renderer = new THREE.WebGPURenderer({
-    canvas: offscreenCanvasStandIn(),
-    antialias: false,
-  });
-  renderer.hasFeature = () => false;
-  const builder = new THREE.WGSLNodeBuilder(new THREE.Mesh(geometry, material), renderer);
+  const builder = new THREE.WGSLNodeBuilder(new THREE.Mesh(geometry, material), uninitializedRenderer());
   builder.scene = new THREE.Scene();
   builder.camera = new THREE.Camera();
   builder.build();
   return { vertex: builder.vertexShader, fragment: builder.fragmentShader };
-}
-
-function offscreenCanvasStandIn() {
-  return {
-    style: {},
-    width: 1,
-    height: 1,
-    addEventListener() {},
-    removeEventListener() {},
-    getContext: () => null,
-  };
 }

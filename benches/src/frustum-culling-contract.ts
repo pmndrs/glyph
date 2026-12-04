@@ -53,12 +53,64 @@ export interface R3fLifecycleReport {
   readonly rootReleased: boolean;
 }
 
+/**
+ * How a cost lane renders: Glyph's default culling; every frustum test answering "inside" before it reads a bound
+ * (the draws as they rendered before culling existed); `frustumCulled = false` on every enclosing TextGroup or Text; or
+ * every label drawn with a `defineTextMaterial(…, { frustumCulled: false })` material.
+ */
+export type CostLane = 'on' | 'unculled' | 'group-opt-out' | 'material-opt-out';
+
+/** One frame of a cost workload: CPU time of publication (`updateMatrixWorld`) and of `render`, and its draws. */
+export interface CostSample {
+  readonly round: number;
+  readonly publishMs: number;
+  readonly renderMs: number;
+  readonly gpuMs: number | null;
+  readonly calls: number;
+}
+
+export interface CostCell {
+  readonly scene: string;
+  readonly lane: CostLane;
+  readonly workload: string;
+  readonly samples: readonly CostSample[];
+}
+
+/** Channels that differ from the default-culling frame of the same scene, per opt-out lane (all zero). */
+export interface CostParity {
+  readonly scene: string;
+  readonly litChannels: number;
+  readonly changedChannels: Readonly<Record<CostLane, number>>;
+}
+
+export interface FrustumCullingCostReport {
+  readonly backend: 'webgpu' | 'webgl2';
+  readonly transformMode: 'indexed' | 'direct';
+  readonly crossOriginIsolated: boolean;
+  readonly labels: number;
+  readonly rounds: number;
+  readonly cells: readonly CostCell[];
+  readonly parity: readonly CostParity[];
+}
+
+/**
+ * One change proved identical with culling on and off, then rendered once more with every surviving draw given the
+ * bound it had before the change: the channels that differ from the unculled frame are what a draw that wrongly kept
+ * its measurement would have dropped. `required` cases fail the run at zero.
+ */
+export interface StaleBoundControl {
+  readonly name: string;
+  readonly staleChannels: number;
+  readonly required: boolean;
+}
+
 export interface FrustumCullingReport {
   readonly backend: 'webgpu' | 'webgl2';
   readonly transformMode: 'indexed' | 'direct';
   readonly threeRevision: string;
   readonly cases: readonly ParityCase[];
   readonly negativeControlDetected: boolean;
+  readonly staleBounds: readonly StaleBoundControl[];
   readonly materialCulling: MaterialCullingReport;
   readonly optOut: OptOutReport;
   readonly r3fLifecycle: R3fLifecycleReport;

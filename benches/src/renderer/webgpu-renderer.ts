@@ -71,11 +71,16 @@ export async function createConfiguredRenderer(options: RendererOptions): Promis
   }
 }
 
-/** Disposes only after WebKit acknowledges WebGL context loss; Three.js disposal is synchronous but context release is not, and skipping this wait can exhaust the browser's context budget. */
+/**
+ * Disposes only after the browser acknowledges WebGL context loss: skipping the wait can exhaust its context budget.
+ * Three r187 loses the context only of a canvas it created, and every renderer here is given its canvas, so the
+ * context is released here once Three has freed its resources.
+ */
 export async function disposeConfiguredRenderer(renderer: THREE.WebGPURenderer): Promise<void> {
   const contextLoss = monitorWebGlContextLoss(renderer);
   try {
-    renderer.dispose();
+    await renderer.dispose();
+    contextLoss.release();
   } catch (error) {
     contextLoss.cancel();
     unregisterConfiguredRenderer(renderer);
@@ -124,6 +129,8 @@ function publishConfiguredRendererDiagnostics(): void {
 interface ContextLossMonitor {
   readonly completion: Promise<void>;
   cancel(): void;
+  /** Loses the context unless Three already did. */
+  release(): void;
 }
 
 function monitorWebGlContextLoss(renderer: THREE.WebGPURenderer): ContextLossMonitor {
@@ -131,7 +138,7 @@ function monitorWebGlContextLoss(renderer: THREE.WebGPURenderer): ContextLossMon
   const canvas = renderer.domElement;
   const context = canvas.getContext('webgl2');
   const loseContext = context?.getExtension('WEBGL_lose_context');
-  if (context === null || loseContext === null || context.isContextLost()) {
+  if (context === null || loseContext === null || loseContext === undefined || context.isContextLost()) {
     return resolvedContextLossMonitor();
   }
 
@@ -147,6 +154,9 @@ function monitorWebGlContextLoss(renderer: THREE.WebGPURenderer): ContextLossMon
   return {
     completion,
     cancel: finish,
+    release() {
+      if (!context.isContextLost()) loseContext.loseContext();
+    },
   };
 }
 
@@ -154,6 +164,7 @@ function resolvedContextLossMonitor(): ContextLossMonitor {
   return {
     completion: Promise.resolve(),
     cancel() {},
+    release() {},
   };
 }
 

@@ -129,6 +129,8 @@ try {
       'tests/package/typegpu-bitmap-parity.test.mjs',
       'tests/package/typegpu-three-authority.test.mjs',
       'tests/integration/three-shader.test.mjs',
+      // The workspace tests run on the newest Three; this is where the r185/r186 storage-release path runs.
+      'tests/integration/three-v1.test.mjs',
       'tests/integration/react-lease-lifecycle.test.mjs',
       'tests/integration/react-init-retry.test.mjs',
       'tests/integration/react-init-app-retry.test.mjs',
