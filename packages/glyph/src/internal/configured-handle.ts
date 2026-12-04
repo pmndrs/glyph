@@ -1139,6 +1139,19 @@ function reusablePlainTextUpdate<Format extends RasterFormatMetadata, MaterialIn
   ) {
     return undefined;
   }
+  // The common update restates the text alone and is one literal, whose hidden class this site keeps. An object
+  // grown a property at a time has a class that lives only as long as some update does: every update is released
+  // before a collection, which then takes the class and deoptimizes each function specialised on it.
+  if (
+    previous.text !== next.text &&
+    previous.order === next.order &&
+    previous.rasterPixelRatio === next.rasterPixelRatio &&
+    previous.style === next.style &&
+    previous.layout === next.layout &&
+    previous.constraints === next.constraints
+  ) {
+    return { text: next.text };
+  }
   const update: { -readonly [Key in keyof RetainedTextUpdate]: RetainedTextUpdate[Key] } = {};
   if (previous.text !== next.text) update.text = next.text;
   if (previous.order !== next.order) update.order = next.order;
