@@ -69,7 +69,10 @@ key pressed on a link or a button is that control's, and on a coarse pointer the
   cap. The pull quote is set at one column's measure and read with `measure()` before the body's flow is stated, so
   the exclusion is exactly as tall as the quote.
 - The essay is drawn as detached glyphs from `Text.split()`. Each frame the layout is read with `Text.glyphs()` and
-  every glyph is moved toward its new place on its own spring through `Glyphs.setMatrixAt`. A glyph's identity is the
+  every glyph on the page is set exactly where the layout has it through `Glyphs.setMatrixAt`; only a glyph coming
+  back to the page (given back by the stone, or displaced by a body) rides a spring, at one shared rate and without
+  overshoot. The gutters come to rest without overshoot for the same reason: a layout that passed its mark and came
+  back would break a paragraph twice. A glyph's identity is the
   offset of the text it was split from, kept through edits by a table of removed offsets (`page/utils.ts`).
 - A letter the hole takes leaves the text by `Text.replace(offset, offset + 1, '')` and becomes a rigid body whose
   convex pieces come from `Glyphs.outlineAt` (`physics/utils.ts`). The rewind returns each character with another
