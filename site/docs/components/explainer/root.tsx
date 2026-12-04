@@ -145,7 +145,6 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   #visibilityRaf = 0;
   #started = false;
   #running = false;
-  #lastFrame = -Infinity;
   #registeredId: string | undefined;
   #instanceId = `glyph-root-${++rootInstanceId}`;
   #renderer: WebGPURenderer | undefined;
@@ -801,27 +800,26 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       return;
     }
     this.#drainEvents();
-    if (timestamp - this.#lastFrame >= 1000 / 60 - 1) {
-      if (this.#previousRenderedAt !== -Infinity) {
-        const elapsed = timestamp - this.#previousRenderedAt;
-        this.#frameMs = this.#frameMs === 0 ? elapsed : this.#frameMs * 0.8 + elapsed * 0.2;
-      }
-      this.#previousRenderedAt = timestamp;
-      this.#lastFrame = timestamp;
-      const activeSlots = [...this.#slots.values()].filter(
-        (slot): slot is GlyphRenderSlot & { store: GlyphR3fStore } =>
-          slot.proxy !== undefined && slot.store !== undefined,
-      );
-      this.#refreshVirtualFrame();
-      if (this.#statsEnabled) this.#renderer?.info.reset();
-      // Step every logical root once, in this one task. Each root owns a render-phase presenter which renders
-      // and hands its frame over immediately, before the following root renders into the shared host surface.
-      advancePooledRoots(
-        activeSlots.map((slot) => slot.store),
-        timestamp,
-      );
-      if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
+    // Every animation frame is rendered. A frame is the display's own interval, and holding the page to a fixed
+    // rate by skipping frames drops one whenever the display delivers a frame a moment early, which it does often.
+    if (this.#previousRenderedAt !== -Infinity) {
+      const elapsed = timestamp - this.#previousRenderedAt;
+      this.#frameMs = this.#frameMs === 0 ? elapsed : this.#frameMs * 0.8 + elapsed * 0.2;
     }
+    this.#previousRenderedAt = timestamp;
+    const activeSlots = [...this.#slots.values()].filter(
+      (slot): slot is GlyphRenderSlot & { store: GlyphR3fStore } =>
+        slot.proxy !== undefined && slot.store !== undefined,
+    );
+    this.#refreshVirtualFrame();
+    if (this.#statsEnabled) this.#renderer?.info.reset();
+    // Step every logical root once, in this one task. Each root owns a render-phase presenter which renders
+    // and hands its frame over immediately, before the following root renders into the shared host surface.
+    advancePooledRoots(
+      activeSlots.map((slot) => slot.store),
+      timestamp,
+    );
+    if (this.#statsEnabled) this.#drawCalls = this.#renderer?.info.render.drawCalls ?? 0;
     this.#publishStats(timestamp);
     this.#running = false;
     this.#updateLoop();
