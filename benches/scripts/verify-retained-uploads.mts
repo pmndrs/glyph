@@ -227,7 +227,7 @@ async function run(): Promise<void> {
           schemaVersion: 1,
           environment: {
             browser: browser.version(),
-            three: '0.185.1',
+            three: '0.187.0',
             glyph: glyphPackageRoot ?? 'workspace-source',
           },
           workload: {
