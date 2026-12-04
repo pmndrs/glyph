@@ -167,6 +167,9 @@ export const BODY_BOX = { left: 2.2, top: 8.1, right: 29.6, bottom: 24.4 } as co
 export const BODY_TYPE = { fontSize: 0.244, lineHeight: 1.42 } as const;
 export const GUTTER = 0.86;
 
+/** The one rate every body letter's spring shares: letters at different rates pull a returning word apart. */
+export const LETTER_STIFFNESS = 760;
+
 /** The sidebar's column. */
 export const SIDEBAR_BOX = { left: 31.4, top: 8.1, right: 37.8, bottom: 24.4 } as const;
 

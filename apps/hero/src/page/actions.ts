@@ -1,7 +1,6 @@
 import { createActions } from 'koota';
 import { clamp } from 'math';
-import { jitter } from '../utils';
-import { COLUMN_RANGE } from './content';
+import { COLUMN_RANGE, LETTER_STIFFNESS } from './content';
 import { BodyView, DropCap, Letterpress, Script, Spread, type BodyDraw } from './traits';
 import {
   BODY,
@@ -64,7 +63,7 @@ export const pageActions = createActions((world) => ({
   /** The body has been split into letters: take them and the text they came from. */
   adoptLetters: (original: string, letters: Letters, capHeight: number) => {
     for (let index = 0; index < letters.count; index++) {
-      letters.stiffness[index] = 520 + 460 * jitter(index * 7 + 3);
+      letters.stiffness[index] = LETTER_STIFFNESS;
       letters.targetX[index] = letters.x[index]!;
       letters.targetY[index] = letters.y[index]!;
     }

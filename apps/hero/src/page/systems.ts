@@ -81,9 +81,9 @@ export function springSpread(world: World): void {
 }
 
 /**
- * Move every letter that is not where the layout wants it. A displaced letter rides an underdamped spring of its
- * own rate to its target, so a re-broken line arrives a little apart and settles; a letter being given back is
- * carried the same way from wherever it fell, turning upright and growing back as it comes.
+ * Carry every letter that is away from the page back to it. A letter the stone gave back, or one displaced by a
+ * body, rides a spring to where the layout has it, at the one rate every letter shares and without overshoot,
+ * turning upright and growing back as it comes. Letters on the page do not ride it: `readLayout` sets them down.
  */
 export function springLetters(world: World): void {
   const letters = world.get(Letterpress)!;
@@ -107,7 +107,7 @@ export function springLetters(world: World): void {
 
     const returning = state === RETURNING;
     const stiffness = returning ? 46 : letters.stiffness[index]!;
-    const damping = 2 * Math.sqrt(stiffness) * (returning ? 0.86 : 0.7);
+    const damping = 2 * Math.sqrt(stiffness) * (returning ? 0.86 : 1);
     const dx = letters.x[index]! - letters.targetX[index]!;
     const dy = letters.y[index]! - letters.targetY[index]!;
     const vx = letters.vx[index]! + (-stiffness * dx - damping * letters.vx[index]!) * step;
@@ -220,7 +220,7 @@ export function syncFlow(world: World): void {
 /**
  * Read where the layout now puts every letter and make that its target. The read is the reflow: the engine
  * prepares the paragraph for the stated flow and text, and its cost is what the readout shows. A letter is found
- * by its identity, the offset of the original text it was split from, so letters keep their own springs through a
+ * by its identity, the offset of the original text it was split from, so a letter is the same letter through a
  * reflow and through other letters leaving and returning.
  */
 export function readLayout(world: World): void {
@@ -249,7 +249,6 @@ export function readLayout(world: World): void {
     originalOffsets(view.originals, script);
   }
 
-  const springs = !world.get(Quality)!.reducedMotion;
   const { clusters, x, y } = layout;
   let previous = -1;
   let letter = -1;
@@ -274,15 +273,20 @@ export function readLayout(world: World): void {
     letters.targetY[letter] = targetY;
     const state = letters.state[letter]!;
 
-    if (state === REST) {
-      if (springs) {
-        letters.state[letter] = SPRING;
-        letters.moving++;
-      } else {
-        letters.x[letter] = targetX;
-        letters.y[letter] = targetY;
-        letters.flush[letter] = 1;
-      }
+    if (state !== REST && state !== SPRING) continue;
+
+    // A letter on the page is set down where the layout now has it, in the frame the layout moved. Carried there
+    // on a spring it lags the line it belongs to: a word sent to the next line crosses the lines between, the
+    // letters beside it close up at another pace, and a paragraph reflowing every frame is never legible.
+    letters.x[letter] = targetX;
+    letters.y[letter] = targetY;
+    letters.vx[letter] = 0;
+    letters.vy[letter] = 0;
+    letters.flush[letter] = 1;
+
+    if (state === SPRING) {
+      letters.state[letter] = REST;
+      letters.moving--;
     }
   }
 }
