@@ -25,6 +25,7 @@ import {
   watchFrames,
   watch,
 } from './browser.mts';
+import { GROUND } from '../examples/src/theme.ts';
 
 /**
  * Drives the built site in a GPU-enabled Chromium and in WebKit. The landing page at `/` must draw and stay silent in the
@@ -331,6 +332,21 @@ async function verifySceneMode(context: BrowserContext): Promise<void> {
  * that moves a few pixels must not hand the lease back and forth, and a pointer over a proxy with no lease must not
  * trade it with the next scroll: each trade mounts a scene, and a box that trades every frame flashes between two.
  */
+const GROUND_RGB = [1, 3, 5].map((at) => Number.parseInt(GROUND.slice(at, at + 2), 16));
+
+/** The colour at the corner of the frame a proxy is showing: the stage's ground in every example. */
+const groundOf = (page: Page, scene: string) =>
+  page.evaluate((name) => {
+    const proxy = document.querySelector(`glyph-proxy[data-scene="${name}"]`)!;
+    const frame = proxy.shadowRoot!.querySelector('canvas')!;
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const context = probe.getContext('2d')!;
+    context.drawImage(frame, 4, 4, 1, 1, 0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  }, scene);
+
 async function verifyContention(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const problems = watch(page, 'contention');
@@ -407,6 +423,63 @@ async function verifyContention(context: BrowserContext): Promise<void> {
   check(
     problems.length === 0,
     `contention: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
+  );
+}
+
+/**
+ * One renderer draws every scene on a page, and scenes ask different things of it: a lit scene is drawn through a
+ * tone-mapping curve and the rest untouched. Each must be drawn under its own settings whatever is mounted beside it.
+ */
+async function verifySceneSettings(context: BrowserContext): Promise<void> {
+  const page = await context.newPage();
+  const problems = watch(page, 'settings');
+  await page.setViewportSize({ width: 1280, height: 1500 });
+  await page.goto(`${ORIGIN}/docs/guides/scene/custom-materials`, { waitUntil: 'load' });
+  await page.waitForFunction(() => customElements.get('glyph-proxy') !== undefined);
+  // The relief scene is lit and the material-positions scene under it is not.
+  const lit = 'glyph-proxy[data-scene="relief"]';
+  const plain = 'glyph-proxy[data-scene="scene-material-positions"]';
+  await page.evaluate(
+    ([above, below]) => {
+      document.documentElement.style.scrollBehavior = 'auto';
+      const top = document.querySelector(above!)!.getBoundingClientRect().top;
+      const bottom = document.querySelector(below!)!.getBoundingClientRect().bottom;
+      window.scrollBy(0, (top + bottom) / 2 - window.innerHeight / 2);
+    },
+    [lit, plain],
+  );
+  await waitForState(page, lit, 'live');
+  await waitForState(page, plain, 'live');
+  // Every animation frame draws every live scene: a frame held back shows as a stutter on a steady display.
+  const paced = await page.evaluate(
+    (selectors) =>
+      new Promise<readonly number[]>((done) => {
+        const proxies = selectors.map(
+          (selector) => document.querySelector(selector) as HTMLElement & { frameCount: number },
+        );
+        const before = proxies.map((proxy) => proxy.frameCount);
+        let frames = 0;
+        const step = () => {
+          frames += 1;
+          if (frames > 120) done(proxies.map((proxy, index) => proxy.frameCount - before[index]!));
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    [lit, plain],
+  );
+  check(
+    paced.every((count) => count >= 119),
+    `settings: two live scenes are each drawn on every animation frame (${paced.join(' and ')} of 120)`,
+  );
+  const ground = await groundOf(page, 'scene-material-positions');
+  check(
+    ground.every((channel, index) => Math.abs(channel - GROUND_RGB[index]!) <= 1),
+    `settings: an unlit scene beside a lit one is drawn untouched (ground ${ground.join(',')}, theme ${GROUND_RGB.join(',')})`,
+  );
+  check(
+    problems.length === 0,
+    `settings: no console errors or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
 }
 
@@ -549,6 +622,7 @@ try {
         verifyDocsPage,
         verifySceneMode,
         verifyContention,
+        verifySceneSettings,
         verifyGallery,
         verifyPreview,
       ]) {

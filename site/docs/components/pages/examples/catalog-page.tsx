@@ -19,10 +19,10 @@ export function examplesPage(entries: Readonly<Record<string, ExampleEntry>>): E
 
 function staged(entry: ExampleEntry): ComponentType<GlyphSceneProps> {
   const Scene = lazy(entry.load);
-  return function ExampleScene({ inputs, onReady }: GlyphSceneProps) {
+  return function ExampleScene({ frame, inputs, onReady }: GlyphSceneProps) {
     return (
       <SceneInputsContext.Provider value={inputs}>
-        <ExampleStage options={entry.stage} onReady={onReady}>
+        <ExampleStage frame={frame} options={entry.stage} onReady={onReady}>
           <Scene />
         </ExampleStage>
       </SceneInputsContext.Provider>

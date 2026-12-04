@@ -1,6 +1,6 @@
 import { createRoot, useFrame } from '@react-three/fiber/webgpu';
 import { createElement, Fragment, Suspense, type ReactNode } from 'react';
-import { PerspectiveCamera, WebGPURenderer } from 'three/webgpu';
+import { NoToneMapping, PerspectiveCamera, WebGPURenderer, type ToneMapping } from 'three/webgpu';
 
 import {
   GlyphInputStream,
@@ -17,7 +17,7 @@ import { GlyphLeasePolicy, type GlyphActivation } from './lease-policy';
 import { GlyphRenderPool, type GlyphPoolSlot } from './render-pool';
 import { beginGlyphRender, completeGlyphRender } from './render-readiness';
 import { renderGlyphPresentation, type GlyphPresentationState } from './render-presentation';
-import type { ExplainerPageDefinition, GlyphSceneProps } from './page';
+import { GlyphFrameSettings, type ExplainerPageDefinition, type GlyphSceneProps } from './page';
 import { ExplainerPageRegistry, explainerPageNames, type ExplainerPageLoader } from './page-registry';
 import {
   largestGlyphSurface,
@@ -85,6 +85,8 @@ type GlyphRenderSlot = {
   warm: GlyphProxyHandle | undefined;
   scene: string | undefined;
   inputs: GlyphInputStream;
+  /** What the mounted scene asked of the renderer; applied when this slot renders and at no other time. */
+  frame: GlyphFrameSettings;
   ready: boolean;
   resizing: boolean;
   resizeToken: number;
@@ -148,6 +150,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
   #registeredId: string | undefined;
   #instanceId = `glyph-root-${++rootInstanceId}`;
   #renderer: WebGPURenderer | undefined;
+  /** The renderer's tone mapping as React Three Fiber configured it: what a scene that names none is drawn with. */
+  #toneMapping: ToneMapping = NoToneMapping;
   #surface: OffscreenCanvas | HTMLCanvasElement | undefined;
   #frameSize: GlyphSurfaceSize = { dpr: 1, height: 1, width: 1 };
   #frameSizeDirty = true;
@@ -552,6 +556,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       scene: { background: null },
     });
 
+    if (ownsRenderer) this.#toneMapping = renderer.toneMapping;
     const backend = renderer.backend as typeof renderer.backend & { isWebGPUBackend?: boolean };
     this.setAttribute('data-glyph-backend', backend.isWebGPUBackend ? 'webgpu' : 'webgl');
 
@@ -570,6 +575,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
       warm: undefined,
       scene: undefined,
       inputs: new GlyphInputStream(),
+      frame: new GlyphFrameSettings(),
       ready: false,
       resizing: false,
       resizeToken: 0,
@@ -632,6 +638,8 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     const token = beginGlyphRender(slot);
     this.#resetSlot(slot);
     slot.scene = scene;
+    // The incoming scene states its own settings; nothing the last scene asked for carries over.
+    slot.frame = new GlyphFrameSettings();
     slot.ticket = slot.proxy?.admit(scene);
     this.setAttribute('data-glyph-mounts', String(++this.#mounts));
     slot.store = slot.r3f.render(
@@ -643,6 +651,7 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
           Suspense,
           { fallback: null },
           this.createScene({
+            frame: slot.frame,
             inputs: slot.inputs,
             onReady: () => this.#markReady(slot, token),
             scene,
@@ -772,6 +781,9 @@ export abstract class GlyphOffscreenRootElement extends HTMLElement {
     const ticket = slot.ticket;
     if (scene === undefined || ticket === undefined || scene !== this.#sceneFor(proxy)) return;
     renderer.setViewport(0, 0, this.#frameSize.width, this.#frameSize.height);
+    // One renderer draws every scene in turn, so each frame is drawn under its own scene's settings. A scene that
+    // wrote to the renderer directly would change how the scenes beside it are drawn.
+    renderer.toneMapping = slot.frame.toneMapping ?? this.#toneMapping;
     renderGlyphPresentation(renderer, state);
     const copyStartedAt = performance.now();
     proxy.copy(surface, this.#frameSize, this.hasAttribute('opaque'), ticket);
