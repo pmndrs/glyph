@@ -2893,30 +2893,26 @@ function snapshotTextOptions(
   style: TextStyle,
   previous?: ResolvedTextOptions,
 ): RetainedTextOptions {
-  return Object.freeze({
+  return retainedTextSource({
     font: font.binding,
     text: input,
-    ...(material === undefined ? {} : { material: material.binding }),
+    material: material?.binding,
     transform: transform.binding,
-    ...(value.order === undefined ? {} : { order: value.order }),
-    ...(value.rasterPixelRatio === undefined ? {} : { rasterPixelRatio: value.rasterPixelRatio }),
-    ...(value.style === undefined ? {} : { style }),
-    ...(value.layout === undefined
-      ? {}
-      : { layout: reuseOrCreateTextPropertySnapshot(previous?.source.layout, value.layout, 'text layout') }),
-    ...(value.constraints === undefined
-      ? {}
-      : {
-          constraints: reuseOrCreateTextPropertySnapshot(
-            previous?.source.constraints,
-            value.constraints,
-            'text constraints',
-          ),
-        }),
-    ...(value.flow === undefined
-      ? {}
-      : {
-          flow: Object.freeze({
+    order: value.order,
+    rasterPixelRatio: value.rasterPixelRatio,
+    style: value.style === undefined ? undefined : style,
+    layout:
+      value.layout === undefined
+        ? undefined
+        : reuseOrCreateTextPropertySnapshot(previous?.source.layout, value.layout, 'text layout'),
+    constraints:
+      value.constraints === undefined
+        ? undefined
+        : reuseOrCreateTextPropertySnapshot(previous?.source.constraints, value.constraints, 'text constraints'),
+    flow:
+      value.flow === undefined
+        ? undefined
+        : Object.freeze({
             regions: Object.freeze(
               value.flow.regions.map((flowRegion, index) => {
                 const { transform: _regionTransform, ...region } = flowRegion.region;
@@ -2936,11 +2932,10 @@ function snapshotTextOptions(
               }),
             ),
           }),
-        }),
-    ...(value.inlineObjects === undefined
-      ? {}
-      : {
-          inlineObjects: Object.freeze(
+    inlineObjects:
+      value.inlineObjects === undefined
+        ? undefined
+        : Object.freeze(
             value.inlineObjects.map((object, index) => {
               const { material: _inlineMaterial, resource: _inlineResource, ...data } = object;
               return Object.freeze({
@@ -2950,8 +2945,39 @@ function snapshotTextOptions(
               });
             }),
           ),
-        }),
   });
+}
+
+/** A retained source's properties, where `undefined` states an absent one. */
+type RetainedTextSourceFields = Pick<RetainedTextOptions, 'font' | 'text'> & {
+  readonly [Key in Exclude<keyof RetainedTextOptions, 'font' | 'text'>]?: RetainedTextOptions[Key] | undefined;
+};
+
+/**
+ * The only place a retained source is built, from a fresh snapshot, a merged update or a text-only fork, so sources
+ * stating the same properties share one hidden class. A source built anywhere else gets a class of its own; once
+ * every such source is released the engine collects that class and deoptimizes each function specialised on it.
+ * An absent property stays absent, in this order.
+ */
+function retainedTextSource(
+  fields: RetainedTextSourceFields,
+  text: RetainedTextInput = fields.text,
+  order: number | undefined = fields.order,
+): RetainedTextOptions {
+  const source: { -readonly [Key in keyof RetainedTextOptions]: RetainedTextOptions[Key] } = {
+    font: fields.font,
+    text,
+  };
+  if (fields.material !== undefined) source.material = fields.material;
+  if (fields.transform !== undefined) source.transform = fields.transform;
+  if (order !== undefined) source.order = order;
+  if (fields.rasterPixelRatio !== undefined) source.rasterPixelRatio = fields.rasterPixelRatio;
+  if (fields.style !== undefined) source.style = fields.style;
+  if (fields.layout !== undefined) source.layout = fields.layout;
+  if (fields.constraints !== undefined) source.constraints = fields.constraints;
+  if (fields.flow !== undefined) source.flow = fields.flow;
+  if (fields.inlineObjects !== undefined) source.inlineObjects = fields.inlineObjects;
+  return Object.freeze(source);
 }
 
 function validateTextScalarOptions(value: RetainedTextOptions): void {
@@ -2969,20 +2995,7 @@ function mergeRetainedTextOptions(
   order: number,
   update: RetainedTextUpdate,
 ): RetainedTextOptions {
-  const merged = { ...previous, order, ...update };
-  return Object.freeze({
-    font: merged.font,
-    text: merged.text,
-    ...(merged.material === undefined ? {} : { material: merged.material }),
-    ...(merged.transform === undefined ? {} : { transform: merged.transform }),
-    ...(merged.order === undefined ? {} : { order: merged.order }),
-    ...(merged.rasterPixelRatio === undefined ? {} : { rasterPixelRatio: merged.rasterPixelRatio }),
-    ...(merged.style === undefined ? {} : { style: merged.style }),
-    ...(merged.layout === undefined ? {} : { layout: merged.layout }),
-    ...(merged.constraints === undefined ? {} : { constraints: merged.constraints }),
-    ...(merged.flow === undefined ? {} : { flow: merged.flow }),
-    ...(merged.inlineObjects === undefined ? {} : { inlineObjects: merged.inlineObjects }),
-  });
+  return retainedTextSource({ ...previous, order, ...update });
 }
 
 function textOnlyUpdate(update: RetainedTextUpdate, previous: ResolvedTextOptions): string | undefined {
@@ -3111,7 +3124,7 @@ function wantsMeasurement(state: RetainedTextState): boolean {
 function forkResolvedTextWithText(previous: ResolvedTextOptions, text: string, order: number): ResolvedTextOptions {
   const value = {
     ...previous,
-    source: Object.freeze({ ...previous.source, text, order }),
+    source: retainedTextSource(previous.source, text, order),
     text,
   };
   retainResolvedText(value);
