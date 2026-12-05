@@ -49,8 +49,8 @@ const PARAGRAPHS = [
     'of a gutter and pull. The measure narrows, and every line below your hand is broken again, justified again and ' +
     'set again before the next frame is shown: not an animation of a reflow, but the reflow itself, sixty times a ' +
     'second, with the spaces opening and closing between the words as a compositor would have spaced them. Let go, ' +
-    'and the letters that had to travel arrive a moment late and settle, because each one knows where it was and ' +
-    'where it now belongs.',
+    'and the columns ease to the nearest whole measure, with every letter standing exactly where the layout puts ' +
+    'it in each frame along the way.',
   'Put something heavy on the page and the text makes room. The shape is handed to the layout as a region that ' +
     'words may not enter, and the lines part around it and close up behind it, like water round a stone. Move the ' +
     'stone and they follow. There is no mask, and nothing is hidden underneath: the words in the way have simply ' +
