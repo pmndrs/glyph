@@ -1,0 +1,88 @@
+[data-glyph-root] {
+  display: contents;
+}
+
+glyph-proxy {
+  position: relative;
+  box-sizing: border-box;
+  display: block;
+  width: calc(100% - 2rem);
+  min-height: 12rem;
+  margin-inline: 1rem;
+  overflow: hidden;
+  contain: layout paint;
+  contain-intrinsic-size: auto 12rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.75rem;
+  /* The scene's still, from a generated rule per scene, shows here before the element is upgraded. */
+  background: #0a0c12 center / cover no-repeat;
+}
+
+/* A covering proxy shows its frame at full width; its still is laid out the same way (see the element's styles). */
+glyph-proxy[fit='cover'],
+glyph-proxy[poster-fit='width'] {
+  background-size: 100% auto;
+}
+
+/*
+ * The element writes its `aspect`, `width` and `height` attributes to its style when it is upgraded. These give it
+ * the same box before that, so the page does not jump when the script arrives; `attr()` with a type does it for any
+ * value where it is supported, and the listed values are the ones the docs use (`scripts/posters.test.ts`).
+ */
+glyph-proxy[aspect='16 / 9'] {
+  aspect-ratio: 16 / 9;
+}
+
+glyph-proxy[aspect='4 / 3'] {
+  aspect-ratio: 4 / 3;
+}
+
+glyph-proxy[aspect='3 / 2'] {
+  aspect-ratio: 3 / 2;
+}
+
+glyph-proxy[aspect='1 / 1'] {
+  aspect-ratio: 1 / 1;
+}
+
+glyph-proxy[height] {
+  margin-block: 2rem;
+}
+
+glyph-proxy[height='18rem'] {
+  height: 18rem;
+}
+
+glyph-proxy[height='22rem'] {
+  height: 22rem;
+}
+
+@supports (height: attr(height type(<length-percentage>), 12rem)) {
+  glyph-proxy[height] {
+    height: attr(height type(<length-percentage>), 12rem);
+  }
+}
+
+glyph-proxy[width] {
+  width: attr(width type(<length-percentage>), 100%);
+}
+
+glyph-proxy:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+glyph-scene-control {
+  display: inline-block;
+  margin: 0 0.5rem 1rem 0;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+}
+
+glyph-scene-control:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}

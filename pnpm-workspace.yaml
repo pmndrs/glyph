@@ -2,6 +2,7 @@ packages:
   - apps/*
   - benches
   - packages/*
+  - site
 
 catalogs:
   pixi3d:
@@ -10,6 +11,7 @@ catalogs:
   renderer:
     '@react-three/fiber': 10.0.0-alpha.6
     '@react-three/test-renderer': 10.0.0-alpha.6
+    '@react-three/tsl': 10.0.0-alpha.6
     '@typegpu/gl': 0.12.4
     '@typegpu/three': 0.12.1
     react: 19.2.8
