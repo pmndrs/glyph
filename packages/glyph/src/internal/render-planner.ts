@@ -66,6 +66,8 @@ import {
   createBorrowedGlyphLayout,
   createInspectionBorrowedGlyphLayout,
   fontHandleAt,
+  expireBorrowedGlyphLayout,
+  type BorrowedGlyphLayoutLoan,
   type OutlineDecoder,
 } from './borrowed-layout-view.js';
 import type { PortableResource } from '../config/resources.js';
@@ -666,6 +668,9 @@ export function stageRenderPlanner(
 
 class RenderPlannerImpl {
   readonly #handleState: GlyphHandleState;
+  /** One decoder for every borrow, so a `readGlyphs` call allocates only its view. */
+  readonly #decodeOutline: OutlineDecoder = (fontHandle, glyphId, target) =>
+    this.#handleState._glyphOutline(fontHandle, glyphId, target);
   readonly #transport: PlanTransport;
   readonly #codec: ReturnType<GlyphHandleState['_retainInstalledCodec']>;
   readonly #capabilitySet: ReturnType<typeof selectCodecCapabilitySet> | undefined;
@@ -1163,25 +1168,18 @@ class RenderPlannerImpl {
   _readGlyphs<Result>(state: RetainedTextState, read: (glyphs: BorrowedGlyphLayout) => Result): Result {
     this.#assertTextQueryable(state, true);
     if (typeof read !== 'function') throw new TypeError('borrowed glyph inspection callback must be a function');
-    let active = true;
-    let glyphs: BorrowedGlyphLayout;
+    let glyphs: BorrowedGlyphLayoutLoan;
     let publication: BorrowedLayoutPublication | undefined;
     const inspection = state.inspection;
-    const assertActive = (): void => {
-      if (!active) throw new Error('borrowed glyph layout has expired');
-    };
-    const decodeOutline: OutlineDecoder = (fontHandle, glyphId, target) =>
-      this.#handleState._glyphOutline(fontHandle, glyphId, target);
+    const decodeOutline = this.#decodeOutline;
     if (inspection?.kind === 'owned') {
-      glyphs = createInspectionBorrowedGlyphLayout(inspection.columns, assertActive, decodeOutline);
+      glyphs = createInspectionBorrowedGlyphLayout(inspection.columns, decodeOutline);
     } else {
       const descriptor = this.#transport.borrowParagraphLayout(state.paragraphId);
       publication = descriptor;
       const demand = inspection ?? { kind: 'borrowed' as const, recordReads: 0 };
       state.inspection = demand;
-      glyphs = createBorrowedGlyphLayout(this.#transport, descriptor, assertActive, decodeOutline, () => {
-        if (demand.recordReads < descriptor.glyphCount) demand.recordReads += 1;
-      });
+      glyphs = createBorrowedGlyphLayout(this.#transport, descriptor, decodeOutline, demand);
     }
     const leaveBorrow = this.#handleState._enterBorrowedPlan();
     try {
@@ -1192,13 +1190,14 @@ class RenderPlannerImpl {
         publication !== undefined
       ) {
         const owned = this.#ownInspection(state, publication);
-        glyphs = createInspectionBorrowedGlyphLayout(owned.columns, assertActive, decodeOutline);
+        expireBorrowedGlyphLayout(glyphs);
+        glyphs = createInspectionBorrowedGlyphLayout(owned.columns, decodeOutline);
       }
       const result = read(glyphs);
       if (isPromiseLike(result)) throw new TypeError('a borrowed glyph inspection callback must answer synchronously');
       return result;
     } finally {
-      active = false;
+      expireBorrowedGlyphLayout(glyphs);
       leaveBorrow();
     }
   }

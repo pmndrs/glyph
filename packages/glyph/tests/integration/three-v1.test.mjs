@@ -8017,6 +8017,12 @@ test('Text.readGlyphs demand-reads scalar records only inside one synchronous bo
   assert.equal(label.text, 'Borrowed glyph records wrap across two lines');
   assert.throws(() => escaped.glyphCount, /expired/);
   assert.throws(() => escaped.glyphAt(0), /expired/);
+  label.readGlyphs((layout) => {
+    assert.notEqual(layout, escaped);
+    assert.throws(() => escaped.glyphCount, /expired/, 'a later borrow does not revive an earlier view');
+    assert.throws(() => escaped.glyphAt(0), /expired/);
+    return layout.glyphCount;
+  });
 
   let thrownView;
   assert.throws(
