@@ -6,22 +6,56 @@ import type { BorrowedLayoutPublication, PlanTransport } from './handle-state.js
 /** Decodes one glyph's outline into views that the next decode replaces. */
 export type OutlineDecoder = (fontHandle: number, glyphId: number, target?: GlyphOutlineView) => GlyphOutlineView;
 
+/** How many records a paragraph's borrows have read; the planner owns the paragraph's layout once all were. */
+export interface BorrowDemand {
+  recordReads: number;
+}
+
+/** A view the planner made for one `readGlyphs` call and expires when that call returns. */
+export type BorrowedGlyphLayoutLoan = BorrowedGlyphLayoutView | InspectionBorrowedGlyphLayoutView;
+
 export function createBorrowedGlyphLayout(
   transport: PlanTransport,
   publication: BorrowedLayoutPublication,
-  assertActive: () => void,
   decodeOutline: OutlineDecoder,
-  recordRead: () => void,
-): BorrowedGlyphLayout {
-  return Object.freeze(new BorrowedGlyphLayoutView(transport, publication, assertActive, decodeOutline, recordRead));
+  demand: BorrowDemand,
+): BorrowedGlyphLayoutLoan {
+  const view = new BorrowedGlyphLayoutView(transport, publication, decodeOutline, demand);
+  Object.freeze(view);
+  return view;
 }
 
 export function createInspectionBorrowedGlyphLayout(
   inspection: GlyphLayoutColumns,
-  assertActive: () => void,
   decodeOutline: OutlineDecoder,
-): BorrowedGlyphLayout {
-  return Object.freeze(new InspectionBorrowedGlyphLayoutView(inspection, assertActive, decodeOutline));
+): BorrowedGlyphLayoutLoan {
+  const view = new InspectionBorrowedGlyphLayoutView(inspection, decodeOutline);
+  Object.freeze(view);
+  return view;
+}
+
+/**
+ * Ends a view's borrow: it lets go of everything it was lent, and every later access throws.
+ *
+ * The last expired view of each kind stays referenced here. V8 holds a class instance's hidden class weakly, and
+ * views live only for one callback, so a major collection usually finds none; it then drops the hidden class and
+ * with it the optimized code of every view method, which the next read has to warm up again. One retained view
+ * that holds nothing keeps that code.
+ */
+export function expireBorrowedGlyphLayout(view: BorrowedGlyphLayoutLoan): void {
+  if (view instanceof InspectionBorrowedGlyphLayoutView) {
+    InspectionBorrowedGlyphLayoutView.expire(view);
+    retainedViews.inspection = view;
+  } else {
+    BorrowedGlyphLayoutView.expire(view);
+    retainedViews.borrowed = view;
+  }
+}
+
+const retainedViews: { borrowed?: BorrowedGlyphLayoutView; inspection?: InspectionBorrowedGlyphLayoutView } = {};
+
+function expired(): never {
+  throw new Error('borrowed glyph layout has expired');
 }
 
 /** The font handle of glyph `index`, which the layout stores once per font slot. */
@@ -41,11 +75,11 @@ function assertGlyphIndex(index: number, glyphCount: number): void {
 const SEQUENTIAL_WINDOW_RECORDS = 32;
 
 class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
-  readonly #transport: PlanTransport;
-  readonly #publication: BorrowedLayoutPublication;
-  readonly #assertActive: () => void;
-  readonly #decodeOutline: OutlineDecoder;
-  readonly #recordRead: () => void;
+  /** Undefined once the borrow has ended, like the three fields after it. */
+  #transport: PlanTransport | undefined;
+  #publication: BorrowedLayoutPublication | undefined;
+  #decodeOutline: OutlineDecoder | undefined;
+  #demand: BorrowDemand | undefined;
   /** The last fetched record range. No other paragraph can be borrowed during this one, so it stays as fetched. */
   #window: DataView | undefined;
   #windowStart = 0;
@@ -54,39 +88,52 @@ class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
   constructor(
     transport: PlanTransport,
     publication: BorrowedLayoutPublication,
-    assertActive: () => void,
     decodeOutline: OutlineDecoder,
-    recordRead: () => void,
+    demand: BorrowDemand,
   ) {
     this.#transport = transport;
     this.#publication = publication;
-    this.#assertActive = assertActive;
     this.#decodeOutline = decodeOutline;
-    this.#recordRead = recordRead;
+    this.#demand = demand;
+  }
+
+  static expire(view: BorrowedGlyphLayoutView): void {
+    view.#transport = undefined;
+    view.#publication = undefined;
+    view.#decodeOutline = undefined;
+    view.#demand = undefined;
+    view.#window = undefined;
+  }
+
+  #recordRead(publication: BorrowedLayoutPublication): void {
+    const demand = this.#demand;
+    if (demand !== undefined && demand.recordReads < publication.glyphCount) demand.recordReads += 1;
   }
 
   get glyphCount(): number {
-    this.#assertActive();
-    return this.#publication.glyphCount;
+    return (this.#publication ?? expired()).glyphCount;
   }
 
   outlineAt(index: number, target?: GlyphOutlineView): GlyphOutlineView {
-    this.#assertActive();
-    const base = this.#recordOffset(index);
+    const transport = this.#transport ?? expired();
+    const publication = this.#publication ?? expired();
+    const decodeOutline = this.#decodeOutline ?? expired();
+    const base = this.#recordOffset(transport, publication, index);
     const view = this.#window!;
     const layout = textShaperAbi.layouts.borrowedGlyph;
-    const outline = this.#decodeOutline(
+    const outline = decodeOutline(
       view.getUint32(base + layout.fontHandle, true),
       view.getUint16(base + layout.glyphId, true),
       target,
     );
-    this.#recordRead();
+    this.#recordRead(publication);
     return outline;
   }
 
   glyphAt(index: number): BorrowedGlyph {
-    this.#assertActive();
-    const base = this.#recordOffset(index);
+    const transport = this.#transport ?? expired();
+    const publication = this.#publication ?? expired();
+    const base = this.#recordOffset(transport, publication, index);
     const view = this.#window!;
     const layout = textShaperAbi.layouts.borrowedGlyph;
     const bidiLevel = view.getUint8(base + layout.bidiLevel);
@@ -107,7 +154,7 @@ class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
       inkHeight: view.getFloat32(base + layout.inkBlockExtent, true),
       flags: view.getUint16(base + layout.flags, true),
     });
-    this.#recordRead();
+    this.#recordRead(publication);
     return glyph;
   }
 
@@ -115,16 +162,16 @@ class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
    * Returns record `index`'s byte offset in the fetched window. One isolated read crosses for one record; a read
    * that continues where the window ended fetches a growing range, so a full scan is a handful of crossings.
    */
-  #recordOffset(index: number): number {
+  #recordOffset(transport: PlanTransport, publication: BorrowedLayoutPublication, index: number): number {
     const size = textShaperAbi.layouts.borrowedGlyph.size;
     const start = this.#windowStart;
     const end = start + this.#windowCount;
     if (this.#window !== undefined && index >= start && index < end) {
       // An outline decode inside this borrow may have grown engine memory, which moves the range but keeps it.
       if (this.#window.buffer.byteLength === 0) {
-        this.#window = this.#transport.borrowParagraphGlyphs(this.#publication, start, this.#windowCount);
+        this.#window = transport.borrowParagraphGlyphs(publication, start, this.#windowCount);
       } else {
-        this.#transport.assertLayoutBorrowed(this.#publication);
+        transport.assertLayoutBorrowed(publication);
       }
       return (index - start) * size;
     }
@@ -133,10 +180,10 @@ class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
       count = Math.min(
         this.#windowCount === 1 ? SEQUENTIAL_WINDOW_RECORDS : this.#windowCount * 4,
         textShaperAbi.engine.borrowedGlyphCapacity,
-        this.#publication.glyphCount - index,
+        publication.glyphCount - index,
       );
     }
-    this.#window = this.#transport.borrowParagraphGlyphs(this.#publication, index, count);
+    this.#window = transport.borrowParagraphGlyphs(publication, index, count);
     this.#windowStart = index;
     this.#windowCount = count;
     return 0;
@@ -144,31 +191,33 @@ class BorrowedGlyphLayoutView implements BorrowedGlyphLayout {
 }
 
 class InspectionBorrowedGlyphLayoutView implements BorrowedGlyphLayout {
-  readonly #inspection: GlyphLayoutColumns;
-  readonly #assertActive: () => void;
-  readonly #decodeOutline: OutlineDecoder;
+  /** Undefined once the borrow has ended, like the decoder. */
+  #inspection: GlyphLayoutColumns | undefined;
+  #decodeOutline: OutlineDecoder | undefined;
 
-  constructor(inspection: GlyphLayoutColumns, assertActive: () => void, decodeOutline: OutlineDecoder) {
+  constructor(inspection: GlyphLayoutColumns, decodeOutline: OutlineDecoder) {
     this.#inspection = inspection;
-    this.#assertActive = assertActive;
     this.#decodeOutline = decodeOutline;
   }
 
+  static expire(view: InspectionBorrowedGlyphLayoutView): void {
+    view.#inspection = undefined;
+    view.#decodeOutline = undefined;
+  }
+
   outlineAt(index: number, target?: GlyphOutlineView): GlyphOutlineView {
-    this.#assertActive();
-    const layout = this.#inspection;
+    const layout = this.#inspection ?? expired();
+    const decodeOutline = this.#decodeOutline ?? expired();
     assertGlyphIndex(index, layout.glyphCount);
-    return this.#decodeOutline(fontHandleAt(layout, index), layout.glyphIds[index]!, target);
+    return decodeOutline(fontHandleAt(layout, index), layout.glyphIds[index]!, target);
   }
 
   get glyphCount(): number {
-    this.#assertActive();
-    return this.#inspection.glyphCount;
+    return (this.#inspection ?? expired()).glyphCount;
   }
 
   glyphAt(index: number): BorrowedGlyph {
-    this.#assertActive();
-    const layout = this.#inspection;
+    const layout = this.#inspection ?? expired();
     assertGlyphIndex(index, layout.glyphCount);
     return Object.freeze({
       stableId: layout.glyphStableIds[index]!,
