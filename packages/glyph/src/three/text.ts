@@ -2855,19 +2855,49 @@ function normalizeDesired<Format extends RasterFormatMetadata>(
   if (rasterPixelRatio !== undefined && (!Number.isFinite(rasterPixelRatio) || rasterPixelRatio <= 0)) {
     throw new GlyphInputError(['rasterPixelRatio'], 'Text rasterPixelRatio must be positive and finite');
   }
-  return Object.freeze({
-    font: properties.font,
+  return desiredTextState(
+    properties.font,
     text,
     spans,
     style,
-    layout: layoutReused ? layout : reuseOrCreateTextPropertySnapshot(previous?.layout, layout, 'Text layout'),
-    constraints: constraintsReused
+    layoutReused ? layout : reuseOrCreateTextPropertySnapshot(previous?.layout, layout, 'Text layout'),
+    constraintsReused
       ? constraints
       : reuseOrCreateTextPropertySnapshot(previous?.constraints, constraints, 'Text constraints'),
-    ...(flow === undefined ? {} : { flow }),
-    ...(rasterPixelRatio === undefined ? {} : { rasterPixelRatio }),
-    ...(properties.material === undefined ? {} : { material: properties.material }),
-  });
+    flow,
+    rasterPixelRatio,
+    properties.material,
+  );
+}
+
+/**
+ * The only place a desired state is built, so the state a text setter restates shares the hidden class of the one
+ * normalization produced. A second site would give its states a class of their own, and the engine deoptimizes
+ * each function specialised on a class once its last state is released. An absent property stays absent.
+ */
+function desiredTextState<Format extends RasterFormatMetadata>(
+  font: FontSelection<Format>,
+  text: string,
+  spans: readonly TextSpan<Format>[],
+  style: TextStyle,
+  layout: ParagraphLayout,
+  constraints: Constraints,
+  flow: TextFlow | undefined,
+  rasterPixelRatio: number | undefined,
+  material: ThreeTextMaterial | undefined,
+): DesiredTextState<Format> {
+  const desired: { -readonly [Key in keyof DesiredTextState<Format>]: DesiredTextState<Format>[Key] } = {
+    font,
+    text,
+    spans,
+    style,
+    layout,
+    constraints,
+  };
+  if (flow !== undefined) desired.flow = flow;
+  if (rasterPixelRatio !== undefined) desired.rasterPixelRatio = rasterPixelRatio;
+  if (material !== undefined) desired.material = material;
+  return Object.freeze(desired);
 }
 
 function replaceDesiredString<Format extends RasterFormatMetadata>(
@@ -2877,11 +2907,17 @@ function replaceDesiredString<Format extends RasterFormatMetadata>(
   if (text.length !== previous.text.length) {
     validatingInput(['style'], () => assertTextStyleFeatureRanges(previous.style, 0, text.length, 'Text style'));
   }
-  return Object.freeze({
-    ...previous,
+  return desiredTextState(
+    previous.font,
     text,
-    spans: emptyTextSpans,
-  });
+    emptyTextSpans,
+    previous.style,
+    previous.layout,
+    previous.constraints,
+    previous.flow,
+    previous.rasterPixelRatio,
+    previous.material,
+  );
 }
 
 function sameDesiredTextState<Format extends RasterFormatMetadata>(
