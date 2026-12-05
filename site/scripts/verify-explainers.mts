@@ -22,14 +22,15 @@ import {
   serve,
   SITE,
   waitForProxyState as waitForState,
+  watchCanvas,
   watchFrames,
   watch,
 } from './browser.mts';
 import { GROUND } from '../examples/src/theme.ts';
 
 /**
- * Drives the built site in a GPU-enabled Chromium and in WebKit. The landing page at `/` must draw and stay silent in the
- * console. On the docs and the examples it checks what the explainer element promises:
+ * Drives the built site in a GPU-enabled Chromium and in WebKit. The landing page at `/` must show its still and its
+ * links, hand over to the live page, and stay silent in the console. On the docs and the examples it checks what the explainer element promises:
  * one renderer and one device per page however many proxies it has, a poster until a scene's first
  * frame, frames streamed while a proxy holds a lease, the last frame held when it does not, scenes
  * resumed rather than remounted when a proxy returns, and input delivered to the proxy it was made on.
@@ -566,25 +567,24 @@ async function verifyPreview(context: BrowserContext): Promise<void> {
   );
 }
 
-/** The landing page is its own app at `/`: it must draw the mark, and log neither an error nor a warning. */
+/**
+ * The landing page at `/` is the hero app (`apps/hero`), built into the site. Here it must show its still and its
+ * links before the live page, hand over to the live page where WebGPU is granted, draw, and log nothing.
+ * `hero:verify -- --dir site/dist` measures the rest: frame rate, frame-to-frame stability, less motion, no WebGPU
+ * and a phone.
+ */
 async function verifyLanding(context: BrowserContext): Promise<void> {
   const page = await context.newPage();
   const problems = watch(page, 'landing', { warnings: true });
-  await page.goto(`${ORIGIN}/`, { waitUntil: 'load' });
-  // The mark and the chorus are lit type on a near-black ground, so a drawn frame has bright pixels.
-  const drawn = await page
+  // Headless Chromium has no display behind it and delivers animation frames unevenly, which the page can read as
+  // a fast display and draw every second frame of. A WebGPU canvas read on a frame nothing was drawn in is empty,
+  // so the watch below would count every other sample as a blank. `?hz=60` pins an ordinary display there.
+  await page.goto(`${ORIGIN}/${engine === 'chromium' ? '?hz=60' : ''}`, { waitUntil: 'commit' });
+  const still = await page
     .waitForFunction(
-      async () => {
-        const canvas = document.querySelector('canvas');
-        if (canvas === null || canvas.width < 2) return false;
-        const bitmap = await createImageBitmap(canvas, { resizeWidth: 64, resizeHeight: 40 });
-        const scratch = new OffscreenCanvas(64, 40).getContext('2d')!;
-        scratch.drawImage(bitmap, 0, 0);
-        const pixels = scratch.getImageData(0, 0, 64, 40).data;
-        let bright = 0;
-        for (let index = 0; index < pixels.length; index += 4)
-          if (pixels[index]! + pixels[index + 1]! + pixels[index + 2]! > 360) bright += 1;
-        return bright > 40;
+      () => {
+        const image = document.querySelector<HTMLImageElement>('.hero-still img');
+        return image !== null && image.complete && image.naturalWidth > 0;
       },
       undefined,
       { timeout: 30_000 },
@@ -593,19 +593,62 @@ async function verifyLanding(context: BrowserContext): Promise<void> {
       () => true,
       () => false,
     );
-  check(drawn, 'landing: the wordmark and the chorus are drawn');
+  check(still, 'landing: the still of the page is shown');
+  const links = await page.evaluate(() => ({
+    docs: document.querySelector('.site-nav a[href="/docs/"]')?.textContent ?? '',
+    examples: document.querySelector('.site-nav a[href="/examples/"]') !== null,
+    github: document.querySelector('.site-nav a[href="https://github.com/pmndrs/glyph"]') !== null,
+    install: document.querySelector<HTMLElement>('.site-nav [data-copy]')?.dataset['copy'],
+  }));
+  check(/get started/i.test(links.docs), 'landing: "Get started" links to the docs');
+  check(links.examples && links.github, 'landing: the examples and GitHub are linked');
+  check(links.install === 'npm install @pmndrs/glyph', 'landing: the install command is offered for copying');
+  const settled = await page
+    .waitForFunction(
+      () => ['ready', 'still', 'failed'].includes(document.documentElement.dataset['heroState'] ?? ''),
+      undefined,
+      { timeout: 90_000 },
+    )
+    .then(
+      () => page.evaluate(() => document.documentElement.dataset['heroState']),
+      () => 'never settled',
+    );
+  check(settled === 'ready', `landing: the live page takes over from the still (${settled})`);
+  // The page opens on a caret typing a lit headline on a dark field, so a drawn frame has bright pixels.
+  const drawn = await page
+    .waitForFunction(
+      () => {
+        const canvas = document.querySelector('canvas');
+        if (canvas === null || canvas.width < 2) return false;
+        const scratch = new OffscreenCanvas(64, 40).getContext('2d')!;
+        scratch.drawImage(canvas, 0, 0, 64, 40);
+        const pixels = scratch.getImageData(0, 0, 64, 40).data;
+        let bright = 0;
+        for (let index = 0; index < pixels.length; index += 4)
+          if (pixels[index]! + pixels[index + 1]! + pixels[index + 2]! > 360) bright += 1;
+        return bright > 12;
+      },
+      undefined,
+      { timeout: 30_000, polling: 'raf' },
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  check(drawn, 'landing: the live page is drawn');
+  // Four seconds of the opening, by the rule the proxies are held to. The frame budget may lower the resolution
+  // once in that time, and no more.
+  const watched = await watchCanvas(page, 'canvas');
+  check(
+    watched.alternations < 3 && watched.blanks === 0 && watched.resizes <= 1 && watched.moving > 0,
+    `landing: the picture moves and never takes turns with another (${JSON.stringify(watched)})`,
+  );
   await page.screenshot({ path: resolve(OUT, 'landing-1-drawn.png') });
-  check((await page.locator('a', { hasText: /get started/i }).count()) > 0, 'landing: the page links to the docs');
   const favicon = await page.request.get(`${ORIGIN}/favicon.ico`);
   check(favicon.ok(), 'landing: the favicon is served');
-  // React Three Fiber warns when application code reads `state.gl`, and tells its own reads apart by matching
-  // V8's stack format. In WebKit its store's own copy of the state is reported as the caller's. Not this page's.
-  const logged = problems.filter(
-    (problem) => !(engine === 'webkit' && problem.includes('state.gl is deprecated and will be removed')),
-  );
   check(
-    logged.length === 0,
-    `landing: no console errors, warnings or failed requests${logged.map((p) => `\n       ${p}`).join('')}`,
+    problems.length === 0,
+    `landing: no console errors, warnings or failed requests${problems.map((p) => `\n       ${p}`).join('')}`,
   );
 }
 

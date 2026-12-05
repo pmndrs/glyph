@@ -1,0 +1,49 @@
+.hero-readout,
+.hero-hint {
+  position: absolute;
+  bottom: 14px;
+  z-index: 5;
+  margin: 0;
+  color: #8d877b;
+  font:
+    11px/1 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+
+.hero-readout {
+  left: 16px;
+}
+
+/* The readout describes the live page, so it waits for it. */
+[data-hero-state='ready'] .hero-readout {
+  opacity: 0.72;
+}
+
+.hero-hint {
+  right: 16px;
+}
+
+[data-hero-state='ready'] .hero-hint[data-shown='true'] {
+  opacity: 0.72;
+}
+
+@media (max-width: 720px) {
+  .hero-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-readout,
+  .hero-hint {
+    transition: none;
+  }
+}

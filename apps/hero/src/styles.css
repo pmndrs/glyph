@@ -1,0 +1,136 @@
+/* The page's own layout is in the document's head, where it applies before this file arrives. */
+#root canvas {
+  display: block;
+  cursor: default;
+  /* A mouse drags gutters and the star in any direction. */
+  touch-action: none;
+}
+
+/* A finger's vertical drag is the page's: the hero must never hold a phone's scroll. */
+@media (pointer: coarse) {
+  #root canvas {
+    touch-action: pan-y;
+  }
+}
+
+/*
+ * The still covers the canvas until every shader is compiled, then fades from over the first live frame. It covers
+ * at once and uncovers slowly: when the canvas is rebuilt for another tier the cover must be there before the
+ * rebuilt canvas draws its warm-up frames.
+ */
+.hero-still {
+  background: #000;
+  opacity: 1;
+  visibility: visible;
+}
+
+[data-hero-state='ready'] .hero-still {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.6s ease,
+    visibility 0s 0.6s;
+}
+
+/*
+ * After the first live frame the cover is black, as the loop's cut is, and no longer the picture of the spread.
+ * The picture goes once its own fade is over.
+ */
+[data-hero-live='true'] .hero-still img {
+  visibility: hidden;
+  transition: visibility 0s 0.6s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hero-state='ready'] .hero-still {
+    transition: none;
+  }
+}
+
+/* Where the live page cannot be drawn, the still says what it is. This file is all such a page loads. */
+.hero-note {
+  position: absolute;
+  bottom: 14px;
+  left: 16px;
+  z-index: 5;
+  margin: 0;
+  color: #8d877b;
+  font:
+    11px/1 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
+[data-hero-state='still'] .hero-note,
+[data-hero-state='failed'] .hero-note {
+  opacity: 0.72;
+}
+
+.site-link {
+  backdrop-filter: blur(6px);
+  transition:
+    color 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+.site-link:hover,
+.site-link:focus-visible,
+.site-link[data-copied] {
+  border-color: #8d877b;
+  background: rgb(20 20 22 / 0.92);
+  color: #f3e6cf;
+}
+
+.site-link:focus-visible {
+  outline: 2px solid #f3e6cf;
+  outline-offset: 2px;
+}
+
+.site-install[data-copied] code::after {
+  content: '  ✓';
+}
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 28px 16px 36px;
+  border-top: 1px solid #1d1b18;
+  color: #8d877b;
+  font-size: 13px;
+}
+
+.site-footer p {
+  max-width: 62ch;
+  margin: 0;
+}
+
+.site-footer strong {
+  color: #c9c2b4;
+  font-weight: 600;
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.site-footer a {
+  color: #c9c2b4;
+  text-decoration: underline;
+  text-decoration-color: #4a463e;
+  text-underline-offset: 3px;
+}
+
+.site-footer a:hover,
+.site-footer a:focus-visible {
+  color: #f3e6cf;
+  text-decoration-color: currentColor;
+}
