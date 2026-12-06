@@ -368,8 +368,9 @@ and shrink under `'clip'` (no longer capped by lines past the box). Integrations
 
 ## Remove `order`
 
-Three `Text` properties, R3F and Vue `Text` props no longer accept `order`: it was typed but never read, and Three
-paints in scene order with `renderOrder`. Delete it.
+Three `Text` properties no longer accept `order` (`createText({ order })`, `text.set({ order })`): it was typed but
+never read, and Three paints in scene order with `renderOrder`. Delete it. The R3F `Text` props never declared it, and
+the Vue `Text` took it only as a pass-through attribute; delete it there too.
 
 ## Bind a sampler with the TypeGPU Bitmap page
 
@@ -491,9 +492,8 @@ These need no code change, but tests or snapshots that pinned 0.1.0 output will 
   after opening quotation marks follow UAX #14 rule LB15a.
 - An ellipsis sits at the end side of a right-to-left line, and right-to-left lines fill exclusion slots in reading
   order.
-- The shaper no longer applies Apple Advanced Typography tables (`morx`, `kerx`, `trak`, `ankr`, `feat`); a font
-  shapes through `GSUB`, `GPOS` and its legacy `kern` table. The OpenType `rand` feature no longer selects random
-  alternates.
+- The OpenType `rand` feature no longer selects random alternates; a font with a `rand` lookup shapes as it does
+  with `rand` off.
 - TypeGPU Bitmap text is filtered like `/three` Bitmap text, so a strike drawn off its pixel grid is no longer aliased.
 - Slug glyphs with a curve ending on a curve-page row end (16 glyphs of full Inter, 19 of Dancing Script) draw whole.
 
