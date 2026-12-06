@@ -405,7 +405,8 @@ and a short single-line label always does. Read only the fields you use in hot p
 
 ## Move a React Three Fiber v10 application to 10.0.0-alpha.6
 
-`@pmndrs/glyph/react` 0.2 is tested with Fiber 9.7.0 and 10.0.0-alpha.6; a v9 application needs no change here.
+`@pmndrs/glyph/react` 0.2 is tested with Fiber 9.7.0 and 10.0.0-alpha.6; a v9 application needs no change here. The
+v10 peer range starts at 10.0.0-alpha.6 (0.1 accepted alpha.4), so npm warns about an older v10 prerelease.
 Alpha.6 changed these parts of a v10 scene that uses Glyph (Fiber's
 [v10 migration guide](https://r3f.docs.pmnd.rs/next/migration/v10) and
 [breaking changes](https://r3f.docs.pmnd.rs/next/migration/breaking-changes) cover the rest):

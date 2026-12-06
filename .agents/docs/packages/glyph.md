@@ -486,7 +486,7 @@ row-end-skip pages; the Slug baker test pads a fresh Inter bake back to 64 rows 
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
-The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.4, TypeGPU 0.12.5,
+The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.5,
 `@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
 develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
 floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
@@ -499,8 +499,8 @@ React's `use` establishes the React 19 floor; benchmark and example applications
 `Activity` and effect events. The React range is `>=19.0.0 <20`: Glyph's adapter uses only public React 19 APIs, so the ceiling
 is left to the renderer (Fiber 9.8.2 and 10.0.0-alpha.6 accept React below 19.4; Fiber 9.7.0 below 19.3). The workspace
 develops on React 19.2.8 because the Fiber 9.7.0 floor and the published 0.1.0 Labs baseline both require React below
-19.3; CI checks React 19.3.1 under Fiber 9.8.2 and 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.4 <11`: it allows any v9 from 9.7.0
-and any v10 prerelease from alpha.4. The tested versions are narrower: 9.7.0 is the stable v9 floor, and the workspace
+19.3; CI checks React 19.3.1 under Fiber 9.8.2 and 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.6 <11`: it allows any v9 from 9.7.0
+and any v10 prerelease from alpha.6 (0.1.0 allowed alpha.4; the floor moved to the version CI tests). 9.7.0 is the stable v9 floor, and the workspace
 develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
 catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
 R3F v9 applications provide an initialized `WebGPURenderer` through the async `gl` factory. From alpha.6 the v10 root
@@ -509,8 +509,8 @@ on `gl` (which belongs to `/legacy`); `/webgpu` still works but is deprecated an
 example application and benches import the root entry.
 Glyph registers named host constructors because v10's root and `/webgpu` entries shared a catalogue but had
 separate factory-extension counters through alpha.4, so factory registration from both entries could replace Glyph's
-constructors. Alpha.6 builds every entry from one shared core module; the named registration stays for the alpha.4
-floor. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
+constructors. Alpha.6 builds every entry from one shared core module; the named registration stays, and is harmless
+there, now that the floor is alpha.6. Adapter-only package-size checks externalize peers; the production R3F hello-world measurement includes the
 complete consumer graph.
 Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and

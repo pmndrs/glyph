@@ -269,7 +269,7 @@
   },
   "peerDependencies": {
     "@pixi/3d": ">=0.1.0 <0.2",
-    "@react-three/fiber": ">=9.7.0 <10 || >=10.0.0-alpha.4 <11",
+    "@react-three/fiber": ">=9.7.0 <10 || >=10.0.0-alpha.6 <11",
     "@tresjs/core": ">=5.8.3 <6",
     "@typegpu/gl": ">=0.12.4 <0.13",
     "@typegpu/three": ">=0.12.1 <0.13",
