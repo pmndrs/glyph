@@ -368,8 +368,9 @@ and shrink under `'clip'` (no longer capped by lines past the box). Integrations
 
 ## Remove `order`
 
-Three `Text` properties, R3F and Vue `Text` props no longer accept `order`: it was typed but never read, and Three
-paints in scene order with `renderOrder`. Delete it.
+Three `Text` properties no longer accept `order` (`createText({ order })`, `text.set({ order })`): it was typed but
+never read, and Three paints in scene order with `renderOrder`. Delete it. The R3F `Text` props never declared it, and
+the Vue `Text` took it only as a pass-through attribute; delete it there too.
 
 ## Bind a sampler with the TypeGPU Bitmap page
 
