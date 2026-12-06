@@ -243,6 +243,7 @@ const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx',
 /** Directories never read: dependencies and the conventional build outputs, by exact name at any depth. */
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'out', 'coverage']);
 const PACKAGE = '@pmndrs/glyph';
+const SETS_OR_UPDATES = /\.(?:set|update|createText|createTextGroup)\(|\.\w+\s*=(?!=)/;
 /** Every module specifier a source names, however it is imported, without parsing. */
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
 
@@ -414,6 +415,9 @@ function scanScript(
   const declaredMembers = new Set<string>();
   let importsGlyph = false;
   let readsCommitState = false;
+  /** Catch clauses of a `try` that assigns a member or calls `set`, `update` or `createText`. */
+  const setterCatches: (readonly [start: number, end: number])[] = [];
+  const guardsSetter = (node: Node) => setterCatches.some(([start, end]) => node.start >= start && node.end <= end);
   walk(parsed.program, {
     enter(node, parent) {
       switch (node.type) {
@@ -441,6 +445,12 @@ function scanScript(
           if (node.callee.type === 'Identifier' && node.callee.name === 'require') {
             const [first] = node.arguments;
             if (first !== undefined && isGlyphLiteral(first)) importsGlyph = true;
+          }
+          break;
+        case 'TryStatement':
+          // A catch whose try sets a property or calls an update may guard a Glyph setter.
+          if (node.handler !== null && SETS_OR_UPDATES.test(source.slice(node.block.start, node.block.end))) {
+            setterCatches.push([node.handler.start, node.handler.end]);
           }
           break;
         case 'MemberExpression':
@@ -635,9 +645,10 @@ function scanScript(
           break;
         }
         case 'BinaryExpression': {
-          if (!importsGlyph && !readsCommitState) break;
+          if (!related) break;
           if (
-            importsGlyph &&
+            // In a file that only builds on Glyph, a TypeError check is Glyph's only where it guards a setter.
+            (importsGlyph || guardsSetter(node)) &&
             node.operator === 'instanceof' &&
             node.right.type === 'Identifier' &&
             (node.right.name === 'TypeError' || node.right.name === 'RangeError')
@@ -755,7 +766,9 @@ function scanManifest(text: string, report: Report): void {
     for (const command of raw.matchAll(/[^&|;]+/g)) {
       const bake = /\bglyph\s+bake\b/.exec(command[0]);
       if (bake === null) continue;
-      if (!reported) report('rebake-fonts', start, start + raw.length);
+      // Names the command, not the whole script, so the report reads the same before and after `--write`.
+      const bakeStart = start + command.index + bake.index;
+      if (!reported) report('rebake-fonts', bakeStart, bakeStart + bake[0].length);
       reported = true;
       const from = bake.index + bake[0].length;
       for (const flag of command[0].slice(from).matchAll(/( *)--yes(?![\w-])/g)) {

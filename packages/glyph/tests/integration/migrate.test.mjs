@@ -323,6 +323,22 @@ export const make = () => glyph.createText({ text: 'a', order: 1, onError: conso
   'src/caller.ts': `import { make } from './helper';
 const text = make();
 text.set({ order: 2 });
+export function rename(value: string): boolean {
+  try {
+    text.text = value;
+    return true;
+  } catch (error) {
+    return !(error instanceof RangeError);
+  }
+}
+export function parse(value: string): number {
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    if (error instanceof TypeError) return 0;
+    throw error;
+  }
+}
 export const count = text.withGlyphs((glyphs) => glyphs.glyphCount);
 `,
   'src/Kebab.vue': `<script lang="ts">
@@ -352,16 +368,17 @@ test("glyph migrate rewrites only what is Glyph's and finds 0.1 uses that reach 
     ),
     [
       "review custom-wasm lib/copy.mjs:1:31 '@pmndrs/glyph/text-shaper.wasm'",
-      String.raw`review rebake-fonts package.json:4:14 glyph bake --input a.ttf\t--yes --msdf`,
+      'review rebake-fonts package.json:4:14 glyph bake',
       'fix bake-yes package.json:4:40 --yes',
-      String.raw`review rebake-fonts package.json:5:20 glyph bake --input a.ttf\t--yes --msdf`,
+      'review rebake-fonts package.json:5:20 glyph bake',
       'fix bake-yes package.json:5:46 --yes',
-      'review rebake-fonts package.json:6:15 glyph bake --input a.ttf && npx shadcn add button --yes',
-      'review rebake-fonts package.json:7:13 npx --yes -p @pmndrs/glyph glyph bake --input a.ttf',
-      'review rebake-fonts package.json:9:18 glyph bake --input a.ttf --yes-please',
+      'review rebake-fonts package.json:6:15 glyph bake',
+      'review rebake-fonts package.json:7:40 glyph bake',
+      'review rebake-fonts package.json:9:18 glyph bake',
       'fix order src/App.js:2:45 order={1}',
       'review order src/caller.ts:3:12 order: 2',
-      'fix read-glyphs src/caller.ts:4:27 withGlyphs',
+      'review input-errors src/caller.ts:9:14 error instanceof RangeError',
+      'fix read-glyphs src/caller.ts:20:27 withGlyphs',
       'review order src/helper.ts:2:57 order: 1',
       'review render-errors src/helper.ts:2:67 onError',
       'review render-errors src/Kebab.vue:10:15 v-on:error',
