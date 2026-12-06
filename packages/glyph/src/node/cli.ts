@@ -22,6 +22,7 @@ import {
   type NodeFontBakeReport,
   type ProjectBakeOptions,
 } from './bake.js';
+import { formatMigrationReport, migrateProject } from './migrate.js';
 
 export interface CliIo {
   readonly stdout: { write(value: string): unknown };
@@ -47,6 +48,7 @@ export async function runCli(
     }
   }
   if (command === 'glyphs') return runGlyphsCommand(commandArguments, io);
+  if (command === 'migrate') return runMigrateCommand(commandArguments, io);
   if (command !== 'bake') {
     io.stderr.write(`Unknown command: ${command}\n\n${topLevelUsage()}`);
     return 2;
@@ -98,6 +100,32 @@ export async function runCli(
       );
     }
     return report.diagnostics.length === 0 ? 0 : 1;
+  } catch (error) {
+    writeFailure(io, error);
+    return 1;
+  }
+}
+
+function runMigrateCommand(argv: readonly string[], io: CliIo): number {
+  let root: string | undefined;
+  let write = false;
+  let json = false;
+  for (const argument of argv) {
+    if (argument === '--help' || argument === '-h') {
+      io.stdout.write(migrateUsage());
+      return 0;
+    }
+    if (argument === '--write') write = true;
+    else if (argument === '--json') json = true;
+    else if (argument.startsWith('-') || root !== undefined) {
+      io.stderr.write(`Unexpected argument: ${argument}\n\n${migrateUsage()}`);
+      return 2;
+    } else root = argument;
+  }
+  try {
+    const report = migrateProject({ root: root ?? '.', write });
+    io.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : formatMigrationReport(report));
+    return 0;
   } catch (error) {
     writeFailure(io, error);
     return 1;
@@ -869,6 +897,7 @@ Portable font baking for @pmndrs/glyph.
 Commands:
   bake                  Bake font shaping data and optional raster formats
   glyphs <font>         List Unicode mappings and font-provided glyph names
+  migrate [directory]   Move a project from @pmndrs/glyph 0.1 to 0.2
 
 Global options:
   -h, --help            Show this help
@@ -896,6 +925,37 @@ An option's value may follow it as the next argument or after "=": --name=globe.
 Examples:
   glyph glyphs fa-solid-900.ttf --name globe --json
   glyph glyphs fa-solid-900.ttf --name globe --name earth-americas --unicode-set
+`;
+}
+
+function migrateUsage(): string {
+  return `Usage: glyph migrate [directory] [options]
+
+Move a project from @pmndrs/glyph 0.1 to 0.2. Install 0.2 first, then run this in the
+project. It reads JavaScript, TypeScript, JSX, Vue files and package.json scripts under
+the directory (default: the current one), skipping node_modules, build output and
+dot-directories. Without --write it changes nothing.
+
+Each finding is one of:
+  fix      A rename or deletion with no decision in it. --write applies it.
+  review   A removed or changed API whose replacement depends on the application.
+           The finding names the file, line, what to do and the guide section.
+
+Options:
+  --write   Apply every fix
+  --json    Print the report as JSON: findings (rule, kind, file, line, column, found,
+            replacement, instruction, guide), a checklist, and guidePath, the absolute
+            path of MIGRATION-0.2.md in the installed package
+  -h, --help
+
+With a coding agent: run "glyph migrate --write", then give it "glyph migrate --json"
+and the guide at guidePath, and have it resolve each review finding, run the project's
+typecheck and tests, and run "glyph migrate" again until no fix remains.
+
+Examples:
+  npx glyph migrate
+  npx glyph migrate --write
+  npx glyph migrate src --json
 `;
 }
 
