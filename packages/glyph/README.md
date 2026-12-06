@@ -162,7 +162,7 @@ Every peer is optional. Install the ones your renderer uses.
 | -------------------- | --------------------------------------- |
 | `three`              | `>=0.185.0`                             |
 | `react`              | `>=19.0.0 <20`                          |
-| `@react-three/fiber` | `>=9.7.0 <10` or `>=10.0.0-alpha.4 <11` |
+| `@react-three/fiber` | `>=9.7.0 <10` or `>=10.0.0-alpha.6 <11` |
 | `vue`                | `>=3.5 <4`                              |
 | `@tresjs/core`       | `>=5.8.3 <6`                            |
 | `typegpu`            | `>=0.12.5 <0.13`                        |
