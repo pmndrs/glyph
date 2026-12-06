@@ -600,6 +600,13 @@ IDs, and names retained in a font's `post` or CFF data. Exact repeatable `--name
 compressed `--unicode-set` accepted by `glyph bake --unicodes`. Fonts without authored names still expose exact IDs rather
 than invented semantic labels. Rich vendor labels and aliases remain external catalog data.
 
+The `glyph migrate` command (`src/node/migrate.ts`) is the migration tool for projects installed from npm. It parses
+each source file with the package's existing `oxc-parser` dependency, without types or a `tsconfig.json`, and reports
+findings keyed by a stable rule id: `fix` findings are renames and deletions it applies with `--write`, and `review`
+findings name a removed or changed API with the `MIGRATION-0.2.md` section that covers it. Renames are applied only in
+files that import `@pmndrs/glyph`. The repository's own ts-morph recipes under `.agents/skills/codemod` remain the
+record for in-repository renames; they need a source checkout and are not shipped.
+
 R3F `Text` and `TextGroup` never accept handle or root props. The adapter obtains both from one immutable React context: a
 provider-selected `ThreeHandle` or terminal `ThreeRoot` when present, otherwise the Canvas-local default root on one
 module-owned default Three handle that calls idempotent `glyph.init()` and installs `ThreeConfig` once. `handle="surface"`

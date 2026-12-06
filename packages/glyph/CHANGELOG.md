@@ -4,7 +4,7 @@ This file records user-facing package changes. It is hand-authored and intention
 
 ## 0.2.0 — YYYY-MM-DD
 
-0.2.0 is a breaking release with no compatibility aliases. The [0.2 migration guide](./MIGRATION-0.2.md) has a step for every breaking change below, with before/after examples and the archived rename commands.
+0.2.0 is a breaking release with no compatibility aliases. The [0.2 migration guide](./MIGRATION-0.2.md) has a step for every breaking change below, with before/after examples and `npx glyph migrate`, which finds every affected place in a project and rewrites the mechanical ones.
 
 ### Breaking
 
@@ -61,6 +61,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Added
 
+- `glyph migrate [directory]` moves a project from 0.1 to 0.2. It reports every use of a removed or changed API with its file, line, instruction and guide section; `--write` applies the renames and deletions that need no decision, and `--json` prints the report for scripts and coding agents. It runs from the installed package and needs no TypeScript configuration.
 - Added `@pmndrs/glyph/pixi3d`, a renderer for the official PixiJS 3D release (`@pixi/3d` 0.1, `pixi.js` 8.23). Bitmap, MSDF and Slug text draw as `Container3D` nodes on WebGPU and WebGL2. `@pixi/3d` and `pixi.js` are optional peers; no other entry imports them.
 - Added editing geometry and one exact edit to Three `Text`, TypeGPU text and `Pixi3DText`: `caret({ offset, affinity })`, `hitTest({ x, y })`, `move(position, direction, unit, goalX?)`, `boundary(position, unit)`, `rangeRects(start, end)` and `replace(start, end, insert)`, with `TextOffsetError` and the `TextPosition`, `TextCaret`, `TextRange`, `TextDirection`, `TextMovement` and `TextUnit` types. Boundaries are the engine's Unicode graphemes; a caret can stand inside a ligature, placed by the font's ligature carets when it has them. Selection state, caret drawing, input and undo stay with the application.
 - Added `onLayout`: `text.onLayout = (text, layout) => …` on Three and TypeGPU text, `<Text onLayout>` in React and `@layout` in Vue. It receives what `measure()` returns after the first preparation and whenever that summary changes, before the frame that draws it; writing a layout input inside it throws `GlyphLayoutPhaseError`.
