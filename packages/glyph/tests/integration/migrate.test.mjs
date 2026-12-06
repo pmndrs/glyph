@@ -117,7 +117,7 @@ const expectedFindings = [
   'fix read-glyphs src/Label.vue:7',
   'fix read-glyphs src/labels.ts:10',
   'fix split src/labels.ts:14',
-  'review custom-material src/labels.ts:2',
+  'review custom-material src/labels.ts:38',
   'review custom-wasm src/labels.ts:3',
   'review custom-wasm src/labels.ts:6',
   'review detached-indices src/labels.ts:15',
@@ -140,10 +140,10 @@ const expectedFindings = [
   'review unparsed src/broken.js:1',
 ];
 
-async function createConsumer(t) {
+async function createConsumer(t, files = consumer) {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-migrate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  for (const [path, text] of Object.entries(consumer)) {
+  for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
   }
@@ -264,5 +264,128 @@ test('glyph migrate prints a readable report and rejects what it cannot run', as
   assert.match(unknown.stderr, /Unexpected argument: --dry-run/);
 
   const missing = await migrate([join(root, 'absent')]);
-  assert.equal(missing.code, 1);
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /^glyph migrate needs a directory: .*absent\n\nUsage: glyph migrate/);
+});
+
+// Source a rewrite must leave alone, and 0.1 uses that reach the package indirectly.
+const hostile = {
+  'package.json': String.raw`{
+  "name": "hostile",
+  "scripts": {
+    "bake": "glyph bake --input a.ttf\t--yes --msdf",
+    "bake:again": "glyph bake --input a.ttf\t--yes --msdf",
+    "setup": "glyph bake --input a.ttf && npx shadcn add button --yes",
+    "npx": "npx --yes -p @pmndrs/glyph glyph bake --input a.ttf",
+    "other": "npm init --yes",
+    "yes-flag": "glyph bake --input a.ttf --yes-please"
+  }
+}
+`,
+  // The class owns a method with a 0.1 name; only the call on the Glyph text is Glyph's.
+  'src/own.ts': `import type { Text } from '@pmndrs/glyph/three';
+export class Reader {
+  constructor(private readonly text: Text) {}
+  withGlyphs<T>(read: (count: number) => T): T {
+    return read(0);
+  }
+  count(): number {
+    return this.withGlyphs((count) => count) + this.text.breakApart().length;
+  }
+}
+`,
+  // Member names every object inherits.
+  'src/names.ts': `import { glyph } from '@pmndrs/glyph';
+export const name = glyph.constructor.name + glyph.toString() + String(glyph.hasOwnProperty('x'));
+`,
+  'src/App.js': `import { Text } from '@pmndrs/glyph/react';
+export const App = () => <Text font="Inter" order={1}>Hi</Text>;
+`,
+  // Latin-1, not UTF-8: decoding and writing it back would change its bytes.
+  'src/latin1.ts': Buffer.concat([
+    Buffer.from('// caf'),
+    Buffer.from([0xe9]),
+    Buffer.from('\nexport const a = text.withGlyphs(() => 0);\n'),
+  ]),
+  'src/ns.ts': `import * as G from '@pmndrs/glyph/three';
+export { GlyphCaret } from '@pmndrs/glyph/three';
+export type Material = G.ThreeTextMaterial;
+export const isFrame = (error: unknown) => error instanceof G.TextFrameError;
+export async function lazy() {
+  const { TextFrameError } = await import('@pmndrs/glyph/three');
+  return TextFrameError;
+}
+`,
+  'src/helper.ts': `import { glyph } from '@pmndrs/glyph';
+export const make = () => glyph.createText({ text: 'a', order: 1, onError: console.error });
+`,
+  // Never names the package, but builds on a file that does.
+  'src/caller.ts': `import { make } from './helper';
+const text = make();
+text.set({ order: 2 });
+export const count = text.withGlyphs((glyphs) => glyphs.glyphCount);
+`,
+  'src/Kebab.vue': `<script lang="ts">
+export default { name: 'Kebab' };
+</script>
+<script setup lang="ts">
+import { Text as Label, TextGroup } from '@pmndrs/glyph/vue';
+const close = '</script>';
+</script>
+
+<template>
+  <text-group v-on:error="console.error">
+    <Label font="Inter" v-bind:order="1">Hi</Label>
+  </text-group>
+</template>
+`,
+  'lib/copy.mjs': `export const shaper = new URL('@pmndrs/glyph/text-shaper.wasm', import.meta.url);
+`,
+};
+
+test("glyph migrate rewrites only what is Glyph's and finds 0.1 uses that reach the package indirectly", async (t) => {
+  const root = await createConsumer(t, hostile);
+  const report = JSON.parse((await migrate([root, '--json'])).stdout);
+  assert.deepEqual(
+    report.findings.map(
+      (finding) => `${finding.kind} ${finding.rule} ${finding.file}:${finding.line}:${finding.column} ${finding.found}`,
+    ),
+    [
+      "review custom-wasm lib/copy.mjs:1:31 '@pmndrs/glyph/text-shaper.wasm'",
+      String.raw`review rebake-fonts package.json:4:14 glyph bake --input a.ttf\t--yes --msdf`,
+      'fix bake-yes package.json:4:40 --yes',
+      String.raw`review rebake-fonts package.json:5:20 glyph bake --input a.ttf\t--yes --msdf`,
+      'fix bake-yes package.json:5:46 --yes',
+      'review rebake-fonts package.json:6:15 glyph bake --input a.ttf && npx shadcn add button --yes',
+      'review rebake-fonts package.json:7:13 npx --yes -p @pmndrs/glyph glyph bake --input a.ttf',
+      'review rebake-fonts package.json:9:18 glyph bake --input a.ttf --yes-please',
+      'fix order src/App.js:2:45 order={1}',
+      'review order src/caller.ts:3:12 order: 2',
+      'fix read-glyphs src/caller.ts:4:27 withGlyphs',
+      'review order src/helper.ts:2:57 order: 1',
+      'review render-errors src/helper.ts:2:67 onError',
+      'review render-errors src/Kebab.vue:10:15 v-on:error',
+      'review order src/Kebab.vue:11:25 v-bind:order',
+      'review unparsed src/latin1.ts:1:1 ',
+      'review editing-methods src/ns.ts:2:10 GlyphCaret',
+      'review render-errors src/ns.ts:4:63 TextFrameError',
+      'review render-errors src/ns.ts:6:11 TextFrameError',
+      'review read-glyphs src/own.ts:4:3 withGlyphs',
+      'review read-glyphs src/own.ts:8:17 withGlyphs',
+      'fix split src/own.ts:8:58 breakApart',
+    ],
+  );
+
+  assert.equal((await migrate([root, '--write'])).code, 0);
+  const read = (path) => readFile(join(root, path), 'utf8');
+  const manifest = await read('package.json');
+  assert.equal(manifest, hostile['package.json'].replaceAll(String.raw`\t--yes --msdf`, String.raw`\t --msdf`));
+  assert.equal(JSON.parse(manifest).scripts.setup, 'glyph bake --input a.ttf && npx shadcn add button --yes');
+  assert.equal(await read('src/own.ts'), hostile['src/own.ts'].replace('text.breakApart()', 'text.split()'));
+  assert.equal(await read('src/App.js'), hostile['src/App.js'].replace(' order={1}', ''));
+  assert.equal(await read('src/caller.ts'), hostile['src/caller.ts'].replace('withGlyphs', 'readGlyphs'));
+  assert.deepEqual(await readFile(join(root, 'src/latin1.ts')), hostile['src/latin1.ts']);
+  for (const path of ['src/names.ts', 'src/ns.ts', 'src/helper.ts', 'src/Kebab.vue', 'lib/copy.mjs']) {
+    assert.equal(await read(path), hostile[path], `${path} is not rewritten`);
+  }
 });

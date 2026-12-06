@@ -183,10 +183,10 @@ PR after the release so canaries sort above `latest` again.
 ## 8. Publish the GitHub Release
 
 ```sh
-gh release create v0.2.0 --verify-tag --title 'v0.2.0' --notes-file release-notes-0.2.0.md
+gh release create v0.2.0 --verify-tag --title 'v0.2.0' --notes-file .github/release-notes/0.2.0.md
 ```
 
-Write `release-notes-0.2.0.md` from the changelog entry, in this order:
+Write `.github/release-notes/0.2.0.md` from the changelog entry, in this order:
 
 1. One sentence: 0.2.0 is a breaking release with no compatibility aliases; link
    `https://github.com/pmndrs/glyph/blob/v0.2.0/packages/glyph/MIGRATION-0.2.md`.

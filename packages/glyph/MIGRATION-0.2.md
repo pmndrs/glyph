@@ -108,9 +108,9 @@ npx glyph migrate --json   # the same report as data, for scripts and coding age
 ```
 
 It reads the JavaScript, TypeScript, JSX and Vue files and the `package.json` scripts under the directory you give it
-(default: the current one), skipping `node_modules`, build output and dot-directories. It needs no `tsconfig.json`, no
-type information and no Glyph source checkout. Every finding names a file, line and column, says what to do, and links
-the section of this guide that covers it:
+(default: the current one). It skips dot-directories and directories named `node_modules`, `dist`, `build`, `out` or
+`coverage`. It needs no `tsconfig.json`, no type information and no Glyph source checkout. Every finding names a file,
+line and column, says what to do, and links the section of this guide that covers it:
 
 - **fix**: a rename or deletion with no decision in it. `--write` applies these: `withGlyphs` to `readGlyphs`,
   `breakApart()` to `split()`, the `order` prop on React `<Text>`, and `--yes` in `glyph bake` scripts.
@@ -118,10 +118,19 @@ the section of this guide that covers it:
   `caretAt` call, a `ThreeTextMaterial` literal or a `glyph.init({ wasm })`. The command points at each one; you or
   your agent rewrite it by following the linked section.
 
-Renames are applied only in files that import `@pmndrs/glyph`; the same member name in a file that never does is
-reported for review instead. The command cannot see a call through an `any` receiver under another name, a computed
-key or a string, so finish with the project's typecheck and tests. The report ends with a short checklist of changes
-that have no single place in source (overflow, when layout runs, batching, results that change).
+`--write` scans every file before it writes one, so a failure leaves the project unchanged. Read the diff before you
+commit it. The command has no type information, so it limits what it rewrites:
+
+- A rename is a fix only in a file that imports `@pmndrs/glyph`, or that imports such a file through relative imports.
+  In any other file the same member name is a review.
+- A member the file declares itself (`withGlyphs() { … }`) and a call on `this` are reviews, not fixes.
+- `--yes` is removed only from the `glyph bake` command it follows, not from another command in the same script.
+- A file that is not UTF-8 or does not parse is reported as `unparsed` and is never written.
+
+The command does not see a 0.1 name behind a computed key, in a string, or on a value that reaches the file through a
+package other than Glyph. It does not report reads of `text.error`. Finish with the typecheck and tests of the project.
+The report ends with a checklist of changes that have no single place in source: rebaking fonts, overflow, when layout
+runs, batching, and results that change. The command exits 0 when the scan completes, whatever it finds.
 
 With a coding agent, give it this and the path the report prints as `guidePath`:
 
@@ -218,7 +227,7 @@ What changes in behaviour, not only in name:
 - **Nothing is snapped or clipped.** `selectionRects` swapped a reversed range and clipped one that ran past the text.
   Every editing method now throws `TextOffsetError` for an offset that is not a whole number, is out of range, ends a
   reversed range, or is inside a grapheme. The error carries `method`, `argument`, the `offset` as given, `reason`,
-  `textLength`, and the nearest valid boundaries `before` and `after`.
+  `textLength`, and the nearest valid boundaries `before` and `after`. Import `TextOffsetError` from `@pmndrs/glyph`.
 - **A position has a side.** `GlyphCaret.leading` is replaced by `affinity`: `'downstream'` (the caret belongs to the
   grapheme that starts at the offset) or `'upstream'` (to the one that ends there). They differ at a soft wrap, where
   `upstream` is the end of the earlier line, and at a bidi boundary, where `caret().secondary` is the other caret.
@@ -263,7 +272,8 @@ next frame retries; an input that always traps is refused alone.
 **Invalid input throws `GlyphInputError` from the call that gave it.** `createText`, setters and updates throw
 `GlyphInputError` (`code: 'invalid-input'`, a `path` to the offending value, the original error as `cause`) instead of
 `TypeError` or `RangeError`, and the previous value stays. Replace `instanceof TypeError` or `RangeError` checks around
-setters with `instanceof GlyphInputError` or `error.code === 'invalid-input'`. A text longer than `maxTextUnits` UTF-16
+setters with `instanceof GlyphInputError` or `error.code === 'invalid-input'`. Import `GlyphInputError` from
+`@pmndrs/glyph`, and `GlyphErrorBoundary` from `@pmndrs/glyph/react`. A text longer than `maxTextUnits` UTF-16
 units (default 65,536) is invalid input; raise it with `defineThreeConfig({ maxTextUnits })` if you hold longer
 paragraphs. Lone surrogates no longer throw: they draw as U+FFFD.
 
@@ -481,6 +491,9 @@ These need no code change, but tests or snapshots that pinned 0.1.0 output will 
   after opening quotation marks follow UAX #14 rule LB15a.
 - An ellipsis sits at the end side of a right-to-left line, and right-to-left lines fill exclusion slots in reading
   order.
+- The shaper no longer applies Apple Advanced Typography tables (`morx`, `kerx`, `trak`, `ankr`, `feat`); a font
+  shapes through `GSUB`, `GPOS` and its legacy `kern` table. The OpenType `rand` feature no longer selects random
+  alternates.
 - TypeGPU Bitmap text is filtered like `/three` Bitmap text, so a strike drawn off its pixel grid is no longer aliased.
 - Slug glyphs with a curve ending on a curve-page row end (16 glyphs of full Inter, 19 of Dancing Script) draw whole.
 
