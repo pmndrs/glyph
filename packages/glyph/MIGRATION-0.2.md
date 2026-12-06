@@ -97,27 +97,39 @@ across bakes; key cached shapes by the bake you read them from.
 `glyph bake --yes` is removed (the CLI never prompts): delete it from scripts. `glyph bake --check` against a missing
 output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
-## Preview the archived renames
+## Run `glyph migrate`
 
-In a Glyph source checkout with its pinned workspace dependencies already installed, these package-owned commands
-preview the fixture-tested archived AST migrations without writing:
-
-```sh
-mise exec -- pnpm scripts run glyph:read-glyphs:migrate
-mise exec -- pnpm scripts run glyph:split:migrate
-```
-
-Review the preview, then append `-- --write` to the command you want to apply:
+The 0.2 package ships its own migration command. After installing 0.2, run it in the project:
 
 ```sh
-mise exec -- pnpm scripts run glyph:read-glyphs:migrate -- --write
-mise exec -- pnpm scripts run glyph:split:migrate -- --write
+npx glyph migrate          # report only; changes nothing
+npx glyph migrate --write  # apply the mechanical rewrites
+npx glyph migrate --json   # the same report as data, for scripts and coding agents
 ```
 
-The transforms follow typed Glyph method references and optional calls. Manually review structural wrappers, `any`
-receivers, computed keys, destructuring, and persisted strings. After migrating, run the consumer's typecheck and tests,
-then run both previews again; they should find no remaining typed call sites. The other renames in this guide have no
-codemod.
+It reads the JavaScript, TypeScript, JSX and Vue files and the `package.json` scripts under the directory you give it
+(default: the current one), skipping `node_modules`, build output and dot-directories. It needs no `tsconfig.json`, no
+type information and no Glyph source checkout. Every finding names a file, line and column, says what to do, and links
+the section of this guide that covers it:
+
+- **fix**: a rename or deletion with no decision in it. `--write` applies these: `withGlyphs` to `readGlyphs`,
+  `breakApart()` to `split()`, the `order` prop on React `<Text>`, and `--yes` in `glyph bake` scripts.
+- **review**: a removed or changed API whose replacement depends on the application, such as an `onError` handler, a
+  `caretAt` call, a `ThreeTextMaterial` literal or a `glyph.init({ wasm })`. The command points at each one; you or
+  your agent rewrite it by following the linked section.
+
+Renames are applied only in files that import `@pmndrs/glyph`; the same member name in a file that never does is
+reported for review instead. The command cannot see a call through an `any` receiver under another name, a computed
+key or a string, so finish with the project's typecheck and tests. The report ends with a short checklist of changes
+that have no single place in source (overflow, when layout runs, batching, results that change).
+
+With a coding agent, give it this and the path the report prints as `guidePath`:
+
+```text
+Run `npx glyph migrate --write`, then `npx glyph migrate --json`. For each finding of kind "review", open the file at
+the given line, read the section of the guide named in "guide", and make the change it describes. Then work through
+"checklist". Run the typecheck and tests, and run `npx glyph migrate` again until it reports no fix.
+```
 
 ## Rename borrowed reads
 
@@ -476,6 +488,7 @@ These need no code change, but tests or snapshots that pinned 0.1.0 output will 
 
 At minimum, verify:
 
+- `npx glyph migrate` reporting nothing left to rewrite;
 - `glyph.init()` resolving with the deployed binaries if the application passes `wasm` or hosts the `.wasm` files;
 - every font rebaked, and no `GlyphInputError` naming a dropped layout feature;
 - callback return inference, exception propagation, and borrowed-view lifetime for `readGlyphs`;
