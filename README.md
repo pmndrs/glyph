@@ -184,7 +184,7 @@ const createRenderer = (context: TresRendererSetupContext) => new WebGPURenderer
 </template>
 ```
 
-A `Text` renders once its fonts load, and load failures arrive through `@error`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
+A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
 
 See the [TresJS playground](apps/tres-playground/README.md) example for more details.
 

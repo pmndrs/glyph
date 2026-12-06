@@ -104,7 +104,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - Three materials survive instance-buffer growth: the material is kept and pointed at the new buffers, so a material factory is not called again.
 - Slug bakes size each curve page to the rows they write instead of rounding a worst-case estimate up to a power-of-two row count, and a page shorter than one 4,096-texel row is only as wide as its texels. Uncompressed Slug fonts are 27% (Amiri) to 51% (DotGothic16, 22.2 MB to 10.9 MB) smaller, decode faster and retain that much less memory; gzip sizes barely move. Decoded curves and rendering are unchanged, the format stays version 0, 0.1.0 reads the new bakes, and fonts baked earlier still load. The smallest curve page drops from 32 KiB to a few texels.
 - The package ships JavaScript and declaration source maps that resolve to its published `src`. JavaScript maps are hidden (no `sourceMappingURL` comment), so they are not fetched at run time; the install archive is larger.
-- `CHANGELOG.md` and `MIGRATION-0.2.md` are included in the package.
+- `README.md`, `CHANGELOG.md` and `MIGRATION-0.2.md` are included in the package.
 - The default Three text materials draw double-sided text in one pass instead of two, so a paragraph and its compatible labels take one draw. Glyphs of one draw that face opposite ways and overlap on screen now blend in instance order, not back faces first.
 - Fonts baked with outlines decode them inside the dynamically loaded font baker, not the text shaper.
 - Replaced the runtime `ktx-parse` dependency with a bounded native KTX2 payload reader, and removed the runtime `unicode-segmenter` dependency. The general KTX2 parser remains a development-only correctness oracle.

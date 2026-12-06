@@ -1,0 +1,186 @@
+# @pmndrs/glyph
+
+A typography engine for web graphics: portable font baking, Unicode shaping, paragraph layout and batched text
+rendering for Three.js, React Three Fiber, TresJS, TypeGPU and PixiJS 3D.
+
+```sh
+npm install @pmndrs/glyph three
+```
+
+The package is ESM-only. It draws through Three's `WebGPURenderer`, on WebGPU and on WebGL2; the classic
+`WebGLRenderer` is not supported.
+
+Upgrading from 0.1? Run `npx glyph migrate`, then follow the
+[0.2 migration guide](https://github.com/pmndrs/glyph/blob/main/packages/glyph/MIGRATION-0.2.md).
+
+## Quick start
+
+1. Bake a font. The `glyph` CLI ships in the package:
+
+   ```sh
+   npx glyph bake --input Inter-Regular.ttf --output public/fonts/Inter.font.glb --msdf
+   ```
+
+2. Create a text and add it to the scene:
+
+   ```ts
+   import { glyph, msdf } from '@pmndrs/glyph';
+   import { ThreeConfig } from '@pmndrs/glyph/three';
+
+   await glyph.init();
+   const three = glyph.handle('main', ThreeConfig);
+
+   const Inter = await glyph.fontFace('/fonts/Inter.font.glb', { format: msdf }).load();
+
+   const label = three.createText({
+     font: Inter,
+     text: 'Hello Glyph',
+     style: { fontSize: 32, lineHeight: 1.2, color: '#f4f7ff' },
+     layout: { align: 'center' },
+   });
+   scene.add(label);
+   ```
+
+3. Call `glyph.shape()` before each render:
+
+   ```ts
+   glyph.shape();
+   renderer.render(scene, camera);
+   ```
+
+## Bake fonts
+
+`glyph bake` writes one `.font.glb` file that holds the shaping data and the raster formats you ask for.
+
+| Option                     | What it does                                                                |
+| -------------------------- | --------------------------------------------------------------------------- |
+| `--bitmap 16,32`           | Bakes a Bitmap strike at each pixel size, for pixel-exact text.             |
+| `--msdf`                   | Bakes an MSDF atlas, for text that scales, with outline and shadow effects. |
+| `--slug`                   | Bakes Slug curve data, for text drawn from its vector outlines.             |
+| `--unicodes U+0020-007E`   | Keeps only those code points, for a smaller file.                           |
+| `--layout-features <tags>` | Keeps optional OpenType features, such as `tnum`, `smcp` or `ss01`.         |
+| `--outlines`               | Keeps each glyph's outline for `outlineAt()` reads.                         |
+| `--glyph-map <path>`       | Writes a JSON table from glyph name to code point, for icon fonts.          |
+
+A bake keeps the common OpenType features only. Text that enables a feature the bake dropped throws
+`GlyphInputError`, and the message names the flag to add. Run `npx glyph bake --help` for every option.
+
+## Measure and edit
+
+Layout runs when you read it, so these work before the first render and after every change:
+
+```ts
+const { width, height, lineCount } = label.measure();
+const { glyphCount, glyphInkX, glyphInkY } = label.glyphs();
+
+const position = label.hitTest({ x: 12, y: 8 });
+const caret = label.caret(position);
+const selection = label.rangeRects(0, 5);
+```
+
+`label.split()` returns independent `Glyphs` that you can move one by one. Selection state, caret drawing, input and
+undo stay with your application.
+
+## Errors
+
+- Invalid input throws `GlyphInputError` from the call that gave it. The previous value stays.
+- A failure found while rendering is thrown from the render: `renderer.render()` in Three, React and Vue, `draw()` in
+  TypeGPU, `glyph.shape()` in PixiJS 3D. The failed text draws nothing until its input changes.
+- In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react`. In Vue, use `onErrorCaptured`.
+
+```ts
+import { GlyphInputError } from '@pmndrs/glyph';
+
+try {
+  label.text = value;
+} catch (error) {
+  if (!(error instanceof GlyphInputError)) throw error;
+}
+```
+
+## Renderers
+
+### React Three Fiber
+
+```tsx
+import { GlyphProvider, Text } from '@pmndrs/glyph/react';
+
+<GlyphProvider handle="hud" fontFaces={{ Inter: '/fonts/Inter.font.glb' }}>
+  <Text font="Inter">Hello, HUD</Text>
+</GlyphProvider>;
+```
+
+Fiber 9.7 and later and the v10 prereleases are supported; 10.0.0-alpha.6 is the tested v10 version. With Fiber 9,
+pass an initialized `WebGPURenderer` through the async `gl` factory of `Canvas`.
+
+### TresJS (Vue)
+
+```vue
+<script setup lang="ts">
+import { GlyphProvider, Text } from '@pmndrs/glyph/vue';
+</script>
+
+<template>
+  <GlyphProvider handle="hud" :font-faces="{ Inter: '/fonts/Inter.font.glb' }">
+    <Text font="Inter">Hello, HUD</Text>
+  </GlyphProvider>
+</template>
+```
+
+Pass a `WebGPURenderer` factory to `TresCanvas` through its `renderer` prop.
+
+### TypeGPU and PixiJS 3D
+
+- `@pmndrs/glyph/typegpu` draws text in a render pass that you own. It is experimental.
+- `@pmndrs/glyph/three/typegpu` is a `ThreeConfig` whose shaders are TypeGPU, not TSL. It is experimental.
+- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d).
+
+The [repository README](https://github.com/pmndrs/glyph#readme) has a full example for each renderer.
+
+## Entry points
+
+| Import                                  | Use it for                                                  |
+| --------------------------------------- | ----------------------------------------------------------- |
+| `@pmndrs/glyph`                         | `glyph`, font faces, raster formats, text types and errors. |
+| `@pmndrs/glyph/three`                   | Three.js text, groups and materials.                        |
+| `@pmndrs/glyph/react`                   | React Three Fiber components and hooks.                     |
+| `@pmndrs/glyph/vue`, `/vue/*`           | TresJS components and composables.                          |
+| `@pmndrs/glyph/typegpu`                 | Text in a TypeGPU render pass.                              |
+| `@pmndrs/glyph/three/typegpu`           | Three.js text with TypeGPU shaders.                         |
+| `@pmndrs/glyph/pixi3d`                  | PixiJS 3D text.                                             |
+| `@pmndrs/glyph/bake`                    | `bakeFont()` in Node.                                       |
+| `@pmndrs/glyph/runtime-bake`            | Baking in a browser Worker.                                 |
+| `@pmndrs/glyph/shaders/tsl`, `/typegpu` | The Bitmap, MSDF and Slug shaders alone.                    |
+| `@pmndrs/glyph/core`                    | A renderer integration of your own.                         |
+
+## Peer dependencies
+
+Every peer is optional. Install the ones your renderer uses.
+
+| Peer                 | Supported range                         |
+| -------------------- | --------------------------------------- |
+| `three`              | `>=0.185.0`                             |
+| `react`              | `>=19.0.0 <20`                          |
+| `@react-three/fiber` | `>=9.7.0 <10` or `>=10.0.0-alpha.4 <11` |
+| `vue`                | `>=3.5 <4`                              |
+| `@tresjs/core`       | `>=5.8.3 <6`                            |
+| `typegpu`            | `>=0.12.5 <0.13`                        |
+| `@typegpu/three`     | `>=0.12.1 <0.13`                        |
+| `@typegpu/gl`        | `>=0.12.4 <0.13`                        |
+| `pixi.js`            | `>=8.23.0 <9`                           |
+| `@pixi/3d`           | `>=0.1.0 <0.2`                          |
+
+## Serve the Wasm files
+
+Bundlers that resolve `new URL(..., import.meta.url)` need no setup. If your application hosts the `.wasm` files
+itself, deploy every file from the same package version as the JavaScript; `glyph.init()` rejects a text shaper from
+another version.
+
+## More
+
+- [Repository and full documentation](https://github.com/pmndrs/glyph#readme)
+- [Changelog](https://github.com/pmndrs/glyph/blob/main/packages/glyph/CHANGELOG.md)
+- [0.2 migration guide](https://github.com/pmndrs/glyph/blob/main/packages/glyph/MIGRATION-0.2.md)
+- [Issues](https://github.com/pmndrs/glyph/issues)
+
+MIT licensed.
