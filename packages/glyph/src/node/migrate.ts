@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseSync, type Node } from 'oxc-parser';
@@ -108,27 +108,27 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'editing-methods': {
     instruction:
-      'Replace caretAt(x, y) with hitTest({ x, y }) then caret(position), selectionRects(a, b) with rangeRects(min, max), and caretForOffset(offset) with caret({ offset, affinity }). The new methods never return undefined and throw TextOffsetError for a reversed, out-of-range or mid-grapheme offset instead of snapping it.',
+      'Replace caretAt(x, y) with hitTest({ x, y }) then caret(position), selectionRects(a, b) with rangeRects(min, max), and caretForOffset(offset) with caret({ offset, affinity }). The new methods never return undefined and throw TextOffsetError (import it from @pmndrs/glyph) for a reversed, out-of-range or mid-grapheme offset instead of snapping it.',
     anchor: 'move-caret-and-selection-reads-to-the-editing-methods',
   },
   'detached-indices': {
     instruction:
-      'sourceIndex is removed. Index the object returned by split() with its own measurements; blank glyphs are absent from it.',
+      'sourceIndex is removed. 0.2 has no source index. Index the object returned by split() with its own measurements; blank glyphs are absent from it, and fontHandle and glyphId identify a glyph.',
     anchor: 'rename-split-and-use-detached-indices',
   },
   'render-errors': {
     instruction:
-      'Error callbacks, per-text error reads, the failed commit state and TextFrameError are removed. Catch around renderer.render() (TypeGPU: root.draw(); PixiJS 3D: glyph.shape()); in React wrap Text in GlyphErrorBoundary; in Vue use onErrorCaptured.',
+      'Error callbacks, per-text error reads, the failed commit state and TextFrameError are removed. Catch around renderer.render() (TypeGPU: root.draw(); PixiJS 3D: glyph.shape()); in React wrap Text in GlyphErrorBoundary from @pmndrs/glyph/react; in Vue use onErrorCaptured.',
     anchor: 'catch-failures-where-you-render',
   },
   'input-errors': {
     instruction:
-      'If this guards a Glyph setter, createText or update, test instanceof GlyphInputError or error.code === "invalid-input" instead. Engine failures no longer throw from setters at all.',
+      'If this guards a Glyph setter, createText or update, test instanceof GlyphInputError (import it from @pmndrs/glyph) or error.code === "invalid-input" instead. Engine failures no longer throw from setters at all.',
     anchor: 'catch-failures-where-you-render',
   },
   'custom-material': {
     instruction:
-      'A ThreeTextMaterial object literal no longer type-checks. Build it with defineTextMaterial(create, { boundsPadding }) and declare how far the vertex stage displaces, or pass frustumCulled: false.',
+      'A ThreeTextMaterial object literal no longer type-checks. Build it with defineTextMaterial(create, { boundsPadding }) from @pmndrs/glyph/three and declare how far the vertex stage displaces, or pass frustumCulled: false.',
     anchor: 'build-custom-materials-with-definetextmaterial',
   },
   'empty-text-lines': {
@@ -143,7 +143,7 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'rebake-fonts': {
     instruction:
-      'Rebake with 0.2. Discretionary OpenType features (smcp, onum, tnum, zero, ssXX, ...) are dropped unless the bake names them with --layout-features; text that enables a dropped feature throws GlyphInputError.',
+      'Rebake with 0.2. Discretionary OpenType features (smcp, onum, tnum, zero, ssXX, ...) are dropped unless the bake names them with --layout-features; text that enables a dropped feature throws GlyphInputError. This finding stays after you rebake; it is a reminder, not an error.',
     anchor: 'rebake-every-font-and-ask-for-the-opentype-features-your-text-uses',
   },
   'typegpu-bitmap-sampler': {
@@ -162,12 +162,19 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
     anchor: 'move-a-react-three-fiber-v10-application-to-1000-alpha6',
   },
   unparsed: {
-    instruction: 'This file could not be parsed, so it was not checked. Search it for the 0.1 names by hand.',
+    instruction:
+      'This file or directory could not be read as UTF-8 or parsed, so it was not checked and is never rewritten. Search it for the 0.1 names by hand.',
     anchor: 'verify-the-migration',
   },
 };
 
 const CHECKLIST: readonly MigrationChecklistItem[] = [
+  {
+    title: 'Rebake and redeploy every font',
+    instruction:
+      '0.2 reads a 0.1 bake, but rebake every font with the 0.2 CLI and name the OpenType features your text enables with --layout-features. A subset now numbers its glyphs from zero, so do not keep a glyph ID from an earlier bake.',
+    guide: guideLink('rebake-every-font-and-ask-for-the-opentype-features-your-text-uses'),
+  },
   {
     title: 'Fixed-height text shows one more line',
     instruction:
@@ -177,7 +184,7 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
   {
     title: 'Layout runs when you read, not when you set',
     instruction:
-      'Remove glyph.shape() or updateMatrixWorld() calls made only to make a read current; call glyph.prepare() before reading many texts; read boundingBox where you need it; skip the @pmndrs/glyph-prepare object if you index scene.children.',
+      'Remove glyph.shape() or updateMatrixWorld() calls made only to make a read current; call glyph.prepare() before reading many texts; read boundingBox where you need it; skip the @pmndrs/glyph-prepare object if you index scene.children. A set() that changes nothing no longer runs layout or marks the text dirty.',
     guide: guideLink('expect-layout-when-you-read-not-when-you-set'),
   },
   {
@@ -200,59 +207,103 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
 ];
 
 /** Member names that exist only in 0.1 and whose 0.2 spelling is a pure rename. */
-const RENAMED_MEMBERS: Readonly<Record<string, { readonly rule: MigrationRule; readonly to: string }>> = {
-  withGlyphs: { rule: 'read-glyphs', to: 'readGlyphs' },
-  breakApart: { rule: 'split', to: 'split' },
-};
+const RENAMED_MEMBERS: ReadonlyMap<string, { readonly rule: MigrationRule; readonly to: string }> = new Map([
+  ['withGlyphs', { rule: 'read-glyphs', to: 'readGlyphs' }],
+  ['breakApart', { rule: 'split', to: 'split' }],
+]);
 
 /** Member names removed in 0.2 whose replacement changes behaviour, so a person or agent rewrites the call. */
-const REMOVED_MEMBERS: Readonly<Record<string, MigrationRule>> = {
-  caretAt: 'editing-methods',
-  caretForOffset: 'editing-methods',
-  selectionRects: 'editing-methods',
-  sourceIndex: 'detached-indices',
-  onError: 'render-errors',
-};
+const REMOVED_MEMBERS: ReadonlyMap<string, MigrationRule> = new Map<string, MigrationRule>([
+  ['caretAt', 'editing-methods'],
+  ['caretForOffset', 'editing-methods'],
+  ['selectionRects', 'editing-methods'],
+  ['sourceIndex', 'detached-indices'],
+  ['onError', 'render-errors'],
+]);
 
 /** Exported names that no longer exist, or whose shape changed, keyed by what covers them. */
-const CHANGED_EXPORTS: Readonly<Record<string, MigrationRule>> = {
-  GlyphCaret: 'editing-methods',
-  TextFrameError: 'render-errors',
-  TextFrameRejection: 'render-errors',
-  TextFrameSubject: 'render-errors',
-  ThreeTextMaterial: 'custom-material',
-  TypeGpuBitmapPageLayout: 'typegpu-bitmap-sampler',
-  msdfSchema: 'renderer-integration',
-  slugSchema: 'renderer-integration',
-  TslSlugPageResources: 'renderer-integration',
-  SlugShaderPage: 'renderer-integration',
-  slugCurveTexelSlot: 'renderer-integration',
-  slugCurveWidthAccessor: 'renderer-integration',
-  slugReferenceTexelSlot: 'renderer-integration',
-  slugReferenceWidthAccessor: 'renderer-integration',
-};
+const CHANGED_EXPORTS: ReadonlyMap<string, MigrationRule> = new Map<string, MigrationRule>([
+  ['GlyphCaret', 'editing-methods'],
+  ['TextFrameError', 'render-errors'],
+  ['TextFrameRejection', 'render-errors'],
+  ['TextFrameSubject', 'render-errors'],
+  ['TypeGpuBitmapPageLayout', 'typegpu-bitmap-sampler'],
+  ['GlyphRootShapeHooks', 'renderer-integration'],
+  ['msdfSchema', 'renderer-integration'],
+  ['slugSchema', 'renderer-integration'],
+  ['TslSlugPageResources', 'renderer-integration'],
+  ['SlugShaderPage', 'renderer-integration'],
+  ['slugCurveTexelSlot', 'renderer-integration'],
+  ['slugCurveWidthAccessor', 'renderer-integration'],
+  ['slugReferenceTexelSlot', 'renderer-integration'],
+  ['slugReferenceWidthAccessor', 'renderer-integration'],
+]);
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue']);
+/** Directories never read: dependencies and the conventional build outputs, by exact name at any depth. */
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'out', 'coverage']);
 const PACKAGE = '@pmndrs/glyph';
+/** Every module specifier a source names, however it is imported, without parsing. */
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])([^'"\n]+)\1/g;
 
-/** Scans `options.root`, and with `write` applies every mechanical rewrite. Throws only for a root it cannot read. */
+interface SourceFile {
+  readonly fileName: string;
+  /** Path relative to the migrated root, with `/` separators. */
+  readonly file: string;
+  /** The decoded text, or `undefined` when the file is unreadable or is not UTF-8. */
+  readonly text: string | undefined;
+}
+
+/** What the rest of the project tells a scan about one file. */
+interface FileContext {
+  /** The file imports the package, or reaches a file that does through relative imports. */
+  readonly reachesGlyph: boolean;
+  /** Some file in the project imports the package. */
+  readonly projectUsesGlyph: boolean;
+}
+
+/**
+ * Scans `options.root`, and with `write` applies every mechanical rewrite. Every file is scanned before any is
+ * written, so a failure leaves the project as it was. Throws only for a root that is not a readable directory.
+ */
 export function migrateProject(options: MigrationOptions): MigrationReport {
   const root = resolve(options.root);
-  if (!statSync(root).isDirectory()) throw new TypeError(`glyph migrate needs a directory: ${options.root}`);
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(root).isDirectory();
+  } catch {
+    // Reported below with the path the caller gave.
+  }
+  if (!isDirectory) throw new TypeError(`glyph migrate needs a directory: ${options.root}`);
+
   const findings: MigrationFinding[] = [];
-  let filesScanned = 0;
-  for (const fileName of projectFiles(root)) {
-    filesScanned += 1;
-    const text = readFileSync(fileName, 'utf8');
-    const file = relative(root, fileName).split(sep).join('/');
+  const unreadable = (file: string) => {
+    findings.push({
+      rule: 'unparsed',
+      kind: 'review',
+      file,
+      line: 1,
+      column: 1,
+      found: '',
+      instruction: RULES.unparsed.instruction,
+      guide: guideLink(RULES.unparsed.anchor),
+    });
+  };
+  const files: SourceFile[] = [];
+  for (const fileName of projectFiles(root, (directory) => unreadable(relativePath(root, directory)))) {
+    files.push({ fileName, file: relativePath(root, fileName), text: readUtf8(fileName) });
+  }
+  const reach = glyphReach(files);
+  const projectUsesGlyph = reach.size > 0;
+
+  const rewrites: { readonly fileName: string; readonly text: string }[] = [];
+  for (const { fileName, file, text } of files) {
+    if (text === undefined) {
+      unreadable(file);
+      continue;
+    }
     const edits: Edit[] = [];
-    const report = (
-      rule: MigrationRule,
-      start: number,
-      end: number,
-      fix?: { readonly range?: readonly [start: number, end: number]; readonly replacement: string },
-    ) => {
+    const report: Report = (rule, start, end, fix) => {
       const { line, column } = position(text, start);
       findings.push({
         rule,
@@ -270,11 +321,14 @@ export function migrateProject(options: MigrationOptions): MigrationReport {
         edits.push({ start: editStart, end: editEnd, replacement: fix.replacement });
       }
     };
+    const context: FileContext = { reachesGlyph: reach.has(fileName), projectUsesGlyph };
     if (fileName.endsWith('package.json')) scanManifest(text, report);
-    else if (fileName.endsWith('.vue')) scanVue(fileName, text, report);
-    else scanScript(fileName, text, 0, text, report);
-    if (options.write && edits.length > 0) writeFileSync(fileName, applyEdits(text, edits));
+    else if (fileName.endsWith('.vue')) scanVue(fileName, text, context, report);
+    else scanScript(fileName, text, 0, text, context, report);
+    if (edits.length > 0) rewrites.push({ fileName, text: applyEdits(text, edits) });
   }
+  if (options.write) for (const rewrite of rewrites) writeFileSync(rewrite.fileName, rewrite.text);
+
   findings.sort(
     (a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column || a.rule.localeCompare(b.rule),
   );
@@ -283,7 +337,7 @@ export function migrateProject(options: MigrationOptions): MigrationReport {
     to: '0.2',
     guidePath: fileURLToPath(new URL('../../MIGRATION-0.2.md', import.meta.url)),
     root,
-    filesScanned,
+    filesScanned: files.length,
     written: options.write,
     findings,
     checklist: CHECKLIST,
@@ -311,7 +365,7 @@ export function formatMigrationReport(report: MigrationReport): string {
   };
   section(
     report.written
-      ? `Rewrote ${fixes.length} place${plural(fixes.length)}:`
+      ? `Rewrote ${fixes.length} place${plural(fixes.length)}; read the diff before you commit it:`
       : `${fixes.length} place${plural(fixes.length)} can be rewritten (run again with --write):`,
     fixes,
   );
@@ -333,44 +387,118 @@ type Report = (
  * Checks one JavaScript or TypeScript source. `offset` is where `source` begins inside the file's `text`, so a Vue
  * script block reports positions in its file.
  */
-function scanScript(fileName: string, source: string, offset: number, text: string, report: Report): void {
-  // A Vue script block has no extension of its own; its `lang` picks the grammar.
-  const parsed = parseSync(fileName, source, { sourceType: 'unambiguous' });
-  if (parsed.errors.some((error) => error.severity === 'Error')) {
-    report('unparsed', offset, Math.min(text.length, offset + firstLine(source).length));
+function scanScript(
+  fileName: string,
+  source: string,
+  offset: number,
+  text: string,
+  context: FileContext,
+  report: Report,
+): void {
+  let parsed = parseSync(fileName, source, { sourceType: 'unambiguous' });
+  // JSX in a `.js` file is common in React projects and is not an error there.
+  if (hasErrors(parsed) && /\.[cm]?js$/.test(fileName)) {
+    parsed = parseSync(fileName, source, { sourceType: 'unambiguous', lang: 'jsx' });
+  }
+  if (hasErrors(parsed)) {
+    const start = offset + (source.length - source.trimStart().length);
+    report('unparsed', start, start + firstLine(source).length);
     return;
   }
   const at = (node: Node) => [node.start + offset, node.end + offset] as const;
   /** Local name to the name it was imported as, for names that come from this package. */
-  const glyphImports = new Map<string, { readonly imported: string; readonly source: string }>();
-  let usesGlyph = false;
+  const glyphImports = new Map<string, string>();
+  /** Local names bound to a whole entry point of this package: `import * as G from '@pmndrs/glyph/three'`. */
+  const glyphNamespaces = new Set<string>();
+  /** Renamed member names this file declares itself, so its own calls are not Glyph's. */
+  const declaredMembers = new Set<string>();
+  let importsGlyph = false;
   let readsCommitState = false;
   walk(parsed.program, {
-    enter(node) {
-      if (node.type === 'ImportDeclaration' && isGlyphSource(node.source.value)) {
-        usesGlyph = true;
-        for (const specifier of node.specifiers) {
-          if (specifier.type !== 'ImportSpecifier') continue;
-          const imported =
-            specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
-          glyphImports.set(specifier.local.name, { imported, source: node.source.value });
-        }
-      } else if (node.type === 'ImportExpression' && node.source.type === 'Literal') {
-        if (typeof node.source.value === 'string' && isGlyphSource(node.source.value)) usesGlyph = true;
-      } else if (
-        node.type === 'CallExpression' &&
-        node.callee.type === 'Identifier' &&
-        node.callee.name === 'require' &&
-        node.arguments[0]?.type === 'Literal' &&
-        typeof node.arguments[0].value === 'string' &&
-        isGlyphSource(node.arguments[0].value)
-      ) {
-        usesGlyph = true;
-      } else if (node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier') {
-        if (node.property.name === 'commitState') readsCommitState = true;
+    enter(node, parent) {
+      switch (node.type) {
+        case 'ImportDeclaration':
+          if (!isGlyphSource(node.source.value)) break;
+          importsGlyph = true;
+          for (const specifier of node.specifiers) {
+            if (specifier.type === 'ImportNamespaceSpecifier') glyphNamespaces.add(specifier.local.name);
+            else if (specifier.type === 'ImportSpecifier') {
+              glyphImports.set(specifier.local.name, moduleExportName(specifier.imported));
+            }
+          }
+          break;
+        case 'ExportNamedDeclaration':
+        case 'ExportAllDeclaration':
+          if (node.source !== null && isGlyphSource(node.source.value)) importsGlyph = true;
+          break;
+        case 'ImportExpression':
+          if (isGlyphLiteral(node.source)) importsGlyph = true;
+          break;
+        case 'TSImportType':
+          if (isGlyphSource(node.source.value)) importsGlyph = true;
+          break;
+        case 'CallExpression':
+          if (node.callee.type === 'Identifier' && node.callee.name === 'require') {
+            const [first] = node.arguments;
+            if (first !== undefined && isGlyphLiteral(first)) importsGlyph = true;
+          }
+          break;
+        case 'MemberExpression':
+          if (!node.computed && node.property.type === 'Identifier' && node.property.name === 'commitState') {
+            readsCommitState = true;
+          }
+          break;
+        case 'Property':
+          if (parent?.type !== 'ObjectExpression' || node.shorthand) break;
+        // An object literal's own method or value, like a class member, declares the name.
+        // eslint-disable-next-line no-fallthrough
+        case 'MethodDefinition':
+        case 'PropertyDefinition':
+        case 'TSMethodSignature':
+        case 'TSPropertySignature':
+          if (!node.computed && node.key.type === 'Identifier' && RENAMED_MEMBERS.has(node.key.name)) {
+            declaredMembers.add(node.key.name);
+          }
+          break;
+        default:
+          break;
       }
     },
   });
+  /** The type still exists in 0.2; what no longer type-checks is an object literal written to satisfy it. */
+  const namesTextMaterial = importsGlyph && source.includes('ThreeTextMaterial');
+  const materials = new Set<Node>();
+  const reportMaterial = (node: Node) => {
+    if (materials.has(node)) return;
+    materials.add(node);
+    report('custom-material', ...at(node));
+  };
+  /** The file is about Glyph: it imports the package or builds on a file that does. */
+  const related = importsGlyph || context.reachesGlyph;
+
+  /** `order`, `onError` and a `{ create }` material in an object literal handed to Glyph. */
+  const scanTextProperties = (object: Node) => {
+    if (object.type !== 'ObjectExpression') return;
+    for (const property of object.properties) {
+      if (property.type !== 'Property' || property.computed || property.key.type !== 'Identifier') continue;
+      if (property.key.name === 'order') report('order', ...at(property));
+      else if (property.key.name === 'onError') report('render-errors', ...at(property.key));
+      else if (property.key.name === 'material' && declaresCreate(property.value)) {
+        reportMaterial(property.value);
+      }
+    }
+  };
+  const scanJsxAttributes = (attributes: readonly Node[], component: string) => {
+    for (const attribute of attributes) {
+      if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') continue;
+      const [start, end] = at(attribute);
+      if (attribute.name.name === 'order' && component === 'Text') {
+        report('order', start, end, { range: removalRange(text, start, end), replacement: '' });
+      } else if (attribute.name.name === 'onError') {
+        report('render-errors', start, end);
+      }
+    }
+  };
 
   walk(parsed.program, {
     enter(node, parent) {
@@ -378,17 +506,14 @@ function scanScript(fileName: string, source: string, offset: number, text: stri
         case 'ImportDeclaration': {
           const moduleName = node.source.value;
           if (isGlyphSource(moduleName)) {
-            if (/\.wasm(\?|$)/.test(moduleName)) report('custom-wasm', ...at(node.source));
             for (const specifier of node.specifiers) {
               if (specifier.type !== 'ImportSpecifier') continue;
-              const name =
-                specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
-              const rule = CHANGED_EXPORTS[name];
+              const rule = CHANGED_EXPORTS.get(moduleExportName(specifier.imported));
               if (rule !== undefined) report(rule, ...at(specifier));
             }
-          } else if (usesGlyph && moduleName === '@react-three/fiber/webgpu') {
+          } else if (context.projectUsesGlyph && moduleName === '@react-three/fiber/webgpu') {
             report('fiber-v10', ...at(node.source));
-          } else if (usesGlyph && moduleName === '@react-three/fiber') {
+          } else if (context.projectUsesGlyph && moduleName === '@react-three/fiber') {
             for (const specifier of node.specifiers) {
               if (specifier.type === 'ImportSpecifier' && specifier.local.name === 'useRenderPipeline') {
                 report('fiber-v10', ...at(specifier));
@@ -397,74 +522,122 @@ function scanScript(fileName: string, source: string, offset: number, text: stri
           }
           break;
         }
+        case 'ExportNamedDeclaration': {
+          if (node.source === null || !isGlyphSource(node.source.value)) break;
+          for (const specifier of node.specifiers) {
+            const rule = CHANGED_EXPORTS.get(moduleExportName(specifier.local));
+            if (rule !== undefined) report(rule, ...at(specifier));
+          }
+          break;
+        }
+        case 'TSQualifiedName': {
+          // `G.ThreeTextMaterial` in a type position, and `import('@pmndrs/glyph/three').GlyphCaret`.
+          const rule = CHANGED_EXPORTS.get(node.right.name);
+          if (rule !== undefined && importsGlyph) report(rule, ...at(node.right));
+          break;
+        }
+        case 'TSImportType': {
+          const qualifier = node.qualifier;
+          if (qualifier?.type !== 'Identifier' || !isGlyphSource(node.source.value)) break;
+          const rule = CHANGED_EXPORTS.get(qualifier.name);
+          if (rule !== undefined) report(rule, ...at(qualifier));
+          break;
+        }
         case 'MemberExpression': {
           if (node.computed || node.property.type !== 'Identifier') break;
           const name = node.property.name;
-          const renamed = RENAMED_MEMBERS[name];
+          const renamed = RENAMED_MEMBERS.get(name);
           if (renamed !== undefined) {
-            // Without types, a file that never names the package may own an unrelated method of the same name.
-            if (usesGlyph) report(renamed.rule, ...at(node.property), { replacement: renamed.to });
+            // Without types the receiver is unknown. A file that never reaches the package, declares the member
+            // itself, or calls it on `this` may own an unrelated method of the same name.
+            const own = declaredMembers.has(name) || node.object.type === 'ThisExpression';
+            if (related && !own) report(renamed.rule, ...at(node.property), { replacement: renamed.to });
             else report(renamed.rule, ...at(node.property));
             break;
           }
-          const removed = REMOVED_MEMBERS[name];
-          if (removed === undefined || !usesGlyph) break;
+          // A removed export reached through a namespace, a dynamic import or `require`.
+          const changed = CHANGED_EXPORTS.get(name);
+          if (changed !== undefined && importsGlyph) {
+            report(changed, ...at(node.property));
+            break;
+          }
+          if (!related) break;
+          if (name === 'material' && parent?.type === 'AssignmentExpression' && parent.left === node) {
+            if (declaresCreate(parent.right)) reportMaterial(parent.right);
+            break;
+          }
+          const removed = REMOVED_MEMBERS.get(name);
+          if (removed === undefined) break;
           // `onError` is everywhere in application code; only an assignment to it is the removed Glyph callback.
           if (name === 'onError' && !(parent?.type === 'AssignmentExpression' && parent.left === node)) break;
           report(removed, ...at(node.property));
           break;
         }
         case 'Property': {
-          // An object that implements or mocks the 0.1 controller still declares the old member.
-          if (node.computed || node.key.type !== 'Identifier' || !usesGlyph) break;
-          const renamed = RENAMED_MEMBERS[node.key.name];
-          if (renamed !== undefined && !node.shorthand) report(renamed.rule, ...at(node.key));
+          if (node.computed || node.key.type !== 'Identifier' || !related) break;
+          const renamed = RENAMED_MEMBERS.get(node.key.name);
+          if (renamed !== undefined && !node.shorthand) {
+            // An object that implements or mocks the 0.1 controller, or a destructured 0.1 method.
+            report(renamed.rule, ...at(node.key));
+          } else if (parent?.type === 'ObjectPattern' && importsGlyph) {
+            const changed = CHANGED_EXPORTS.get(node.key.name);
+            if (changed !== undefined) report(changed, ...at(node.key));
+          }
+          break;
+        }
+        case 'MethodDefinition':
+        case 'PropertyDefinition':
+        case 'TSMethodSignature':
+        case 'TSPropertySignature': {
+          if (node.computed || node.key.type !== 'Identifier' || !related) break;
+          const renamed = RENAMED_MEMBERS.get(node.key.name);
+          if (renamed !== undefined) report(renamed.rule, ...at(node.key));
           break;
         }
         case 'CallExpression': {
-          // `glyph.init({ wasm })`: the application supplies the shaper module itself.
+          const callee = node.callee;
           const [first] = node.arguments;
-          if (
-            usesGlyph &&
-            node.callee.type === 'MemberExpression' &&
-            !node.callee.computed &&
-            node.callee.property.type === 'Identifier' &&
-            node.callee.property.name === 'init' &&
-            first?.type === 'ObjectExpression'
-          ) {
-            for (const property of first.properties) {
-              if (property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'wasm') {
-                report('custom-wasm', ...at(property));
+          if (callee.type === 'Identifier') {
+            if (glyphImports.get(callee.name) === 'bakeFont') report('rebake-fonts', ...at(callee));
+            break;
+          }
+          if (callee.type !== 'MemberExpression' || callee.computed || callee.property.type !== 'Identifier') break;
+          const method = callee.property.name;
+          if (!related || first === undefined) break;
+          if (method === 'createText' || method === 'createTextGroup' || method === 'set') {
+            scanTextProperties(first);
+          } else if (method === 'init' && callee.object.type === 'Identifier') {
+            // `glyph.init({ wasm })` or `glyph.init(options)`: the application may supply the shaper module itself.
+            if (glyphImports.get(callee.object.name) !== 'glyph') break;
+            if (first.type !== 'ObjectExpression') report('custom-wasm', ...at(first));
+            else {
+              for (const property of first.properties) {
+                if (property.type !== 'Property' || property.key.type !== 'Identifier') continue;
+                if (property.key.name === 'wasm') report('custom-wasm', ...at(property));
               }
             }
           }
           break;
         }
-        case 'MethodDefinition':
-        case 'TSMethodSignature': {
-          if (node.computed || node.key.type !== 'Identifier' || !usesGlyph) break;
-          const renamed = RENAMED_MEMBERS[node.key.name];
-          if (renamed !== undefined) report(renamed.rule, ...at(node.key));
-          break;
-        }
         case 'JSXOpeningElement': {
-          if (node.name.type !== 'JSXIdentifier') break;
-          const component = glyphImports.get(node.name.name);
-          if (component === undefined || (component.imported !== 'Text' && component.imported !== 'TextGroup')) break;
-          for (const attribute of node.attributes) {
-            if (attribute.type !== 'JSXAttribute' || attribute.name.type !== 'JSXIdentifier') continue;
-            const [start, end] = at(attribute);
-            if (attribute.name.name === 'order' && component.imported === 'Text') {
-              report('order', start, end, { range: removalRange(text, start, end), replacement: '' });
-            } else if (attribute.name.name === 'onError') {
-              report('render-errors', start, end);
-            }
+          const name = node.name;
+          if (name.type === 'JSXIdentifier') {
+            const component = glyphImports.get(name.name);
+            if (component === 'Text' || component === 'TextGroup') scanJsxAttributes(node.attributes, component);
+          } else if (
+            name.type === 'JSXMemberExpression' &&
+            name.object.type === 'JSXIdentifier' &&
+            glyphNamespaces.has(name.object.name) &&
+            (name.property.name === 'Text' || name.property.name === 'TextGroup')
+          ) {
+            scanJsxAttributes(node.attributes, name.property.name);
           }
           break;
         }
         case 'BinaryExpression': {
-          if (!usesGlyph) break;
+          if (!importsGlyph && !readsCommitState) break;
           if (
+            importsGlyph &&
             node.operator === 'instanceof' &&
             node.right.type === 'Identifier' &&
             (node.right.name === 'TypeError' || node.right.name === 'RangeError')
@@ -472,9 +645,10 @@ function scanScript(fileName: string, source: string, offset: number, text: stri
             report('input-errors', ...at(node));
           } else if (isEquality(node.operator)) {
             const sides = [node.left, node.right];
-            if (readsCommitState && sides.some((side) => isLiteral(side, 'failed'))) {
+            if (readsCommitState && related && sides.some((side) => isLiteral(side, 'failed'))) {
               report('render-errors', ...at(node));
             } else if (
+              importsGlyph &&
               sides.some((side) => isLiteral(side, 0)) &&
               sides.some(
                 (side) =>
@@ -489,8 +663,21 @@ function scanScript(fileName: string, source: string, offset: number, text: stri
           }
           break;
         }
+        case 'ObjectExpression': {
+          if (namesTextMaterial && declaresCreate(node)) reportMaterial(node);
+          break;
+        }
+        case 'SwitchCase': {
+          if (readsCommitState && related && node.test !== null && isLiteral(node.test, 'failed')) {
+            report('render-errors', ...at(node.test));
+          }
+          break;
+        }
         case 'Literal': {
-          if (usesGlyph && node.value === 'frame-rejected') report('render-errors', ...at(node));
+          if (typeof node.value !== 'string') break;
+          if (related && node.value === 'frame-rejected') report('render-errors', ...at(node));
+          // An import, a `new URL(...)` or a bundler copy rule that names one of the package's binaries.
+          else if (isGlyphSource(node.value) && /\.wasm(\?|$)/.test(node.value)) report('custom-wasm', ...at(node));
           break;
         }
         default:
@@ -501,57 +688,97 @@ function scanScript(fileName: string, source: string, offset: number, text: stri
 }
 
 /** A Vue single-file component: every script block as a script, and the removed bindings on Glyph's components. */
-function scanVue(fileName: string, text: string, report: Report): void {
-  let usesGlyph = false;
-  for (const block of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+function scanVue(fileName: string, text: string, context: FileContext, report: Report): void {
+  // Blocks start and end at the start of a line, so a `</script>` inside a string does not end one.
+  const blocks = [...text.matchAll(/^<script\b([^>]*)>([\s\S]*?)^<\/script>/gm)];
+  const usesGlyph = context.reachesGlyph || blocks.some((block) => (block[2] ?? '').includes(PACKAGE));
+  /** Tag names that are Glyph's components in this file: the exported names, their aliases, and kebab-case. */
+  const components = new Set(['Text', 'TextGroup']);
+  for (const block of blocks) {
     const [, attributes = '', source = ''] = block;
-    if (source.includes(PACKAGE)) usesGlyph = true;
     const language = /\blang=["']?(tsx|ts|jsx)/.exec(attributes)?.[1] ?? 'js';
-    scanScript(`${fileName}.${language}`, source, block.index + block[0].indexOf(source), text, report);
+    // One block's import makes the whole component a Glyph file.
+    scanScript(
+      `${fileName}.${language}`,
+      source,
+      block.index + block[0].indexOf('>') + 1,
+      text,
+      { ...context, reachesGlyph: usesGlyph },
+      report,
+    );
+    for (const imported of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@pmndrs\/glyph\/vue[^'"]*['"]/g)) {
+      for (const specifier of (imported[1] ?? '').split(',')) {
+        const alias = /^\s*(?:Text|TextGroup)\s+as\s+(\w+)\s*$/.exec(specifier)?.[1];
+        if (alias !== undefined) components.add(alias);
+      }
+    }
   }
   if (!usesGlyph) return;
-  for (const tag of text.matchAll(/<(?:Text|TextGroup|GlyphText)\b[^>]*>/g)) {
-    for (const binding of tag[0].matchAll(/\s(@error|v-on:error|:order|order)(?==)/g)) {
+  for (const name of [...components]) components.add(name.replace(/(?<=[a-z0-9])([A-Z])/g, '-$1').toLowerCase());
+  for (const tag of text.matchAll(/<([A-Za-z][\w-]*)\b[^>]*>/g)) {
+    if (!components.has(tag[1] ?? '')) continue;
+    for (const binding of tag[0].matchAll(/\s(@error|v-on:error|:order|v-bind:order|order)(?==)/g)) {
+      const name = binding[1] ?? '';
       const start = tag.index + binding.index + 1;
-      report(binding[1]!.endsWith('order') ? 'order' : 'render-errors', start, start + binding[1]!.length);
+      report(name.endsWith('order') ? 'order' : 'render-errors', start, start + name.length);
     }
   }
 }
 
-/** `glyph bake` scripts: the removed `--yes` flag, and a reminder that every font is rebaked. */
+/**
+ * `glyph bake` scripts: the removed `--yes` flag, and a reminder that every font is rebaked. The manifest is read
+ * as source, not through `JSON.parse`, so each script's value is edited where it stands, escapes included.
+ */
 function scanManifest(text: string, report: Report): void {
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(text);
-  } catch {
-    report('unparsed', 0, firstLine(text).length);
+  const bom = text.startsWith('﻿') ? 1 : 0;
+  const offset = bom - 1;
+  const parsed = parseSync('package.json.js', `(${text.slice(bom)})`, { sourceType: 'script' });
+  const [statement] = parsed.program.body;
+  const manifest = statement?.type === 'ExpressionStatement' ? unwrapParentheses(statement.expression) : undefined;
+  if (hasErrors(parsed) || manifest?.type !== 'ObjectExpression') {
+    report('unparsed', bom, bom + firstLine(text.slice(bom)).length);
     return;
   }
-  if (typeof manifest !== 'object' || manifest === null || !('scripts' in manifest)) return;
-  const { scripts } = manifest;
-  if (typeof scripts !== 'object' || scripts === null) return;
-  for (const [name, command] of Object.entries(scripts)) {
-    if (typeof command !== 'string' || !/\bglyph\s+bake\b/.test(command)) continue;
-    // Scripts are located by their key: the same command text can appear under two names.
-    const key = text.indexOf(JSON.stringify(name));
-    const start = text.indexOf(JSON.stringify(command).slice(1, -1), key);
-    if (key < 0 || start < 0) continue;
-    report('rebake-fonts', start, start + JSON.stringify(command).length - 2);
-    for (const flag of command.matchAll(/\s--yes\b/g)) {
-      const flagStart = start + JSON.stringify(command.slice(0, flag.index)).length - 2;
-      report('bake-yes', flagStart + 1, flagStart + flag[0].length, {
-        range: [flagStart, flagStart + flag[0].length],
-        replacement: '',
-      });
+  const scripts = manifest.properties.find(
+    (property) => property.type === 'Property' && property.key.type === 'Literal' && property.key.value === 'scripts',
+  );
+  if (scripts?.type !== 'Property' || scripts.value.type !== 'ObjectExpression') return;
+  for (const script of scripts.value.properties) {
+    if (script.type !== 'Property' || script.value.type !== 'Literal' || typeof script.value.value !== 'string') {
+      continue;
+    }
+    // The script as written, between its quotes. Offsets in it are offsets in the file.
+    const start = script.value.start + offset + 1;
+    const raw = text.slice(start, script.value.end + offset - 1);
+    let reported = false;
+    // One command of a chain at a time: a `--yes` after `&&` or before `glyph bake` belongs to something else.
+    for (const command of raw.matchAll(/[^&|;]+/g)) {
+      const bake = /\bglyph\s+bake\b/.exec(command[0]);
+      if (bake === null) continue;
+      if (!reported) report('rebake-fonts', start, start + raw.length);
+      reported = true;
+      const from = bake.index + bake[0].length;
+      for (const flag of command[0].slice(from).matchAll(/( *)--yes(?![\w-])/g)) {
+        const flagStart = start + command.index + from + flag.index;
+        const end = flagStart + flag[0].length;
+        report('bake-yes', flagStart + (flag[1] ?? '').length, end, { range: [flagStart, end], replacement: '' });
+      }
     }
   }
 }
 
-function* projectFiles(directory: string): Generator<string> {
-  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+function* projectFiles(directory: string, unreadable: (directory: string) => void): Generator<string> {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    unreadable(directory);
+    return;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (!entry.name.startsWith('.') && !SKIPPED_DIRECTORIES.has(entry.name)) yield* projectFiles(path);
+      if (!entry.name.startsWith('.') && !SKIPPED_DIRECTORIES.has(entry.name)) yield* projectFiles(path, unreadable);
     } else if (entry.isFile()) {
       if (entry.name === 'package.json') yield path;
       else if (SOURCE_EXTENSIONS.has(extname(entry.name)) && !/\.d\.[cm]?ts$/.test(entry.name)) yield path;
@@ -559,16 +786,101 @@ function* projectFiles(directory: string): Generator<string> {
   }
 }
 
+/** The file's text, or `undefined` when it cannot be read or is not UTF-8 (rewriting it would corrupt it). */
+function readUtf8(fileName: string): string | undefined {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(fileName));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The files that import the package or reach a file that does through relative imports. A helper module that wraps
+ * Glyph makes its callers Glyph files too, even though they never name the package.
+ */
+function glyphReach(files: readonly SourceFile[]): ReadonlySet<string> {
+  const known = new Set(files.map((file) => file.fileName));
+  const importers = new Map<string, string[]>();
+  const reached = new Set<string>();
+  for (const { fileName, text } of files) {
+    if (text === undefined || fileName.endsWith('package.json')) continue;
+    for (const match of text.matchAll(SPECIFIER)) {
+      const specifier = match[2] ?? '';
+      if (isGlyphSource(specifier)) reached.add(fileName);
+      else if (specifier.startsWith('.')) {
+        const target = resolveRelative(fileName, specifier, known);
+        if (target !== undefined) importers.set(target, [...(importers.get(target) ?? []), fileName]);
+      }
+    }
+  }
+  const pending = [...reached];
+  for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+    for (const importer of importers.get(file) ?? []) {
+      if (reached.has(importer)) continue;
+      reached.add(importer);
+      pending.push(importer);
+    }
+  }
+  return reached;
+}
+
+/** The project file a relative specifier names, trying the extensions and index files bundlers accept. */
+function resolveRelative(importer: string, specifier: string, known: ReadonlySet<string>): string | undefined {
+  const base = resolve(dirname(importer), specifier);
+  const stem = base.replace(/\.[cm]?jsx?$/, '');
+  const candidates = [base];
+  for (const extension of SOURCE_EXTENSIONS) candidates.push(stem + extension, join(base, `index${extension}`));
+  return candidates.find((candidate) => known.has(candidate));
+}
+
+/** Applies edits from the end of the text backwards. An edit that overlaps an earlier-applied one is dropped. */
 function applyEdits(text: string, edits: readonly Edit[]): string {
   let result = text;
-  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
+  let limit = text.length;
+  for (const edit of [...edits].sort((a, b) => b.start - a.start || b.end - a.end)) {
+    if (edit.end > limit) continue;
     result = result.slice(0, edit.start) + edit.replacement + result.slice(edit.end);
+    limit = edit.start;
   }
   return result;
 }
 
+function relativePath(root: string, path: string): string {
+  return relative(root, path).split(sep).join('/') || '.';
+}
+
+function hasErrors(parsed: { readonly errors: readonly { readonly severity: string }[] }): boolean {
+  return parsed.errors.some((error) => error.severity === 'Error');
+}
+
 function isGlyphSource(source: string): boolean {
   return source === PACKAGE || source.startsWith(`${PACKAGE}/`);
+}
+
+function isGlyphLiteral(node: Node): boolean {
+  return node.type === 'Literal' && typeof node.value === 'string' && isGlyphSource(node.value);
+}
+
+/** The exported name of an import or export specifier, which is an identifier or a string. */
+function moduleExportName(name: Node): string {
+  if (name.type === 'Identifier') return name.name;
+  return name.type === 'Literal' && typeof name.value === 'string' ? name.value : '';
+}
+
+/** Whether `node` is an object literal with a `create` member: a 0.1 `ThreeTextMaterial` written by hand. */
+function declaresCreate(node: Node): boolean {
+  return (
+    node.type === 'ObjectExpression' &&
+    node.properties.some(
+      (property) =>
+        property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === 'create',
+    )
+  );
+}
+
+function unwrapParentheses(node: Node): Node {
+  return node.type === 'ParenthesizedExpression' ? unwrapParentheses(node.expression) : node;
 }
 
 function isEquality(operator: string): boolean {

@@ -127,6 +127,11 @@ function runMigrateCommand(argv: readonly string[], io: CliIo): number {
     io.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : formatMigrationReport(report));
     return 0;
   } catch (error) {
+    // The one failure a caller causes is a root that is not a directory; it needs the message, not a stack.
+    if (error instanceof TypeError) {
+      io.stderr.write(`${error.message}\n\n${migrateUsage()}`);
+      return 2;
+    }
     writeFailure(io, error);
     return 1;
   }
@@ -933,13 +938,17 @@ function migrateUsage(): string {
 
 Move a project from @pmndrs/glyph 0.1 to 0.2. Install 0.2 first, then run this in the
 project. It reads JavaScript, TypeScript, JSX, Vue files and package.json scripts under
-the directory (default: the current one), skipping node_modules, build output and
-dot-directories. Without --write it changes nothing.
+the directory (default: the current one). It skips dot-directories and directories
+named node_modules, dist, build, out or coverage. Without --write it changes nothing.
+With --write it scans every file first, then writes; read the diff before you commit.
+It exits 0 when the scan completes, whatever it finds.
 
 Each finding is one of:
-  fix      A rename or deletion with no decision in it. --write applies it.
+  fix      A rename or deletion with no decision in it. --write applies it. A rename
+           is a fix only in a file that imports the package or builds on one that does.
   review   A removed or changed API whose replacement depends on the application.
            The finding names the file, line, what to do and the guide section.
+           A file that is not UTF-8 or does not parse is a review and is never written.
 
 Options:
   --write   Apply every fix
