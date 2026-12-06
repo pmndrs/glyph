@@ -59,7 +59,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - Empty and newline-only text have lines: `""`, `"\n"` and `"\n\n"` measure 1, 2 and 3 lines (they had none), and an empty paragraph reports a known, empty ink box. Code that treated `lineCount === 0` as empty must test the text instead.
 - Line breaks after opening quotation marks follow UAX #14 rule LB15a.
 - An ellipsis sits at the end side of a right-to-left line, an ellipsis line fits its slot, and right-to-left lines fill exclusion slots in reading order.
-- The shaper no longer applies Apple Advanced Typography tables (`morx`, `kerx`, `trak`, `ankr`, `feat`). A font shapes through its OpenType `GSUB` and `GPOS` tables and its legacy `kern` table. The OpenType `rand` feature no longer selects random alternates.
+- The OpenType `rand` feature no longer selects random alternates; a font with a `rand` lookup shapes as it does with `rand` off.
 
 ### Added
 
