@@ -499,6 +499,28 @@ test('a discovery bake refuses malformed and shaping-floor selections before it 
   assert.match(mixed.stderr, /^direct font options cannot be mixed with project discovery\n/);
 });
 
+test('layout feature tokens are refused before discovery, whatever the project declares', async (t) => {
+  const empty = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-none-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const floor = captureIo();
+  assert.equal(await runCli(['bake', '--project-root', empty, '--layout-features', '-mark'], floor.io), 1);
+  assert.equal(
+    floor.stderr(),
+    "INVALID_SELECTION: layout feature 'mark' is required for correct script shaping and cannot be removed\n",
+  );
+  assert.equal(floor.stdout(), '');
+  await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['-mark'] }), {
+    name: 'FontBakeError',
+    reason: 'INVALID_SELECTION',
+  });
+  await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', 'tnumx'] }), {
+    name: 'TypeError',
+    message: /^layoutFeatures token 1 must be .*; got "tnumx"$/,
+  });
+  // Tokens a font could have are accepted: with no font declared, the bake writes nothing.
+  assert.deepEqual((await bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', '-liga'] })).fonts, []);
+});
+
 /** Rewrites a GLB's JSON chunk without `PMNDRS_font.layoutFeatures`, as an artifact from before the record. */
 function withoutLayoutFeatures(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
