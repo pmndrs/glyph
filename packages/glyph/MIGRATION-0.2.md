@@ -3,7 +3,7 @@
 Glyph 0.2 is a breaking release with no compatibility aliases. Work through the sections in order: deploy the new
 binaries and rebake fonts, apply the renames, move error handling to where you render, then check the behaviour
 changes that apply to your application. The last sections are for code that implements a renderer against
-`@pmndrs/glyph/core` or the shader subpaths, and for results that change without a code change. The
+`@pmndrs/glyph/core` or the shader subpaths, and for results that change without a change to your code. The
 [changelog](./CHANGELOG.md) lists every change.
 
 ## Deploy custom Wasm with the matching JavaScript
@@ -88,6 +88,14 @@ Sans CJK) keeps every feature and reports a `LAYOUT_FEATURES_KEPT` warning. Ever
 glyph, so a `--unicodes` subset draws the font's box for a missing character (it drew nothing) and grows by that glyph's
 rasters.
 
+`--layout-features` is a direct-bake option. A discovery bake (`glyph bake` with no `--input`) has no equivalent:
+`glyph bake --project-root . --layout-features smcp` fails with `direct font options cannot be mixed with project
+discovery`, `glyph.fontFace()` has no layout-feature setting, and discovery always keeps the default set. For a font
+whose text enables a discretionary feature, bake it directly to its own `.font.glb` with `--input`, `--output` and
+`--layout-features`, and name that file in `glyph.fontFace()`. Discovery skips a `glyph.fontFace()` whose source is a
+`.glb`, so it leaves that file alone. Do not bake directly over the file discovery writes for a `.ttf` or `.otf`
+source: the next discovery bake replaces it with the default set.
+
 `--unicodes` now works on CFF and CFF2 (`.otf`) fonts, which 0.1.0 could not rasterize as a subset. The subset holds only
 the glyphs its code points reach and numbers them from zero, as a TrueType subset does, so a glyph ID read from one bake
 of a font (`glyphs().glyphIds`, a raster `coverage.glyphIds` list) does not name the same glyph in another bake of it.
@@ -107,30 +115,38 @@ npx glyph migrate --write  # apply the mechanical rewrites
 npx glyph migrate --json   # the same report as data, for scripts and coding agents
 ```
 
-It reads the JavaScript, TypeScript, JSX and Vue files and the `package.json` scripts under the directory you give it
-(default: the current one). It skips dot-directories and directories named `node_modules`, `dist`, `build`, `out` or
-`coverage`. It needs no `tsconfig.json`, no type information and no Glyph source checkout. Every finding names a file,
-line and column, says what to do, and links the section of this guide that covers it:
+It reads the JavaScript, TypeScript, JSX and Vue files, the expressions in Vue templates included, and the
+`package.json` scripts under the directory you give it (default: the current one). It skips dot-directories and
+directories named `node_modules`, `dist`, `build`, `out` or `coverage`. It needs no `tsconfig.json`, no type information
+and no Glyph source checkout. Every finding names a file, line and column, says what to do, and links the section of
+this guide that covers it:
 
 - **fix**: a rename or deletion with no decision in it. `--write` applies these: `withGlyphs` to `readGlyphs`,
   `breakApart()` to `split()`, the `order` prop on React `<Text>`, and `--yes` in `glyph bake` scripts.
-- **review**: a removed or changed API whose replacement depends on the application, such as an `onError` handler, a
-  `caretAt` call, a `ThreeTextMaterial` literal or a `glyph.init({ wasm })`. The command points at each one; you or
-  your agent rewrite it by following the linked section.
+- **review**: a removed or changed API whose replacement depends on the application, such as an `onError` handler in
+  any of its spellings (`:on-error`, `:onError`, `@error` and `v-bind="{ onError }"` in a Vue template), a `caretAt`
+  call, a `ThreeTextMaterial` literal, a lone `{ create }` material literal in JavaScript, a `glyph.init({ wasm })`,
+  or a script or string that names one of the package's `.wasm` files. The command points at each one; you or your
+  agent rewrite it by following the linked section.
 
 `--write` scans every file before it writes one, so a failure leaves the project unchanged. Read the diff before you
 commit it. The command has no type information, so it limits what it rewrites:
 
 - A rename is a fix only in a file that imports `@pmndrs/glyph`, or that imports such a file through relative imports.
-  In any other file the same member name is a review.
+  A project module that re-exports the package is followed like the package. In any other file the same member name
+  is a review.
+- A rename in a Vue template and a destructured method (`const { withGlyphs } = text`) are always reviews.
 - A member the file declares itself (`withGlyphs() { … }`) and a call on `this` are reviews, not fixes.
 - `--yes` is removed only from the `glyph bake` command it follows, not from another command in the same script.
 - A file that is not UTF-8 or does not parse is reported as `unparsed` and is never written.
 
-The command does not see a 0.1 name behind a computed key, in a string, or on a value that reaches the file through a
-package other than Glyph. It does not report reads of `text.error`. Finish with the typecheck and tests of the project.
-The report ends with a checklist of changes that have no single place in source: rebaking fonts, overflow, when layout
-runs, batching, and results that change. The command exits 0 when the scan completes, whatever it finds.
+The command does not see a 0.1 name behind a computed key, in a string, on a value that reaches the file through a
+package other than Glyph, or in a Vue `v-bind` of an object held in a variable. It reports a read of `.error` or
+`.onError` only when the same file shows that the receiver is a text, a group or a commit state; a read from a value
+it cannot identify is not reported. Finish with the typecheck and tests of the project. The report ends with a
+checklist of changes that have no single place in source: rebaking fonts, overflow, when layout runs, batching, and
+results that change. Its last item before "Verify", "Search for what this command cannot see", lists the 0.1 names to
+search for by hand. The command exits 0 when the scan completes, whatever it finds.
 
 With a coding agent, give it this and the path the report prints as `guidePath`:
 
@@ -243,9 +259,9 @@ logical Text-local, +X right and +Y down, anchor included.
 ## Catch failures where you render
 
 0.2 has no error callback and no per-text error read. Remove these, which no longer exist: `Text.onError`,
-`TextGroup.onError`, the React `<Text onError>` and `<TextGroup onError>` props, the Vue `error` event, `Text.error`,
-`TextGroup.error`, the `failed` status of `commitState()`, and `TextFrameError`, `TextFrameRejection`,
-`TextFrameSubject` and the `'frame-rejected'` error code.
+`TextGroup.onError`, the React `<Text onError>` and `<TextGroup onError>` props, the `onError` prop of the Vue `Text`
+and `TextGroup` (written `:on-error`, `:onError` or `@error`), `Text.error`, `TextGroup.error`, the `failed` status of
+`commitState()`, and `TextFrameError`, `TextFrameRejection`, `TextFrameSubject` and the `'frame-rejected'` error code.
 
 **A failure found while rendering is thrown from the render.** A paragraph the engine refused, a publication the
 renderer rejected, an engine restart, a fixed capacity exceeded and an exception from your own `onLayout` are thrown
@@ -288,8 +304,61 @@ canvas, the canvas unmounts. Wrap Text in `GlyphErrorBoundary`, from `@pmndrs/gl
 </Canvas>
 ```
 
-**Vue.** An invalid prop and a FontFace that fails to load reach Vue's error handling (`onErrorCaptured`,
-`app.config.errorHandler`) instead of the `error` event; the component keeps its previous value.
+**Vue.** Delete every `:on-error`, `:onError` and `@error` on `<Text>` and `<TextGroup>` by hand. 0.2 declares no
+such prop, so a leftover one still compiles, is passed through as an attribute, and is never called.
+
+An invalid prop and a FontFace that fails to load are thrown inside the canvas, and the component keeps its previous
+value. TresJS renders the children of `<TresCanvas>` through its own renderer, so only an `onErrorCaptured` in a
+component rendered inside the canvas receives these errors. An `onErrorCaptured` outside the canvas and
+`app.config.errorHandler` never see them. With no handler inside the canvas, a development build of Vue rethrows them
+as unhandled promise rejections and a production build only logs them to the console. Wrap the text in a component of
+your own:
+
+```vue
+<!-- GlyphErrors.vue -->
+<script setup lang="ts">
+import { onErrorCaptured } from 'vue';
+
+onErrorCaptured((error) => {
+  report(error);
+  return false; // handled here; otherwise Vue goes on to rethrow or log it
+});
+</script>
+
+<template>
+  <slot />
+</template>
+```
+
+```vue
+<TresCanvas>
+  <GlyphErrors>
+    <Text font="Inter">Hello</Text>
+  </GlyphErrors>
+</TresCanvas>
+```
+
+A failure found while rendering does not reach `onErrorCaptured`. TresJS calls `renderer.render()` from its own loop
+and does not catch what it throws: the error reaches the window's `error` event, and the loop schedules no further
+frame (TresJS 5.12). To report the failure and keep rendering, replace the render function from a component inside the
+canvas:
+
+```vue
+<script setup lang="ts">
+import { useLoop, useTres } from '@tresjs/core';
+
+const { renderer, scene, camera } = useTres();
+useLoop().render((notifySuccess) => {
+  if (camera.value === undefined) return;
+  try {
+    renderer.render(scene.value, camera.value);
+    notifySuccess();
+  } catch (error) {
+    report(error);
+  }
+});
+</script>
+```
 
 ## Expect layout when you read, not when you set
 
@@ -345,6 +414,10 @@ the default material assigns to `positionNode`) and `paragraphPosition` (the una
 right and +Y up); both are safe in a vertex or a fragment node. A displacement assigns `material.positionNode` from
 `position`.
 
+JavaScript has no type check to stop the 0.1 literal. 0.2 still accepts `{ create }` at run time and culls its draws
+with a `boundsPadding` of `0`, so a material that moves vertices can lose glyphs near the edges of the view without an
+error. Find each literal by searching for `create:` and build it with `defineTextMaterial`.
+
 ## Check fixed-height text against the new overflow rule
 
 `layout.overflow` applies when text does not fit a fixed `height` (in the last column with `columns`, or the last
@@ -352,19 +425,21 @@ region of a `flow`). Lines are judged by their line box, not their ink: a line t
 end fits, a line that starts inside the box and ends past it straddles the edge, and a line that starts at or below
 the block end is outside.
 
-| mode                  | 0.1.0 laid out and drew                                            | 0.2 lays out and draws                 |
-| --------------------- | ------------------------------------------------------------------ | -------------------------------------- |
-| `'visible'` (default) | lines that fit                                                     | lines that fit and the straddling line |
-| `'clip'`              | drew lines that fit; layout reads reported every line past the box | lines that fit                         |
-| `'ellipsis'`          | lines that fit, the last ending in an ellipsis                     | unchanged                              |
+| mode                  | 0.1.0 laid out and drew                                            | 0.2 lays out and draws                                                 |
+| --------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `'visible'` (default) | lines that fit                                                     | lines that fit and the straddling line                                 |
+| `'clip'`              | drew lines that fit; layout reads reported every line past the box | lines that fit                                                         |
+| `'ellipsis'`          | lines that fit, the last ending in an ellipsis                     | the same lines; the ellipsis line fits its slot, so it can end earlier |
 
-So a default paragraph with a fixed height now shows one more line, spilling over the box's edge, whenever its text
-does not fit. Use `overflow: 'clip'` to keep 0.1.0's drawing. If you read `measure().lines` or `glyphs()` of a
-`'clip'` paragraph to find the text past the box, measure it with an unconstrained `height` instead; no mode lays out
-lines wholly outside the box. `measure().overflowed` and `contentHeight` are unchanged. With an `at-most` height, the
-measured `height` follows the lines laid out: it can grow under `'visible'` (the straddling line, capped at the limit)
-and shrink under `'clip'` (no longer capped by lines past the box). Integrations that read `primitive.clip` or a draw's
-`clip` now always see `undefined`: no overflow mode draws outside its box, so nothing needs a clip boundary.
+So a default paragraph with a fixed height now shows one more line, spilling over the box's edge, whenever its text does
+not fit. Use `overflow: 'clip'` to keep 0.1.0's drawing. If you read `measure().lines` or `glyphs()` of a `'clip'`
+paragraph to find the text past the box, measure it with an unconstrained `height` instead; no mode lays out lines
+wholly outside the box. An `'ellipsis'` paragraph keeps the same lines, but its last line can keep fewer characters: see
+[Expect these results to change](#expect-these-results-to-change). `measure().overflowed` and `contentHeight` are
+unchanged. With an `at-most` height, the measured `height` follows the lines laid out: it can grow under `'visible'`
+(the straddling line, capped at the limit) and shrink under `'clip'` (no longer capped by lines past the box).
+Integrations that read `primitive.clip` or a draw's `clip` now always see `undefined`: no overflow mode draws outside
+its box, so nothing needs a clip boundary.
 
 ## Remove `order`
 
@@ -396,12 +471,18 @@ same either way. The integrations take that choice per handle, through `defineTh
 
 ## Read glyph counts and ink bounds after `measure()` deliberately
 
-`measure()` returns the same `ParagraphLayoutSummary` fields as before. A read that only needs the paragraph's box,
-lines and baselines no longer positions glyphs: `glyphCount`, `missingGlyphCount`, `inkBounds` and each line's
-`glyphStart`, `glyphCount` and `inkBounds` are computed the first time you read one of them. They describe the text as
-it was when `measure()` returned, even if you edit it before reading them. Reading them right after `measure()` can cost
-a second engine call the first time; once a text's caller reads them, its next `measure()` answers them in the same call,
-and a short single-line label always does. Read only the fields you use in hot paths such as a resize loop.
+`measure()` returns every `ParagraphLayoutSummary` field it returned in 0.1.0, but some of their values change. In
+0.1.0, until a read such as `glyphs()` had positioned the text's glyphs, `measure()` returned `inkBounds: undefined`
+and, for each line, `glyphStart: 0`, `glyphCount: 0` and `inkBounds: undefined`. In 0.2 those fields hold the ink
+boxes and glyph ranges from the first `measure()`. Code that read `inkBounds === undefined` or a line's
+`glyphCount === 0` as "not positioned yet" must stop relying on it.
+
+A read that only needs the paragraph's box, lines and baselines no longer positions glyphs: `glyphCount`,
+`missingGlyphCount`, `inkBounds` and each line's `glyphStart`, `glyphCount` and `inkBounds` are computed the first time
+you read one of them. They describe the text as it was when `measure()` returned, even if you edit it before reading
+them. Reading them right after `measure()` can cost a second engine call the first time; once a text's caller reads
+them, its next `measure()` answers them in the same call, and a short single-line label always does. Read only the
+fields you use in hot paths such as a resize loop.
 
 ## Move a React Three Fiber v10 application to 10.0.0-alpha.6
 
@@ -484,19 +565,31 @@ a `process` shim.
 
 ## Expect these results to change
 
-These need no code change, but tests or snapshots that pinned 0.1.0 output will move:
+0.2 produces these without a change to your code, so tests or snapshots that pinned 0.1.0 output will move. One of
+them does need a code change: a check for `lineCount === 0`, which empty text no longer satisfies.
 
 - Empty and newline-only text have lines: `""`, `"\n"` and `"\n\n"` measure 1, 2 and 3 lines (they had none), and an
   empty paragraph reports a known, empty ink box. Code that treated `lineCount === 0` as "empty" must test the text.
 - Word wrapping at boundaries that need local reshaping (Arabic, Devanagari, CJK, contextual Latin) keeps shaping
   context, so those line breaks, measurements and glyph positions differ from 0.1.0's incorrect output. Line breaks
   after opening quotation marks follow UAX #14 rule LB15a.
+- An ellipsis line fits its slot, so it can keep fewer characters than 0.1.0 kept. In a 160-unit-wide paragraph of
+  16 px Inter, the line 0.1.0 ended `jumps over the lazy…` now ends `jumps over the laz…`, and `measure()` reports
+  one glyph fewer.
 - An ellipsis sits at the end side of a right-to-left line, and right-to-left lines fill exclusion slots in reading
   order.
 - The OpenType `rand` feature no longer selects random alternates; a font with a `rand` lookup shapes as it does
   with `rand` off.
 - TypeGPU Bitmap text is filtered like `/three` Bitmap text, so a strike drawn off its pixel grid is no longer aliased.
 - Slug glyphs with a curve ending on a curve-page row end (16 glyphs of full Inter, 19 of Dancing Script) draw whole.
+- Text with a lone surrogate no longer throws `RangeError` when it is created or set. It lays out and draws U+FFFD in
+  place of each one, and `text.text` returns the string as assigned.
+- Fixed-height text lays out different lines under `overflow: 'visible'` and `'clip'`: the default shows one more
+  line, and `'clip'` reads report fewer. See
+  [the overflow rule](#check-fixed-height-text-against-the-new-overflow-rule).
+- `measure()` reports `inkBounds` and each line's `glyphStart`, `glyphCount` and `inkBounds` from the first read,
+  where 0.1.0 reported `undefined`, `0`, `0` and `undefined` until the glyphs had been positioned. See
+  [Read glyph counts and ink bounds](#read-glyph-counts-and-ink-bounds-after-measure-deliberately).
 
 ## Verify the migration
 
@@ -514,3 +607,33 @@ At minimum, verify:
 - custom materials that move vertices declare `boundsPadding` and stay visible at the screen edges;
 - fixed-height text under the default `overflow: 'visible'`;
 - outline absence errors and outline placement if the application uses `--outlines`.
+
+### Without a type checker
+
+A JavaScript project has no typecheck to find a 0.1 name that `glyph migrate` did not see, and 0.2 reports only some
+of them at run time. A removed export fails when the module is linked (Node:
+`SyntaxError: The requested module '@pmndrs/glyph/three' does not provide an export named 'TextFrameError'`), and a
+removed method throws when it is called (`TypeError: text.withGlyphs is not a function`). The others are accepted and
+do nothing. Search the source, templates and `package.json` scripts for the names that the report's "Search for what
+this command cannot see" item prints:
+
+| Search for                                                | In 0.2 it                                                 | Do this                                                                     |
+| --------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `withGlyphs`                                              | throws when called                                        | rename to `readGlyphs`                                                      |
+| `breakApart`                                              | throws when called                                        | rename to `split`, and index the result by its own `measurements`           |
+| `caretAt`, `caretForOffset`, `selectionRects`             | throws when called                                        | use `hitTest`, `caret` and `rangeRects`                                     |
+| `sourceIndex`                                             | reads `undefined`                                         | index the object `split()` returns by its own `measurements`                |
+| `onError`, `on-error`, `@error`                           | is accepted and never called                              | delete it and [catch where you render](#catch-failures-where-you-render)    |
+| `.error` on a text, a group or a commit state             | reads `undefined`                                         | delete the read                                                             |
+| `TextFrameError` and the `.rejection` read from one       | fails the import                                          | delete the import and the code that used it                                 |
+| `'failed'` compared with a `commitState()` status         | never matches                                             | delete the branch; a text that is not drawn as authored is `pending`        |
+| `'frame-rejected'` compared with an error code            | never matches                                             | delete the branch                                                           |
+| `order` in `createText`, `set` or a `<Text>`              | is accepted and ignored                                   | delete it                                                                   |
+| `lineCount` compared with `0`                             | is false for empty text, which has one line               | test the text                                                               |
+| `text-shaper.wasm` in a script, a config or a `new URL()` | must be the 0.2 file: `glyph.init()` rejects a 0.1 shaper | [deploy the 0.2 binaries](#deploy-custom-wasm-with-the-matching-javascript) |
+
+Three more have no name in that list. Search for `create:` to find a material literal, which 0.2 accepts and culls
+with no padding ([build it with `defineTextMaterial`](#build-custom-materials-with-definetextmaterial)); for
+`instanceof TypeError` and `instanceof RangeError` around `createText`, a setter or an update, which never match
+because the error is now a `GlyphInputError`; and for `--yes` after `glyph bake`, which fails with
+`Unknown argument: --yes`.
