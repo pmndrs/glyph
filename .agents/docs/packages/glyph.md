@@ -570,12 +570,19 @@ tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The rende
 `GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
 (`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
 bytes' fingerprint and the recorded dropped list. `--layout-features` is the one font option a discovery bake accepts:
-`bakeProject()` validates the tokens before discovery and applies them to every font it bakes, the CLI names each
-output whose font lacks an added tag, and a `glyph.fontFace()` declaration names no features itself. A discovery bake
-has no up-to-date check and no `--check`; it writes the bytes a direct bake of the same source, rasters and tokens
-writes, so the direct `--check` verifies a discovered font. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
+`bakeProject()` checks the tokens before discovery (`bakeableLayoutFeatures`: the grammar in TypeScript, the shaping
+floor by asking the baker to prepare no font, since the baker checks a selection before it reads one) and applies
+them to every font it bakes. Tokens `normalizeLayoutFeatures` returned are frozen and recognized by identity, so one
+request validates once. The CLI prints each font's notices after the report, with the output they are about, and a
+`glyph.fontFace()` declaration names no features itself. A per-font failure that carries no path is restated with
+the source font; the CLI learns of each written font through the package-private `internal/project-bake-observer.ts`,
+so the notices of fonts written before a failure are still printed. A discovery bake has no up-to-date check and no
+`--check`; it writes the bytes a direct bake of the same source, rasters and tokens writes, so the direct `--check`
+and `fontIsUpToDate()` verify a discovered font. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
 bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
-(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
+(`internal/bake-source.ts`). A direct bake that named one fails. A discovery bake that named layout features keeps
+the face whole too, because its tokens are the project's and the whole face carries every feature; that file is the
+one an unnamed bake writes, so a direct `--check` verifies it without `--layout-features`. A runtime raster for a full runtime bake rebuilds the
 prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
 `internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
