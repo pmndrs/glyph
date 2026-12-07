@@ -83,17 +83,33 @@ comma-separated
 tokens: `*` (first only) starts from every feature, `tag` or `+tag` adds, `-tag` removes. Features script shaping needs
 (`ccmp`, `locl`, `rvrn`, `mark`, `mkmk`, `curs`, `rlig`, `rclt`, the direction and complex-script features) cannot be
 removed. A tag the font never had is ignored and listed in the bake report, and `{ tag, value: 0 }` never throws.
-Fonts baked before this change carry no record of dropped features and never throw. Rebaked fonts are smaller where
-they used to carry alternates no text asked for. A full bake of a face too large for the subsetter to prepare (Noto
-Sans CJK) keeps every feature and reports a `LAYOUT_FEATURES_KEPT` warning. Every bake also keeps the font's `.notdef`
-glyph, so a `--unicodes` subset draws the font's box for a missing character (it drew nothing) and grows by that glyph's
-rasters.
+Fonts baked before this change carry no record of dropped features and never throw. Rebaked fonts are smaller where they
+used to carry alternates no text asked for. A full bake of a face too large for the subsetter to prepare (Noto Sans CJK)
+keeps every feature and reports a `LAYOUT_FEATURES_KEPT` warning; a direct bake of such a face that names
+`--layout-features` fails with `SUBSETTING_FAILED` unless `--unicodes` makes it small enough to prepare. Every bake also
+keeps the font's `.notdef` glyph, so a `--unicodes` subset draws the font's box for a missing character (it drew
+nothing) and grows by that glyph's rasters.
 
 A discovery bake (`glyph bake` with no `--input`) takes the same flag and keeps the named features in every font it
-bakes: `glyph bake --project-root . --layout-features tnum,zero`. A font that lacks a named tag is listed on stderr
-and the bake still succeeds. `glyph.fontFace()` has no layout-feature setting, so when fonts need different sets,
+bakes: `glyph bake --project-root . --layout-features tnum,zero`. The tokens are checked before discovery, so a
+malformed token (exit 2) or the removal of a feature script shaping needs (`INVALID_SELECTION`, exit 1) is refused
+whatever the project declares, and nothing is written. Each of these is one line on stderr, the first two ending
+with the baked file they are about, and the bake still succeeds:
+
+- a font that lacks a named tag: `--layout-features the font does not have, ignored: <tags> (<output>)`;
+- a font too large for the subsetter to prepare: `LAYOUT_FEATURES_KEPT: ... (<output>)`. It is kept whole, with every
+  feature and glyph, so the features the bake added are there and the ones it removed are too;
+- no font to bake (no declaration, or only `.glb` sources): `--layout-features applied to no font: ...`.
+
+A font the bake fails on is named in the failure line, `REASON: message (<source font>)`; fonts baked before it stay
+written and keep their lines. `glyph.fontFace()` has no layout-feature setting, so when fonts need different sets,
 bake those fonts with `--input`, `--output` and `--layout-features`, and name the resulting `.font.glb` in
 `glyph.fontFace()`; discovery skips a `glyph.fontFace()` whose source is a `.glb`.
+
+The features belong to the baked file, not to the declaration. A `glyph.fontFace()` whose source font is not replaced
+by its baked file and is baked in the browser instead keeps only the common set, so text that enables `smcp` works
+against the discovery-baked `.font.glb` and throws `GlyphInputError` against the runtime bake. Only a `loadFont`
+request with `runtimeBake` and `layoutFeatures` names features for a runtime bake.
 
 `--unicodes` now works on CFF and CFF2 (`.otf`) fonts, which 0.1.0 could not rasterize as a subset. The subset holds only
 the glyphs its code points reach and numbers them from zero, as a TrueType subset does, so a glyph ID read from one bake
