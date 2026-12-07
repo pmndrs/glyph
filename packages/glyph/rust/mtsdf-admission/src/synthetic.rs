@@ -1,5 +1,6 @@
-//! Outlines that reproduce, one each, the geometry the kernel has got wrong, framed as the baker
-//! frames a glyph (64 texels per em, an 8-texel range) and held to the fill of their outline.
+//! Outlines that hold, one each, a way of drawing a fill that the kernel has got wrong or that
+//! reducing an outline to its boundary has to get right, framed as the baker frames a glyph
+//! (64 texels per em, an 8-texel range) and held to the fill of their outline.
 //!
 //! Font files are not needed for these: the defect is a property of the outline, and an outline
 //! written out here cannot drift with a font release.
@@ -198,6 +199,80 @@ const MANROPE_BOLD_THREE: &[OutlineCommand] = &[
     Close,
 ];
 
+/// Two boxes apart, drawn opposite ways round: both are filled, with the fill on the left of one
+/// and on the right of the other. Mirrored components come out this way.
+const OPPOSITE_BOXES: &[OutlineCommand] = &[
+    Move(100.0, 100.0),
+    Line(100.0, 700.0),
+    Line(400.0, 700.0),
+    Line(400.0, 100.0),
+    Close,
+    Move(600.0, 100.0),
+    Line(900.0, 100.0),
+    Line(900.0, 700.0),
+    Line(600.0, 700.0),
+    Close,
+];
+
+/// A box inside a box, drawn the same way round: the inner one lies wholly inside the fill.
+const BOX_IN_FILL: &[OutlineCommand] = &[
+    Move(100.0, 100.0),
+    Line(100.0, 700.0),
+    Line(900.0, 700.0),
+    Line(900.0, 100.0),
+    Close,
+    Move(300.0, 300.0),
+    Line(300.0, 500.0),
+    Line(700.0, 500.0),
+    Line(700.0, 300.0),
+    Close,
+];
+
+/// A box drawn twice.
+const BOX_TWICE: &[OutlineCommand] = &[
+    Move(100.0, 100.0),
+    Line(100.0, 700.0),
+    Line(900.0, 700.0),
+    Line(900.0, 100.0),
+    Close,
+    Move(900.0, 700.0),
+    Line(900.0, 100.0),
+    Line(100.0, 100.0),
+    Line(100.0, 700.0),
+    Close,
+];
+
+/// A box whose outline holds edges that enclose nothing, as icon fonts export them: a line of
+/// no length, a curve that runs out along its own line and back, and a hairline contour of two
+/// lines over each other.
+const BOX_WITH_SPIKES: &[OutlineCommand] = &[
+    Move(100.0, 100.0),
+    Line(100.0, 700.0),
+    Line(100.0, 700.0),
+    Quad(80.0, 700.0, 500.0, 700.0),
+    Line(900.0, 700.0),
+    Line(900.0, 100.0),
+    Close,
+    Move(300.0, 400.0),
+    Line(700.0, 380.0),
+    Close,
+];
+
+/// Two blades that share both tips and cross once just beside the lower one, which leaves a
+/// lens between them a hundredth of a unit wide. Amiri's ligatures meet this way.
+const CROSSING_BESIDE_A_SHARED_VERTEX: &[OutlineCommand] = &[
+    Move(500.0, 100.0),
+    Quad(100.0, 400.0, 500.0, 700.0),
+    Quad(560.0, 400.0, 501.0, 100.5),
+    Quad(500.5, 100.0, 500.0, 100.0),
+    Close,
+    Move(500.0, 100.0),
+    Quad(500.5, 100.2, 501.0, 100.5),
+    Quad(900.0, 400.0, 500.0, 700.0),
+    Quad(440.0, 400.0, 500.0, 100.0),
+    Close,
+];
+
 static SYNTHETIC_OUTLINES: &[SyntheticOutline] = &[
     outline("self-crossing-junction", 1_000.0, SELF_CROSSING_JUNCTION),
     outline("counter-turning-loop", 1_000.0, COUNTER_TURNING_LOOP),
@@ -207,6 +282,15 @@ static SYNTHETIC_OUTLINES: &[SyntheticOutline] = &[
     outline("collinear-overlap", 1_000.0, COLLINEAR_OVERLAP),
     outline("cubic-loop", 1_000.0, CUBIC_LOOP),
     outline("cubic-loop-in-fill", 1_000.0, CUBIC_LOOP_IN_FILL),
+    outline("opposite-boxes", 1_000.0, OPPOSITE_BOXES),
+    outline("box-in-fill", 1_000.0, BOX_IN_FILL),
+    outline("box-twice", 1_000.0, BOX_TWICE),
+    outline("box-with-spikes", 1_000.0, BOX_WITH_SPIKES),
+    outline(
+        "crossing-beside-a-shared-vertex",
+        1_000.0,
+        CROSSING_BESIDE_A_SHARED_VERTEX,
+    ),
     outline("manrope-bold-two", 2_000.0, MANROPE_BOLD_TWO),
     outline("manrope-bold-three", 2_000.0, MANROPE_BOLD_THREE),
 ];

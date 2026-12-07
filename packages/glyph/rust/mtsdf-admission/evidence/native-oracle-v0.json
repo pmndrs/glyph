@@ -134,7 +134,7 @@
       ],
       "shapeDescription": "{ 100, 200; 100, 800; 600, 800; 600, 200; # } { 400, 100; 400, 700; 900, 700; 900, 100; # } ",
       "overlaps": true,
-      "candidateSha256": "4a3232b1b7b6c19a8bd44653fcb4bfc6c5f82edf34eaeef25afb1d1498bcbf82",
+      "candidateSha256": "d9b7d41079dd56aa0767b1c57c91d1fe2ab7c3801430bc43181059f73291f2b1",
       "groundTruth": {
         "median": {
           "regions": 0,
@@ -164,7 +164,7 @@
       ],
       "shapeDescription": "{ 100, 100; 900, 900; 100, 900; 900, 100; # } ",
       "overlaps": true,
-      "candidateSha256": "8e2f166b8f5a75b8bdb80b5c2154cb2012b10c55493a1749d91fb2c3c57df937",
+      "candidateSha256": "5b148f89e4f6ae77a1da401529d397daf2e5a2a70361748c941bf9911d77255c",
       "groundTruth": {
         "median": {
           "regions": 0,

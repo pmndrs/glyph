@@ -489,20 +489,11 @@ mod tests {
         }
     }
 
-    /// Synthetic outlines the kernel does not reconstruct yet. An outline leaves this list in
-    /// the change that fixes it; none may join it.
-    const KNOWN_DEFECTS: &[&str] = &["abutting-boxes", "collinear-overlap", "cubic-loop-in-fill"];
-
     #[test]
     fn every_synthetic_outline_reconstructs_the_fill_of_its_outline() {
         for outline in synthetic_outlines() {
             let agreement = outline.agreement().expect("valid synthetic outline");
-            assert_eq!(
-                agreement.holds(TOLERANCE),
-                !KNOWN_DEFECTS.contains(&outline.id),
-                "{}: {agreement:?}",
-                outline.id
-            );
+            assert!(agreement.holds(TOLERANCE), "{}: {agreement:?}", outline.id);
         }
     }
 

@@ -87,10 +87,8 @@ impl Distance4 {
 }
 
 fn resolve(edges: &EdgeSoa, full_distance_range: f32, contours: &[ContourDistance]) -> Distance4 {
-    // Winding-only contours trail the ones that bound the fill.
-    let bounding = &contours[..edges.distance_contours];
-    let windings = &edges.contour_windings[..edges.distance_contours];
-    let Some((&first, remaining)) = bounding.split_first() else {
+    let windings = &edges.contour_windings;
+    let Some((&first, remaining)) = contours.split_first() else {
         return Distance4 { lanes: [0.0; 4] };
     };
     let mut shape = first;
@@ -103,7 +101,7 @@ fn resolve(edges: &EdgeSoa, full_distance_range: f32, contours: &[ContourDistanc
         classify_contour(distance, windings[index + 1], &mut inner, &mut outer);
     }
 
-    let mut signed = resolve_overlaps(shape, inner, outer, bounding, windings).signed();
+    let mut signed = resolve_overlaps(shape, inner, outer, contours, windings).signed();
     let filled = contours
         .iter()
         .map(|contour| contour.point_winding)
@@ -1116,7 +1114,7 @@ mod tests {
         let mut edges = EdgeSoa::default();
         let contour = 0..outline.len();
         edges
-            .populate(&outline, core::slice::from_ref(&contour), 0)
+            .populate(&outline, core::slice::from_ref(&contour))
             .unwrap();
         let mut contours = [ContourDistance::default()];
 
@@ -1206,7 +1204,7 @@ mod tests {
         let mut edges = EdgeSoa::default();
         let contour = 0..outline.len();
         edges
-            .populate(&outline, core::slice::from_ref(&contour), 0)
+            .populate(&outline, core::slice::from_ref(&contour))
             .unwrap();
         let points = [
             Point::new(-0.25, 0.5),

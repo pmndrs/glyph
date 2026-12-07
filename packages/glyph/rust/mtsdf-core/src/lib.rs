@@ -16,7 +16,7 @@ pub use outline::{Bounds, OutlineSink, OutlineSource};
 
 use crate::{
     color::color_edges,
-    crossing::{CrossingScratch, cut_interior_crossings},
+    crossing::{CrossingScratch, trace_fill_boundary},
     distance::{ContourDistance, Distance4},
     error_correction::{
         correct_interpolation_artifacts, mark_protected_corners, mark_protected_edges,
@@ -212,7 +212,7 @@ impl MtsdfGenerator {
         let mut sink = OutlineSink::new(&mut self.scratch.input, self.limits.max_edges);
         source.emit(&mut sink).map_err(ReadOutlineError::Source)?;
         sink.finish().map_err(map_build_failure)?;
-        cut_interior_crossings(
+        trace_fill_boundary(
             &mut self.scratch.input,
             &mut self.scratch.crossing,
             units_per_em,
@@ -236,11 +236,7 @@ impl MtsdfGenerator {
         }
         self.scratch
             .hot_edges
-            .populate(
-                &self.scratch.colored_edges,
-                &self.scratch.colored_contours,
-                self.scratch.input.winding_only_contours,
-            )
+            .populate(&self.scratch.colored_edges, &self.scratch.colored_contours)
             .map_err(map_build_failure)?;
 
         Ok(GlyphOutline {

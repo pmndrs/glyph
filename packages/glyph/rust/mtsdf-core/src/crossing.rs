@@ -1,16 +1,15 @@
-//! Cuts an outline where its strands cross inside the fill.
+//! Reduces an outline to the boundary of its non-zero fill.
 //!
-//! The distance kernel treats every edge as a boundary between inside and outside. Around a
-//! point where two strands cross, whether of one contour or of two, the winding numbers of the
-//! four sectors are `m - 1`, `m`, `m + 1`, `m`, with `m` on the two flanks. When `m` is zero all
-//! four half-edges bound the non-zero fill and the kernel is right as it stands. Otherwise two
-//! of them separate filled from filled: the kernel still measures distance to them, and the
-//! reconstruction pinches or opens beside the crossing.
+//! The distance kernel treats every edge as a boundary between inside and outside. An outline
+//! is allowed to say more than that: contours overlap, cross themselves, lie on one another,
+//! and all of it is filled by winding number. Wherever a stretch of the outline has the fill on
+//! both sides, the kernel still measures distance to it, and the reconstruction pinches or opens
+//! beside it.
 //!
-//! Cutting at such a crossing and swapping the continuations yields closed loops whose winding
-//! numbers sum to the original's, so the non-zero fill is the same whichever crossings are cut.
-//! What cutting changes is what the loops are to the fill: once every such crossing is cut, no
-//! loop bounds the fill in one place and lies inside it in another.
+//! This pass splits the outline at every point where two of its strands meet, keeps the
+//! stretches that have the fill on exactly one side, and joins them into loops that run with
+//! the fill on their right, which is the side the kernel measures as inside. An outline that
+//! is already such a boundary is left as drawn.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -24,19 +23,24 @@ use crate::{
     outline::{BuildFailure, Edge, OutlineStorage},
 };
 
-const NO_PIECE: u32 = u32::MAX;
+const NO_NODE: u32 = u32::MAX;
+/// Start of a run that repeats an earlier one.
+const DUPLICATE: u32 = u32::MAX - 1;
 const VISITED: u32 = u32::MAX;
+const UNCLAIMED: u32 = u32::MAX - 1;
 /// Box-pair visits spent on one edge pair before the search gives up on it. Transversal pairs
-/// need a few dozen; only edges that run along each other reach the bound.
+/// need a few dozen; only curves that run along each other reach the bound.
 const SEARCH_BUDGET: u32 = 2_048;
 /// A cubic and a cubic meet in at most nine points.
 const MAX_PAIR_CROSSINGS: usize = 9;
 const POLISH_STEPS: usize = 8;
 /// Sine of the smallest angle between two tangents at which Newton iteration finds their root.
 const MIN_CROSSING_SINE: f64 = 1.0e-4;
-/// Sine of the smallest angle between two sampled directions that are told apart. The samples
-/// are exact to a few units in the last place of an `f64`.
+/// Sine of the smallest angle between two straight edges that are not parallel.
 const MIN_RAY_SINE: f64 = 1.0e-9;
+/// Parameter span inside which two cuts at one point are one cut. A cubic that passes twice
+/// through a point does so farther apart than this.
+const SAME_CUT: f32 = 1.0 / 4_096.0;
 
 type Curve = [F64Point; 4];
 
@@ -48,10 +52,14 @@ struct Tolerance {
     /// Residual below which two curve points are the same point, and the distance from an edge
     /// endpoint inside which a strand passes through the outline's own vertex.
     coincident: f64,
-    /// How far from a curve the fill beside it is sampled.
+    /// How far from a curve the fill beside it is sampled: nearer than any sliver that
+    /// single-precision coordinates can describe is wide.
     beside: f64,
-    /// How far from a crossing its strands and flanks are sampled: far enough for a strand
-    /// that arrives along another to have left it, near enough to meet nothing else.
+    /// How near a ray a vertex may lie before the edges that meet there can no longer be
+    /// counted across it.
+    on_ray: f64,
+    /// How far from a node the directions of the pieces that meet there are sampled: far
+    /// enough for a piece that leaves along another to have left it.
     reach: f64,
 }
 
@@ -61,45 +69,36 @@ impl Tolerance {
         Self {
             leaf: em / 1_048_576.0,
             coincident: em / 16_777_216.0,
-            beside: em / 65_536.0,
+            beside: em / 4_194_304.0,
+            on_ray: em / 68_719_476_736.0,
             reach: em / 4_096.0,
         }
     }
 }
 
-/// Where a strand passes a crossing: inside `edge` at `parameter`, or, when `parameter` is
-/// `VERTEX`, through the vertex that ends `edge`.
-#[derive(Clone, Copy, PartialEq)]
-struct Passage {
-    edge: u32,
-    parameter: f32,
-}
-
-const VERTEX: f32 = 1.0;
-
+/// A point inside `edge` where another strand meets it.
 #[derive(Clone, Copy)]
 struct Cut {
-    passage: Passage,
-    node: u32,
-}
-
-/// One crossing between filled flanks: the point both strands pass through and the piece that
-/// arrives there along each of them.
-#[derive(Clone, Copy)]
-struct Node {
+    edge: u32,
+    parameter: f32,
     point: Point,
-    passages: [Passage; 2],
-    arrivals: [u32; 2],
-    /// Both strands belong to one contour.
-    within_contour: bool,
-    /// Another node already takes one of this node's passages, so it stays a crossing.
-    dropped: bool,
 }
 
+/// Where a piece lies on the edge it was split from.
 #[derive(Clone, Copy)]
-struct Piece {
-    edge: Edge,
-    arrives_at_node: bool,
+struct Span {
+    edge: u32,
+    from: f32,
+    to: f32,
+}
+
+/// Consecutive kept pieces between two nodes, or a whole contour that meets nothing.
+#[derive(Clone)]
+struct Run {
+    pieces: Range<usize>,
+    /// Node the run leaves, `NO_NODE` for a whole contour, `DUPLICATE` for a repeated run.
+    start: u32,
+    end: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -117,290 +116,381 @@ struct EdgeBox {
     max_y: f32,
 }
 
-/// Which crossings a rewrite cuts.
-#[derive(Clone, Copy, PartialEq)]
-enum Scope {
-    /// Every crossing, which makes the outline the boundary of its fill.
-    Outline,
-    /// Crossings of a contour with itself, which leaves contours overlapping one another.
-    Contour,
-}
-
-/// What a loop is to the non-zero fill.
-#[derive(Clone, Copy, PartialEq)]
-enum LoopSide {
-    /// The fill lies on one side along the whole loop.
-    Boundary,
-    /// The fill lies on both sides along the whole loop.
-    Enclosed,
-    /// Some pieces bound the fill and some do not, or a sample could not be decided.
-    Mixed,
+/// Which side of a stretch of outline the fill lies on.
+enum FillSide {
+    Left,
+    Right,
+    /// Both sides or neither: the stretch bounds nothing.
+    Neither,
 }
 
 #[derive(Default)]
 pub(crate) struct CrossingScratch {
     boxes: Vec<EdgeBox>,
     order: Vec<u32>,
-    /// Contour of every edge.
-    owners: Vec<u32>,
-    cuts: Vec<Cut>,
-    cut_order: Vec<u32>,
-    sorted_cuts: Vec<Cut>,
     keys: Vec<f64>,
-    nodes: Vec<Node>,
-    pieces: Vec<Piece>,
-    /// The piece that follows each piece; `VISITED` once a walk has taken it.
+    cuts: Vec<Cut>,
+    /// The outline split at its cuts, contour by contour.
+    pieces: Vec<Edge>,
+    spans: Vec<Span>,
+    piece_contours: Vec<Range<usize>>,
+    /// Node at the start of every piece: the pieces that start at one point share it. A point
+    /// where one piece starts is a plain vertex and has `NO_NODE`.
+    nodes: Vec<u32>,
+    kept: Vec<Edge>,
+    runs: Vec<Run>,
+    /// The run that follows each run; `VISITED` once a walk has taken it.
     successors: Vec<u32>,
-    walk: Vec<Edge>,
+    /// The run each run follows, to see that no run is followed twice.
+    predecessors: Vec<u32>,
     edges: Vec<Edge>,
     contours: Vec<Range<usize>>,
-    enclosed_edges: Vec<Edge>,
-    enclosed_contours: Vec<Range<usize>>,
 }
 
-/// Rewrites `storage` so that no two strands cross between filled flanks.
+/// Rewrites `storage` as the boundary of its non-zero fill.
 ///
-/// At every such crossing the two strands swap continuations. That keeps their directions, and
-/// so the winding number of every point, and leaves loops that touch where they used to cross.
-/// When every crossing of the outline is cut, each loop has the fill on one side along its
-/// whole length or on both. The first kind is the boundary of the fill. The second kind moves
-/// to the end of the outline as winding-only contours: they still count toward the non-zero
-/// fill, but bound nothing a distance can be measured to.
+/// The outline is split wherever two strands meet: where they cross, where a vertex of one lies
+/// on the other, where straight edges share a stretch of one line, and where a cubic crosses
+/// itself. Between two such points the fill beside the outline does not change, so one sample
+/// on each side decides a whole stretch: fill on one side and it is boundary, on both or on
+/// neither and it is dropped. Of stretches that lie on one another, one is kept. What is kept is
+/// turned to run with the fill on its right and joined at every node to the next stretch
+/// counter-clockwise, which closes one loop around each filled region the node touches.
 ///
-/// A crossing that cannot be resolved, such as strands that run along each other, would leave a
-/// loop that bounds the fill in one place and not in another. The rewrite then cuts only where
-/// a contour crosses itself, and contours keep overlapping one another as drawn. An outline
-/// without a crossing between filled flanks, or one that cutting would take past `max_edges`,
-/// is left untouched.
-pub(crate) fn cut_interior_crossings(
+/// The outline is left as drawn when every stretch of it bounds the fill on the same side, and
+/// also when the result could not be trusted: two curves run along each other, a sample has a
+/// vertex on its ray both ways, the stretches do not join into closed loops, or splitting would
+/// pass `max_edges`.
+pub(crate) fn trace_fill_boundary(
     storage: &mut OutlineStorage,
     scratch: &mut CrossingScratch,
     units_per_em: f32,
     max_edges: usize,
 ) -> Result<(), BuildFailure> {
     let tolerance = Tolerance::new(units_per_em);
-    let mut resolved = find_cuts(storage, tolerance, scratch)?;
-    if scratch.cuts.is_empty() {
+    if !find_cuts(storage, tolerance, scratch)? {
         return Ok(());
     }
-    // Along the outline: by edge, then by parameter, which is at most one.
-    let cuts = &scratch.cuts;
-    scratch.cut_order.clear();
-    reserve(&mut scratch.cut_order, cuts.len())?;
-    scratch.cut_order.extend(0..cuts.len() as u32);
-    sort_by_key(&mut scratch.cut_order, &mut scratch.keys, |cut| {
-        let passage = cuts[cut as usize].passage;
-        f64::from(passage.edge) + f64::from(passage.parameter)
-    })?;
-    scratch.sorted_cuts.clear();
-    reserve(&mut scratch.sorted_cuts, cuts.len())?;
-    scratch
-        .sorted_cuts
-        .extend(scratch.cut_order.iter().map(|&cut| cuts[cut as usize]));
-    core::mem::swap(&mut scratch.cuts, &mut scratch.sorted_cuts);
-    resolved &= !drop_shared_passages(scratch);
-
-    let rewritten = (resolved && rewrite(storage, scratch, tolerance, max_edges, Scope::Outline)?)
-        || rewrite(storage, scratch, tolerance, max_edges, Scope::Contour)?;
-    if rewritten {
-        let visible_edges = scratch.edges.len();
-        scratch.edges.extend_from_slice(&scratch.enclosed_edges);
-        scratch.contours.extend(
-            scratch
-                .enclosed_contours
-                .iter()
-                .map(|contour| contour.start + visible_edges..contour.end + visible_edges),
-        );
-        storage.winding_only_contours = scratch.enclosed_contours.len();
+    split_at_cuts(storage, scratch)?;
+    if scratch.pieces.len() > max_edges {
+        return Ok(());
+    }
+    find_nodes(scratch)?;
+    if keep_boundary_runs(storage, scratch, tolerance)? && join_runs(scratch, tolerance)? {
         core::mem::swap(&mut storage.edges, &mut scratch.edges);
         core::mem::swap(&mut storage.contours, &mut scratch.contours);
     }
     Ok(())
 }
 
-/// Builds the loops left by cutting the nodes in `scope` into the scratch contours. Returns
-/// whether they are to replace the outline: within the edge limit, with something cut, and for
-/// `Scope::Outline` with no loop that is boundary in one place and enclosed in another.
-fn rewrite(
+/// Splits every edge at its cuts into `scratch.pieces`. Pieces that share a cut share its point
+/// exactly, which is what lets them be joined afterwards.
+fn split_at_cuts(
     storage: &OutlineStorage,
     scratch: &mut CrossingScratch,
-    tolerance: Tolerance,
-    max_edges: usize,
-    scope: Scope,
-) -> Result<bool, BuildFailure> {
-    let in_scope = |node: &Node| !node.dropped && (scope == Scope::Outline || node.within_contour);
-    let cut_nodes = scratch.nodes.iter().filter(|node| in_scope(node)).count();
-    // Each node cuts two strands, and a cut inside an edge adds one piece.
-    let piece_count = storage.edges.len() + 2 * cut_nodes;
-    if cut_nodes == 0 || piece_count > max_edges {
-        return Ok(false);
-    }
+) -> Result<(), BuildFailure> {
+    let cuts = &scratch.cuts;
+    scratch.order.clear();
+    reserve(&mut scratch.order, cuts.len())?;
+    scratch.order.extend(0..cuts.len() as u32);
+    // Along the outline: by edge, then by parameter, which is below one.
+    sort_by_key(&mut scratch.order, &mut scratch.keys, |cut| {
+        let cut = cuts[cut as usize];
+        f64::from(cut.edge) + f64::from(cut.parameter)
+    })?;
     scratch.pieces.clear();
-    scratch.successors.clear();
-    scratch.edges.clear();
-    scratch.contours.clear();
-    scratch.enclosed_edges.clear();
-    scratch.enclosed_contours.clear();
-    reserve(&mut scratch.pieces, piece_count)?;
-    reserve(&mut scratch.successors, piece_count)?;
-    reserve(&mut scratch.walk, piece_count)?;
-    reserve(&mut scratch.edges, piece_count)?;
-    reserve(&mut scratch.enclosed_edges, piece_count)?;
-    // A loop holds at least one piece.
-    reserve(&mut scratch.contours, piece_count)?;
-    reserve(&mut scratch.enclosed_contours, piece_count)?;
-    for node in &mut scratch.nodes {
-        node.arrivals = [NO_PIECE; 2];
-    }
-
+    scratch.spans.clear();
+    scratch.piece_contours.clear();
+    reserve(&mut scratch.pieces, storage.edges.len() + cuts.len())?;
+    reserve(&mut scratch.spans, storage.edges.len() + cuts.len())?;
+    reserve(&mut scratch.piece_contours, storage.contours.len())?;
     let mut next_cut = 0;
     for contour in &storage.contours {
         let first_piece = scratch.pieces.len();
         for edge_index in contour.clone() {
             let mut remaining = storage.edges[edge_index];
             let mut consumed = 0.0_f32;
-            let mut arrives_at_node = false;
-            while let Some(cut) = scratch.cuts.get(next_cut).copied()
-                && cut.passage.edge as usize == edge_index
+            while let Some(&cut) = scratch.order.get(next_cut)
+                && cuts[cut as usize].edge as usize == edge_index
             {
                 next_cut += 1;
-                let node = &mut scratch.nodes[cut.node as usize];
-                if !in_scope(node) {
+                let cut = cuts[cut as usize];
+                // A meeting at a vertex is found from each edge that ends there.
+                if (cut.point == remaining.start() && cut.parameter - consumed < SAME_CUT)
+                    || (cut.point == remaining.end() && 1.0 - cut.parameter < SAME_CUT)
+                {
                     continue;
                 }
-                let arrival = usize::from(node.arrivals[0] != NO_PIECE);
-                // `piece_count` is bounded by the edge limit, far below `u32::MAX`.
-                node.arrivals[arrival] = scratch.pieces.len() as u32;
-                if cut.passage.parameter == VERTEX {
-                    // The edge itself arrives; cuts are sorted, so this is its last one.
-                    arrives_at_node = true;
-                    continue;
-                }
-                let local = ((cut.passage.parameter - consumed) / (1.0 - consumed)).clamp(0.0, 1.0);
+                let local = ((cut.parameter - consumed) / (1.0 - consumed)).clamp(0.0, 1.0);
                 let (mut head, mut tail) = remaining.split(local);
-                // Both strands must pass through one identical point for the loops to close.
-                head.set_end(node.point);
-                tail.set_start(node.point);
-                consumed = cut.passage.parameter;
-                remaining = tail;
-                scratch.pieces.push(Piece {
-                    edge: head,
-                    arrives_at_node: true,
+                head.set_end(cut.point);
+                tail.set_start(cut.point);
+                scratch.pieces.push(head);
+                scratch.spans.push(Span {
+                    edge: edge_index as u32,
+                    from: consumed,
+                    to: cut.parameter,
                 });
+                consumed = cut.parameter;
+                remaining = tail;
             }
-            scratch.pieces.push(Piece {
-                edge: remaining,
-                arrives_at_node,
+            scratch.pieces.push(remaining);
+            scratch.spans.push(Span {
+                edge: edge_index as u32,
+                from: consumed,
+                to: 1.0,
             });
         }
-        let last_piece = scratch.pieces.len();
         scratch
-            .successors
-            .extend((first_piece + 1..last_piece).map(|piece| piece as u32));
-        if last_piece > first_piece {
-            scratch.successors.push(first_piece as u32);
+            .piece_contours
+            .push(first_piece..scratch.pieces.len());
+    }
+    Ok(())
+}
+
+/// Numbers the points where more than one piece starts. Contours are closed, so as many pieces
+/// end at a point as start there, and a point where two start is one where strands meet.
+fn find_nodes(scratch: &mut CrossingScratch) -> Result<(), BuildFailure> {
+    let pieces = &scratch.pieces;
+    let start = |piece: u32| pieces[piece as usize].start();
+    scratch.order.clear();
+    reserve(&mut scratch.order, pieces.len())?;
+    scratch.order.extend(0..pieces.len() as u32);
+    sort_by_key(&mut scratch.order, &mut scratch.keys, |piece| {
+        f64::from(start(piece).x)
+    })?;
+    scratch.nodes.clear();
+    reserve(&mut scratch.nodes, pieces.len())?;
+    scratch.nodes.resize(pieces.len(), NO_NODE);
+    let mut column = 0;
+    while column < pieces.len() {
+        let x = start(scratch.order[column]).x;
+        let mut column_end = column + 1;
+        while column_end < pieces.len() && start(scratch.order[column_end]).x == x {
+            column_end += 1;
+        }
+        let same_x = &mut scratch.order[column..column_end];
+        sort_by_key(same_x, &mut scratch.keys, |piece| f64::from(start(piece).y))?;
+        let mut first = 0;
+        while first < same_x.len() {
+            let y = start(same_x[first]).y;
+            let mut end = first + 1;
+            while end < same_x.len() && start(same_x[end]).y == y {
+                end += 1;
+            }
+            if end - first > 1 {
+                for &piece in &same_x[first..end] {
+                    // Unique to the point: the position of its first piece in the order.
+                    scratch.nodes[piece as usize] = (column + first) as u32;
+                }
+            }
+            first = end;
+        }
+        column = column_end;
+    }
+    Ok(())
+}
+
+/// Collects the stretches that bound the fill into `scratch.runs`, each turned to have the fill
+/// on its right. Returns whether the outline is to be rewritten from them: every stretch could
+/// be decided, and one was dropped or they did not all have the fill on the same side.
+fn keep_boundary_runs(
+    storage: &OutlineStorage,
+    scratch: &mut CrossingScratch,
+    tolerance: Tolerance,
+) -> Result<bool, BuildFailure> {
+    let pieces = &scratch.pieces;
+    let nodes = &scratch.nodes;
+    scratch.kept.clear();
+    scratch.runs.clear();
+    reserve(&mut scratch.kept, pieces.len())?;
+    reserve(&mut scratch.runs, pieces.len())?;
+    let mut dropped = false;
+    let mut sides = [false; 2];
+    for contour in &scratch.piece_contours {
+        let length = contour.len();
+        // A contour with a node is walked from one, so that no run wraps around its end.
+        let offset = contour
+            .clone()
+            .position(|piece| nodes[piece] != NO_NODE)
+            .unwrap_or(0);
+        let piece_at = |step: usize| contour.start + (offset + step) % length;
+        let mut step = 0;
+        while step < length {
+            let mut run_end = step + 1;
+            while run_end < length && nodes[piece_at(run_end)] == NO_NODE {
+                run_end += 1;
+            }
+            let side = fill_side(
+                (step..run_end).map(|step| scratch.spans[piece_at(step)]),
+                &storage.edges,
+                tolerance,
+            );
+            let first_kept = scratch.kept.len();
+            scratch
+                .kept
+                .extend((step..run_end).map(|step| pieces[piece_at(step)]));
+            let start = nodes[piece_at(step)];
+            let end = nodes[piece_at(run_end)];
+            let run = &mut scratch.kept[first_kept..];
+            match side {
+                None => return Ok(false),
+                Some(FillSide::Right) => {
+                    sides[0] = true;
+                    scratch.runs.push(Run {
+                        pieces: first_kept..first_kept + run.len(),
+                        start,
+                        end,
+                    });
+                }
+                Some(FillSide::Left) => {
+                    sides[1] = true;
+                    run.reverse();
+                    for piece in &mut *run {
+                        *piece = piece.reverse();
+                    }
+                    scratch.runs.push(Run {
+                        pieces: first_kept..first_kept + run.len(),
+                        start: end,
+                        end: start,
+                    });
+                }
+                Some(FillSide::Neither) => {
+                    scratch.kept.truncate(first_kept);
+                    dropped = true;
+                }
+            }
+            step = run_end;
         }
     }
-    for node in &scratch.nodes {
-        if in_scope(node) {
-            // Each of the node's two cuts recorded its arrival while its edge was walked.
-            let [first, second] = node.arrivals;
-            scratch.successors.swap(first as usize, second as usize);
+    // Stretches drawn on one another see the same fill, so they were turned the same way and
+    // repeat each other piece for piece.
+    for later in 1..scratch.runs.len() {
+        let run = &scratch.runs[later];
+        if run.start != NO_NODE
+            && scratch.runs[..later].iter().any(|earlier| {
+                earlier.start == run.start
+                    && scratch.kept[earlier.pieces.clone()] == scratch.kept[run.pieces.clone()]
+            })
+        {
+            scratch.runs[later].start = DUPLICATE;
+            dropped = true;
         }
+    }
+    // Drawn the other way round throughout, an outline still bounds its fill consistently.
+    Ok(dropped || sides == [true; 2])
+}
+
+/// Which side of a run the outline's non-zero fill lies on, sampled beside the middle of its
+/// longest piece. The sample is taken on the edge as drawn, where it is exact, and not on the
+/// piece, whose ends are rounded. `None` when a sample cannot be decided.
+fn fill_side(
+    run: impl Iterator<Item = Span>,
+    outline: &[Edge],
+    tolerance: Tolerance,
+) -> Option<FillSide> {
+    let mut length = 0.0;
+    let mut middle = F64Point { x: 0.0, y: 0.0 };
+    let mut tangent = middle;
+    for span in run {
+        let curve = cubic_of(outline[span.edge as usize]);
+        let parameter = 0.5 * (f64::from(span.from) + f64::from(span.to));
+        let span_tangent = curve_tangent(&curve, parameter) * f64::from(span.to - span.from);
+        if span_tangent.length() > length {
+            length = span_tangent.length();
+            tangent = span_tangent;
+            middle = curve_point(&curve, parameter);
+        }
+    }
+    // A stretch of no length bounds nothing.
+    if length == 0.0 {
+        return Some(FillSide::Neither);
+    }
+    // Nearer than the piece is long, so a short piece is not sampled past its neighbours.
+    let offset = tolerance.beside.min(0.25 * length) / length;
+    let left = F64Point {
+        x: -tangent.y * offset,
+        y: tangent.x * offset,
+    };
+    Some(
+        match (
+            is_filled(outline, middle + left, tolerance)?,
+            is_filled(outline, middle - left, tolerance)?,
+        ) {
+            (true, false) => FillSide::Left,
+            (false, true) => FillSide::Right,
+            _ => FillSide::Neither,
+        },
+    )
+}
+
+/// Joins the kept runs into closed loops in `scratch.edges`. Returns whether they closed.
+fn join_runs(scratch: &mut CrossingScratch, tolerance: Tolerance) -> Result<bool, BuildFailure> {
+    let runs = &scratch.runs;
+    let kept = &scratch.kept;
+    scratch.successors.clear();
+    scratch.predecessors.clear();
+    reserve(&mut scratch.successors, runs.len())?;
+    reserve(&mut scratch.predecessors, runs.len())?;
+    scratch.predecessors.resize(runs.len(), UNCLAIMED);
+    for (index, run) in runs.iter().enumerate() {
+        let mut successor = index;
+        if run.start != DUPLICATE && run.start != NO_NODE {
+            // The fill is on the right, so the region this run bounds continues along the
+            // first run that leaves the node counter-clockwise of the way back.
+            let back = offset_along(&cubic_of(kept[run.pieces.end - 1]), 1.0, 0.0, tolerance);
+            let mut least_turn = f64::INFINITY;
+            for (candidate_index, candidate) in runs.iter().enumerate() {
+                if candidate.start != run.end {
+                    continue;
+                }
+                let ahead =
+                    offset_along(&cubic_of(kept[candidate.pieces.start]), 0.0, 1.0, tolerance);
+                let turn = counter_clockwise_turn(back, ahead);
+                if turn < least_turn {
+                    least_turn = turn;
+                    successor = candidate_index;
+                }
+            }
+            if least_turn == f64::INFINITY || scratch.predecessors[successor] != UNCLAIMED {
+                return Ok(false);
+            }
+            scratch.predecessors[successor] = index as u32;
+        }
+        scratch.successors.push(successor as u32);
     }
 
-    for start in 0..scratch.pieces.len() {
-        if scratch.successors[start] == VISITED {
+    scratch.edges.clear();
+    scratch.contours.clear();
+    reserve(&mut scratch.edges, kept.len())?;
+    reserve(&mut scratch.contours, runs.len())?;
+    for start in 0..runs.len() {
+        if runs[start].start == DUPLICATE || scratch.successors[start] == VISITED {
             continue;
         }
-        scratch.walk.clear();
-        let mut passes_node = false;
-        let mut piece = start;
-        loop {
-            let next = scratch.successors[piece] as usize;
-            scratch.successors[piece] = VISITED;
-            scratch.walk.push(scratch.pieces[piece].edge);
-            passes_node |= scratch.pieces[piece].arrives_at_node;
-            piece = next;
-            if piece == start {
-                break;
-            }
+        let first_edge = scratch.edges.len();
+        let mut run = start;
+        // Every run follows exactly one run, so the walk returns to where it began.
+        while scratch.successors[run] != VISITED {
+            scratch
+                .edges
+                .extend_from_slice(&kept[runs[run].pieces.clone()]);
+            run = core::mem::replace(&mut scratch.successors[run], VISITED) as usize;
         }
-        // Without cuts between contours, a contour that was not cut is as it was drawn, and one
-        // that was cut may still overlap another: only a loop that bounds nothing is set aside.
-        let side = if scope == Scope::Outline || passes_node {
-            loop_side(&scratch.walk, &storage.edges, tolerance)
-        } else {
-            LoopSide::Boundary
-        };
-        if scope == Scope::Outline && side == LoopSide::Mixed {
-            return Ok(false);
-        }
-        let (edges, contours) = if side == LoopSide::Enclosed {
-            (&mut scratch.enclosed_edges, &mut scratch.enclosed_contours)
-        } else {
-            (&mut scratch.edges, &mut scratch.contours)
-        };
-        let first_edge = edges.len();
-        edges.extend_from_slice(&scratch.walk);
-        contours.push(first_edge..edges.len());
+        scratch.contours.push(first_edge..scratch.edges.len());
     }
     Ok(true)
 }
 
-/// Keeps the first node on every passage and drops the others, which cutting would turn into
-/// pieces of no length. Returns whether a node was dropped.
-fn drop_shared_passages(scratch: &mut CrossingScratch) -> bool {
-    let mut dropped = false;
-    let mut kept: Option<Cut> = None;
-    for cut in &scratch.cuts {
-        if scratch.nodes[cut.node as usize].dropped {
-            continue;
-        }
-        if let Some(previous) = kept
-            && previous.passage.edge == cut.passage.edge
-            && (previous.passage.parameter >= cut.passage.parameter
-                || scratch.nodes[previous.node as usize].point
-                    == scratch.nodes[cut.node as usize].point)
-        {
-            scratch.nodes[cut.node as usize].dropped = true;
-            dropped = true;
-            continue;
-        }
-        kept = Some(*cut);
+/// How far `ahead` lies counter-clockwise of `back`, as a number that grows with the angle from just
+/// above zero to four for a full turn.
+fn counter_clockwise_turn(back: F64Point, ahead: F64Point) -> f64 {
+    let cosine = back.dot(ahead) / (back.length() * ahead.length());
+    if back.cross(ahead) > 0.0 {
+        1.0 - cosine
+    } else {
+        3.0 + cosine
     }
-    dropped
-}
-
-/// Whether the outline's non-zero fill lies on one side of every piece of a loop, on both sides
-/// of every piece, or neither.
-fn loop_side(pieces: &[Edge], outline: &[Edge], tolerance: Tolerance) -> LoopSide {
-    let mut side = None;
-    for &piece in pieces {
-        let curve = cubic_of(piece);
-        let middle = curve_point(&curve, 0.5);
-        let tangent = curve_tangent(&curve, 0.5);
-        let length = tangent.length();
-        if length == 0.0 {
-            return LoopSide::Mixed;
-        }
-        let normal = F64Point {
-            x: -tangent.y / length,
-            y: tangent.x / length,
-        };
-        let piece_side = match (
-            is_filled(outline, middle + normal * tolerance.beside, tolerance),
-            is_filled(outline, middle + normal * -tolerance.beside, tolerance),
-        ) {
-            (Some(true), Some(true)) => LoopSide::Enclosed,
-            (Some(left), Some(right)) if left != right => LoopSide::Boundary,
-            _ => return LoopSide::Mixed,
-        };
-        if *side.get_or_insert(piece_side) != piece_side {
-            return LoopSide::Mixed;
-        }
-    }
-    side.unwrap_or(LoopSide::Mixed)
 }
 
 /// Sorts `items` by ascending key. One shell sort over plain numbers serves every ordering
@@ -441,8 +531,8 @@ fn reserve<T>(vector: &mut Vec<T>, total: usize) -> Result<(), BuildFailure> {
         .map_err(|_| BuildFailure::Allocation)
 }
 
-/// Collects the crossings between filled flanks as nodes with two cuts each. Returns whether
-/// every place where two strands meet was resolved into a crossing or a touch.
+/// Collects every point where a strand meets the inside of an edge. Returns whether the search
+/// accounted for every pair of edges.
 fn find_cuts(
     storage: &OutlineStorage,
     tolerance: Tolerance,
@@ -450,19 +540,20 @@ fn find_cuts(
 ) -> Result<bool, BuildFailure> {
     let edges = &storage.edges;
     scratch.cuts.clear();
-    scratch.nodes.clear();
     scratch.boxes.clear();
     scratch.order.clear();
-    scratch.owners.clear();
     reserve(&mut scratch.boxes, edges.len())?;
     reserve(&mut scratch.order, edges.len())?;
-    reserve(&mut scratch.owners, edges.len())?;
-    for (contour_index, contour) in storage.contours.iter().enumerate() {
-        for edge_index in contour.clone() {
-            scratch.boxes.push(edge_box(edges[edge_index]));
-            // `OutlineSink` bounds the edge count far below `u32::MAX`.
-            scratch.order.push(edge_index as u32);
-            scratch.owners.push(contour_index as u32);
+    for (index, &edge) in edges.iter().enumerate() {
+        scratch.boxes.push(edge_box(edge));
+        // `OutlineSink` bounds the edge count far below `u32::MAX`.
+        scratch.order.push(index as u32);
+        if let Edge::Cubic { points, .. } = edge
+            && let Some(crossing) = self_crossing(&points.map(F64Point::from), tolerance)
+        {
+            let point = round(crossing.point);
+            push_cut(&mut scratch.cuts, index, crossing.first_parameter, point)?;
+            push_cut(&mut scratch.cuts, index, crossing.second_parameter, point)?;
         }
     }
     let boxes = &scratch.boxes;
@@ -470,7 +561,6 @@ fn find_cuts(
         f64::from(boxes[edge as usize].min_x)
     })?;
 
-    let mut resolved = true;
     // Sweep along x so that only edges whose boxes overlap are compared.
     for (position, &swept) in scratch.order.iter().enumerate() {
         let swept_box = boxes[swept as usize];
@@ -482,179 +572,100 @@ fn find_cuts(
             if candidate_box.min_y > swept_box.max_y || candidate_box.max_y < swept_box.min_y {
                 continue;
             }
-            let first = swept.min(candidate) as usize;
-            let second = swept.max(candidate) as usize;
-            let contours =
-                [first, second].map(|edge| &storage.contours[scratch.owners[edge] as usize]);
-            let within_contour = scratch.owners[first] == scratch.owners[second];
-            let joined = within_contour
-                && (second == first + 1
-                    || (first == contours[0].start && second + 1 == contours[0].end));
-            // Two straight edges that share a vertex meet nowhere else.
-            if joined
-                && matches!(edges[first], Edge::Line { .. })
-                && matches!(edges[second], Edge::Line { .. })
-            {
+            let pair = [swept as usize, candidate as usize];
+            let [first, second] = pair.map(|edge| edges[edge]);
+            // One drawn on the other: they split nowhere and are told apart as whole pieces.
+            if first == second || first == second.reverse() {
                 continue;
             }
-            let search = match (edges[first], edges[second]) {
+            let search = match (first, second) {
                 (Edge::Line { points: a, .. }, Edge::Line { points: b, .. }) => {
                     line_crossings(a.map(F64Point::from), b.map(F64Point::from), tolerance)
                 }
                 (a, b) => pair_crossings(&cubic_of(a), &cubic_of(b), tolerance),
             };
-            resolved &= search.exhaustive;
+            if !search.exhaustive {
+                return Ok(false);
+            }
             for crossing in &search.crossings[..search.count] {
-                let strands = [
-                    Strand::through(
-                        edges,
-                        contours[0],
-                        first,
-                        crossing.first_parameter,
-                        crossing.point,
-                        tolerance,
-                    ),
-                    Strand::through(
-                        edges,
-                        contours[1],
-                        second,
-                        crossing.second_parameter,
-                        crossing.point,
-                        tolerance,
-                    ),
-                ];
-                // Consecutive edges meet at the vertex they share, which is one passage.
-                if strands[0].passage == strands[1].passage {
-                    continue;
-                }
-                let node_point = match strands.map(|strand| strand.vertex) {
-                    [None, None] => Point::new(crossing.point.x as f32, crossing.point.y as f32),
-                    [Some(vertex), None] | [None, Some(vertex)] => vertex,
-                    [Some(first_vertex), Some(second_vertex)] if first_vertex == second_vertex => {
-                        first_vertex
-                    }
-                    // Two vertices a hair apart: no single point closes both strands.
-                    _ => {
-                        resolved = false;
-                        continue;
-                    }
-                };
-                // A crossing through a vertex is found once from each edge that meets there.
-                if strands.iter().any(|strand| strand.vertex.is_some())
-                    && scratch.nodes.iter().any(|node| {
-                        node.passages == [strands[0].passage, strands[1].passage]
-                            || node.passages == [strands[1].passage, strands[0].passage]
+                let vertex = |edge: Edge| {
+                    [edge.start(), edge.end()].into_iter().find(|&vertex| {
+                        (F64Point::from(vertex) - crossing.point).length() <= tolerance.coincident
                     })
-                {
-                    continue;
-                }
-                let flank = match Meeting::of(&strands[0], &strands[1], tolerance) {
-                    Meeting::Crossing { flank } => flank,
-                    Meeting::Touch => continue,
-                    Meeting::Unclear => {
-                        resolved = false;
-                        continue;
-                    }
                 };
-                // Both flanks carry the same winding number, so one sample decides.
-                match is_filled(edges, F64Point::from(node_point) + flank, tolerance) {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => {
-                        resolved = false;
+                // A meeting at a vertex takes the vertex as its point, so that the edge that
+                // is cut there joins the edges that end there.
+                let (point, cut) = match (vertex(first), vertex(second)) {
+                    (None, None) => (round(crossing.point), [true, true]),
+                    (Some(vertex), None) => (vertex, [false, true]),
+                    (None, Some(vertex)) => (vertex, [true, false]),
+                    (Some(first_vertex), Some(second_vertex)) if first_vertex == second_vertex => {
                         continue;
                     }
-                }
-                scratch
-                    .nodes
-                    .try_reserve(1)
-                    .map_err(|_| BuildFailure::Allocation)?;
-                scratch
-                    .cuts
-                    .try_reserve(2)
-                    .map_err(|_| BuildFailure::Allocation)?;
-                let node =
-                    u32::try_from(scratch.nodes.len()).map_err(|_| BuildFailure::EdgeLimit)?;
-                scratch.nodes.push(Node {
-                    point: node_point,
-                    passages: [strands[0].passage, strands[1].passage],
-                    arrivals: [NO_PIECE; 2],
-                    within_contour,
-                    dropped: false,
-                });
-                for strand in strands {
-                    scratch.cuts.push(Cut {
-                        passage: strand.passage,
-                        node,
-                    });
+                    // Two vertices a hair apart: no single point joins both strands.
+                    _ => return Ok(false),
+                };
+                let parameters = [crossing.first_parameter, crossing.second_parameter];
+                for side in 0..2 {
+                    if cut[side] {
+                        push_cut(&mut scratch.cuts, pair[side], parameters[side], point)?;
+                    }
                 }
             }
         }
     }
-    Ok(resolved)
+    Ok(true)
 }
 
-/// One strand at a crossing: where it passes, and where it is a short reach before and after,
-/// relative to the crossing.
-#[derive(Clone, Copy)]
-struct Strand {
-    passage: Passage,
-    vertex: Option<Point>,
-    behind: F64Point,
-    ahead: F64Point,
+fn push_cut(
+    cuts: &mut Vec<Cut>,
+    edge: usize,
+    parameter: f64,
+    point: Point,
+) -> Result<(), BuildFailure> {
+    cuts.try_reserve(1).map_err(|_| BuildFailure::Allocation)?;
+    cuts.push(Cut {
+        edge: edge as u32,
+        // Strictly inside the edge even where rounding would reach its end.
+        parameter: (parameter as f32).clamp(f32::EPSILON, 1.0 - f32::EPSILON),
+        point,
+    });
+    Ok(())
 }
 
-impl Strand {
-    fn through(
-        edges: &[Edge],
-        contour: &Range<usize>,
-        edge: usize,
-        parameter: f64,
-        point: F64Point,
-        tolerance: Tolerance,
-    ) -> Self {
-        let at = |vertex: Point| (F64Point::from(vertex) - point).length() <= tolerance.coincident;
-        let arriving_edge = if at(edges[edge].end()) {
-            Some(edge)
-        } else if at(edges[edge].start()) {
-            Some(if edge == contour.start {
-                contour.end - 1
-            } else {
-                edge - 1
-            })
-        } else {
-            None
-        };
-        if let Some(arriving_edge) = arriving_edge {
-            let leaving_edge = if arriving_edge + 1 == contour.end {
-                contour.start
-            } else {
-                arriving_edge + 1
-            };
-            Self {
-                // `OutlineSink` bounds the edge count far below `u32::MAX`.
-                passage: Passage {
-                    edge: arriving_edge as u32,
-                    parameter: VERTEX,
-                },
-                vertex: Some(edges[arriving_edge].end()),
-                behind: offset_along(&cubic_of(edges[arriving_edge]), 1.0, 0.0, tolerance),
-                ahead: offset_along(&cubic_of(edges[leaving_edge]), 0.0, 1.0, tolerance),
-            }
-        } else {
-            let curve = cubic_of(edges[edge]);
-            Self {
-                passage: Passage {
-                    edge: edge as u32,
-                    // Strictly inside the edge even where rounding would reach its end.
-                    parameter: (parameter as f32).clamp(f32::EPSILON, 1.0 - f32::EPSILON),
-                },
-                vertex: None,
-                behind: offset_along(&curve, parameter, 0.0, tolerance),
-                ahead: offset_along(&curve, parameter, 1.0, tolerance),
-            }
-        }
+fn round(point: F64Point) -> Point {
+    Point::new(point.x as f32, point.y as f32)
+}
+
+/// Where a cubic passes twice through one point, if it does so inside itself.
+///
+/// With the curve as `a t^3 + b t^2 + c t + d`, two parameters that give one point have the sum
+/// `(c x a) / (a x b)` and, with `u = (b x c) / (a x b)`, the product `sum^2 - u`.
+fn self_crossing(curve: &Curve, tolerance: Tolerance) -> Option<Crossing> {
+    let a = curve[3] - curve[0] + (curve[1] - curve[2]) * 3.0;
+    let b = (curve[0] - curve[1] * 2.0 + curve[2]) * 3.0;
+    let c = (curve[1] - curve[0]) * 3.0;
+    let turn = a.cross(b);
+    if turn == 0.0 {
+        return None;
     }
+    let sum = c.cross(a) / turn;
+    let product = sum * sum - b.cross(c) / turn;
+    let discriminant = sum * sum - 4.0 * product;
+    if discriminant.is_nan() || discriminant <= 0.0 {
+        return None;
+    }
+    let first_parameter = 0.5 * (sum - discriminant.sqrt());
+    let second_parameter = 0.5 * (sum + discriminant.sqrt());
+    let point = curve_point(curve, first_parameter);
+    (first_parameter >= 0.0
+        && second_parameter <= 1.0
+        && (curve_point(curve, second_parameter) - point).length() <= tolerance.leaf)
+        .then_some(Crossing {
+            first_parameter,
+            second_parameter,
+            point,
+        })
 }
 
 /// From the curve's point at `from` to its point about one reach away towards the parameter
@@ -675,87 +686,6 @@ fn offset_along(curve: &Curve, from: f64, towards: f64, tolerance: Tolerance) ->
         offset = curve_point(curve, from + step) - origin;
     }
     offset
-}
-
-/// How two strands that pass through one point lie around it.
-enum Meeting {
-    /// They change sides. `flank` leads from the point into the wider of the two sectors that
-    /// lie between both strands' ways in or both ways out.
-    Crossing { flank: F64Point },
-    /// Each stays on its side of the other.
-    Touch,
-    /// A way in or out of one runs along one of the other's.
-    Unclear,
-}
-
-impl Meeting {
-    fn of(first: &Strand, second: &Strand, tolerance: Tolerance) -> Self {
-        // They cross when the second strand's two rays lie on opposite sides of the first's.
-        let (Some(ahead_inside), Some(behind_inside)) = (
-            in_wedge(first.ahead, first.behind, second.ahead),
-            in_wedge(first.ahead, first.behind, second.behind),
-        ) else {
-            return Self::Unclear;
-        };
-        if ahead_inside == behind_inside {
-            return Self::Touch;
-        }
-        // Counter-clockwise the rays then alternate between the strands, so each flank is the
-        // wedge from one strand's ray to the other's with nothing in between.
-        let (front, back) = if ahead_inside {
-            ((first.ahead, second.ahead), (first.behind, second.behind))
-        } else {
-            ((second.ahead, first.ahead), (second.behind, first.behind))
-        };
-        let (front_angle, front_bisector) = wedge(front.0, front.1);
-        let (back_angle, back_bisector) = wedge(back.0, back.1);
-        let bisector = if front_angle >= back_angle {
-            front_bisector
-        } else {
-            back_bisector
-        };
-        Self::Crossing {
-            flank: bisector * tolerance.reach,
-        }
-    }
-}
-
-/// Whether `ray` points into the wedge swept counter-clockwise from `from` to `to`. `None` when
-/// it runs along either side, or when the wedge has no width.
-fn in_wedge(from: F64Point, to: F64Point, ray: F64Point) -> Option<bool> {
-    let along = |a: F64Point, b: F64Point| {
-        a.cross(b).abs() <= MIN_RAY_SINE * a.length() * b.length() && a.dot(b) >= 0.0
-    };
-    if along(from, ray) || along(to, ray) || along(from, to) {
-        return None;
-    }
-    let opening = from.cross(to);
-    let past_from = from.cross(ray) > 0.0;
-    let before_to = ray.cross(to) > 0.0;
-    Some(if opening > 0.0 {
-        past_from && before_to
-    } else if opening < 0.0 {
-        past_from || before_to
-    } else {
-        past_from
-    })
-}
-
-/// Angle and unit bisector of the wedge swept counter-clockwise from `from` to `to`.
-fn wedge(from: F64Point, to: F64Point) -> (f64, F64Point) {
-    let mut angle = from.cross(to).atan2(from.dot(to));
-    if angle <= 0.0 {
-        angle += core::f64::consts::TAU;
-    }
-    let (sine, cosine) = (0.5 * angle).sin_cos();
-    let unit = from * (1.0 / from.length());
-    (
-        angle,
-        F64Point {
-            x: unit.x * cosine - unit.y * sine,
-            y: unit.x * sine + unit.y * cosine,
-        },
-    )
 }
 
 fn edge_box(edge: Edge) -> EdgeBox {
@@ -838,6 +768,18 @@ fn curve_box(curve: &Curve) -> [f64; 4] {
     bounds
 }
 
+/// Whether `other` lies wholly to one side of the strip along `curve`'s chord that holds
+/// `curve`. Boxes alone cannot part two curves that leave a point at a shallow angle until
+/// they are far smaller than the gap between them.
+fn beside_strip(curve: &Curve, other: &Curve) -> bool {
+    let chord = curve[3] - curve[0];
+    let across = |point: F64Point| chord.cross(point - curve[0]);
+    let [first, second] = [across(curve[1]), across(curve[2])];
+    let (low, high) = (first.min(second).min(0.0), first.max(second).max(0.0));
+    let sides = other.map(across);
+    sides.iter().all(|&side| side > high) || sides.iter().all(|&side| side < low)
+}
+
 struct PairSearch<'curves> {
     first: &'curves Curve,
     second: &'curves Curve,
@@ -876,7 +818,8 @@ fn pair_crossings(first: &Curve, second: &Curve, tolerance: Tolerance) -> PairCr
 }
 
 /// Where two straight edges meet, solved exactly: most outlines are largely straight, and
-/// edges that lie along each other would otherwise cost the whole search budget.
+/// edges that lie along each other would otherwise cost the whole search budget. Edges on one
+/// line meet at each end of one that lies inside the other.
 fn line_crossings(
     first: [F64Point; 2],
     second: [F64Point; 2],
@@ -899,19 +842,40 @@ fn line_crossings(
     }
     let gap = second[0] - first[0];
     let determinant = first_direction.cross(second_direction);
+    // An end that lies on the other edge's end counts as that end.
+    let inside = |parameter: f64, length: f64| {
+        let slack = tolerance.coincident / length;
+        slack < parameter && parameter < 1.0 - slack
+    };
     if determinant.abs() <= MIN_RAY_SINE * first_length * second_length {
-        // Parallel. On one line they are unresolved wherever they share a stretch of it.
         if gap.cross(first_direction).abs() <= tolerance.coincident * first_length {
-            let along = |point: F64Point| (point - first[0]).dot(first_direction) / first_length;
-            let (start, end) = (along(second[0]), along(second[1]));
-            let shared = start.max(end).min(first_length) - start.min(end).max(0.0);
-            found.exhaustive = shared <= tolerance.coincident;
+            for end in 0..2 {
+                let on_first =
+                    (second[end] - first[0]).dot(first_direction) / (first_length * first_length);
+                if inside(on_first, first_length) {
+                    found.crossings[found.count] = Crossing {
+                        first_parameter: on_first,
+                        second_parameter: end as f64,
+                        point: second[end],
+                    };
+                    found.count += 1;
+                }
+                let on_second = (first[end] - second[0]).dot(second_direction)
+                    / (second_length * second_length);
+                if inside(on_second, second_length) {
+                    found.crossings[found.count] = Crossing {
+                        first_parameter: end as f64,
+                        second_parameter: on_second,
+                        point: first[end],
+                    };
+                    found.count += 1;
+                }
+            }
         }
         return found;
     }
     let first_parameter = gap.cross(second_direction) / determinant;
     let second_parameter = gap.cross(first_direction) / determinant;
-    // An end that lies on the other edge counts as on it.
     let on_edge = |parameter: f64, length: f64| {
         let slack = tolerance.coincident / length;
         (-slack..=1.0 + slack).contains(&parameter)
@@ -944,7 +908,13 @@ impl PairSearch<'_> {
         self.budget -= 1;
         let a = curve_box(first);
         let b = curve_box(second);
-        if a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3] {
+        if a[0] > b[2]
+            || b[0] > a[2]
+            || a[1] > b[3]
+            || b[1] > a[3]
+            || beside_strip(first, second)
+            || beside_strip(second, first)
+        {
             return;
         }
         let first_size = (a[2] - a[0]).max(a[3] - a[1]);
@@ -1067,7 +1037,7 @@ fn winding_number(
             }
         };
         // Contours are closed, so every vertex starts exactly one edge.
-        if (across[3] - ray_level).abs() <= tolerance.coincident {
+        if (across[3] - ray_level).abs() <= tolerance.on_ray {
             return None;
         }
         for t in solve_cubic(across[0], across[1], across[2], across[3] - ray_level)
@@ -1120,6 +1090,13 @@ mod tests {
         sink.close();
     }
 
+    fn square(sink: &mut OutlineSink<'_>, x: f32, y: f32, size: f32) {
+        polygon(
+            sink,
+            &[(x, y), (x + size, y), (x + size, y + size), (x, y + size)],
+        );
+    }
+
     /// A counter-clockwise disc of four quadratic arcs, or a clockwise one for a negative radius.
     fn quadratic_disc(sink: &mut OutlineSink<'_>, x: f32, y: f32, radius: f32) {
         let r = radius.abs();
@@ -1142,34 +1119,58 @@ mod tests {
         sink.close();
     }
 
-    struct Cut {
+    struct Traced {
         before: Vec<Edge>,
         after: OutlineStorage,
     }
 
-    impl Cut {
+    impl Traced {
         fn of(draw: impl FnOnce(&mut OutlineSink<'_>)) -> Self {
             let mut after = outline(draw);
             let before = after.edges.clone();
-            cut_interior_crossings(&mut after, &mut CrossingScratch::default(), EM, MAX_EDGES)
-                .expect("cut");
+            trace_fill_boundary(&mut after, &mut CrossingScratch::default(), EM, MAX_EDGES)
+                .expect("trace");
             Self { before, after }
         }
 
-        fn bounding_contours(&self) -> usize {
-            self.after.contours.len() - self.after.winding_only_contours
+        fn is_as_drawn(&self) -> bool {
+            self.after.edges == self.before
         }
 
-        fn vertices(&self, contour: usize) -> Vec<(f32, f32)> {
-            self.after.edges[self.after.contours[contour].clone()]
+        /// The vertices of every loop, each loop from its lowest-then-leftmost vertex and the
+        /// loops in that order too, so that where a walk happened to start does not matter.
+        fn loops(&self) -> Vec<Vec<(f32, f32)>> {
+            let mut loops: Vec<Vec<(f32, f32)>> = self
+                .after
+                .contours
                 .iter()
-                .map(|edge| (edge.start().x, edge.start().y))
-                .collect()
+                .map(|contour| {
+                    let mut vertices: Vec<(f32, f32)> = self.after.edges[contour.clone()]
+                        .iter()
+                        .map(|edge| (edge.start().x, edge.start().y))
+                        .collect();
+                    let first = (0..vertices.len())
+                        .min_by(|&a, &b| {
+                            (vertices[a].1, vertices[a].0)
+                                .partial_cmp(&(vertices[b].1, vertices[b].0))
+                                .expect("finite")
+                        })
+                        .expect("vertex");
+                    vertices.rotate_left(first);
+                    vertices
+                })
+                .collect();
+            loops.sort_by(|a, b| {
+                (a[0].1, a[0].0)
+                    .partial_cmp(&(b[0].1, b[0].0))
+                    .expect("finite")
+            });
+            loops
         }
 
-        /// The three properties the kernel relies on: every loop is closed, every point keeps its
-        /// winding number, and no crossing between filled flanks is left.
-        fn assert_same_fill_without_interior_crossings(&self) {
+        /// What the kernel relies on: every loop is closed, the fill is the one that was drawn,
+        /// every point of it is wound once clockwise, and tracing the result again changes nothing.
+        fn assert_bounds_the_drawn_fill(&self) {
             for contour in &self.after.contours {
                 let edges = &self.after.edges[contour.clone()];
                 for (index, edge) in edges.iter().enumerate() {
@@ -1178,77 +1179,109 @@ mod tests {
             }
             let tolerance = Tolerance::new(EM);
             // Off the integer grid every fixture is drawn on, so no vertex meets a ray.
-            for row in 0..64 {
-                for column in 0..64 {
+            for row in 0..96 {
+                for column in 0..96 {
                     let point = F64Point {
                         x: -20.37 + 5.13 * f64::from(column),
                         y: -20.61 + 5.13 * f64::from(row),
                     };
+                    let drawn = winding_number(&self.before, point, false, tolerance).expect("ray");
+                    let traced =
+                        winding_number(&self.after.edges, point, false, tolerance).expect("ray");
                     assert_eq!(
-                        winding_number(&self.before, point, false, tolerance).expect("ray"),
-                        winding_number(&self.after.edges, point, false, tolerance).expect("ray"),
+                        -i32::from(drawn != 0),
+                        traced,
                         "winding number at ({}, {})",
                         point.x,
                         point.y
                     );
                 }
             }
-            let mut scratch = CrossingScratch::default();
-            find_cuts(&self.after, tolerance, &mut scratch).expect("search");
-            assert!(scratch.cuts.is_empty());
+            let mut again = OutlineStorage {
+                edges: self.after.edges.clone(),
+                contours: self.after.contours.clone(),
+            };
+            trace_fill_boundary(&mut again, &mut CrossingScratch::default(), EM, MAX_EDGES)
+                .expect("trace");
+            assert_eq!(again.edges, self.after.edges);
         }
     }
 
     #[test]
-    fn outlines_whose_crossings_have_unfilled_flanks_are_left_as_drawn() {
-        let drawings: [fn(&mut OutlineSink<'_>); 3] = [
-            // A counter inside its outline: no crossing at all.
+    fn an_outline_that_bounds_its_fill_on_one_side_is_left_as_drawn() {
+        let drawings: [fn(&mut OutlineSink<'_>); 2] = [
+            // A counter inside its outline.
             |sink| {
-                polygon(
-                    sink,
-                    &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)],
-                );
+                square(sink, 0.0, 0.0, 200.0);
                 polygon(
                     sink,
                     &[(50.0, 50.0), (50.0, 150.0), (150.0, 150.0), (150.0, 50.0)],
                 );
             },
-            // A bowtie: both lobes are filled and all four half-edges at the crossing bound them.
+            // Two squares that touch at a corner.
             |sink| {
-                polygon(
-                    sink,
-                    &[(0.0, 0.0), (200.0, 200.0), (200.0, 0.0), (0.0, 200.0)],
-                )
-            },
-            // A clockwise contour straddling a counter-clockwise one: what it shares with the
-            // other is a hole, what it does not is filled.
-            |sink| {
-                polygon(
-                    sink,
-                    &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)],
-                );
-                polygon(
-                    sink,
-                    &[
-                        (100.0, 100.0),
-                        (100.0, 300.0),
-                        (300.0, 300.0),
-                        (300.0, 100.0),
-                    ],
-                );
+                square(sink, 0.0, 0.0, 100.0);
+                square(sink, 100.0, 100.0, 100.0);
             },
         ];
         for draw in drawings {
-            let cut = Cut::of(draw);
-            assert_eq!(cut.after.edges, cut.before);
-            assert_eq!(cut.after.winding_only_contours, 0);
+            assert!(Traced::of(draw).is_as_drawn());
         }
     }
 
     #[test]
-    fn a_contour_crossing_itself_in_the_fill_keeps_only_the_fill_boundary() {
+    fn contours_drawn_opposite_ways_are_turned_the_same_way() {
+        // Apart, and both filled: the kernel takes the side of an edge for inside or outside,
+        // so it needs the fill on one side of all of them.
+        let apart = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 100.0);
+            polygon(
+                sink,
+                &[(200.0, 0.0), (200.0, 100.0), (300.0, 100.0), (300.0, 0.0)],
+            );
+        });
+        apart.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            apart.loops(),
+            [
+                alloc::vec![(0.0, 0.0), (0.0, 100.0), (100.0, 100.0), (100.0, 0.0)],
+                alloc::vec![(200.0, 0.0), (200.0, 100.0), (300.0, 100.0), (300.0, 0.0)],
+            ]
+        );
+
+        // A clockwise square straddling a counter-clockwise one: what they share is a hole, what
+        // they do not is filled, and all four half-edges at each crossing bound the fill.
+        let straddling = Traced::of(|sink| {
+            polygon(
+                sink,
+                &[(0.0, 0.0), (0.0, 200.0), (200.0, 200.0), (200.0, 0.0)],
+            );
+            square(sink, 100.0, 100.0, 200.0);
+        });
+        straddling.assert_bounds_the_drawn_fill();
+        assert_eq!(straddling.after.contours.len(), 2);
+
+        // A bowtie: its lobes turn opposite ways and become two loops that touch.
+        let bowtie = Traced::of(|sink| {
+            polygon(
+                sink,
+                &[(0.0, 0.0), (200.0, 200.0), (200.0, 0.0), (0.0, 200.0)],
+            )
+        });
+        bowtie.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            bowtie.loops(),
+            [
+                alloc::vec![(0.0, 0.0), (0.0, 200.0), (100.0, 100.0)],
+                alloc::vec![(200.0, 0.0), (100.0, 100.0), (200.0, 200.0)],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_contour_crossing_itself_in_the_fill_sheds_the_loop() {
         // A diagonal stroke overshoots into the bar it stands on and doubles back.
-        let cut = Cut::of(|sink| {
+        let traced = Traced::of(|sink| {
             polygon(
                 sink,
                 &[
@@ -1263,75 +1296,61 @@ mod tests {
                 ],
             );
         });
-        cut.assert_same_fill_without_interior_crossings();
-        assert_eq!(cut.bounding_contours(), 1);
+        traced.assert_bounds_the_drawn_fill();
         assert_eq!(
-            cut.vertices(0),
-            [
+            traced.loops(),
+            [[
                 (100.0, 0.0),
                 (100.0, 110.0),
                 (410.0, 640.0),
                 (590.0, 640.0),
                 (240.0, 115.0),
                 (650.0, 115.0),
-                (650.0, 0.0),
-            ]
-        );
-        assert_eq!(cut.after.winding_only_contours, 1);
-        assert_eq!(
-            cut.vertices(1),
-            [(240.0, 115.0), (220.0, 85.0), (205.0, 115.0)]
+                (650.0, 0.0)
+            ]]
         );
     }
 
     #[test]
     fn overlapping_contours_become_the_boundary_of_their_union() {
-        let cut = Cut::of(|sink| {
-            polygon(
-                sink,
-                &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)],
-            );
-            polygon(
-                sink,
-                &[
-                    (100.0, 100.0),
-                    (300.0, 100.0),
-                    (300.0, 300.0),
-                    (100.0, 300.0),
-                ],
-            );
+        let traced = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 200.0);
+            square(sink, 100.0, 100.0, 200.0);
         });
-        cut.assert_same_fill_without_interior_crossings();
-        assert_eq!(cut.bounding_contours(), 1);
+        traced.assert_bounds_the_drawn_fill();
         assert_eq!(
-            cut.vertices(0),
-            [
+            traced.loops(),
+            [[
                 (0.0, 0.0),
-                (200.0, 0.0),
-                (200.0, 100.0),
-                (300.0, 100.0),
-                (300.0, 300.0),
-                (100.0, 300.0),
-                (100.0, 200.0),
                 (0.0, 200.0),
-            ]
-        );
-        assert_eq!(cut.after.winding_only_contours, 1);
-        assert_eq!(
-            cut.vertices(1),
-            [
-                (200.0, 100.0),
-                (200.0, 200.0),
                 (100.0, 200.0),
-                (100.0, 100.0)
-            ]
+                (100.0, 300.0),
+                (300.0, 300.0),
+                (300.0, 100.0),
+                (200.0, 100.0),
+                (200.0, 0.0)
+            ]]
         );
     }
 
     #[test]
-    fn a_strand_crossing_at_its_own_vertex_is_cut_there() {
+    fn a_contour_inside_the_fill_is_dropped() {
+        let traced = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 200.0);
+            square(sink, 50.0, 50.0, 100.0);
+        });
+        traced.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            traced.loops(),
+            [[(0.0, 0.0), (0.0, 200.0), (200.0, 200.0), (200.0, 0.0)]]
+        );
+    }
+
+    #[test]
+    fn a_strand_crossing_at_its_own_vertex_is_joined_there() {
         // The second contour leaves the square through (200, 100), a vertex of its own that
-        // lies on the square's edge. It arrives there once straight and once along that edge.
+        // lies on the square's edge. It arrives there once straight and once along a curve
+        // that ends tangent to that edge.
         let arrivals: [fn(&mut OutlineSink<'_>); 2] = [
             |sink| {
                 sink.move_to(150.0, 150.0);
@@ -1343,40 +1362,56 @@ mod tests {
             },
         ];
         for arrive in arrivals {
-            let cut = Cut::of(|sink| {
-                polygon(
-                    sink,
-                    &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)],
-                );
+            let traced = Traced::of(|sink| {
+                square(sink, 0.0, 0.0, 200.0);
                 arrive(sink);
                 sink.line_to(300.0, 100.0);
                 sink.line_to(300.0, 300.0);
                 sink.line_to(150.0, 300.0);
                 sink.close();
             });
-            cut.assert_same_fill_without_interior_crossings();
-            assert_eq!(cut.bounding_contours(), 1);
+            traced.assert_bounds_the_drawn_fill();
+            let loops = traced.loops();
+            assert_eq!(loops.len(), 1);
             assert_eq!(
-                cut.vertices(0)[..6],
+                loops[0][loops[0].len() - 5..],
                 [
-                    (0.0, 0.0),
-                    (200.0, 0.0),
-                    (200.0, 100.0),
-                    (300.0, 100.0),
-                    (300.0, 300.0),
                     (150.0, 300.0),
+                    (300.0, 300.0),
+                    (300.0, 100.0),
+                    (200.0, 100.0),
+                    (200.0, 0.0),
                 ]
             );
-            assert_eq!(cut.after.winding_only_contours, 1);
         }
     }
 
     #[test]
-    fn contours_that_run_along_each_other_keep_overlapping_as_drawn() {
-        // The second rectangle crosses the first at (200, 50), but its top edge lies on the
-        // first's. Cutting the one crossing would join them into a loop that bounds the fill
-        // along its outside and lies inside it between (100, 50) and (200, 50).
-        let cut = Cut::of(|sink| {
+    fn contours_that_share_a_stretch_of_one_line_are_joined_along_it() {
+        // Abutting: the shared side has the fill on both sides and goes.
+        let abutting = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 100.0);
+            polygon(
+                sink,
+                &[(100.0, 0.0), (300.0, 0.0), (300.0, 50.0), (100.0, 50.0)],
+            );
+        });
+        abutting.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            abutting.loops(),
+            [[
+                (0.0, 0.0),
+                (0.0, 100.0),
+                (100.0, 100.0),
+                (100.0, 50.0),
+                (300.0, 50.0),
+                (300.0, 0.0),
+                (100.0, 0.0)
+            ]]
+        );
+
+        // Overlapping with their top sides on one line: where both run, one is kept.
+        let overlapping = Traced::of(|sink| {
             polygon(
                 sink,
                 &[(0.0, 0.0), (200.0, 0.0), (200.0, 100.0), (0.0, 100.0)],
@@ -1386,14 +1421,42 @@ mod tests {
                 &[(100.0, 50.0), (300.0, 50.0), (300.0, 100.0), (100.0, 100.0)],
             );
         });
-        assert_eq!(cut.after.edges, cut.before);
-        assert_eq!(cut.after.winding_only_contours, 0);
+        overlapping.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            overlapping.loops(),
+            [[
+                (0.0, 0.0),
+                (0.0, 100.0),
+                (100.0, 100.0),
+                (200.0, 100.0),
+                (300.0, 100.0),
+                (300.0, 50.0),
+                (200.0, 50.0),
+                (200.0, 0.0)
+            ]]
+        );
     }
 
     #[test]
-    fn a_bar_through_a_quadratic_ring_is_cut_where_lines_meet_curves() {
+    fn a_contour_drawn_twice_is_kept_once() {
+        let traced = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 200.0);
+            polygon(
+                sink,
+                &[(200.0, 0.0), (200.0, 200.0), (0.0, 200.0), (0.0, 0.0)],
+            );
+        });
+        traced.assert_bounds_the_drawn_fill();
+        assert_eq!(
+            traced.loops(),
+            [[(0.0, 0.0), (0.0, 200.0), (200.0, 200.0), (200.0, 0.0)]]
+        );
+    }
+
+    #[test]
+    fn a_bar_through_a_quadratic_ring_is_joined_where_lines_meet_curves() {
         // The shape of a slashed "O": the bar crosses the ring's outline and its counter twice each.
-        let cut = Cut::of(|sink| {
+        let traced = Traced::of(|sink| {
             quadratic_disc(sink, 150.0, 150.0, 140.0);
             quadratic_disc(sink, 150.0, 150.0, -90.0);
             polygon(
@@ -1401,33 +1464,27 @@ mod tests {
                 &[(-10.0, 20.0), (30.0, -10.0), (290.0, 280.0), (250.0, 310.0)],
             );
         });
-        cut.assert_same_fill_without_interior_crossings();
-        // The outer boundary and the two halves of the counter; the bar's two passages through
-        // the ring are inside the fill.
-        assert_eq!(cut.bounding_contours(), 3);
-        assert_eq!(cut.after.winding_only_contours, 2);
+        traced.assert_bounds_the_drawn_fill();
+        // The outer boundary and the two halves of the counter.
+        assert_eq!(traced.after.contours.len(), 3);
     }
 
     #[test]
-    fn overlapping_cubic_discs_are_cut_where_cubics_meet() {
-        let cut = Cut::of(|sink| {
+    fn overlapping_cubic_discs_are_joined_where_cubics_meet() {
+        let traced = Traced::of(|sink| {
             cubic_disc(sink, 100.0, 150.0, 90.0);
             cubic_disc(sink, 190.0, 150.0, 90.0);
         });
-        cut.assert_same_fill_without_interior_crossings();
-        assert_eq!(cut.bounding_contours(), 1);
-        assert_eq!(cut.after.winding_only_contours, 1);
+        traced.assert_bounds_the_drawn_fill();
+        assert_eq!(traced.after.contours.len(), 1);
     }
 
     #[test]
-    fn a_loop_turning_against_its_counter_inside_the_fill_stops_bounding() {
+    fn a_loop_turning_against_its_counter_inside_the_fill_is_dropped() {
         // The counter runs clockwise and crosses itself at (140, 60); the loop it sheds runs
         // counter-clockwise inside the surrounding fill, where the winding number is two.
-        let cut = Cut::of(|sink| {
-            polygon(
-                sink,
-                &[(0.0, 0.0), (200.0, 0.0), (200.0, 200.0), (0.0, 200.0)],
-            );
+        let traced = Traced::of(|sink| {
+            square(sink, 0.0, 0.0, 200.0);
             polygon(
                 sink,
                 &[
@@ -1439,16 +1496,45 @@ mod tests {
                 ],
             );
         });
-        cut.assert_same_fill_without_interior_crossings();
-        assert_eq!(cut.bounding_contours(), 2);
+        traced.assert_bounds_the_drawn_fill();
         assert_eq!(
-            cut.vertices(1),
-            [(60.0, 60.0), (60.0, 140.0), (140.0, 140.0), (140.0, 60.0)]
+            traced.loops(),
+            [
+                alloc::vec![(0.0, 0.0), (0.0, 200.0), (200.0, 200.0), (200.0, 0.0)],
+                alloc::vec![(60.0, 60.0), (140.0, 60.0), (140.0, 140.0), (60.0, 140.0)],
+            ]
         );
-        assert_eq!(cut.after.winding_only_contours, 1);
-        assert_eq!(
-            cut.vertices(2),
-            [(140.0, 60.0), (140.0, 50.0), (150.0, 60.0)]
-        );
+    }
+
+    #[test]
+    fn a_cubic_that_crosses_itself_inside_the_fill_sheds_its_loop() {
+        // The cubic is symmetric about x = 500 and crosses itself there; the box covers the
+        // crossing and the loop above it only in part, so the loop's upper arc still bounds the
+        // fill.
+        let cubic: fn(&mut OutlineSink<'_>) = |sink| {
+            sink.move_to(100.0, 100.0);
+            sink.cubic_to(1300.0, 900.0, -300.0, 900.0, 900.0, 100.0);
+            sink.close();
+        };
+        let crossing = self_crossing(&cubic_of(outline(cubic).edges[0]), Tolerance::new(EM))
+            .expect("the cubic crosses itself");
+        assert!((crossing.point.x - 500.0).abs() < 1.0e-6);
+        assert!((crossing.first_parameter + crossing.second_parameter - 1.0).abs() < 1.0e-9);
+        assert!(crossing.first_parameter > 0.0 && crossing.first_parameter < 0.5);
+
+        // Alone, the loop and the body are both filled, and turn opposite ways.
+        let alone = Traced::of(cubic);
+        alone.assert_bounds_the_drawn_fill();
+        assert_eq!(alone.after.contours.len(), 2);
+
+        let traced = Traced::of(|sink| {
+            cubic(sink);
+            polygon(
+                sink,
+                &[(300.0, 50.0), (700.0, 50.0), (700.0, 450.0), (300.0, 450.0)],
+            );
+        });
+        assert!(!traced.is_as_drawn());
+        traced.assert_bounds_the_drawn_fill();
     }
 }

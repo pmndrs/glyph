@@ -261,15 +261,12 @@ impl Edge {
 pub(crate) struct OutlineStorage {
     pub(crate) edges: Vec<Edge>,
     pub(crate) contours: Vec<Range<usize>>,
-    /// Trailing contours that count toward the fill's winding number but bound none of it.
-    pub(crate) winding_only_contours: usize,
 }
 
 impl OutlineStorage {
     pub(crate) fn clear(&mut self) {
         self.edges.clear();
         self.contours.clear();
-        self.winding_only_contours = 0;
     }
 }
 
@@ -505,8 +502,6 @@ pub(crate) struct EdgeSoa {
     pub(crate) quadratics: QuadraticSoa,
     pub(crate) cubics: CubicSoa,
     pub(crate) contour_windings: Vec<i8>,
-    /// Leading contours that distances are measured to; the rest only wind.
-    pub(crate) distance_contours: usize,
 }
 
 impl EdgeSoa {
@@ -514,10 +509,8 @@ impl EdgeSoa {
         &mut self,
         edges: &[Edge],
         contours: &[Range<usize>],
-        winding_only_contours: usize,
     ) -> Result<(), BuildFailure> {
         self.clear();
-        self.distance_contours = contours.len().saturating_sub(winding_only_contours);
         let mut line_count = 0;
         let mut quadratic_count = 0;
         let mut cubic_count = 0;
