@@ -143,7 +143,10 @@ async function verifyFillCorpus() {
       if (checkOnly) raised.push(`${font.font} has no checked-in ceiling`);
       continue;
     }
-    if (font.glyphs !== ceiling.glyphs) raised.push(`${font.font}: ${font.glyphs} glyphs, recorded ${ceiling.glyphs}`);
+    // A corpus that gains outlines is recorded again; its ceilings still may not rise.
+    if (checkOnly && font.glyphs !== ceiling.glyphs) {
+      raised.push(`${font.font}: ${font.glyphs} glyphs, recorded ${ceiling.glyphs}`);
+    }
     for (const field of FILL_CEILINGS) {
       if (font[field] > ceiling[field]) raised.push(`${font.font}: ${field} ${font[field]}, ceiling ${ceiling[field]}`);
     }

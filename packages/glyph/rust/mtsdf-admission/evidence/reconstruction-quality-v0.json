@@ -299,7 +299,7 @@
       "maximumAbsoluteError": 0.34002,
       "worstX": 607,
       "worstY": 288,
-      "samplesOverQuarter": 38,
+      "samplesOverQuarter": 39,
       "samplesOverHalf": 0
     },
     {
@@ -325,7 +325,7 @@
       "maximumAbsoluteError": 0.34658,
       "worstX": 304,
       "worstY": 32,
-      "samplesOverQuarter": 37,
+      "samplesOverQuarter": 38,
       "samplesOverHalf": 0
     },
     {
@@ -347,12 +347,12 @@
       "glyph": 437,
       "width": 512,
       "height": 576,
-      "meanAbsoluteError": 0.00066,
-      "maximumAbsoluteError": 1,
-      "worstX": 383,
-      "worstY": 417,
-      "samplesOverQuarter": 92,
-      "samplesOverHalf": 6
+      "meanAbsoluteError": 0.00064,
+      "maximumAbsoluteError": 0.47611,
+      "worstX": 160,
+      "worstY": 175,
+      "samplesOverQuarter": 84,
+      "samplesOverHalf": 0
     }
   ]
 }
