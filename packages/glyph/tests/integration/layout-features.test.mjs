@@ -663,6 +663,50 @@ test('a discovery bake keeps a face it cannot subset whole, with every feature, 
   assert.deepEqual(await readFile(project.output('baked', cjk)), await readFile(unnamed));
 });
 
+test('a bare --layout-features is a discovery bake of the current directory', async (t) => {
+  const { root, input } = await sourceSerifProject(t);
+  const empty = await realpath(await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-empty-')));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const bakeIn = async (directory, argv) => {
+    const io = captureIo();
+    const previous = process.cwd();
+    process.chdir(directory);
+    try {
+      return { code: await runCli(['bake', ...argv], io.io), stdout: io.stdout(), stderr: io.stderr() };
+    } finally {
+      process.chdir(previous);
+    }
+  };
+
+  // With no --output-root the font is written beside its source.
+  const output = input.replace(/\.ttf$/u, '.font.glb');
+  const baked = await bakeIn(root, ['--layout-features', 'tnum']);
+  assert.equal(baked.code, 0, baked.stderr);
+  assert.equal(baked.stderr, '');
+  const [mapping, total, ...rest] = baked.stdout.split('\n');
+  assert.equal(mapping, `/fonts/SourceSerif4-Regular.ttf -> ${output}`);
+  assert.match(total, /^Baked 1 font in \d+\.\d\d ms\.$/);
+  assert.deepEqual(rest, ['']);
+  const shaper = await shapeBaked(t, 'discovery-bare', new Uint8Array(await readFile(output)));
+  assert.equal(shaper.glyphIds('1170', [{ tag: 'tnum' }]).length, 4, 'tnum was baked, so text may enable it');
+  assertNotBaked(() => shaper.create('1170', { features: [{ tag: 'onum' }] }), 'onum', ['style', 'features', 0]);
+
+  // The same command where discovery finds nothing bakes nothing, and says the features applied to no font.
+  // So does a project whose every declaration already names a baked font.
+  const prebaked = await fontProject(t, [['Baked.font.glb', new Uint8Array(0)]]);
+  for (const directory of [empty, prebaked.root]) {
+    const none = await bakeIn(directory, ['--layout-features', 'tnum']);
+    assert.equal(none.code, 0);
+    assert.match(none.stdout, /^Baked 0 fonts in 0\.00 ms\.\n$/);
+    assert.equal(
+      none.stderr,
+      '--layout-features applied to no font: discovery found no font to bake; pass --input to bake one font directly\n',
+    );
+  }
+  const unflagged = await bakeIn(empty, []);
+  assert.deepEqual({ code: unflagged.code, stderr: unflagged.stderr }, { code: 0, stderr: '' });
+});
+
 test('layout feature tokens are refused before discovery, whatever the project declares', async (t) => {
   const empty = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-none-'));
   t.after(() => rm(empty, { recursive: true, force: true }));
@@ -683,6 +727,17 @@ test('layout feature tokens are refused before discovery, whatever the project d
   });
   // Tokens a font could have are accepted: with no font declared, the bake writes nothing.
   assert.deepEqual((await bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', '-liga'] })).fonts, []);
+});
+
+test('glyph bake --help shows --layout-features for both modes', async () => {
+  const io = captureIo();
+  assert.equal(await runCli(['bake', '--help'], io.io), 0);
+  const help = io.stdout();
+  assert.ok(help.includes('\n  glyph bake [discovery options] [--layout-features <tokens>]\n'), help);
+  assert.ok(help.includes('Layout feature option (direct and discovery):'));
+  assert.ok(help.includes('A direct bake takes it with or without --unicodes\n'));
+  assert.ok(!help.includes('comma-separated, with or without --unicodes'));
+  assert.ok(help.includes('glyph bake --project-root . --layout-features tnum,zero\n'));
 });
 
 /** Rewrites a GLB's JSON chunk without `PMNDRS_font.layoutFeatures`, as an artifact from before the record. */

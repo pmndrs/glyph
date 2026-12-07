@@ -107,6 +107,11 @@ export async function runCli(
     }
     // The features apply to every discovered font, so each notice names the file baked from the font it is about.
     for (const font of report.fonts) writeFontNotices(io, font, fontOutput(font));
+    if (parsed.project.layoutFeatures !== undefined && report.fonts.length === 0) {
+      io.stderr.write(
+        '--layout-features applied to no font: discovery found no font to bake; pass --input to bake one font directly\n',
+      );
+    }
     return report.diagnostics.length === 0 ? 0 : 1;
   } catch (error) {
     writeFailure(io, error);
@@ -993,7 +998,7 @@ Examples:
 
 function bakeUsage(): string {
   return `Usage:
-  glyph bake [discovery options]
+  glyph bake [discovery options] [--layout-features <tokens>]
   glyph bake --input <font> [--output <font.glb>] [options]
 
 Bake one known font directly, or discover glyph.fontFace() declarations in a project.
@@ -1015,17 +1020,21 @@ Direct font options:
 
 Layout feature option (direct and discovery):
   --layout-features <tokens>
-                        OpenType features to keep, comma-separated, with or without --unicodes
-                        A discovery bake keeps them in every font it bakes; a tag a font does
-                        not have is reported and ignored
+                        OpenType features to keep, comma-separated
+                        A direct bake takes it with or without --unicodes
+                        A discovery bake keeps the features in every font it bakes: a tag a font
+                        does not have is reported and ignored, and a font that cannot be subset is
+                        kept whole, with every feature, and reported. With no font to bake, it
+                        says the option applied to none
                         Default: the common set (liga, kern, calt, frac, ccmp, locl, mark,
                         vertical and complex-script features, ...); discretionary features such
                         as smcp, onum, tnum, zero, ssXX and cvXX are dropped
                         smcp or +smcp adds, -liga removes, * (first only) starts from every feature
                         Examples: smcp,onum  *  *,-ss01,-ss02  -liga
                         Features script shaping needs (ccmp, locl, rvrn, mark, mkmk, curs, rlig,
-                        rclt, complex-script features) cannot be removed. Text that enables a
-                        dropped feature throws where it is bound to the font
+                        rclt, complex-script features) cannot be removed, whatever fonts a
+                        discovery bake finds. Text that enables a dropped feature throws where it
+                        is bound to the font
 
 Raster options:
   --bitmap <ppem,...>    Embed Bitmap at positive integer ppem strikes (example: 16,32)
