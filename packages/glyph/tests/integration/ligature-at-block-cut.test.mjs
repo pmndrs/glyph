@@ -5,7 +5,9 @@ import test, { after } from 'node:test';
 import { bitmap, span, txt } from '@pmndrs/glyph';
 import { loadFont as loadGlyphFont } from '../../dist/loader.js';
 
+import { createFontCache, mount, unmount } from '../support/text-mutation-lanes.mjs';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
+import { renderScene } from '../support/three-render.mjs';
 
 // A ligature draws one glyph for two graphemes, and the engine keeps a cluster per grapheme: the
 // second has no glyph. Run-local geometry is cut into blocks of 64 clusters, so when that second
@@ -24,6 +26,13 @@ const inter = await loadGlyphFont(
   bitmap({ strikes: [16, 32] }),
 );
 after(() => inter.dispose());
+
+// Source Serif 4 draws `fi` as one glyph and `ffi` as one glyph for three graphemes.
+const fixtures = createFontCache({
+  inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) },
+  serif: { file: 'source-serif-4-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) },
+});
+after(() => fixtures.dispose());
 
 const words = 'word '.repeat(240);
 const maxLength = 1100;
@@ -45,6 +54,14 @@ function layoutOf(three, text) {
   }
 }
 
+/** Glyph origins are block-relative f32 values, so two layouts of one glyph agree to rounding. */
+function assertSameOrigins(actual, expected, context) {
+  assert.equal(actual.length, expected.length, context);
+  for (const [index, x] of actual.entries()) {
+    assert.ok(Math.abs(x - expected[index]) < 1e-3, `${context}: glyph ${String(index)} at ${String(x)}`);
+  }
+}
+
 test('text of every length that ends in a ligature lays out where longer text puts it', async (t) => {
   const three = await createThreeTestHandle(t);
   for (const ligature of [' =>', '->']) {
@@ -57,7 +74,7 @@ test('text of every length that ends in a ligature lays out where longer text pu
       const continued = layoutOf(three, `${text} ab`);
       assert.equal(ending.lineCount, 1, context);
       assert.equal(ending.glyphCount, continued.glyphCount - 3, context);
-      assert.deepEqual(ending.x, continued.x.slice(0, ending.glyphCount), context);
+      assertSameOrigins(ending.x, continued.x.slice(0, ending.glyphCount), context);
     }
   }
 });
@@ -129,6 +146,66 @@ test('carets and selections resolve around a ligature isolated at a block cut', 
       assert.ok(Math.abs(rects[0].x + rects[0].width - width) < 1e-3, `${String(length)} units: selection`);
     } finally {
       node.dispose();
+    }
+  }
+});
+
+test('ligatures that absorb one and two graphemes are placed at every block cut', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const serif = await fixtures.load('serif');
+  for (const ligature of [' fi', ' ffi']) {
+    for (let body = 0; body <= 200; body += 1) {
+      const text = words.slice(0, body) + ligature;
+      const context = `${String(text.length)} units ending ${JSON.stringify(ligature)}`;
+      const [ending, continued] = [text, `${text} ab`].map((value) => {
+        const node = three.createText({ font: serif, style: { fontSize: 16 }, text: value });
+        try {
+          node.measure();
+          const glyphs = node.glyphs();
+          return Array.from(glyphs.x.slice(0, glyphs.glyphCount));
+        } finally {
+          node.dispose();
+        }
+      });
+      // One glyph for the ligature, then a space and two letters.
+      assertSameOrigins(ending, continued.slice(0, -3), context);
+    }
+  }
+});
+
+// The retained part of a truncated line is shaped again as one replacement run, which the kernel
+// also cuts every 64 clusters. Its clusters are the shaped ones, each with a glyph, so it has no
+// blockless cluster however the paragraph's own blocks fall.
+test('a truncated line longer than a block draws with a ligature at each cut', async () => {
+  for (const [name, ligature] of [
+    ['inter', ' =>'],
+    ['serif', ' ffi'],
+  ]) {
+    const font = await fixtures.load(name);
+    for (const width of [600, 1100]) {
+      for (let body = 50; body <= 140; body += 1) {
+        const text = `${words.slice(0, body)}${ligature} ${words.slice(0, 200)}`;
+        const mounted = mount(font, [
+          {
+            properties: {
+              text,
+              style: { fontSize: 16 },
+              layout: { wrap: 'none', overflow: 'ellipsis' },
+              constraints: { width: { mode: 'exact', size: width } },
+            },
+          },
+        ]);
+        try {
+          const context = `${name}, ${String(body)} units before the ligature, ${String(width)} wide`;
+          assert.doesNotThrow(() => renderScene(mounted.scene), context);
+          const measured = mounted.nodes[0].measure();
+          assert.equal(measured.lineCount, 1, context);
+          assert.ok(measured.width <= width && measured.width > width - 40, context);
+          assert.ok(mounted.nodes[0].glyphs().glyphCount > 64, context);
+        } finally {
+          unmount(mounted);
+        }
+      }
     }
   }
 });
