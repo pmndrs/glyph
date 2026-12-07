@@ -607,8 +607,15 @@ fn line_distance(point: Point, a: Point, b: Point) -> DistanceCandidate {
     }
     let from_start = point - a;
     let raw_t = from_start.dot(direction) / length_squared;
-    let t = raw_t.clamp(0.0, 1.0);
-    let closest = a + direction * t;
+    // A vertex must measure the same from both edges that meet there, or the alignment
+    // tie-break between them never runs.
+    let closest = if raw_t <= 0.0 {
+        a
+    } else if raw_t >= 1.0 {
+        b
+    } else {
+        a + direction * raw_t
+    };
     DistanceCandidate {
         value: non_zero_sign(from_start.cross(direction)) * squared_distance(point, closest).sqrt(),
         alignment: if raw_t > 0.0 && raw_t < 1.0 {
@@ -623,8 +630,8 @@ fn line_distance(point: Point, a: Point, b: Point) -> DistanceCandidate {
 #[cfg(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment"))]
 fn line_distance_tile_simd(points: [Point; 4], a: Point, b: Point) -> [DistanceCandidate; 4] {
     use core::arch::wasm32::{
-        f32x4, f32x4_abs, f32x4_add, f32x4_div, f32x4_gt, f32x4_le, f32x4_lt, f32x4_max, f32x4_min,
-        f32x4_mul, f32x4_neg, f32x4_splat, f32x4_sqrt, f32x4_sub, v128_and, v128_bitselect,
+        f32x4, f32x4_abs, f32x4_add, f32x4_div, f32x4_ge, f32x4_gt, f32x4_le, f32x4_lt, f32x4_mul,
+        f32x4_neg, f32x4_splat, f32x4_sqrt, f32x4_sub, v128_and, v128_bitselect,
     };
 
     let direction = b - a;
@@ -655,9 +662,23 @@ fn line_distance_tile_simd(points: [Point; 4], a: Point, b: Point) -> [DistanceC
         ),
         f32x4_splat(length_squared),
     );
-    let t = f32x4_min(f32x4_max(raw_t, f32x4_splat(0.0)), f32x4_splat(1.0));
-    let closest_x = f32x4_add(f32x4_splat(a.x), f32x4_mul(direction_x, t));
-    let closest_y = f32x4_add(f32x4_splat(a.y), f32x4_mul(direction_y, t));
+    // The endpoints themselves, as in `line_distance`, so that a vertex measures the same from
+    // both of its edges.
+    let before_start = f32x4_le(raw_t, f32x4_splat(0.0));
+    let past_end = f32x4_ge(raw_t, f32x4_splat(1.0));
+    let closest = |start: f32, end: f32, direction: core::arch::wasm32::v128| {
+        v128_bitselect(
+            f32x4_splat(start),
+            v128_bitselect(
+                f32x4_splat(end),
+                f32x4_add(f32x4_splat(start), f32x4_mul(direction, raw_t)),
+                past_end,
+            ),
+            before_start,
+        )
+    };
+    let closest_x = closest(a.x, b.x, direction_x);
+    let closest_y = closest(a.y, b.y, direction_y);
     let delta_x = f32x4_sub(point_x, closest_x);
     let delta_y = f32x4_sub(point_y, closest_y);
     let unsigned_distance = f32x4_sqrt(f32x4_add(
@@ -737,9 +758,11 @@ fn quadratic_distance(point: Point, points: [Point; 3]) -> DistanceCandidate {
     let br = F64Point::from(points[2] - points[1] - (points[1] - points[0]));
     let start_direction = nonzero_quadratic_direction(points, false);
     let end_direction = nonzero_quadratic_direction(points, true);
-    let endpoint_start = non_zero_sign64(start_direction.cross(qa)) * qa.length();
+    let endpoint_start = non_zero_sign64(start_direction.cross(qa))
+        * f64::from(squared_distance(point, points[0]).sqrt());
     let end_offset = F64Point::from(points[2] - point);
-    let endpoint_end = non_zero_sign64(end_direction.cross(end_offset)) * end_offset.length();
+    let endpoint_end = non_zero_sign64(end_direction.cross(end_offset))
+        * f64::from(squared_distance(point, points[2]).sqrt());
     let (mut minimum_distance, mut minimum_direction, mut parameter) =
         if endpoint_start.abs() <= endpoint_end.abs() {
             (
@@ -1195,6 +1218,51 @@ mod tests {
 
         assert!((reconstructed - 0.2).abs() < 1.0e-6);
         assert!((alpha - 0.2_f32.hypot(0.2)).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_vertex_is_equally_far_along_every_edge_that_meets_there() {
+        // Beyond a sharp corner both edges are nearest at their shared vertex, and the one that
+        // points less at the sample must win. That tie-break only runs on equal distances.
+        let vertex = Point::new(795.854_3, 494.147_2);
+        let before = Point::new(794.5, 456.0);
+        let after = Point::new(629.0, 478.0);
+        for step in 0..64_u8 {
+            let sample = Point::new(
+                1_000.0 + 7.3 * f32::from(step),
+                499.0 + 1.9 * f32::from(step),
+            );
+            let candidates = [
+                line_distance(sample, before, vertex),
+                quadratic_distance(sample, [before, Point::new(795.0, 475.0), vertex]),
+                cubic_distance(
+                    sample,
+                    [
+                        before,
+                        Point::new(794.8, 468.0),
+                        Point::new(795.3, 481.0),
+                        vertex,
+                    ],
+                ),
+                line_distance(sample, vertex, after),
+                quadratic_distance(sample, [vertex, Point::new(712.0, 487.0), after]),
+                cubic_distance(
+                    sample,
+                    [
+                        vertex,
+                        Point::new(740.0, 489.0),
+                        Point::new(684.0, 483.5),
+                        after,
+                    ],
+                ),
+            ];
+            for candidate in candidates {
+                assert_eq!(
+                    candidate.value.abs(),
+                    squared_distance(sample, vertex).sqrt()
+                );
+            }
+        }
     }
 
     #[cfg(feature = "adjacent-texel-tile-experiment")]
