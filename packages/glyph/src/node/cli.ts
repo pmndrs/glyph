@@ -12,6 +12,7 @@ import type { UnicodeRange } from '../font-baker/index.js';
 import { GlyphError } from '../glyph-error.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from '../internal/font-selection.js';
 import { assertDistinctInputOutputs, isMissing, publishFilesWithRollback } from '../internal/node-file-publication.js';
+import { projectBakeObservers } from '../internal/project-bake-observer.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import {
   bakeFont,
@@ -80,7 +81,16 @@ export async function runCli(
       writeFontNotices(io, report);
       return 0;
     }
-    const report = await bakeProject(parsed.project);
+    // A bake that fails part-way throws its report away, so each font is noted as it is written.
+    const written: NodeFontBakeReport[] = [];
+    projectBakeObservers.set(parsed.project, (font) => written.push(font));
+    let report;
+    try {
+      report = await bakeProject(parsed.project);
+    } catch (error) {
+      for (const font of written) writeFontNotices(io, font, fontOutput(font));
+      throw error;
+    }
     if (parsed.json) {
       io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {

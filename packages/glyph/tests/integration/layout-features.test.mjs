@@ -579,6 +579,41 @@ test('a discovery bake reports each font it wrote by its output, after the repor
   }
 });
 
+test('a discovery bake names the font that fails and still reports the fonts it wrote', async (t) => {
+  const serif = 'SourceSerif4-Regular.ttf';
+  const broken = 'Unreadable.ttf';
+  const project = await fontProject(t, [
+    [serif, sourceSerifPath],
+    [broken, new Uint8Array(64)],
+  ]);
+  const io = captureIo();
+  assert.equal(
+    await runCli(
+      ['bake', '--project-root', project.root, '--output-root', 'baked', '--json', '--layout-features', 'swsh'],
+      io.io,
+    ),
+    1,
+  );
+  assert.equal(io.stdout(), '');
+  const [ignored, failure, ...rest] = io.stderr().split('\n');
+  assert.equal(
+    ignored,
+    `--layout-features the font does not have, ignored: swsh (${project.output('baked', serif)})`,
+    'the font written before the failure is still reported',
+  );
+  assert.match(failure, /^INVALID_FONT: failed to parse font face 0: /);
+  assert.ok(failure.endsWith(` (${project.input(broken)})`), failure);
+  assert.deepEqual(rest, ['']);
+  assert.ok((await readFile(project.output('baked', serif))).byteLength > 0);
+
+  await assert.rejects(bakeProject({ projectRoot: project.root, outputRoot: 'programmatic' }), {
+    name: 'FontBakeError',
+    code: 'bake-failed',
+    reason: 'INVALID_FONT',
+    path: project.input(broken),
+  });
+});
+
 test('a discovery bake keeps a face it cannot subset whole, with every feature, and says so', async (t) => {
   const serif = 'SourceSerif4-Regular.ttf';
   const cjk = 'NotoSansCJKjp-Regular.otf';

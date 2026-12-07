@@ -6,6 +6,7 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 
 import {
   createFontBaker,
+  FontBakeError,
   FONT_BAKER_VERSION,
   type FontBakeDescriptor,
   type FontInspection,
@@ -48,6 +49,8 @@ import type {
 import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
 import { bakeableLayoutFeatures, prepareBakeSource, type UnsubsettableFacePolicy } from '../internal/bake-source.js';
+import { projectBakeObservers } from '../internal/project-bake-observer.js';
+import { GlyphError } from '../glyph-error.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
@@ -268,24 +271,27 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
   const outputRoot =
     options.outputRoot === undefined ? undefined : resolve(projectRoot, filePath(options.outputRoot, 'outputRoot'));
   const groups = groupDefinitions(discovery.fonts, outputRoot);
+  const observer = projectBakeObservers.get(options);
   const fonts: NodeFontBakeReport[] = [];
   for (const group of groups) {
     options.signal?.throwIfAborted();
     const plans = await loadProjectPlans(group.rasters);
-    fonts.push(
-      await bakeFontWithResolvedPlans(
-        {
-          input: group.input,
-          output: group.output,
-          font: { fontFaceIndex: 0 },
-          ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-        plans,
-        // The features are the project's, not this font's: a face that cannot be subset keeps them by staying whole.
-        'keep-whole',
-      ),
-    );
+    const font = await bakeFontWithResolvedPlans(
+      {
+        input: group.input,
+        output: group.output,
+        font: { fontFaceIndex: 0 },
+        ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+      plans,
+      // The features are the project's, not this font's: a face that cannot be subset keeps them by staying whole.
+      'keep-whole',
+    ).catch((error: unknown) => {
+      throw sourceFailure(error, group.input) ?? error;
+    });
+    fonts.push(font);
+    observer?.(font);
   }
   const outputs = new Map(groups.map((group) => [group.input, group.output]));
   return {
@@ -299,6 +305,19 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
     })),
     diagnostics: discovery.diagnostics.map(mapDiagnostic),
   };
+}
+
+/**
+ * A bake failure that names no path, such as the font baker refusing a source it cannot parse, restated with the
+ * source font it happened on: a project bakes many fonts, and the message alone does not say which one failed. A
+ * `FontBakeError` stays one, so a caller that catches it by class or reason still does.
+ */
+function sourceFailure(error: unknown, input: string): FontBakeError | NodeBakeError | undefined {
+  if (!(error instanceof GlyphError) || error.code !== 'bake-failed') return undefined;
+  const { reason, path } = error as { readonly reason?: unknown; readonly path?: unknown };
+  if (typeof reason !== 'string' || path !== undefined) return undefined;
+  if (error instanceof FontBakeError) return new FontBakeError({ code: reason, message: error.message, path: input });
+  return new NodeBakeError(reason, error.message, input, { cause: error });
 }
 
 interface ProjectGroup {
