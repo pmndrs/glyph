@@ -18,6 +18,7 @@ const project = bakeProject({
   entries: ['src/main.ts'],
   assetRoots: ['public'],
   outputRoot: 'generated',
+  layoutFeatures: ['tnum', '-liga'],
 });
 
 declare const report: NodeFontBakeReport;
