@@ -17,7 +17,7 @@ pub use outline::{Bounds, OutlineSink, OutlineSource};
 use crate::{
     color::color_edges,
     crossing::{CrossingScratch, trace_fill_boundary},
-    distance::{ContourDistance, Distance4},
+    distance::Distance4,
     error_correction::{
         correct_interpolation_artifacts, mark_protected_corners, mark_protected_edges,
     },
@@ -164,9 +164,6 @@ struct GeneratorScratch {
     colored_contours: Vec<core::ops::Range<usize>>,
     corners: Vec<usize>,
     hot_edges: EdgeSoa,
-    contour_distances: Vec<ContourDistance>,
-    #[cfg(feature = "adjacent-texel-tile-experiment")]
-    contour_distances_tile: [Vec<ContourDistance>; 4],
     output: Vec<u8>,
     error_stencil: Vec<u8>,
     corner_protection: Vec<u8>,
@@ -324,30 +321,7 @@ impl GlyphOutline<'_> {
         }
         output.resize(output_len, 0);
 
-        let contour_count = self.generator.scratch.hot_edges.contour_windings.len();
-        let contour_distances = &mut self.generator.scratch.contour_distances;
-        if contour_count > contour_distances.len() {
-            contour_distances
-                .try_reserve_exact(contour_count - contour_distances.len())
-                .map_err(|_| GenerateError::Allocation)?;
-            contour_distances.resize(contour_count, ContourDistance::default());
-        } else {
-            contour_distances.truncate(contour_count);
-        }
-        #[cfg(feature = "adjacent-texel-tile-experiment")]
-        for contours in &mut self.generator.scratch.contour_distances_tile {
-            if contour_count > contours.len() {
-                contours
-                    .try_reserve_exact(contour_count - contours.len())
-                    .map_err(|_| GenerateError::Allocation)?;
-                contours.resize(contour_count, ContourDistance::default());
-            } else {
-                contours.truncate(contour_count);
-            }
-        }
-
         let edges = &self.generator.scratch.hot_edges;
-        let contour_distances = &mut self.generator.scratch.contour_distances;
         #[cfg(not(feature = "adjacent-texel-tile-experiment"))]
         for (output_y, row) in output.chunks_exact_mut(total_width * 4).enumerate() {
             let source_y = total_height - output_y - 1;
@@ -358,13 +332,8 @@ impl GlyphOutline<'_> {
                 let x_ratio =
                     (x as f32 + 0.5 - region.padding_x as f32) / region.inner_width as f32;
                 let point = Point::new(bounds.min_x + bounds.width() * x_ratio, y);
-                let lanes = Distance4::evaluate(
-                    point,
-                    edges,
-                    transform.full_distance_range,
-                    contour_distances,
-                )
-                .lanes();
+                let lanes =
+                    Distance4::evaluate(point, edges, transform.full_distance_range).lanes();
                 #[cfg(all(target_arch = "wasm32", feature = "simd128-experiment"))]
                 pixel.copy_from_slice(&math::quantize_unorm4(lanes));
                 #[cfg(not(all(target_arch = "wasm32", feature = "simd128-experiment")))]
@@ -378,7 +347,6 @@ impl GlyphOutline<'_> {
         }
         #[cfg(feature = "adjacent-texel-tile-experiment")]
         {
-            let contour_distances_tile = &mut self.generator.scratch.contour_distances_tile;
             for (output_y, row) in output.chunks_exact_mut(total_width * 4).enumerate() {
                 let source_y = total_height - output_y - 1;
                 let y_ratio =
@@ -394,12 +362,8 @@ impl GlyphOutline<'_> {
                             (x as f32 + 0.5 - region.padding_x as f32) / region.inner_width as f32;
                         Point::new(bounds.min_x + bounds.width() * x_ratio, y)
                     });
-                    let distances = Distance4::evaluate_tile(
-                        points,
-                        edges,
-                        transform.full_distance_range,
-                        contour_distances_tile,
-                    );
+                    let distances =
+                        Distance4::evaluate_tile(points, edges, transform.full_distance_range);
                     for (pixel, distance) in tile.chunks_exact_mut(4).zip(distances) {
                         let lanes = distance.lanes();
                         pixel[0] = math::quantize_unorm(lanes[0]);
@@ -413,13 +377,8 @@ impl GlyphOutline<'_> {
                     let x_ratio =
                         (x as f32 + 0.5 - region.padding_x as f32) / region.inner_width as f32;
                     let point = Point::new(bounds.min_x + bounds.width() * x_ratio, y);
-                    let lanes = Distance4::evaluate(
-                        point,
-                        edges,
-                        transform.full_distance_range,
-                        contour_distances,
-                    )
-                    .lanes();
+                    let lanes =
+                        Distance4::evaluate(point, edges, transform.full_distance_range).lanes();
                     pixel[0] = math::quantize_unorm(lanes[0]);
                     pixel[1] = math::quantize_unorm(lanes[1]);
                     pixel[2] = math::quantize_unorm(lanes[2]);

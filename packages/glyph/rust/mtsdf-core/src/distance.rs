@@ -17,7 +17,7 @@ pub(crate) struct Distance4 {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ContourDistance {
+pub(crate) struct ShapeDistance {
     lanes: [f32; 4],
     alignments: [f32; 4],
     minimum_negative_perpendicular: [f32; 3],
@@ -35,7 +35,7 @@ struct NearEdge {
     parameter: f32,
 }
 
-impl Default for ContourDistance {
+impl Default for ShapeDistance {
     fn default() -> Self {
         Self {
             lanes: [f32::INFINITY; 4],
@@ -49,20 +49,12 @@ impl Default for ContourDistance {
 }
 
 impl Distance4 {
-    pub(crate) fn evaluate(
-        point: Point,
-        edges: &EdgeSoa,
-        full_distance_range: f32,
-        contours: &mut [ContourDistance],
-    ) -> Self {
-        for contour in &mut *contours {
-            *contour = ContourDistance::default();
-        }
-        visit_lines(point, &edges.lines, contours);
-        visit_quadratics(point, &edges.quadratics, contours);
-        visit_cubics(point, &edges.cubics, contours);
-
-        resolve(edges, full_distance_range, contours)
+    pub(crate) fn evaluate(point: Point, edges: &EdgeSoa, full_distance_range: f32) -> Self {
+        let mut shape = ShapeDistance::default();
+        visit_lines(point, &edges.lines, &mut shape);
+        visit_quadratics(point, &edges.quadratics, &mut shape);
+        visit_cubics(point, &edges.cubics, &mut shape);
+        shape.resolve(full_distance_range)
     }
 
     #[cfg(feature = "adjacent-texel-tile-experiment")]
@@ -70,58 +62,16 @@ impl Distance4 {
         points: [Point; 4],
         edges: &EdgeSoa,
         full_distance_range: f32,
-        contours: &mut [alloc::vec::Vec<ContourDistance>; 4],
     ) -> [Self; 4] {
-        for contours in &mut *contours {
-            reset_tile_contours(contours);
-        }
-        visit_lines_tile(points, &edges.lines, contours);
-        visit_quadratics_tile(points, &edges.quadratics, contours);
-        visit_cubics_tile(points, &edges.cubics, contours);
-        core::array::from_fn(|index| resolve(edges, full_distance_range, &contours[index]))
+        let mut shapes = [ShapeDistance::default(); 4];
+        visit_lines_tile(points, &edges.lines, &mut shapes);
+        visit_quadratics_tile(points, &edges.quadratics, &mut shapes);
+        visit_cubics_tile(points, &edges.cubics, &mut shapes);
+        shapes.map(|shape| shape.resolve(full_distance_range))
     }
 
     pub(crate) fn lanes(self) -> [f32; 4] {
         self.lanes
-    }
-}
-
-fn resolve(edges: &EdgeSoa, full_distance_range: f32, contours: &[ContourDistance]) -> Distance4 {
-    let windings = &edges.contour_windings;
-    let Some((&first, remaining)) = contours.split_first() else {
-        return Distance4 { lanes: [0.0; 4] };
-    };
-    let mut shape = first;
-    let mut inner = None;
-    let mut outer = None;
-    classify_contour(shape, windings[0], &mut inner, &mut outer);
-    for (index, contour) in remaining.iter().enumerate() {
-        let distance = *contour;
-        shape.merge(distance);
-        classify_contour(distance, windings[index + 1], &mut inner, &mut outer);
-    }
-
-    let mut signed = resolve_overlaps(shape, inner, outer, contours, windings).signed();
-    let filled = contours
-        .iter()
-        .map(|contour| contour.point_winding)
-        .sum::<i32>()
-        != 0;
-    if (signed.resolve() >= 0.0) != filled {
-        for lane in &mut signed.lanes {
-            *lane = -*lane;
-        }
-    }
-    let normalize = |distance: f32| clamp_unit(distance / full_distance_range + 0.5);
-    Distance4 {
-        lanes: signed.lanes.map(normalize),
-    }
-}
-
-#[cfg(feature = "adjacent-texel-tile-experiment")]
-fn reset_tile_contours(contours: &mut [ContourDistance]) {
-    for contour in contours {
-        *contour = ContourDistance::default();
     }
 }
 
@@ -137,41 +87,23 @@ impl SignedDistance4 {
     }
 }
 
-impl ContourDistance {
-    fn resolve(self) -> f32 {
-        self.signed().resolve()
-    }
-
-    fn merge(&mut self, other: Self) {
-        for channel in 0..3 {
-            let candidate = DistanceCandidate {
-                value: other.lanes[channel],
-                alignment: other.alignments[channel],
-                parameter: other.near_edges[channel].parameter,
-            };
-            if update_distance(
-                &mut self.lanes[channel],
-                &mut self.alignments[channel],
-                candidate,
-            ) {
-                self.near_edges[channel] = other.near_edges[channel];
+impl ShapeDistance {
+    /// The distances to the nearest edge of the whole outline, signed by its winding number.
+    ///
+    /// The outline is the boundary of its fill, so the nearest edge is the nearest boundary. The
+    /// side of that edge says inside or outside only for an outline drawn one way round, so the
+    /// winding number has the last word.
+    fn resolve(self, full_distance_range: f32) -> Distance4 {
+        let mut signed = self.signed();
+        if (signed.resolve() >= 0.0) != (self.point_winding != 0) {
+            for lane in &mut signed.lanes {
+                *lane = -*lane;
             }
-            self.minimum_negative_perpendicular[channel] = self.minimum_negative_perpendicular
-                [channel]
-                .max(other.minimum_negative_perpendicular[channel]);
-            self.minimum_positive_perpendicular[channel] = self.minimum_positive_perpendicular
-                [channel]
-                .min(other.minimum_positive_perpendicular[channel]);
         }
-        update_distance(
-            &mut self.lanes[3],
-            &mut self.alignments[3],
-            DistanceCandidate {
-                value: other.lanes[3],
-                alignment: other.alignments[3],
-                parameter: 0.0,
-            },
-        );
+        let normalize = |distance: f32| clamp_unit(distance / full_distance_range + 0.5);
+        Distance4 {
+            lanes: signed.lanes.map(normalize),
+        }
     }
 
     fn signed(self) -> SignedDistance4 {
@@ -210,92 +142,12 @@ impl ContourDistance {
     }
 }
 
-fn classify_contour(
-    distance: ContourDistance,
-    winding: i8,
-    inner: &mut Option<ContourDistance>,
-    outer: &mut Option<ContourDistance>,
-) {
-    let scalar = distance.resolve();
-    if winding > 0 && scalar >= 0.0 {
-        merge_optional(inner, distance);
-    }
-    if winding < 0 && scalar <= 0.0 {
-        merge_optional(outer, distance);
-    }
-}
-
-fn merge_optional(target: &mut Option<ContourDistance>, distance: ContourDistance) {
-    if let Some(target) = target {
-        target.merge(distance);
-    } else {
-        *target = Some(distance);
-    }
-}
-
-fn resolve_overlaps(
-    shape: ContourDistance,
-    inner: Option<ContourDistance>,
-    outer: Option<ContourDistance>,
-    contours: &[ContourDistance],
-    windings: &[i8],
-) -> ContourDistance {
-    let inner_scalar = inner.map_or(f32::NEG_INFINITY, ContourDistance::resolve);
-    let outer_scalar = outer.map_or(f32::INFINITY, ContourDistance::resolve);
-    let (mut distance, selected_winding) = if let Some(mut distance) = inner
-        && inner_scalar >= 0.0
-        && inner_scalar.abs() <= outer_scalar.abs()
-    {
-        for (&contour, &winding) in contours.iter().zip(windings) {
-            let scalar = contour.resolve();
-            if winding > 0 && scalar.abs() < outer_scalar.abs() && scalar > distance.resolve() {
-                distance = contour;
-            }
-        }
-        (distance, 1)
-    } else if let Some(mut distance) = outer
-        && outer_scalar <= 0.0
-        && outer_scalar.abs() < inner_scalar.abs()
-    {
-        for (&contour, &winding) in contours.iter().zip(windings) {
-            let scalar = contour.resolve();
-            if winding < 0 && scalar.abs() < inner_scalar.abs() && scalar < distance.resolve() {
-                distance = contour;
-            }
-        }
-        (distance, -1)
-    } else {
-        return shape;
-    };
-
-    for (&contour, &winding) in contours.iter().zip(windings) {
-        if winding != selected_winding {
-            let scalar = contour.resolve();
-            if scalar * distance.resolve() >= 0.0 && scalar.abs() < distance.resolve().abs() {
-                distance = contour;
-            }
-        }
-    }
-    if distance.resolve() == shape.resolve() {
-        shape
-    } else {
-        distance
-    }
-}
-
-fn contour_mut(contours: &mut [ContourDistance], index: u32) -> &mut ContourDistance {
-    // EdgeSoa::populate creates every index from the same contour slice used to
-    // size this reusable buffer, so the conversion and access are invariant-safe.
-    &mut contours[index as usize]
-}
-
-fn visit_lines(point: Point, edges: &LineSoa, contours: &mut [ContourDistance]) {
+fn visit_lines(point: Point, edges: &LineSoa, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let a = Point::new(edges.x0[index], edges.y0[index]);
         let b = Point::new(edges.x1[index], edges.y1[index]);
-        let contour = contour_mut(contours, edges.contour[index]);
         update_lanes(
-            contour,
+            shape,
             edges.color[index],
             line_distance(point, a, b),
             point,
@@ -303,20 +155,19 @@ fn visit_lines(point: Point, edges: &LineSoa, contours: &mut [ContourDistance]) 
             b,
             edges.context[index],
         );
-        contour.point_winding += line_winding(point, a, b);
+        shape.point_winding += line_winding(point, a, b);
     }
 }
 
-fn visit_quadratics(point: Point, edges: &QuadraticSoa, contours: &mut [ContourDistance]) {
+fn visit_quadratics(point: Point, edges: &QuadraticSoa, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let points = [
             Point::new(edges.x0[index], edges.y0[index]),
             Point::new(edges.cx[index], edges.cy[index]),
             Point::new(edges.x1[index], edges.y1[index]),
         ];
-        let contour = contour_mut(contours, edges.contour[index]);
         update_lanes(
-            contour,
+            shape,
             edges.color[index],
             quadratic_distance(point, points),
             point,
@@ -324,11 +175,11 @@ fn visit_quadratics(point: Point, edges: &QuadraticSoa, contours: &mut [ContourD
             points[2],
             edges.context[index],
         );
-        contour.point_winding += quadratic_winding(point, points);
+        shape.point_winding += quadratic_winding(point, points);
     }
 }
 
-fn visit_cubics(point: Point, edges: &CubicSoa, contours: &mut [ContourDistance]) {
+fn visit_cubics(point: Point, edges: &CubicSoa, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let points = [
             Point::new(edges.x0[index], edges.y0[index]),
@@ -336,9 +187,8 @@ fn visit_cubics(point: Point, edges: &CubicSoa, contours: &mut [ContourDistance]
             Point::new(edges.cx1[index], edges.cy1[index]),
             Point::new(edges.x1[index], edges.y1[index]),
         ];
-        let contour = contour_mut(contours, edges.contour[index]);
         update_lanes(
-            contour,
+            shape,
             edges.color[index],
             cubic_distance(point, points),
             point,
@@ -346,16 +196,12 @@ fn visit_cubics(point: Point, edges: &CubicSoa, contours: &mut [ContourDistance]
             points[3],
             edges.context[index],
         );
-        contour.point_winding += cubic_winding(point, points);
+        shape.point_winding += cubic_winding(point, points);
     }
 }
 
 #[cfg(feature = "adjacent-texel-tile-experiment")]
-fn visit_lines_tile(
-    points: [Point; 4],
-    edges: &LineSoa,
-    contours: &mut [alloc::vec::Vec<ContourDistance>; 4],
-) {
+fn visit_lines_tile(points: [Point; 4], edges: &LineSoa, shapes: &mut [ShapeDistance; 4]) {
     for index in 0..edges.x0.len() {
         let a = Point::new(edges.x0[index], edges.y0[index]);
         let b = Point::new(edges.x1[index], edges.y1[index]);
@@ -364,9 +210,9 @@ fn visit_lines_tile(
         #[cfg(not(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment")))]
         let candidates = points.map(|point| line_distance(point, a, b));
         for lane in 0..4 {
-            let contour = contour_mut(&mut contours[lane], edges.contour[index]);
+            let shape = &mut shapes[lane];
             update_lanes(
-                contour,
+                shape,
                 edges.color[index],
                 candidates[lane],
                 points[lane],
@@ -374,7 +220,7 @@ fn visit_lines_tile(
                 b,
                 edges.context[index],
             );
-            contour.point_winding += line_winding(points[lane], a, b);
+            shape.point_winding += line_winding(points[lane], a, b);
         }
     }
 }
@@ -383,7 +229,7 @@ fn visit_lines_tile(
 fn visit_quadratics_tile(
     points: [Point; 4],
     edges: &QuadraticSoa,
-    contours: &mut [alloc::vec::Vec<ContourDistance>; 4],
+    shapes: &mut [ShapeDistance; 4],
 ) {
     for index in 0..edges.x0.len() {
         let edge_points = [
@@ -392,9 +238,9 @@ fn visit_quadratics_tile(
             Point::new(edges.x1[index], edges.y1[index]),
         ];
         for lane in 0..4 {
-            let contour = contour_mut(&mut contours[lane], edges.contour[index]);
+            let shape = &mut shapes[lane];
             update_lanes(
-                contour,
+                shape,
                 edges.color[index],
                 quadratic_distance(points[lane], edge_points),
                 points[lane],
@@ -402,17 +248,13 @@ fn visit_quadratics_tile(
                 edge_points[2],
                 edges.context[index],
             );
-            contour.point_winding += quadratic_winding(points[lane], edge_points);
+            shape.point_winding += quadratic_winding(points[lane], edge_points);
         }
     }
 }
 
 #[cfg(feature = "adjacent-texel-tile-experiment")]
-fn visit_cubics_tile(
-    points: [Point; 4],
-    edges: &CubicSoa,
-    contours: &mut [alloc::vec::Vec<ContourDistance>; 4],
-) {
+fn visit_cubics_tile(points: [Point; 4], edges: &CubicSoa, shapes: &mut [ShapeDistance; 4]) {
     for index in 0..edges.x0.len() {
         let edge_points = [
             Point::new(edges.x0[index], edges.y0[index]),
@@ -421,9 +263,9 @@ fn visit_cubics_tile(
             Point::new(edges.x1[index], edges.y1[index]),
         ];
         for lane in 0..4 {
-            let contour = contour_mut(&mut contours[lane], edges.contour[index]);
+            let shape = &mut shapes[lane];
             update_lanes(
-                contour,
+                shape,
                 edges.color[index],
                 cubic_distance(points[lane], edge_points),
                 points[lane],
@@ -431,7 +273,7 @@ fn visit_cubics_tile(
                 edge_points[3],
                 edges.context[index],
             );
-            contour.point_winding += cubic_winding(points[lane], edge_points);
+            shape.point_winding += cubic_winding(points[lane], edge_points);
         }
     }
 }
@@ -444,7 +286,7 @@ struct DistanceCandidate {
 }
 
 fn update_lanes(
-    contour: &mut ContourDistance,
+    shape: &mut ShapeDistance,
     color: u8,
     candidate: DistanceCandidate,
     point: Point,
@@ -460,30 +302,30 @@ fn update_lanes(
         parameter: candidate.parameter,
     };
     if color & RED != 0 {
-        update_channel(contour, 0, candidate, near);
+        update_channel(shape, 0, candidate, near);
     }
     if color & GREEN != 0 {
-        update_channel(contour, 1, candidate, near);
+        update_channel(shape, 1, candidate, near);
     }
     if color & BLUE != 0 {
-        update_channel(contour, 2, candidate, near);
+        update_channel(shape, 2, candidate, near);
     }
-    update_distance(&mut contour.lanes[3], &mut contour.alignments[3], candidate);
-    add_endpoint_perpendicular_distances(contour, color, candidate.value, near, context);
+    update_distance(&mut shape.lanes[3], &mut shape.alignments[3], candidate);
+    add_endpoint_perpendicular_distances(shape, color, candidate.value, near, context);
 }
 
 fn update_channel(
-    contour: &mut ContourDistance,
+    shape: &mut ShapeDistance,
     channel: usize,
     candidate: DistanceCandidate,
     near: NearEdge,
 ) {
     if update_distance(
-        &mut contour.lanes[channel],
-        &mut contour.alignments[channel],
+        &mut shape.lanes[channel],
+        &mut shape.alignments[channel],
         candidate,
     ) {
-        contour.near_edges[channel] = near;
+        shape.near_edges[channel] = near;
     }
 }
 
@@ -500,7 +342,7 @@ fn update_distance(current: &mut f32, alignment: &mut f32, candidate: DistanceCa
 }
 
 fn add_endpoint_perpendicular_distances(
-    contour: &mut ContourDistance,
+    shape: &mut ShapeDistance,
     color: u8,
     true_distance: f32,
     near: NearEdge,
@@ -510,14 +352,14 @@ fn add_endpoint_perpendicular_distances(
     if start_domain > 0.0 {
         let mut distance = true_distance;
         if replace_with_perpendicular(&mut distance, near.from_start, -context.start_direction) {
-            add_perpendicular_distance(contour, color, -distance);
+            add_perpendicular_distance(shape, color, -distance);
         }
     }
     let end_domain = -near.from_end.dot(context.end_domain_direction);
     if end_domain > 0.0 {
         let mut distance = true_distance;
         if replace_with_perpendicular(&mut distance, near.from_end, context.end_direction) {
-            add_perpendicular_distance(contour, color, distance);
+            add_perpendicular_distance(shape, color, distance);
         }
     }
 }
@@ -534,16 +376,16 @@ fn replace_with_perpendicular(distance: &mut f32, endpoint_delta: Point, directi
     true
 }
 
-fn add_perpendicular_distance(contour: &mut ContourDistance, color: u8, distance: f32) {
+fn add_perpendicular_distance(shape: &mut ShapeDistance, color: u8, distance: f32) {
     for (channel, channel_color) in [RED, GREEN, BLUE].into_iter().enumerate() {
         if color & channel_color == 0 {
             continue;
         }
-        if distance <= 0.0 && distance > contour.minimum_negative_perpendicular[channel] {
-            contour.minimum_negative_perpendicular[channel] = distance;
+        if distance <= 0.0 && distance > shape.minimum_negative_perpendicular[channel] {
+            shape.minimum_negative_perpendicular[channel] = distance;
         }
-        if distance >= 0.0 && distance < contour.minimum_positive_perpendicular[channel] {
-            contour.minimum_positive_perpendicular[channel] = distance;
+        if distance >= 0.0 && distance < shape.minimum_positive_perpendicular[channel] {
+            shape.minimum_positive_perpendicular[channel] = distance;
         }
     }
 }
@@ -1068,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn quadratic_segments_keep_zero_distance_on_their_shared_contour() {
+    fn quadratic_segments_keep_zero_distance_where_they_join() {
         let mut edges = EdgeSoa::default();
         edges.quadratics.x0.extend([-1.0, 0.0]);
         edges.quadratics.y0.extend([0.0, 1.0]);
@@ -1077,18 +919,12 @@ mod tests {
         edges.quadratics.x1.extend([0.0, 1.0]);
         edges.quadratics.y1.extend([1.0, 0.0]);
         edges.quadratics.color.extend([WHITE, WHITE]);
-        edges.quadratics.contour.extend([0, 0]);
         edges.quadratics.context.extend([EdgeContext::default(); 2]);
-        let mut contours = [ContourDistance::default()];
+        let mut shape = ShapeDistance::default();
 
-        visit_quadratics(Point::new(0.75, 0.75), &edges.quadratics, &mut contours);
+        visit_quadratics(Point::new(0.75, 0.75), &edges.quadratics, &mut shape);
 
-        assert!(
-            contours[0]
-                .lanes
-                .iter()
-                .all(|distance| distance.abs() < 1.0e-6)
-        );
+        assert!(shape.lanes.iter().all(|distance| distance.abs() < 1.0e-6));
     }
 
     #[test]
@@ -1116,9 +952,8 @@ mod tests {
         edges
             .populate(&outline, core::slice::from_ref(&contour))
             .unwrap();
-        let mut contours = [ContourDistance::default()];
 
-        let sample = Distance4::evaluate(Point::new(1.2, 1.2), &edges, 1.0, &mut contours);
+        let sample = Distance4::evaluate(Point::new(1.2, 1.2), &edges, 1.0);
         let [red, green, blue, alpha] = sample.lanes().map(|value| (value - 0.5).abs());
         let reconstructed = red.min(green).max(red.max(green).min(blue));
 
@@ -1212,12 +1047,10 @@ mod tests {
             Point::new(0.75, 0.5),
             Point::new(1.25, 0.5),
         ];
-        let scalar = points.map(|point| {
-            Distance4::evaluate(point, &edges, 0.25, &mut [ContourDistance::default()])
-        });
-        let mut tile_contours = core::array::from_fn(|_| alloc::vec![ContourDistance::default()]);
+        let scalar = points
+            .map(|point| Distance4::evaluate(point, &edges, 0.25, &mut [ShapeDistance::default()]));
 
-        let tiled = Distance4::evaluate_tile(points, &edges, 0.25, &mut tile_contours);
+        let tiled = Distance4::evaluate_tile(points, &edges, 0.25);
 
         assert_eq!(tiled, scalar);
     }
