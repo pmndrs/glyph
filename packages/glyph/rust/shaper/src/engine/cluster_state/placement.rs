@@ -66,7 +66,10 @@ impl ClusterArena {
         limit: usize,
     ) -> Result<(PlacementCluster, usize), EngineError> {
         let placement = self.placement_cluster_at(run, direction, cluster)?;
-        if direction & 1 != 0 || self.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
+        if direction & 1 != 0
+            || self.flags[cluster] & CLUSTER_HARD_BREAK != 0
+            || placement.numeric_block_ordinal == u32::MAX
+        {
             return Ok((placement, cluster + 1));
         }
         let run_end = usize::try_from(run.cluster_end)
@@ -126,15 +129,17 @@ impl ClusterArena {
         } else {
             run_end - cluster - 1
         };
+        // A cluster in no block has no rows, so it is placed by its own identity alone.
+        let detached = PlacementCluster {
+            segment_anchor: self.stable_ids[cluster],
+            dense: false,
+            numeric_block_ordinal: u32::MAX,
+            block_local_prefix: 0.0,
+            block_anchor_inline: 0.0,
+            block_anchor_block: 0.0,
+        };
         if self.flags[cluster] & CLUSTER_HARD_BREAK != 0 && self.glyph_counts[cluster] == 0 {
-            return Ok(PlacementCluster {
-                segment_anchor: self.stable_ids[cluster],
-                dense: false,
-                numeric_block_ordinal: u32::MAX,
-                block_local_prefix: 0.0,
-                block_anchor_inline: 0.0,
-                block_anchor_block: 0.0,
-            });
+            return Ok(detached);
         }
         let block_lane = usize::try_from(run.numeric_blocks.cluster_start)
             .map_err(|_| EngineError::InvalidRequest)?
@@ -144,8 +149,12 @@ impl ClusterArena {
             .run_local
             .cluster_blocks()
             .get(block_lane)
-            .filter(|index| **index != u32::MAX)
             .ok_or(EngineError::InvalidRequest)?;
+        if block_index == u32::MAX {
+            // The kernel also leaves out of every block the glyphless clusters a block cut or
+            // a hard break isolates: the absorbed graphemes of a ligature that ends there.
+            return Ok(detached);
+        }
         let block = *self
             .run_local
             .blocks()
