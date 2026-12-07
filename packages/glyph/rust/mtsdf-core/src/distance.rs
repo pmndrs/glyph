@@ -2,7 +2,7 @@
 use core_maths::CoreFloat as _;
 
 use crate::{
-    math::{Point, clamp_unit, squared_distance},
+    math::{F64Point, Point, clamp_unit, squared_distance},
     outline::{BLUE, CubicSoa, EdgeContext, EdgeSoa, GREEN, LineSoa, QuadraticSoa, RED},
 };
 
@@ -62,40 +62,7 @@ impl Distance4 {
         visit_quadratics(point, &edges.quadratics, contours);
         visit_cubics(point, &edges.cubics, contours);
 
-        let Some((&first, remaining)) = contours.split_first() else {
-            return Self { lanes: [0.0; 4] };
-        };
-        let mut shape = first;
-        let mut inner = None;
-        let mut outer = None;
-        classify_contour(shape, edges.contour_windings[0], &mut inner, &mut outer);
-        for (index, contour) in remaining.iter().enumerate() {
-            let distance = *contour;
-            shape.merge(distance);
-            classify_contour(
-                distance,
-                edges.contour_windings[index + 1],
-                &mut inner,
-                &mut outer,
-            );
-        }
-
-        let mut signed =
-            resolve_overlaps(shape, inner, outer, contours, &edges.contour_windings).signed();
-        let filled = contours
-            .iter()
-            .map(|contour| contour.point_winding)
-            .sum::<i32>()
-            != 0;
-        if (signed.resolve() >= 0.0) != filled {
-            for lane in &mut signed.lanes {
-                *lane = -*lane;
-            }
-        }
-        let normalize = |distance: f32| clamp_unit(distance / full_distance_range + 0.5);
-        Self {
-            lanes: signed.lanes.map(normalize),
-        }
+        resolve(edges, full_distance_range, contours)
     }
 
     #[cfg(feature = "adjacent-texel-tile-experiment")]
@@ -111,7 +78,7 @@ impl Distance4 {
         visit_lines_tile(points, &edges.lines, contours);
         visit_quadratics_tile(points, &edges.quadratics, contours);
         visit_cubics_tile(points, &edges.cubics, contours);
-        core::array::from_fn(|index| resolve_tile(edges, full_distance_range, &contours[index]))
+        core::array::from_fn(|index| resolve(edges, full_distance_range, &contours[index]))
     }
 
     pub(crate) fn lanes(self) -> [f32; 4] {
@@ -119,32 +86,24 @@ impl Distance4 {
     }
 }
 
-#[cfg(feature = "adjacent-texel-tile-experiment")]
-fn resolve_tile(
-    edges: &EdgeSoa,
-    full_distance_range: f32,
-    contours: &[ContourDistance],
-) -> Distance4 {
-    let Some((&first, remaining)) = contours.split_first() else {
+fn resolve(edges: &EdgeSoa, full_distance_range: f32, contours: &[ContourDistance]) -> Distance4 {
+    // Winding-only contours trail the ones that bound the fill.
+    let bounding = &contours[..edges.distance_contours];
+    let windings = &edges.contour_windings[..edges.distance_contours];
+    let Some((&first, remaining)) = bounding.split_first() else {
         return Distance4 { lanes: [0.0; 4] };
     };
     let mut shape = first;
     let mut inner = None;
     let mut outer = None;
-    classify_contour(shape, edges.contour_windings[0], &mut inner, &mut outer);
+    classify_contour(shape, windings[0], &mut inner, &mut outer);
     for (index, contour) in remaining.iter().enumerate() {
         let distance = *contour;
         shape.merge(distance);
-        classify_contour(
-            distance,
-            edges.contour_windings[index + 1],
-            &mut inner,
-            &mut outer,
-        );
+        classify_contour(distance, windings[index + 1], &mut inner, &mut outer);
     }
 
-    let mut signed =
-        resolve_overlaps(shape, inner, outer, contours, &edges.contour_windings).signed();
+    let mut signed = resolve_overlaps(shape, inner, outer, bounding, windings).signed();
     let filled = contours
         .iter()
         .map(|contour| contour.point_winding)
@@ -838,57 +797,6 @@ fn nonzero_quadratic_direction(points: [Point; 3], at_end: bool) -> F64Point {
     })
 }
 
-#[derive(Clone, Copy)]
-struct F64Point {
-    x: f64,
-    y: f64,
-}
-
-impl From<Point> for F64Point {
-    fn from(value: Point) -> Self {
-        Self {
-            x: f64::from(value.x),
-            y: f64::from(value.y),
-        }
-    }
-}
-
-impl core::ops::Add for F64Point {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        Self {
-            x: self.x + rhs.x,
-            y: self.y + rhs.y,
-        }
-    }
-}
-
-impl core::ops::Mul<f64> for F64Point {
-    type Output = Self;
-
-    fn mul(self, rhs: f64) -> Self::Output {
-        Self {
-            x: self.x * rhs,
-            y: self.y * rhs,
-        }
-    }
-}
-
-impl F64Point {
-    fn dot(self, other: Self) -> f64 {
-        self.x * other.x + self.y * other.y
-    }
-
-    fn cross(self, other: Self) -> f64 {
-        self.x * other.y - self.y * other.x
-    }
-
-    fn length(self) -> f64 {
-        self.dot(self).sqrt()
-    }
-}
-
 fn normalized_abs_dot64(a: F64Point, b: F64Point) -> f64 {
     let length_product = a.dot(a).sqrt() * b.dot(b).sqrt();
     if length_product <= f64::EPSILON {
@@ -910,7 +818,7 @@ fn non_zero_sign64(value: f64) -> f64 {
     if value < 0.0 { -1.0 } else { 1.0 }
 }
 
-fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
+pub(crate) fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
     if a != 0.0 {
         let normalized_b = b / a;
         if normalized_b.abs() < 1.0e6 {
@@ -1208,7 +1116,7 @@ mod tests {
         let mut edges = EdgeSoa::default();
         let contour = 0..outline.len();
         edges
-            .populate(&outline, core::slice::from_ref(&contour))
+            .populate(&outline, core::slice::from_ref(&contour), 0)
             .unwrap();
         let mut contours = [ContourDistance::default()];
 
@@ -1298,7 +1206,7 @@ mod tests {
         let mut edges = EdgeSoa::default();
         let contour = 0..outline.len();
         edges
-            .populate(&outline, core::slice::from_ref(&contour))
+            .populate(&outline, core::slice::from_ref(&contour), 0)
             .unwrap();
         let points = [
             Point::new(-0.25, 0.5),

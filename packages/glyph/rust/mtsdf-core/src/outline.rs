@@ -61,7 +61,7 @@ pub(crate) enum BuildFailure {
     NestedMove,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Edge {
     Line { points: [Point; 2], color: u8 },
     Quadratic { points: [Point; 3], color: u8 },
@@ -82,6 +82,22 @@ impl Edge {
             Self::Line { points, .. } => points[1],
             Self::Quadratic { points, .. } => points[2],
             Self::Cubic { points, .. } => points[3],
+        }
+    }
+
+    pub(crate) fn set_start(&mut self, start: Point) {
+        match self {
+            Self::Line { points, .. } => points[0] = start,
+            Self::Quadratic { points, .. } => points[0] = start,
+            Self::Cubic { points, .. } => points[0] = start,
+        }
+    }
+
+    pub(crate) fn set_end(&mut self, end: Point) {
+        match self {
+            Self::Line { points, .. } => points[1] = end,
+            Self::Quadratic { points, .. } => points[2] = end,
+            Self::Cubic { points, .. } => points[3] = end,
         }
     }
 
@@ -189,7 +205,7 @@ impl Edge {
         [first, second, third]
     }
 
-    fn split(self, t: f32) -> (Self, Self) {
+    pub(crate) fn split(self, t: f32) -> (Self, Self) {
         match self {
             Self::Line { points, color } => {
                 let middle = points[0].lerp(points[1], t);
@@ -245,12 +261,15 @@ impl Edge {
 pub(crate) struct OutlineStorage {
     pub(crate) edges: Vec<Edge>,
     pub(crate) contours: Vec<Range<usize>>,
+    /// Trailing contours that count toward the fill's winding number but bound none of it.
+    pub(crate) winding_only_contours: usize,
 }
 
 impl OutlineStorage {
     pub(crate) fn clear(&mut self) {
         self.edges.clear();
         self.contours.clear();
+        self.winding_only_contours = 0;
     }
 }
 
@@ -456,6 +475,8 @@ pub(crate) struct EdgeSoa {
     pub(crate) quadratics: QuadraticSoa,
     pub(crate) cubics: CubicSoa,
     pub(crate) contour_windings: Vec<i8>,
+    /// Leading contours that distances are measured to; the rest only wind.
+    pub(crate) distance_contours: usize,
 }
 
 impl EdgeSoa {
@@ -463,8 +484,10 @@ impl EdgeSoa {
         &mut self,
         edges: &[Edge],
         contours: &[Range<usize>],
+        winding_only_contours: usize,
     ) -> Result<(), BuildFailure> {
         self.clear();
+        self.distance_contours = contours.len().saturating_sub(winding_only_contours);
         let mut line_count = 0;
         let mut quadratic_count = 0;
         let mut cubic_count = 0;

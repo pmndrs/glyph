@@ -3,6 +3,7 @@
 extern crate alloc;
 
 mod color;
+mod crossing;
 mod distance;
 mod error_correction;
 mod math;
@@ -15,6 +16,7 @@ pub use outline::{Bounds, OutlineSink, OutlineSource};
 
 use crate::{
     color::color_edges,
+    crossing::{CrossingScratch, cut_interior_crossings},
     distance::{ContourDistance, Distance4},
     error_correction::{
         correct_interpolation_artifacts, mark_protected_corners, mark_protected_edges,
@@ -157,6 +159,7 @@ impl std::error::Error for GenerateError {}
 #[derive(Default)]
 struct GeneratorScratch {
     input: OutlineStorage,
+    crossing: CrossingScratch,
     colored_edges: Vec<Edge>,
     colored_contours: Vec<core::ops::Range<usize>>,
     corners: Vec<usize>,
@@ -209,6 +212,13 @@ impl MtsdfGenerator {
         let mut sink = OutlineSink::new(&mut self.scratch.input, self.limits.max_edges);
         source.emit(&mut sink).map_err(ReadOutlineError::Source)?;
         sink.finish().map_err(map_build_failure)?;
+        cut_interior_crossings(
+            &mut self.scratch.input,
+            &mut self.scratch.crossing,
+            units_per_em,
+            self.limits.max_edges,
+        )
+        .map_err(map_build_failure)?;
         if self.scratch.input.edges.is_empty() {
             return Err(ReadOutlineError::EmptyOutline);
         }
@@ -226,7 +236,11 @@ impl MtsdfGenerator {
         }
         self.scratch
             .hot_edges
-            .populate(&self.scratch.colored_edges, &self.scratch.colored_contours)
+            .populate(
+                &self.scratch.colored_edges,
+                &self.scratch.colored_contours,
+                self.scratch.input.winding_only_contours,
+            )
             .map_err(map_build_failure)?;
 
         Ok(GlyphOutline {
@@ -666,10 +680,7 @@ mod tests {
         assert_eq!(misclassified_texel_area(Junction::Split), 0.0);
     }
 
-    // Fails with 0.546875 texels: the kernel measures distance to the two edge stubs inside the
-    // loop as though they bounded the fill. Cutting the contour at its crossing (`Split`) is enough.
     #[test]
-    #[ignore = "known defect: a contour that crosses itself inside the fill reconstructs with holes"]
     fn self_intersecting_junction_reconstructs_its_fill() {
         assert_eq!(misclassified_texel_area(Junction::SelfIntersecting), 0.0);
     }
