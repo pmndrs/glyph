@@ -56,3 +56,13 @@ void bakeFont({
     },
   ],
 });
+
+void bakeProject({
+  // @ts-expect-error Layout features are an array of tokens, as --layout-features splits them, not one string.
+  layoutFeatures: 'tnum,-liga',
+});
+
+void bakeProject({
+  // @ts-expect-error A token is a string; a feature object belongs to text style, not to a bake.
+  layoutFeatures: [{ tag: 'tnum' }],
+});
