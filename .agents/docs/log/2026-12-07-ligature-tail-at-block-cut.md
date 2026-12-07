@@ -27,3 +27,12 @@ placement segment to sit at the pen its clusters' advances give, and requires ni
 cut to equal a cold build. `tests/integration/ligature-at-block-cut.test.mjs` sweeps 2 to 1,100 units through the
 public API against the same text continued by a word, seven run-ending positions, retained edits, and caret and
 selection reads. See [the package concept](../packages/glyph.md).
+
+Two other readers of the cluster-to-block lane index a block for every cluster they read: the inline leaf
+(`rust/shaper/src/engine/inline_leaf.rs`) and the line-edge and ellipsis islands
+(`rust/shaper/src/engine/positioning/boundary_source.rs`). Neither can meet a blockless cluster. The leaf declines any
+paragraph with a glyphless cluster and stages no detached one; an island's staged clusters are its shaped clusters, one
+per run of glyphs, and it is read only at a glyph. `every_cluster_that_owns_a_glyph_is_in_a_block_that_holds_its_glyphs`
+in `rust/shaper/src/engine/run_local.rs` proves the kernel half over 400 seeded runs with cuts, detached clusters,
+precision splits and glyphless clusters, and the integration test adds Source Serif `fi` and `ffi` at every cut and
+truncated lines longer than a block.
