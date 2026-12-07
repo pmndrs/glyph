@@ -205,8 +205,8 @@ test('Text suspends until its font has loaded', async () => {
     ),
   );
   try {
-    // The mount's `act` waits for the load the component started, so the text is already in place.
     assert.equal(fallbacks.seen.length, 1, 'the fallback showed while the font loaded');
+    await host.settle(font.load());
     assert.equal(font.isLoaded(), true);
     assert.ok(texts.last() instanceof Pixi3DText);
     assert.equal(fallbacks.last().parent, null);
@@ -226,6 +226,7 @@ test('a font that fails to load reaches the error boundary, and stays failed', a
     createElement(Boundary, { caught }, provided(createElement(Text, { font, ref: texts.ref }, 'Ag'))),
   );
   try {
+    await host.settle(font.load());
     assert.ok(caught.length > 0);
     assert.ok(caught[0] instanceof Error);
     assert.equal(texts.seen.length, 0);
@@ -432,6 +433,7 @@ test('a font that is still loading suspends the text it replaces a font on, and 
     const text = texts.last();
     assert.equal(second.isLoaded(), false);
     await host.render(tree(second));
+    await host.settle(second.load());
     assert.equal(second.isLoaded(), true);
     assert.equal(texts.last(), text);
     assert.equal(text.disposed, false);

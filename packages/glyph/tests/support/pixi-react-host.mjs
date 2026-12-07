@@ -26,7 +26,7 @@ extend({ View3D });
 
 /**
  * Mounts `children` under one `View3D` of a fresh root. `render` replaces them, `tick` runs one frame of the
- * Application's ticker, and `unmount` empties the root. With `initialised: false` the Application reports itself
+ * Application's ticker, `settle` waits for a promise the tree suspended on, and `unmount` empties the root. With `initialised: false` the Application reports itself
  * initialising until `initialise`, which also renders `next`.
  */
 export async function mountPixi(children, { initialised = true } = {}) {
@@ -51,6 +51,11 @@ export async function mountPixi(children, { initialised = true } = {}) {
       return render(next);
     },
     tick: () => act(() => ticker.update()),
+    // `act` returns once React is idle, which a suspended tree is: wait for what it suspended on, inside `act`.
+    settle: (pending) =>
+      act(async () => {
+        await Promise.resolve(pending).catch(() => undefined);
+      }),
     unmount: () => render(null),
   };
 }

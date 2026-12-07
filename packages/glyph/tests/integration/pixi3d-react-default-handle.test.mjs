@@ -30,6 +30,7 @@ test('Text and a named GlyphProvider suspend on glyph.init() and mount through t
     ),
   );
   try {
+    await host.settle(glyph.init());
     assert.equal(glyph.initialized, true);
     assert.equal(texts.length, 2);
     assert.ok(texts.every((text) => text instanceof Pixi3DText));
