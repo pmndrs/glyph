@@ -404,6 +404,36 @@ impl<'a> OutlineSink<'a> {
             }
             _ => {}
         }
+        // A curve whose points all lie on one line encloses nothing: it is the line between its
+        // ends, whatever it does on the way.
+        let edge = match edge {
+            Edge::Quadratic {
+                points: [start, control, end],
+                color,
+            } if (end - start).cross(control - start) == 0.0 => Edge::Line {
+                points: [start, end],
+                color,
+            },
+            Edge::Cubic {
+                points: [start, first, second, end],
+                color,
+            } if (first - start).cross(second - start) == 0.0
+                && (first - start).cross(end - start) == 0.0
+                && (second - start).cross(end - start) == 0.0 =>
+            {
+                Edge::Line {
+                    points: [start, end],
+                    color,
+                }
+            }
+            edge => edge,
+        };
+        // A line of no length bounds nothing, and has no direction to measure a side by.
+        if let Edge::Line { points, .. } = edge
+            && points[0] == points[1]
+        {
+            return;
+        }
         if self.storage.edges.len() >= self.max_edges {
             self.fail(BuildFailure::EdgeLimit);
             return;
@@ -672,6 +702,44 @@ mod tests {
         assert_eq!(storage.contours, alloc::vec![0..3]);
         assert_eq!(storage.edges[0].start(), Point::new(0.0, 0.0));
         assert_eq!(storage.edges[2].end(), Point::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn sink_keeps_only_edges_that_can_enclose_something() {
+        let mut storage = OutlineStorage::default();
+        let mut sink = OutlineSink::new(&mut storage, 8);
+        sink.move_to(0.0, 0.0);
+        // No length.
+        sink.line_to(0.0, 0.0);
+        // Out along the x axis past its start and back to (4, 0).
+        sink.quad_to(-2.0, 0.0, 4.0, 0.0);
+        // Along the line x = 4 the whole way.
+        sink.cubic_to(4.0, 3.0, 4.0, 1.0, 4.0, 4.0);
+        // A loop back to where it starts, which does enclose something.
+        sink.cubic_to(8.0, 8.0, 0.0, 8.0, 4.0, 4.0);
+        sink.close();
+        sink.finish().expect("valid outline");
+        let line = |from: (f32, f32), to: (f32, f32)| Edge::Line {
+            points: [Point::new(from.0, from.1), Point::new(to.0, to.1)],
+            color: WHITE,
+        };
+        assert_eq!(
+            storage.edges,
+            [
+                line((0.0, 0.0), (4.0, 0.0)),
+                line((4.0, 0.0), (4.0, 4.0)),
+                Edge::Cubic {
+                    points: [
+                        Point::new(4.0, 4.0),
+                        Point::new(8.0, 8.0),
+                        Point::new(0.0, 8.0),
+                        Point::new(4.0, 4.0),
+                    ],
+                    color: WHITE,
+                },
+                line((4.0, 4.0), (0.0, 0.0)),
+            ]
+        );
     }
 
     #[test]
