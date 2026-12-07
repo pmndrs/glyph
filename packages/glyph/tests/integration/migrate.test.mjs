@@ -517,3 +517,57 @@ test('glyph migrate follows a re-export as it follows the package, and names wha
     assert.equal(await readFile(join(root, path), 'utf8'), text, `${path} is not rewritten`);
   }
 });
+
+const template = {
+  'src/Headline.vue': `<template>
+  <slot />
+</template>
+`,
+  'src/Panel.vue': `<script setup lang="ts">
+import { useTemplateRef } from 'vue';
+import { Text, TextGroup } from '@pmndrs/glyph/vue';
+import Headline from './Headline.vue';
+const t = useTemplateRef('t');
+const lines = ['a', 'b'];
+const handler = (error: unknown) => console.error(error);
+const rest = { onError: handler, error: undefined };
+</script>
+
+<template>
+  <TextGroup :on-error="handler" v-on="{ error: handler }">
+    <Text ref="t" font="Inter" :layout="{ align: 'end' }" :order=1 :onError=handler>a</Text>
+    <Text font="Inter" :visible="lines.length > 0" @error.once="handler" v-bind="{ onError: handler, 'order': 2 }">b</Text>
+    <Text v-for="(line, index) in lines" :key="index" v-bind="rest" v-bind:on-error="handler">{{ line }}</Text>
+  </TextGroup>
+  <Headline :on-error="handler" :order="1" @error="handler" v-bind="{ onError: handler }" />
+  <button @click="lines.pop(); t?.instance?.breakApart()">{{ '😀' }}{{ t?.instance?.withGlyphs((glyphs) => glyphs.glyphCount) }}</button>
+  <p v-if="t?.instance?.commitState().status === 'failed'">
+    {{ t?.instance?.caretAt(0, 0) }} {{ t?.instance?.selectionRects(0, 1) }} {{ t?.instance?.error }} {{ rest.error }}
+  </p>
+</template>
+`,
+};
+
+test('glyph migrate reads Vue template expressions and every spelling of the removed error callback', async (t) => {
+  const root = await createConsumer(t, template);
+  assert.deepEqual(await findings(root), [
+    'review render-errors src/Panel.vue:12:14 :on-error',
+    'review render-errors src/Panel.vue:12:42 error',
+    'review order src/Panel.vue:13:59 :order',
+    'review render-errors src/Panel.vue:13:68 :onError',
+    'review render-errors src/Panel.vue:14:52 @error',
+    'review render-errors src/Panel.vue:14:84 onError',
+    "review order src/Panel.vue:14:102 'order'",
+    'review render-errors src/Panel.vue:15:69 v-bind:on-error',
+    'review split src/Panel.vue:18:45 breakApart',
+    'review read-glyphs src/Panel.vue:18:85 withGlyphs',
+    "review render-errors src/Panel.vue:19:12 t?.instance?.commitState().status === 'failed'",
+    'review editing-methods src/Panel.vue:20:21 caretAt',
+    'review editing-methods src/Panel.vue:20:54 selectionRects',
+    'review render-errors src/Panel.vue:20:94 error',
+  ]);
+
+  // A template's renames are pointed at, not made: nothing proves what its receivers are.
+  assert.equal((await migrate([root, '--write'])).code, 0);
+  assert.equal(await readFile(join(root, 'src/Panel.vue'), 'utf8'), template['src/Panel.vue']);
+});

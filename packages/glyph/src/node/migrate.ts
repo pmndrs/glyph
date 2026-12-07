@@ -295,6 +295,8 @@ interface FileContext {
   readonly projectUsesGlyph: boolean;
   /** What the project module a relative specifier names re-exports from the package, if anything. */
   readonly reexports: (specifier: string) => Reexports | undefined;
+  /** The source is part of a file that names the package elsewhere: a Vue template beside its script. */
+  readonly namesGlyph?: boolean;
 }
 
 /**
@@ -462,7 +464,7 @@ function scanScript(
   const errorOwners = new Set<string>();
   /** Object literals by the one variable each initialises; a name declared twice is in neither. */
   const objects = new Map<string, Node | undefined>();
-  let importsGlyph = false;
+  let importsGlyph = context.namesGlyph ?? false;
   let readsCommitState = false;
   const ownsError = (node: Node | null | undefined) => {
     const key = node == null ? undefined : receiverKey(node);
@@ -852,25 +854,26 @@ function scanScript(
   });
 }
 
-/** A Vue single-file component: every script block as a script, and the removed bindings on Glyph's components. */
+/**
+ * A Vue single-file component: every script block as a script, the template's expressions as one more, and the
+ * removed bindings on Glyph's components.
+ */
 function scanVue(fileName: string, text: string, context: FileContext, report: Report): void {
   // Blocks start and end at the start of a line, so a `</script>` inside a string does not end one.
   const blocks = [...text.matchAll(/^<script\b([^>]*)>([\s\S]*?)^<\/script>/gm)];
-  const usesGlyph = context.reachesGlyph || blocks.some((block) => (block[2] ?? '').includes(PACKAGE));
+  const namesGlyph = blocks.some((block) => (block[2] ?? '').includes(PACKAGE));
+  const usesGlyph = context.reachesGlyph || namesGlyph;
   /** Tag names that are Glyph's components in this file: the exported names, their aliases, and kebab-case. */
   const components = new Set(['Text', 'TextGroup']);
+  /** The file with every script blanked, so markup is read at its own offsets and script is never read as markup. */
+  let markup = text;
   for (const block of blocks) {
     const [, attributes = '', source = ''] = block;
     const language = /\blang=["']?(tsx|ts|jsx)/.exec(attributes)?.[1] ?? 'js';
+    const start = block.index + block[0].indexOf('>') + 1;
     // One block's import makes the whole component a Glyph file.
-    scanScript(
-      `${fileName}.${language}`,
-      source,
-      block.index + block[0].indexOf('>') + 1,
-      text,
-      { ...context, reachesGlyph: usesGlyph },
-      report,
-    );
+    scanScript(`${fileName}.${language}`, source, start, text, { ...context, reachesGlyph: usesGlyph }, report);
+    markup = markup.slice(0, start) + blank(source) + markup.slice(start + source.length);
     for (const imported of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@pmndrs\/glyph\/vue[^'"]*['"]/g)) {
       for (const specifier of (imported[1] ?? '').split(',')) {
         const alias = /^\s*(?:Text|TextGroup)\s+as\s+(\w+)\s*$/.exec(specifier)?.[1];
@@ -880,14 +883,96 @@ function scanVue(fileName: string, text: string, context: FileContext, report: R
   }
   if (!usesGlyph) return;
   for (const name of [...components]) components.add(name.replace(/(?<=[a-z0-9])([A-Z])/g, '-$1').toLowerCase());
-  for (const tag of text.matchAll(/<([A-Za-z][\w-]*)\b[^>]*>/g)) {
-    if (!components.has(tag[1] ?? '')) continue;
-    for (const binding of tag[0].matchAll(/\s(@error|v-on:error|:order|v-bind:order|order)(?==)/g)) {
-      const name = binding[1] ?? '';
-      const start = tag.index + binding.index + 1;
-      report(name.endsWith('order') ? 'order' : 'render-errors', start, start + name.length);
+
+  /**
+   * The template's expressions where they stand and nothing else, so one parse reads them all and a receiver one
+   * expression shows to be a text is known in the next. Each is `;(expression)` over its own delimiters.
+   */
+  let expressions = blank(text);
+  const embed = (start: number, end: number) => {
+    const expression = text.slice(start, end);
+    // An event handler may be statements. What is neither, such as a slot's parameters, has no reads to report.
+    const [open, close] = parses(`(${expression})`) ? '()' : parses(`{${expression}}`) ? '{}' : '';
+    if (open === undefined || close === undefined) return;
+    expressions = `${expressions.slice(0, start - 2)};${open}${expression}${close}${expressions.slice(end + 1)}`;
+  };
+  // A quoted value may hold `>`, as an arrow function does.
+  for (const tag of markup.matchAll(/<([A-Za-z][\w-]*)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g)) {
+    const isGlyph = components.has(tag[1] ?? '');
+    for (const attribute of tag[0].matchAll(/\s([^\s=>"'/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)) {
+      const [whole, name = '', double, single, bare] = attribute;
+      const quoted = double ?? single;
+      const value = quoted ?? bare ?? '';
+      const start = tag.index + attribute.index + 1;
+      const valueStart = start - 1 + whole.length - value.length - (quoted === undefined ? 0 : 1);
+      const bound = /^(?:[:@#]|v-)/.test(name);
+      if (bound && value.trim() !== '') embed(valueStart, valueStart + value.length);
+      if (!isGlyph) continue;
+      // `:on-error.camel` and `@error.once` name `on-error` and `error`.
+      const [binding = ''] = name.split('.');
+      if (binding === 'v-bind' || binding === 'v-on') {
+        // `v-bind="{ onError }"` and `v-on="{ error: handler }"`. An object held in a variable is not read.
+        for (const [key, keyStart, keyEnd] of objectKeys(value)) {
+          const rule = removedVueBinding(binding === 'v-on' ? `@${key}` : key);
+          if (rule !== undefined) report(rule, valueStart + keyStart, valueStart + keyEnd);
+        }
+        continue;
+      }
+      const rule = removedVueBinding(binding);
+      if (rule !== undefined) report(rule, start, start + binding.length);
     }
   }
+  for (const interpolation of markup.matchAll(/\{\{([\s\S]*?)\}\}/g)) {
+    const start = interpolation.index + 2;
+    embed(start, start + (interpolation[1] ?? '').length);
+  }
+  // Nothing proves what a template's receiver is, so a rename there is pointed at, not made.
+  scanScript(
+    `${fileName}.ts`,
+    expressions,
+    0,
+    text,
+    { ...context, reachesGlyph: true, namesGlyph },
+    (rule, start, end) => {
+      if (rule !== 'unparsed') report(rule, start, end);
+    },
+  );
+}
+
+/**
+ * The rule for a binding on one of Glyph's Vue components, however it is spelled: `@error` and `v-on:error`, the
+ * `onError` prop that 0.1 also declared (`:on-error`, `:onError`, `v-bind:on-error`), and `order`.
+ */
+function removedVueBinding(binding: string): MigrationRule | undefined {
+  const event = /^(?:@|v-on:)(.+)$/.exec(binding)?.[1];
+  if (event !== undefined) return event === 'error' ? 'render-errors' : undefined;
+  const prop = binding.replace(/^(?::|v-bind:)/, '').replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
+  return prop === 'onError' ? 'render-errors' : prop === 'order' ? 'order' : undefined;
+}
+
+/** The keys of an object literal written as `source`, with where each stands in it. */
+function objectKeys(source: string): (readonly [key: string, start: number, end: number])[] {
+  const parsed = parseSync('object.ts', `(${source})`, { sourceType: 'unambiguous' });
+  const [statement] = parsed.program.body;
+  const object = statement?.type === 'ExpressionStatement' ? unwrapParentheses(statement.expression) : undefined;
+  if (hasErrors(parsed) || object?.type !== 'ObjectExpression') return [];
+  const keys: (readonly [string, number, number])[] = [];
+  for (const property of object.properties) {
+    if (property.type !== 'Property' || property.computed) continue;
+    const { key } = property;
+    const name = key.type === 'Identifier' ? key.name : key.type === 'Literal' ? key.value : undefined;
+    if (typeof name === 'string') keys.push([name, key.start - 1, key.end - 1]);
+  }
+  return keys;
+}
+
+function parses(source: string): boolean {
+  return !hasErrors(parseSync('expression.ts', source, { sourceType: 'unambiguous' }));
+}
+
+/** `source` with everything but its line breaks replaced by spaces, so offsets and lines in it stay true. */
+function blank(source: string): string {
+  return source.replace(/[^\r\n]/g, ' ');
 }
 
 /**
