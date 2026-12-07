@@ -30,12 +30,17 @@ export function isOpenTypeTag(value: unknown): value is string {
   return typeof value === 'string' && OPEN_TYPE_TAG.test(value);
 }
 
+/** The frozen arrays `normalizeLayoutFeatures` returned, so tokens checked where they entered are not checked again. */
+const normalizedLayoutFeatures = new WeakSet<readonly string[]>();
+
 /**
  * Validates `--layout-features` tokens and returns them in a canonical order: `*` first when present, then added tags,
  * then removed tags, each sorted without duplicates. `*` must be the first token; `tag` and `+tag` add; `-tag` removes;
- * a tag both added and removed is rejected. The baker also refuses removing a feature script shaping needs.
+ * a tag both added and removed is rejected. The baker also refuses removing a feature script shaping needs. The result
+ * is frozen, and passing it back returns it unchanged.
  */
 export function normalizeLayoutFeatures(tokens: readonly string[], label = 'layoutFeatures'): readonly string[] {
+  if (normalizedLayoutFeatures.has(tokens)) return tokens;
   if (!Array.isArray(tokens)) throw new TypeError(`${label} must be an array of feature tokens`);
   if (tokens.length > MAX_LAYOUT_FEATURE_TOKENS) {
     throw new RangeError(`${label} exceeds ${MAX_LAYOUT_FEATURE_TOKENS} tokens`);
@@ -61,7 +66,13 @@ export function normalizeLayoutFeatures(tokens: readonly string[], label = 'layo
   for (const tag of added) {
     if (removed.has(tag)) throw new TypeError(`${label} adds and removes '${tag}'`);
   }
-  return [...(every ? ['*'] : []), ...[...added].sort(), ...[...removed].sort().map((tag) => `-${tag}`)];
+  const normalized = Object.freeze([
+    ...(every ? ['*'] : []),
+    ...[...added].sort(),
+    ...[...removed].sort().map((tag) => `-${tag}`),
+  ]);
+  normalizedLayoutFeatures.add(normalized);
+  return normalized;
 }
 
 /** A rejected token for a message: a string quoted and cut to a short bound, anything else by its type alone. */

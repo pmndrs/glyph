@@ -47,8 +47,7 @@ import type {
 } from '../discovery.js';
 import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
-import { normalizeLayoutFeatures } from '../internal/font-selection.js';
-import { prepareBakeSource } from '../internal/bake-source.js';
+import { bakeableLayoutFeatures, prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
@@ -124,8 +123,10 @@ export interface ProjectBakeOptions extends DiscoveryOptions {
   readonly outputRoot?: string | URL;
   /**
    * The OpenType layout features every font of the project keeps, as `--layout-features` tokens with the meaning of
-   * {@link NodeBakeOptions.layoutFeatures}. Omitted, each font keeps the common set. A tag a font lacks is listed in
-   * that font's `preparation.missingLayoutFeatures` and is otherwise ignored.
+   * {@link NodeBakeOptions.layoutFeatures}. Omitted, each font keeps the common set. The tokens are checked before
+   * discovery, whatever the project declares: a malformed one is a `TypeError`, and removing a feature script shaping
+   * needs is a `FontBakeError` with reason `INVALID_SELECTION`. A tag a font lacks is listed in that font's
+   * `preparation.missingLayoutFeatures` and is otherwise ignored.
    */
   readonly layoutFeatures?: readonly string[];
 }
@@ -253,9 +254,11 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
 
 export async function bakeProject(options: ProjectBakeOptions = {}): Promise<ProjectBakeReport> {
   options.signal?.throwIfAborted();
-  // Checked before discovery, so a malformed token is refused even when the project declares no font.
+  // Checked before discovery, so a selection no font could have is refused whatever the project declares.
   const layoutFeatures =
-    options.layoutFeatures === undefined ? undefined : normalizeLayoutFeatures(options.layoutFeatures);
+    options.layoutFeatures === undefined
+      ? undefined
+      : bakeableLayoutFeatures(await defaultFontBaker(), options.layoutFeatures);
   const { discoverProjectFonts } = await import('../discovery.js');
   const discovery = await discoverProjectFonts(options);
   const projectRoot = await canonicalProjectRoot(options.projectRoot);
