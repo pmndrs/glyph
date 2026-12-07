@@ -558,7 +558,7 @@ mod tests {
         let descriptor = descriptor(None, None);
         assert_eq!(
             descriptor_raster_key(&descriptor),
-            "c51a74581f4288c40c308436ca120d67"
+            "6495c0ce2942e07c99a2d0246a561525"
         );
     }
 
@@ -566,11 +566,11 @@ mod tests {
     fn custom_descriptor_keys_match_the_typescript_contract() {
         assert_eq!(
             descriptor_raster_key(&descriptor(Some(32), Some(4))),
-            "18a97f4dfdbf96aade7117a9fbfa0b85"
+            "f1adad67550839cb0de7b74e0c12064e"
         );
         assert_eq!(
             descriptor_raster_key(&descriptor(Some(32), Some(6))),
-            "d36b09cea1bfb26bcc16d3e34dc876e8"
+            "8db082250cb42832e7fe2f9377961816"
         );
     }
 
@@ -587,7 +587,7 @@ mod tests {
         });
         assert_eq!(
             descriptor_raster_key(&descriptor),
-            "71f88f27050d4b01aa9c1d1d60c5de77"
+            "59d6f56bac2013523e4a4bd41d18180e"
         );
     }
 

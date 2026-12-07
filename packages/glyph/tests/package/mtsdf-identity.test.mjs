@@ -15,27 +15,27 @@ test('derives canonical MSDF fingerprints for default and custom quality', async
   const rangeSix = msdfDescriptor({ emSize: 32, pixelRange: 6 });
 
   assert.strictEqual(explicitDefault, legacy);
-  assert.deepEqual(legacy, { generatorVersion: '0.0.0' });
+  assert.deepEqual(legacy, { generatorVersion: '0.0.1' });
   assert.deepEqual(rangeFour, {
     emSize: 32,
-    generatorVersion: '0.0.0',
+    generatorVersion: '0.0.1',
     pixelRange: 4,
   });
-  assert.equal(msdfDescriptorRasterKey(legacy), 'c51a74581f4288c40c308436ca120d67');
-  assert.equal(msdfDescriptorRasterKey(rangeFour), '18a97f4dfdbf96aade7117a9fbfa0b85');
-  assert.equal(msdfDescriptorRasterKey(rangeSix), 'd36b09cea1bfb26bcc16d3e34dc876e8');
+  assert.equal(msdfDescriptorRasterKey(legacy), '6495c0ce2942e07c99a2d0246a561525');
+  assert.equal(msdfDescriptorRasterKey(rangeFour), 'f1adad67550839cb0de7b74e0c12064e');
+  assert.equal(msdfDescriptorRasterKey(rangeSix), '8db082250cb42832e7fe2f9377961816');
   assert.equal(msdfRasterKey({ emSize: 32, pixelRange: 4 }), msdfDescriptorRasterKey(rangeFour));
 });
 
 test('validates MSDF quality options at the package boundary', () => {
   assert.deepEqual(msdfDescriptor({ emSize: 32 }), {
     emSize: 32,
-    generatorVersion: '0.0.0',
+    generatorVersion: '0.0.1',
     pixelRange: 8,
   });
   assert.deepEqual(msdfDescriptor({ pixelRange: 5 }), {
     emSize: 64,
-    generatorVersion: '0.0.0',
+    generatorVersion: '0.0.1',
     pixelRange: 5,
   });
 

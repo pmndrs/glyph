@@ -81,7 +81,7 @@ export const mtsdfBakerAbi = {
       "successStatus": 0
     },
     "versions": {
-      "generator": "0.0.0",
+      "generator": "0.0.1",
       "ktx2": "0.5.0",
       "msdfFormat": 0,
       "readFonts": "0.42.1",

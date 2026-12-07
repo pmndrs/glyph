@@ -5,7 +5,7 @@ import { deriveRasterKey } from './raster-identity.js';
 export const MSDF_KIND = 'msdf' as const;
 export const MSDF_EXTENSION = 'PMNDRS_font_distance_field' as const;
 export const MSDF_FORMAT_VERSION = 0 as const;
-export const MSDF_GENERATOR_VERSION = '0.0.0' as const;
+export const MSDF_GENERATOR_VERSION = '0.0.1' as const;
 export const MSDF_EM_SIZE = 64 as const;
 export const MSDF_PIXEL_RANGE = 8 as const;
 export const MSDF_PLANE_UNITS_PER_EM = 64 as const;

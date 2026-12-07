@@ -51,8 +51,8 @@ test('fingerprints identical bounded coverage in Bitmap and MSDF descriptors', a
     strikes: [16, 32],
   });
   assert.equal(bitmapRasterKey({ strikes: [16, 32], coverage }), '1337754c97c73e84d8d6d5429d514fb5');
-  assert.deepEqual(msdfDescriptor({ coverage }), { coverage, generatorVersion: '0.0.0' });
-  assert.equal(msdfRasterKey({ coverage }), '71f88f27050d4b01aa9c1d1d60c5de77');
+  assert.deepEqual(msdfDescriptor({ coverage }), { coverage, generatorVersion: '0.0.1' });
+  assert.equal(msdfRasterKey({ coverage }), '59d6f56bac2013523e4a4bd41d18180e');
 });
 
 test('rejects ambiguous, unbounded, and non-scalar coverage input', () => {

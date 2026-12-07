@@ -50,7 +50,7 @@ test('ships one generated progress import and bundles its artifact contract in T
     false,
   );
   assert.deepEqual(msdfBakerAbi.artifactBaker.versions, {
-    generator: '0.0.0',
+    generator: '0.0.1',
     ktx2: '0.5.0',
     msdfFormat: 0,
     readFonts: '0.42.1',
@@ -63,7 +63,7 @@ test('bakes canonical Inter through the public direct-memory shim', async () => 
   const descriptor = msdfDescriptor();
   const rasterKey = msdfDescriptorRasterKey();
   const progress = [];
-  assert.equal(rasterKey, 'c51a74581f4288c40c308436ca120d67');
+  assert.equal(rasterKey, '6495c0ce2942e07c99a2d0246a561525');
   const result = await msdfBakerFromCore(core).bake({
     font: {
       source,
