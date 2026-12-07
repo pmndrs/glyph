@@ -561,15 +561,19 @@ IDs in a subset and carries the table whole; a subset then kerns like a full bak
 empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
 The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
-`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
-runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
+`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `bakeProject()`, `fontIsUpToDate()`,
+`FontBakeSelection` and a runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
 removes, and the shaping floor in `font-baker/src/layout_features.rs` (`ccmp locl rvrn mark mkmk curs rlig rclt`, the
 direction and complex-script features) cannot be removed. The preparation reports added tags the font lacks
 (`missingLayoutFeatures`) and the source tags it dropped (`droppedLayoutFeatures`); the core bake records the dropped
 tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
 `GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
 (`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
-bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
+bytes' fingerprint and the recorded dropped list. `--layout-features` is the one font option a discovery bake accepts:
+`bakeProject()` validates the tokens before discovery and applies them to every font it bakes, the CLI names each
+output whose font lacks an added tag, and a `glyph.fontFace()` declaration names no features itself. A discovery bake
+has no up-to-date check and no `--check`; it writes the bytes a direct bake of the same source, rasters and tokens
+writes, so the direct `--check` verifies a discovered font. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
 bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
 (`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
 prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
