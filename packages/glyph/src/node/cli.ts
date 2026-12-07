@@ -85,6 +85,15 @@ export async function runCli(
       return 0;
     }
     const report = await bakeProject(parsed.project);
+    // The features apply to every discovered font, so one that lacks a tag is named by the file baked from it.
+    for (const font of report.fonts) {
+      const missing = font.preparation?.missingLayoutFeatures;
+      if (missing === undefined) continue;
+      const output = font.execution.outputs.find(({ role }) => role === 'font')?.file;
+      io.stderr.write(
+        `--layout-features the font does not have, ignored: ${missing.join(', ')}${output === undefined ? '' : ` (${output})`}\n`,
+      );
+    }
     if (parsed.json) {
       io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -410,13 +419,13 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
     msdf ||
     slug ||
     unicodeRanges !== undefined ||
-    layoutFeaturesSet ||
     check ||
     split ||
     force ||
     fontFaceIndexSet;
   const projectSelected =
     projectRoot !== undefined || outputRoot !== undefined || entries.length !== 0 || assetRoots.length !== 0;
+  // --layout-features belongs to neither mode: it names what a font keeps, for one font or for every discovered one.
   if (directSelected && projectSelected)
     throw new TypeError('direct font options cannot be mixed with project discovery');
   if (directSelected && input === undefined) {
@@ -428,6 +437,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
       ...(outputRoot === undefined ? {} : { outputRoot }),
       ...(entries.length === 0 ? {} : { entries }),
       ...(assetRoots.length === 0 ? {} : { assetRoots }),
+      ...(directSelected || layoutFeatures === undefined ? {} : { layoutFeatures }),
     },
     ...(directSelected
       ? {
@@ -974,9 +984,10 @@ function bakeUsage(): string {
   glyph bake --input <font> [--output <font.glb>] [options]
 
 Bake one known font directly, or discover glyph.fontFace() declarations in a project.
-Direct options and discovery options cannot be mixed. With no bake options, discovery
-scans the current project and writes beside each source asset. An option's value may
-follow it as the next argument or after "=": --layout-features=-liga.
+Direct options and discovery options cannot be mixed; --layout-features works with
+both. Without direct options, discovery scans the current project and writes beside
+each source asset. An option's value may follow it as the next argument or after "=":
+--layout-features=-liga.
 
 Direct font options:
   --input <path>         Source TTF, OTF, TTC, or OTC font
@@ -987,8 +998,13 @@ Direct font options:
   --unicodes <set>       Unicode set used to prepare a smaller source font
                         Example: U+0020-007E,U+00A0-00FF,U+4E00-9FFF
                         Selects code points, not raw glyph IDs
+  --outlines             Also keep every glyph's outline, read with outlineAt() on glyphs() or readGlyphs()
+
+Layout feature option (direct and discovery):
   --layout-features <tokens>
                         OpenType features to keep, comma-separated, with or without --unicodes
+                        A discovery bake keeps them in every font it bakes; a tag a font does
+                        not have is reported and ignored
                         Default: the common set (liga, kern, calt, frac, ccmp, locl, mark,
                         vertical and complex-script features, ...); discretionary features such
                         as smcp, onum, tnum, zero, ssXX and cvXX are dropped
@@ -997,7 +1013,6 @@ Direct font options:
                         Features script shaping needs (ccmp, locl, rvrn, mark, mkmk, curs, rlig,
                         rclt, complex-script features) cannot be removed. Text that enables a
                         dropped feature throws where it is bound to the font
-  --outlines             Also keep every glyph's outline, read with outlineAt() on glyphs() or readGlyphs()
 
 Raster options:
   --bitmap <ppem,...>    Embed Bitmap at positive integer ppem strikes (example: 16,32)
@@ -1021,7 +1036,8 @@ Discovery options:
   --output-root <path>   Mirror asset-relative outputs under this directory
 
 Output options:
-  --check                Rebuild in temporary storage and require byte-identical output
+  --check                Direct bakes only: rebuild in temporary storage and require
+                        byte-identical output
   --json                 Print the complete machine-readable bake report
   -h, --help             Show this help
 
@@ -1032,6 +1048,7 @@ Examples:
   glyph bake --input fa-solid-900.ttf --output icons.font.glb --unicodes U+F000-F8FF --glyph-map icons.json --msdf
   glyph bake --input Inter-Regular.ttf --output inter-small.font.glb --msdf em-size=32
   glyph bake --project-root . --output-root public/generated
+  glyph bake --project-root . --layout-features tnum,zero
   glyph bake --input Inter-Regular.ttf --output inter.font.glb --msdf --check
 
 `;

@@ -47,6 +47,7 @@ import type {
 } from '../discovery.js';
 import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
+import { normalizeLayoutFeatures } from '../internal/font-selection.js';
 import { prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
@@ -121,6 +122,12 @@ export interface NodeFontInspectOptions {
 
 export interface ProjectBakeOptions extends DiscoveryOptions {
   readonly outputRoot?: string | URL;
+  /**
+   * The OpenType layout features every font of the project keeps, as `--layout-features` tokens with the meaning of
+   * {@link NodeBakeOptions.layoutFeatures}. Omitted, each font keeps the common set. A tag a font lacks is listed in
+   * that font's `preparation.missingLayoutFeatures` and is otherwise ignored.
+   */
+  readonly layoutFeatures?: readonly string[];
 }
 
 export interface ProjectBakeMapping {
@@ -246,6 +253,9 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
 
 export async function bakeProject(options: ProjectBakeOptions = {}): Promise<ProjectBakeReport> {
   options.signal?.throwIfAborted();
+  // Checked before discovery, so a malformed token is refused even when the project declares no font.
+  const layoutFeatures =
+    options.layoutFeatures === undefined ? undefined : normalizeLayoutFeatures(options.layoutFeatures);
   const { discoverProjectFonts } = await import('../discovery.js');
   const discovery = await discoverProjectFonts(options);
   const projectRoot = await canonicalProjectRoot(options.projectRoot);
@@ -262,6 +272,7 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
           input: group.input,
           output: group.output,
           font: { fontFaceIndex: 0 },
+          ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         },
         plans,
