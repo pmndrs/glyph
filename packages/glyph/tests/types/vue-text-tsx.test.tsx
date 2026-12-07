@@ -29,7 +29,30 @@ function TsxTypeAssertions() {
   );
 }
 
+function RejectedProps() {
+  return (
+    <TextGroup>
+      {/* @ts-expect-error a number selects no font */}
+      <Text font={42}>Wrong font</Text>
+      {/* @ts-expect-error an object that is no font, stack, or face selects no font */}
+      <Text font={{ nope: true }}>Wrong font</Text>
+      {/* @ts-expect-error textStyle is a property list */}
+      <Text textStyle={42}>Wrong style</Text>
+      {/* @ts-expect-error fontSize is a number */}
+      <Text textStyle={{ fontSize: 'large' }}>Wrong size</Text>
+      {/* @ts-expect-error constraints is a property list */}
+      <Text constraints="wide">Wrong constraints</Text>
+      {/* @ts-expect-error pixelSnapping is a boolean */}
+      <Text pixelSnapping="yes">Wrong snapping</Text>
+      <Text font="Inter" position={[0, 0, 0]} renderOrder={2}>
+        A family name and pass-through Object3D props stay accepted
+      </Text>
+    </TextGroup>
+  );
+}
+
 declare const typedInstance: InstanceType<typeof Text<Font<typeof msdf>>>;
 typedInstance.instance satisfies ThreeText<typeof msdf> | undefined;
 
 void TsxTypeAssertions;
+void RejectedProps;
