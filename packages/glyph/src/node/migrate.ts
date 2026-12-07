@@ -118,7 +118,7 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'render-errors': {
     instruction:
-      'Error callbacks, per-text error reads, the failed commit state and TextFrameError are removed. Catch around renderer.render() (TypeGPU: root.draw(); PixiJS 3D: glyph.shape()); in React wrap Text in GlyphErrorBoundary from @pmndrs/glyph/react; in Vue use onErrorCaptured.',
+      'Error callbacks (in Vue also the onError prop, which no longer fires), per-text error reads, the failed commit state and TextFrameError are removed; a refused text now stays pending. Catch around renderer.render() (TypeGPU: root.draw(); PixiJS 3D: glyph.shape()); in React wrap Text in GlyphErrorBoundary from @pmndrs/glyph/react; in Vue use onErrorCaptured in a component inside the canvas: an error thrown inside a TresCanvas reaches neither an onErrorCaptured outside it nor app.config.errorHandler.',
     anchor: 'catch-failures-where-you-render',
   },
   'input-errors': {
@@ -128,7 +128,7 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'custom-material': {
     instruction:
-      'A ThreeTextMaterial object literal no longer type-checks. Build it with defineTextMaterial(create, { boundsPadding }) from @pmndrs/glyph/three and declare how far the vertex stage displaces, or pass frustumCulled: false.',
+      'A ThreeTextMaterial object literal no longer type-checks, and one passed from JavaScript is culled with no padding. Build it with defineTextMaterial(create, { boundsPadding }) from @pmndrs/glyph/three and declare how far the vertex stage displaces, or pass frustumCulled: false.',
     anchor: 'build-custom-materials-with-definetextmaterial',
   },
   'empty-text-lines': {
@@ -196,8 +196,14 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
   {
     title: 'Results that change without a code change',
     instruction:
-      'Line breaks after opening quotes, anchors in boundingBox and split(), ellipsis direction and U+FFFD for lone surrogates. Re-check any stored layout expectation or screenshot.',
+      'Empty text now measures one line (lineCount 1, not 0), so test the text itself to detect "empty". Line breaks after opening quotes, anchors in boundingBox and split(), ellipsis direction and U+FFFD for lone surrogates also change. Re-check any stored layout expectation or screenshot.',
     guide: guideLink('expect-these-results-to-change'),
+  },
+  {
+    title: 'Search for what this command cannot see',
+    instruction:
+      "It has no type information. It misses a 0.1 name behind a computed key or in a string, on a value that reaches a file through a package other than Glyph, in a Vue v-bind of an object it cannot read, and an error or onError read from a value it cannot tell is a Glyph text. Where no type checker will find these, search the source for: withGlyphs, breakApart, caretAt, caretForOffset, selectionRects, sourceIndex, onError, on-error, .error, .rejection, TextFrameError, 'failed', 'frame-rejected', order, lineCount and text-shaper.wasm.",
+    guide: guideLink('verify-the-migration'),
   },
   {
     title: 'Verify',

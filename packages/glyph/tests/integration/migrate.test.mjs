@@ -254,6 +254,9 @@ test('glyph migrate prints a readable report and rejects what it cannot run', as
   assert.match(text.stdout, /7 places can be rewritten \(run again with --write\)/);
   assert.match(text.stdout, /src\/labels\.ts:10:15 {2}withGlyphs -> readGlyphs/);
   assert.match(text.stdout, /21 places to review/);
+  assert.match(text.stdout, /in Vue use onErrorCaptured in a component inside the canvas/);
+  assert.match(text.stdout, /- Results that change without a code change\. Empty text now measures one line/);
+  assert.match(text.stdout, /- Search for what this command cannot see\..* search the source for: withGlyphs, /);
 
   const help = await migrate(['--help']);
   assert.equal(help.code, 0);
