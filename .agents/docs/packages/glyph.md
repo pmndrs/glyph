@@ -585,8 +585,8 @@ import's meaning; cyclic constants and ambiguous exports remain dynamic diagnost
 from their declaring file. TypeScript remains a repository development dependency only. The isolated packed consumer
 bakes an actual font through the CLI with neither TypeScript nor Babel installed. These regressions run through the
 existing `pnpm --filter @pmndrs/glyph test` command.
-Oxc Parser declares Node `^20.19.0 || >=22.12.0`; this change is verified on the pinned Node 24.18.0, not a broader Node
-support matrix. Browser entry points do not load these Node tools. Oxc Walker collects declarations before resolving
+Oxc Parser declares Node `^20.19.0 || >=22.12.0`; the package declares `engines.node` as `>=22.12.0` because Node 20 is
+end of life. The published canary bakes, loads, and lays out on Node 22.12.0 and on the pinned Node 24.18.0. Browser entry points do not load these Node tools. Oxc Walker collects declarations before resolving
 references, so hoisted and shadowed names retain their lexical identity. Reassigned constants remain dynamic.
 
 Direct baking may add `--glyph-map <path>` to publish a deterministic JSON object mapping authored glyph names to code
