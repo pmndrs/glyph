@@ -111,8 +111,8 @@ type VueFontSelection<Technique extends RasterFormatMetadata> =
   | FontFaceSelection<FontFaceFormat<Technique> | undefined>
   | (RasterFormatMetadata extends Technique ? string : never);
 
-export interface VueTextProps<Technique extends RasterFormatMetadata> {
-  readonly font?: VueFontSelection<Technique>;
+/** Every `Text` prop except `font`, whose type the component infers per element. */
+interface VueTextSharedProps {
   readonly textStyle?: PropertyList<TextStyle>;
   /** Paragraph flow properties; nested Text spans cannot set this property. */
   readonly layout?: PropertyList<ParagraphLayout>;
@@ -125,6 +125,18 @@ export interface VueTextProps<Technique extends RasterFormatMetadata> {
   readonly pixelSnapping?: boolean;
   readonly [passThrough: string]: unknown;
 }
+
+export interface VueTextProps<Technique extends RasterFormatMetadata> extends VueTextSharedProps {
+  readonly font?: VueFontSelection<Technique>;
+}
+
+/**
+ * Props as one element writes them. `Omit` cannot remove `font` here: the pass-through index signature makes
+ * `keyof` `string`, so `Omit` would discard every named prop and leave them unchecked.
+ */
+type VueTextElementProps<Selection> = VueTextSharedProps & {
+  readonly font?: Selection & ([InferredTextTechnique<Selection>] extends [never] ? never : unknown);
+};
 
 export interface VueTextGroupProps extends TextGroupOptions {
   readonly [passThrough: string]: unknown;
@@ -141,12 +153,10 @@ export interface VueTextGroupInstance extends ComponentPublicInstance {
 
 /** Generic constructor typing so `font` infers the raster technique in TSX and Volar templates. */
 export interface TextComponent {
-  new <const Selection = undefined>(
-    props: Omit<VueTextProps<InferredTextTechnique<Selection>>, 'font'> & {
-      readonly font?: Selection & ([InferredTextTechnique<Selection>] extends [never] ? never : unknown);
-    },
+  new <const Selection extends VueFontSelection<RasterFormatMetadata> | undefined = undefined>(
+    props: VueTextElementProps<Selection>,
   ): VueTextInstance<InferredTextTechnique<Selection>> & {
-    $props: Omit<VueTextProps<InferredTextTechnique<Selection>>, 'font'> & { readonly font?: Selection };
+    $props: VueTextSharedProps & { readonly font?: Selection };
   };
 }
 
