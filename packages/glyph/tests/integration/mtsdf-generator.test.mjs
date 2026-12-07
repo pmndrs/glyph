@@ -35,7 +35,7 @@ test('ships an optimized module with the exact progress import and TypeScript AB
   );
 });
 
-test('matches every native-msdfgen admission case through the TypeScript host', async () => {
+test('reproduces every oracle case byte for byte through the TypeScript host', async () => {
   const { generator } = await setup();
   for (const testCase of mtsdfOracleCases) {
     const glyph = generator.generate(testCase.request);
