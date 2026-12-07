@@ -51,7 +51,7 @@ export function normalizeLayoutFeatures(tokens: readonly string[], label = 'layo
     const tag = sign === '-' || sign === '+' ? token.slice(1) : token;
     if (!isOpenTypeTag(tag)) {
       throw new TypeError(
-        `${label} token ${index} must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'`,
+        `${label} token ${index} must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'; got ${JSON.stringify(token)}`,
       );
     }
     (sign === '-' ? removed : added).add(tag);
