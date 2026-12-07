@@ -103,6 +103,9 @@ sources:
   - id: pixi3d-parity
     resource: ../../../benches/scripts/verify-pixi3d-parity.mts
     title: PixiJS 3D real-device pixel parity with Three
+  - id: pixi3d-react
+    resource: ../../../packages/glyph/src/pixi3d/react.ts
+    title: '@pixi/react component for PixiJS 3D text'
   - id: three-text
     resource: ../../../packages/glyph/src/three/text.ts
     title: Three.js retained text lifecycle
@@ -409,6 +412,7 @@ TypeGPU entries still need a bundler or a `process` shim for that peer.
 | `@pmndrs/glyph/typegpu`         | Direct TypeGPU configuration, retained text, and drawing into caller-owned passes.                               |
 | `@pmndrs/glyph/three/typegpu`   | Experimental Three integration using TypeGPU-backed shader adapters.                                             |
 | `@pmndrs/glyph/pixi3d`          | PixiJS 3D configuration, retained `Container3D` text, materials, and shader bits for WebGPU and WebGL2.          |
+| `@pmndrs/glyph/pixi3d/react`    | `@pixi/react` provider and text component over the PixiJS 3D integration.                                        |
 | `@pmndrs/glyph/shaders/tsl`     | Standalone native TSL raster shaders.                                                                            |
 | `@pmndrs/glyph/shaders/typegpu` | Standalone TypeGPU stages, schemas, slots, accessors, and composition helpers.                                   |
 | `@pmndrs/glyph/bake`            | Node file/project baking, inspection, and freshness operations used by the CLI.                                  |
@@ -487,11 +491,11 @@ consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers 
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.10,
-`@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
+`@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), `pixi.js` 8.23.0, and `@pixi/react` 9.0.0. The workspace
 develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
 floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
 through the renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
-`@pixi/3d` and `pixi.js` come from the `pixi3d` catalog.
+`@pixi/3d`, `@pixi/react` and `pixi.js` come from the `pixi3d` catalog.
 Shared renderer development versions come from the `renderer` catalog in `pnpm-workspace.yaml`; public peer ranges remain
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
 do not move in lockstep with the Three.js runtime package.
@@ -3434,10 +3438,33 @@ Known differences from the Three renderer: MSDF keeps the whole baked atlas resi
 decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
 ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
 
+`@pmndrs/glyph/pixi3d/react` (`src/pixi3d/react.ts`) is the `@pixi/react` binding, with `@pixi/react` `>=9.0.0 <10` as
+an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
+renders a `pixiContainer3D` holder, which takes every prop that is not a text option, and a layout effect calls
+`createText()` and parents the text under it. Later commits write changed `font`, `text`, `style`, `layout`,
+`constraints`, `flow` and `rasterPixelRatio` through `update()`. `material` and `pixelSnapping` are fixed at
+construction, so a change to either, or to the root, mounts a new holder and text. The text ends with the component's
+passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use`; a failed load stays failed for
+that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
+inside the Application, whose children render in a root of their own.
+
+Mounted texts share one `glyph.shape()` listener per Application ticker at `UPDATE_PRIORITY.LOW + 1`: after `useTick`
+callbacks, ahead of the render. A throw from a Ticker listener ends PixiJS's frame loop, so the listener catches a
+refusal `glyph.shape()` throws and reports it uncaught through `reportError`, once, while the rest of the scene keeps
+rendering. A destroyed text releases its meshes at the next shape, so the commit that destroys one queues a shape of
+its own for the Application whose last text took the listener with it. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
+`Pixi3DConfig` after `glyph.init()` and lives as long as the page. The entry is one text per component: named font
+tables, nested spans, font hooks and an ordered group stay with `/react`.
+
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
 `/shaders/typegpu` graphs import no PixiJS module; the packed-package test installs a PixiJS-only consumer and proves
-the core consumer can import nothing from `/pixi3d` without its peers. `benchmark:pixi3d-parity` renders 32 scenes
+the core consumer can import nothing from `/pixi3d` without its peers, nor the PixiJS-only consumer from
+`/pixi3d/react` without React. `tests/integration/pixi3d-react-lifecycle.test.mjs` mounts the binding on a
+`@pixi/react` root in node, with a stubbed Application, and covers mounting, prop writes, replacement, suspense on the
+font and by a sibling, the caller's ref, StrictMode, the error boundary, the ticker listener and its order, a refusal
+thrown by `glyph.shape()`, and disposal; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.

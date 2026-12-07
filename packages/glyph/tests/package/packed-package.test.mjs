@@ -8,6 +8,7 @@ import test from 'node:test';
 import { build } from 'vite';
 
 import { readJavaScriptModuleClosure } from '../support/javascript-module-closure.mjs';
+import '../support/pixi-react-resolve.mjs';
 
 const packageDirectory = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -93,7 +94,7 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
       assert.ok((await stat(sourcePath)).isFile(), `${path} must resolve to a packed source: ${source}`);
     }
   }
-  for (const peer of ['typegpu', '@typegpu/gl', '@typegpu/three', '@pixi/3d', 'pixi.js']) {
+  for (const peer of ['typegpu', '@typegpu/gl', '@typegpu/three', '@pixi/3d', '@pixi/react', 'pixi.js']) {
     assert.ok(manifest.peerDependencies[peer], `${peer} must be a declared peer`);
     assert.equal(manifest.peerDependenciesMeta[peer]?.optional, true, `${peer} must remain optional`);
   }
@@ -303,6 +304,7 @@ async function verifyIsolatedPackedConsumers(archive, availableVersions, context
       missingPeerImports: [
         { specifier: '@pmndrs/glyph/three', peer: 'three' },
         { specifier: '@pmndrs/glyph/typegpu', peer: 'typegpu' },
+        { specifier: '@pmndrs/glyph/pixi3d/react', peer: 'react' },
       ],
     },
   ];

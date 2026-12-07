@@ -50,6 +50,7 @@ test('the published contract is ESM-only', async () => {
     './three/typegpu',
     './typegpu',
     './pixi3d',
+    './pixi3d/react',
     './react',
     './core',
     './vue',
@@ -244,6 +245,16 @@ test('only the PixiJS 3D entry loads PixiJS', async () => {
   assert.ok(integration.staticImports.has('@pixi/3d'));
   assert.ok(integration.staticImports.has('pixi.js'));
   for (const specifier of integration.staticImports) {
-    assert.doesNotMatch(specifier, /^(?:three(?:\/|$)|typegpu(?:\/|$)|@typegpu\/)/);
+    assert.doesNotMatch(specifier, /^(?:three(?:\/|$)|typegpu(?:\/|$)|@typegpu\/|react(?:\/|$)|@pixi\/react(?:\/|$))/);
+  }
+  assert.ok(
+    integration.paths.every((path) => !path.includes('/dist/pixi3d/react')),
+    'the PixiJS 3D entry must not load its React binding',
+  );
+  const binding = await readJavaScriptModuleClosure([new URL('../../dist/pixi3d/react.js', import.meta.url)]);
+  assert.ok(binding.staticImports.has('@pixi/react'));
+  assert.ok(binding.staticImports.has('react'));
+  for (const specifier of binding.staticImports) {
+    assert.doesNotMatch(specifier, /^(?:three(?:\/|$)|typegpu(?:\/|$)|@typegpu\/|@react-three\/)/);
   }
 });

@@ -200,6 +200,14 @@
       "source": "./src/pixi3d.ts",
       "import": "./dist/pixi3d.js"
     },
+    "./pixi3d/react": {
+      "types": {
+        "source": "./src/pixi3d/react.ts",
+        "default": "./dist/pixi3d/react.d.ts"
+      },
+      "source": "./src/pixi3d/react.ts",
+      "import": "./dist/pixi3d/react.js"
+    },
     "./three/typegpu": {
       "types": {
         "source": "./src/three/typegpu.ts",
@@ -238,6 +246,7 @@
   "devDependencies": {
     "@cto.af/linebreak": "4.0.3",
     "@pixi/3d": "catalog:pixi3d",
+    "@pixi/react": "catalog:pixi3d",
     "@react-three/fiber": "catalog:renderer",
     "@react-three/test-renderer": "catalog:renderer",
     "@tresjs/core": "5.12.0",
@@ -269,6 +278,7 @@
   },
   "peerDependencies": {
     "@pixi/3d": ">=0.1.0 <0.2",
+    "@pixi/react": ">=9.0.0 <10",
     "@react-three/fiber": ">=9.7.0 <10 || >=10.0.0-alpha.6 <11",
     "@tresjs/core": ">=5.8.3 <6",
     "@typegpu/gl": ">=0.12.9 <0.13",
@@ -281,6 +291,9 @@
   },
   "peerDependenciesMeta": {
     "@pixi/3d": {
+      "optional": true
+    },
+    "@pixi/react": {
       "optional": true
     },
     "@react-three/fiber": {

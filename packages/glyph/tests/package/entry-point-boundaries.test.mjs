@@ -196,6 +196,11 @@ test('integrations re-export root names only when their own signatures use them'
       ).join('\n'),
     },
     {
+      name: './pixi3d/react',
+      entry: await declaration('pixi3d/react.d.ts'),
+      body: (await declaration('pixi3d/react.d.ts')).replaceAll(/export\s+(?:type\s+)?\{[^}]*\}\s+from\s+[^;]+;/gs, ''),
+    },
+    {
       name: './react',
       entry: await declaration('react.d.ts'),
       body: (await declaration('react.d.ts')).replaceAll(/export\s+(?:type\s+)?\{[^}]*\}\s+from\s+[^;]+;/gs, ''),
