@@ -144,6 +144,9 @@ pub(crate) struct CrossingScratch {
     /// Contour of every edge.
     owners: Vec<u32>,
     cuts: Vec<Cut>,
+    cut_order: Vec<u32>,
+    sorted_cuts: Vec<Cut>,
+    keys: Vec<f64>,
     nodes: Vec<Node>,
     pieces: Vec<Piece>,
     /// The piece that follows each piece; `VISITED` once a walk has taken it.
@@ -180,12 +183,21 @@ pub(crate) fn cut_interior_crossings(
     if scratch.cuts.is_empty() {
         return Ok(());
     }
-    scratch.cuts.sort_unstable_by(|a, b| {
-        a.passage
-            .edge
-            .cmp(&b.passage.edge)
-            .then(a.passage.parameter.total_cmp(&b.passage.parameter))
-    });
+    // Along the outline: by edge, then by parameter, which is at most one.
+    let cuts = &scratch.cuts;
+    scratch.cut_order.clear();
+    reserve(&mut scratch.cut_order, cuts.len())?;
+    scratch.cut_order.extend(0..cuts.len() as u32);
+    sort_by_key(&mut scratch.cut_order, &mut scratch.keys, |cut| {
+        let passage = cuts[cut as usize].passage;
+        f64::from(passage.edge) + f64::from(passage.parameter)
+    })?;
+    scratch.sorted_cuts.clear();
+    reserve(&mut scratch.sorted_cuts, cuts.len())?;
+    scratch
+        .sorted_cuts
+        .extend(scratch.cut_order.iter().map(|&cut| cuts[cut as usize]));
+    core::mem::swap(&mut scratch.cuts, &mut scratch.sorted_cuts);
     resolved &= !drop_shared_passages(scratch);
 
     let rewritten = (resolved && rewrite(storage, scratch, tolerance, max_edges, Scope::Outline)?)
@@ -391,6 +403,38 @@ fn loop_side(pieces: &[Edge], outline: &[Edge], tolerance: Tolerance) -> LoopSid
     side.unwrap_or(LoopSide::Mixed)
 }
 
+/// Sorts `items` by ascending key. One shell sort over plain numbers serves every ordering
+/// here; the generic slice sorts cost several kilobytes of Wasm for each element type.
+fn sort_by_key(
+    items: &mut [u32],
+    keys: &mut Vec<f64>,
+    key: impl Fn(u32) -> f64,
+) -> Result<(), BuildFailure> {
+    keys.clear();
+    reserve(keys, items.len())?;
+    keys.extend(items.iter().map(|&item| key(item)));
+    shell_sort(keys, items);
+    Ok(())
+}
+
+fn shell_sort(keys: &mut [f64], items: &mut [u32]) {
+    let mut gap = keys.len() / 2;
+    while gap > 0 {
+        for index in gap..keys.len() {
+            let (key, item) = (keys[index], items[index]);
+            let mut slot = index;
+            while slot >= gap && keys[slot - gap] > key {
+                keys[slot] = keys[slot - gap];
+                items[slot] = items[slot - gap];
+                slot -= gap;
+            }
+            keys[slot] = key;
+            items[slot] = item;
+        }
+        gap /= 2;
+    }
+}
+
 fn reserve<T>(vector: &mut Vec<T>, total: usize) -> Result<(), BuildFailure> {
     vector
         .try_reserve(total.saturating_sub(vector.len()))
@@ -422,11 +466,9 @@ fn find_cuts(
         }
     }
     let boxes = &scratch.boxes;
-    scratch.order.sort_unstable_by(|a, b| {
-        boxes[*a as usize]
-            .min_x
-            .total_cmp(&boxes[*b as usize].min_x)
-    });
+    sort_by_key(&mut scratch.order, &mut scratch.keys, |edge| {
+        f64::from(boxes[edge as usize].min_x)
+    })?;
 
     let mut resolved = true;
     // Sweep along x so that only edges whose boxes overlap are compared.
