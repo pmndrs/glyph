@@ -343,6 +343,7 @@ export function parse(value: string): number {
   }
 }
 export const count = text.withGlyphs((glyphs) => glyphs.glyphCount);
+export const failure = (job: { error?: unknown; onError?: () => void }) => [text.error, job.error, job.onError];
 `,
   'src/Kebab.vue': `<script lang="ts">
 export default { name: 'Kebab' };
@@ -382,6 +383,7 @@ test("glyph migrate rewrites only what is Glyph's and finds 0.1 uses that reach 
       'review order src/caller.ts:3:12 order: 2',
       'review input-errors src/caller.ts:9:14 error instanceof RangeError',
       'fix read-glyphs src/caller.ts:20:27 withGlyphs',
+      'review render-errors src/caller.ts:21:82 error',
       'review order src/helper.ts:2:57 order: 1',
       'review render-errors src/helper.ts:2:67 onError',
       'review render-errors src/Kebab.vue:10:15 v-on:error',
@@ -407,5 +409,111 @@ test("glyph migrate rewrites only what is Glyph's and finds 0.1 uses that reach 
   assert.deepEqual(await readFile(join(root, 'src/latin1.ts')), hostile['src/latin1.ts']);
   for (const path of ['src/names.ts', 'src/ns.ts', 'src/helper.ts', 'src/Kebab.vue', 'lib/copy.mjs']) {
     assert.equal(await read(path), hostile[path], `${path} is not rewritten`);
+  }
+});
+
+const findings = async (root) =>
+  JSON.parse((await migrate([root, '--json'])).stdout).findings.map(
+    (finding) =>
+      `${finding.kind} ${finding.rule} ${finding.file}:${finding.line}:${finding.column} ${finding.found.split('\n')[0]}`,
+  );
+
+// Plain JavaScript that reaches the package only through a module re-exporting it. No type checker reads this.
+const plain = {
+  'package.json': `{
+  "name": "plain",
+  "scripts": {
+    "copy-wasm": "cp ./node_modules/@pmndrs/glyph/dist/text-shaper.wasm public/ && echo copied",
+    "docs": "echo see node_modules/@pmndrs/glyph/README.md"
+  }
+}
+`,
+  'vite.config.js': `export default { copy: ['node_modules/@pmndrs/glyph/dist/text-shaper.wasm', 'node_modules/other/a.wasm'] };
+`,
+  'src/kit.js': `export { glyph, GlyphError } from '@pmndrs/glyph';
+export { Text } from '@pmndrs/glyph/react';
+export { TextFrameError } from '@pmndrs/glyph/three';
+export * as GlyphThree from '@pmndrs/glyph/three';
+`,
+  'src/index.js': `export * from './kit.js';
+export { GlyphThree as Three } from './kit.js';
+`,
+  'src/app.jsx': `import { glyph, Three, Text } from './index.js';
+const { TextFrameError } = Three;
+export const boot = (wasm) => glyph.init({ wasm });
+export const flat = { create: (context) => context.createDefaultMaterial() };
+const options = { font: 'Inter', text: 'x', order: 1, material: flat, onError() {} };
+export const label = glyph.handle('a', Three.ThreeConfig).createText(options);
+export function describe(error) {
+  if (error instanceof TextFrameError) return error.rejection.cause;
+  if (error instanceof TypeError || error instanceof RangeError) return 'input';
+  if (label.measure().lineCount === 0) return 'empty';
+  const { withGlyphs, caretAt, onError, error: failure } = label;
+  const state = label.commitState();
+  if (state.status === 'pending') return state.error ?? label.error ?? label.textGroup?.error;
+  return [withGlyphs, caretAt, onError, failure, label.onError];
+}
+export const view = <Text order={1} onError={describe} />;
+`,
+  // Imports the package's names, so the rules apply, but nothing here is shown to be a text or a material.
+  'src/jobs.js': `import { glyph, TextFrameError as Frame } from './index.js';
+export const ready = glyph.initialized;
+const options = { order: 1 };
+export function report(job, response) {
+  const { error, onError } = job;
+  job.run(options);
+  return [error, onError, job.error, job.onError, response.error, { create: () => job }, Frame];
+}
+`,
+  // Its own module with the same names: not a re-export, so its importer is not a Glyph file.
+  'src/own.js': `export const glyph = { init: (options) => options };
+export const Text = () => null;
+`,
+  'src/unrelated.jsx': `import { glyph, Text } from './own.js';
+glyph.init({ wasm: 1 });
+export function check(job, error) {
+  const { error: failure, onError, order } = job;
+  if (error instanceof TypeError || job.lineCount === 0 || job.status === 'pending') return failure ?? job.error;
+  return [onError, order, job.onError, { create: (context) => context }, <Text order={1} onError={onError} />];
+}
+export const { breakApart } = check;
+`,
+};
+
+test('glyph migrate follows a re-export as it follows the package, and names what plain JavaScript hides', async (t) => {
+  const root = await createConsumer(t, plain);
+  assert.deepEqual(await findings(root), [
+    'review custom-wasm package.json:4:22 ./node_modules/@pmndrs/glyph/dist/text-shaper.wasm',
+    'review render-errors src/app.jsx:2:9 TextFrameError',
+    'review custom-wasm src/app.jsx:3:44 wasm',
+    'review custom-material src/app.jsx:4:21 { create: (context) => context.createDefaultMaterial() }',
+    'review order src/app.jsx:5:45 order: 1',
+    'review render-errors src/app.jsx:5:71 onError',
+    'review render-errors src/app.jsx:8:24 TextFrameError',
+    'review render-errors src/app.jsx:8:53 rejection',
+    'review input-errors src/app.jsx:9:7 error instanceof TypeError',
+    'review input-errors src/app.jsx:9:37 error instanceof RangeError',
+    'review empty-text-lines src/app.jsx:10:7 label.measure().lineCount === 0',
+    'review read-glyphs src/app.jsx:11:11 withGlyphs',
+    'review editing-methods src/app.jsx:11:23 caretAt',
+    'review render-errors src/app.jsx:11:32 onError',
+    'review render-errors src/app.jsx:11:41 error',
+    "review render-errors src/app.jsx:13:7 state.status === 'pending'",
+    'review render-errors src/app.jsx:13:48 error',
+    'review render-errors src/app.jsx:13:63 error',
+    'review render-errors src/app.jsx:13:89 error',
+    'review render-errors src/app.jsx:14:56 onError',
+    'review order src/app.jsx:16:27 order={1}',
+    'review render-errors src/app.jsx:16:37 onError={describe}',
+    'review render-errors src/jobs.js:1:17 TextFrameError as Frame',
+    'review render-errors src/kit.js:3:10 TextFrameError',
+    'review split src/unrelated.jsx:8:16 breakApart',
+    "review custom-wasm vite.config.js:1:25 'node_modules/@pmndrs/glyph/dist/text-shaper.wasm'",
+  ]);
+
+  // Every finding here is a review, so --write has nothing to apply.
+  assert.equal((await migrate([root, '--write'])).code, 0);
+  for (const [path, text] of Object.entries(plain)) {
+    assert.equal(await readFile(join(root, path), 'utf8'), text, `${path} is not rewritten`);
   }
 });
