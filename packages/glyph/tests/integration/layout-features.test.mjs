@@ -6,12 +6,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import { bitmap, glyph, GlyphInputError } from '@pmndrs/glyph';
-import { bakeFont, bakeProject } from '@pmndrs/glyph/bake';
+import { bakeFont, bakeProject, fontIsUpToDate } from '@pmndrs/glyph/bake';
 import bitmapBaker from '@pmndrs/glyph/bakers/bitmap';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
 
 import { loadFont } from '../../dist/loader.js';
 import { runCli } from '../../dist/node/cli.js';
+import { resolveRasterBakePlan } from '../../dist/internal/raster-bake-plan.js';
 import { prepareRasterSource } from '../../dist/internal/raster-source-preparation.js';
 
 const sourceSerifPath = fileURLToPath(
@@ -497,6 +498,32 @@ test('a discovery bake keeps the layout features it names, and drops them when i
     code: 1,
     stderr: `STALE_OUTPUT: baked font is not byte-identical to the requested output (${named.output})\n`,
   });
+
+  // fontIsUpToDate() agrees: fresh for the tokens the discovery bake was given, stale for none or for others.
+  const plan = await resolveRasterBakePlan({
+    baker: bitmapBaker,
+    packaging: { artifact: 'embedded' },
+    options: { strikes: [16] },
+  });
+  const freshness = (layoutFeatures) =>
+    fontIsUpToDate({
+      output: named.output,
+      input,
+      fontFaceIndex: 0,
+      ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
+      rasters: [{ rasterKey: plan.rasterKey, kind: plan.baker.kind, version: plan.baker.version }],
+      split: false,
+    });
+  assert.deepEqual(await freshness(['smcp', 'swsh']), {
+    fresh: true,
+    reason: 'every requested raster is already baked from this exact source',
+  });
+  for (const other of [undefined, ['smcp', 'onum']]) {
+    assert.deepEqual(await freshness(other), {
+      fresh: false,
+      reason: 'the source font, face, unicode ranges, or layout features changed',
+    });
+  }
 });
 
 test('a discovery bake refuses malformed and shaping-floor selections before it writes a font', async (t) => {
