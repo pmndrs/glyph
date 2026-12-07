@@ -78,7 +78,8 @@ glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features '
 glyph bake --input Inter-Regular.ttf --output inter.font.glb --layout-features -liga --msdf
 ```
 
-`--layout-features` (`layoutFeatures` in `bakeFont()` and a runtime-baked `loadFont` request) takes comma-separated
+`--layout-features` (`layoutFeatures` in `bakeFont()`, `bakeProject()` and a runtime-baked `loadFont` request) takes
+comma-separated
 tokens: `*` (first only) starts from every feature, `tag` or `+tag` adds, `-tag` removes. Features script shaping needs
 (`ccmp`, `locl`, `rvrn`, `mark`, `mkmk`, `curs`, `rlig`, `rclt`, the direction and complex-script features) cannot be
 removed. A tag the font never had is ignored and listed in the bake report, and `{ tag, value: 0 }` never throws.
@@ -88,13 +89,11 @@ Sans CJK) keeps every feature and reports a `LAYOUT_FEATURES_KEPT` warning. Ever
 glyph, so a `--unicodes` subset draws the font's box for a missing character (it drew nothing) and grows by that glyph's
 rasters.
 
-`--layout-features` is a direct-bake option. A discovery bake (`glyph bake` with no `--input`) has no equivalent:
-`glyph bake --project-root . --layout-features smcp` fails with `direct font options cannot be mixed with project
-discovery`, `glyph.fontFace()` has no layout-feature setting, and discovery always keeps the default set. For a font
-whose text enables a discretionary feature, bake it directly to its own `.font.glb` with `--input`, `--output` and
-`--layout-features`, and name that file in `glyph.fontFace()`. Discovery skips a `glyph.fontFace()` whose source is a
-`.glb`, so it leaves that file alone. Do not bake directly over the file discovery writes for a `.ttf` or `.otf`
-source: the next discovery bake replaces it with the default set.
+A discovery bake (`glyph bake` with no `--input`) takes the same flag and keeps the named features in every font it
+bakes: `glyph bake --project-root . --layout-features tnum,zero`. A font that lacks a named tag is listed on stderr
+and the bake still succeeds. `glyph.fontFace()` has no layout-feature setting, so when fonts need different sets,
+bake those fonts with `--input`, `--output` and `--layout-features`, and name the resulting `.font.glb` in
+`glyph.fontFace()`; discovery skips a `glyph.fontFace()` whose source is a `.glb`.
 
 `--unicodes` now works on CFF and CFF2 (`.otf`) fonts, which 0.1.0 could not rasterize as a subset. The subset holds only
 the glyphs its code points reach and numbers them from zero, as a TrueType subset does, so a glyph ID read from one bake
