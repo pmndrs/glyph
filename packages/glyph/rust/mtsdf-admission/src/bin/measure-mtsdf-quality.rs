@@ -12,10 +12,10 @@
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
 use pmndrs_glyph_mtsdf_admission::{
-    Channel, FlatteningPen, REFERENCE_CHORDS_PER_CURVE, ShapePen, compare, font_outline_source,
-    reconstruct_coverage, write_triptych,
+    Channel, FlatteningPen, GlyphFraming, REFERENCE_CHORDS_PER_CURVE, ShapePen, compare,
+    font_outline_source, reconstruct_coverage, write_triptych,
 };
-use pmndrs_glyph_mtsdf_core::{AtlasRegion, MtsdfGenerator, MtsdfTransform};
+use pmndrs_glyph_mtsdf_core::MtsdfGenerator;
 use skrifa::{
     FontRef, MetadataProvider,
     prelude::{LocationRef, Size},
@@ -71,12 +71,13 @@ fn run() -> Result<(), String> {
             eprintln!("{character:?} has no outline");
             continue;
         };
-        let framing = Framing::new(
+        let framing = GlyphFraming::new(
             source.bounds(),
             units_per_em,
             options.em_size,
             options.pixel_range,
-        )?;
+        )
+        .ok_or_else(|| format!("{character:?}: glyph cannot be framed"))?;
 
         if options.emit_shape {
             let mut shape = ShapePen::new();
@@ -198,63 +199,6 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Atlas framing for one glyph, mirroring `mtsdf-baker`'s `QuantizedGlyph`.
-struct Framing {
-    region: AtlasRegion,
-    transform: MtsdfTransform,
-    plane_left: i32,
-    plane_bottom: i32,
-}
-
-impl Framing {
-    fn new(
-        bounds: pmndrs_glyph_mtsdf_core::Bounds,
-        units_per_em: f32,
-        em_size: u16,
-        pixel_range: u16,
-    ) -> Result<Self, String> {
-        let scale = f32::from(em_size) / units_per_em;
-        let left = (bounds.min_x * scale).floor() as i32;
-        let bottom = (bounds.min_y * scale).floor() as i32;
-        let right = (bounds.max_x * scale).ceil() as i32;
-        let top = (bounds.max_y * scale).ceil() as i32;
-        let padding = usize::from(pixel_range / 2 + pixel_range % 2);
-        let inner_width =
-            usize::try_from(right - left).map_err(|_| "glyph too large".to_owned())?;
-        let inner_height =
-            usize::try_from(top - bottom).map_err(|_| "glyph too large".to_owned())?;
-        let inverse_scale = units_per_em / f32::from(em_size);
-        let transform_bounds = pmndrs_glyph_mtsdf_core::Bounds::new(
-            left as f32 * inverse_scale,
-            bottom as f32 * inverse_scale,
-            right as f32 * inverse_scale,
-            top as f32 * inverse_scale,
-        );
-        let full_distance_range = units_per_em * f32::from(pixel_range) / f32::from(em_size);
-        let transform = MtsdfTransform::new(transform_bounds, full_distance_range)
-            .ok_or_else(|| "invalid transform".to_owned())?;
-        Ok(Self {
-            region: AtlasRegion {
-                inner_width,
-                inner_height,
-                padding_x: padding,
-                padding_y: padding,
-            },
-            transform,
-            plane_left: left - padding as i32,
-            plane_bottom: bottom - padding as i32,
-        })
-    }
-
-    fn total_width(&self) -> usize {
-        self.region.inner_width + self.region.padding_x * 2
-    }
-
-    fn total_height(&self) -> usize {
-        self.region.inner_height + self.region.padding_y * 2
-    }
 }
 
 fn parse_options() -> Result<Options, String> {

@@ -1,5 +1,5 @@
-/* @workflow { "name": "glyph:mtsdf-quality:generate", "summary": "Regenerate reconstructed-coverage quality evidence for the production MTSDF kernel.", "requirements": "Stable Rust and the authenticated font fixtures.", "writes": "Checked-in MTSDF reconstruction quality evidence.", "args": [] } */
-/* @workflow { "name": "glyph:mtsdf-quality:check", "summary": "Verify reconstructed MTSDF coverage against checked-in ground-truth quality evidence.", "requirements": "Stable Rust and the authenticated font fixtures.", "writes": "Nothing.", "args": ["--check"] } */
+/* @workflow { "name": "glyph:mtsdf-quality:generate", "summary": "Regenerate the MTSDF quality evidence: reconstructed-coverage error on sample glyphs, and the fill corpus ceilings, which may only go down.", "requirements": "Stable Rust and the authenticated font fixtures.", "writes": "Checked-in MTSDF reconstruction quality evidence and fill corpus ceilings.", "args": [] } */
+/* @workflow { "name": "glyph:mtsdf-quality:check", "summary": "Verify reconstructed MTSDF coverage against checked-in quality evidence, and every corpus font's glyphs against the fill of their outlines.", "requirements": "Stable Rust and the authenticated font fixtures.", "writes": "Nothing.", "args": ["--check"] } */
 
 // The native msdfgen oracle answers "does the kernel agree with msdfgen". It cannot answer "is the
 // glyph the shader reconstructs actually the glyph": a faithfully reproduced artifact is still an
@@ -16,13 +16,14 @@ import { fileURLToPath } from 'node:url';
 const packageDirectory = fileURLToPath(new URL('..', import.meta.url));
 const workspaceDirectory = resolve(packageDirectory, '../..');
 const manifestPath = resolve(packageDirectory, 'rust/mtsdf-admission/evidence/reconstruction-quality-v0.json');
+const fillManifestPath = resolve(packageDirectory, 'rust/mtsdf-admission/evidence/fill-corpus-v0.json');
 const cargoManifest = resolve(packageDirectory, 'rust/mtsdf-admission/Cargo.toml');
 const checkOnly = process.argv.includes('--check');
 
 if (checkOnly) {
   execFileSync(
     'cargo',
-    ['test', '--manifest-path', cargoManifest, '--features', 'full-font-evidence', '--lib', '--locked', 'shape_pen'],
+    ['test', '--manifest-path', cargoManifest, '--features', 'full-font-evidence', '--lib', '--locked'],
     {
       cwd: workspaceDirectory,
       stdio: 'inherit',
@@ -48,6 +49,38 @@ const CORPUS = [
 
 /** Per-glyph ceiling on samples whose reconstructed coverage misses the reference by over a quarter. */
 const SAMPLES_OVER_QUARTER_TOLERANCE = 1.35;
+
+/**
+ * Every glyph of these fonts, and the package's synthetic outlines, is generated as the baker
+ * frames it and measured against the non-zero winding fill of its outline. The stored numbers are
+ * ceilings: a check fails when a font measures above any of them, and generating refuses to raise
+ * one, so the corpus can only get better.
+ */
+const FILL_CORPUS = [
+  'inter-v4.1/Inter-Regular.ttf',
+  'source-serif-4.005/SourceSerif4-Regular.ttf',
+  'amiri-1.002/Amiri-Regular.ttf',
+  'noto-sans-devanagari/NotoSansDevanagari.ttf',
+  'dot-gothic-16/DotGothic16-Regular.ttf',
+  'fredoka-issue-216/Fredoka-Regular.ttf',
+  'font-awesome-free-6.7.2/fa-solid-900.ttf',
+  'dancing-script-3.000/DancingScript-Regular.otf',
+  'noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
+];
+const FILL_CEILINGS = [
+  'defectiveGlyphs',
+  'areaTexels',
+  'maxExtentTexels',
+  'alphaDefectiveGlyphs',
+  'alphaAreaTexels',
+  'alphaMaxExtentTexels',
+  'distanceDefectiveGlyphs',
+  'maxDistanceErrorTexels',
+  'clippedGlyphs',
+  'rejectedGlyphs',
+];
+
+await verifyFillCorpus();
 
 const measured = measureCorpus();
 const evidence = {
@@ -98,6 +131,92 @@ process.stdout.write(
     )
     .join('\n')}\n`,
 );
+
+async function verifyFillCorpus() {
+  const fonts = measureFillCorpus();
+  const stored = await readFillCeilings();
+  const ceilings = new Map(stored.map((entry) => [entry.font, entry]));
+  const raised = [];
+  for (const font of fonts) {
+    const ceiling = ceilings.get(font.font);
+    if (!ceiling) {
+      if (checkOnly) raised.push(`${font.font} has no checked-in ceiling`);
+      continue;
+    }
+    if (font.glyphs !== ceiling.glyphs) raised.push(`${font.font}: ${font.glyphs} glyphs, recorded ${ceiling.glyphs}`);
+    for (const field of FILL_CEILINGS) {
+      if (font[field] > ceiling[field]) raised.push(`${font.font}: ${field} ${font[field]}, ceiling ${ceiling[field]}`);
+    }
+  }
+  if (raised.length > 0) {
+    throw new Error(`MTSDF fill corpus is above its ceilings:\n  ${raised.join('\n  ')}`);
+  }
+  if (!checkOnly) {
+    const record = {
+      schemaVersion: 0,
+      kind: 'mtsdf-fill-corpus-ceilings',
+      authority: {
+        method: 'non-zero winding fill of each glyph outline, flattened independently of the kernel',
+        signToleranceTexels: 0.5,
+        distanceToleranceTexels: 0.05,
+      },
+      framing: { emSize: EM_SIZE, pixelRange: PIXEL_RANGE },
+      fonts,
+    };
+    await writeFile(fillManifestPath, `${JSON.stringify(record, null, 2)}\n`);
+  }
+  process.stdout.write(
+    `${fonts
+      .map(
+        (font) =>
+          `${font.font}: ${font.glyphs} glyphs, ${font.defectiveGlyphs} defective (${font.areaTexels} texels², extent ${font.maxExtentTexels}), ${font.distanceDefectiveGlyphs} with distance error (max ${font.maxDistanceErrorTexels} texels), ${font.clippedGlyphs} clipped`,
+      )
+      .join('\n')}\n`,
+  );
+}
+
+async function readFillCeilings() {
+  try {
+    return JSON.parse(await readFile(fillManifestPath, 'utf8')).fonts;
+  } catch (error) {
+    if (!checkOnly && error && typeof error === 'object' && error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function measureFillCorpus() {
+  const fontsDirectory = resolve(workspaceDirectory, 'benches/fixtures/fonts');
+  const output = execFileSync(
+    'cargo',
+    [
+      'run',
+      '--release',
+      '--manifest-path',
+      cargoManifest,
+      '--bin',
+      'measure-mtsdf-fill',
+      '--features',
+      'full-font-evidence',
+      '--locked',
+      '--quiet',
+      '--',
+      '--threads',
+      '2',
+      '--synthetic',
+      ...FILL_CORPUS.map((font) => resolve(fontsDirectory, font)),
+    ],
+    { cwd: workspaceDirectory, encoding: 'utf8', maxBuffer: 8_000_000 },
+  );
+  const [header, ...rows] = output.trim().split('\n');
+  const [, ...fields] = header.split('\t');
+  return rows.map((row, index) => {
+    const [, ...values] = row.split('\t');
+    return {
+      font: index === 0 ? 'synthetic' : FILL_CORPUS[index - 1],
+      ...Object.fromEntries(fields.map((field, column) => [field, Number(values[column])])),
+    };
+  });
+}
 
 function measureCorpus() {
   const cases = [];

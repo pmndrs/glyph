@@ -17,6 +17,11 @@ pub use fontations::{
 #[cfg(feature = "full-font-evidence")]
 mod quality;
 
+/// The hand-assembled font `mtsdf-fontations` tests its bounds with.
+#[cfg(all(test, feature = "full-font-evidence"))]
+#[path = "../../mtsdf-fontations/src/test_font.rs"]
+mod test_font;
+
 #[cfg(feature = "full-font-evidence")]
 pub use quality::{
     Channel, FlatteningPen, QualityMeasurement, ReferenceOutline, ShapePen, compare,
@@ -35,12 +40,20 @@ pub const REFERENCE_SUBSAMPLES_PER_ROW: usize = 16;
 pub const REFERENCE_CHORDS_PER_CURVE: usize = 64;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod framing;
+#[cfg(not(target_arch = "wasm32"))]
 mod ground_truth;
+#[cfg(not(target_arch = "wasm32"))]
+mod synthetic;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use framing::{EM_SIZE, GlyphFraming, PIXEL_RANGE};
 #[cfg(not(target_arch = "wasm32"))]
 pub use ground_truth::{
     Agreement, FieldFrame, FillOutline, SignDefects, TOLERANCE, Tolerance, measure,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use synthetic::{SyntheticOutline, synthetic_outlines};
 
 #[cfg(feature = "fuzzing")]
 mod fuzzing;
@@ -473,6 +486,23 @@ mod tests {
         for case in oracle_cases() {
             let agreement = case.agreement().expect("valid oracle case");
             assert!(agreement.holds(TOLERANCE), "{}: {agreement:?}", case.id);
+        }
+    }
+
+    /// Synthetic outlines the kernel does not reconstruct yet. An outline leaves this list in
+    /// the change that fixes it; none may join it.
+    const KNOWN_DEFECTS: &[&str] = &["abutting-boxes", "collinear-overlap", "cubic-loop-in-fill"];
+
+    #[test]
+    fn every_synthetic_outline_reconstructs_the_fill_of_its_outline() {
+        for outline in synthetic_outlines() {
+            let agreement = outline.agreement().expect("valid synthetic outline");
+            assert_eq!(
+                agreement.holds(TOLERANCE),
+                !KNOWN_DEFECTS.contains(&outline.id),
+                "{}: {agreement:?}",
+                outline.id
+            );
         }
     }
 
