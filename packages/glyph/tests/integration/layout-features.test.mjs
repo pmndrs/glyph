@@ -358,6 +358,30 @@ test('malformed, contradictory and shaping-floor selections are input errors', a
     }),
     { name: 'TypeError', message: /^layoutFeatures token 0 must be .*; got "smcp1"$/ },
   );
+  // A rejected token is named by option and position whatever it is: a string quoted and cut short, anything else
+  // by its type alone. Checked through bakeProject, which validates before it reads the (empty) project.
+  const empty = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-tokens-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const circular = {};
+  circular.self = circular;
+  const expected =
+    "layoutFeatures token 1 must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'; got ";
+  for (const [token, described] of [
+    [10n, 'a bigint'],
+    [circular, 'an object'],
+    [{ tag: 'smcp' }, 'an object'],
+    [undefined, 'undefined'],
+    [Symbol('smcp'), 'a symbol'],
+    [null, 'null'],
+    [['smcp'], 'an array'],
+    ['x'.repeat(5_000_000), `"${'x'.repeat(32)}"... (5000000 characters)`],
+    ['"\n', '"\\"\\n"'],
+  ]) {
+    await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', token] }), {
+      name: 'TypeError',
+      message: `${expected}${described}`,
+    });
+  }
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-floor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const floor = captureIo();

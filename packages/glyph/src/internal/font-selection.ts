@@ -3,6 +3,8 @@ import type { FontBakeSelection, UnicodeRange } from '../font-baker/index.js';
 const MAX_UNICODE_RANGES = 4_096;
 const MAX_UNICODE = 0x10ffff;
 const MAX_LAYOUT_FEATURE_TOKENS = 1_024;
+/** The longest valid token is a sign and a tag; a rejected one is shown up to a few times that. */
+const MAX_DESCRIBED_TOKEN_LENGTH = 32;
 /** Four printable ASCII characters; spaces pad the end only. */
 const OPEN_TYPE_TAG = /^[!-~](?:[!-~]{3}|[!-~]{2} |[!-~] {2}| {3})$/u;
 const EVERY_CODE_POINT: readonly UnicodeRange[] = [{ start: 0, end: MAX_UNICODE }];
@@ -51,7 +53,7 @@ export function normalizeLayoutFeatures(tokens: readonly string[], label = 'layo
     const tag = sign === '-' || sign === '+' ? token.slice(1) : token;
     if (!isOpenTypeTag(tag)) {
       throw new TypeError(
-        `${label} token ${index} must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'; got ${JSON.stringify(token)}`,
+        `${label} token ${index} must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'; got ${describeToken(token)}`,
       );
     }
     (sign === '-' ? removed : added).add(tag);
@@ -60,6 +62,17 @@ export function normalizeLayoutFeatures(tokens: readonly string[], label = 'layo
     if (removed.has(tag)) throw new TypeError(`${label} adds and removes '${tag}'`);
   }
   return [...(every ? ['*'] : []), ...[...added].sort(), ...[...removed].sort().map((tag) => `-${tag}`)];
+}
+
+/** A rejected token for a message: a string quoted and cut to a short bound, anything else by its type alone. */
+function describeToken(token: unknown): string {
+  if (typeof token !== 'string') {
+    if (token === null || token === undefined) return String(token);
+    if (typeof token === 'object') return Array.isArray(token) ? 'an array' : 'an object';
+    return `a ${typeof token}`;
+  }
+  if (token.length <= MAX_DESCRIBED_TOKEN_LENGTH) return JSON.stringify(token);
+  return `${JSON.stringify(token.slice(0, MAX_DESCRIBED_TOKEN_LENGTH))}... (${token.length} characters)`;
 }
 
 export function normalizeUnicodeRanges(ranges: readonly UnicodeRange[]): readonly UnicodeRange[] {
