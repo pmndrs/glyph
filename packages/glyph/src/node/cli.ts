@@ -77,23 +77,10 @@ export async function runCli(
         io.stdout.write(`${direct.input} -> ${direct.output}\n`);
         io.stdout.write(`Baked 1 font in ${report.execution.timingsMs.total.toFixed(2)} ms.\n`);
       }
-      for (const warning of report.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}\n`);
-      const missing = report.preparation?.missingLayoutFeatures;
-      if (missing !== undefined) {
-        io.stderr.write(`--layout-features the font does not have, ignored: ${missing.join(', ')}\n`);
-      }
+      writeFontNotices(io, report);
       return 0;
     }
     const report = await bakeProject(parsed.project);
-    // The features apply to every discovered font, so one that lacks a tag is named by the file baked from it.
-    for (const font of report.fonts) {
-      const missing = font.preparation?.missingLayoutFeatures;
-      if (missing === undefined) continue;
-      const output = font.execution.outputs.find(({ role }) => role === 'font')?.file;
-      io.stderr.write(
-        `--layout-features the font does not have, ignored: ${missing.join(', ')}${output === undefined ? '' : ` (${output})`}\n`,
-      );
-    }
     if (parsed.json) {
       io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -108,11 +95,27 @@ export async function runCli(
         `Baked ${report.fonts.length} font${report.fonts.length === 1 ? '' : 's'} in ${total.toFixed(2)} ms.\n`,
       );
     }
+    // The features apply to every discovered font, so each notice names the file baked from the font it is about.
+    for (const font of report.fonts) writeFontNotices(io, font, fontOutput(font));
     return report.diagnostics.length === 0 ? 0 : 1;
   } catch (error) {
     writeFailure(io, error);
     return 1;
   }
+}
+
+/** Writes what a finished bake kept or ignored beyond the request; `output` names the font when several were baked. */
+function writeFontNotices(io: CliIo, font: NodeFontBakeReport, output?: string): void {
+  const file = output === undefined ? '' : ` (${output})`;
+  for (const warning of font.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}${file}\n`);
+  const missing = font.preparation?.missingLayoutFeatures;
+  if (missing !== undefined) {
+    io.stderr.write(`--layout-features the font does not have, ignored: ${missing.join(', ')}${file}\n`);
+  }
+}
+
+function fontOutput(font: NodeFontBakeReport): string | undefined {
+  return font.execution.outputs.find(({ role }) => role === 'font')?.file;
 }
 
 function runMigrateCommand(argv: readonly string[], io: CliIo): number {

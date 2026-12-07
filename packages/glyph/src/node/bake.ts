@@ -47,7 +47,7 @@ import type {
 } from '../discovery.js';
 import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
-import { bakeableLayoutFeatures, prepareBakeSource } from '../internal/bake-source.js';
+import { bakeableLayoutFeatures, prepareBakeSource, type UnsubsettableFacePolicy } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
@@ -126,7 +126,8 @@ export interface ProjectBakeOptions extends DiscoveryOptions {
    * {@link NodeBakeOptions.layoutFeatures}. Omitted, each font keeps the common set. The tokens are checked before
    * discovery, whatever the project declares: a malformed one is a `TypeError`, and removing a feature script shaping
    * needs is a `FontBakeError` with reason `INVALID_SELECTION`. A tag a font lacks is listed in that font's
-   * `preparation.missingLayoutFeatures` and is otherwise ignored.
+   * `preparation.missingLayoutFeatures` and is otherwise ignored. A font that cannot be subset is kept whole, with
+   * every feature, and its report has a `LAYOUT_FEATURES_KEPT` warning and no `preparation`.
    */
   readonly layoutFeatures?: readonly string[];
 }
@@ -172,6 +173,7 @@ export async function inspectFont(options: NodeFontInspectOptions): Promise<Font
 async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]>(
   options: NodeBakeOptions<Rasters> & { readonly rasters?: Rasters & CheckedRasterPlans<Rasters> },
   preparedRasters?: readonly ResolvedRasterBakePlan[],
+  unsubsettableFace?: UnsubsettableFacePolicy,
 ): Promise<NodeFontBakeReport> {
   const started = performance.now();
   const rssBeforeBytes = process.memoryUsage.rss();
@@ -210,6 +212,7 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
     ...(options.font.outlines === undefined ? {} : { outlines: options.font.outlines }),
     ...(options.unicodeRanges === undefined ? {} : { unicodeRanges: options.unicodeRanges }),
     ...(options.layoutFeatures === undefined ? {} : { layoutFeatures: options.layoutFeatures }),
+    ...(unsubsettableFace === undefined ? {} : { unsubsettableFace }),
     rasters,
     validateArtifact: validateFontArtifact,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -279,6 +282,8 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         },
         plans,
+        // The features are the project's, not this font's: a face that cannot be subset keeps them by staying whole.
+        'keep-whole',
       ),
     );
   }
