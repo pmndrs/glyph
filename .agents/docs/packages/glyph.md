@@ -2087,6 +2087,63 @@ verification. Once the native oracle is provisioned, ordinary `mise exec -- pnpm
 quality checks. This change fixes the reference comparison; production kernels, shaders, goldens, and baked assets
 are unchanged.
 
+### MTSDF outline crossings and drawn bounds
+
+The kernel measures distance to every edge it is given. A strand that continues through the fill after crossing
+another strand is an edge inside the glyph, and the field falls to zero along it. msdfgen 1.13 has the same behaviour:
+the kernel was bit-identical to it on all seven oracle cases, so this is a deliberate departure from the reference for
+outlines that overlap.
+
+`mtsdf-core/src/crossing.rs` rewrites the outline between flattening and edge colouring:
+
+- It finds every crossing, within a contour and between contours, and keeps those whose two flanks are both filled
+  under the non-zero rule. A crossing with an unfilled flank (a bowtie, a counter straddling the outline) is left as
+  drawn, so the `self-intersection` oracle case is byte-identical.
+- At each kept crossing the edges are split and the two strands swap continuations. Every resulting loop has the same
+  kind of side along its whole length: it either bounds the fill or lies inside it.
+- Loops inside the fill move behind the contours that measure distance (`OutlineStorage::winding_only_contours`,
+  `EdgeSoa::distance_contours`). They still count toward the winding number, which keeps a loop that turns against
+  its counter inside the fill filled.
+- A strand may pass a crossing at one of its own vertices; a crossing is told from a touch by whether the four rays
+  interleave a short reach (em/4096) away from the point.
+- If any meeting cannot be resolved (strands that run along each other, an undecidable flank, a loop with both kinds
+  of side), only the crossings of a contour with itself are cut and contours overlap as drawn. If there is nothing to
+  cut, or the split outline would exceed `max_edges`, the outline is untouched.
+
+A separate defect was fixed with it: a vertex shared by a line and a quadratic measured one ulp apart from the two
+edges, so the alignment tie-break between them did not run and the far field took the sign of the wrong edge. Every
+edge type now measures an endpoint as the f32 distance to the vertex.
+
+Measured on native bakes at the default 64 px/em, range 8, counting regions whose reconstructed median is on the
+wrong side of 0.5 more than half a texel from the outline:
+
+| Font (mapped glyphs analysed) | Defective before | Area before | Defective after | Area after | Largest extent after |
+| ----------------------------- | ---------------: | ----------: | --------------: | ---------: | -------------------: |
+| Manrope Bold (674)            |              106 |   35.33 tx² |               2 |   0.11 tx² |              0.75 tx |
+| Inter Regular (2,833)         |               25 |    8.46 tx² |               4 |   0.15 tx² |              0.63 tx |
+| Source Serif 4 Regular (908)  |               40 |   17.92 tx² |              24 |   1.02 tx² |              0.75 tx |
+| Noto Sans Devanagari (267)    |                5 |    2.19 tx² |               1 |   0.23 tx² |              0.50 tx |
+| Amiri Regular (1,679)         |              203 |   53.25 tx² |             167 |  34.22 tx² |              1.06 tx |
+
+Manrope Bold through the built `mtsdf-baker.wasm` and the CLI gives the same 2 glyphs and 0.11 tx², and its cells are
+byte-identical to the native bake. What remains is not a crossing left uncut: Manrope `ể` (0.10 tx², two separate
+nearby contours, unchanged), `ж` (0.01 tx², no crossing, unchanged), and in Source Serif five glyphs that gained a
+notch of at most 0.04 tx² at the new corner where an ogonek or cedilla joins the letter (`Ą`, `Ę`, `Į`, `į`, `Ş`). Amiri keeps
+34 tx², most of it in Arabic ligatures (the largest 0.78 tx²); its largest defect extent falls from 4.75 to 1.06
+texels, 50 glyphs improve and 7 gain at most 0.09 tx². That remainder has not been traced to a cause.
+
+Limits. A cubic that crosses itself within one segment is not detected. Contours that share a collinear stretch fall
+back to self-crossings only. The `overlapping-contours` oracle case no longer equals native msdfgen byte for byte
+(alpha mean absolute error 1.34, median 0.64, no coverage mismatch, inside the admission gates), so
+`native-oracle-v0.json`, `mtsdf-oracle-cases.mjs` and the baked `*-mtsdf.font.glb.gz` render fixtures need the
+owner's re-freeze. The feature-minimal generator module grows from 30,418 to 46,343 gzip bytes, above the 31,000-byte
+budget in `measure-mtsdf-admission-size.mjs`; `mtsdf-baker.wasm` is 230,710 gzip bytes.
+
+`mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
+for a font without `gvar`, reports the stored box; the cell was framed around the stored box and clipped the outline
+when the two differ. A synthetic font stored at xMin 100 with a bearing of 0 lost 247 tx² over 9 glyphs and Times New
+Roman Italic 2,862 tx² over 22 glyphs; both now lose none.
+
 [^mtsdf-quality-inspection]: Package-owned native variant inspection workflow and generated measurements.
 
 [^mtsdf-reference-shape]: The reference outline serializer, its closure regressions, and the independent CPU reconstruction.
