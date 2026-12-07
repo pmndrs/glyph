@@ -1,9 +1,10 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { msdfFragmentGlsl, msdfGlsl, msdfWgsl } from './generated/shaders.js';
+import { leveledBit } from './internal/bit-level.js';
 
 /** Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math. */
-export const glyphMsdfBit: ShaderBit = {
+export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
   name: 'pmndrsGlyphMsdfTypeGpu',
   attributes: {
     aGlyphRect: 'float32x4',
@@ -115,4 +116,4 @@ export const glyphMsdfBit: ShaderBit = {
 `,
     },
   },
-};
+});
