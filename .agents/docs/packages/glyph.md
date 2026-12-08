@@ -2149,41 +2149,45 @@ corners are protected, so error correction leaves them, and alpha is right in al
 and the filtered alpha disagree in sign and the exact distance confirms alpha more than 0.35 texel from the
 boundary, the channels on the wrong side take alpha. Alpha rounds what the channels keep sharp, so a rewrite is
 kept only if no sample farther than 0.125 texel from the boundary that was rightly signed becomes wrongly signed in
-the cells sharing its texels. One channel of one texel is tried before all of them, and the rewrite restoring most
-samples is taken. Rewriting every such cell unconditionally leaves 16 defective glyphs and cuts tips and thin joins
-short (1,905 glyphs lose a thin feature against 1,800 without the pass); the guarded pass leaves 61 and 1,807.
+the cells sharing its texels, and if every nearer sample that changes sides still has a neighbour on its own side of
+the fill drawn rightly, so an edge can move by a sample but a stroke or gap one sample wide is not erased. One
+channel of one texel is tried before all of them, and the rewrite restoring most samples is taken. A cell is looked
+at again only after a rewrite within two cells of it. Rewriting every such cell unconditionally leaves 16 defective
+glyphs and cuts tips and thin joins short (1,905 glyphs lose a thin feature against 1,800 without the pass);
+without the neighbour rule the pass leaves 61 and 1,807 and thins a feature further in 30 glyphs (2.81 tx²); with it,
+86 and 1,797, and 4 glyphs (0.24 tx²).
 
 The pass samples each cell on the 8×8 grid the fill oracle measures on, so the oracle's glyph counts flatter it. On
 an 11×11 grid, which shares no sample with it, the eleven fonts have 2,129 defective glyphs and 71.9 tx² with the
-trace alone and 479 and 6.14 tx² with the pass (largest extent 0.73 texel; 371 of the 479 are single samples in
-DotGothic16). The area is the figure that carries between grids; the count of 61 belongs to the oracle's grid.
+trace alone and 505 and 7.55 tx² with the pass (largest extent 0.91 texel; 371 of the 505 are single samples in
+DotGothic16). The area is the figure that carries between grids; the count of 86 belongs to the oracle's grid.
 Manrope Bold and Times New Roman Italic are local copies outside the repository: their rows, every "as ported" and
 "trace alone" column, and the 11×11 figures were measured once on 2026-12-08 and are in no committed evidence. The
-committed corpus is the other nine fonts, 24,258 glyphs, 44 of them defective.
+committed corpus is the other nine fonts, 24,258 glyphs, 59 of them defective.
 
 | Font (glyphs)                  | Median, trace alone | Median, with the pass | Losing a thin feature, as ported | With the pass    |
 | ------------------------------ | ------------------- | --------------------- | -------------------------------- | ---------------- |
-| Manrope Bold (733)             | 4, 0.84 tx²         | 1, 0.03 tx²           | 37, 2.69 tx²                     | 2, 0.09 tx²      |
-| Times New Roman Italic (2,484) | 212, 20.6 tx²       | 16, 1.00 tx²          | 251, 43.6 tx²                    | 233, 42.3 tx²    |
+| Manrope Bold (733)             | 4, 0.84 tx²         | 3, 0.09 tx²           | 37, 2.69 tx²                     | 2, 0.09 tx²      |
+| Times New Roman Italic (2,484) | 212, 20.6 tx²       | 24, 1.41 tx²          | 251, 43.6 tx²                    | 234, 42.5 tx²    |
 | Inter Regular (2,915)          | 3, 0.16 tx²         | 0                     | 64, 7.48 tx²                     | 44, 5.14 tx²     |
-| Source Serif 4 Regular (1,453) | 22, 1.86 tx²        | 1, 0.02 tx²           | 21, 3.14 tx²                     | 4, 0.63 tx²      |
-| Amiri Regular (6,690)          | 154, 10.5 tx²       | 25, 0.69 tx²          | 1,499, 196.1 tx²                 | 1,344, 174.5 tx² |
+| Source Serif 4 Regular (1,453) | 22, 1.86 tx²        | 2, 0.05 tx²           | 21, 3.14 tx²                     | 4, 0.63 tx²      |
+| Amiri Regular (6,690)          | 154, 10.5 tx²       | 35, 1.13 tx²          | 1,499, 196.1 tx²                 | 1,333, 172.0 tx² |
 | Noto Sans Devanagari (948)     | 5, 0.38 tx²         | 0                     | 62, 9.97 tx²                     | 12, 7.39 tx²     |
 | DotGothic16 (9,348)            | 1,382, 24.5 tx²     | 0                     | 0                                | 0                |
 | Fredoka (333)                  | 0                   | 0                     | 20, 2.20 tx²                     | 1, 0.11 tx²      |
-| Font Awesome Solid (1,403)     | 4, 0.98 tx²         | 0                     | 189, 38.5 tx²                    | 59, 5.98 tx²     |
-| Dancing Script (1,013)         | 151, 17.0 tx²       | 18, 0.45 tx²          | 93, 11.3 tx²                     | 91, 11.3 tx²     |
-| CJK showcase subset (155)      | 7, 0.78 tx²         | 0                     | 16, 2.94 tx²                     | 16, 2.77 tx²     |
+| Font Awesome Solid (1,403)     | 4, 0.98 tx²         | 1, 0.06 tx²           | 189, 38.5 tx²                    | 59, 5.98 tx²     |
+| Dancing Script (1,013)         | 151, 17.0 tx²       | 20, 0.72 tx²          | 93, 11.3 tx²                     | 91, 11.3 tx²     |
+| CJK showcase subset (155)      | 7, 0.78 tx²         | 1, 0.05 tx²           | 16, 2.94 tx²                     | 16, 2.77 tx²     |
 
 What remains, by mechanism:
 
-- 61 glyphs keep a wrongly signed region between close corners, 2.19 tx² in all and at most 0.75 texel across, where
-  every rewrite would put a settled sample on the wrong side. The pass leaves samples within 0.125 texel of the
+- 86 glyphs keep a wrongly signed region between close corners, 3.5 tx² in all and at most 0.875 texel across, where
+  every rewrite would put a settled sample on the wrong side or erase a thin feature beside it. The pass leaves samples within 0.125 texel of the
   boundary free to move, so an acute tip can still round by about 0.125 / sin(θ/2) texel.
 - Features thinner than the field's texels. A distance sampled once a texel cannot hold a stroke much thinner than a
   texel whatever generates it: where a hairline runs between texel centres the filtered distance never reaches the
-  inside. 1,806 glyphs of the eleven fonts lose some fill or gap farther than half a texel from anything the
-  reconstruction draws (250.1 tx²; 2,252 and 318.0 tx² as ported). A sample counts as drawn-near when the
+  inside. 1,796 glyphs of the eleven fonts lose some fill or gap farther than half a texel from anything the
+  reconstruction draws (247.8 tx²; 2,252 and 318.0 tx² as ported). A sample counts as drawn-near when the
   reconstruction signs any sample within half a texel the way the fill is signed there, right or not, so a break
   shorter than a texel in a hairline is not counted, a stroke under an eighth of a texel can fall between samples,
   and a sample lost and more than half a texel from the boundary is also one of the median defects above. Most are tips cut short by under a texel; in 85
@@ -2192,23 +2196,23 @@ What remains, by mechanism:
   corpus holds it to ceilings. The 28 alpha defects in Amiri and 4 in Times New Roman Italic (extent 0.125 texel)
   and the one distance defect in Font Awesome (a sliver 0.4 font units wide, error 0.053 texel) are the same limit.
 
-The baker says so. `GlyphOutline::unresolved_feature` measures each edge at least a texel long at its middle (half a
-texel to either side the true distance is half a texel unless another stretch of the boundary is nearer), and along
-an edge whose stroke or gap is under a texel it samples the generated field at the feature's centre, twice a texel.
-A centre drawn on the wrong side counts the glyph. One `MSDF_THIN_FEATURES` warning per bake names the count, the
-thinnest width, the `emSize` that gives it a full texel, and that glyph as `path`. It travels as
+The baker says so. `GlyphOutline::unresolved_feature` walks the boundary at half-texel steps of its length, whatever
+edges it is made of and in both axes' texels. Where the stored true distance shows fill a texel deep on one side and
+none on the other, nothing there is thin; elsewhere it steps the exact distance across the stroke and across the gap
+to where each ends. One between an eighth of a texel and a texel wide is missing when the field draws the wrong side
+at its middle and half a texel from it every way, which is how the fill oracle counts a loss; the glyph is then
+counted. One `MSDF_THIN_FEATURES` warning per bake names the count, the glyph whose missing strokes are thinnest at
+their widest, that width, and the `emSize` that gives it a full texel, with the glyph as `path`. It travels as
 `RasterBakeArtifact.warnings` through the Wasm response, the raster Worker protocol, `composeFontBake` and
-`bakeFont`'s report; `glyph bake` prints it on stderr and exits 0. Prepared Inter warns about 4 glyphs and Amiri
-about 777. Of the 85 glyphs with a lost region a texel or longer it names 62; it does not predict cut tips, which
-shorter edges make in every glyph. It under-reports by construction: a hairline whose edges are each shorter than a
-texel is skipped, as is one under 1/32 texel (taken for a seam between contours); the width is exact only when
-nothing else lies within half a texel, and reads wide otherwise, so the `emSize` it suggests is a lower bound; and
-it reads the horizontal texel size only. Its cost is the number of edges a texel or longer times the outline's
-edges: a 2,000-bar comb in a 40×40 field took 4.1 s against 71 ms to generate. The agreement pass redoes a refused
-cell each round, up to 16: over 400 star polygons it added 65% to the distance evaluations and 33× for the worst.
-A direct `glyph bake` that finds its output up to date bakes nothing and so prints no warning; `--force` and a
-project bake do. A runtime bake does not surface it: the Worker returns the warnings and nothing
-in the page reads them.
+`bakeFont`'s report; `glyph bake` prints it on stderr and exits 0. Prepared Inter warns about 29 glyphs. Across the
+eleven fonts it names 668 glyphs, 595 of which the oracle counts as losing a feature (the walk before it named
+1,277, of which 657), and 77 of the 85 with a lost region a texel or longer; of the 661 losing half a texel or more
+it names 420, Amiri's short marks being most of the rest. Limits: a missing feature under an eighth of a texel is
+not reported (it covers under half a pixel until the field is drawn at four times its size), nor is one under half
+a font unit; an outline longer than 2,048 texels is stepped proportionally wider; and the exact distance is
+evaluated at most twice per texel of the field, after which the rest of the outline is not examined. A direct
+`glyph bake` that finds its output up to date bakes nothing and so prints no warning; `--force` and a project bake
+do. A runtime bake does not surface it: the Worker returns the warnings and nothing in the page reads them.
 
 `glyph:mtsdf-quality:check` measures the nine repository fonts and the synthetic outlines against
 `mtsdf-admission/evidence/fill-corpus-v0.json`. Every count, area and extent there, and the number of glyphs the
@@ -2219,15 +2223,16 @@ On a GPU, 2026-12-08, hardware WebGPU and WebGL2 in headless Chromium: text of t
 the trace alone (up to 42 per fixture font, 152 in all) drawn through `@pmndrs/glyph/three` at 256 px, four screen
 pixels to a texel, once from the MSDF fixture and once from the Slug fixture, and the two readbacks compared. Pixels
 on opposite sides of half coverage that fill a 2×2 block, fixtures baked by the trace alone then by this kernel:
-Dancing Script 39 then 0, CJK 25 then 17, Font Awesome 24 then 18, Amiri 850 then 782, Source Serif 4, Inter,
-DotGothic16 and Devanagari 0 both times; all opposite-side pixels fell 2,880 to 2,411. What is left outside Amiri
-is five blobs of at most 10 pixels, at spike tips and one close corner pair; Amiri's are its hairlines. Both
-backends agree to the pixel count. The probe is a scratch file and is not in the repository, and `main`'s kernel was
-not drawn (its fixtures carry generator 0.0.0 and do not load). `benchmark:source-outline` passes on Inter.
+Dancing Script 39 then 13, CJK 25 then 17, Font Awesome 24 then 18, Amiri 850 then 790, Source Serif 4, Inter,
+DotGothic16 and Devanagari 0 both times. What is left outside Amiri is six blobs of at most 13 pixels, at spike tips
+and close corner pairs; Amiri's are its hairlines. Without the neighbour rule Dancing Script reached 0 and Amiri
+782, at the cost of the thinned features above. Both backends agree to within one pixel. The probe is a scratch
+file and is not in the repository, and `main`'s kernel was not drawn (its fixtures carry generator 0.0.0 and do not
+load). `benchmark:source-outline` passes on Inter.
 
-Cost. The feature-minimal generator module is 39,947 gzip bytes (30,418 before the trace, 36,462 with it). Its
+Cost. The feature-minimal generator module is 40,245 gzip bytes (30,418 before the trace, 36,462 with it). Its
 budget in `measure-mtsdf-admission-size.mjs` was 31,000 and is 40,500, raised with the owner's approval on
-2026-12-08 (raw 100,500, optimized 91,000, Brotli 34,200). `mtsdf-baker.wasm` is 226,103 gzip bytes. `MSDF_GENERATOR_VERSION` is
+2026-12-08 (raw 100,500, optimized 91,000, Brotli 34,200). `mtsdf-baker.wasm` is 227,281 gzip bytes. `MSDF_GENERATOR_VERSION` is
 0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
