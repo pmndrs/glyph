@@ -12,6 +12,21 @@
 //! 2. **Magnitude.** At every texel centre the true distance in alpha is within
 //!    [`Tolerance::distance`] of the exact distance to that boundary.
 //!
+//! Both are blind to a feature thinner than twice the sign tolerance: every sample of a hairline
+//! is within the tolerance of its boundary, so a hairline that the reconstruction drops or breaks
+//! into dashes passes them. A third property covers it:
+//!
+//! 3. **Presence.** Every sample of the fill has a sample the multi-channel reconstruction calls
+//!    inside within [`Tolerance::feature`] of it, and every sample outside the fill has one it
+//!    calls outside. A displaced edge satisfies this; a missing stretch of stroke, a tip cut
+//!    short or a closed gap does not.
+//!
+//! Presence is bounded by resolution, not by the kernel alone: a distance sampled once a texel
+//! cannot hold a stroke much thinner than a texel, whatever generates it. So [`Agreement::holds`]
+//! does not require it. The corpus records how much each font loses as a ceiling that may only
+//! go down, and the baker warns when a font has such features. The true distance in alpha is not
+//! measured for presence: it rounds every corner by construction.
+//!
 //! The boundary is the boundary of the filled region, not the outline: the stretches of the
 //! outline with fill on both sides are excluded. The reference flattens curves adaptively to
 //! 1/64 texel and never calls into `mtsdf-core`.
@@ -65,6 +80,9 @@ pub struct Tolerance {
     /// A wrongly signed sample nearer the fill's boundary than this is edge placement, not a
     /// defect.
     pub sign: f64,
+    /// A wrongly signed sample with a rightly signed sample of the reconstruction within this is a
+    /// displaced edge; one without is fill, or a gap, the reconstruction lost.
+    pub feature: f64,
     /// Allowed error of the true distance at a texel centre, beyond one quantization level.
     pub distance: f64,
 }
@@ -72,6 +90,7 @@ pub struct Tolerance {
 /// The tolerance every corpus font and oracle case is held to.
 pub const TOLERANCE: Tolerance = Tolerance {
     sign: 0.5,
+    feature: 0.5,
     distance: 0.05,
 };
 
@@ -93,6 +112,9 @@ pub struct Agreement {
     pub median: SignDefects,
     /// The true-distance reconstruction in alpha.
     pub alpha: SignDefects,
+    /// Fill, or gaps in it, that the multi-channel reconstruction lost: thin strokes dropped or
+    /// broken, tips cut short, thin counters closed.
+    pub lost: SignDefects,
     /// Largest error of the true distance at a texel centre beyond one quantization level, in
     /// texels.
     pub distance_error: f64,
@@ -383,6 +405,8 @@ pub fn measure(field: &[u8], frame: &FieldFrame, outline: &FillOutline) -> Agree
     let rows = (frame.height - 1) * SUBSAMPLES;
     // 1 where the reconstruction is wrongly signed beyond the tolerance; one grid per channel.
     let mut wrong = [vec![0_u8; columns * rows], vec![0_u8; columns * rows]];
+    // Bit 0: the fill is inside. Bit 1: the median reconstruction is.
+    let mut signs = vec![0_u8; columns * rows];
     let mut crossings = Vec::new();
     let reach = TOLERANCE.sign * texel;
     for row in 0..rows {
@@ -399,6 +423,7 @@ pub fn measure(field: &[u8], frame: &FieldFrame, outline: &FillOutline) -> Agree
                 passed += 1;
             }
             let filled = winding != 0;
+            signs[row * columns + column] = u8::from(filled) | u8::from(median >= 0.5) << 1;
             let mut near_boundary = None;
             for (grid, value) in wrong.iter_mut().zip([median, alpha]) {
                 if (value >= 0.5) == filled {
@@ -446,12 +471,43 @@ pub fn measure(field: &[u8], frame: &FieldFrame, outline: &FillOutline) -> Agree
     }) / texel;
 
     let [median, alpha] = wrong.map(|grid| regions(grid, columns, rows));
+    let lost = regions(lost_samples(&signs, columns, rows), columns, rows);
     Agreement {
         median,
         alpha,
+        lost,
         distance_error,
         outside,
     }
+}
+
+/// 1 where a wrongly signed sample of the median reconstruction has no sample within
+/// [`Tolerance::feature`] that the reconstruction signs as the fill is signed there.
+fn lost_samples(signs: &[u8], columns: usize, rows: usize) -> Vec<u8> {
+    let reach = TOLERANCE.feature * SUBSAMPLES as f64;
+    let span = reach.floor() as isize;
+    let mut lost = vec![0_u8; signs.len()];
+    for row in 0..rows {
+        for column in 0..columns {
+            let sign = signs[row * columns + column];
+            let filled = sign & 1;
+            if sign >> 1 == filled {
+                continue;
+            }
+            let present = (-span..=span).any(|dy| {
+                let y = row as isize + dy;
+                (0..rows as isize).contains(&y)
+                    && (-span..=span).any(|dx| {
+                        let x = column as isize + dx;
+                        (dx * dx + dy * dy) as f64 <= reach * reach
+                            && (0..columns as isize).contains(&x)
+                            && signs[y as usize * columns + x as usize] >> 1 == filled
+                    })
+            });
+            lost[row * columns + column] = u8::from(!present);
+        }
+    }
+    lost
 }
 
 /// Each stored channel filtered bilinearly at texel-space `(u, v)`, as the sampler does.

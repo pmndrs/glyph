@@ -78,6 +78,10 @@ const FILL_CEILINGS = [
   'maxDistanceErrorTexels',
   'clippedGlyphs',
   'rejectedGlyphs',
+  // Fill the reconstruction lost outright: strokes thinner than the field's texels can hold.
+  'lostGlyphs',
+  'lostAreaTexels',
+  'lostMaxExtentTexels',
 ];
 
 await verifyFillCorpus();
@@ -161,6 +165,7 @@ async function verifyFillCorpus() {
       authority: {
         method: 'non-zero winding fill of each glyph outline, flattened independently of the kernel',
         signToleranceTexels: 0.5,
+        featureToleranceTexels: 0.5,
         distanceToleranceTexels: 0.05,
       },
       framing: { emSize: EM_SIZE, pixelRange: PIXEL_RANGE },
@@ -172,7 +177,7 @@ async function verifyFillCorpus() {
     `${fonts
       .map(
         (font) =>
-          `${font.font}: ${font.glyphs} glyphs, ${font.defectiveGlyphs} defective (${font.areaTexels} texels², extent ${font.maxExtentTexels}), ${font.distanceDefectiveGlyphs} with distance error (max ${font.maxDistanceErrorTexels} texels), ${font.clippedGlyphs} clipped`,
+          `${font.font}: ${font.glyphs} glyphs, ${font.defectiveGlyphs} defective (${font.areaTexels} texels², extent ${font.maxExtentTexels}), ${font.distanceDefectiveGlyphs} with distance error (max ${font.maxDistanceErrorTexels} texels), ${font.clippedGlyphs} clipped, ${font.lostGlyphs} losing thin features (${font.lostAreaTexels} texels², extent ${font.lostMaxExtentTexels}), ${font.thinGlyphs} the baker warns about`,
       )
       .join('\n')}\n`,
   );

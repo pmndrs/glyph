@@ -57,7 +57,7 @@ fn run() -> Result<(), String> {
     }
 
     println!(
-        "font\tglyphs\tdefectiveGlyphs\tareaTexels\tmaxExtentTexels\talphaDefectiveGlyphs\talphaAreaTexels\talphaMaxExtentTexels\tdistanceDefectiveGlyphs\tmaxDistanceErrorTexels\tclippedGlyphs\trejectedGlyphs"
+        "font\tglyphs\tdefectiveGlyphs\tareaTexels\tmaxExtentTexels\talphaDefectiveGlyphs\talphaAreaTexels\talphaMaxExtentTexels\tdistanceDefectiveGlyphs\tmaxDistanceErrorTexels\tclippedGlyphs\trejectedGlyphs\tlostGlyphs\tlostAreaTexels\tlostMaxExtentTexels\tthinGlyphs\tnarrowestTexels"
     );
     if synthetic {
         report("synthetic", &measure_synthetic(), list_glyphs);
@@ -72,11 +72,12 @@ fn run() -> Result<(), String> {
 }
 
 fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, list_glyphs: bool) {
+    let thin = || glyphs.iter().filter_map(|(_, measured)| measured.narrowest);
     let defective = |agreement: &&Agreement| agreement.median.regions > 0;
     let alpha_defective = |agreement: &&Agreement| agreement.alpha.regions > 0;
-    let measured = || glyphs.iter().map(|(_, agreement)| agreement);
+    let measured = || glyphs.iter().map(|(_, measured)| &measured.agreement);
     println!(
-        "{name}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{}\t{rejected}",
+        "{name}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{}\t{rejected}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}",
         glyphs.len(),
         measured().filter(defective).count(),
         measured()
@@ -98,11 +99,24 @@ fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, li
         measured()
             .filter(|agreement| agreement.outside > 0.0)
             .count(),
+        measured()
+            .filter(|agreement| agreement.lost.regions > 0)
+            .count(),
+        measured().map(|agreement| agreement.lost.area).sum::<f64>(),
+        measured().fold(0.0_f64, |extent, agreement| extent
+            .max(agreement.lost.extent)),
+        thin().count(),
+        thin().fold(1.0_f32, f32::min),
     );
     if list_glyphs {
-        for (glyph, agreement) in glyphs.iter().filter(|(_, held)| !held.holds(TOLERANCE)) {
+        for (glyph, measured) in glyphs.iter().filter(|(_, held)| {
+            !held.agreement.holds(TOLERANCE)
+                || held.agreement.lost.regions > 0
+                || held.narrowest.is_some()
+        }) {
+            let agreement = &measured.agreement;
             println!(
-                "\t{glyph}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}",
+                "\t{glyph}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}",
                 agreement.median.regions,
                 agreement.median.area,
                 agreement.median.extent,
@@ -111,6 +125,10 @@ fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, li
                 agreement.alpha.extent,
                 agreement.distance_error,
                 agreement.outside,
+                agreement.lost.regions,
+                agreement.lost.area,
+                agreement.lost.extent,
+                measured.narrowest.unwrap_or(1.0),
             );
         }
     }
@@ -123,17 +141,31 @@ fn measure_synthetic() -> FontMeasurement {
     };
     for (index, outline) in synthetic_outlines().iter().enumerate() {
         match outline.agreement() {
-            Some(agreement) => measurement.glyphs.push((index as u32, agreement)),
+            Some(agreement) => measurement.glyphs.push((
+                index as u32,
+                Measured {
+                    agreement,
+                    narrowest: None,
+                },
+            )),
             None => measurement.rejected += 1,
         }
     }
     measurement
 }
 
+/// One glyph's field measured against its fill, and what the baker would warn about.
+struct Measured {
+    agreement: Agreement,
+    /// The narrowest stroke or gap under a texel that the field drops, in texels: what the baker
+    /// warns about.
+    narrowest: Option<f32>,
+}
+
 /// One font's glyphs measured against their fills.
 struct FontMeasurement {
     /// Each generated glyph's agreement, in glyph order whatever the thread count.
-    glyphs: Vec<(u32, Agreement)>,
+    glyphs: Vec<(u32, Measured)>,
     /// Glyphs with an outline that the generator refused or that could not be framed.
     rejected: usize,
 }
@@ -145,7 +177,7 @@ fn measure_font(bytes: &[u8], threads: usize) -> Result<FontMeasurement, String>
         font.metrics(Size::unscaled(), LocationRef::default())
             .units_per_em,
     );
-    let workers: Vec<(Vec<(u32, Agreement)>, usize)> = thread::scope(|scope| {
+    let workers: Vec<(Vec<(u32, Measured)>, usize)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..threads as u32)
             .map(|worker| {
                 let font = font.clone();
@@ -185,7 +217,7 @@ fn measure_glyph(
     source: &FontationsOutlineSource<'_>,
     units_per_em: f32,
     generator: &mut MtsdfGenerator,
-) -> Option<Agreement> {
+) -> Option<Measured> {
     let framing = GlyphFraming::new(source.bounds(), units_per_em, EM_SIZE, PIXEL_RANGE)?;
     let frame = framing.frame();
     let mut fill = FillOutline::new(frame.units_per_texel_x);
@@ -195,5 +227,9 @@ fn measure_glyph(
     let field = outline
         .generate_mtsdf_with_transform(framing.region, framing.transform)
         .ok()?;
-    Some(measure(field, &frame, &fill))
+    let agreement = measure(field, &frame, &fill);
+    Some(Measured {
+        agreement,
+        narrowest: outline.unresolved_feature(framing.region, framing.transform),
+    })
 }
