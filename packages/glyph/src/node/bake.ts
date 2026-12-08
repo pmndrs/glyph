@@ -210,7 +210,8 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
   timings.rasterBake = pipeline.timings.rasterBake;
   timings.compose = pipeline.timings.compose;
   timings.validate = pipeline.timings.validate;
-  const { composed, preparation, warning } = pipeline;
+  const { composed, preparation } = pipeline;
+  const warnings = [...(pipeline.warning === undefined ? [] : [pipeline.warning]), ...composed.warnings];
   phase = performance.now();
   const report = finalizeTransport(composed.report, composed.artifacts);
   timings.transport = performance.now() - phase;
@@ -226,7 +227,7 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
   return {
     ...report,
     ...(preparation === undefined ? {} : { preparation }),
-    ...(warning === undefined ? {} : { warnings: [warning] }),
+    ...(warnings.length === 0 ? {} : { warnings }),
     execution: {
       timingsMs: { ...timings, total: performance.now() - started },
       memory: {

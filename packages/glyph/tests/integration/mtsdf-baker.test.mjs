@@ -25,6 +25,10 @@ const shapingFingerprint = interShapingFingerprint;
 const showcaseShapingFingerprint = '0e83f1eecef0d421fa6c592495eb46f5';
 const publishedAbi = mtsdfBakerAbi;
 const progressImports = { env: { pmndrs_glyph_bake_progress() {} } };
+// What baking all of Inter at the default 64 px/em warns about: four glyphs have a hairline the field drops.
+const THIN_INTER_MESSAGE =
+  '4 glyph(s) have strokes or gaps thinner than one texel at emSize 64 that the field drops in places (the thinnest is 0.59 texel), so they draw broken or missing; emSize 109 gives the thinnest a full texel, and Slug draws them at any size';
+const THIN_INTER_PATH = '/glyphs/2754';
 
 async function setup() {
   const [wasm, { source }] = await Promise.all([readFile(wasmUrl), readInterPrepared()]);
@@ -104,6 +108,14 @@ test('bakes canonical Inter through the public direct-memory shim', async () => 
   assert.equal(extension.pages.length, result.report.pages.length);
   assert.deepEqual(progress.at(-1), [2937, 2937]);
   assert.ok(progress.every((entry) => entry[1] === 2937));
+  // Inter has hairlines a 64 px/em field cannot hold; the bake is valid and says so once.
+  assert.deepEqual(result.warnings, [
+    {
+      code: 'MSDF_THIN_FEATURES',
+      message: THIN_INTER_MESSAGE,
+      path: THIN_INTER_PATH,
+    },
+  ]);
   await exerciseArtifactValidation(result, raster, rasterKey);
   await exerciseRuntime(result, raster, extension, rasterKey);
 });
@@ -199,6 +211,8 @@ test('bakes bounded coverage with deterministic progress and a validated selecti
   assert.equal(result.report.metadataBytes, 2937 * 20 + Math.ceil(2937 / 8));
   assert.deepEqual(progress.at(-1), [2, 2]);
   assert.ok(progress.every((entry) => entry[1] === 2));
+  // Neither selected glyph has a feature under a texel, so nothing is warned about.
+  assert.equal(result.warnings, undefined);
   const validated = await validateMsdfArtifact(raster.bytes, {
     rasterKey,
     sourceFingerprint,
@@ -304,6 +318,7 @@ test('copies a segmented response in bounded chunks and releases its Wasm owners
         },
       ],
     },
+    warnings: [{ code: 'MSDF_THIN_FEATURES', message: 'thin', path: '/glyphs/0' }],
   };
   const metadataBytes = new TextEncoder().encode(JSON.stringify(metadata));
   const metadataPointer = 8_192;
@@ -348,6 +363,7 @@ test('copies a segmented response in bounded chunks and releases its Wasm owners
   });
 
   assert.deepEqual(result.artifacts[0].bytes, artifactBytes);
+  assert.deepEqual(result.warnings, metadata.warnings);
   assert.deepEqual(chunkOffsets, [0, 4, 8]);
   assert.equal(releases, 1);
 });

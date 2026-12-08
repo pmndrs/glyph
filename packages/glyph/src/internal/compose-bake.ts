@@ -182,7 +182,7 @@ export async function composeFontBake(
   return {
     artifacts,
     report: mapReport(core, rasters, artifacts),
-    warnings: core.warnings,
+    warnings: [...core.warnings, ...rasters.flatMap(({ raster }) => raster.warnings ?? [])],
   };
 }
 

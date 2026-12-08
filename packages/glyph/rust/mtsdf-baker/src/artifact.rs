@@ -17,9 +17,9 @@ use crate::{
     error::{MtsdfBakeError, MtsdfBakeErrorCode, overflow},
     glb::build_mtsdf_glb,
     model::{
-        MSDF_EXTENSION, MSDF_FORMAT_VERSION, MSDF_KIND, MtsdfBakeArtifactV0, MtsdfBakeRequestV0,
-        MtsdfBakeResultV0, MtsdfBakeSettingsV0, MtsdfDescriptorV0, MtsdfPageReportV0,
-        MtsdfPayloadReportV0,
+        MAX_MTSDF_EM_SIZE, MSDF_EXTENSION, MSDF_FORMAT_VERSION, MSDF_KIND, MtsdfBakeArtifactV0,
+        MtsdfBakeRequestV0, MtsdfBakeResultV0, MtsdfBakeSettingsV0, MtsdfBakeWarningV0,
+        MtsdfDescriptorV0, MtsdfPageReportV0, MtsdfPayloadReportV0,
     },
 };
 
@@ -31,6 +31,42 @@ pub(crate) struct RasterizedMtsdf {
     pub(crate) records: Vec<u8>,
     pub(crate) pages: Vec<RasterizedPage>,
     pub(crate) coverage: Option<Vec<u8>>,
+    pub(crate) thin: Option<ThinFeatures>,
+}
+
+/// The glyphs with a stroke or gap under a texel wide that their field does not hold.
+#[derive(Clone, Copy)]
+pub(crate) struct ThinFeatures {
+    glyphs: u16,
+    /// The glyph with the narrowest one, and its width in texels.
+    narrowest_glyph: u16,
+    narrowest: f32,
+}
+
+impl ThinFeatures {
+    fn warning(self, settings: MtsdfBakeSettingsV0) -> MtsdfBakeWarningV0 {
+        let resolving = (f32::from(settings.em_size) / self.narrowest).ceil();
+        let remedy = if resolving <= f32::from(MAX_MTSDF_EM_SIZE) {
+            format!(
+                "emSize {} gives the thinnest a full texel",
+                resolving as u32
+            )
+        } else {
+            format!("no emSize up to {MAX_MTSDF_EM_SIZE} gives the thinnest a full texel")
+        };
+        MtsdfBakeWarningV0 {
+            code: "MSDF_THIN_FEATURES".into(),
+            message: format!(
+                "{} glyph(s) have strokes or gaps thinner than one texel at emSize {} that the \
+                 field drops in places (the thinnest is 0.{:02} texel), so they draw broken or \
+                 missing; {remedy}, and Slug draws them at any size",
+                self.glyphs,
+                settings.em_size,
+                (self.narrowest * 100.0) as u32,
+            ),
+            path: format!("/glyphs/{}", self.narrowest_glyph),
+        }
+    }
 }
 
 /// Bake one fixed, deterministic linear-RGBA8 MTSDF resource.
@@ -150,6 +186,10 @@ fn bake_mtsdf_internal(
             encoded_bytes: page.bytes.len(),
         });
     }
+    let mut warnings = Vec::new();
+    if let Some(thin) = rasterized.thin {
+        warnings.push(thin.warning(settings));
+    }
     let serialized_bytes = artifacts.iter().try_fold(0_usize, |total, artifact| {
         total.checked_add(artifact.bytes.len()).ok_or_else(overflow)
     })?;
@@ -166,6 +206,7 @@ fn bake_mtsdf_internal(
             gpu_bytes,
             pages: page_reports,
         },
+        warnings,
     })
 }
 
@@ -243,6 +284,7 @@ fn rasterize_font(
     profiler.set_selected_glyphs(progress_total);
     crate::progress::report(0, u32::from(progress_total));
     let mut selected_index = 0_u32;
+    let mut thin: Option<ThinFeatures> = None;
     for raw_glyph_id in 0..actual_glyph_count {
         if coverage
             .as_ref()
@@ -308,6 +350,18 @@ fn rasterize_font(
         if page_index >= usize::from(ABSENT_PAGE) {
             return Err(overflow());
         }
+        if let Some(narrowest) = outline.unresolved_feature(quantized.region, quantized.transform) {
+            let found = thin.get_or_insert(ThinFeatures {
+                glyphs: 0,
+                narrowest_glyph: raw_glyph_id,
+                narrowest,
+            });
+            found.glyphs += 1;
+            if narrowest < found.narrowest {
+                found.narrowest = narrowest;
+                found.narrowest_glyph = raw_glyph_id;
+            }
+        }
         records.write(
             raw_glyph_id,
             quantized.plane_bounds,
@@ -335,6 +389,7 @@ fn rasterize_font(
         records: records.into_bytes(),
         pages: finished_pages,
         coverage: coverage.map(|selection| selection.bits().to_vec()),
+        thin,
     })
 }
 
@@ -729,6 +784,7 @@ mod tests {
                 texels: vec![0; 4],
             }],
             coverage: None,
+            thin: None,
         };
         let built = build_mtsdf_glb(
             &"1".repeat(32),

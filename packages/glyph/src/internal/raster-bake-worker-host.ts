@@ -72,6 +72,7 @@ export function createRasterBakeWorkerHost<Kind extends string, Options>(options
           bytes: new Uint8Array(artifact.bytes),
         })),
         report: response.report,
+        ...(response.warnings === undefined ? {} : { warnings: response.warnings }),
       };
     },
     progress: {

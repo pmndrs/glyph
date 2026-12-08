@@ -148,6 +148,15 @@ pub struct MtsdfPayloadReportV0 {
     pub pages: Vec<MtsdfPageReportV0>,
 }
 
+/// Something about a finished bake its author should know; the bake is still valid.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MtsdfBakeWarningV0 {
+    pub code: String,
+    pub message: String,
+    pub path: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MtsdfBakeResultV0 {
@@ -157,4 +166,6 @@ pub struct MtsdfBakeResultV0 {
     pub version: u8,
     pub artifacts: Vec<MtsdfBakeArtifactV0>,
     pub report: MtsdfPayloadReportV0,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<MtsdfBakeWarningV0>,
 }

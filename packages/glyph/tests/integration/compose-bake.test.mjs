@@ -98,6 +98,17 @@ test('deterministically embeds a companion while preserving both validated paylo
   ]);
 });
 
+test('carries what a raster baker warned about into the composed result', async () => {
+  const warning = { code: 'RASTER_NOTE', message: 'something its author should know', path: '/glyphs/7' };
+  const composed = await composeFontBake(core, [
+    { raster: { ...bitmapEmbedded, warnings: [warning] }, packaging: { artifact: 'embedded' } },
+  ]);
+  assert.deepEqual(composed.warnings, [...core.warnings, warning]);
+  const silent = await composeFontBake(core, [{ raster: bitmapEmbedded, packaging: { artifact: 'embedded' } }]);
+  assert.deepEqual(silent.warnings, core.warnings);
+  assert.deepEqual(composed.artifacts, silent.artifacts);
+});
+
 test('preserves the exact shaping-only artifact for the identity-neutral empty raster set', async () => {
   const result = await composeFontBake(core, []);
   assert.deepEqual(summarize(result), golden.composed.empty);

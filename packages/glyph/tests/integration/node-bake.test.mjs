@@ -488,6 +488,49 @@ test('a companion is named from its core font, so a package-owned ID never reach
   await assert.rejects(readFile(join(root, '..', 'escape.glb')), { code: 'ENOENT' });
 });
 
+test('bakeFont reports what a raster baker warned about and the CLI prints it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-node-raster-warning-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const warning = { code: 'RASTER_NOTE', message: 'something its author should know', path: '/glyphs/7' };
+  const report = await bakeFont({
+    input: fontUrl,
+    output: join(root, 'font.glb'),
+    font: { fontFaceIndex: 0 },
+    rasters: [
+      {
+        baker: {
+          ...bitmapBaker,
+          bake: async (request) => ({ ...(await bitmapBaker.bake(request)), warnings: [warning] }),
+        },
+        packaging: { artifact: 'embedded' },
+        options: { strikes: [16] },
+      },
+    ],
+  });
+  assert.deepEqual(report.warnings, [warning]);
+
+  const quiet = await bakeFont({
+    input: fontUrl,
+    output: join(root, 'quiet.glb'),
+    font: { fontFaceIndex: 0 },
+    rasters: [{ baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [16] } }],
+  });
+  assert.equal(quiet.warnings, undefined);
+});
+
+test("a project bake prints each font's warnings with the file they are about and still succeeds", async (t) => {
+  const warning = { code: 'RASTER_NOTE', message: 'something its author should know', path: '/glyphs/7' };
+  const root = await projectFixture(16, { warning });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outputRoot = join(root, 'generated');
+  const bake = captureIo();
+  assert.equal(await runCli(['bake', '--project-root', root, '--output-root', outputRoot], bake.io), 0);
+  assert.equal(
+    bake.stderr(),
+    `RASTER_NOTE: something its author should know (${join(outputRoot, 'fonts', 'Inter-Regular.font.glb')})\n`,
+  );
+});
+
 test('rejects a lying plugin descriptor before calling its baker or publishing output', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-node-invalid-descriptor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -744,7 +787,15 @@ async function projectFixture(secondStrike = 16, options = {}) {
             },
           }
         `
-        : `export { default } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}\n`,
+        : options.warning !== undefined
+          ? `
+          import bitmapBaker from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}
+          export default {
+            ...bitmapBaker,
+            bake: async (request) => ({ ...(await bitmapBaker.bake(request)), warnings: [${JSON.stringify(options.warning)}] }),
+          }
+        `
+          : `export { default } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}\n`,
     ),
     writeFile(
       join(root, 'src', 'main.ts'),
