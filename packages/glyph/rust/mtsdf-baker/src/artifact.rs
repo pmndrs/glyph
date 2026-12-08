@@ -48,21 +48,31 @@ impl ThinFeatures {
         let resolving = (f32::from(settings.em_size) / self.narrowest).ceil();
         let remedy = if resolving <= f32::from(MAX_MTSDF_EM_SIZE) {
             format!(
-                "emSize {} gives the thinnest a full texel",
+                "emSize {} or more gives the thinnest about a full texel",
                 resolving as u32
             )
         } else {
             format!("no emSize up to {MAX_MTSDF_EM_SIZE} gives the thinnest a full texel")
         };
+        let (subject, verb) = if self.glyphs == 1 {
+            ("1 glyph has", "it draws")
+        } else {
+            ("glyphs have", "they draw")
+        };
+        let count = if self.glyphs == 1 {
+            String::new()
+        } else {
+            format!("{} ", self.glyphs)
+        };
         MtsdfBakeWarningV0 {
             code: "MSDF_THIN_FEATURES".into(),
             message: format!(
-                "{} glyph(s) have strokes or gaps thinner than one texel at emSize {} that the \
-                 field drops in places (the thinnest is 0.{:02} texel), so they draw broken or \
-                 missing; {remedy}, and Slug draws them at any size",
-                self.glyphs,
+                "{count}{subject} strokes or gaps thinner than one texel at emSize {} that the \
+                 field drops in places (the thinnest, in glyph {}, is about 0.{:02} texel), so \
+                 {verb} broken or missing; {remedy}, and Slug draws them at any size",
                 settings.em_size,
-                (self.narrowest * 100.0) as u32,
+                self.narrowest_glyph,
+                (self.narrowest * 100.0).round() as u32,
             ),
             path: format!("/glyphs/{}", self.narrowest_glyph),
         }

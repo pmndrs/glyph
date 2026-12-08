@@ -488,7 +488,7 @@ test('a companion is named from its core font, so a package-owned ID never reach
   await assert.rejects(readFile(join(root, '..', 'escape.glb')), { code: 'ENOENT' });
 });
 
-test('bakeFont reports what a raster baker warned about and the CLI prints it', async (t) => {
+test('bakeFont reports what a raster baker warned about', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-node-raster-warning-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const warning = { code: 'RASTER_NOTE', message: 'something its author should know', path: '/glyphs/7' };

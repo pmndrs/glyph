@@ -187,6 +187,14 @@ test('rejects tampered artifacts, reciprocal mismatches, and duplicate raster ke
     (error) => error instanceof BakeCompositionError && error.reason === 'RASTER_RECIPROCAL_IDENTITY',
   );
 
+  for (const warnings of ['note', [null], [{ code: 'NOTE' }], [{ code: 'NOTE', message: 'm', path: 7 }]]) {
+    await assert.rejects(
+      composeFontBake(core, [{ raster: { ...bitmapEmbedded, warnings }, packaging: { artifact: 'embedded' } }]),
+      (error) => error instanceof BakeCompositionError && error.reason === 'RASTER_WARNINGS',
+      JSON.stringify(warnings),
+    );
+  }
+
   await assert.rejects(
     composeFontBake(core, [
       { raster: bitmapEmbedded, packaging: { artifact: 'embedded' } },
