@@ -2153,6 +2153,14 @@ the cells sharing its texels. One channel of one texel is tried before all of th
 samples is taken. Rewriting every such cell unconditionally leaves 16 defective glyphs and cuts tips and thin joins
 short (1,905 glyphs lose a thin feature against 1,800 without the pass); the guarded pass leaves 61 and 1,807.
 
+The pass samples each cell on the 8×8 grid the fill oracle measures on, so the oracle's glyph counts flatter it. On
+an 11×11 grid, which shares no sample with it, the eleven fonts have 2,129 defective glyphs and 71.9 tx² with the
+trace alone and 479 and 6.14 tx² with the pass (largest extent 0.73 texel; 371 of the 479 are single samples in
+DotGothic16). The area is the figure that carries between grids; the count of 61 belongs to the oracle's grid.
+Manrope Bold and Times New Roman Italic are local copies outside the repository: their rows, every "as ported" and
+"trace alone" column, and the 11×11 figures were measured once on 2026-12-08 and are in no committed evidence. The
+committed corpus is the other nine fonts, 24,258 glyphs, 44 of them defective.
+
 | Font (glyphs)                  | Median, trace alone | Median, with the pass | Losing a thin feature, as ported | With the pass    |
 | ------------------------------ | ------------------- | --------------------- | -------------------------------- | ---------------- |
 | Manrope Bold (733)             | 4, 0.84 tx²         | 1, 0.03 tx²           | 37, 2.69 tx²                     | 2, 0.09 tx²      |
@@ -2170,11 +2178,15 @@ short (1,905 glyphs lose a thin feature against 1,800 without the pass); the gua
 What remains, by mechanism:
 
 - 61 glyphs keep a wrongly signed region between close corners, 2.19 tx² in all and at most 0.75 texel across, where
-  every rewrite would put a settled sample on the wrong side.
+  every rewrite would put a settled sample on the wrong side. The pass leaves samples within 0.125 texel of the
+  boundary free to move, so an acute tip can still round by about 0.125 / sin(θ/2) texel.
 - Features thinner than the field's texels. A distance sampled once a texel cannot hold a stroke much thinner than a
   texel whatever generates it: where a hairline runs between texel centres the filtered distance never reaches the
   inside. 1,806 glyphs of the eleven fonts lose some fill or gap farther than half a texel from anything the
-  reconstruction draws (250.1 tx²; 2,252 and 318.0 tx² as ported). Most are tips cut short by under a texel; in 85
+  reconstruction draws (250.1 tx²; 2,252 and 318.0 tx² as ported). A sample counts as drawn-near when the
+  reconstruction signs any sample within half a texel the way the fill is signed there, right or not, so a break
+  shorter than a texel in a hairline is not counted, a stroke under an eighth of a texel can fall between samples,
+  and a sample lost and more than half a texel from the boundary is also one of the median defects above. Most are tips cut short by under a texel; in 85
   glyphs the lost region is a texel or longer, up to 8 texels in Noto Sans Devanagari. The sign check does not see
   them, because every sample of a hairline is within its half-texel tolerance; `Agreement::lost` does, and the
   corpus holds it to ceilings. The 28 alpha defects in Amiri and 4 in Times New Roman Italic (extent 0.125 texel)
@@ -2188,15 +2200,34 @@ thinnest width, the `emSize` that gives it a full texel, and that glyph as `path
 `RasterBakeArtifact.warnings` through the Wasm response, the raster Worker protocol, `composeFontBake` and
 `bakeFont`'s report; `glyph bake` prints it on stderr and exits 0. Prepared Inter warns about 4 glyphs and Amiri
 about 777. Of the 85 glyphs with a lost region a texel or longer it names 62; it does not predict cut tips, which
-shorter edges make in every glyph. A runtime bake does not surface it: the Worker returns the warnings and nothing
+shorter edges make in every glyph. It under-reports by construction: a hairline whose edges are each shorter than a
+texel is skipped, as is one under 1/32 texel (taken for a seam between contours); the width is exact only when
+nothing else lies within half a texel, and reads wide otherwise, so the `emSize` it suggests is a lower bound; and
+it reads the horizontal texel size only. Its cost is the number of edges a texel or longer times the outline's
+edges: a 2,000-bar comb in a 40×40 field took 4.1 s against 71 ms to generate. The agreement pass redoes a refused
+cell each round, up to 16: over 400 star polygons it added 65% to the distance evaluations and 33× for the worst.
+A direct `glyph bake` that finds its output up to date bakes nothing and so prints no warning; `--force` and a
+project bake do. A runtime bake does not surface it: the Worker returns the warnings and nothing
 in the page reads them.
 
-`glyph:mtsdf-quality:check` measures the ten repository fonts and the synthetic outlines against
-`mtsdf-admission/evidence/fill-corpus-v0.json`. Every count, area and extent there is a ceiling that
-`glyph:mtsdf-quality:generate` refuses to raise.
+`glyph:mtsdf-quality:check` measures the nine repository fonts and the synthetic outlines against
+`mtsdf-admission/evidence/fill-corpus-v0.json`. Every count, area and extent there, and the number of glyphs the
+warning names, is a per-font ceiling that `glyph:mtsdf-quality:generate` refuses to raise; a column missing from
+either side fails. A ceiling is a font's total, so one glyph's loss can hide behind another's gain.
 
-Cost. The feature-minimal generator module is 39,947 gzip bytes (30,418 before the trace, 36,462 with it; budget
-31,000 in `measure-mtsdf-admission-size.mjs`). `mtsdf-baker.wasm` is 226,103 gzip bytes. `MSDF_GENERATOR_VERSION` is
+On a GPU, 2026-12-08, hardware WebGPU and WebGL2 in headless Chromium: text of the glyphs that were defective with
+the trace alone (up to 42 per fixture font, 152 in all) drawn through `@pmndrs/glyph/three` at 256 px, four screen
+pixels to a texel, once from the MSDF fixture and once from the Slug fixture, and the two readbacks compared. Pixels
+on opposite sides of half coverage that fill a 2×2 block, fixtures baked by the trace alone then by this kernel:
+Dancing Script 39 then 0, CJK 25 then 17, Font Awesome 24 then 18, Amiri 850 then 782, Source Serif 4, Inter,
+DotGothic16 and Devanagari 0 both times; all opposite-side pixels fell 2,880 to 2,411. What is left outside Amiri
+is five blobs of at most 10 pixels, at spike tips and one close corner pair; Amiri's are its hairlines. Both
+backends agree to the pixel count. The probe is a scratch file and is not in the repository, and `main`'s kernel was
+not drawn (its fixtures carry generator 0.0.0 and do not load). `benchmark:source-outline` passes on Inter.
+
+Cost. The feature-minimal generator module is 39,947 gzip bytes (30,418 before the trace, 36,462 with it). Its
+budget in `measure-mtsdf-admission-size.mjs` was 31,000 and is 40,500, raised with the owner's approval on
+2026-12-08 (raw 100,500, optimized 91,000, Brotli 34,200). `mtsdf-baker.wasm` is 226,103 gzip bytes. `MSDF_GENERATOR_VERSION` is
 0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
