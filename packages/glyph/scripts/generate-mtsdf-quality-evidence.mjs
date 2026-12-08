@@ -154,8 +154,10 @@ async function verifyFillCorpus() {
       raised.push(`${font.font}: ${font.glyphs} glyphs, recorded ${ceiling.glyphs}`);
     }
     for (const field of FILL_CEILINGS) {
-      // Written so that a column that failed to parse, or is missing from either side, fails too.
-      if (!(font[field] <= ceiling[field])) {
+      // A column that failed to parse fails, and so does one the stored ceilings lack when checking;
+      // recording is how a new column gets its first ceiling.
+      const recorded = field in ceiling;
+      if (!Number.isFinite(font[field]) || (recorded ? !(font[field] <= ceiling[field]) : checkOnly)) {
         raised.push(`${font.font}: ${field} ${font[field]}, ceiling ${ceiling[field]}`);
       }
     }

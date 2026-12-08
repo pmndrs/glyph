@@ -157,8 +157,8 @@ fn measure_synthetic() -> FontMeasurement {
 /// One glyph's field measured against its fill, and what the baker would warn about.
 struct Measured {
     agreement: Agreement,
-    /// The narrowest stroke or gap under a texel that the field drops, in texels: what the baker
-    /// warns about.
+    /// What `unresolved_feature` returns: the width in texels, where it is widest, of the strokes
+    /// and gaps under a texel that the field does not draw. The baker warns about the glyph.
     narrowest: Option<f32>,
 }
 

@@ -27,8 +27,8 @@ const publishedAbi = mtsdfBakerAbi;
 const progressImports = { env: { pmndrs_glyph_bake_progress() {} } };
 // What baking all of Inter at the default 64 px/em warns about: four glyphs have a hairline the field drops.
 const THIN_INTER_MESSAGE =
-  '4 glyphs have strokes or gaps thinner than one texel at emSize 64 that the field drops in places (the thinnest, in glyph 2754, is about 0.59 texel), so they draw broken or missing; emSize 109 or more gives the thinnest about a full texel, and Slug draws them at any size';
-const THIN_INTER_PATH = '/glyphs/2754';
+  '29 glyphs have strokes or gaps thinner than one texel at emSize 64 that the field does not draw (at their widest about 0.17 texel, in glyph 2445), so they draw broken or missing; emSize 381 or more gives each about a full texel there, and Slug draws them at any size';
+const THIN_INTER_PATH = '/glyphs/2445';
 
 async function setup() {
   const [wasm, { source }] = await Promise.all([readFile(wasmUrl), readInterPrepared()]);

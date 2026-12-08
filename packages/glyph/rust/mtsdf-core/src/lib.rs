@@ -20,8 +20,7 @@ use crate::{
     distance::Distance4,
     error_correction::{
         AGREEMENT_PLACEMENT_TEXELS, AGREEMENT_TOLERANCE_TEXELS, agree_with_fill,
-        correct_interpolation_artifacts, filtered_median_at, mark_protected_corners,
-        mark_protected_edges,
+        correct_interpolation_artifacts, filtered_at, mark_protected_corners, mark_protected_edges,
     },
     math::Point,
     outline::{BuildFailure, Edge, EdgeSoa, OutlineStorage},
@@ -278,19 +277,26 @@ impl GlyphOutline<'_> {
         edges.lines.x0.len() + edges.quadratics.x0.len() + edges.cubics.x0.len()
     }
 
-    /// The narrowest stroke or gap under one texel wide that the field just generated for
-    /// `region` and `transform` does not hold, in texels; `None` when it holds them all.
+    /// The width in texels, where it is widest, of what the field just generated for `region` and
+    /// `transform` does not draw of the strokes and gaps under one texel wide; `None` when it
+    /// draws them all. A tip tapers to nothing, so the widest of what is missing is the measure
+    /// of how much larger a bake has to be to start drawing it.
     ///
     /// A field cannot be relied on for a feature thinner than its texels: where a hairline runs
     /// between texel centres the filtered distance never reaches the inside, and the stroke
     /// breaks into dashes or disappears. The baker reports it so the font can be baked larger.
     ///
-    /// Each edge at least a texel long is measured at its middle: half a texel to either side
-    /// the true distance is half a texel unless another stretch of the boundary is nearer, and
-    /// the shortfall is how much narrower than a texel the stroke or the gap there is. Along an
-    /// edge that is narrow at its middle, the field is then sampled as the shader samples it at
-    /// the centre of the stroke or gap, twice a texel; a sample on the wrong side is a place the
-    /// feature is not drawn. Shorter edges are corners and terminals, narrow in every glyph.
+    /// The boundary is walked at half-texel steps of its length, whatever edges it is made of.
+    /// At each step the stored true distance is read a texel deep to either side; where it shows
+    /// fill all the way on one side and none on the other, both are at least a texel wide.
+    /// Elsewhere the exact distance is stepped across the stroke, and across the gap, to where
+    /// each ends. One under a texel wide is dropped when the field draws the wrong side at its
+    /// middle and half a texel from it every way: drawn nearer than that it is there, with its
+    /// edge moved, which is also how the fill oracle counts it. A width under half a font unit is
+    /// a seam between contours, and one under an eighth of a texel is too thin to be missed.
+    ///
+    /// The exact distance is evaluated at most twice per texel of the field, so an outline of
+    /// very many thin strokes is examined in part.
     pub fn unresolved_feature(
         &self,
         region: AtlasRegion,
@@ -302,67 +308,107 @@ impl GlyphOutline<'_> {
             return None;
         }
         let bounds = transform.bounds;
-        let units_per_texel = bounds.width() / region.inner_width as f32;
+        let texel = Point::new(
+            bounds.width() / region.inner_width as f32,
+            bounds.height() / region.inner_height as f32,
+        );
+        // How many texels long a font-unit vector is.
+        let texels = |vector: Point| Point::new(vector.x / texel.x, vector.y / texel.y).length();
         let edges = &self.generator.scratch.hot_edges;
-        let depth = units_per_texel * 0.5;
-        // Wide enough that half a texel never saturates the normalized distance.
-        let range = units_per_texel * 4.0;
-        let reach = |point| (field_at(point, edges, range)[3] - 0.5) * range;
-        let drawn_inside = |point: Point| {
-            let u = region.padding_x as f32
-                + (point.x - bounds.min_x) / bounds.width() * region.inner_width as f32;
-            let v = (total_height - region.padding_y) as f32
-                - (point.y - bounds.min_y) / bounds.height() * region.inner_height as f32;
-            filtered_median_at(field, total_width, total_height, u, v) >= 0.5
+        // Wide enough that a texel never saturates the normalized distance.
+        let range = texel.x.max(texel.y) * 4.0;
+        let exact = |point| (field_at(point, edges, range)[3] - 0.5) * range;
+        let drawn = |point: Point| {
+            let u = region.padding_x as f32 + (point.x - bounds.min_x) / texel.x;
+            let v = (total_height - region.padding_y) as f32 - (point.y - bounds.min_y) / texel.y;
+            filtered_at(field, total_width, total_height, u, v)
         };
-        // The width in texels of a feature under a texel at `t` along `edge`, and whether the
-        // field draws its centre on the right side.
-        let measure = |edge: Edge, t: f32| {
-            let (_, rest) = edge.split(t);
-            let tangent = rest.direction_at_start().normalized();
-            let at = rest.start();
-            let across = Point::new(-tangent.y, tangent.x);
-            let (left, right) = (reach(at + across * depth), reach(at - across * depth));
-            let (toward_fill, high, low) = if left >= right {
-                (across, left, right)
-            } else {
-                (-across, right, left)
-            };
-            // A stroke is narrow toward the fill, a gap away from it.
-            let (stroke, gap) = (depth + high, depth - low);
-            let (width, centre, filled) = if stroke <= gap {
-                (stroke, at + toward_fill * (stroke * 0.5), true)
-            } else {
-                (gap, at - toward_fill * (gap * 0.5), false)
-            };
-            let width = width / units_per_texel;
-            // Thinner than the lower bound is a seam between contours, not a stroke anyone drew.
-            (DEGENERATE_FEATURE_TEXELS..THIN_FEATURE_TEXELS)
-                .contains(&width)
-                .then(|| (width, drawn_inside(centre) == filled))
-        };
-        let mut narrowest = None::<f32>;
-        for &edge in &self.generator.scratch.colored_edges {
-            let chord = (edge.end() - edge.start()).length() / units_per_texel;
-            if chord < 1.0 {
-                continue;
+        let colored = &self.generator.scratch.colored_edges;
+        let length: f32 = colored
+            .iter()
+            .map(|edge| texels(edge.end() - edge.start()))
+            .sum();
+        let spacing = (length / THIN_FEATURE_SAMPLES).max(0.5);
+        let mut budget = total_width * total_height * 2;
+        let mut along = spacing * 0.5;
+        let mut widest = None::<f32>;
+        for &edge in colored {
+            let chord = texels(edge.end() - edge.start());
+            while along < chord {
+                let (_, rest) = edge.split(along / chord);
+                along += spacing;
+                let (at, tangent) = (rest.start(), rest.direction_at_start().normalized());
+                let across = Point::new(tangent.y, -tangent.x);
+                // One texel across the boundary, and one along it.
+                let across = across / texels(across).max(f32::EPSILON);
+                let beside = tangent / texels(tangent).max(f32::EPSILON) * 0.5;
+                let unit = across.length();
+                // Whether the stored distance shows fill, or none, a texel deep on each side.
+                let margin = THIN_FEATURE_MARGIN * unit / transform.full_distance_range;
+                let [(fill_ahead, none_ahead), (fill_behind, none_behind)] =
+                    [across, -across].map(|side| {
+                        let deep = [0.3, 0.6, THIN_FEATURE_TEXELS]
+                            .map(|depth| drawn(at + side * depth).1 - 0.5);
+                        (
+                            deep.iter().all(|&distance| distance > margin),
+                            deep.iter().all(|&distance| distance < -margin),
+                        )
+                    });
+                if fill_ahead && none_behind || fill_behind && none_ahead {
+                    continue;
+                }
+                budget = budget.saturating_sub(1);
+                let ahead = exact(at + across * 0.015625) >= 0.0;
+                let inward = if ahead { across } else { -across };
+                let sides = [
+                    (inward, 1.0, if ahead { fill_ahead } else { fill_behind }),
+                    (-inward, -1.0, if ahead { none_behind } else { none_ahead }),
+                ];
+                for (direction, sign, wide) in sides {
+                    if wide {
+                        continue;
+                    }
+                    // Step by the distance to the nearest boundary: it is this feature's far
+                    // side unless something else is nearer, and then the next step finds out.
+                    let mut depth = 0.0625;
+                    let width = loop {
+                        if budget == 0 {
+                            return widest;
+                        }
+                        budget -= 1;
+                        let room = sign * exact(at + direction * depth) / unit;
+                        if room <= 0.0 {
+                            break depth + room;
+                        }
+                        if depth >= THIN_FEATURE_TEXELS {
+                            break f32::INFINITY;
+                        }
+                        depth = (depth + room.max(0.0625)).min(THIN_FEATURE_TEXELS);
+                    };
+                    if width * unit < 0.5
+                        || !(THIN_FEATURE_FLOOR_TEXELS..THIN_FEATURE_TEXELS).contains(&width)
+                    {
+                        continue;
+                    }
+                    let middle = at + direction * (width * 0.5);
+                    // Drawn on its own side anywhere within half a texel, it is there, moved.
+                    let held = [-1.0_f32, 0.0, 1.0].iter().any(|&forward| {
+                        [-1.0_f32, 0.0, 1.0].iter().any(|&sideways| {
+                            let reach = if forward * sideways == 0.0 { 1.0 } else { 0.7 };
+                            let point = middle
+                                + beside * (forward * reach)
+                                + across * (sideways * reach * 0.5);
+                            (drawn(point).0 >= 0.5) == (sign > 0.0)
+                        })
+                    });
+                    if !held {
+                        widest = Some(widest.map_or(width, |most| most.max(width)));
+                    }
+                }
             }
-            let Some((width, _)) = measure(edge, 0.5) else {
-                continue;
-            };
-            // The width at the middle is the stroke's; nearer the ends the next edge reads in.
-            let steps = ((chord * 2.0) as usize).clamp(1, 64);
-            let dropped = (0..steps).any(|step| {
-                matches!(
-                    measure(edge, (step as f32 + 0.5) / steps as f32),
-                    Some((_, false))
-                )
-            });
-            if dropped {
-                narrowest = Some(narrowest.map_or(width, |held| held.min(width)));
-            }
+            along -= chord;
         }
-        narrowest
+        widest
     }
 
     pub fn generate_mtsdf(&mut self, region: AtlasRegion) -> Result<&[u8], GenerateError> {
@@ -514,6 +560,7 @@ impl GlyphOutline<'_> {
             total_height,
             AGREEMENT_TOLERANCE_TEXELS * horizontal_distance_delta as f32,
             AGREEMENT_PLACEMENT_TEXELS * horizontal_distance_delta as f32,
+            &mut self.generator.scratch.error_stencil,
             |u, v| {
                 let x_ratio = (u - region.padding_x as f32) / region.inner_width as f32;
                 let y_ratio = (total_height as f32 - v - region.padding_y as f32)
@@ -534,8 +581,17 @@ impl GlyphOutline<'_> {
 /// texel absorbs rounding.
 const THIN_FEATURE_TEXELS: f32 = 0.9375;
 
-/// Below this many texels a measured feature is taken for a degenerate seam and not reported.
-const DEGENERATE_FEATURE_TEXELS: f32 = 0.03125;
+/// How far inside or outside the stored true distance has to read, in texels, to count as fill or
+/// as none when [`GlyphOutline::unresolved_feature`] looks for a side a texel wide.
+const THIN_FEATURE_MARGIN: f32 = 0.0625;
+
+/// Below this many texels a missing stroke or gap is not reported: it covers under half a pixel
+/// until the field is drawn at four times its size, and the fill oracle's eight samples a texel
+/// do not see it either.
+const THIN_FEATURE_FLOOR_TEXELS: f32 = 0.125;
+
+/// The most places along one outline at which a thin feature is looked for.
+const THIN_FEATURE_SAMPLES: f32 = 4096.0;
 
 /// The four normalized distances at one point. One copy serves the texel loop and the agreement
 /// pass, so the edge loops are not compiled twice.
@@ -809,6 +865,87 @@ mod tests {
             .generate_mtsdf_with_transform(region, transform)
             .expect("MTSDF");
         outline.unresolved_feature(region, transform)
+    }
+
+    /// A bar along the bottom of the frame with a square above it, the bar's long sides cut into
+    /// `pieces` edges each.
+    struct BarAndSquare {
+        thickness: f32,
+        gap: f32,
+        pieces: usize,
+    }
+
+    impl OutlineSource for BarAndSquare {
+        type Error = Infallible;
+
+        fn units_per_em(&self) -> f32 {
+            1_000.0
+        }
+
+        fn bounds(&self) -> Bounds {
+            Bounds::new(100.0, 100.0, 900.0, 900.0)
+        }
+
+        fn emit(&self, sink: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
+            let top = 100.0 + self.thickness;
+            let piece = 800.0 / self.pieces as f32;
+            sink.move_to(100.0, 100.0);
+            sink.line_to(100.0, top);
+            for index in 1..=self.pieces {
+                sink.line_to(100.0 + piece * index as f32, top);
+            }
+            sink.line_to(900.0, 100.0);
+            for index in (1..self.pieces).rev() {
+                sink.line_to(100.0 + piece * index as f32, 100.0);
+            }
+            sink.close();
+            let bottom = top + self.gap;
+            sink.move_to(100.0, bottom);
+            sink.line_to(100.0, 900.0);
+            sink.line_to(900.0, 900.0);
+            sink.line_to(900.0, bottom);
+            sink.close();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_dropped_hairline_is_found_whatever_edges_it_is_made_of() {
+        // Forty edges of 0.8 texel along each side of a bar 0.4 texel thick.
+        let segmented = BarAndSquare {
+            thickness: 10.0,
+            gap: 10.0,
+            pieces: 40,
+        };
+        let narrowest = unresolved(&segmented, 32).expect("a dropped hairline");
+        assert!((narrowest - 0.4).abs() < 0.01, "{narrowest}");
+    }
+
+    #[test]
+    fn a_hairline_an_eighth_of_a_texel_thick_is_found_and_a_thinner_one_is_left() {
+        let hairline = |thickness| BarAndSquare {
+            thickness,
+            gap: 24.0,
+            pieces: 1,
+        };
+        let narrowest = unresolved(&hairline(4.0), 32).expect("a dropped hairline");
+        assert!((narrowest - 0.16).abs() < 0.005, "{narrowest}");
+        assert_eq!(unresolved(&hairline(1.0), 32), None);
+    }
+
+    #[test]
+    fn a_width_is_the_stroke_or_the_gap_and_not_a_mix_of_the_two() {
+        // A bar 0.4 texel thick and a gap of 0.16 texel beside it.
+        let crowded = BarAndSquare {
+            thickness: 10.0,
+            gap: 4.0,
+            pieces: 1,
+        };
+        let narrowest = unresolved(&crowded, 32).expect("a dropped feature");
+        assert!(
+            (narrowest - 0.4).abs() < 0.01 || (narrowest - 0.16).abs() < 0.01,
+            "{narrowest}"
+        );
     }
 
     #[test]

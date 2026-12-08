@@ -34,47 +34,43 @@ pub(crate) struct RasterizedMtsdf {
     pub(crate) thin: Option<ThinFeatures>,
 }
 
-/// The glyphs with a stroke or gap under a texel wide that their field does not hold.
+/// The glyphs with a stroke or gap under a texel wide that their field does not draw.
 #[derive(Clone, Copy)]
 pub(crate) struct ThinFeatures {
     glyphs: u16,
-    /// The glyph with the narrowest one, and its width in texels.
-    narrowest_glyph: u16,
-    narrowest: f32,
+    /// The glyph whose missing strokes are thinnest where they are widest, and that width in
+    /// texels: the one a larger bake has to reach.
+    thinnest_glyph: u16,
+    thinnest: f32,
 }
 
 impl ThinFeatures {
     fn warning(self, settings: MtsdfBakeSettingsV0) -> MtsdfBakeWarningV0 {
-        let resolving = (f32::from(settings.em_size) / self.narrowest).ceil();
+        let resolving = (f32::from(settings.em_size) / self.thinnest).ceil();
         let remedy = if resolving <= f32::from(MAX_MTSDF_EM_SIZE) {
             format!(
-                "emSize {} or more gives the thinnest about a full texel",
+                "emSize {} or more gives each about a full texel there",
                 resolving as u32
             )
         } else {
-            format!("no emSize up to {MAX_MTSDF_EM_SIZE} gives the thinnest a full texel")
+            format!("no emSize up to {MAX_MTSDF_EM_SIZE} gives each a full texel there")
         };
         let (subject, verb) = if self.glyphs == 1 {
-            ("1 glyph has", "it draws")
+            ("1 glyph has".into(), "it draws")
         } else {
-            ("glyphs have", "they draw")
-        };
-        let count = if self.glyphs == 1 {
-            String::new()
-        } else {
-            format!("{} ", self.glyphs)
+            (format!("{} glyphs have", self.glyphs), "they draw")
         };
         MtsdfBakeWarningV0 {
             code: "MSDF_THIN_FEATURES".into(),
             message: format!(
-                "{count}{subject} strokes or gaps thinner than one texel at emSize {} that the \
-                 field drops in places (the thinnest, in glyph {}, is about 0.{:02} texel), so \
-                 {verb} broken or missing; {remedy}, and Slug draws them at any size",
+                "{subject} strokes or gaps thinner than one texel at emSize {} that the field \
+                 does not draw (at their widest about 0.{:02} texel, in glyph {}), so {verb} \
+                 broken or missing; {remedy}, and Slug draws them at any size",
                 settings.em_size,
-                self.narrowest_glyph,
-                (self.narrowest * 100.0).round() as u32,
+                (self.thinnest * 100.0).round() as u32,
+                self.thinnest_glyph,
             ),
-            path: format!("/glyphs/{}", self.narrowest_glyph),
+            path: format!("/glyphs/{}", self.thinnest_glyph),
         }
     }
 }
@@ -360,16 +356,16 @@ fn rasterize_font(
         if page_index >= usize::from(ABSENT_PAGE) {
             return Err(overflow());
         }
-        if let Some(narrowest) = outline.unresolved_feature(quantized.region, quantized.transform) {
+        if let Some(widest) = outline.unresolved_feature(quantized.region, quantized.transform) {
             let found = thin.get_or_insert(ThinFeatures {
                 glyphs: 0,
-                narrowest_glyph: raw_glyph_id,
-                narrowest,
+                thinnest_glyph: raw_glyph_id,
+                thinnest: widest,
             });
             found.glyphs += 1;
-            if narrowest < found.narrowest {
-                found.narrowest = narrowest;
-                found.narrowest_glyph = raw_glyph_id;
+            if widest < found.thinnest {
+                found.thinnest = widest;
+                found.thinnest_glyph = raw_glyph_id;
             }
         }
         records.write(
