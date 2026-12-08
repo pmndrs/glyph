@@ -2142,31 +2142,62 @@ Manrope and Times New Roman are not in the repository and are measured from loca
 outlines in `mtsdf-admission/src/synthetic.rs` (overlap, containment, shared edges, a self-crossing cubic, a crossing
 beside a shared vertex) all hold; nine of them fail on the kernel as ported.
 
+`error_correction.rs` (`agree_with_fill`) then makes the filtered median agree with the fill. Two colour-change
+corners closer than about two texels (the join of an ogonek or a cedilla, Arabic ligature joins, script connections
+in Dancing Script, pixel corners in DotGothic16) leave cells where the median falls to the lower two channels; both
+corners are protected, so error correction leaves them, and alpha is right in all of them. Where the filtered median
+and the filtered alpha disagree in sign and the exact distance confirms alpha more than 0.35 texel from the
+boundary, the channels on the wrong side take alpha. Alpha rounds what the channels keep sharp, so a rewrite is
+kept only if no sample farther than 0.125 texel from the boundary that was rightly signed becomes wrongly signed in
+the cells sharing its texels. One channel of one texel is tried before all of them, and the rewrite restoring most
+samples is taken. Rewriting every such cell unconditionally leaves 16 defective glyphs and cuts tips and thin joins
+short (1,905 glyphs lose a thin feature against 1,800 without the pass); the guarded pass leaves 61 and 1,807.
+
+| Font (glyphs)                  | Median, trace alone | Median, with the pass | Losing a thin feature, as ported | With the pass    |
+| ------------------------------ | ------------------- | --------------------- | -------------------------------- | ---------------- |
+| Manrope Bold (733)             | 4, 0.84 tx²         | 1, 0.03 tx²           | 37, 2.69 tx²                     | 2, 0.09 tx²      |
+| Times New Roman Italic (2,484) | 212, 20.6 tx²       | 16, 1.00 tx²          | 251, 43.6 tx²                    | 233, 42.3 tx²    |
+| Inter Regular (2,915)          | 3, 0.16 tx²         | 0                     | 64, 7.48 tx²                     | 44, 5.14 tx²     |
+| Source Serif 4 Regular (1,453) | 22, 1.86 tx²        | 1, 0.02 tx²           | 21, 3.14 tx²                     | 4, 0.63 tx²      |
+| Amiri Regular (6,690)          | 154, 10.5 tx²       | 25, 0.69 tx²          | 1,499, 196.1 tx²                 | 1,344, 174.5 tx² |
+| Noto Sans Devanagari (948)     | 5, 0.38 tx²         | 0                     | 62, 9.97 tx²                     | 12, 7.39 tx²     |
+| DotGothic16 (9,348)            | 1,382, 24.5 tx²     | 0                     | 0                                | 0                |
+| Fredoka (333)                  | 0                   | 0                     | 20, 2.20 tx²                     | 1, 0.11 tx²      |
+| Font Awesome Solid (1,403)     | 4, 0.98 tx²         | 0                     | 189, 38.5 tx²                    | 59, 5.98 tx²     |
+| Dancing Script (1,013)         | 151, 17.0 tx²       | 18, 0.45 tx²          | 93, 11.3 tx²                     | 91, 11.3 tx²     |
+| CJK showcase subset (155)      | 7, 0.78 tx²         | 0                     | 16, 2.94 tx²                     | 16, 2.77 tx²     |
+
 What remains, by mechanism:
 
-- Two colour-change corners closer than about two texels (the join of an ogonek or a cedilla, Arabic ligature joins,
-  script connections in Dancing Script, pixel corners in DotGothic16). Each corner's texels carry a different
-  minority channel holding the pseudo-distance of an edge extended past the corner, and between the corners the
-  filtered median falls to the lower two channels. Error correction finds these texels and leaves them, because both
-  are corner-protected. The alpha channel is right in all of them. This is every remaining median defect that was
-  inspected; in DotGothic16 each is one sample of 0.125 texel with a median within rounding of 0.5.
-- Features about one texel wide, which bilinear filtering of an exact distance field cannot represent at 64 px/em:
-  the 28 alpha defects in Amiri and 4 in Times New Roman Italic (extent 0.125 texel), and the one distance defect in
-  Font Awesome (a sliver 0.4 font units wide, error 0.053 texel).
+- 61 glyphs keep a wrongly signed region between close corners, 2.19 tx² in all and at most 0.75 texel across, where
+  every rewrite would put a settled sample on the wrong side.
+- Features thinner than the field's texels. A distance sampled once a texel cannot hold a stroke much thinner than a
+  texel whatever generates it: where a hairline runs between texel centres the filtered distance never reaches the
+  inside. 1,806 glyphs of the eleven fonts lose some fill or gap farther than half a texel from anything the
+  reconstruction draws (250.1 tx²; 2,252 and 318.0 tx² as ported). Most are tips cut short by under a texel; in 85
+  glyphs the lost region is a texel or longer, up to 8 texels in Noto Sans Devanagari. The sign check does not see
+  them, because every sample of a hairline is within its half-texel tolerance; `Agreement::lost` does, and the
+  corpus holds it to ceilings. The 28 alpha defects in Amiri and 4 in Times New Roman Italic (extent 0.125 texel)
+  and the one distance defect in Font Awesome (a sliver 0.4 font units wide, error 0.053 texel) are the same limit.
 
-Twenty-one glyphs gain a median defect of the first kind where a cut creates a new corner (Source Serif 4: 4, Amiri:
-14, Font Awesome: 3; the largest gain is 0.58 tx²). A pass that sets the colour channels to the alpha channel
-wherever the two disagree in sign by more than a margin removes the first kind (Source Serif 4: 22 to 0 glyphs,
-Inter 3 to 0, Dancing Script 151 to 12 at a margin of 0.25 texel) and flattens 4,736, 10,487 and 5,980 texels in
-those fonts, which rounds corners there. It is measured and not adopted; adopting it is a design decision.
+The baker says so. `GlyphOutline::unresolved_feature` measures each edge at least a texel long at its middle (half a
+texel to either side the true distance is half a texel unless another stretch of the boundary is nearer), and along
+an edge whose stroke or gap is under a texel it samples the generated field at the feature's centre, twice a texel.
+A centre drawn on the wrong side counts the glyph. One `MSDF_THIN_FEATURES` warning per bake names the count, the
+thinnest width, the `emSize` that gives it a full texel, and that glyph as `path`. It travels as
+`RasterBakeArtifact.warnings` through the Wasm response, the raster Worker protocol, `composeFontBake` and
+`bakeFont`'s report; `glyph bake` prints it on stderr and exits 0. Prepared Inter warns about 4 glyphs and Amiri
+about 777. Of the 85 glyphs with a lost region a texel or longer it names 62; it does not predict cut tips, which
+shorter edges make in every glyph. A runtime bake does not surface it: the Worker returns the warnings and nothing
+in the page reads them.
 
 `glyph:mtsdf-quality:check` measures the ten repository fonts and the synthetic outlines against
 `mtsdf-admission/evidence/fill-corpus-v0.json`. Every count, area and extent there is a ceiling that
 `glyph:mtsdf-quality:generate` refuses to raise.
 
-Cost. The feature-minimal generator module is 36,462 gzip bytes (30,418 before, budget 31,000 in
-`measure-mtsdf-admission-size.mjs`); the trace is about 5,700 of the difference. `mtsdf-baker.wasm` is 221,328 gzip
-bytes. `MSDF_GENERATOR_VERSION` is 0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
+Cost. The feature-minimal generator module is 39,947 gzip bytes (30,418 before the trace, 36,462 with it; budget
+31,000 in `measure-mtsdf-admission-size.mjs`). `mtsdf-baker.wasm` is 226,103 gzip bytes. `MSDF_GENERATOR_VERSION` is
+0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
 for a font without `gvar`, reports the stored box; the cell was framed around the stored box and clipped the outline
