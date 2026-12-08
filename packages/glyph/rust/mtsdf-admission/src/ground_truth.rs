@@ -80,8 +80,10 @@ pub struct Tolerance {
     /// A wrongly signed sample nearer the fill's boundary than this is edge placement, not a
     /// defect.
     pub sign: f64,
-    /// A wrongly signed sample with a rightly signed sample of the reconstruction within this is a
-    /// displaced edge; one without is fill, or a gap, the reconstruction lost.
+    /// A sample the reconstruction signs against the fill is a displaced edge when the
+    /// reconstruction signs any sample within this the way the fill is signed here, whether or not
+    /// that neighbour is itself right; one with no such neighbour is fill, or a gap, the
+    /// reconstruction lost. A break shorter than twice this in a stroke is therefore not counted.
     pub feature: f64,
     /// Allowed error of the true distance at a texel centre, beyond one quantization level.
     pub distance: f64,
@@ -577,4 +579,84 @@ fn regions(mut grid: Vec<u8>, columns: usize, rows: usize) -> SignDefects {
             .max((right - left + 1).max(bottom - top + 1) as f64 / scale);
     }
     defects
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDTH: usize = 12;
+    const HEIGHT: usize = 8;
+    const RANGE: f64 = 8.0;
+
+    fn frame() -> FieldFrame {
+        FieldFrame {
+            width: WIDTH,
+            height: HEIGHT,
+            left: 0.0,
+            top: HEIGHT as f64,
+            units_per_texel_x: 1.0,
+            units_per_texel_y: 1.0,
+            distance_range: RANGE,
+        }
+    }
+
+    fn rectangle(left: f64, bottom: f64, right: f64, top: f64) -> FillOutline {
+        let mut outline = FillOutline::new(1.0);
+        outline.move_to(left, bottom);
+        outline.line_to(right, bottom);
+        outline.line_to(right, top);
+        outline.line_to(left, top);
+        outline.close();
+        outline
+    }
+
+    /// Every channel holding the exact signed distance to a rectangle, inside positive.
+    fn rectangle_field(left: f64, bottom: f64, right: f64, top: f64) -> Vec<u8> {
+        let mut field = Vec::with_capacity(WIDTH * HEIGHT * 4);
+        for row in 0..HEIGHT {
+            for column in 0..WIDTH {
+                let [x, y] = frame().font_point(column as f64 + 0.5, row as f64 + 0.5);
+                let [dx, dy] = [(left - x).max(x - right), (bottom - y).max(y - top)];
+                let outside = length([dx.max(0.0), dy.max(0.0)]);
+                let distance = if outside > 0.0 { -outside } else { -dx.max(dy) };
+                let encoded = ((0.5 + distance / RANGE).clamp(0.0, 1.0) * 255.0).round() as u8;
+                field.extend([encoded; 4]);
+            }
+        }
+        field
+    }
+
+    #[test]
+    fn a_stroke_the_field_does_not_draw_is_lost_though_no_sample_is_far_from_its_boundary() {
+        // A bar 0.4 texel thick and 8 long, in a field that draws nothing.
+        let bar = rectangle(2.0, 3.8, 10.0, 4.2);
+        let empty = vec![0_u8; WIDTH * HEIGHT * 4];
+        let agreement = measure(&empty, &frame(), &bar);
+        assert_eq!(
+            agreement.median.regions, 0,
+            "every sample of the bar is within the sign tolerance"
+        );
+        assert_eq!(agreement.lost.regions, 1);
+        assert!(agreement.lost.extent > 7.0, "{:?}", agreement.lost);
+        // Four rows of samples fall inside the bar, so its 3.2 texels² measure as 4.
+        assert_eq!(agreement.lost.area, 4.0);
+    }
+
+    #[test]
+    fn an_edge_displaced_within_the_tolerance_loses_nothing() {
+        let square = rectangle(3.0, 2.0, 9.0, 6.0);
+        let displaced = rectangle_field(3.25, 2.0, 9.25, 6.0);
+        let agreement = measure(&displaced, &frame(), &square);
+        assert_eq!(agreement.median.regions, 0);
+        assert_eq!(agreement.lost.regions, 0, "{:?}", agreement.lost);
+    }
+
+    #[test]
+    fn a_field_of_the_outline_itself_agrees() {
+        let square = rectangle(3.0, 2.0, 9.0, 6.0);
+        let agreement = measure(&rectangle_field(3.0, 2.0, 9.0, 6.0), &frame(), &square);
+        assert!(agreement.holds(TOLERANCE), "{agreement:?}");
+        assert_eq!(agreement.lost.regions, 0);
+    }
 }

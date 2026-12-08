@@ -82,6 +82,8 @@ const FILL_CEILINGS = [
   'lostGlyphs',
   'lostAreaTexels',
   'lostMaxExtentTexels',
+  // Glyphs the baker's thin-feature warning names.
+  'thinGlyphs',
 ];
 
 await verifyFillCorpus();
@@ -152,7 +154,10 @@ async function verifyFillCorpus() {
       raised.push(`${font.font}: ${font.glyphs} glyphs, recorded ${ceiling.glyphs}`);
     }
     for (const field of FILL_CEILINGS) {
-      if (font[field] > ceiling[field]) raised.push(`${font.font}: ${field} ${font[field]}, ceiling ${ceiling[field]}`);
+      // Written so that a column that failed to parse, or is missing from either side, fails too.
+      if (!(font[field] <= ceiling[field])) {
+        raised.push(`${font.font}: ${field} ${font[field]}, ceiling ${ceiling[field]}`);
+      }
     }
   }
   if (raised.length > 0) {
