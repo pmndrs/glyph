@@ -79,13 +79,17 @@ try {
     join(consumer, 'pnpm-workspace.yaml'),
     'packages:\n  - packages/glyph\n  - packages/glyph-example-raster\nminimumReleaseAge: 0\n',
   );
+  // The consumers run the prebuilt `dist`, which the TypeGPU build plugin has already compiled. The plugin's own
+  // `typegpu` peer follows the workspace toolchain, not the floors under test, so it stays out of the consumer.
+  const withoutBuildPlugin = (dependencies: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(dependencies).filter(([name]) => name !== 'unplugin-typegpu'));
   await writeFile(
     join(glyph, 'package.json'),
     JSON.stringify(
       {
         ...manifest,
         devDependencies: {
-          ...manifest.devDependencies,
+          ...withoutBuildPlugin(manifest.devDependencies),
           ...versions,
           'react-dom': versions.react,
           '@types/react': `${versions.react?.split('.').slice(0, 2).join('.')}.0`,
@@ -105,7 +109,7 @@ try {
       {
         ...exampleManifest,
         devDependencies: {
-          ...exampleManifest.devDependencies,
+          ...withoutBuildPlugin(exampleManifest.devDependencies),
           three: versions.three,
           typegpu: versions.typegpu,
         },
