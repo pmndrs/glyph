@@ -94,6 +94,14 @@ export async function composeFontBake(
       'raster bake result must contain exactly one companion artifact',
       `${path}/artifacts`,
     );
+    // A raster baker is a plugin, so what it warns about is checked here, once, before anything reads it.
+    if (raster.warnings !== undefined && !(Array.isArray(raster.warnings) && raster.warnings.every(isBakeWarning))) {
+      fail(
+        'RASTER_WARNINGS',
+        'raster warnings must be an array of { code, message, path? } strings',
+        `${path}/warnings`,
+      );
+    }
     // Pages are always embedded, so a raster bake publishes exactly one artifact.
     if (rasterArtifacts.some(({ role }) => role !== 'raster')) {
       fail('RASTER_ARTIFACT_ROLE', 'raster results may contain only one raster artifact', `${path}/artifacts`);
@@ -182,7 +190,7 @@ export async function composeFontBake(
   return {
     artifacts,
     report: mapReport(core, rasters, artifacts),
-    warnings: core.warnings,
+    warnings: [...core.warnings, ...rasters.flatMap(({ raster }) => raster.warnings ?? [])],
   };
 }
 
@@ -390,6 +398,12 @@ function checkedSum(left: number, right: number, path: string): number {
 
 function readU32(bytes: Uint8Array, offset: number): number {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, true);
+}
+
+function isBakeWarning(value: unknown): value is BakeWarning {
+  if (typeof value !== 'object' || value === null) return false;
+  const { code, message, path } = value as Record<string, unknown>;
+  return typeof code === 'string' && typeof message === 'string' && (path === undefined || typeof path === 'string');
 }
 
 function fail(code: string, message: string, path?: string): never {

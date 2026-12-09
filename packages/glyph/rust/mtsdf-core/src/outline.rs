@@ -61,7 +61,7 @@ pub(crate) enum BuildFailure {
     NestedMove,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Edge {
     Line { points: [Point; 2], color: u8 },
     Quadratic { points: [Point; 3], color: u8 },
@@ -85,24 +85,19 @@ impl Edge {
         }
     }
 
-    pub(crate) fn point(self, t: f32) -> Point {
+    pub(crate) fn set_start(&mut self, start: Point) {
         match self {
-            Self::Line { points, .. } => points[0].lerp(points[1], t),
-            Self::Quadratic { points, .. } => {
-                let one_minus_t = 1.0 - t;
-                points[0] * (one_minus_t * one_minus_t)
-                    + points[1] * (2.0 * one_minus_t * t)
-                    + points[2] * (t * t)
-            }
-            Self::Cubic { points, .. } => {
-                let one_minus_t = 1.0 - t;
-                let one_minus_t_squared = one_minus_t * one_minus_t;
-                let t_squared = t * t;
-                points[0] * (one_minus_t_squared * one_minus_t)
-                    + points[1] * (3.0 * one_minus_t_squared * t)
-                    + points[2] * (3.0 * one_minus_t * t_squared)
-                    + points[3] * (t_squared * t)
-            }
+            Self::Line { points, .. } => points[0] = start,
+            Self::Quadratic { points, .. } => points[0] = start,
+            Self::Cubic { points, .. } => points[0] = start,
+        }
+    }
+
+    pub(crate) fn set_end(&mut self, end: Point) {
+        match self {
+            Self::Line { points, .. } => points[1] = end,
+            Self::Quadratic { points, .. } => points[2] = end,
+            Self::Cubic { points, .. } => points[3] = end,
         }
     }
 
@@ -189,7 +184,7 @@ impl Edge {
         [first, second, third]
     }
 
-    fn split(self, t: f32) -> (Self, Self) {
+    pub(crate) fn split(self, t: f32) -> (Self, Self) {
         match self {
             Self::Line { points, color } => {
                 let middle = points[0].lerp(points[1], t);
@@ -385,6 +380,36 @@ impl<'a> OutlineSink<'a> {
             }
             _ => {}
         }
+        // A curve whose points all lie on one line encloses nothing: it is the line between its
+        // ends, whatever it does on the way.
+        let edge = match edge {
+            Edge::Quadratic {
+                points: [start, control, end],
+                color,
+            } if (end - start).cross(control - start) == 0.0 => Edge::Line {
+                points: [start, end],
+                color,
+            },
+            Edge::Cubic {
+                points: [start, first, second, end],
+                color,
+            } if (first - start).cross(second - start) == 0.0
+                && (first - start).cross(end - start) == 0.0
+                && (second - start).cross(end - start) == 0.0 =>
+            {
+                Edge::Line {
+                    points: [start, end],
+                    color,
+                }
+            }
+            edge => edge,
+        };
+        // A line of no length bounds nothing, and has no direction to measure a side by.
+        if let Edge::Line { points, .. } = edge
+            && points[0] == points[1]
+        {
+            return;
+        }
         if self.storage.edges.len() >= self.max_edges {
             self.fail(BuildFailure::EdgeLimit);
             return;
@@ -410,7 +435,6 @@ pub(crate) struct LineSoa {
     pub(crate) x1: Vec<f32>,
     pub(crate) y1: Vec<f32>,
     pub(crate) color: Vec<u8>,
-    pub(crate) contour: Vec<u32>,
     pub(crate) context: Vec<EdgeContext>,
 }
 
@@ -423,7 +447,6 @@ pub(crate) struct QuadraticSoa {
     pub(crate) x1: Vec<f32>,
     pub(crate) y1: Vec<f32>,
     pub(crate) color: Vec<u8>,
-    pub(crate) contour: Vec<u32>,
     pub(crate) context: Vec<EdgeContext>,
 }
 
@@ -438,7 +461,6 @@ pub(crate) struct CubicSoa {
     pub(crate) x1: Vec<f32>,
     pub(crate) y1: Vec<f32>,
     pub(crate) color: Vec<u8>,
-    pub(crate) contour: Vec<u32>,
     pub(crate) context: Vec<EdgeContext>,
 }
 
@@ -455,7 +477,6 @@ pub(crate) struct EdgeSoa {
     pub(crate) lines: LineSoa,
     pub(crate) quadratics: QuadraticSoa,
     pub(crate) cubics: CubicSoa,
-    pub(crate) contour_windings: Vec<i8>,
 }
 
 impl EdgeSoa {
@@ -478,14 +499,7 @@ impl EdgeSoa {
         self.lines.reserve(line_count)?;
         self.quadratics.reserve(quadratic_count)?;
         self.cubics.reserve(cubic_count)?;
-        self.contour_windings
-            .try_reserve(contours.len())
-            .map_err(|_| BuildFailure::Allocation)?;
-        for (contour_index, contour) in contours.iter().enumerate() {
-            self.contour_windings
-                .push(contour_winding(&edges[contour.clone()]));
-            let contour_index =
-                u32::try_from(contour_index).map_err(|_| BuildFailure::EdgeLimit)?;
+        for contour in contours {
             let contour_edges = &edges[contour.clone()];
             for (edge_index, edge) in contour_edges.iter().enumerate() {
                 let previous =
@@ -503,13 +517,13 @@ impl EdgeSoa {
                 };
                 match *edge {
                     Edge::Line { points, color } => {
-                        self.lines.push(points, color, contour_index, context);
+                        self.lines.push(points, color, context);
                     }
                     Edge::Quadratic { points, color } => {
-                        self.quadratics.push(points, color, contour_index, context);
+                        self.quadratics.push(points, color, context);
                     }
                     Edge::Cubic { points, color } => {
-                        self.cubics.push(points, color, contour_index, context);
+                        self.cubics.push(points, color, context);
                     }
                 }
             }
@@ -521,47 +535,6 @@ impl EdgeSoa {
         self.lines.clear();
         self.quadratics.clear();
         self.cubics.clear();
-        self.contour_windings.clear();
-    }
-}
-
-fn contour_winding(edges: &[Edge]) -> i8 {
-    fn shoelace(a: Point, b: Point) -> f32 {
-        (b.x - a.x) * (a.y + b.y)
-    }
-
-    let total = match edges {
-        [] => 0.0,
-        [edge] => {
-            let a = edge.point(0.0);
-            let b = edge.point(1.0 / 3.0);
-            let c = edge.point(2.0 / 3.0);
-            shoelace(a, b) + shoelace(b, c) + shoelace(c, a)
-        }
-        [first, second] => {
-            let a = first.point(0.0);
-            let b = first.point(0.5);
-            let c = second.point(0.0);
-            let d = second.point(0.5);
-            shoelace(a, b) + shoelace(b, c) + shoelace(c, d) + shoelace(d, a)
-        }
-        _ => {
-            let mut total = 0.0;
-            let mut previous = edges[edges.len() - 1].point(0.0);
-            for edge in edges {
-                let current = edge.point(0.0);
-                total += shoelace(previous, current);
-                previous = current;
-            }
-            total
-        }
-    };
-    if total > 0.0 {
-        1
-    } else if total < 0.0 {
-        -1
-    } else {
-        0
     }
 }
 
@@ -571,14 +544,12 @@ macro_rules! soa_methods {
             fn clear(&mut self) {
                 $(self.$field.clear();)+
                 self.color.clear();
-                self.contour.clear();
                 self.context.clear();
             }
 
             fn reserve(&mut self, additional: usize) -> Result<(), BuildFailure> {
                 $(self.$field.try_reserve(additional).map_err(|_| BuildFailure::Allocation)?;)+
                 self.color.try_reserve(additional).map_err(|_| BuildFailure::Allocation)?;
-                self.contour.try_reserve(additional).map_err(|_| BuildFailure::Allocation)?;
                 self.context.try_reserve(additional).map_err(|_| BuildFailure::Allocation)?;
                 Ok(())
             }
@@ -591,19 +562,18 @@ soa_methods!(QuadraticSoa, [x0, y0, cx, cy, x1, y1]);
 soa_methods!(CubicSoa, [x0, y0, cx0, cy0, cx1, cy1, x1, y1]);
 
 impl LineSoa {
-    fn push(&mut self, points: [Point; 2], color: u8, contour: u32, context: EdgeContext) {
+    fn push(&mut self, points: [Point; 2], color: u8, context: EdgeContext) {
         self.x0.push(points[0].x);
         self.y0.push(points[0].y);
         self.x1.push(points[1].x);
         self.y1.push(points[1].y);
         self.color.push(color);
-        self.contour.push(contour);
         self.context.push(context);
     }
 }
 
 impl QuadraticSoa {
-    fn push(&mut self, points: [Point; 3], color: u8, contour: u32, context: EdgeContext) {
+    fn push(&mut self, points: [Point; 3], color: u8, context: EdgeContext) {
         self.x0.push(points[0].x);
         self.y0.push(points[0].y);
         self.cx.push(points[1].x);
@@ -611,13 +581,12 @@ impl QuadraticSoa {
         self.x1.push(points[2].x);
         self.y1.push(points[2].y);
         self.color.push(color);
-        self.contour.push(contour);
         self.context.push(context);
     }
 }
 
 impl CubicSoa {
-    fn push(&mut self, points: [Point; 4], color: u8, contour: u32, context: EdgeContext) {
+    fn push(&mut self, points: [Point; 4], color: u8, context: EdgeContext) {
         self.x0.push(points[0].x);
         self.y0.push(points[0].y);
         self.cx0.push(points[1].x);
@@ -627,7 +596,6 @@ impl CubicSoa {
         self.x1.push(points[3].x);
         self.y1.push(points[3].y);
         self.color.push(color);
-        self.contour.push(contour);
         self.context.push(context);
     }
 }
@@ -649,6 +617,44 @@ mod tests {
         assert_eq!(storage.contours, alloc::vec![0..3]);
         assert_eq!(storage.edges[0].start(), Point::new(0.0, 0.0));
         assert_eq!(storage.edges[2].end(), Point::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn sink_keeps_only_edges_that_can_enclose_something() {
+        let mut storage = OutlineStorage::default();
+        let mut sink = OutlineSink::new(&mut storage, 8);
+        sink.move_to(0.0, 0.0);
+        // No length.
+        sink.line_to(0.0, 0.0);
+        // Out along the x axis past its start and back to (4, 0).
+        sink.quad_to(-2.0, 0.0, 4.0, 0.0);
+        // Along the line x = 4 the whole way.
+        sink.cubic_to(4.0, 3.0, 4.0, 1.0, 4.0, 4.0);
+        // A loop back to where it starts, which does enclose something.
+        sink.cubic_to(8.0, 8.0, 0.0, 8.0, 4.0, 4.0);
+        sink.close();
+        sink.finish().expect("valid outline");
+        let line = |from: (f32, f32), to: (f32, f32)| Edge::Line {
+            points: [Point::new(from.0, from.1), Point::new(to.0, to.1)],
+            color: WHITE,
+        };
+        assert_eq!(
+            storage.edges,
+            [
+                line((0.0, 0.0), (4.0, 0.0)),
+                line((4.0, 0.0), (4.0, 4.0)),
+                Edge::Cubic {
+                    points: [
+                        Point::new(4.0, 4.0),
+                        Point::new(8.0, 8.0),
+                        Point::new(0.0, 8.0),
+                        Point::new(4.0, 4.0),
+                    ],
+                    color: WHITE,
+                },
+                line((4.0, 4.0), (0.0, 0.0)),
+            ]
+        );
     }
 
     #[test]

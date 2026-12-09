@@ -17,9 +17,9 @@ use crate::{
     error::{MtsdfBakeError, MtsdfBakeErrorCode, overflow},
     glb::build_mtsdf_glb,
     model::{
-        MSDF_EXTENSION, MSDF_FORMAT_VERSION, MSDF_KIND, MtsdfBakeArtifactV0, MtsdfBakeRequestV0,
-        MtsdfBakeResultV0, MtsdfBakeSettingsV0, MtsdfDescriptorV0, MtsdfPageReportV0,
-        MtsdfPayloadReportV0,
+        MAX_MTSDF_EM_SIZE, MSDF_EXTENSION, MSDF_FORMAT_VERSION, MSDF_KIND, MtsdfBakeArtifactV0,
+        MtsdfBakeRequestV0, MtsdfBakeResultV0, MtsdfBakeSettingsV0, MtsdfBakeWarningV0,
+        MtsdfDescriptorV0, MtsdfPageReportV0, MtsdfPayloadReportV0,
     },
 };
 
@@ -31,6 +31,78 @@ pub(crate) struct RasterizedMtsdf {
     pub(crate) records: Vec<u8>,
     pub(crate) pages: Vec<RasterizedPage>,
     pub(crate) coverage: Option<Vec<u8>>,
+    pub(crate) thin: Option<ThinFeatures>,
+    pub(crate) untraced: Option<UntracedOutlines>,
+}
+
+/// The glyphs whose contours overlap or cross in a way the generator could not follow, so
+/// that their fields are measured from the outline as drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct UntracedOutlines {
+    glyphs: u16,
+    first_glyph: u16,
+}
+
+impl UntracedOutlines {
+    fn warning(self) -> MtsdfBakeWarningV0 {
+        let (subject, fields) = if self.glyphs == 1 {
+            ("1 glyph has".into(), "its field is")
+        } else {
+            (format!("{} glyphs have", self.glyphs), "their fields are")
+        };
+        MtsdfBakeWarningV0 {
+            code: "MSDF_UNRESOLVED_OVERLAP".into(),
+            message: format!(
+                "{subject} contours that overlap or cross in a way the baker could not follow \
+                 (the first is glyph {}), so {fields} measured from the outline as drawn and may \
+                 show seams or holes inside the fill; removing overlaps in the font avoids it, \
+                 and Slug draws them as they are",
+                self.first_glyph,
+            ),
+            path: format!("/glyphs/{}", self.first_glyph),
+        }
+    }
+}
+
+/// The glyphs with a stroke or gap under a texel wide that their field does not draw.
+#[derive(Clone, Copy)]
+pub(crate) struct ThinFeatures {
+    glyphs: u16,
+    /// The glyph whose missing strokes are thinnest where they are widest, and that width in
+    /// texels: the one a larger bake has to reach.
+    thinnest_glyph: u16,
+    thinnest: f32,
+}
+
+impl ThinFeatures {
+    fn warning(self, settings: MtsdfBakeSettingsV0) -> MtsdfBakeWarningV0 {
+        let resolving = (f32::from(settings.em_size) / self.thinnest).ceil();
+        let remedy = if resolving <= f32::from(MAX_MTSDF_EM_SIZE) {
+            format!(
+                "emSize {} or more gives each about a full texel there",
+                resolving as u32
+            )
+        } else {
+            format!("no emSize up to {MAX_MTSDF_EM_SIZE} gives each a full texel there")
+        };
+        let (subject, verb) = if self.glyphs == 1 {
+            ("1 glyph has".into(), "it draws")
+        } else {
+            (format!("{} glyphs have", self.glyphs), "they draw")
+        };
+        MtsdfBakeWarningV0 {
+            code: "MSDF_THIN_FEATURES".into(),
+            message: format!(
+                "{subject} strokes or gaps thinner than one texel at emSize {} that the field \
+                 does not draw (at their widest about 0.{:02} texel, in glyph {}), so {verb} \
+                 broken or missing; {remedy}, and Slug draws them at any size",
+                settings.em_size,
+                (self.thinnest * 100.0).round() as u32,
+                self.thinnest_glyph,
+            ),
+            path: format!("/glyphs/{}", self.thinnest_glyph),
+        }
+    }
 }
 
 /// Bake one fixed, deterministic linear-RGBA8 MTSDF resource.
@@ -150,6 +222,13 @@ fn bake_mtsdf_internal(
             encoded_bytes: page.bytes.len(),
         });
     }
+    let mut warnings = Vec::new();
+    if let Some(thin) = rasterized.thin {
+        warnings.push(thin.warning(settings));
+    }
+    if let Some(untraced) = rasterized.untraced {
+        warnings.push(untraced.warning());
+    }
     let serialized_bytes = artifacts.iter().try_fold(0_usize, |total, artifact| {
         total.checked_add(artifact.bytes.len()).ok_or_else(overflow)
     })?;
@@ -166,6 +245,7 @@ fn bake_mtsdf_internal(
             gpu_bytes,
             pages: page_reports,
         },
+        warnings,
     })
 }
 
@@ -243,6 +323,8 @@ fn rasterize_font(
     profiler.set_selected_glyphs(progress_total);
     crate::progress::report(0, u32::from(progress_total));
     let mut selected_index = 0_u32;
+    let mut thin: Option<ThinFeatures> = None;
+    let mut untraced: Option<UntracedOutlines> = None;
     for raw_glyph_id in 0..actual_glyph_count {
         if coverage
             .as_ref()
@@ -275,6 +357,14 @@ fn rasterize_font(
         profiler.finish_phase(BakePhase::OutlineExtraction, outline_timer);
         #[cfg(feature = "profiling")]
         let edge_count = outline.edge_count();
+        if !outline.bounds_its_fill() {
+            untraced
+                .get_or_insert(UntracedOutlines {
+                    glyphs: 0,
+                    first_glyph: raw_glyph_id,
+                })
+                .glyphs += 1;
+        }
         let quantized =
             QuantizedGlyph::new(outline.bounds(), units_per_em, raw_glyph_id, settings)?;
         #[cfg(feature = "profiling")]
@@ -308,6 +398,18 @@ fn rasterize_font(
         if page_index >= usize::from(ABSENT_PAGE) {
             return Err(overflow());
         }
+        if let Some(widest) = outline.unresolved_feature(quantized.region, quantized.transform) {
+            let found = thin.get_or_insert(ThinFeatures {
+                glyphs: 0,
+                thinnest_glyph: raw_glyph_id,
+                thinnest: widest,
+            });
+            found.glyphs += 1;
+            if widest < found.thinnest {
+                found.thinnest = widest;
+                found.thinnest_glyph = raw_glyph_id;
+            }
+        }
         records.write(
             raw_glyph_id,
             quantized.plane_bounds,
@@ -335,6 +437,8 @@ fn rasterize_font(
         records: records.into_bytes(),
         pages: finished_pages,
         coverage: coverage.map(|selection| selection.bits().to_vec()),
+        thin,
+        untraced,
     })
 }
 
@@ -558,7 +662,7 @@ mod tests {
         let descriptor = descriptor(None, None);
         assert_eq!(
             descriptor_raster_key(&descriptor),
-            "c51a74581f4288c40c308436ca120d67"
+            "6495c0ce2942e07c99a2d0246a561525"
         );
     }
 
@@ -566,11 +670,11 @@ mod tests {
     fn custom_descriptor_keys_match_the_typescript_contract() {
         assert_eq!(
             descriptor_raster_key(&descriptor(Some(32), Some(4))),
-            "18a97f4dfdbf96aade7117a9fbfa0b85"
+            "f1adad67550839cb0de7b74e0c12064e"
         );
         assert_eq!(
             descriptor_raster_key(&descriptor(Some(32), Some(6))),
-            "d36b09cea1bfb26bcc16d3e34dc876e8"
+            "8db082250cb42832e7fe2f9377961816"
         );
     }
 
@@ -587,7 +691,7 @@ mod tests {
         });
         assert_eq!(
             descriptor_raster_key(&descriptor),
-            "71f88f27050d4b01aa9c1d1d60c5de77"
+            "59d6f56bac2013523e4a4bd41d18180e"
         );
     }
 
@@ -720,6 +824,26 @@ mod tests {
     }
 
     #[test]
+    fn untraced_outlines_are_reported_by_count_and_first_glyph() {
+        let one = UntracedOutlines {
+            glyphs: 1,
+            first_glyph: 7,
+        }
+        .warning();
+        assert_eq!(one.code, "MSDF_UNRESOLVED_OVERLAP");
+        assert_eq!(one.path, "/glyphs/7");
+        assert!(one.message.starts_with("1 glyph has contours that overlap"));
+        assert!(one.message.contains("its field is measured"));
+        let several = UntracedOutlines {
+            glyphs: 3,
+            first_glyph: 7,
+        }
+        .warning();
+        assert!(several.message.starts_with("3 glyphs have contours"));
+        assert!(several.message.contains("(the first is glyph 7)"));
+    }
+
+    #[test]
     fn custom_glb_records_the_authoritative_bake_settings() {
         let rasterized = RasterizedMtsdf {
             records: vec![0; 20],
@@ -729,6 +853,8 @@ mod tests {
                 texels: vec![0; 4],
             }],
             coverage: None,
+            thin: None,
+            untraced: None,
         };
         let built = build_mtsdf_glb(
             &"1".repeat(32),

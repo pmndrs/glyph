@@ -1,4 +1,4 @@
-import type { RasterPayloadReport, SerializedBakeError } from '../bake.js';
+import type { BakeWarning, RasterPayloadReport, SerializedBakeError } from '../bake.js';
 import type { RasterKey, Fingerprint } from '../identity.js';
 import { isFingerprint as isFingerprintValue } from './content-digest.js';
 
@@ -31,6 +31,7 @@ export interface RasterBakeWorkerSuccess {
   readonly version: number;
   readonly artifacts: readonly RasterBakeWorkerArtifact[];
   readonly report: RasterPayloadReport;
+  readonly warnings?: readonly BakeWarning[];
 }
 
 export interface RasterBakeWorkerFailure {
@@ -74,7 +75,8 @@ export function isRasterBakeWorkerResult(value: unknown): value is RasterBakeWor
     isNonnegativeSafeInteger(value.version) &&
     Array.isArray(value.artifacts) &&
     value.artifacts.every(isArtifact) &&
-    isPayloadReport(value.report)
+    isPayloadReport(value.report) &&
+    (value.warnings === undefined || (Array.isArray(value.warnings) && value.warnings.every(isSerializedError)))
   );
 }
 

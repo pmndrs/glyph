@@ -1,5 +1,5 @@
-/* @workflow { "name": "glyph:mtsdf-oracle:generate", "summary": "Regenerate native msdfgen comparison evidence for the production MTSDF kernel.", "requirements": "Stable Rust, CMake, a C++ compiler, tar, and network access to the pinned msdfgen source.", "writes": "Checked-in native MTSDF oracle evidence and an ignored pinned-tool cache.", "args": [] } */
-/* @workflow { "name": "glyph:mtsdf-oracle:check", "summary": "Verify the production MTSDF kernel against checked-in native oracle evidence.", "requirements": "Stable Rust and the checked-in native oracle evidence.", "writes": "Nothing.", "args": ["--check"] } */
+/* @workflow { "name": "glyph:mtsdf-oracle:generate", "summary": "Regenerate the MTSDF oracle evidence: ground-truth agreement with each outline's fill, and the msdfgen similarity report.", "requirements": "Stable Rust. CMake and a C++ compiler only when a case has no stored msdfgen output, or with --native.", "writes": "Checked-in MTSDF oracle evidence.", "args": [] } */
+/* @workflow { "name": "glyph:mtsdf-oracle:check", "summary": "Verify the production MTSDF kernel against the fill of every oracle outline and the checked-in evidence.", "requirements": "Stable Rust and the checked-in oracle evidence.", "writes": "Nothing.", "args": ["--check"] } */
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,17 +13,28 @@ const manifestPath = resolve(packageDirectory, 'rust/mtsdf-admission/evidence/na
 const cargoManifest = resolve(packageDirectory, 'rust/mtsdf-admission/Cargo.toml');
 const provisioner = resolve(packageDirectory, 'scripts/provision-msdfgen-oracle.mjs');
 const checkOnly = process.argv.includes('--check');
-const expectedQualityBlockers = new Set();
+const rerunNative = process.argv.includes('--native');
+
+// The authority is the outline's own non-zero winding fill, measured in Rust by
+// `mtsdf-admission/src/ground_truth.rs`. msdfgen is kept as a similarity report on the outlines
+// that neither cross themselves nor overlap; on the others it draws the strands inside the fill,
+// which is the defect this kernel removes, so there is nothing to agree with.
+const SIGN_TOLERANCE_TEXELS = 0.5;
+const DISTANCE_TOLERANCE_TEXELS = 0.05;
 
 const candidateCases = emitCandidateCases();
 const existing = await readManifest();
-const nativeCases = checkOnly ? nativeCasesFromManifest(existing) : await generateNativeCases();
+const nativeCases = await nativeCasesFor(candidateCases, existing);
 const evidence = buildEvidence(candidateCases, nativeCases);
 const serialized = `${JSON.stringify(evidence, null, 2)}\n`;
 
 if (checkOnly) {
-  const expected = await readFile(manifestPath, 'utf8');
-  if (serialized !== expected) {
+  // Only what this kernel produces is compared. The similarity report is recomputed and printed,
+  // and may differ from the stored one without failing: being more correct than msdfgen is not a
+  // regression.
+  const stored = existing.cases.map(({ id, candidateSha256, groundTruth }) => ({ id, candidateSha256, groundTruth }));
+  const current = evidence.cases.map(({ id, candidateSha256, groundTruth }) => ({ id, candidateSha256, groundTruth }));
+  if (JSON.stringify(stored) !== JSON.stringify(current)) {
     throw new Error('MTSDF oracle evidence is stale; run pnpm scripts run glyph:mtsdf-oracle:generate');
   }
 } else {
@@ -31,7 +42,15 @@ if (checkOnly) {
 }
 
 process.stdout.write(
-  `${evidence.cases.map(({ id, alpha, median: medianError, coverageMismatches }) => `${id}: alpha ${alpha.meanAbsoluteError.toFixed(3)}, median ${medianError.meanAbsoluteError.toFixed(3)}, coverage ${coverageMismatches}`).join('\n')}\n`,
+  `${evidence.cases
+    .map(({ id, groundTruth, msdfgenSimilarity }) => {
+      const truth = `median defects ${groundTruth.median.regions}, alpha defects ${groundTruth.alpha.regions}, distance error ${groundTruth.distanceErrorTexels.toFixed(3)} texels`;
+      const similarity = msdfgenSimilarity
+        ? `msdfgen similarity (report only): alpha ${msdfgenSimilarity.alpha.meanAbsoluteError.toFixed(3)}, median ${msdfgenSimilarity.median.meanAbsoluteError.toFixed(3)}, coverage ${msdfgenSimilarity.coverageMismatches}`
+        : 'msdfgen not compared: the outline overlaps itself';
+      return `${id}: ${truth}; ${similarity}`;
+    })
+    .join('\n')}\n`,
 );
 
 function emitCandidateCases() {
@@ -54,8 +73,26 @@ function emitCandidateCases() {
     .trim()
     .split('\n')
     .map((line) => {
-      const [id, width, height, range, scaleX, scaleY, translateX, translateY, shapeDescription, hexadecimal] =
-        line.split('\t');
+      const [
+        id,
+        width,
+        height,
+        range,
+        scaleX,
+        scaleY,
+        translateX,
+        translateY,
+        shapeDescription,
+        hexadecimal,
+        overlaps,
+        medianRegions,
+        medianArea,
+        medianExtent,
+        alphaRegions,
+        alphaArea,
+        alphaExtent,
+        distanceError,
+      ] = line.split('\t');
       const bytes = Buffer.from(hexadecimal, 'hex');
       if (bytes.length !== Number(width) * Number(height) * 4) {
         throw new Error(`${id} candidate byte length does not match its dimensions`);
@@ -69,11 +106,48 @@ function emitCandidateCases() {
         translate: [Number(translateX), Number(translateY)],
         shapeDescription,
         bytes,
+        overlaps: overlaps === '1',
+        groundTruth: {
+          median: {
+            regions: Number(medianRegions),
+            areaTexels: Number(medianArea),
+            extentTexels: Number(medianExtent),
+          },
+          alpha: { regions: Number(alphaRegions), areaTexels: Number(alphaArea), extentTexels: Number(alphaExtent) },
+          distanceErrorTexels: Number(distanceError),
+        },
       };
     });
 }
 
-async function generateNativeCases() {
+/** Stored msdfgen output for every case msdfgen is compared on; msdfgen runs only for the rest. */
+async function nativeCasesFor(candidates, manifest) {
+  const compared = candidates.filter((candidate) => !candidate.overlaps);
+  const stored = new Map(
+    manifest.cases
+      .filter((entry) => entry.msdfgenSimilarity)
+      .map((entry) => [entry.id, { request: requestOf(entry), bytes: entry.msdfgenSimilarity.nativeRgbaBase64 }]),
+  );
+  const missing = compared.filter((candidate) => {
+    const entry = stored.get(candidate.id);
+    return rerunNative || !entry || JSON.stringify(entry.request) !== JSON.stringify(requestOf(candidate));
+  });
+  if (missing.length > 0 && checkOnly) {
+    throw new Error(`MTSDF oracle evidence has no msdfgen output for ${missing.map(({ id }) => id).join(', ')}`);
+  }
+  const generated = new Map((await generateNativeCases(missing)).map(({ id, bytes }) => [id, bytes]));
+  return compared.map(({ id }) => ({
+    id,
+    bytes: generated.get(id) ?? Buffer.from(stored.get(id).bytes, 'base64'),
+  }));
+}
+
+function requestOf({ width, height, range, scale, translate, shapeDescription }) {
+  return { width, height, range, scale, translate, shapeDescription };
+}
+
+async function generateNativeCases(cases) {
+  if (cases.length === 0) return [];
   const executable = execFileSync(process.execPath, [provisioner], {
     cwd: workspaceDirectory,
     encoding: 'utf8',
@@ -81,7 +155,7 @@ async function generateNativeCases() {
   const temporaryDirectory = await mkdtemp('/tmp/pmndrs-mtsdf-oracle-');
   try {
     return await Promise.all(
-      candidateCases.map(async (testCase) => {
+      cases.map(async (testCase) => {
         const output = resolve(temporaryDirectory, `${testCase.id}.rgba`);
         execFileSync(
           executable,
@@ -116,76 +190,66 @@ async function generateNativeCases() {
   }
 }
 
-function nativeCasesFromManifest(manifest) {
-  return manifest.cases.map(({ id, nativeRgbaBase64 }) => ({
-    id,
-    bytes: Buffer.from(nativeRgbaBase64, 'base64'),
-  }));
-}
-
 function buildEvidence(candidates, natives) {
   const nativeById = new Map(natives.map((entry) => [entry.id, entry.bytes]));
   const cases = candidates.map((candidate) => {
+    const { groundTruth } = candidate;
+    if (
+      groundTruth.median.regions > 0 ||
+      groundTruth.alpha.regions > 0 ||
+      groundTruth.distanceErrorTexels > DISTANCE_TOLERANCE_TEXELS
+    ) {
+      throw new Error(`${candidate.id} does not reconstruct the fill of its outline: ${JSON.stringify(groundTruth)}`);
+    }
     const native = nativeById.get(candidate.id);
-    if (!native) throw new Error(`missing native oracle bytes for ${candidate.id}`);
-    if (native.length !== candidate.bytes.length) {
+    if (native && native.length !== candidate.bytes.length) {
       throw new Error(`${candidate.id} native byte length does not match the candidate`);
-    }
-    const comparison = compare(candidate.bytes, native);
-    const isExpectedBlocker = expectedQualityBlockers.has(candidate.id);
-    if (isExpectedBlocker && comparison.coverageMismatches < 100) {
-      throw new Error(`${candidate.id} unexpectedly stopped reproducing its quality blocker`);
-    }
-    if (!isExpectedBlocker && (comparison.alpha.meanAbsoluteError > 2 || comparison.coverageMismatches > 8)) {
-      throw new Error(`${candidate.id} exceeds the initial true-distance quality gate: ${JSON.stringify(comparison)}`);
     }
     return {
       id: candidate.id,
-      width: candidate.width,
-      height: candidate.height,
-      range: candidate.range,
-      scale: candidate.scale,
-      translate: candidate.translate,
-      shapeDescription: candidate.shapeDescription,
+      ...requestOf(candidate),
+      overlaps: candidate.overlaps,
       candidateSha256: sha256(candidate.bytes),
-      nativeSha256: sha256(native),
-      nativeRgbaBase64: native.toString('base64'),
-      admissionStatus: isExpectedBlocker ? 'blocked' : 'passes-current-thresholds',
-      ...comparison,
+      groundTruth,
+      ...(native
+        ? {
+            msdfgenSimilarity: {
+              ...compare(candidate.bytes, native),
+              nativeSha256: sha256(native),
+              nativeRgbaBase64: native.toString('base64'),
+            },
+          }
+        : {}),
     };
   });
 
-  const changed = Buffer.from(nativeById.get(candidates[0].id));
-  changed[3] ^= 1;
-  const negativeControl = compare(candidates[0].bytes, changed);
-  if (
-    negativeControl.alpha.meanAbsoluteError === cases[0].alpha.meanAbsoluteError &&
-    negativeControl.alpha.maximumError === cases[0].alpha.maximumError
-  ) {
-    throw new Error('MTSDF oracle negative control did not observe a changed alpha byte');
-  }
-
   return {
-    schemaVersion: 0,
-    kind: 'mtsdf-native-quality-oracle',
-    admissionStatus: 'owned-core-quality-gates-pass',
-    oracle: {
+    schemaVersion: 1,
+    kind: 'mtsdf-oracle',
+    authority: {
+      method: 'non-zero winding fill of the outline, flattened independently of the kernel',
+      reconstruction: 'bilinear sample of each channel, then median of RGB or alpha, against 0.5',
+      signToleranceTexels: SIGN_TOLERANCE_TEXELS,
+      distanceToleranceTexels: DISTANCE_TOLERANCE_TEXELS,
+      distance:
+        'alpha at texel centres against exact distance to the boundary of the fill, beyond one quantization level',
+    },
+    framing: {
+      pixelCenterSampling: true,
+      distanceRangeFontUnits: 1_000,
+      innerSize: [32, 32],
+      padding: [4, 4],
+    },
+    msdfgenSimilarity: {
+      role: 'similarity report on outlines without overlaps or self-crossings; never a gate',
       name: 'Chlumsky msdfgen',
       version: '1.13.0',
       tag: 'v1.13',
       commit: '1874bcf7d9624ccc85b4bc9a85d78116f690f35b',
       archiveSha256: '93cd1ad8918c1a78c5c96e82d4f4c77f0eb86c2e7e8579a0967e54196c4b7167',
       build: 'core-only',
-    },
-    framing: {
-      pixelCenterSampling: true,
       yOrientation: 'top-down-via-msdfgen-yflip',
-      distanceRangeFontUnits: 1_000,
-      innerSize: [32, 32],
-      padding: [4, 4],
     },
-    thresholds: { alphaMeanAbsoluteError: 2, coverageMismatches: 8 },
-    negativeControl: { changedCase: candidates[0].id, changedChannel: 'alpha', observed: true },
     cases,
   };
 }

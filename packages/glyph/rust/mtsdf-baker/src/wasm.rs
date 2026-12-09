@@ -299,6 +299,8 @@ struct WasmResultMetadata<'result> {
     version: u8,
     artifacts: Vec<WasmArtifactMetadata<'result>>,
     report: &'result crate::MtsdfPayloadReportV0,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    warnings: &'result [crate::MtsdfBakeWarningV0],
 }
 
 #[cfg(feature = "artifact-baker")]
@@ -375,6 +377,7 @@ fn prepare_artifact_response(
         version: result.version,
         artifacts,
         report: &result.report,
+        warnings: &result.warnings,
     };
     let Ok(metadata) = serde_json::to_vec(&metadata) else {
         return prepared_error_response(crate::MtsdfBakeError::new(

@@ -1,5 +1,6 @@
 import type {
   BakeArtifact,
+  BakeWarning,
   RasterBakeArtifact,
   RasterPagePayloadReport,
   RasterPayloadReport,
@@ -82,6 +83,7 @@ interface ResultMetadata<Kind extends string> {
   readonly version: number;
   readonly artifacts: readonly ArtifactMetadata[];
   readonly report: RasterPayloadReport;
+  readonly warnings?: readonly BakeWarning[];
 }
 
 export interface DirectRasterBakerSpec<Kind extends string> {
@@ -291,6 +293,7 @@ export function decodeSegmentedResponse<Kind extends string>(
     version: result.version,
     artifacts,
     report: result.report,
+    ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
   };
 }
 
@@ -338,6 +341,7 @@ export function decodeResponse<Kind extends string>(
     version: result.version,
     artifacts,
     report: result.report,
+    ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
   };
 }
 
@@ -353,7 +357,8 @@ function assertResultMetadata<Kind extends string>(
     result.version !== spec.version ||
     !isFingerprint(result.rasterKey) ||
     !Array.isArray(result.artifacts) ||
-    !isRasterPayloadReport(result.report, spec.pageFormat)
+    !isRasterPayloadReport(result.report, spec.pageFormat) ||
+    !(result.warnings === undefined || (Array.isArray(result.warnings) && result.warnings.every(isBakeWarning)))
   ) {
     throw new TypeError(`${spec.label} returned invalid result metadata`);
   }
@@ -382,6 +387,15 @@ function isArtifactMetadata(value: unknown): value is ArtifactMetadata {
     isFingerprint(value.fingerprint) &&
     Number.isSafeInteger(value.byteOffset) &&
     Number.isSafeInteger(value.byteLength)
+  );
+}
+
+function isBakeWarning(value: unknown): value is BakeWarning {
+  return (
+    isNonArrayObject(value) &&
+    typeof value.code === 'string' &&
+    typeof value.message === 'string' &&
+    (value.path === undefined || typeof value.path === 'string')
   );
 }
 

@@ -97,6 +97,69 @@ impl Neg for Point {
     }
 }
 
+/// Double-precision point for the solvers whose roots must survive font-unit magnitudes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct F64Point {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+impl From<Point> for F64Point {
+    fn from(value: Point) -> Self {
+        Self {
+            x: f64::from(value.x),
+            y: f64::from(value.y),
+        }
+    }
+}
+
+impl Add for F64Point {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self {
+            x: self.x + rhs.x,
+            y: self.y + rhs.y,
+        }
+    }
+}
+
+impl Sub for F64Point {
+    type Output = Self;
+
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self {
+            x: self.x - rhs.x,
+            y: self.y - rhs.y,
+        }
+    }
+}
+
+impl Mul<f64> for F64Point {
+    type Output = Self;
+
+    fn mul(self, rhs: f64) -> Self::Output {
+        Self {
+            x: self.x * rhs,
+            y: self.y * rhs,
+        }
+    }
+}
+
+impl F64Point {
+    pub(crate) fn dot(self, other: Self) -> f64 {
+        self.x * other.x + self.y * other.y
+    }
+
+    pub(crate) fn cross(self, other: Self) -> f64 {
+        self.x * other.y - self.y * other.x
+    }
+
+    pub(crate) fn length(self) -> f64 {
+        self.dot(self).sqrt()
+    }
+}
+
 pub(crate) fn clamp_unit(value: f32) -> f32 {
     value.clamp(0.0, 1.0)
 }

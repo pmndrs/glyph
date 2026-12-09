@@ -13,6 +13,7 @@ const shapingFingerprint = '1'.repeat(32);
 const rasterKey = '2'.repeat(32);
 
 test('Bitmap and MSDF runtime bakers execute through lazy module Workers', async (t) => {
+  const workerWarning = { code: 'MSDF_THIN_FEATURES', message: 'thin', path: '/glyphs/0' };
   const originalWorker = globalThis.Worker;
   const workers = [];
   const requests = [];
@@ -69,6 +70,7 @@ test('Bitmap and MSDF runtime bakers execute through lazy module Workers', async
                 },
               ],
             },
+            ...(bitmapRequest ? {} : { warnings: [workerWarning] }),
           },
         });
       });
@@ -116,6 +118,9 @@ test('Bitmap and MSDF runtime bakers execute through lazy module Workers', async
   assert.deepEqual(bitmapResult.artifacts[0].bytes, Uint8Array.from([1, 2, 3, 4]));
   assert.deepEqual(msdfResult.artifacts[0].bytes, Uint8Array.from([1, 2, 3, 4]));
   assert.deepEqual(configuredMsdfResult.artifacts[0].bytes, Uint8Array.from([2, 2, 3, 4]));
+  // What the Worker's baker warned about crosses the Worker boundary with the artifact.
+  assert.equal(bitmapResult.warnings, undefined);
+  assert.deepEqual(msdfResult.warnings, [workerWarning]);
   assert.deepEqual(
     requests.map(({ options }) => options),
     [{ strikes: [16], coverage: { glyphIds: [3, 1] } }, undefined, { emSize: 32, pixelRange: 6 }],

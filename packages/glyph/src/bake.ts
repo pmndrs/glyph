@@ -1,4 +1,5 @@
 import type { JsonValue } from './raster.js';
+import type { BakeWarning } from './font-baker/index.js';
 import type { RasterKey, Fingerprint } from './identity.js';
 
 export type { BakeWarning, SerializedBakeError } from './font-baker/index.js';
@@ -95,6 +96,8 @@ export interface RasterBakeArtifact<Kind extends string = string> {
   readonly version: number;
   readonly artifacts: readonly BakeArtifact[];
   readonly report: RasterPayloadReport;
+  /** What the baker found that its author should know; the artifacts are valid regardless. */
+  readonly warnings?: readonly BakeWarning[];
 }
 
 export interface RasterBakerModule<Kind extends string, Options, Descriptor extends JsonValue> {

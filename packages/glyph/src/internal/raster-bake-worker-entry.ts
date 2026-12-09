@@ -75,6 +75,7 @@ async function handleMessage<Kind extends string, Options, Descriptor extends Js
       version: result.version,
       artifacts,
       report: result.report,
+      ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
     };
     scope.postMessage(bakeProgressMessage(request.id, 'raster', 'transferring', 0, 1));
     scope.postMessage(bakeProgressMessage(request.id, 'raster', 'complete', 1, 1));

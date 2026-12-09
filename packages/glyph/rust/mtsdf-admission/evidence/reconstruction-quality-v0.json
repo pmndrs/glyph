@@ -191,12 +191,12 @@
       "glyph": 34,
       "width": 304,
       "height": 448,
-      "meanAbsoluteError": 0.00136,
-      "maximumAbsoluteError": 1,
-      "worstX": 88,
-      "worstY": 204,
-      "samplesOverQuarter": 32,
-      "samplesOverHalf": 3
+      "meanAbsoluteError": 0.00134,
+      "maximumAbsoluteError": 0.42151,
+      "worstX": 96,
+      "worstY": 249,
+      "samplesOverQuarter": 28,
+      "samplesOverHalf": 0
     },
     {
       "font": "source-serif-4.005/SourceSerif4-Regular.ttf",
@@ -269,12 +269,12 @@
       "glyph": 474,
       "width": 296,
       "height": 392,
-      "meanAbsoluteError": 0.00201,
+      "meanAbsoluteError": 0.002,
       "maximumAbsoluteError": 1,
       "worstX": 161,
       "worstY": 159,
-      "samplesOverQuarter": 201,
-      "samplesOverHalf": 67
+      "samplesOverQuarter": 199,
+      "samplesOverHalf": 66
     },
     {
       "font": "dancing-script-3.000/DancingScript-Regular.otf",
@@ -299,7 +299,7 @@
       "maximumAbsoluteError": 0.34002,
       "worstX": 607,
       "worstY": 288,
-      "samplesOverQuarter": 38,
+      "samplesOverQuarter": 39,
       "samplesOverHalf": 0
     },
     {
@@ -325,7 +325,7 @@
       "maximumAbsoluteError": 0.34658,
       "worstX": 304,
       "worstY": 32,
-      "samplesOverQuarter": 37,
+      "samplesOverQuarter": 38,
       "samplesOverHalf": 0
     },
     {
@@ -347,12 +347,12 @@
       "glyph": 437,
       "width": 512,
       "height": 576,
-      "meanAbsoluteError": 0.00066,
-      "maximumAbsoluteError": 1,
-      "worstX": 383,
-      "worstY": 417,
-      "samplesOverQuarter": 92,
-      "samplesOverHalf": 6
+      "meanAbsoluteError": 0.00064,
+      "maximumAbsoluteError": 0.47611,
+      "worstX": 160,
+      "worstY": 175,
+      "samplesOverQuarter": 84,
+      "samplesOverHalf": 0
     }
   ]
 }

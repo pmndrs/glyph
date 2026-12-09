@@ -94,6 +94,11 @@ export async function runCli(
       for (const diagnostic of report.diagnostics) {
         io.stderr.write(`${diagnostic.code}: ${diagnostic.message} (${diagnostic.sourceFile})\n`);
       }
+      for (const font of report.fonts) {
+        for (const warning of font.warnings ?? []) {
+          io.stderr.write(`${warning.code}: ${warning.message} (${font.execution.outputs[0]?.file})\n`);
+        }
+      }
       const total = report.fonts.reduce((sum, font) => sum + font.execution.timingsMs.total, 0);
       io.stdout.write(
         `Baked ${report.fonts.length} font${report.fonts.length === 1 ? '' : 's'} in ${total.toFixed(2)} ms.\n`,
