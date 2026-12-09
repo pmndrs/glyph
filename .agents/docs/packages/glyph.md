@@ -2292,11 +2292,48 @@ count, the chords differ by up to 1/64 texel, and it reads the sliver between th
 by `contours_that_share_a_stretch_of_one_curve_are_joined_along_it` in `crossing.rs`, which counts exact winding
 numbers, and is in no synthetic outline.
 
-Cost. The feature-minimal generator module is 45,650 gzip bytes (30,418 before the trace, 36,462 with it, 40,245
+Bake time, 2026-12-09. The agreement pass asks for the exact distance at up to 64 samples of a cell, and each
+answer measured every edge of the glyph. On Dancing Script that pass made about 2.4 times as many such measurements
+as generating the field. Two changes in `mtsdf-core` remove work without changing a byte of any bake
+(`fixture:mtsdf-render:check` re-bakes eight fonts and compares them with the checked-in ones):
+
+- `distance.rs` (`Reach`, `visit_edge`) does not solve for the distance to an edge that cannot be the nearest in
+  any of its channels. No edge is farther from a point than its ends, so the nearest end of an edge of each channel
+  bounds that channel's distance; an edge whose control-point box lies beyond that bound, with a tenth to spare in
+  the squares, is skipped. A skipped edge still bounds a channel by the tangent line through one of its ends where
+  that line passes nearer than the box, exactly as before; a line that passes farther decides nothing, since the
+  channel's own nearest edge is nearer. `level_with` skips the winding count of a curve whose control points are all
+  above or all below the point. `edges_left_unsolved_change_no_distance` compares all four lanes bit for bit with
+  every edge solved.
+- `error_correction.rs` (`CellSides`) keeps where the fill is in a cell once it has been measured. A cell is one of
+  the nine around each wrong cell beside it, in each of up to sixteen rounds, and where the fill is does not depend
+  on the field.
+
+Eight showcase fonts baked by `fixture:mtsdf-render:check` on one machine, one run each, in seconds:
+
+| Font                   | Before the boundary trace | With it | With these two changes |
+| ---------------------- | ------------------------: | ------: | ---------------------: |
+| Inter                  |                      86.8 |    82.2 |                   60.6 |
+| Amiri                  |                     234.5 |   276.2 |                  133.5 |
+| Noto Sans Devanagari   |                      35.2 |    34.8 |                   20.6 |
+| DotGothic16            |                     312.0 |   346.1 |                  338.9 |
+| Font Awesome           |                      96.2 |    90.1 |                   55.5 |
+| Noto Sans CJK showcase |                      15.1 |    20.3 |                    7.7 |
+| Source Serif 4         |                      34.5 |    36.8 |                   26.2 |
+| Dancing Script         |                      67.1 |   102.6 |                   34.8 |
+| All eight              |                     881.4 |   989.1 |                  677.8 |
+
+The first column ran while two browser audits used the machine, so it is if anything too high. DotGothic16 does not
+move, and why has not been looked at. `measure-mtsdf-font`, which generates every glyph of one font natively, takes
+3.84 s for Inter against 11.56 s, with the same checksum.
+
+Cost. The feature-minimal generator module is 47,777 gzip bytes (45,650 before the two bake-time changes; budget
+48,000, raw 121,500, optimized 112,800, Brotli 40,400), and `mtsdf-baker.wasm` is 236,252 gzip bytes. Before them
+it was 45,650 gzip bytes (30,418 before the trace, 36,462 with it, 40,245
 before the fitted values and the trade, 41,270 before shared curve stretches, touched vertices, merged cuts and
-slivers). Its budget in `measure-mtsdf-admission-size.mjs` was 31,000 and is 45,900, raised on the owner's word of
+slivers). Its budget in `measure-mtsdf-admission-size.mjs` was 31,000 and was then 45,900, raised on the owner's word of
 2026-12-09 that size does not gate this fix (raw 114,200, optimized 105,700, Brotli 38,800). `mtsdf-baker.wasm`
-is 233,446 gzip bytes. Measuring the eleven fonts takes 154 to 164 s on three threads, as before these additions. `MSDF_GENERATOR_VERSION` is
+was 233,446 gzip bytes. Measuring the eleven fonts takes 154 to 164 s on three threads, as before these additions. `MSDF_GENERATOR_VERSION` is
 0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
