@@ -20,7 +20,7 @@
     "@webgpu/types": "0.1.74",
     "oxfmt": "0.35.0",
     "typescript": "7.0.2",
-    "unplugin-typegpu": "0.12.2",
+    "unplugin-typegpu": "0.12.9",
     "vite": "8.4.0",
     "vitexec": "0.1.17"
   }
