@@ -1,6 +1,6 @@
 ---
 type: Log Entry
-title: "Slug texel addressing divides as integers in the TypeGPU shaders"
+title: 'Slug texel addressing divides as integers in the TypeGPU shaders'
 generated:
   by: process:docs-new
   at: '2026-12-09T11:33:31Z'
