@@ -1,6 +1,6 @@
 ---
 type: Log Entry
-title: "PixiJS 3D Slug texel loaders are written in TypeGPU"
+title: 'PixiJS 3D Slug texel loaders are written in TypeGPU'
 generated:
   by: process:docs-new
   at: '2026-12-09T11:45:19Z'
