@@ -19,8 +19,9 @@ use crate::{
     crossing::{CrossingScratch, trace_fill_boundary},
     distance::Distance4,
     error_correction::{
-        AGREEMENT_PLACEMENT_TEXELS, AGREEMENT_TOLERANCE_TEXELS, CellSides, agree_with_fill,
-        correct_interpolation_artifacts, filtered_at, mark_protected_corners, mark_protected_edges,
+        AGREEMENT_PLACEMENT_TEXELS, AGREEMENT_TOLERANCE_TEXELS, AgreementScratch, CellSides,
+        agree_with_fill, correct_interpolation_artifacts, filtered_at, mark_protected_corners,
+        mark_protected_edges,
     },
     math::Point,
     outline::{BuildFailure, Edge, EdgeSoa, OutlineStorage},
@@ -577,8 +578,10 @@ impl GlyphOutline<'_> {
             total_height,
             AGREEMENT_TOLERANCE_TEXELS * horizontal_distance_delta as f32,
             AGREEMENT_PLACEMENT_TEXELS * horizontal_distance_delta as f32,
-            &mut self.generator.scratch.error_stencil,
-            cell_sides,
+            AgreementScratch {
+                due: &mut self.generator.scratch.error_stencil,
+                sides: cell_sides,
+            },
             |u, v| {
                 let x_ratio = (u - region.padding_x as f32) / region.inner_width as f32;
                 let y_ratio = (total_height as f32 - v - region.padding_y as f32)

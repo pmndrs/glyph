@@ -97,6 +97,12 @@ impl CellSides {
     };
 }
 
+/// Scratch of [`agree_with_fill`], each of at least one entry per texel.
+pub(crate) struct AgreementScratch<'a> {
+    pub(crate) due: &'a mut [u8],
+    pub(crate) sides: &'a mut [CellSides],
+}
+
 /// Make the filtered median agree with the fill, using the exact distance as the arbiter.
 ///
 /// Two colour-change corners closer than about two texels leave cells in which the median of the
@@ -136,8 +142,7 @@ pub(crate) fn agree_with_fill(
     height: usize,
     tolerance: f32,
     placement: f32,
-    due: &mut [u8],
-    sides: &mut [CellSides],
+    AgreementScratch { due, sides }: AgreementScratch<'_>,
     true_distance: impl Fn(f32, f32) -> f32,
 ) -> usize {
     let mut changed_texels = 0;
@@ -968,6 +973,10 @@ fn protect_extreme_channels(stencil: &mut u8, texel: [f64; 4], median: f64, mask
 mod tests {
     use super::*;
 
+    fn scratch<'a>(due: &'a mut [u8], sides: &'a mut [CellSides]) -> AgreementScratch<'a> {
+        AgreementScratch { due, sides }
+    }
+
     use crate::{
         math::Point,
         outline::{BLUE, GREEN, RED},
@@ -1124,8 +1133,7 @@ mod tests {
                 2,
                 0.1,
                 0.05,
-                &mut [0; 4],
-                &mut [CellSides::default(); 4],
+                scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
                 |_, _| 0.9
             ) > 0
         );
@@ -1143,8 +1151,7 @@ mod tests {
             2,
             0.1,
             0.05,
-            &mut [0; 4],
-            &mut [CellSides::default(); 4],
+            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
             |_, _| 0.55,
         );
         assert_eq!(changed, 0);
@@ -1160,8 +1167,7 @@ mod tests {
             2,
             0.1,
             0.05,
-            &mut [0; 4],
-            &mut [CellSides::default(); 4],
+            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
             |_, _| 0.1,
         );
         assert_eq!(changed, 0);
@@ -1191,8 +1197,7 @@ mod tests {
             2,
             0.1,
             0.05,
-            &mut [0; 4],
-            &mut [CellSides::default(); 4],
+            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
             stroke,
         );
         let fill = fill_of(&field, 2, 0, stroke);
@@ -1205,8 +1210,7 @@ mod tests {
                 2,
                 0.1,
                 0.05,
-                &mut [0; 4],
-                &mut [CellSides::default(); 4],
+                scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
                 |_, _| 0.1
             ) > 0
         );
@@ -1227,8 +1231,7 @@ mod tests {
                 2,
                 0.1,
                 0.05,
-                &mut [0; 4],
-                &mut [CellSides::default(); 4],
+                scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
                 stroke
             ) > 0
         );
@@ -1252,8 +1255,7 @@ mod tests {
             2,
             0.1,
             0.05,
-            &mut [0; 6],
-            &mut [CellSides::default(); 6],
+            scratch(&mut [0; 6], &mut [CellSides::default(); 6]),
             sliver,
         );
         for x in 0..2 {
@@ -1270,8 +1272,7 @@ mod tests {
                 2,
                 0.1,
                 0.05,
-                &mut [0; 6],
-                &mut [CellSides::default(); 6],
+                scratch(&mut [0; 6], &mut [CellSides::default(); 6]),
                 |_, _| 0.9
             ) > 0
         );
