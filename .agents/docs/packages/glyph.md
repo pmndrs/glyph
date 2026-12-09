@@ -2103,15 +2103,34 @@ remains as a similarity report and gates nothing.
 - `OutlineSink::push_edge` drops a zero-length line and reads a curve whose points are collinear as the line between
   its ends. Neither can enclose anything, and both made the side of an edge undecidable.
 - `crossing.rs` (`trace_fill_boundary`) cuts every edge where it meets another: proper crossings, a cubic crossing
-  itself (closed form), and the ends of a stretch two lines share. It splits the outline into runs between the points
+  itself (closed form), a vertex of one edge that a curve or a line touches without crossing (looked for on every
+  pair, since the crossing search keeps transversal roots only), the ends of a stretch two lines share, and the ends
+  of a stretch two curves share. Two curves
+  lie on one another only as parts of one curve with their parameters in a linear relation, so when the crossing
+  search cannot end on a pair (`shared_stretch`) each end of one is looked for on the other, two ends found give the
+  relation, it is checked at three points between, and what is left of each curve outside the stretch is searched for
+  crossings as usual. Cuts within em/2²⁴ of one another are given one point (`merge_cuts`), a vertex's where one of
+  them is at a vertex: a strand that crosses two edges where they lie on one another is cut once for each, at points
+  found separately that differ in their last bits, and pieces join only at equal points. It splits the outline into
+  runs between the points
   where runs meet, samples the winding number em/2²² to either side of each run, keeps the runs that have fill on
-  exactly one side, turns them so the fill is on the right, drops duplicates, and joins them into loops by taking the
-  first outgoing run counter-clockwise at each meeting point.
+  exactly one side, turns them so the fill is on the right, drops duplicates (runs between the same two points that
+  lie along each other to em/2²⁰: pieces cut from different curves agree only to their rounding, and two strands that
+  leave a crossing a hair from a corner enclose a sliver the samples step over), and joins them into loops by taking
+  the first outgoing run counter-clockwise at each meeting point. A loop whose mean width, twice its area over its
+  length, is under em/2¹⁴ is dropped (`is_sliver`), a sixteenth of a texel at the largest bake: a contour that turns
+  back on itself at a shallow angle leaves one where its strands cross again, and the stored distance was drawn in
+  towards a hole no reconstruction shows (1.5 texels off in Source Serif's variable breves).
 - An outline is rewritten only if a run was dropped or its runs disagree about which side the fill is on. Anything
   else is passed through as drawn, so an outline without overlap bakes exactly as before.
-- The trace gives up and leaves the outline as drawn when its search is not exhaustive, two vertices lie closer than
-  em/2²⁴ without coinciding, a side cannot be decided, a meeting point claims one successor twice, or the result
-  would exceed `max_edges`. None of the 27,475 glyphs measured below takes that path.
+- The trace gives up and leaves the outline as drawn when two curves run within em/2²⁰ of each other for a stretch
+  without being one curve to em/2²⁴, two vertices lie closer than em/2²⁴ without coinciding, a side cannot be
+  decided, a meeting point claims one successor twice, or the result would exceed `max_edges`.
+  `trace_fill_boundary` returns whether it did, `GlyphOutline::bounds_its_fill` carries it, and the baker counts
+  such glyphs into one `MSDF_UNRESOLVED_OVERLAP` warning per bake that names the count and the first glyph, with
+  the glyph as `path`; it travels as `MSDF_THIN_FEATURES` does. None of the 27,475
+  glyphs measured below takes that path, nor any of the 11,362 in the six variable fonts further down; the corpus
+  tool counts them as `untracedGlyphs` and the checked-in ceilings hold the count at 0.
 - `distance.rs` measures every texel against the nearest edge of the traced boundary and signs it by the winding
   number. The per-contour distances and the overlap combiner ported from msdfgen are gone: after the trace no edge
   lies inside the fill, which is what they compensated for.
@@ -2254,10 +2273,30 @@ file and is not in the repository, and `main`'s kernel was not drawn (its fixtur
 load). `benchmark:source-outline` passes on Inter. These figures are from the guarded pass; the
 comparison was not redone after the fitted values and the trade.
 
-Cost. The feature-minimal generator module is 41,270 gzip bytes (30,418 before the trace, 36,462 with it, 40,245
-before the fitted values and the trade). Its budget in `measure-mtsdf-admission-size.mjs` was 31,000 and is 41,500,
-raised with the owner's approval on 2026-12-08 (raw 101,500, optimized 93,000, Brotli 35,200). `mtsdf-baker.wasm`
-is 228,228 gzip bytes. Measuring the eleven fonts takes 197 s on three threads against 175 to 198 s before. `MSDF_GENERATOR_VERSION` is
+Variable fonts, 2026-12-09. The eleven fonts are static. Six variable fonts from HarfBuzz 13.0.0's test data (not in
+the repository) were measured at their default instance, which is what the baker bakes and which keeps the contours
+its masters overlap: Roboto Flex (938 glyphs), Roboto (1,276), Fraunces (696), Source Serif Variable Roman (1,426),
+Selawik (379) and M PLUS 1 (6,647). With the trace as the eleven fonts left it, five glyphs fell back to the outline
+as drawn (their true distance up to 2.8 texels off inside the fill), three more stored a distance 1.5 texels off
+beside a sliver, and one drew a wrong region because of the fallback. Their causes are the four additions above: a
+crossing found twice at points 2e-15 apart (Source Serif's ogonek letters), a sliver the side samples step over
+(Roboto's Oslash), a sliver loop where a contour doubles back at 1.8 degrees (Source Serif's breves), and a counter
+that touches a bar at a vertex without crossing it (M PLUS 1's semi-voiced marks). After them the first five fonts
+have no wrongly signed region, no alpha defect, no distance defect and no fallback. M PLUS 1 has no fallback and
+keeps 36 glyphs with a wrongly signed region (1.5 tx² in all, none over half a texel), 6 with an alpha defect and 12
+whose distance is 0.051 to 0.065 texel off against a tolerance of 0.05; 1,737 of its glyphs lose a thin feature at
+64 px/em and the baker warns about 1,204, so 64 is too small a bake for it, and it has not been measured larger.
+The cause of its twelve distance errors is not known. Every glyph of the eleven fonts measures as before, row for
+row. The fill oracle cannot judge a curved stretch two contours share: it flattens each strand with its own chord
+count, the chords differ by up to 1/64 texel, and it reads the sliver between them as boundary. That case is held
+by `contours_that_share_a_stretch_of_one_curve_are_joined_along_it` in `crossing.rs`, which counts exact winding
+numbers, and is in no synthetic outline.
+
+Cost. The feature-minimal generator module is 45,650 gzip bytes (30,418 before the trace, 36,462 with it, 40,245
+before the fitted values and the trade, 41,270 before shared curve stretches, touched vertices, merged cuts and
+slivers). Its budget in `measure-mtsdf-admission-size.mjs` was 31,000 and is 45,900, raised on the owner's word of
+2026-12-09 that size does not gate this fix (raw 114,200, optimized 105,700, Brotli 38,800). `mtsdf-baker.wasm`
+is 233,446 gzip bytes. Measuring the eleven fonts takes 154 to 164 s on three threads, as before these additions. `MSDF_GENERATOR_VERSION` is
 0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
