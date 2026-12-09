@@ -22,4 +22,4 @@ Two changes, described under "Bake time" in
 No bake changes: `fixture:mtsdf-render:check` re-bakes eight fonts byte for byte, and the fill corpus and oracle
 checks pass unchanged. The eight fonts bake in 678 s against 989 s before and 881 s before the trace; Dancing Script
 in 34.8 s against 102.6 s. DotGothic16 is unchanged at 339 s and has not been profiled. The generator module grows
-from 45,650 to 47,777 gzip bytes, and its budget is raised to 48,000.
+from 45,650 to 47,855 gzip bytes, and its budget is raised to 48,000.

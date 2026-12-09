@@ -2327,7 +2327,7 @@ The first column ran while two browser audits used the machine, so it is if anyt
 move, and why has not been looked at. `measure-mtsdf-font`, which generates every glyph of one font natively, takes
 3.84 s for Inter against 11.56 s, with the same checksum.
 
-Cost. The feature-minimal generator module is 47,777 gzip bytes (45,650 before the two bake-time changes; budget
+Cost. The feature-minimal generator module is 47,855 gzip bytes (45,650 before the two bake-time changes; budget
 48,000, raw 121,500, optimized 112,800, Brotli 40,400), and `mtsdf-baker.wasm` is 236,252 gzip bytes. Before them
 it was 45,650 gzip bytes (30,418 before the trace, 36,462 with it, 40,245
 before the fitted values and the trade, 41,270 before shared curve stretches, touched vertices, merged cuts and
