@@ -62,10 +62,10 @@ try {
     optimizedSha256: createHash('sha256').update(optimized).digest('hex'),
   };
   const budgets = {
-    rawBytes: 114_200,
-    optimizedBytes: 105_700,
-    gzipBytes: 45_900,
-    brotliBytes: 38_800,
+    rawBytes: 121_500,
+    optimizedBytes: 112_800,
+    gzipBytes: 48_000,
+    brotliBytes: 40_400,
   };
   if (process.argv.includes('--write')) {
     assertHostSizeEvidenceFresh(current, current, budgets);

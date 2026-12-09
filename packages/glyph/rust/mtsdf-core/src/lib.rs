@@ -19,7 +19,7 @@ use crate::{
     crossing::{CrossingScratch, trace_fill_boundary},
     distance::Distance4,
     error_correction::{
-        AGREEMENT_PLACEMENT_TEXELS, AGREEMENT_TOLERANCE_TEXELS, agree_with_fill,
+        AGREEMENT_PLACEMENT_TEXELS, AGREEMENT_TOLERANCE_TEXELS, CellSides, agree_with_fill,
         correct_interpolation_artifacts, filtered_at, mark_protected_corners, mark_protected_edges,
     },
     math::Point,
@@ -167,6 +167,7 @@ struct GeneratorScratch {
     hot_edges: EdgeSoa,
     output: Vec<u8>,
     error_stencil: Vec<u8>,
+    cell_sides: Vec<CellSides>,
     corner_protection: Vec<u8>,
 }
 
@@ -563,6 +564,13 @@ impl GlyphOutline<'_> {
             &self.generator.scratch.corner_protection,
         )
         .map_err(|()| GenerateError::Allocation)?;
+        let cell_sides = &mut self.generator.scratch.cell_sides;
+        if total_width * total_height > cell_sides.len() {
+            cell_sides
+                .try_reserve_exact(total_width * total_height - cell_sides.len())
+                .map_err(|_| GenerateError::Allocation)?;
+            cell_sides.resize(total_width * total_height, CellSides::default());
+        }
         agree_with_fill(
             output,
             total_width,
@@ -570,6 +578,7 @@ impl GlyphOutline<'_> {
             AGREEMENT_TOLERANCE_TEXELS * horizontal_distance_delta as f32,
             AGREEMENT_PLACEMENT_TEXELS * horizontal_distance_delta as f32,
             &mut self.generator.scratch.error_stencil,
+            cell_sides,
             |u, v| {
                 let x_ratio = (u - region.padding_x as f32) / region.inner_width as f32;
                 let y_ratio = (total_height as f32 - v - region.padding_y as f32)

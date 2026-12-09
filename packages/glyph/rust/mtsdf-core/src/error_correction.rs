@@ -79,6 +79,24 @@ pub(crate) const AGREEMENT_PLACEMENT_TEXELS: f32 = 0.125;
 /// samples are the bits of one `u64`.
 const AGREEMENT_STEPS: usize = 8;
 
+/// Which samples of one cell are in the fill, which are farther from its boundary than the
+/// placement and which farther than the tolerance: scratch of [`agree_with_fill`], one per texel.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct CellSides {
+    fill: u64,
+    settled: u64,
+    deep: u64,
+}
+
+impl CellSides {
+    /// No measured cell reads so: a sample beyond the tolerance is beyond the placement.
+    const UNMEASURED: Self = Self {
+        fill: 0,
+        settled: 0,
+        deep: u64::MAX,
+    };
+}
+
 /// Make the filtered median agree with the fill, using the exact distance as the arbiter.
 ///
 /// Two colour-change corners closer than about two texels leave cells in which the median of the
@@ -110,8 +128,8 @@ const AGREEMENT_STEPS: usize = 8;
 /// wide beside a stroke, drawn by the channel that opens a hole in the stroke. Then the rewrite
 /// is taken that restores the most samples beyond `tolerance` and turns none that far from the
 /// boundary; the tip moves by less than the tolerance and the hole closes. Samples wrong beyond
-/// `tolerance` therefore only ever fall in number. `due` is scratch of at least one byte per
-/// texel. Returns the texel rewrites made.
+/// `tolerance` therefore only ever fall in number. `due` and `sides` are scratch of at least one entry
+/// per texel. Returns the texel rewrites made.
 pub(crate) fn agree_with_fill(
     rgba: &mut [u8],
     width: usize,
@@ -119,9 +137,11 @@ pub(crate) fn agree_with_fill(
     tolerance: f32,
     placement: f32,
     due: &mut [u8],
+    sides: &mut [CellSides],
     true_distance: impl Fn(f32, f32) -> f32,
 ) -> usize {
     let mut changed_texels = 0;
+    sides[..width * height].fill(CellSides::UNMEASURED);
     // One texel of normalized distance.
     let texel = tolerance / AGREEMENT_TOLERANCE_TEXELS;
     // The last round in which each cell has to be looked at: the first, and the one after any
@@ -210,12 +230,20 @@ pub(crate) fn agree_with_fill(
                 let mut deep = [0_u64; 9];
                 let mut wrong_before = [0_u64; 9];
                 for (slot, (cell_x, cell_y)) in around.clone().enumerate() {
-                    sample_cell(rgba, width, cell_x, cell_y, &mut |sample, _, u, v| {
-                        let truth = true_distance(u, v);
-                        fill[slot] |= u64::from(truth >= 0.5) << sample;
-                        settled[slot] |= u64::from((truth - 0.5).abs() > placement) << sample;
-                        deep[slot] |= u64::from((truth - 0.5).abs() > tolerance) << sample;
-                    });
+                    // Where the fill is does not depend on the field, and a cell is around up
+                    // to nine wrong cells in each of several rounds, so it is measured once.
+                    let known = &mut sides[cell_y * width + cell_x];
+                    if *known == CellSides::UNMEASURED {
+                        *known = CellSides::default();
+                        sample_cell(rgba, width, cell_x, cell_y, &mut |sample, _, u, v| {
+                            let truth = true_distance(u, v);
+                            known.fill |= u64::from(truth >= 0.5) << sample;
+                            known.settled |= u64::from((truth - 0.5).abs() > placement) << sample;
+                            known.deep |= u64::from((truth - 0.5).abs() > tolerance) << sample;
+                        });
+                    }
+                    (fill[slot], settled[slot], deep[slot]) =
+                        (known.fill, known.settled, known.deep);
                     wrong_before[slot] = median_inside(rgba, width, cell_x, cell_y) ^ fill[slot];
                 }
                 // Each texel and channel on its own, then all of them at once: the smallest
@@ -1089,7 +1117,18 @@ mod tests {
     #[test]
     fn channels_on_the_wrong_side_of_the_fill_take_the_true_distance() {
         let mut field = disagreeing_cell();
-        assert!(agree_with_fill(&mut field, 2, 2, 0.1, 0.05, &mut [0; 4], |_, _| 0.9) > 0);
+        assert!(
+            agree_with_fill(
+                &mut field,
+                2,
+                2,
+                0.1,
+                0.05,
+                &mut [0; 4],
+                &mut [CellSides::default(); 4],
+                |_, _| 0.9
+            ) > 0
+        );
         assert_eq!(median_inside(&field, 2, 0, 0), u64::MAX);
         // Alpha is the remedy and is never written.
         assert!(field.chunks_exact(4).all(|texel| texel[3] == 220));
@@ -1098,7 +1137,16 @@ mod tests {
     #[test]
     fn disagreement_within_the_tolerance_of_the_boundary_is_edge_placement() {
         let mut field = disagreeing_cell();
-        let changed = agree_with_fill(&mut field, 2, 2, 0.1, 0.05, &mut [0; 4], |_, _| 0.55);
+        let changed = agree_with_fill(
+            &mut field,
+            2,
+            2,
+            0.1,
+            0.05,
+            &mut [0; 4],
+            &mut [CellSides::default(); 4],
+            |_, _| 0.55,
+        );
         assert_eq!(changed, 0);
         assert_eq!(field, disagreeing_cell());
     }
@@ -1106,7 +1154,16 @@ mod tests {
     #[test]
     fn a_true_distance_that_sides_with_the_median_changes_nothing() {
         let mut field = disagreeing_cell();
-        let changed = agree_with_fill(&mut field, 2, 2, 0.1, 0.05, &mut [0; 4], |_, _| 0.1);
+        let changed = agree_with_fill(
+            &mut field,
+            2,
+            2,
+            0.1,
+            0.05,
+            &mut [0; 4],
+            &mut [CellSides::default(); 4],
+            |_, _| 0.1,
+        );
         assert_eq!(changed, 0);
         assert_eq!(field, disagreeing_cell());
     }
@@ -1128,11 +1185,31 @@ mod tests {
         // The fill is a stroke two samples wide, well inside.
         let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.9 } else { 0.1 };
         let mut corrected = field.clone();
-        agree_with_fill(&mut corrected, 2, 2, 0.1, 0.05, &mut [0; 4], stroke);
+        agree_with_fill(
+            &mut corrected,
+            2,
+            2,
+            0.1,
+            0.05,
+            &mut [0; 4],
+            &mut [CellSides::default(); 4],
+            stroke,
+        );
         let fill = fill_of(&field, 2, 0, stroke);
         assert_eq!(median_inside(&corrected, 2, 0, 0) & fill, fill);
         // Without the stroke the same rewrite erases nothing and is kept.
-        assert!(agree_with_fill(&mut corrected, 2, 2, 0.1, 0.05, &mut [0; 4], |_, _| 0.1) > 0);
+        assert!(
+            agree_with_fill(
+                &mut corrected,
+                2,
+                2,
+                0.1,
+                0.05,
+                &mut [0; 4],
+                &mut [CellSides::default(); 4],
+                |_, _| 0.1
+            ) > 0
+        );
         assert_eq!(median_inside(&corrected, 2, 0, 0), 0);
     }
 
@@ -1143,7 +1220,18 @@ mod tests {
         // the wrongly drawn cell is the defect.
         let mut field = [[200, 200, 200, 20]; 4].concat();
         let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.52 } else { 0.1 };
-        assert!(agree_with_fill(&mut field, 2, 2, 0.1, 0.05, &mut [0; 4], stroke) > 0);
+        assert!(
+            agree_with_fill(
+                &mut field,
+                2,
+                2,
+                0.1,
+                0.05,
+                &mut [0; 4],
+                &mut [CellSides::default(); 4],
+                stroke
+            ) > 0
+        );
         assert_eq!(median_inside(&field, 2, 0, 0), 0);
     }
 
@@ -1158,7 +1246,16 @@ mod tests {
         // most of which are outside the fill and were drawn so.
         let sliver = |u: f32, _: f32| if u < 0.7 { 0.9 } else { 0.1 };
         let mut corrected = field.clone();
-        agree_with_fill(&mut corrected, 3, 2, 0.1, 0.05, &mut [0; 6], sliver);
+        agree_with_fill(
+            &mut corrected,
+            3,
+            2,
+            0.1,
+            0.05,
+            &mut [0; 6],
+            &mut [CellSides::default(); 6],
+            sliver,
+        );
         for x in 0..2 {
             let fill = fill_of(&field, 3, x, sliver);
             let before = median_inside(&field, 3, x, 0) ^ fill;
@@ -1166,7 +1263,18 @@ mod tests {
             assert_eq!(after & !before, 0, "cell {x}");
         }
         // With the fill everywhere the alpha rewrite spoils nothing and is kept.
-        assert!(agree_with_fill(&mut corrected, 3, 2, 0.1, 0.05, &mut [0; 6], |_, _| 0.9) > 0);
+        assert!(
+            agree_with_fill(
+                &mut corrected,
+                3,
+                2,
+                0.1,
+                0.05,
+                &mut [0; 6],
+                &mut [CellSides::default(); 6],
+                |_, _| 0.9
+            ) > 0
+        );
         assert_eq!(median_inside(&corrected, 3, 0, 0), u64::MAX);
     }
 
