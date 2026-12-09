@@ -79,26 +79,38 @@ pub(crate) const AGREEMENT_PLACEMENT_TEXELS: f32 = 0.125;
 /// samples are the bits of one `u64`.
 const AGREEMENT_STEPS: usize = 8;
 
-/// Make the filtered median agree with the fill, using the true distance as the arbiter.
+/// Make the filtered median agree with the fill, using the exact distance as the arbiter.
 ///
 /// Two colour-change corners closer than about two texels leave cells in which the median of the
 /// filtered channels is on the wrong side of 0.5: each corner's texels hold a different channel
 /// that follows an edge past its corner, and between them two channels are wrong at once. Corner
 /// protection keeps the interpolation check away from exactly those texels.
 ///
-/// `true_distance` is the exact normalized distance at a texel-space point. Wherever the filtered
-/// median is on the other side of 0.5 from it, farther than `tolerance` (normalized) from the
-/// boundary, and the filtered true distance in alpha is on the right side, the channels on the
-/// wrong side take alpha in the texels of the cell.
+/// `true_distance` is the exact normalized distance at a texel-space point. A sample is wrong
+/// when the filtered median is on the other side of 0.5 from it, farther than `tolerance`
+/// (normalized) from the boundary. Where the true distance in alpha runs straight across a cell
+/// only the samples at which the median disagrees with it are measured. Where it bends (a
+/// corner, a stroke or a gap inside the cell) it can be wrong itself, so every sample is
+/// measured that no texel of the cell settles: the distance changes by at most the distance
+/// moved, so a texel farther from the boundary than from a sample fixes that sample's side.
 ///
-/// Alpha rounds what the channels keep sharp, so a rewrite can cost a corner or a thin stroke in
-/// the cells around it. One is kept only when, among the samples of those cells farther than
-/// `placement` (normalized) from the boundary, none that was on the right side of the fill is on
-/// the wrong side after it; the wrongly signed area away from the boundary therefore only ever
-/// falls. Nearer the boundary a sample may change sides only beside one on its own side of the
-/// fill that is still drawn there, so an edge moves by a sample but a stroke or a gap a sample
-/// wide is not erased. Of one channel in one texel and all of them together, the rewrite that
-/// restores the most samples is taken each round. `due` is scratch of at least one byte per
+/// A wrong cell is rewritten in the channels that are wrong there: first with alpha, one channel
+/// of one texel and then all of them; where no such rewrite helps, with a fitted value in one
+/// channel of one texel (the texel's median, the value mirrored about the boundary, or a level
+/// just to either side of it) or in all of a texel's wrong channels (a level one or two texels
+/// to either side). A rewrite can cost a corner or a thin stroke in the cells around it. One is
+/// kept when, among the samples of those cells farther than `placement` (normalized) from the
+/// boundary, none that was on the right side of the fill is on the wrong side after it. Nearer
+/// the boundary a sample may change sides only beside one on its own side of the fill that is
+/// still drawn there, so an edge moves by a sample but a stroke or a gap a sample wide is not
+/// erased. The rewrite that restores the most samples is taken each round.
+///
+/// Where no rewrite passes that, the cell still holds samples wrong beyond `tolerance`, and
+/// what stands in the way is nearer the boundary than that: the tip of a notch under a texel
+/// wide beside a stroke, drawn by the channel that opens a hole in the stroke. Then the rewrite
+/// is taken that restores the most samples beyond `tolerance` and turns none that far from the
+/// boundary; the tip moves by less than the tolerance and the hole closes. Samples wrong beyond
+/// `tolerance` therefore only ever fall in number. `due` is scratch of at least one byte per
 /// texel. Returns the texel rewrites made.
 pub(crate) fn agree_with_fill(
     rgba: &mut [u8],
@@ -110,6 +122,8 @@ pub(crate) fn agree_with_fill(
     true_distance: impl Fn(f32, f32) -> f32,
 ) -> usize {
     let mut changed_texels = 0;
+    // One texel of normalized distance.
+    let texel = tolerance / AGREEMENT_TOLERANCE_TEXELS;
     // The last round in which each cell has to be looked at: the first, and the one after any
     // rewrite within two cells, which is as far as a rewrite changes what a cell may do.
     due[..width * height].fill(1);
@@ -135,30 +149,55 @@ pub(crate) fn agree_with_fill(
                 if low >= 128 || high < 128 {
                     continue;
                 }
+                // The filtered true distance is exact where the boundary is one straight edge:
+                // there it rises by a texel's worth per texel and has no twist across the cell.
+                // Only where it does not (a corner, a stroke or a gap inside the cell) can it
+                // be wrong itself, and only there is every sample checked against the exact
+                // distance; elsewhere, only samples where the median disagrees with it.
+                let alpha = corners.map(|offset| f32::from(rgba[offset + 3]) / 255.0);
+                let across = (alpha[1] - alpha[0] + alpha[3] - alpha[2]) * 0.5;
+                let down = (alpha[2] - alpha[0] + alpha[3] - alpha[1]) * 0.5;
+                let twist = (alpha[0] + alpha[3] - alpha[1] - alpha[2]).abs();
+                let bent =
+                    twist > 0.25 * texel || across * across + down * down < 0.64 * texel * texel;
                 let mut wrong = [false; 3];
-                sample_cell(rgba, width, x, y, &mut |_, lanes, u, v| {
-                    let inside = lanes[3] >= 0.5;
-                    if (filtered_median(lanes) >= 0.5) == inside {
-                        return;
+                sample_cell(rgba, width, x, y, &mut |sample, lanes, u, v| {
+                    let drawn = filtered_median(lanes) >= 0.5;
+                    if !bent {
+                        if drawn == (lanes[3] >= 0.5) {
+                            return;
+                        }
+                    } else {
+                        // The distance changes by at most the distance moved, so a texel
+                        // farther from the boundary than it is from this sample settles the
+                        // sample's side without measuring it.
+                        let fx = ((sample % AGREEMENT_STEPS) as f32 + 0.5) / AGREEMENT_STEPS as f32;
+                        let fy = ((sample / AGREEMENT_STEPS) as f32 + 0.5) / AGREEMENT_STEPS as f32;
+                        let settled = (0..4).any(|corner| {
+                            let (dx, dy) = (fx - (corner % 2) as f32, fy - (corner / 2) as f32);
+                            let depth = (alpha[corner] - 0.5) / texel;
+                            (depth > 0.0) == drawn && depth * depth > dx * dx + dy * dy + 0.125
+                        });
+                        if settled {
+                            return;
+                        }
                     }
                     let truth = true_distance(u, v);
-                    // The filtered true distance is the remedy, so it has to be right here.
-                    if (truth >= 0.5) != inside || (truth - 0.5).abs() <= tolerance {
+                    let inside = truth >= 0.5;
+                    if (filtered_median(lanes) >= 0.5) == inside || (truth - 0.5).abs() <= tolerance
+                    {
                         return;
                     }
                     for lane in 0..3 {
                         wrong[lane] |= (lanes[lane] >= 0.5) != inside;
                     }
                 });
+                if wrong == [false; 3] {
+                    continue;
+                }
                 let rewrites = |rgba: &[u8], offset: usize, lane: usize| {
                     wrong[lane] && rgba[offset + lane] != rgba[offset + 3]
                 };
-                if !corners
-                    .iter()
-                    .any(|&offset| (0..3).any(|lane| rewrites(rgba, offset, lane)))
-                {
-                    continue;
-                }
 
                 // The cells that share a texel with this one; in each, where the fill is and
                 // which samples are away from its boundary.
@@ -168,12 +207,14 @@ pub(crate) fn agree_with_fill(
                 });
                 let mut fill = [0_u64; 9];
                 let mut settled = [0_u64; 9];
+                let mut deep = [0_u64; 9];
                 let mut wrong_before = [0_u64; 9];
                 for (slot, (cell_x, cell_y)) in around.clone().enumerate() {
                     sample_cell(rgba, width, cell_x, cell_y, &mut |sample, _, u, v| {
                         let truth = true_distance(u, v);
                         fill[slot] |= u64::from(truth >= 0.5) << sample;
                         settled[slot] |= u64::from((truth - 0.5).abs() > placement) << sample;
+                        deep[slot] |= u64::from((truth - 0.5).abs() > tolerance) << sample;
                     });
                     wrong_before[slot] = median_inside(rgba, width, cell_x, cell_y) ^ fill[slot];
                 }
@@ -183,20 +224,56 @@ pub(crate) fn agree_with_fill(
                 let all = (0..12)
                     .filter(|slot| rewrites(rgba, corners[slot / 3], slot % 3))
                     .fold(0_u16, |mask, slot| mask | 1 << slot);
-                let apply = |rgba: &mut [u8], mask: u16| {
+                // A candidate writes `value` to the slots of `mask`; value 0 stands for the texel's
+                // own alpha. Alpha first, since it is the true distance; then, for each wrong
+                // channel of each texel, the texel's median, the value mirrored about the
+                // boundary, and a level just to either side of it.
+                let apply = |rgba: &mut [u8], (mask, value): (u16, u8)| {
                     for slot in (0..12).filter(|slot| mask >> slot & 1 == 1) {
                         let offset = corners[slot / 3];
-                        rgba[offset + slot % 3] = rgba[offset + 3];
+                        rgba[offset + slot % 3] = if value == 0 { rgba[offset + 3] } else { value };
                     }
                 };
-                let (mut best, mut most) = (0_u16, 0_u32);
-                for candidate in (0..12).map(|slot| all & 1 << slot).chain([all]) {
-                    if candidate == 0 {
+                let singles = (0..12).filter(|slot| wrong[slot % 3]).flat_map(|slot| {
+                    let [red, green, blue] = kept[slot / 3];
+                    let median = red.min(green).max(red.max(green).min(blue));
+                    let own = kept[slot / 3][slot % 3];
+                    [median.max(1), (255 - own).max(1), 96, 160].map(|value| (1_u16 << slot, value))
+                });
+                // A feature about a texel across that lies between the texel centres is in no
+                // channel, alpha included; only a texel's wrong channels raised or lowered
+                // together draw it.
+                let lanes = (0..3).fold(0_u16, |mask, lane| mask | u16::from(wrong[lane]) << lane);
+                let wholes = (0..4).flat_map(|texel| {
+                    [160, 96, 192, 64].map(move |value| (lanes << (texel * 3), value))
+                });
+                let (mut best, mut most) = ((0_u16, 0_u8), 0_u32);
+                // The rewrite to fall back on: the one that restores the most samples deeper
+                // than the tolerance and turns none that deep, at the least cost nearer the
+                // boundary.
+                let (mut trade, mut gain, mut price) = ((0_u16, 0_u8), 0_u32, 0_u32);
+                // Alpha is the true distance, so it is tried first and a fitted value only where
+                // no alpha rewrite helps.
+                let alphas = (0..12).map(|slot| (all & 1 << slot, 0)).chain([(all, 0)]);
+                for candidate in alphas.chain(singles).chain(wholes) {
+                    if candidate.0 == 0 || candidate.1 != 0 && most > 0 && best.1 == 0 {
                         continue;
                     }
+                    // A fitted value is in one texel and changes only the cells around it.
+                    let texel_at = (candidate.1 != 0).then(|| {
+                        let slot = candidate.0.trailing_zeros() as usize / 3;
+                        (x + slot % 2, y + slot / 2)
+                    });
                     apply(rgba, candidate);
                     let (mut spoiled, mut restored) = (false, 0);
+                    let (mut sunk, mut gained, mut cost) = (false, 0, 0);
                     for (slot, (cell_x, cell_y)) in around.clone().enumerate() {
+                        if texel_at.is_some_and(|(texel_x, texel_y)| {
+                            !(cell_x == texel_x || cell_x + 1 == texel_x)
+                                || !(cell_y == texel_y || cell_y + 1 == texel_y)
+                        }) {
+                            continue;
+                        }
                         let wrong_after = median_inside(rgba, width, cell_x, cell_y) ^ fill[slot];
                         let turned = wrong_after & !wrong_before[slot];
                         // Next to the boundary a sample may change sides only beside one on its
@@ -209,6 +286,9 @@ pub(crate) fn agree_with_fill(
                             || turned & !fill[slot] & !kept_outside != 0;
                         restored +=
                             (wrong_before[slot] & !wrong_after & settled[slot]).count_ones();
+                        sunk |= turned & deep[slot] != 0;
+                        gained += (wrong_before[slot] & !wrong_after & deep[slot]).count_ones();
+                        cost += turned.count_ones();
                     }
                     for (offset, lanes) in corners.into_iter().zip(kept) {
                         rgba[offset..offset + 3].copy_from_slice(&lanes);
@@ -216,11 +296,21 @@ pub(crate) fn agree_with_fill(
                     if !spoiled && restored > most {
                         (best, most) = (candidate, restored);
                     }
+                    if !sunk && (gained > gain || gained == gain && gained > 0 && cost < price) {
+                        (trade, gain, price) = (candidate, gained, cost);
+                    }
+                }
+                // Two corners inside two texels can leave no rewrite that costs nothing: the
+                // channel that draws the tip of a notch on one side of a texel is the one that
+                // opens a hole in the stroke on its other side. The hole is the defect; the tip
+                // is under the tolerance and moves.
+                if most == 0 && gain > 0 {
+                    (best, most) = (trade, gain);
                 }
                 if most > 0 {
                     apply(rgba, best);
                     changed_texels += (0..4)
-                        .filter(|texel| best >> (texel * 3) & 0b111 != 0)
+                        .filter(|texel| best.0 >> (texel * 3) & 0b111 != 0)
                         .count();
                     changed = true;
                     for near_y in y.saturating_sub(2)..(y + 3).min(height) {
@@ -1021,26 +1111,44 @@ mod tests {
         assert_eq!(field, disagreeing_cell());
     }
 
+    /// The samples of cell `(x, y)` that `truth` puts inside, one bit each.
+    fn fill_of(field: &[u8], width: usize, x: usize, truth: impl Fn(f32, f32) -> f32) -> u64 {
+        let mut fill = 0;
+        sample_cell(field, width, x, 0, &mut |sample, _, u, v| {
+            fill |= u64::from(truth(u, v) >= 0.5) << sample;
+        });
+        fill
+    }
+
     #[test]
-    fn a_rewrite_that_erases_a_stroke_beside_the_boundary_is_refused() {
+    fn a_stroke_beyond_the_tolerance_is_never_erased() {
         // Drawn inside throughout, outside by alpha. Only all three channels together move
         // the median, and they move it everywhere.
         let field = [[200, 200, 200, 20]; 4].concat();
-        // The fill is a stroke two samples wide, every sample of it beside the boundary.
-        let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.52 } else { 0.1 };
+        // The fill is a stroke two samples wide, well inside.
+        let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.9 } else { 0.1 };
         let mut corrected = field.clone();
-        assert_eq!(
-            agree_with_fill(&mut corrected, 2, 2, 0.1, 0.05, &mut [0; 4], stroke),
-            0
-        );
-        assert_eq!(corrected, field);
+        agree_with_fill(&mut corrected, 2, 2, 0.1, 0.05, &mut [0; 4], stroke);
+        let fill = fill_of(&field, 2, 0, stroke);
+        assert_eq!(median_inside(&corrected, 2, 0, 0) & fill, fill);
         // Without the stroke the same rewrite erases nothing and is kept.
         assert!(agree_with_fill(&mut corrected, 2, 2, 0.1, 0.05, &mut [0; 4], |_, _| 0.1) > 0);
         assert_eq!(median_inside(&corrected, 2, 0, 0), 0);
     }
 
     #[test]
-    fn a_rewrite_that_puts_settled_samples_on_the_wrong_side_is_refused() {
+    fn a_stroke_under_the_tolerance_gives_way_to_a_hole_beyond_it() {
+        // The same field; the stroke is now nearer the boundary than the tolerance, and the rest
+        // of the cell is drawn inside far outside the fill. No rewrite keeps the stroke, and
+        // the wrongly drawn cell is the defect.
+        let mut field = [[200, 200, 200, 20]; 4].concat();
+        let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.52 } else { 0.1 };
+        assert!(agree_with_fill(&mut field, 2, 2, 0.1, 0.05, &mut [0; 4], stroke) > 0);
+        assert_eq!(median_inside(&field, 2, 0, 0), 0);
+    }
+
+    #[test]
+    fn a_rewrite_never_puts_samples_beyond_the_tolerance_on_the_wrong_side() {
         // Three texels by two, inside by alpha throughout. Red and green cross 0.5 in the left
         // cell and fall away in the right one; blue is inside, so the median follows them.
         let column = |value: u8| [value, value, 220, 220];
@@ -1050,12 +1158,14 @@ mod tests {
         // most of which are outside the fill and were drawn so.
         let sliver = |u: f32, _: f32| if u < 0.7 { 0.9 } else { 0.1 };
         let mut corrected = field.clone();
-        assert_eq!(
-            agree_with_fill(&mut corrected, 3, 2, 0.1, 0.05, &mut [0; 6], sliver),
-            0
-        );
-        assert_eq!(corrected, field);
-        // With the fill everywhere the same rewrite spoils nothing and is kept.
+        agree_with_fill(&mut corrected, 3, 2, 0.1, 0.05, &mut [0; 6], sliver);
+        for x in 0..2 {
+            let fill = fill_of(&field, 3, x, sliver);
+            let before = median_inside(&field, 3, x, 0) ^ fill;
+            let after = median_inside(&corrected, 3, x, 0) ^ fill;
+            assert_eq!(after & !before, 0, "cell {x}");
+        }
+        // With the fill everywhere the alpha rewrite spoils nothing and is kept.
         assert!(agree_with_fill(&mut corrected, 3, 2, 0.1, 0.05, &mut [0; 6], |_, _| 0.9) > 0);
         assert_eq!(median_inside(&corrected, 3, 0, 0), u64::MAX);
     }

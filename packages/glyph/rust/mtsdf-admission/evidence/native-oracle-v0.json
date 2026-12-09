@@ -164,7 +164,7 @@
       ],
       "shapeDescription": "{ 100, 100; 900, 900; 100, 900; 900, 100; # } ",
       "overlaps": true,
-      "candidateSha256": "5b148f89e4f6ae77a1da401529d397daf2e5a2a70361748c941bf9911d77255c",
+      "candidateSha256": "75c4dac5607a19629c20331fce35822049cb47ef68c79ae97dbc58890c531216",
       "groundTruth": {
         "median": {
           "regions": 0,
