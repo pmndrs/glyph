@@ -75,11 +75,14 @@ test('split Slug bits evaluate a material-warped coordinate exactly once', () =>
   assert.equal((coverage.gl?.fragment?.material ?? '').match(/glyphSlugCoverageAt\(/gu)?.length, 1);
 });
 
-test('generated Slug helpers read their u32 words through the bit-supplied byte loaders', () => {
+test('generated Slug helpers rebuild their u32 words from the samplers PixiJS 3D defines', () => {
   for (const source of [slugWgsl, slugFragmentGlsl]) {
-    assert.match(source, /glyphSlugLoadHeader\(_coords\)/);
-    assert.match(source, /glyphSlugLoadBandCurve\(_coords\)/);
+    assert.match(source, /sampleGlyphSlugHeadersDirect\(uv\)/);
+    assert.match(source, /sampleGlyphSlugBandCurvesDirect\(uv\)/);
+    assert.match(source, /\/ GLYPH_SLUG_HEADER_SIZE\)/);
+    assert.match(source, /\/ GLYPH_SLUG_BAND_CURVE_SIZE\)/);
     assert.match(source, /GLYPH_SLUG_HEADER_WIDTH/);
+    assert.match(source, /\(\(\(bytes\.x \| \(bytes\.y << 8u\)\) \| \(bytes\.z << 16u\)\) \| \(bytes\.w << 24u\)\)/);
     // Half floats are decoded arithmetically on both backends; WebGL2 has no unpack2x16float spelling.
     assert.doesNotMatch(source, /(?<![A-Za-z_])unpack2x16float\(/);
   }
@@ -92,13 +95,35 @@ test('generated Slug helpers read their u32 words through the bit-supplied byte 
     /float glyphSlugRender\(uvec4 starts, uvec2 counts, vec4 bandTransform, vec2 renderCoordinate\)/,
   );
   const bit = createTestSlugBit();
-  assert.match(bit.gpu?.header ?? '', /const GLYPH_SLUG_HEADER_WIDTH: u32 = 8u;/);
-  assert.match(bit.gl?.fragment?.header ?? '', /const uint GLYPH_SLUG_HEADER_WIDTH = 8u;/);
-  assert.match(bit.gpu?.header ?? '', /bytes\.x \| \(bytes\.y << 8u\) \| \(bytes\.z << 16u\) \| \(bytes\.w << 24u\)/);
-  assert.match(
-    bit.gl?.fragment?.header ?? '',
-    /bytes\.x \| \(bytes\.y << 8u\) \| \(bytes\.z << 16u\) \| \(bytes\.w << 24u\)/,
-  );
+  const wgslHeader = bit.gpu?.header ?? '';
+  const glslHeader = bit.gl?.fragment?.header ?? '';
+  assert.match(wgslHeader, /const GLYPH_SLUG_HEADER_WIDTH: u32 = 8u;/);
+  assert.match(wgslHeader, /const GLYPH_SLUG_HEADER_SIZE: vec2<f32> = vec2<f32>\(8\.0, 4\.0\);/);
+  assert.match(wgslHeader, /const GLYPH_SLUG_BAND_CURVE_SIZE: vec2<f32> = vec2<f32>\(3072\.0, 1\.0\);/);
+  assert.match(glslHeader, /const uint GLYPH_SLUG_HEADER_WIDTH = 8u;/);
+  assert.match(glslHeader, /const vec2 GLYPH_SLUG_HEADER_SIZE = vec2\(8\.0, 4\.0\);/);
+  assert.match(glslHeader, /const vec2 GLYPH_SLUG_BAND_CURVE_SIZE = vec2\(3072\.0, 1\.0\);/);
+  // PixiJS 3D emits the header before its texture getters, so GLSL declares them first.
+  assert.match(glslHeader, /^vec4 sampleGlyphSlugHeadersDirect\(vec2 uv\);$/m);
+  assert.match(glslHeader, /^vec4 sampleGlyphSlugBandCurvesDirect\(vec2 uv\);$/m);
+});
+
+test('no generated shader defines a PixiJS 3D texture sampler', async () => {
+  // The generator resolves stand-ins for `sample<Texture>Direct` first and discards them, so the generated source calls
+  // PixiJS 3D's samplers by name. A definition here would collide with PixiJS 3D's own, and in GLSL it would be WGSL.
+  const generated = await import(new URL('../../dist/pixi3d/generated/shaders.js', import.meta.url).href);
+  const { setup } = createTestSlugBits();
+  const sources = [
+    ...Object.entries(generated),
+    ['Slug WGSL header', setup.gpu?.header],
+    ['Slug GLSL header', setup.gl?.fragment?.header],
+  ];
+  assert.ok(sources.length > 2);
+  for (const [name, source] of sources) {
+    assert.equal(typeof source, 'string', name);
+    assert.doesNotMatch(source, /\bfn\s+sample\w*Direct\s*\(/u, name);
+    assert.doesNotMatch(source, /\bsample\w*Direct\s*\([^)]*\)\s*(?:->\s*\w+\s*)?\{/u, name);
+  }
 });
 
 function createTestSlugBit() {

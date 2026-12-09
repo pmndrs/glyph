@@ -1,4 +1,4 @@
-import tgpu, { d } from 'typegpu';
+import tgpu, { d, std } from 'typegpu';
 
 import {
   SlugShaderGlyph,
@@ -11,29 +11,59 @@ import {
 } from '@pmndrs/glyph/shaders/typegpu';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH } from '@pmndrs/glyph/core';
 
-// Pixi3D material textures are float-sampled, so the bit supplies the u32 words from byte-exact rgba8unorm texels.
-const headerTexel = tgpu['~unstable'].rawCodeSnippet('glyphSlugLoadHeader(_coords)', d.vec4u, 'runtime', false);
-const bandCurveTexel = tgpu['~unstable'].rawCodeSnippet('glyphSlugLoadBandCurve(_coords)', d.vec4u, 'runtime', false);
+import { SLUG_BAND_CURVE_TEXELS } from '../../dist/pixi3d/internal/resource.js';
 
-function loadHeader(_coords) {
-  'use gpu';
-  return d.vec4u(headerTexel.$);
-}
-
-function loadBandCurve(_coords) {
-  'use gpu';
-  return d.vec4u(bandCurveTexel.$);
-}
-
-// The bit declares the header width per page, so the shader names its constant instead of a value.
+// The bit declares each page's sizes, so the shader names its constants instead of values.
 const headerWidth = tgpu['~unstable'].rawCodeSnippet('GLYPH_SLUG_HEADER_WIDTH', d.u32, 'constant', false);
+const headerSize = tgpu['~unstable'].rawCodeSnippet('GLYPH_SLUG_HEADER_SIZE', d.vec2f, 'constant', false);
+const bandCurveSize = tgpu['~unstable'].rawCodeSnippet('GLYPH_SLUG_BAND_CURVE_SIZE', d.vec2f, 'constant', false);
+
+// PixiJS 3D defines `sample<Texture>Direct(uv)` for every texture a bit lists. These stand in for the bit's two: the
+// generator resolves them first and discards that output, so the generated shaders call them by name and never define
+// them. The stub body is WGSL even in GLSL output, which is one more reason it must never be emitted.
+export const textureSamplers = [
+  tgpu.fn([d.vec2f], d.vec4f)('(uv) {}').$name('sampleGlyphSlugHeadersDirect'),
+  tgpu.fn([d.vec2f], d.vec4f)('(uv) {}').$name('sampleGlyphSlugBandCurvesDirect'),
+];
+const [sampleHeaders, sampleBandCurves] = textureSamplers;
+
+// Material textures are float-sampled, so each u32 word is rebuilt from the bytes of one nearest-sampled rgba8unorm
+// texel.
+function glyphSlugWord(texel) {
+  'use gpu';
+  const bytes = d.vec4u(std.floor(texel.mul(255).add(0.5)));
+  return bytes.x | (bytes.y << d.u32(8)) | (bytes.z << d.u32(16)) | (bytes.w << d.u32(24));
+}
+
+function glyphSlugLoadHeader(coords) {
+  'use gpu';
+  const uv = d.vec2f(coords).add(0.5).div(headerSize.$);
+  return d.vec4u(glyphSlugWord(sampleHeaders(uv)), 0, 0, 0);
+}
+
+function glyphSlugBandCurveWord(column, row) {
+  'use gpu';
+  const uv = d.vec2f(d.f32(column), d.f32(row)).add(0.5).div(bandCurveSize.$);
+  return glyphSlugWord(sampleBandCurves(uv));
+}
+
+function glyphSlugLoadBandCurve(coords) {
+  'use gpu';
+  const column = coords.x * SLUG_BAND_CURVE_TEXELS;
+  return d.vec4u(
+    glyphSlugBandCurveWord(column, coords.y),
+    glyphSlugBandCurveWord(column + 1, coords.y),
+    glyphSlugBandCurveWord(column + 2, coords.y),
+    0,
+  );
+}
 
 const specializedSlugRender = tgpu
   .fn(slugRenderWithOptions)
   .with(slugHeaderWidthAccessor, headerWidth)
   .with(slugBandCurveWidthAccessor, d.u32(SLUG_RESIDENT_BAND_CURVE_WIDTH))
-  .with(slugHeaderTexelSlot, loadHeader)
-  .with(slugBandCurveTexelSlot, loadBandCurve);
+  .with(slugHeaderTexelSlot, glyphSlugLoadHeader)
+  .with(slugBandCurveTexelSlot, glyphSlugLoadBandCurve);
 
 /** Nonzero-winding coverage of one Slug glyph from its table row: starts, band counts, band transform. */
 function renderSlug(starts, counts, bandTransform, renderCoordinate) {
