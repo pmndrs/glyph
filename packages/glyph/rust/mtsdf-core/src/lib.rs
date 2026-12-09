@@ -210,7 +210,7 @@ impl MtsdfGenerator {
         let mut sink = OutlineSink::new(&mut self.scratch.input, self.limits.max_edges);
         source.emit(&mut sink).map_err(ReadOutlineError::Source)?;
         sink.finish().map_err(map_build_failure)?;
-        trace_fill_boundary(
+        let traced = trace_fill_boundary(
             &mut self.scratch.input,
             &mut self.scratch.crossing,
             units_per_em,
@@ -241,6 +241,7 @@ impl MtsdfGenerator {
             generator: self,
             bounds,
             units_per_em,
+            traced,
         })
     }
 }
@@ -259,11 +260,19 @@ pub struct GlyphOutline<'generator> {
     generator: &'generator mut MtsdfGenerator,
     bounds: Bounds,
     units_per_em: f32,
+    traced: bool,
 }
 
 impl GlyphOutline<'_> {
     pub fn bounds(&self) -> Bounds {
         self.bounds
+    }
+
+    /// Whether the field is measured from the boundary of the outline's fill. It is not when
+    /// the outline's contours overlap or cross in a way that could not be followed: the field
+    /// is then measured from the outline as drawn, and what lies inside the fill shows in it.
+    pub fn bounds_its_fill(&self) -> bool {
+        self.traced
     }
 
     pub fn units_per_em(&self) -> f32 {
@@ -960,6 +969,52 @@ mod tests {
         assert!((narrowest - 0.4).abs() < 0.01, "{narrowest}");
         // Baked two and a half times larger the bar is a texel thick and is drawn.
         assert_eq!(unresolved(&hairline, 80), None);
+    }
+
+    /// Two contours along quadratics between the same ends whose controls are a thousandth
+    /// of a unit apart: they overlap, and are nowhere far enough apart to be followed.
+    struct CurvesAHairApart;
+
+    impl OutlineSource for CurvesAHairApart {
+        type Error = Infallible;
+
+        fn units_per_em(&self) -> f32 {
+            1_000.0
+        }
+
+        fn bounds(&self) -> Bounds {
+            Bounds::new(0.0, 0.0, 600.0, 400.0)
+        }
+
+        fn emit(&self, sink: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
+            sink.move_to(0.0, 0.0);
+            sink.quad_to(400.0, 0.0, 400.0, 400.0);
+            sink.line_to(0.0, 400.0);
+            sink.close();
+            sink.move_to(0.0, 0.0);
+            sink.quad_to(400.0, 0.001, 400.0, 400.0);
+            sink.line_to(600.0, 400.0);
+            sink.line_to(600.0, 0.0);
+            sink.close();
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_outline_whose_overlap_cannot_be_followed_says_so() {
+        let mut generator = MtsdfGenerator::default();
+        assert!(
+            generator
+                .read_outline(&Square)
+                .expect("square")
+                .bounds_its_fill()
+        );
+        assert!(
+            !generator
+                .read_outline(&CurvesAHairApart)
+                .expect("outline")
+                .bounds_its_fill()
+        );
     }
 
     #[test]

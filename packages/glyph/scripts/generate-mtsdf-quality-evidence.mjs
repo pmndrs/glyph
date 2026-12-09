@@ -84,6 +84,8 @@ const FILL_CEILINGS = [
   'lostMaxExtentTexels',
   // Glyphs the baker's thin-feature warning names.
   'thinGlyphs',
+  // Glyphs whose overlap the generator could not follow, baked from the outline as drawn.
+  'untracedGlyphs',
 ];
 
 await verifyFillCorpus();
@@ -184,7 +186,7 @@ async function verifyFillCorpus() {
     `${fonts
       .map(
         (font) =>
-          `${font.font}: ${font.glyphs} glyphs, ${font.defectiveGlyphs} defective (${font.areaTexels} texels², extent ${font.maxExtentTexels}), ${font.distanceDefectiveGlyphs} with distance error (max ${font.maxDistanceErrorTexels} texels), ${font.clippedGlyphs} clipped, ${font.lostGlyphs} losing thin features (${font.lostAreaTexels} texels², extent ${font.lostMaxExtentTexels}), ${font.thinGlyphs} the baker warns about`,
+          `${font.font}: ${font.glyphs} glyphs, ${font.defectiveGlyphs} defective (${font.areaTexels} texels², extent ${font.maxExtentTexels}), ${font.distanceDefectiveGlyphs} with distance error (max ${font.maxDistanceErrorTexels} texels), ${font.clippedGlyphs} clipped, ${font.lostGlyphs} losing thin features (${font.lostAreaTexels} texels², extent ${font.lostMaxExtentTexels}), ${font.thinGlyphs} the baker warns about, ${font.untracedGlyphs} not traced`,
       )
       .join('\n')}\n`,
   );

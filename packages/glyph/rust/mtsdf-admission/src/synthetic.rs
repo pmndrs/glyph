@@ -312,6 +312,13 @@ pub fn synthetic_outlines() -> &'static [SyntheticOutline] {
 }
 
 impl SyntheticOutline {
+    /// Whether the generator followed the outline to the boundary of its fill.
+    pub fn bounds_its_fill(&self) -> bool {
+        MtsdfGenerator::default()
+            .read_outline(self)
+            .is_ok_and(|outline| outline.bounds_its_fill())
+    }
+
     /// The field the baker's default framing generates, measured against the outline's fill.
     pub fn agreement(&self) -> Option<Agreement> {
         let framing = GlyphFraming::new(self.bounds(), self.units_per_em, EM_SIZE, PIXEL_RANGE)?;

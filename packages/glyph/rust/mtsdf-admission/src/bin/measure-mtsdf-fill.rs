@@ -57,7 +57,7 @@ fn run() -> Result<(), String> {
     }
 
     println!(
-        "font\tglyphs\tdefectiveGlyphs\tareaTexels\tmaxExtentTexels\talphaDefectiveGlyphs\talphaAreaTexels\talphaMaxExtentTexels\tdistanceDefectiveGlyphs\tmaxDistanceErrorTexels\tclippedGlyphs\trejectedGlyphs\tlostGlyphs\tlostAreaTexels\tlostMaxExtentTexels\tthinGlyphs\tnarrowestTexels"
+        "font\tglyphs\tdefectiveGlyphs\tareaTexels\tmaxExtentTexels\talphaDefectiveGlyphs\talphaAreaTexels\talphaMaxExtentTexels\tdistanceDefectiveGlyphs\tmaxDistanceErrorTexels\tclippedGlyphs\trejectedGlyphs\tlostGlyphs\tlostAreaTexels\tlostMaxExtentTexels\tthinGlyphs\tnarrowestTexels\tuntracedGlyphs"
     );
     if synthetic {
         report("synthetic", &measure_synthetic(), list_glyphs);
@@ -77,7 +77,7 @@ fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, li
     let alpha_defective = |agreement: &&Agreement| agreement.alpha.regions > 0;
     let measured = || glyphs.iter().map(|(_, measured)| &measured.agreement);
     println!(
-        "{name}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{}\t{rejected}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}",
+        "{name}\t{}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{}\t{rejected}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{}",
         glyphs.len(),
         measured().filter(defective).count(),
         measured()
@@ -107,16 +107,21 @@ fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, li
             .max(agreement.lost.extent)),
         thin().count(),
         thin().fold(1.0_f32, f32::min),
+        glyphs
+            .iter()
+            .filter(|(_, measured)| !measured.traced)
+            .count(),
     );
     if list_glyphs {
         for (glyph, measured) in glyphs.iter().filter(|(_, held)| {
             !held.agreement.holds(TOLERANCE)
                 || held.agreement.lost.regions > 0
                 || held.narrowest.is_some()
+                || !held.traced
         }) {
             let agreement = &measured.agreement;
             println!(
-                "\t{glyph}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}",
+                "\t{glyph}\t{}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}\t{:.3}\t{}\t{:.3}\t{:.3}\t{:.3}\t{}",
                 agreement.median.regions,
                 agreement.median.area,
                 agreement.median.extent,
@@ -129,6 +134,7 @@ fn report(name: &str, FontMeasurement { glyphs, rejected }: &FontMeasurement, li
                 agreement.lost.area,
                 agreement.lost.extent,
                 measured.narrowest.unwrap_or(1.0),
+                u8::from(!measured.traced),
             );
         }
     }
@@ -146,6 +152,7 @@ fn measure_synthetic() -> FontMeasurement {
                 Measured {
                     agreement,
                     narrowest: None,
+                    traced: outline.bounds_its_fill(),
                 },
             )),
             None => measurement.rejected += 1,
@@ -160,6 +167,9 @@ struct Measured {
     /// What `unresolved_feature` returns: the width in texels, where it is widest, of the strokes
     /// and gaps under a texel that the field does not draw. The baker warns about the glyph.
     narrowest: Option<f32>,
+    /// Whether the generator followed the outline to the boundary of its fill. The baker warns
+    /// about a glyph it did not.
+    traced: bool,
 }
 
 /// One font's glyphs measured against their fills.
@@ -231,5 +241,6 @@ fn measure_glyph(
     Some(Measured {
         agreement,
         narrowest: outline.unresolved_feature(framing.region, framing.transform),
+        traced: outline.bounds_its_fill(),
     })
 }

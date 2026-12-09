@@ -29,7 +29,8 @@
       "lostAreaTexels": 0.297,
       "lostMaxExtentTexels": 0.5,
       "thinGlyphs": 0,
-      "narrowestTexels": 1
+      "narrowestTexels": 1,
+      "untracedGlyphs": 0
     },
     {
       "font": "inter-v4.1/Inter-Regular.ttf",
@@ -48,7 +49,8 @@
       "lostAreaTexels": 3.094,
       "lostMaxExtentTexels": 1.125,
       "thinGlyphs": 22,
-      "narrowestTexels": 0.168
+      "narrowestTexels": 0.168,
+      "untracedGlyphs": 0
     },
     {
       "font": "source-serif-4.005/SourceSerif4-Regular.ttf",
@@ -67,7 +69,8 @@
       "lostAreaTexels": 0,
       "lostMaxExtentTexels": 0,
       "thinGlyphs": 0,
-      "narrowestTexels": 1
+      "narrowestTexels": 1,
+      "untracedGlyphs": 0
     },
     {
       "font": "amiri-1.002/Amiri-Regular.ttf",
@@ -86,7 +89,8 @@
       "lostAreaTexels": 74.797,
       "lostMaxExtentTexels": 4.375,
       "thinGlyphs": 313,
-      "narrowestTexels": 0.144
+      "narrowestTexels": 0.144,
+      "untracedGlyphs": 0
     },
     {
       "font": "noto-sans-devanagari/NotoSansDevanagari.ttf",
@@ -105,7 +109,8 @@
       "lostAreaTexels": 6.953,
       "lostMaxExtentTexels": 7.5,
       "thinGlyphs": 7,
-      "narrowestTexels": 0.416
+      "narrowestTexels": 0.416,
+      "untracedGlyphs": 0
     },
     {
       "font": "dot-gothic-16/DotGothic16-Regular.ttf",
@@ -124,7 +129,8 @@
       "lostAreaTexels": 0,
       "lostMaxExtentTexels": 0,
       "thinGlyphs": 0,
-      "narrowestTexels": 1
+      "narrowestTexels": 1,
+      "untracedGlyphs": 0
     },
     {
       "font": "fredoka-issue-216/Fredoka-Regular.ttf",
@@ -143,7 +149,8 @@
       "lostAreaTexels": 0,
       "lostMaxExtentTexels": 0,
       "thinGlyphs": 0,
-      "narrowestTexels": 1
+      "narrowestTexels": 1,
+      "untracedGlyphs": 0
     },
     {
       "font": "font-awesome-free-6.7.2/fa-solid-900.ttf",
@@ -162,7 +169,8 @@
       "lostAreaTexels": 5.594,
       "lostMaxExtentTexels": 0.5,
       "thinGlyphs": 45,
-      "narrowestTexels": 0.148
+      "narrowestTexels": 0.148,
+      "untracedGlyphs": 0
     },
     {
       "font": "dancing-script-3.000/DancingScript-Regular.otf",
@@ -181,7 +189,8 @@
       "lostAreaTexels": 9.047,
       "lostMaxExtentTexels": 0.75,
       "thinGlyphs": 40,
-      "narrowestTexels": 0.13
+      "narrowestTexels": 0.13,
+      "untracedGlyphs": 0
     },
     {
       "font": "noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
@@ -200,7 +209,8 @@
       "lostAreaTexels": 2.469,
       "lostMaxExtentTexels": 1.75,
       "thinGlyphs": 8,
-      "narrowestTexels": 0.14
+      "narrowestTexels": 0.14,
+      "untracedGlyphs": 0
     }
   ]
 }

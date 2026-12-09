@@ -32,6 +32,36 @@ pub(crate) struct RasterizedMtsdf {
     pub(crate) pages: Vec<RasterizedPage>,
     pub(crate) coverage: Option<Vec<u8>>,
     pub(crate) thin: Option<ThinFeatures>,
+    pub(crate) untraced: Option<UntracedOutlines>,
+}
+
+/// The glyphs whose contours overlap or cross in a way the generator could not follow, so
+/// that their fields are measured from the outline as drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct UntracedOutlines {
+    glyphs: u16,
+    first_glyph: u16,
+}
+
+impl UntracedOutlines {
+    fn warning(self) -> MtsdfBakeWarningV0 {
+        let (subject, fields) = if self.glyphs == 1 {
+            ("1 glyph has".into(), "its field is")
+        } else {
+            (format!("{} glyphs have", self.glyphs), "their fields are")
+        };
+        MtsdfBakeWarningV0 {
+            code: "MSDF_UNRESOLVED_OVERLAP".into(),
+            message: format!(
+                "{subject} contours that overlap or cross in a way the baker could not follow \
+                 (the first is glyph {}), so {fields} measured from the outline as drawn and may \
+                 show seams or holes inside the fill; removing overlaps in the font avoids it, \
+                 and Slug draws them as they are",
+                self.first_glyph,
+            ),
+            path: format!("/glyphs/{}", self.first_glyph),
+        }
+    }
 }
 
 /// The glyphs with a stroke or gap under a texel wide that their field does not draw.
@@ -196,6 +226,9 @@ fn bake_mtsdf_internal(
     if let Some(thin) = rasterized.thin {
         warnings.push(thin.warning(settings));
     }
+    if let Some(untraced) = rasterized.untraced {
+        warnings.push(untraced.warning());
+    }
     let serialized_bytes = artifacts.iter().try_fold(0_usize, |total, artifact| {
         total.checked_add(artifact.bytes.len()).ok_or_else(overflow)
     })?;
@@ -291,6 +324,7 @@ fn rasterize_font(
     crate::progress::report(0, u32::from(progress_total));
     let mut selected_index = 0_u32;
     let mut thin: Option<ThinFeatures> = None;
+    let mut untraced: Option<UntracedOutlines> = None;
     for raw_glyph_id in 0..actual_glyph_count {
         if coverage
             .as_ref()
@@ -323,6 +357,14 @@ fn rasterize_font(
         profiler.finish_phase(BakePhase::OutlineExtraction, outline_timer);
         #[cfg(feature = "profiling")]
         let edge_count = outline.edge_count();
+        if !outline.bounds_its_fill() {
+            untraced
+                .get_or_insert(UntracedOutlines {
+                    glyphs: 0,
+                    first_glyph: raw_glyph_id,
+                })
+                .glyphs += 1;
+        }
         let quantized =
             QuantizedGlyph::new(outline.bounds(), units_per_em, raw_glyph_id, settings)?;
         #[cfg(feature = "profiling")]
@@ -396,6 +438,7 @@ fn rasterize_font(
         pages: finished_pages,
         coverage: coverage.map(|selection| selection.bits().to_vec()),
         thin,
+        untraced,
     })
 }
 
@@ -781,6 +824,26 @@ mod tests {
     }
 
     #[test]
+    fn untraced_outlines_are_reported_by_count_and_first_glyph() {
+        let one = UntracedOutlines {
+            glyphs: 1,
+            first_glyph: 7,
+        }
+        .warning();
+        assert_eq!(one.code, "MSDF_UNRESOLVED_OVERLAP");
+        assert_eq!(one.path, "/glyphs/7");
+        assert!(one.message.starts_with("1 glyph has contours that overlap"));
+        assert!(one.message.contains("its field is measured"));
+        let several = UntracedOutlines {
+            glyphs: 3,
+            first_glyph: 7,
+        }
+        .warning();
+        assert!(several.message.starts_with("3 glyphs have contours"));
+        assert!(several.message.contains("(the first is glyph 7)"));
+    }
+
+    #[test]
     fn custom_glb_records_the_authoritative_bake_settings() {
         let rasterized = RasterizedMtsdf {
             records: vec![0; 20],
@@ -791,6 +854,7 @@ mod tests {
             }],
             coverage: None,
             thin: None,
+            untraced: None,
         };
         let built = build_mtsdf_glb(
             &"1".repeat(32),
