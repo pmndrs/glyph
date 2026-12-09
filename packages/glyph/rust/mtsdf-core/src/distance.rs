@@ -51,9 +51,10 @@ impl Default for ShapeDistance {
 impl Distance4 {
     pub(crate) fn evaluate(point: Point, edges: &EdgeSoa, full_distance_range: f32) -> Self {
         let mut shape = ShapeDistance::default();
-        visit_lines(point, &edges.lines, &mut shape);
-        visit_quadratics(point, &edges.quadratics, &mut shape);
-        visit_cubics(point, &edges.cubics, &mut shape);
+        let reach = Reach::of(point, edges);
+        visit_lines(point, &edges.lines, &reach, &mut shape);
+        visit_quadratics(point, &edges.quadratics, &reach, &mut shape);
+        visit_cubics(point, &edges.cubics, &reach, &mut shape);
         shape.resolve(full_distance_range)
     }
 
@@ -142,44 +143,157 @@ impl ShapeDistance {
     }
 }
 
-fn visit_lines(point: Point, edges: &LineSoa, shape: &mut ShapeDistance) {
+/// How far the nearest edge of each channel, and of any (lane 3), can be from one point: the
+/// squared distance to the nearest end of such an edge. An edge is never farther than its ends.
+struct Reach {
+    squared: [f32; 4],
+}
+
+impl Reach {
+    fn of(point: Point, edges: &EdgeSoa) -> Self {
+        let mut reach = Self {
+            squared: [f32::INFINITY; 4],
+        };
+        let lines = &edges.lines;
+        for index in 0..lines.x0.len() {
+            let start = Point::new(lines.x0[index], lines.y0[index]);
+            let end = Point::new(lines.x1[index], lines.y1[index]);
+            reach.take(point, start, end, lines.color[index]);
+        }
+        let quadratics = &edges.quadratics;
+        for index in 0..quadratics.x0.len() {
+            let start = Point::new(quadratics.x0[index], quadratics.y0[index]);
+            let end = Point::new(quadratics.x1[index], quadratics.y1[index]);
+            reach.take(point, start, end, quadratics.color[index]);
+        }
+        let cubics = &edges.cubics;
+        for index in 0..cubics.x0.len() {
+            let start = Point::new(cubics.x0[index], cubics.y0[index]);
+            let end = Point::new(cubics.x1[index], cubics.y1[index]);
+            reach.take(point, start, end, cubics.color[index]);
+        }
+        reach
+    }
+
+    fn take(&mut self, point: Point, start: Point, end: Point, color: u8) {
+        let nearest = squared_distance(point, start).min(squared_distance(point, end));
+        for (channel, channel_color) in [RED, GREEN, BLUE].into_iter().enumerate() {
+            if color & channel_color != 0 {
+                self.squared[channel] = self.squared[channel].min(nearest);
+            }
+        }
+        self.squared[3] = self.squared[3].min(nearest);
+    }
+
+    /// A distance every point of an edge is farther than, when the edge's control points
+    /// `points` lie so far off that it is the nearest in none of its channels; `None` when it
+    /// may be.
+    ///
+    /// A curve stays inside the box of its control points. The margin of a tenth in the squares
+    /// is far more than rounding, and leaves the returned distance, a hundredth short of the
+    /// box, still beyond every channel's reach.
+    fn beyond(&self, point: Point, points: &[Point], color: u8) -> Option<f32> {
+        let (mut low, mut high) = (points[0], points[0]);
+        for control in &points[1..] {
+            low = Point::new(low.x.min(control.x), low.y.min(control.y));
+            high = Point::new(high.x.max(control.x), high.y.max(control.y));
+        }
+        let dx = (low.x - point.x).max(point.x - high.x).max(0.0);
+        let dy = (low.y - point.y).max(point.y - high.y).max(0.0);
+        let squared = dx * dx + dy * dy;
+        let mut reach = self.squared[3];
+        for (channel, channel_color) in [RED, GREEN, BLUE].into_iter().enumerate() {
+            if color & channel_color != 0 {
+                reach = reach.max(self.squared[channel]);
+            }
+        }
+        (squared > reach * 1.1).then(|| squared.sqrt() * 0.99)
+    }
+}
+
+/// Whether a ray along x from `point` can meet a curve with control points `points`: it cannot
+/// when the point is above or below all of them by more than rounding moves a point of the
+/// curve.
+fn level_with(point: Point, points: &[Point]) -> bool {
+    let (mut low, mut high) = (points[0].y, points[0].y);
+    for control in &points[1..] {
+        low = low.min(control.y);
+        high = high.max(control.y);
+    }
+    let slack = (high - low) * 1e-3 + (low.abs() + high.abs()) * 1e-5 + f32::MIN_POSITIVE;
+    !(point.y < low - slack || point.y > high + slack)
+}
+
+/// Take one edge into `shape`. An edge beyond every channel's reach is nearest in none, so its
+/// distance is not solved for: it can still bound a channel by the line through one of its ends,
+/// which is taken where that line passes nearer than the edge can be. A line that passes
+/// farther than that is farther than the channel's nearest edge and decides nothing.
+#[inline(always)]
+fn visit_edge(
+    shape: &mut ShapeDistance,
+    reach: &Reach,
+    point: Point,
+    points: &[Point],
+    color: u8,
+    context: EdgeContext,
+    distance: impl FnOnce() -> DistanceCandidate,
+) {
+    let (start, end) = (points[0], points[points.len() - 1]);
+    match reach.beyond(point, points, color) {
+        Some(nearer_than_edge) => {
+            let near = NearEdge {
+                from_start: point - start,
+                from_end: point - end,
+                start_direction: context.start_direction,
+                end_direction: context.end_direction,
+                parameter: 0.0,
+            };
+            add_endpoint_perpendicular_distances(shape, color, nearer_than_edge, near, context);
+        }
+        None => update_lanes(shape, color, distance(), point, start, end, context),
+    }
+}
+
+fn visit_lines(point: Point, edges: &LineSoa, reach: &Reach, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let a = Point::new(edges.x0[index], edges.y0[index]);
         let b = Point::new(edges.x1[index], edges.y1[index]);
-        update_lanes(
+        visit_edge(
             shape,
-            edges.color[index],
-            line_distance(point, a, b),
+            reach,
             point,
-            a,
-            b,
+            &[a, b],
+            edges.color[index],
             edges.context[index],
+            || line_distance(point, a, b),
         );
         shape.point_winding += line_winding(point, a, b);
     }
 }
 
-fn visit_quadratics(point: Point, edges: &QuadraticSoa, shape: &mut ShapeDistance) {
+fn visit_quadratics(point: Point, edges: &QuadraticSoa, reach: &Reach, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let points = [
             Point::new(edges.x0[index], edges.y0[index]),
             Point::new(edges.cx[index], edges.cy[index]),
             Point::new(edges.x1[index], edges.y1[index]),
         ];
-        update_lanes(
+        visit_edge(
             shape,
-            edges.color[index],
-            quadratic_distance(point, points),
+            reach,
             point,
-            points[0],
-            points[2],
+            &points,
+            edges.color[index],
             edges.context[index],
+            || quadratic_distance(point, points),
         );
-        shape.point_winding += quadratic_winding(point, points);
+        if level_with(point, &points) {
+            shape.point_winding += quadratic_winding(point, points);
+        }
     }
 }
 
-fn visit_cubics(point: Point, edges: &CubicSoa, shape: &mut ShapeDistance) {
+fn visit_cubics(point: Point, edges: &CubicSoa, reach: &Reach, shape: &mut ShapeDistance) {
     for index in 0..edges.x0.len() {
         let points = [
             Point::new(edges.x0[index], edges.y0[index]),
@@ -187,16 +301,18 @@ fn visit_cubics(point: Point, edges: &CubicSoa, shape: &mut ShapeDistance) {
             Point::new(edges.cx1[index], edges.cy1[index]),
             Point::new(edges.x1[index], edges.y1[index]),
         ];
-        update_lanes(
+        visit_edge(
             shape,
-            edges.color[index],
-            cubic_distance(point, points),
+            reach,
             point,
-            points[0],
-            points[3],
+            &points,
+            edges.color[index],
             edges.context[index],
+            || cubic_distance(point, points),
         );
-        shape.point_winding += cubic_winding(point, points);
+        if level_with(point, &points) {
+            shape.point_winding += cubic_winding(point, points);
+        }
     }
 }
 
@@ -922,9 +1038,104 @@ mod tests {
         edges.quadratics.context.extend([EdgeContext::default(); 2]);
         let mut shape = ShapeDistance::default();
 
-        visit_quadratics(Point::new(0.75, 0.75), &edges.quadratics, &mut shape);
+        let point = Point::new(0.75, 0.75);
+        visit_quadratics(
+            point,
+            &edges.quadratics,
+            &Reach::of(point, &edges),
+            &mut shape,
+        );
 
         assert!(shape.lanes.iter().all(|distance| distance.abs() < 1.0e-6));
+    }
+
+    #[test]
+    fn edges_left_unsolved_change_no_distance() {
+        // Two contours of every edge kind, far enough apart that each is beyond the other's
+        // reach from most points, and an edge whose end tangent passes close to points far
+        // from the edge itself.
+        let contour = |x: f32, y: f32| {
+            [
+                Edge::Line {
+                    points: [Point::new(x, y), Point::new(x + 8.0, y)],
+                    color: RED | BLUE,
+                },
+                Edge::Quadratic {
+                    points: [
+                        Point::new(x + 8.0, y),
+                        Point::new(x + 11.0, y + 3.0),
+                        Point::new(x + 8.0, y + 7.0),
+                    ],
+                    color: RED | GREEN,
+                },
+                Edge::Cubic {
+                    points: [
+                        Point::new(x + 8.0, y + 7.0),
+                        Point::new(x + 5.0, y + 9.0),
+                        Point::new(x + 2.0, y + 5.0),
+                        Point::new(x, y + 7.0),
+                    ],
+                    color: GREEN | BLUE,
+                },
+                Edge::Line {
+                    points: [Point::new(x, y + 7.0), Point::new(x, y)],
+                    color: RED | GREEN,
+                },
+            ]
+        };
+        let outline = [contour(0.0, 0.0), contour(40.0, 3.0), contour(-3.0, 30.0)].concat();
+        let contours = [0..4, 4..8, 8..12];
+        let mut edges = EdgeSoa::default();
+        edges.populate(&outline, &contours).unwrap();
+        let unbounded = Reach {
+            squared: [f32::INFINITY; 4],
+        };
+        let mut unsolved = 0;
+        for row in 0..96 {
+            for column in 0..128 {
+                let point = Point::new(column as f32 * 0.53 - 8.0, row as f32 * 0.47 - 5.0);
+                let reach = Reach::of(point, &edges);
+                let lanes = |reach: &Reach| {
+                    let mut shape = ShapeDistance::default();
+                    visit_lines(point, &edges.lines, reach, &mut shape);
+                    visit_quadratics(point, &edges.quadratics, reach, &mut shape);
+                    visit_cubics(point, &edges.cubics, reach, &mut shape);
+                    shape.resolve(16.0).lanes().map(f32::to_bits)
+                };
+                assert_eq!(lanes(&reach), lanes(&unbounded), "at {point:?}");
+                unsolved += outline
+                    .iter()
+                    .filter(|edge| {
+                        let (points, color): (&[Point], u8) = match edge {
+                            Edge::Line { points, color } => (points, *color),
+                            Edge::Quadratic { points, color } => (points, *color),
+                            Edge::Cubic { points, color } => (points, *color),
+                        };
+                        reach.beyond(point, points, color).is_some()
+                    })
+                    .count();
+            }
+        }
+        // Most of the twelve edges are beyond reach of most of the points.
+        assert!(unsolved > 96 * 128 * 6, "{unsolved}");
+    }
+
+    #[test]
+    fn a_ray_level_with_no_control_point_meets_no_curve() {
+        let points = [
+            Point::new(0.0, 0.0),
+            Point::new(3.0, 5.0),
+            Point::new(6.0, -2.0),
+            Point::new(9.0, 1.0),
+        ];
+        for step in 0..400 {
+            let point = Point::new(-4.0, step as f32 * 0.05 - 8.0);
+            if !level_with(point, &points) {
+                assert_eq!(cubic_winding(point, points), 0, "at {point:?}");
+            }
+        }
+        assert!(!level_with(Point::new(-4.0, 5.2), &points));
+        assert!(level_with(Point::new(-4.0, 2.0), &points));
     }
 
     #[test]

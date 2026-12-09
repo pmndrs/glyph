@@ -18,9 +18,9 @@
     "platform": "darwin",
     "architecture": "arm64"
   },
-  "rawBytes": 113876,
-  "optimizedBytes": 105403,
-  "gzipBytes": 45650,
-  "brotliBytes": 38542,
-  "optimizedSha256": "073615745b87b64ff82887f29c65713ddcea98e12d1a901ac71efb1d72470bb7"
+  "rawBytes": 121166,
+  "optimizedBytes": 112564,
+  "gzipBytes": 47855,
+  "brotliBytes": 40207,
+  "optimizedSha256": "8d5bb897b49d768fe691f436d43e1fc23daed135a27734f7e14ebcc3a753c2bc"
 }
