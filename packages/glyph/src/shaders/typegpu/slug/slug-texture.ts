@@ -28,10 +28,13 @@ export const SlugShaderCurve: d.WgslStruct<{ p0: d.Vec2f; p1: d.Vec2f; p2: d.Vec
 });
 export type SlugShaderCurve = d.InferGPU<typeof SlugShaderCurve>;
 
-/** Unsigned division by the row width, which compiles to a shift and a mask when the width is a power of two. */
+/**
+ * Unsigned division by the row width, which compiles to a shift and a mask when the width is a power of two. `/` on
+ * two `u32`s resolves to a float division, so the row takes `std.intdiv`.
+ */
 function gridCoordinate(index: /* u32 */ number, width: /* u32 */ number): d.v2i {
   'use gpu';
-  return d.vec2i(d.i32(index % width), d.i32(index / width));
+  return d.vec2i(d.i32(index % width), d.i32(std.intdiv(index, width)));
 }
 
 /** Uses the configured header loader and width accessor. */
