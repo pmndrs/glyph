@@ -11,9 +11,6 @@ import {
 } from '@pmndrs/glyph/shaders/typegpu';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH } from '@pmndrs/glyph/core';
 
-/** Replaced in the resolved source by the per-page header width constant the bit declares. */
-export const slugHeaderWidthMarker = 4_293_918_709;
-
 // Pixi3D material textures are float-sampled, so the bit supplies the u32 words from byte-exact rgba8unorm texels.
 const headerTexel = tgpu['~unstable'].rawCodeSnippet('glyphSlugLoadHeader(_coords)', d.vec4u, 'runtime', false);
 const bandCurveTexel = tgpu['~unstable'].rawCodeSnippet('glyphSlugLoadBandCurve(_coords)', d.vec4u, 'runtime', false);
@@ -28,9 +25,12 @@ function loadBandCurve(_coords) {
   return d.vec4u(bandCurveTexel.$);
 }
 
+// The bit declares the header width per page, so the shader names its constant instead of a value.
+const headerWidth = tgpu['~unstable'].rawCodeSnippet('GLYPH_SLUG_HEADER_WIDTH', d.u32, 'constant', false);
+
 const specializedSlugRender = tgpu
   .fn(slugRenderWithOptions)
-  .with(slugHeaderWidthAccessor, d.u32(slugHeaderWidthMarker))
+  .with(slugHeaderWidthAccessor, headerWidth)
   .with(slugBandCurveWidthAccessor, d.u32(SLUG_RESIDENT_BAND_CURVE_WIDTH))
   .with(slugHeaderTexelSlot, loadHeader)
   .with(slugBandCurveTexelSlot, loadBandCurve);
