@@ -1,0 +1,178 @@
+<!doctype html><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shared WebGPU surface: does a frame reach the right canvas?</title>
+<style>
+  body {
+    font:
+      14px/1.5 ui-monospace,
+      Menlo,
+      monospace;
+    background: #111;
+    color: #ddd;
+    margin: 1.5rem;
+  }
+  canvas {
+    width: 160px;
+    height: 90px;
+    border: 1px solid #555;
+    margin-right: 8px;
+  }
+  h1 {
+    font-size: 16px;
+  }
+  .bad {
+    color: #ff6b6b;
+  }
+  .ok {
+    color: #7bd88f;
+  }
+  td,
+  th {
+    padding: 2px 12px 2px 0;
+    text-align: left;
+  }
+</style>
+<h1>One WebGPU surface, two visible canvases</h1>
+<p>
+  Each row draws RED for the left canvas and BLUE for the right one from one shared OffscreenCanvas, 60 frames, then
+  reads both back.<br />
+  Left must always be red and right always blue. Watch the two boxes of each row while it runs: a box that flashes the
+  other colour is the fault, even if the count says 0.
+</p>
+<p id="ua"></p>
+<table id="rows">
+  <tr>
+    <th>presentation</th>
+    <th>schedule</th>
+    <th>live</th>
+    <th>left wrong</th>
+    <th>right wrong</th>
+  </tr>
+</table>
+<pre id="out">running…</pre>
+<script type="module">
+  const out = document.getElementById('out');
+  const rows = document.getElementById('rows');
+  document.getElementById('ua').textContent = navigator.userAgent + ' | dpr ' + devicePixelRatio;
+  const results = [];
+  try {
+    if (!navigator.gpu) throw new Error('this browser has no WebGPU; the site draws with WebGL2 here');
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('WebGPU has no adapter here; the site draws with WebGL2 here');
+    const device = await adapter.requestDevice();
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const W = 640,
+      H = 360;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const task = () =>
+      new Promise((r) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => r();
+        channel.port2.postMessage(0);
+      });
+    const scratch = document.createElement('canvas');
+    scratch.width = 4;
+    scratch.height = 4;
+    const sx = scratch.getContext('2d', { willReadFrequently: true });
+    const read = (canvas) => {
+      sx.clearRect(0, 0, 4, 4);
+      sx.drawImage(canvas, 0, 0, 4, 4);
+      const d = sx.getImageData(1, 1, 1, 1).data;
+      return d[0] > 150 && d[2] < 100
+        ? 'red'
+        : d[2] > 150 && d[0] < 100
+          ? 'blue'
+          : `other(${d[0]},${d[1]},${d[2]},${d[3]})`;
+    };
+    const methods = {
+      'transfer → bitmaprenderer': {
+        type: 'bitmaprenderer',
+        put: (ctx, surface) => ctx.transferFromImageBitmap(surface.transferToImageBitmap()),
+      },
+      'transfer → 2d drawImage, close': {
+        type: '2d',
+        put: (ctx, surface) => {
+          const b = surface.transferToImageBitmap();
+          ctx.drawImage(b, 0, 0);
+          b.close();
+        },
+      },
+      'drawImage(surface) → 2d': { type: '2d', put: (ctx, surface) => ctx.drawImage(surface, 0, 0) },
+    };
+    for (const [name, method] of Object.entries(methods))
+      for (const schedule of ['both in one task', 'two tasks in one frame', 'one per frame']) {
+        const surface = new OffscreenCanvas(W, H);
+        const gpu = surface.getContext('webgpu');
+        gpu.configure({ device, format, alphaMode: 'opaque' });
+        const tr = rows.insertRow();
+        tr.insertCell().textContent = name;
+        tr.insertCell().textContent = schedule;
+        const live = tr.insertCell();
+        const mk = () => {
+          const c = document.createElement('canvas');
+          c.width = W;
+          c.height = H;
+          live.append(c);
+          return c;
+        };
+        const left = mk(),
+          right = mk();
+        const lctx = left.getContext(method.type, { alpha: false }),
+          rctx = right.getContext(method.type, { alpha: false });
+        const draw = (rgb) => {
+          const e = device.createCommandEncoder();
+          e.beginRenderPass({
+            colorAttachments: [
+              {
+                view: gpu.getCurrentTexture().createView(),
+                loadOp: 'clear',
+                storeOp: 'store',
+                clearValue: [...rgb, 1],
+              },
+            ],
+          }).end();
+          device.queue.submit([e.finish()]);
+        };
+        let lbad = 0,
+          rbad = 0;
+        const seen = new Set();
+        for (let i = 0; i < 60; i++) {
+          const shade = 0.75 + 0.25 * ((i % 10) / 10);
+          draw([shade, 0, 0]);
+          method.put(lctx, surface);
+          if (schedule === 'two tasks in one frame') await task();
+          if (schedule === 'one per frame') {
+            await frame();
+            const l = read(left);
+            if (l !== 'red') {
+              lbad++;
+              seen.add('left ' + l);
+            }
+          }
+          draw([0, 0, shade]);
+          method.put(rctx, surface);
+          await frame();
+          const l = read(left),
+            r = read(right);
+          if (l !== 'red') {
+            lbad++;
+            seen.add('left ' + l);
+          }
+          if (r !== 'blue') {
+            rbad++;
+            seen.add('right ' + r);
+          }
+        }
+        const c1 = tr.insertCell(),
+          c2 = tr.insertCell();
+        c1.textContent = lbad;
+        c2.textContent = rbad;
+        c1.className = lbad ? 'bad' : 'ok';
+        c2.className = rbad ? 'bad' : 'ok';
+        results.push({ name, schedule, leftWrong: lbad, rightWrong: rbad, seen: [...seen] });
+      }
+    out.textContent = 'RESULT ' + JSON.stringify(results);
+  } catch (error) {
+    out.textContent = 'ERROR ' + error;
+  }
+  window.__result = out.textContent;
+</script>

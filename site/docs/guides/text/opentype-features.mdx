@@ -1,0 +1,201 @@
+---
+title: OpenType features
+description: Turn OpenType features such as ligatures, small capitals and old-style figures on or off with TextStyle.features, for a whole text or a range of it.
+nav: 205
+sourcecode: packages/glyph/src/font-feature.ts
+---
+
+<link rel="stylesheet" href="/docs/assets/explainer.css" precedence="default" />
+<script async type="module" src="/docs/assets/explainer.js"></script>
+<glyph-explainer-root id="scenes" data-explainer-page="styling" posters="/examples/thumbnails/" max-slots="2" max-dpr="1.5" opaque />
+
+An OpenType feature is a named set of glyph substitutions or position adjustments that a font carries, identified
+by a four-character tag: `liga` for ligatures, `smcp` for small capitals, `onum` for old-style figures. This guide
+turns features on and off with `TextStyle.features`, limits one to part of the text, and bakes the font with the
+features the text uses.
+
+<glyph-proxy fit="cover" root="scenes" data-scene="text-opentype-features" aria-label="Six rows of the same string set twice in Source Serif, with a feature off on the left and on on the right: ligatures, small capitals, old-style figures, slashed zero, fractions, and small capitals on one word" aspect="16 / 9" />
+
+Each row is the same string twice. Only `features` differs between the two columns.
+
+## Turn a feature on
+
+`features` is an array of `FontFeature` objects. `tag` is required; `value` defaults to `1`, which means on.
+
+```ts
+three.createText({
+  font: Inter,
+  text: 'Office hours 0123456789',
+  style: {
+    fontSize: 0.5,
+    features: [{ tag: 'smcp' }, { tag: 'onum' }],
+  },
+});
+```
+
+```tsx
+import { Text } from '@pmndrs/glyph/react';
+
+<Text font={Inter} style={{ fontSize: 0.5, features: [{ tag: 'zero' }] }}>
+  2026
+</Text>;
+```
+
+Common tags:
+
+| Tag | Effect | On by default |
+| --- | --- | --- |
+| `liga` | Standard ligatures, such as "ffi" drawn as one glyph | Yes |
+| `kern` | Kerning between pairs of glyphs | Yes |
+| `calt` | Contextual alternates | Yes |
+| `smcp` | Small capitals for lowercase letters | No |
+| `onum` | Old-style figures | No |
+| `tnum` | Tabular (fixed-width) figures | No |
+| `zero` | Slashed zero | No |
+| `frac` | Fractions built from "1/2" | No |
+| `ss01` to `ss20` | Stylistic sets defined by the font | No |
+
+The tags are the font's, not this library's. Any four printable ASCII characters are accepted, and which tags do
+anything depends on the font. Its specimen or documentation lists them.
+
+The features marked "No" are dropped by a bake unless it names them, and turning on a dropped feature throws. Bake
+the font with the features the text uses; see [Bake the features the text uses](#bake-the-features-the-text-uses).
+
+## Turn a default feature off
+
+Features the shaper applies by default, such as `liga` and `kern`, are turned off with `value: 0`.
+
+```ts
+three.createText({
+  font: Inter,
+  text: 'office',
+  style: { fontSize: 0.5, features: [{ tag: 'liga', value: 0 }] },
+});
+```
+
+For features with several alternates, such as `salt` or a character variant `cv01`, `value` selects the alternate:
+`1` is the first, `2` the second, and so on, as the font defines them.
+
+## Apply a feature to part of the text
+
+`start` and `end` limit a feature to a range of UTF-16 code units of the text, `start` inclusive and `end`
+exclusive. Left out, they cover the whole text.
+
+```ts
+three.createText({
+  font: Inter,
+  text: 'Office Office',
+  style: {
+    fontSize: 0.5,
+    features: [{ tag: 'smcp', start: 7, end: 13 }], // the second word only
+  },
+});
+```
+
+The range must lie inside the text. `end` beyond the text length, or `end` before `start`, throws
+`GlyphInputError` (`Text style feature 0 (smcp) must stay inside [0, 13)`). Because the check runs against the
+current text, shortening the text below a range also throws; set the text and the style together with `text.set()`
+when both change.
+
+When the range is a styled run anyway, a span is usually simpler than counting offsets:
+
+```ts
+import { txt } from '@pmndrs/glyph';
+import { span } from '@pmndrs/glyph/three';
+
+const smallCaps = span({ features: [{ tag: 'smcp' }] });
+
+three.createText({
+  font: Inter,
+  text: txt`Office ${smallCaps`Office`}`,
+  style: { fontSize: 0.5 },
+});
+```
+
+A span that states `features` replaces the paragraph's list for its range; the two lists are not merged. Repeat in
+the span any paragraph feature it should keep.
+
+## Bake the features the text uses
+
+A bake keeps only the common layout features unless it is asked for more. `liga`, `kern`, `calt`, `frac`, `locl`,
+`ccmp` and the other features a shaper applies on its own, plus every feature a script needs, are always there.
+Discretionary features (`smcp`, `onum`, `tnum`, `zero`, the stylistic sets `ssXX`, character variants `cvXX`, …) are
+dropped with their alternate glyphs, with or without a code-point subset. Name the ones the text turns on:
+
+```sh
+glyph bake --input SourceSerif4-Regular.ttf --output public/fonts/serif.font.glb \
+  --unicodes U+0020-007E --layout-features smcp,onum,zero --msdf
+```
+
+```ts
+import { bakeFont } from '@pmndrs/glyph/bake';
+import { msdfBaker } from '@pmndrs/glyph/bakers/msdf';
+
+await bakeFont({
+  input: 'SourceSerif4-Regular.ttf',
+  output: 'public/fonts/serif.font.glb',
+  font: { fontFaceIndex: 0 },
+  unicodeRanges: [{ start: 0x20, end: 0x7e }],
+  layoutFeatures: ['smcp', 'onum', 'zero'],
+  rasters: [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 32, pixelRange: 6 } }],
+});
+```
+
+`'*'` as the first token keeps every feature of the source font, and `-tag` removes one from the set. See
+[Bake fonts](/guides/fonts/bake-fonts#keep-the-opentype-features-your-text-uses) for the whole syntax.
+
+Text that turns on a feature its font's bake dropped throws a `GlyphInputError` when it is created or updated. The
+error's `path` points at the feature, for example `['style', 'features', 0]`, and the message names the flag:
+
+```text
+feature 'smcp' was not baked into Source Serif 4; bake with --layout-features smcp (layoutFeatures: ['smcp'])
+```
+
+Every font the style can reach is checked: a paragraph style against the paragraph's font stack and every span font,
+and a span style against its own fonts. Three cases never throw: `value: 0`, a tag the source font never had (the
+shaper has no rule for it and the text draws as if it were not set, as in CSS), and a font baked before 0.2.0, which
+does not record what it dropped.
+
+So when a feature does nothing, either the source font has no such feature (check its specimen or documentation),
+or the font was baked by an older package. [Check the result](#check-the-result) to tell.
+
+The scene above bakes Source Serif 4 with `layoutFeatures: ['smcp', 'onum', 'zero']` and no code-point subset, and
+narrows only its MSDF raster with the format's `coverage` option to the 40 glyphs the rows use. A substituted glyph,
+such as a small capital, has no code point of its own, so a raster limited by code points would not include it;
+`coverage` by glyph ID does. Coverage is part of the raster's identity, so the same value is passed when the font is
+loaded:
+
+```ts
+import { glyph, msdf } from '@pmndrs/glyph';
+
+const coverage = { glyphIds: [0, 1, 16, 30, 32, 33, 36, 42, 422, 1115, 1117, 1118, 1121] };
+const Serif = glyph.fontFace('/fonts/serif.font.glb', { format: msdf({ coverage }) });
+```
+
+Keep the list complete: a glyph outside the coverage has no raster and cannot be drawn. A bake without `--unicodes`
+keeps the source font's glyph IDs, so IDs read from `glyphs()` stay valid across rebakes. See
+[Subset coverage](/guides/fonts/subset-coverage) for the other ways to state coverage.
+
+## Check the result
+
+Compare the glyph IDs with and without the feature. If the feature applied, at least one ID differs.
+
+```ts
+const before = Array.from(text.glyphs().glyphIds);
+text.style = { ...text.style, features: [{ tag: 'smcp' }] };
+const after = Array.from(text.glyphs().glyphIds);
+
+const applied = before.length !== after.length || before.some((id, index) => id !== after[index]);
+console.log(applied ? 'smcp applied' : 'the font has no smcp for this text');
+```
+
+`glyphs()` prepares the text if a setter left it dirty, so the second read reflects the new style. This is also how
+to collect the glyph IDs for a `coverage` list.
+
+## See also
+
+- [TextStyle reference](/reference/text-style)
+- [Bake fonts](/guides/fonts/bake-fonts)
+- [Subset coverage](/guides/fonts/subset-coverage)
+- [Languages and scripts](/guides/text/languages-and-scripts)
+- [Read glyphs](/guides/inspect/read-glyphs)

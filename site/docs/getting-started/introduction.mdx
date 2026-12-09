@@ -1,0 +1,91 @@
+---
+title: Introduction
+description: What @pmndrs/glyph is, what it can do, and where to go next.
+nav: 0
+---
+
+<link rel="stylesheet" href="/docs/assets/explainer.css" precedence="default" />
+<script async type="module" src="/docs/assets/explainer.js"></script>
+<glyph-explainer-root id="scenes" data-explainer-page="introduction" posters="/docs/assets/posters/introduction/" max-slots="2" idle-ttl="5000" opaque />
+
+<Intro>
+  `@pmndrs/glyph` is a typography engine for web graphics. It bakes fonts ahead of time, shapes and lays out text in a
+  Rust/Wasm engine, and draws it as batched GPU text in three.js, React Three Fiber, Vue with TresJS, TypeGPU and
+  PixiJS 3D.
+</Intro>
+
+<glyph-proxy
+  id="introduction-techniques-proxy"
+  height="18rem"
+  root="scenes"
+  data-scene="techniques"
+  poster-fit="width"
+  aria-label="One scene drawing a Slug title, an MSDF subtitle and bitmap small print"
+/>
+
+The title above is drawn from vector outlines in the shader (Slug), the subtitle from a multi-channel distance field
+(MSDF) and the small print from a bitmap strike. They are three ordinary scene objects in one WebGPU scene.
+
+## What it does
+
+- **Real shaping.** Text is shaped by a HarfBuzz-compatible shaper, so ligatures, kerning, complex scripts and
+  right-to-left text come out as the font intends. See [Languages and scripts](/guides/text/languages-and-scripts)
+  and [Bidirectional text](/guides/text/bidirectional-text).
+- **Paragraph layout.** Wrapping, alignment, justification, truncation, columns, text that flows through regions and
+  around shapes, and drop caps. Start at [Size a paragraph](/guides/layout/size-a-paragraph).
+- **Three raster formats.** Bitmap, MSDF and Slug, chosen per font at load.
+  [Raster formats](/explanation/formats) explains the trade-offs.
+- **Rich text.** Spans with their own style, font and material inside one paragraph. See
+  [Rich text](/guides/text/rich-text).
+- **Measurement and inspection.** Paragraph and line metrics, per-glyph data and outlines, available before the
+  frame that draws them. See [Measure text](/guides/inspect/measure-text).
+- **Editing geometry.** Hit testing, carets, selection rectangles, movement by grapheme, word and line, and exact
+  edits. Build a field in [An editable text field](/tutorials/editable-text-field).
+- **Scene integration.** Text is a scene object: it takes transforms, depth, custom materials, post-processing and
+  frustum culling, and compatible draws batch. See [Place text in 3D](/guides/scene/place-text-in-3d).
+- **Per-glyph animation.** A laid-out paragraph can be split into glyphs you move yourself. See
+  [Animate glyphs](/guides/scene/animate-glyphs).
+
+<glyph-proxy
+  id="introduction-object-showcase-proxy"
+  height="22rem"
+  root="scenes"
+  data-scene="object-showcase"
+  role="application"
+  aria-label="Labeled objects in a 3D scene; drag to orbit"
+/>
+
+Drag to orbit. The labels and the interface text are Glyph text in the same scene as the objects.
+
+<glyph-proxy
+  id="introduction-physics-proxy"
+  height="22rem"
+  root="scenes"
+  data-scene="physics"
+  poster-fit="width"
+  role="button"
+  aria-label="Click to break the text into glyphs driven by a physics engine"
+/>
+<glyph-scene-control root="scenes" proxy="introduction-physics-proxy" data-action="reset">
+  Reset
+</glyph-scene-control>
+
+Click the text. Each paragraph is split into glyphs, and an application-owned physics engine moves them.
+
+## Where to go next
+
+| You want to | Go to |
+| --- | --- |
+| Install the package | [Installation](/getting-started/installation) |
+| Put your first text on screen | [Your first text with React Three Fiber](/tutorials/first-text-react) or [with three.js](/tutorials/first-text-three) |
+| Complete a specific task | the guides, grouped in the sidebar by area: fonts, text, layout, editing, inspect, scene, renderers, project |
+| Look up a name, an option or an error | the reference, starting at [`glyph`](/reference/glyph), [`Text`](/reference/three-text) and [Errors](/reference/errors) |
+| Understand how it works | [How it works](/explanation/how-it-works) and [When layout runs](/explanation/when-layout-runs) |
+| Browse every live demo | [Examples](/getting-started/examples) |
+| Upgrade from 0.1 | [Migrate from 0.1](/guides/project/migrate-from-0.1) |
+
+## About the live demos
+
+Every demo on this site is a real scene, not a video. A page has one renderer and one GPU device however many demos
+it shows. A demo shows a still image until its scene has loaded, runs while it is on screen, and holds its last frame
+when you scroll past it. Demos that take input say so in the sentence below them.
