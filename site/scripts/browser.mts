@@ -320,6 +320,73 @@ export function frameFaults(
   return faults;
 }
 
+/** What a page's own canvas showed over a run of animation frames; see `watchCanvas`. */
+export interface CanvasWatch {
+  /** Times the canvas's backing size changed. */
+  readonly resizes: number;
+  /** Samples that differed from the one before. */
+  readonly moving: number;
+  /** Samples that differed from the one before and matched the one before that: two pictures taking turns. */
+  readonly alternations: number;
+  /** Samples with no ink after a sample that had some. */
+  readonly blanks: number;
+}
+
+/**
+ * `watchFrames` for a page that draws to its own canvas, as the landing page does: the same samples and the same
+ * rule for two pictures taking turns, read from the first canvas matching `selector`.
+ */
+export const watchCanvas = (page: Page, selector: string, frames = 240) =>
+  page.evaluate(
+    async ([query, count]) => {
+      const canvas = document.querySelector<HTMLCanvasElement>(query)!;
+      const [width, height] = [48, 27];
+      const scratch = document.createElement('canvas');
+      scratch.width = width;
+      scratch.height = height;
+      const context = scratch.getContext('2d', { willReadFrequently: true })!;
+      const totals = { resizes: 0, moving: 0, alternations: 0, blanks: 0 };
+      const history: Float32Array[] = [];
+      let size = '';
+      let inked = false;
+      const distance = (a: Float32Array, b: Float32Array) => {
+        let sum = 0;
+        for (let index = 0; index < a.length; index += 1) sum += Math.abs(a[index]! - b[index]!);
+        return sum / a.length;
+      };
+      for (let frame = 0; frame < count; frame += 1) {
+        await new Promise((next) => requestAnimationFrame(next));
+        const now = `${canvas.width}x${canvas.height}`;
+        if (size !== '' && now !== size) totals.resizes += 1;
+        size = now;
+        context.clearRect(0, 0, width, height);
+        context.drawImage(canvas, 0, 0, width, height);
+        const pixels = context.getImageData(0, 0, width, height).data;
+        const sample = new Float32Array(width * height);
+        let ink = 0;
+        for (let index = 0; index < sample.length; index += 1) {
+          const [red, green, blue] = [pixels[4 * index]!, pixels[4 * index + 1]!, pixels[4 * index + 2]!];
+          sample[index] = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+          if (Math.max(red, green, blue) > 48) ink += 1;
+        }
+        if (ink === 0 && inked) totals.blanks += 1;
+        if (ink > 0) inked = true;
+        const [before, twoBefore] = [history.at(-1), history.at(-2)];
+        if (before !== undefined) {
+          const step = distance(sample, before);
+          if (step > 0.02) totals.moving += 1;
+          if (twoBefore !== undefined && step > 0.3 && distance(sample, twoBefore) < step * 0.25) {
+            totals.alternations += 1;
+          }
+        }
+        history.push(sample);
+        if (history.length > 2) history.shift();
+      }
+      return totals;
+    },
+    [selector, frames] as const,
+  ) as Promise<CanvasWatch>;
+
 /** What a proxy is showing, as luma at 48 × 27, read from the canvas in its shadow tree. */
 export const pictureOf = (proxy: Locator) =>
   proxy.evaluate((node) => {
