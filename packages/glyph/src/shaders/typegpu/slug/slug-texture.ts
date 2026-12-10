@@ -50,7 +50,7 @@ export function loadHeader(index: /* u32 */ number): /* u32 */ number {
  */
 function halfToFloat(bits: /* u32 */ number): /* f32 */ number {
   'use gpu';
-  const exponent = (bits >> d.u32(10)) & d.u32(31);
+  const exponent = (bits >>> d.u32(10)) & d.u32(31);
   const mantissa = d.f32(bits & d.u32(1023));
   const sign = std.select(d.f32(1), d.f32(-1), (bits & d.u32(0x8000)) !== d.u32(0));
   const normal = (1 + mantissa / 1024) * std.exp2(d.f32(exponent) - 15);
@@ -59,7 +59,7 @@ function halfToFloat(bits: /* u32 */ number): /* f32 */ number {
 
 function unpackHalves(word: /* u32 */ number): d.v2f {
   'use gpu';
-  return d.vec2f(halfToFloat(word & d.u32(0xffff)), halfToFloat(word >> d.u32(16)));
+  return d.vec2f(halfToFloat(word & d.u32(0xffff)), halfToFloat(word >>> d.u32(16)));
 }
 
 /**

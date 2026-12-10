@@ -89,7 +89,7 @@ function curveContribution(
   const nearest = std.min(p0.x, p1.x, p2.x) * pixelsPerEm;
 
   if (std.min(nearest, nearest * thickenFactor) > 0.5) {
-    coverage = d.f32(rootCode & d.u32(1)) - d.f32((rootCode >> d.u32(8)) & d.u32(1));
+    coverage = d.f32(rootCode & d.u32(1)) - d.f32((rootCode >>> d.u32(8)) & d.u32(1));
   } else if (rootCode > 0) {
     const roots = solveHorizontalPolynomial(p0, p1, p2);
     const firstRoot = roots.x * pixelsPerEm;
