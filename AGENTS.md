@@ -41,7 +41,10 @@ Skills live in `.agents/skills`. If your harness does not list them, run
 
 - `engine-call-contract` before changing a published entry point, an engine call's error path or result type, or
   deciding whether a failure is the caller's;
-- `tsl` for Three.js Shading Language and `typegpu` for TypeGPU work, checked against the installed versions;
+- `tsl` for Three.js Shading Language, checked against the installed version;
+- the TypeGPU skill for TypeGPU work. It ships inside the installed `typegpu` package rather than in
+  `.agents/skills`, so it always matches the pinned version: read
+  `packages/glyph/node_modules/typegpu/skills/typegpu/SKILL.md`; its `references/` links resolve next to that file;
 - `pixi3d` for `@pmndrs/glyph/pixi3d` and the PixiJS 3D release it renders through;
 - `gh-stack` for every dependent branch or pull-request chain;
 - `codemod` only for migrations of APIs already on the default branch or released;
