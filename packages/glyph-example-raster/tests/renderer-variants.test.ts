@@ -123,26 +123,22 @@ test('the TypeGPU realization matches the same contract and resolves to WGSL', (
   });
   expect(tgpu.resolve([glyphExampleVertex])).toContain('fn glyphExampleVertex(');
   expect(tgpu.resolve([glyphExampleFragment])).toContain('fn glyphExampleFragment(');
-  const output = tgpu['~unstable'].simulate(() =>
-    glyphExampleVertex(
-      TypeGpuGlyphExampleVertexInput({
-        quadPosition: d.vec2f(0.25, 0.75),
-        quadUv: d.vec2f(0.25, 0.75),
-        instance: { origin: d.vec2f(10, 20), size: d.vec2f(30, 40), color: d.vec4f(1, 0.5, 0.25, 1) },
-      }),
-    ),
-  ).value;
+  const output = glyphExampleVertex(
+    TypeGpuGlyphExampleVertexInput({
+      quadPosition: d.vec2f(0.25, 0.75),
+      quadUv: d.vec2f(0.25, 0.75),
+      instance: { origin: d.vec2f(10, 20), size: d.vec2f(30, 40), color: d.vec4f(1, 0.5, 0.25, 1) },
+    }),
+  );
   expect([...output.position]).toEqual([17.5, -50, 0]);
   expect([...output.quadUv]).toEqual([0.25, 0.75]);
-  const fragment = tgpu['~unstable'].simulate(() =>
-    glyphExampleFragment(
-      TypeGpuGlyphExampleFragmentInput({ color: d.vec4f(1, 0.5, 0.25, 1), quadUv: d.vec2f(0.25, 0.75) }),
-    ),
-  ).value;
+  const fragment = glyphExampleFragment(
+    TypeGpuGlyphExampleFragmentInput({ color: d.vec4f(1, 0.5, 0.25, 1), quadUv: d.vec2f(0.25, 0.75) }),
+  );
   expect([...fragment]).toEqual([1, 0.5, 0.25, 0]);
-  const corner = tgpu['~unstable'].simulate(() =>
-    glyphExampleFragment(TypeGpuGlyphExampleFragmentInput({ color: d.vec4f(1, 0.5, 0.25, 1), quadUv: d.vec2f(0, 0) })),
-  ).value;
+  const corner = glyphExampleFragment(
+    TypeGpuGlyphExampleFragmentInput({ color: d.vec4f(1, 0.5, 0.25, 1), quadUv: d.vec2f(0, 0) }),
+  );
   expect([...corner]).toEqual([1, 0.5, 0.25, 1]);
 });
 
