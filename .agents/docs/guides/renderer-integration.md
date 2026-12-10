@@ -755,7 +755,7 @@ At that point the host renderer walks committed ordered draws. The current offsc
 its commit callback:
 
 ```ts
-const encoder = root['~unstable'].createCommandEncoder();
+const encoder = root.createCommandEncoder();
 const pass = encoder.beginRenderPass({
   colorAttachments: [
     {
@@ -790,8 +790,9 @@ pass.end();
 device.queue.submit([encoder.finish()]);
 ```
 
-The render pass API lives under TypeGPU 0.12's `~unstable` surface. Recheck installed declarations before copying it into
-a long-lived integration.
+`root.createCommandEncoder()` is stable since TypeGPU 0.12.10; earlier 0.12 releases expose it only as
+`root['~unstable'].createCommandEncoder()`. The example calls `encoder.finish()` because the device submits the command
+buffer itself; without that need, `encoder.submit()` finishes and submits in one call.
 
 | Object                      | First required                                                                                  |
 | --------------------------- | ----------------------------------------------------------------------------------------------- |

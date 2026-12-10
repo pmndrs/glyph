@@ -8,7 +8,7 @@ Regenerate that artifact through the current package contract with `mise exec --
 The app creates a caller-owned TypeGPU root, loads fonts, and selects Glyph's TypeGPU integration:
 
 ```ts
-import tgpu from 'typegpu';
+import { tgpu } from 'typegpu';
 import { glyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 
