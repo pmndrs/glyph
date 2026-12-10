@@ -1,6 +1,6 @@
 import { glyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuDraw } from '@pmndrs/glyph/typegpu';
-import tgpu, { common, d, std } from 'typegpu';
+import { common, d, std, tgpu } from 'typegpu';
 import { MsdfCoverageInput, msdfCoverage } from '@pmndrs/glyph/shaders/typegpu';
 import { ready } from '/src/main.ts';
 

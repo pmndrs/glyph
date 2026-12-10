@@ -1,6 +1,6 @@
 import { glyph, bitmap, msdf, slug } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuText } from '@pmndrs/glyph/typegpu';
-import tgpu, { d, std } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import fontUrl from '../assets/inter-latin.font.glb?url';
 import './style.css';
 
@@ -120,7 +120,7 @@ async function start(signal: AbortSignal) {
   function draw(): void {
     if (handle === undefined || context === null) return;
 
-    const encoder = root['~unstable'].createCommandEncoder();
+    const encoder = root.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
