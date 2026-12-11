@@ -763,7 +763,7 @@ pipeline.initSync();</code></pre>
           </svg>
         </div>
         <p>The current offscreen proof records and submits inside its commit callback:</p>
-        <pre><code>const encoder = root['~unstable'].createCommandEncoder();
+        <pre><code>const encoder = root.createCommandEncoder();
 const pass = encoder.beginRenderPass({
   colorAttachments: [{ view: targetView, clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
 });
@@ -783,7 +783,7 @@ for (const realized of realizedDraws) {
 }
 pass.end();
 device.queue.submit([encoder.finish()]);</code></pre>
-        <p>The command/pass API is under TypeGPU 0.12's <code>~unstable</code> surface.</p>
+        <p><code>root.createCommandEncoder()</code> is stable since TypeGPU 0.12.10; earlier 0.12 releases expose it only as <code>root['~unstable'].createCommandEncoder()</code>. The example calls <code>encoder.finish()</code> because the device submits the command buffer itself; otherwise <code>encoder.submit()</code> finishes and submits in one call.</p>
         <table>
           <thead>
             <tr>

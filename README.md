@@ -103,6 +103,7 @@ For TypeGPU applications, use the `defineTypeGpuConfig` from `@pmndrs/glyph/type
 
 ```ts
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
+import { tgpu } from 'typegpu';
 
 const root = await tgpu.init();
 const CustomTypeGPUConfig = defineTypeGpuConfig({
@@ -113,7 +114,7 @@ const CustomTypeGPUConfig = defineTypeGpuConfig({
 
 const handle = glyph.handle('custom:typegpu', CustomTypeGPUConfig);
 
-const encoder = root['~unstable'].createCommandEncoder();
+const encoder = root.createCommandEncoder();
 const pass = encoder.beginRenderPass(/* ... */);
 
 glyph.shape();
