@@ -60,7 +60,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 - Empty and newline-only text have lines: `""`, `"\n"` and `"\n\n"` measure 1, 2 and 3 lines (they had none), and an empty paragraph reports a known, empty ink box. Code that treated `lineCount === 0` as empty must test the text instead.
 - Line breaks after opening quotation marks follow UAX #14 rule LB15a.
 - An ellipsis sits at the end side of a right-to-left line, an ellipsis line fits its slot, and right-to-left lines fill exclusion slots in reading order.
-- The OpenType `rand` feature no longer selects random alternates; a font with a `rand` lookup shapes as it does with `rand` off.
+- The OpenType `rand` feature is no longer applied by default. In 0.1, text in a font with a `rand` lookup had each covered glyph replaced by a pseudo-randomly chosen alternate, the same sequence on every run, unless it set `{ tag: 'rand', value: 0 }`. In 0.2 that text shapes with the font's default glyphs, so its glyph ids and advances can change. Enabling `rand` explicitly still selects the first alternate, or the nth with `value: n`, as in 0.1; no value selects a random one.
 
 ### Added
 
