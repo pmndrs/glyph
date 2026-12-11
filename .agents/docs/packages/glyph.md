@@ -486,8 +486,8 @@ row-end-skip pages; the Slug baker test pads a fresh Inter bake back to 64 rows 
 consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers do not load these bridge runtimes, and
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
-The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.5,
-`@typegpu/gl` 0.12.4, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
+The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.10,
+`@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), and `pixi.js` 8.23.0. The workspace
 develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
 floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
 through the renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
@@ -514,7 +514,10 @@ there, now that the floor is alpha.6. Adapter-only package-size checks externali
 complete consumer graph.
 Alpha.6 passes the package's Node lifecycle tests and requires Three >=0.185.0. The TypeGPU bridge's texture
 overload first appears in `@typegpu/three` 0.12.1; the GLSL derivative operations require TypeGPU 0.12.5 and
-`@typegpu/gl` 0.12.4.
+`@typegpu/gl` 0.12.4. The TypeGPU floor is 0.12.10, the first release whose `root.createCommandEncoder()` is stable, which
+the documented direct-TypeGPU frame calls; each `@typegpu/gl` release requires one exact `typegpu` version, and 0.12.9 is
+the one that requires 0.12.10, so the two floors move together. `@typegpu/three` stays at 0.12.1 because it accepts any
+`typegpu` from 0.12.2.
 
 `mise exec -- pnpm scripts run glyph:peer-check` first rebuilds Glyph (`--prebuilt` reuses the checkout's `dist`), then
 copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
@@ -3358,8 +3361,8 @@ the caller's TypeGPU root stays alive. Shader-only consumers use `/shaders/typeg
 The [TypeGPU hello-world package](typegpu-hello-world.md) supplies the application and GPU verification workflow.
 MSDF retains Euclidean UV derivative lengths so its antialiasing footprint is invariant under screen rotation.
 Both direct TypeGPU and experimental `/three/typegpu` use the shared shader's `std.dpdx`, `std.dpdy`, and `std.inverseSqrt` operations.
-TypeGPU 0.12.5 and `@typegpu/gl` 0.12.4 translate these operations to GLSL equivalents; these releases are also
-the minimum supported peer versions.
+TypeGPU 0.12.5 and `@typegpu/gl` 0.12.4 translate these operations to GLSL equivalents; the supported peer floors are
+above both (TypeGPU 0.12.10, `@typegpu/gl` 0.12.9).
 Slug rejects a sorted band's terminating curve before root eligibility and solving;
 the emitted WGSL and GLSL checks hold that ordering.
 

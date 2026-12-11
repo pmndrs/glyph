@@ -247,7 +247,7 @@ test('installs the optional peers exercised by installed-package Labs', () => {
     '@pmndrs/glyph': 'file:archives/glyph.tgz',
     react: reactVersion,
     three: '0.187.0',
-    typegpu: '0.12.5',
+    typegpu: '0.12.12',
   });
 });
 

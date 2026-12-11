@@ -64,7 +64,7 @@ inheritance, abort behavior, and disposal. Rust owns retained instance storage, 
 A source boundary test rejects imports from core internals or the Three first-party raster and baker subpaths.
 Renderer-neutral format, schema, and Codec construction uses the public `/core` entry.
 
-Its optional renderer peers follow Glyph's supported floors: Three.js >=0.185.0 and TypeGPU >=0.12.5 <0.13.
+Its optional renderer peers follow Glyph's supported floors: Three.js >=0.185.0 and TypeGPU >=0.12.10 <0.13.
 Development pins remain independent of those consumer ranges.
 Glyph's `glyph:peer-check` workflow type-checks this package in the same isolated minimum-peer consumer.
 

@@ -271,12 +271,12 @@
     "@pixi/3d": ">=0.1.0 <0.2",
     "@react-three/fiber": ">=9.7.0 <10 || >=10.0.0-alpha.6 <11",
     "@tresjs/core": ">=5.8.3 <6",
-    "@typegpu/gl": ">=0.12.4 <0.13",
+    "@typegpu/gl": ">=0.12.9 <0.13",
     "@typegpu/three": ">=0.12.1 <0.13",
     "pixi.js": ">=8.23.0 <9",
     "react": ">=19.0.0 <20",
     "three": ">=0.185.0",
-    "typegpu": ">=0.12.5 <0.13",
+    "typegpu": ">=0.12.10 <0.13",
     "vue": ">=3.5 <4"
   },
   "peerDependenciesMeta": {

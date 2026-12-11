@@ -67,7 +67,7 @@
   },
   "peerDependencies": {
     "three": ">=0.185.0",
-    "typegpu": ">=0.12.5 <0.13"
+    "typegpu": ">=0.12.10 <0.13"
   },
   "peerDependenciesMeta": {
     "three": {
