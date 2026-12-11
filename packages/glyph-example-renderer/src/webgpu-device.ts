@@ -1,6 +1,6 @@
 /// <reference types="@webgpu/types" />
 
-import tgpu, { d } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 
 import type { CommandBufferView, PortableGeometryPayload } from '@pmndrs/glyph';
 import {
@@ -405,7 +405,7 @@ export class TypeGpuExampleRendererDevice implements ExampleRendererDevice {
     geometries: ReadonlyMap<PortableGeometryPayload, GpuGeometry>,
   ): GPUCommandBuffer {
     if (realizedDraws.length === 0) {
-      const encoder = this.#root['~unstable'].createCommandEncoder();
+      const encoder = this.#root.createCommandEncoder();
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
@@ -419,7 +419,7 @@ export class TypeGpuExampleRendererDevice implements ExampleRendererDevice {
       pass.end();
       return encoder.finish();
     }
-    const encoder = this.#root['~unstable'].createCommandEncoder();
+    const encoder = this.#root.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {

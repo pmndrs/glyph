@@ -1,5 +1,5 @@
 import { registerThreeRasterProgram } from '@pmndrs/glyph/three';
-import tgpu, { d } from 'typegpu';
+import { d, tgpu } from 'typegpu';
 import { afterAll, expect, test } from 'vitest';
 import { positionLocal, storage, uint, uv } from 'three/tsl';
 import * as THREE from 'three/webgpu';

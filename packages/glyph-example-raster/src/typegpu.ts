@@ -1,4 +1,4 @@
-import tgpu, { type TgpuFn, d, std } from 'typegpu';
+import { type TgpuFn, d, std, tgpu } from 'typegpu';
 
 import { glyphExampleShaderContract, type GlyphExampleShaderVariant } from './shader-contract.js';
 import './portable.js';
