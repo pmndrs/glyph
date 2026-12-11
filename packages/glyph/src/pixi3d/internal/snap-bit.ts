@@ -1,6 +1,7 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { snapGlsl, snapWgsl } from '../generated/shaders.js';
+import { leveledBit } from './bit-level.js';
 
 /**
  * Rounds the projected position onto whole physical pixels after PixiJS 3D's own transform: the rule Three's snapped
@@ -9,7 +10,7 @@ import { snapGlsl, snapWgsl } from '../generated/shaders.js';
  * (`16 / width`, `±9 / height`), as Slug's dilation reads it; the reciprocal is rounded back to the whole pixel count
  * it came from.
  */
-export const glyphPixelSnapBit: ShaderBit = {
+export const glyphPixelSnapBit: ShaderBit = leveledBit('shape', {
   name: 'pmndrsGlyphPixelSnap',
   gpu: {
     header: snapWgsl,
@@ -39,7 +40,7 @@ export const glyphPixelSnapBit: ShaderBit = {
 `,
     },
   },
-};
+});
 
 /**
  * A pixel-snapped text's decoration corner: inline as a snapped glyph corner, block from its line's snapped baseline
@@ -47,7 +48,7 @@ export const glyphPixelSnapBit: ShaderBit = {
  * keeps one whole-pixel distance from the text's snapped glyphs. `aGlyphDecorationSnap` holds the rectangle's top,
  * bottom and baseline in paragraph space (+Y down) and 1 for a bottom corner.
  */
-export const glyphDecorationPixelSnapBit: ShaderBit = {
+export const glyphDecorationPixelSnapBit: ShaderBit = leveledBit('shape', {
   name: 'pmndrsGlyphDecorationPixelSnap',
   attributes: { aGlyphDecorationSnap: 'float32x4' },
   gpu: {
@@ -86,4 +87,4 @@ export const glyphDecorationPixelSnapBit: ShaderBit = {
 `,
     },
   },
-};
+});

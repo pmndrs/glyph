@@ -1,9 +1,10 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { bitmapGlsl, bitmapWgsl } from './generated/shaders.js';
+import { leveledBit } from './internal/bit-level.js';
 
 /** Pixi-owned attributes and texture access around Glyph's generated TypeGPU Bitmap math. */
-export const glyphBitmapBit: ShaderBit = {
+export const glyphBitmapBit: ShaderBit = leveledBit('shape', {
   name: 'pmndrsGlyphBitmapTypeGpu',
   attributes: {
     aGlyphOrigin: 'float32x2',
@@ -54,4 +55,4 @@ export const glyphBitmapBit: ShaderBit = {
 `,
     },
   },
-};
+});

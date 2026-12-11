@@ -3414,6 +3414,14 @@ and PixiJS 3D's `gl.header` reaches both stages, so MSDF and Slug put their deri
 `gl.fragment.header`. Slug dilation recovers the physical viewport from `camera.uLightTileTransform`, which 0.1.0 still
 derives from a fixed 16×9 light grid.
 
+Glyph's bits declare the pass level they are needed at through `leveledBit` in `src/pixi3d/internal/bit-level.ts`:
+`'shape'` on the bits that place vertices (Bitmap, MSDF, Slug `setup` and both pixel-snap bits) and `'cutout'` on Slug
+`coverage`, whose alpha is the glyph's ink. PixiJS 3D after 0.1.0 draws a pass that declares a level with each
+material's bits at or under it and counts a bit with no level as `'color'`, so an unmarked bit is left out and every
+glyph draws as the unplaced unit quad. With the levels, a `'shape'` pass (outline, wireframe) draws each glyph's quad
+and a `'cutout'` pass over an `alphaMode: 'mask'` material draws its ink. Text meshes are created with
+`castShadow: false`, so the shadow pass does not draw them. 0.1.0 has no levels and ignores the field.
+
 Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` accept
 placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by `glyph.shape()`
 and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted `glyph.shape()` (an unchanged root defers it, since a
