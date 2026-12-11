@@ -551,11 +551,11 @@ export function defineExampleConfig(device?: ExampleRendererDevice): ExampleGlyp
   });</code></pre>
         <p>
           The root recipe supplies its renderer-owned publication <code>boundary</code> once through
-          <code>context.create(...)</code>, and every schema callback receives it as the first argument. It can represent
-          a scene node, render layer, or small semantic object. The direct helper and
-          <code>glyph.handle(name, config)</code> infer inline structural configs. The exported package example names its
-          <code>GlyphSchema&lt;ExampleBindings, ExampleRootContext&gt;</code> boundary so isolated declaration emit can
-          describe the public library signature; it is not annotation ceremony imposed on application code.
+          <code>context.create(...)</code>, and every schema callback receives it as the first argument. It can
+          represent a scene node, render layer, or small semantic object. The direct helper and
+          <code>glyph.handle(name, config)</code> infer inline structural configs. The exported package example names
+          its <code>GlyphSchema&lt;ExampleBindings, ExampleRootContext&gt;</code> boundary so isolated declaration emit
+          can describe the public library signature; it is not annotation ceremony imposed on application code.
         </p>
         <div class="diagram">
           <svg viewBox="0 0 1100 320" role="img" aria-labelledby="types-title types-desc">
@@ -684,8 +684,9 @@ console.assert(Inter.isLoaded());
 await Inter.glyphExample.load(); // exact raster format only</code></pre>
         <p>
           The main font must advertise every declared raster format or loading rejects. A synchronous Text constructor
-          throws when its selected raster format is not loaded. React may suspend on the handle's exact format operation;
-          its immutable context carries only the selected handle/root and never becomes another Glyph runtime.
+          throws when its selected raster format is not loaded. React may suspend on the handle's exact format
+          operation; its immutable context carries only the selected handle/root and never becomes another Glyph
+          runtime.
         </p>
       </section>
 
@@ -783,7 +784,11 @@ for (const realized of realizedDraws) {
 }
 pass.end();
 device.queue.submit([encoder.finish()]);</code></pre>
-        <p><code>root.createCommandEncoder()</code> is stable since TypeGPU 0.12.10; earlier 0.12 releases expose it only as <code>root['~unstable'].createCommandEncoder()</code>. The example calls <code>encoder.finish()</code> because the device submits the command buffer itself; otherwise <code>encoder.submit()</code> finishes and submits in one call.</p>
+        <p>
+          <code>root.createCommandEncoder()</code> is stable since TypeGPU 0.12.10, Glyph's minimum
+          <code>typegpu</code> peer. The example calls <code>encoder.finish()</code> because the device submits the
+          command buffer itself; otherwise <code>encoder.submit()</code> finishes and submits in one call.
+        </p>
         <table>
           <thead>
             <tr>

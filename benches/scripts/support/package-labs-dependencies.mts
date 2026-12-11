@@ -11,7 +11,7 @@ export function installedPackageDependencies(glyph: string) {
   return {
     ...installedCoreDependencies(glyph),
     three: '0.187.0',
-    typegpu: '0.12.5',
+    typegpu: '0.12.12',
   } as const;
 }
 

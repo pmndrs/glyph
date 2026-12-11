@@ -423,6 +423,15 @@ Alpha.6 changed these parts of a v10 scene that uses Glyph (Fiber's
   `delta === 1/60`, so text it moves or edits holds still on some frames and is laid out more than once on others.
   Use the default `update` phase for per-frame text changes.
 
+## Update TypeGPU to 0.12.10
+
+Only applications that install `typegpu` are affected. The `typegpu` peer range starts at 0.12.10 (0.1 accepted
+0.12.5) and `@typegpu/gl` at 0.12.9 (0.1 accepted 0.12.4), so npm warns about an older install. Each `@typegpu/gl`
+release requires one exact `typegpu` version, so update the two together; `@typegpu/three` 0.12.1 is still accepted.
+
+From 0.12.10 `root.createCommandEncoder()` is stable. Replace `root['~unstable'].createCommandEncoder()` with it; the
+`~unstable` spelling is deprecated.
+
 ## Opt in to glyph outlines
 
 Outlines are new and optional. Bake with `glyph bake --outlines` to retain outlines for any raster format. The three

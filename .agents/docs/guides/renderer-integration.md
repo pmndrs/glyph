@@ -790,8 +790,7 @@ pass.end();
 device.queue.submit([encoder.finish()]);
 ```
 
-`root.createCommandEncoder()` is stable since TypeGPU 0.12.10; earlier 0.12 releases expose it only as
-`root['~unstable'].createCommandEncoder()`. The example calls `encoder.finish()` because the device submits the command
+`root.createCommandEncoder()` is stable since TypeGPU 0.12.10, Glyph's minimum `typegpu` peer. The example calls `encoder.finish()` because the device submits the command
 buffer itself; without that need, `encoder.submit()` finishes and submits in one call.
 
 | Object                      | First required                                                                                  |
