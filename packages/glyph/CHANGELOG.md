@@ -93,6 +93,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Changed
 
+- The package declares `engines.node` as `>=22.12.0`. 0.1.0 declared none. Node 20 has reached end of life, and 22.12.0 is the lowest Node 22 the `oxc-parser` dependency accepts. npm warns on an older Node; it does not refuse the install.
 - Edits reshape only the runs they touch and splice the rest of the paragraph's layout, and a width-only change reuses the line fits and lines that still hold, instead of laying the paragraph out again.
 - Placement, caret and selection reads query current desired layout synchronously. `Text.split()` can create an independent copy before first render or after edits without publishing the source or unrelated labels; ordinary publication later adopts matching prepared layout.
 - `measure()` returns the same fields but positions no glyphs until one of `glyphCount`, `missingGlyphCount`, `inkBounds` or a line's `glyphStart`, `glyphCount` or `inkBounds` is first read; those then describe the text as it was when `measure()` returned.
