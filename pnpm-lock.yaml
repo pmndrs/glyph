@@ -9,6 +9,9 @@ catalogs:
     '@pixi/3d':
       specifier: 0.1.0
       version: 0.1.0
+    '@pixi/react':
+      specifier: 9.0.0
+      version: 9.0.0
     pixi.js:
       specifier: 8.23.0
       version: 8.23.0
@@ -383,6 +386,9 @@ importers:
       '@pixi/3d':
         specifier: catalog:pixi3d
         version: 0.1.0(pixi.js@8.23.0)
+      '@pixi/react':
+        specifier: catalog:pixi3d
+        version: 9.0.0(@pixi/3d@0.1.0(pixi.js@8.23.0))(@types/react@19.2.14)(pixi.js@8.23.0)(react@19.2.8)
       '@react-three/fiber':
         specifier: catalog:renderer
         version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
@@ -1736,6 +1742,16 @@ packages:
     resolution: {integrity: sha512-6mwC1nD4pDRix9QVl8aRDSHeMZtqb00vKiKb6U5cFeaYxZbwEnn9gXJphnk9udQKqf0jz2z8YUXaGudsACLaOQ==}
     peerDependencies:
       pixi.js: ^8.23.0
+
+  '@pixi/react@9.0.0':
+    resolution: {integrity: sha512-fNNhz3tWN3L728mJnyfX5i/kuc5jgNonfiLpmNVZI9oTye9zMEqxfPEB3ZD8+5vwlCXUpaVfwxj2qurbeB2AOg==}
+    peerDependencies:
+      '@pixi/3d': ^0.1.0
+      pixi.js: ^8.2.6
+      react: '>=19.0.0'
+    peerDependenciesMeta:
+      '@pixi/3d':
+        optional: true
 
   '@pmndrs/labs@0.9.0':
     resolution: {integrity: sha512-drIrOj8A4NOLEvPRsUD5pifbZxjnDSarfJQTMuRr9x6V0yWzver6t/1KmlMB3hHqKsBP5wgX57ElU+ZwqvFcQw==}
@@ -3736,6 +3752,12 @@ packages:
     peerDependencies:
       react: ^19.2.8
 
+  react-reconciler@0.31.0:
+    resolution: {integrity: sha512-7Ob7Z+URmesIsIVRjnLoDGwBEG/tVitidU0nMsqX/eeJaLY89RISO/10ERe0MqmzuKUUB1rmY+h1itMbUHg9BQ==}
+    engines: {node: '>=0.10.0'}
+    peerDependencies:
+      react: ^19.0.0
+
   react-use-measure@2.1.7:
     resolution: {integrity: sha512-KrvcAo13I/60HpwGO5jpW7E9DfusKyLPLvuHlUyP5zqnmAPhNc6qTRjUQrdTADl0lpPpDVU2/Gg51UlOGHXbdg==}
     peerDependencies:
@@ -3810,6 +3832,9 @@ packages:
 
   run-parallel@1.2.0:
     resolution: {integrity: sha512-5l4VyZR86LZ/lDxZTR6jqL8AFE2S0IFLMP26AbjsLVADxHdhB/c0GUsH+y39UfCi3dzz8OlQuPmnaJOMoDHQBA==}
+
+  scheduler@0.25.0:
+    resolution: {integrity: sha512-xFVuu11jh+xcO7JOAGJNOXld8/TcEHK/4CituBUeUb5hqxJLj9YuemAEuvm9gQ/+pgXYfbQuqAkiYu+u7YEsNA==}
 
   scheduler@0.27.0:
     resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
@@ -5297,6 +5322,17 @@ snapshots:
     dependencies:
       meshoptimizer: 1.3.0
       pixi.js: 8.23.0
+
+  '@pixi/react@9.0.0(@pixi/3d@0.1.0(pixi.js@8.23.0))(@types/react@19.2.14)(pixi.js@8.23.0)(react@19.2.8)':
+    dependencies:
+      its-fine: 2.1.1(@types/react@19.2.14)(react@19.2.8)
+      pixi.js: 8.23.0
+      react: 19.2.8
+      react-reconciler: 0.31.0(react@19.2.8)
+    optionalDependencies:
+      '@pixi/3d': 0.1.0(pixi.js@8.23.0)
+    transitivePeerDependencies:
+      - '@types/react'
 
   '@pmndrs/labs@0.9.0(patch_hash=b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455)':
     dependencies:
@@ -7051,6 +7087,11 @@ snapshots:
       react: 19.2.8
       scheduler: 0.27.0
 
+  react-reconciler@0.31.0(react@19.2.8):
+    dependencies:
+      react: 19.2.8
+      scheduler: 0.25.0
+
   react-use-measure@2.1.7(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       react: 19.2.8
@@ -7144,6 +7185,8 @@ snapshots:
   run-parallel@1.2.0:
     dependencies:
       queue-microtask: 1.2.3
+
+  scheduler@0.25.0: {}
 
   scheduler@0.27.0: {}
 

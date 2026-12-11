@@ -35,6 +35,12 @@ guess from Three.js, from the unrelated `pixi3d` npm package, or from the closed
   (`16 / width`, `±9 / height`). Recheck `dist/core/LightTiles.mjs` when the release changes.
 - Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` both
   accept placement and sync native transforms; `rejected` keeps the last accepted meshes.
+- `src/pixi3d/react.ts` is the `@pixi/react` binding (`@pmndrs/glyph/pixi3d/react`). `@pixi/react` builds elements with
+  `new Class(props)`, so `Text` renders a `pixiContainer3D` holder and a layout effect parents the `createText()` text
+  under it; the text ends with the component's passive effects, so a Suspense hide keeps it. Its node
+  tests run on `tests/support/pixi-react-host.mjs`, which stubs the Application; `@pixi/react` 9.0.0 imports
+  `react-reconciler/constants` without an extension, so node needs `tests/support/pixi-react-resolve.mjs`. Check drawing
+  in a browser under a real `<Application>`.
 
 ## Verify
 

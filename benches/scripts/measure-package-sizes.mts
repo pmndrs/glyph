@@ -315,6 +315,7 @@ const pixi3dIntegration = await measureJavaScript(
     expectedDynamic: [],
     excludedInitial: [
       '/packages/glyph/dist/react',
+      '/packages/glyph/dist/pixi3d/react',
       '/packages/glyph/dist/vue',
       '/packages/glyph/dist/three',
       '/packages/glyph/dist/typegpu',

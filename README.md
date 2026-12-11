@@ -157,6 +157,29 @@ TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keep
 draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
 3D's own sort.
 
+With [`@pixi/react`](https://react.pixijs.io) 9, `@pmndrs/glyph/pixi3d/react` is the same text as a component:
+
+```tsx
+import { View3D } from '@pixi/3d';
+import { extend } from '@pixi/react';
+import { Text } from '@pmndrs/glyph/pixi3d/react';
+
+extend({ View3D });
+
+<pixiView3D autoResize>
+  <Suspense fallback={null}>
+    <Text font={font} style={{ fontSize: 0.5, color: '#ffffff' }} position={{ x: 0, y: 1, z: 0 }}>
+      Hello, PixiJS 3D
+    </Text>
+  </Suspense>
+</pixiView3D>;
+```
+
+`Text` suspends until its font has loaded and shapes on the Application's ticker ahead of each render. Text options are
+props; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
+through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
+failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
+
 ## TresJS (Vue)
 
 Use `@pmndrs/glyph/vue` for [TresJS](https://tresjs.org) integration.

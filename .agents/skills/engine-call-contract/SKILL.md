@@ -58,14 +58,14 @@ its renderer's drawn origins; applications reach caret and selection geometry th
 planner, wire, projection, and binding machinery has no public subpath. Boundary and packed-package tests enforce all
 three facts.
 
-| entry                                                  | holds                                                                                                                   | audience     |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `.`                                                    | `glyph`, fonts, built-in format selection, authoring, layout and measurement values, plus application-encountered types | everyone     |
-| `./core`                                               | renderer-neutral construction helpers for integration config, resources, raster formats, and placement snapshots        | integrators  |
-| `./three`, `./react`, `./vue`, `./typegpu`, `./pixi3d` | one integration's application surface (`./vue/*` adds per-format composables)                                           | applications |
-| `./three/typegpu`                                      | experimental Three integration over the TypeGPU shaders                                                                 | applications |
-| `./shaders/tsl`, `./shaders/typegpu`                   | reusable technique shaders, with no engine or scene                                                                     | any host     |
-| `./bake`, `./baker`, `./runtime-bake`, `./bakers/*`    | font baking: Node/CLI operations, portable baker definitions, the browser bake Worker host, per-format bakers           | build tools  |
+| entry                                                                    | holds                                                                                                                   | audience     |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `.`                                                                      | `glyph`, fonts, built-in format selection, authoring, layout and measurement values, plus application-encountered types | everyone     |
+| `./core`                                                                 | renderer-neutral construction helpers for integration config, resources, raster formats, and placement snapshots        | integrators  |
+| `./three`, `./react`, `./vue`, `./typegpu`, `./pixi3d`, `./pixi3d/react` | one integration's application surface (`./vue/*` adds per-format composables)                                           | applications |
+| `./three/typegpu`                                                        | experimental Three integration over the TypeGPU shaders                                                                 | applications |
+| `./shaders/tsl`, `./shaders/typegpu`                                     | reusable technique shaders, with no engine or scene                                                                     | any host     |
+| `./bake`, `./baker`, `./runtime-bake`, `./bakers/*`                      | font baking: Node/CLI operations, portable baker definitions, the browser bake Worker host, per-format bakers           | build tools  |
 
 The package's `exports` map is the authority; `.agents/docs/packages/glyph.md` lists every entry with its purpose.
 Every other subpath is blocked (`null`) or internal.
