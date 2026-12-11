@@ -59,9 +59,9 @@ function vertexInputFor(instance, quadPosition, mvpEntries, screenSize) {
   });
 }
 
-/** Runs one shipped shader function through TypeGPU's CPU simulation of the GPU execution model. */
+/** Runs one shipped shader function on the CPU; TypeGPU functions are directly callable outside a shader. */
 function evaluate(fn, ...args) {
-  return plain(tgpu['~unstable'].simulate(() => fn(...args)).value);
+  return plain(fn(...args));
 }
 
 /** Vec and struct instances expose their numbers through a JSON representation. */
