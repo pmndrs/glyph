@@ -4,7 +4,7 @@ import type { FontBakeCore, PreparedFontReport } from '../font-baker/index.js';
 import { composeFontBake, type ComposedFontBakeResult } from './compose-bake.js';
 import { soleCoreFontArtifact } from './core-bake-policy.js';
 import { readRuntimeFontArtifact } from './font-artifact-reader.js';
-import { prepareBakeSource } from './bake-source.js';
+import { prepareBakeSource, type UnsubsettableFacePolicy } from './bake-source.js';
 import type { ResolvedRasterBakePlan } from './raster-bake-plan.js';
 
 export interface FontBakePipelineOptions {
@@ -15,6 +15,8 @@ export interface FontBakePipelineOptions {
   readonly unicodeRanges?: readonly { readonly start: number; readonly end: number }[];
   /** `--layout-features` tokens; omitted keeps hb-subset's default list. */
   readonly layoutFeatures?: readonly string[];
+  /** What named layout features do with a face that cannot be subset; a bake of one named font fails. */
+  readonly unsubsettableFace?: UnsubsettableFacePolicy;
   readonly rasters: readonly ResolvedRasterBakePlan[];
   readonly signal?: AbortSignal;
   readonly onProgress?: BakeProgressListener;
@@ -49,6 +51,7 @@ export async function bakeFontPipeline(options: FontBakePipelineOptions): Promis
     options.fontFaceIndex,
     options.unicodeRanges,
     options.layoutFeatures,
+    options.unsubsettableFace,
   );
   const source = prepared.bytes;
   const preparation = prepared.preparation;

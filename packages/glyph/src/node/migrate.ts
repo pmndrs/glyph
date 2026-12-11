@@ -143,7 +143,7 @@ const RULES: Readonly<Record<MigrationRule, RuleText>> = {
   },
   'rebake-fonts': {
     instruction:
-      'Rebake with 0.2. Discretionary OpenType features (smcp, onum, tnum, zero, ssXX, ...) are dropped unless the bake names them with --layout-features; text that enables a dropped feature throws GlyphInputError. This finding stays after you rebake; it is a reminder, not an error.',
+      'Rebake with 0.2. Discretionary OpenType features (smcp, onum, tnum, zero, ssXX, ...) are dropped unless the bake names them with --layout-features, which works with --input and with project discovery; text that enables a dropped feature throws GlyphInputError. This finding stays after you rebake; it is a reminder, not an error.',
     anchor: 'rebake-every-font-and-ask-for-the-opentype-features-your-text-uses',
   },
   'typegpu-bitmap-sampler': {
@@ -172,7 +172,7 @@ const CHECKLIST: readonly MigrationChecklistItem[] = [
   {
     title: 'Rebake and redeploy every font',
     instruction:
-      '0.2 reads a 0.1 bake, but rebake every font with the 0.2 CLI and name the OpenType features your text enables with --layout-features. A subset now numbers its glyphs from zero, so do not keep a glyph ID from an earlier bake.',
+      '0.2 reads a 0.1 bake, but rebake every font with the 0.2 CLI and name the OpenType features your text enables with --layout-features (a discovery bake applies it to every font). A subset now numbers its glyphs from zero, so do not keep a glyph ID from an earlier bake.',
     guide: guideLink('rebake-every-font-and-ask-for-the-opentype-features-your-text-uses'),
   },
   {

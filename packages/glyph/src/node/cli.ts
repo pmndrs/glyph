@@ -12,6 +12,7 @@ import type { UnicodeRange } from '../font-baker/index.js';
 import { GlyphError } from '../glyph-error.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from '../internal/font-selection.js';
 import { assertDistinctInputOutputs, isMissing, publishFilesWithRollback } from '../internal/node-file-publication.js';
+import { projectBakeObservers } from '../internal/project-bake-observer.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import {
   bakeFont,
@@ -77,14 +78,19 @@ export async function runCli(
         io.stdout.write(`${direct.input} -> ${direct.output}\n`);
         io.stdout.write(`Baked 1 font in ${report.execution.timingsMs.total.toFixed(2)} ms.\n`);
       }
-      for (const warning of report.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}\n`);
-      const missing = report.preparation?.missingLayoutFeatures;
-      if (missing !== undefined) {
-        io.stderr.write(`--layout-features the font does not have, ignored: ${missing.join(', ')}\n`);
-      }
+      writeFontNotices(io, report);
       return 0;
     }
-    const report = await bakeProject(parsed.project);
+    // A bake that fails part-way throws its report away, so each font is noted as it is written.
+    const written: NodeFontBakeReport[] = [];
+    projectBakeObservers.set(parsed.project, (font) => written.push(font));
+    let report;
+    try {
+      report = await bakeProject(parsed.project);
+    } catch (error) {
+      for (const font of written) writeFontNotices(io, font, fontOutput(font));
+      throw error;
+    }
     if (parsed.json) {
       io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -104,11 +110,32 @@ export async function runCli(
         `Baked ${report.fonts.length} font${report.fonts.length === 1 ? '' : 's'} in ${total.toFixed(2)} ms.\n`,
       );
     }
+    // The features apply to every discovered font, so each notice names the file baked from the font it is about.
+    for (const font of report.fonts) writeFontNotices(io, font, fontOutput(font));
+    if (parsed.project.layoutFeatures !== undefined && report.fonts.length === 0) {
+      io.stderr.write(
+        '--layout-features applied to no font: discovery found no font to bake; pass --input to bake one font directly\n',
+      );
+    }
     return report.diagnostics.length === 0 ? 0 : 1;
   } catch (error) {
     writeFailure(io, error);
     return 1;
   }
+}
+
+/** Writes what a finished bake kept or ignored beyond the request; `output` names the font when several were baked. */
+function writeFontNotices(io: CliIo, font: NodeFontBakeReport, output?: string): void {
+  const file = output === undefined ? '' : ` (${output})`;
+  for (const warning of font.warnings ?? []) io.stderr.write(`${warning.code}: ${warning.message}${file}\n`);
+  const missing = font.preparation?.missingLayoutFeatures;
+  if (missing !== undefined) {
+    io.stderr.write(`--layout-features the font does not have, ignored: ${missing.join(', ')}${file}\n`);
+  }
+}
+
+function fontOutput(font: NodeFontBakeReport): string | undefined {
+  return font.execution.outputs.find(({ role }) => role === 'font')?.file;
 }
 
 function runMigrateCommand(argv: readonly string[], io: CliIo): number {
@@ -415,13 +442,13 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
     msdf ||
     slug ||
     unicodeRanges !== undefined ||
-    layoutFeaturesSet ||
     check ||
     split ||
     force ||
     fontFaceIndexSet;
   const projectSelected =
     projectRoot !== undefined || outputRoot !== undefined || entries.length !== 0 || assetRoots.length !== 0;
+  // --layout-features belongs to neither mode: it names what a font keeps, for one font or for every discovered one.
   if (directSelected && projectSelected)
     throw new TypeError('direct font options cannot be mixed with project discovery');
   if (directSelected && input === undefined) {
@@ -433,6 +460,7 @@ function parseBakeArguments(argv: readonly string[]): ParsedBakeArguments {
       ...(outputRoot === undefined ? {} : { outputRoot }),
       ...(entries.length === 0 ? {} : { entries }),
       ...(assetRoots.length === 0 ? {} : { assetRoots }),
+      ...(directSelected || layoutFeatures === undefined ? {} : { layoutFeatures }),
     },
     ...(directSelected
       ? {
@@ -975,13 +1003,14 @@ Examples:
 
 function bakeUsage(): string {
   return `Usage:
-  glyph bake [discovery options]
+  glyph bake [discovery options] [--layout-features <tokens>]
   glyph bake --input <font> [--output <font.glb>] [options]
 
 Bake one known font directly, or discover glyph.fontFace() declarations in a project.
-Direct options and discovery options cannot be mixed. With no bake options, discovery
-scans the current project and writes beside each source asset. An option's value may
-follow it as the next argument or after "=": --layout-features=-liga.
+Direct options and discovery options cannot be mixed; --layout-features works with
+both. Without direct options, discovery scans the current project and writes beside
+each source asset. An option's value may follow it as the next argument or after "=":
+--layout-features=-liga.
 
 Direct font options:
   --input <path>         Source TTF, OTF, TTC, or OTC font
@@ -992,17 +1021,25 @@ Direct font options:
   --unicodes <set>       Unicode set used to prepare a smaller source font
                         Example: U+0020-007E,U+00A0-00FF,U+4E00-9FFF
                         Selects code points, not raw glyph IDs
+  --outlines             Also keep every glyph's outline, read with outlineAt() on glyphs() or readGlyphs()
+
+Layout feature option (direct and discovery):
   --layout-features <tokens>
-                        OpenType features to keep, comma-separated, with or without --unicodes
+                        OpenType features to keep, comma-separated
+                        A direct bake takes it with or without --unicodes
+                        A discovery bake keeps the features in every font it bakes: a tag a font
+                        does not have is reported and ignored, and a font that cannot be subset is
+                        kept whole, with every feature, and reported. With no font to bake, it
+                        says the option applied to none
                         Default: the common set (liga, kern, calt, frac, ccmp, locl, mark,
                         vertical and complex-script features, ...); discretionary features such
                         as smcp, onum, tnum, zero, ssXX and cvXX are dropped
                         smcp or +smcp adds, -liga removes, * (first only) starts from every feature
                         Examples: smcp,onum  *  *,-ss01,-ss02  -liga
                         Features script shaping needs (ccmp, locl, rvrn, mark, mkmk, curs, rlig,
-                        rclt, complex-script features) cannot be removed. Text that enables a
-                        dropped feature throws where it is bound to the font
-  --outlines             Also keep every glyph's outline, read with outlineAt() on glyphs() or readGlyphs()
+                        rclt, complex-script features) cannot be removed, whatever fonts a
+                        discovery bake finds. Text that enables a dropped feature throws where it
+                        is bound to the font
 
 Raster options:
   --bitmap <ppem,...>    Embed Bitmap at positive integer ppem strikes (example: 16,32)
@@ -1026,7 +1063,8 @@ Discovery options:
   --output-root <path>   Mirror asset-relative outputs under this directory
 
 Output options:
-  --check                Rebuild in temporary storage and require byte-identical output
+  --check                Direct bakes only: rebuild in temporary storage and require
+                        byte-identical output
   --json                 Print the complete machine-readable bake report
   -h, --help             Show this help
 
@@ -1037,6 +1075,7 @@ Examples:
   glyph bake --input fa-solid-900.ttf --output icons.font.glb --unicodes U+F000-F8FF --glyph-map icons.json --msdf
   glyph bake --input Inter-Regular.ttf --output inter-small.font.glb --msdf em-size=32
   glyph bake --project-root . --output-root public/generated
+  glyph bake --project-root . --layout-features tnum,zero
   glyph bake --input Inter-Regular.ttf --output inter.font.glb --msdf --check
 
 `;

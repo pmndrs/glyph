@@ -561,17 +561,28 @@ IDs in a subset and carries the table whole; a subset then kerns like a full bak
 empty charstring for each glyph the subset does not reach. Every preparation keeps the `.notdef` outline, which hb-subset drops by
 default, so a missing glyph draws the font's box ([issue 18](../planning/issues-0.2.0/18-subset-drops-legacy-kern.md)).
 The plan keeps the common OpenType layout features (`skera::DEFAULT_LAYOUT_FEATURES`, hb-subset's default list) unless
-`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `fontIsUpToDate()`, `FontBakeSelection` and a
-runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
+`--layout-features <tokens>` (`layoutFeatures` on `bakeFont()`, `bakeProject()`, `fontIsUpToDate()`,
+`FontBakeSelection` and a runtime-baked `loadFont` request) says otherwise: `*` (first token) starts from every feature, `tag`/`+tag` adds, `-tag`
 removes, and the shaping floor in `font-baker/src/layout_features.rs` (`ccmp locl rvrn mark mkmk curs rlig rclt`, the
 direction and complex-script features) cannot be removed. The preparation reports added tags the font lacks
 (`missingLayoutFeatures`) and the source tags it dropped (`droppedLayoutFeatures`); the core bake records the dropped
 tags and the family name in the optional `PMNDRS_font.layoutFeatures`. The render planner refuses, with
 `GlyphInputError`, a paragraph or span style that enables a dropped tag of any font it can resolve to
 (`internal/baked-layout-features.ts`), at text creation and every update. The up-to-date check compares the prepared
-bytes' fingerprint and the recorded dropped list. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
+bytes' fingerprint and the recorded dropped list. `--layout-features` is the one font option a discovery bake accepts:
+`bakeProject()` checks the tokens before discovery (`bakeableLayoutFeatures`: the grammar in TypeScript, the shaping
+floor by asking the baker to prepare no font, since the baker checks a selection before it reads one) and applies
+them to every font it bakes. Tokens `normalizeLayoutFeatures` returned are frozen and recognized by identity, so one
+request validates once. The CLI prints each font's notices after the report, with the output they are about, and a
+`glyph.fontFace()` declaration names no features itself. A per-font failure that carries no path is restated with
+the source font; the CLI learns of each written font through the package-private `internal/project-bake-observer.ts`,
+so the notices of fonts written before a failure are still printed. A discovery bake has no up-to-date check and no
+`--check`; it writes the bytes a direct bake of the same source, rasters and tokens writes, so the direct `--check`
+and `fontIsUpToDate()` verify a discovered font. Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP; a
 bake that named neither option then keeps such a face as it is and reports `LAYOUT_FEATURES_KEPT`
-(`internal/bake-source.ts`), and a bake that named one fails. A runtime raster for a full runtime bake rebuilds the
+(`internal/bake-source.ts`). A direct bake that named one fails. A discovery bake that named layout features keeps
+the face whole too, because its tokens are the project's and the whole face carries every feature; that file is the
+one an unnamed bake writes, so a direct `--check` verifies it without `--layout-features`. A runtime raster for a full runtime bake rebuilds the
 prepared bytes from the retained original source (`*` and `-tag` per dropped tag,
 `internal/raster-source-preparation.ts`). The Rust tests compare feature sets and glyph counts with constants recorded
 from HarfBuzz 14.4.0's `hb-subset`; no HarfBuzz binary runs. The CLI calls the same `bakeFont` host as programmatic
