@@ -2,7 +2,7 @@ import type { ShaderBit } from '@pixi/3d';
 
 import { slugFragmentGlsl, slugGlsl, slugWgsl } from './generated/shaders.js';
 import { leveledBit } from './internal/bit-level.js';
-import { SLUG_BAND_CURVE_TEXELS, type Pixi3DSlugResource } from './internal/resource.js';
+import type { Pixi3DSlugResource } from './internal/resource.js';
 
 export interface GlyphSlugBits {
   /** Declares Slug resources and initializes the mutable coverage coordinate for following material bits. */
@@ -28,55 +28,19 @@ export function createGlyphSlugBits(page: Pick<Pixi3DSlugResource, 'headerSize' 
   if (cached !== undefined) return cached;
   const [headerWidth, headerHeight] = page.headerSize;
   const [curveWidth, curveHeight] = page.bandCurveSize;
+  // The generated loaders read these per-page constants and call the samplers PixiJS 3D defines for `textures`.
   const wgslLoads = `
 const GLYPH_SLUG_HEADER_WIDTH: u32 = ${headerWidth}u;
-fn glyphSlugWord(texel: vec4<f32>) -> u32 {
-  let bytes = vec4<u32>(floor(texel * 255.0 + vec4<f32>(0.5)));
-  return bytes.x | (bytes.y << 8u) | (bytes.z << 16u) | (bytes.w << 24u);
-}
-fn glyphSlugLoadHeader(coords: vec2<i32>) -> vec4<u32> {
-  let uv = (vec2<f32>(coords) + vec2<f32>(0.5)) / vec2<f32>(${headerWidth}.0, ${headerHeight}.0);
-  return vec4<u32>(glyphSlugWord(sampleGlyphSlugHeadersDirect(uv)), 0u, 0u, 0u);
-}
-fn glyphSlugBandCurveWord(column: i32, row: i32) -> u32 {
-  let uv = (vec2<f32>(f32(column), f32(row)) + vec2<f32>(0.5)) / vec2<f32>(${curveWidth}.0, ${curveHeight}.0);
-  return glyphSlugWord(sampleGlyphSlugBandCurvesDirect(uv));
-}
-fn glyphSlugLoadBandCurve(coords: vec2<i32>) -> vec4<u32> {
-  let column = coords.x * ${SLUG_BAND_CURVE_TEXELS};
-  return vec4<u32>(
-    glyphSlugBandCurveWord(column, coords.y),
-    glyphSlugBandCurveWord(column + 1, coords.y),
-    glyphSlugBandCurveWord(column + 2, coords.y),
-    0u
-  );
-}
+const GLYPH_SLUG_HEADER_SIZE: vec2<f32> = vec2<f32>(${headerWidth}.0, ${headerHeight}.0);
+const GLYPH_SLUG_BAND_CURVE_SIZE: vec2<f32> = vec2<f32>(${curveWidth}.0, ${curveHeight}.0);
 `;
+  // PixiJS 3D emits `{{header}}` before `{{textureGetters}}`, so GLSL declares the samplers ahead of their use.
   const glslLoads = `
 const uint GLYPH_SLUG_HEADER_WIDTH = ${headerWidth}u;
+const vec2 GLYPH_SLUG_HEADER_SIZE = vec2(${headerWidth}.0, ${headerHeight}.0);
+const vec2 GLYPH_SLUG_BAND_CURVE_SIZE = vec2(${curveWidth}.0, ${curveHeight}.0);
 vec4 sampleGlyphSlugHeadersDirect(vec2 uv);
 vec4 sampleGlyphSlugBandCurvesDirect(vec2 uv);
-uint glyphSlugWord(vec4 texel) {
-  uvec4 bytes = uvec4(floor(texel * 255.0 + vec4(0.5)));
-  return bytes.x | (bytes.y << 8u) | (bytes.z << 16u) | (bytes.w << 24u);
-}
-uvec4 glyphSlugLoadHeader(ivec2 coords) {
-  vec2 uv = (vec2(coords) + vec2(0.5)) / vec2(${headerWidth}.0, ${headerHeight}.0);
-  return uvec4(glyphSlugWord(sampleGlyphSlugHeadersDirect(uv)), 0u, 0u, 0u);
-}
-uint glyphSlugBandCurveWord(int column, int row) {
-  vec2 uv = (vec2(float(column), float(row)) + vec2(0.5)) / vec2(${curveWidth}.0, ${curveHeight}.0);
-  return glyphSlugWord(sampleGlyphSlugBandCurvesDirect(uv));
-}
-uvec4 glyphSlugLoadBandCurve(ivec2 coords) {
-  int column = coords.x * ${SLUG_BAND_CURVE_TEXELS};
-  return uvec4(
-    glyphSlugBandCurveWord(column, coords.y),
-    glyphSlugBandCurveWord(column + 1, coords.y),
-    glyphSlugBandCurveWord(column + 2, coords.y),
-    0u
-  );
-}
 `;
   // PixiJS 3D 0.1.0's CameraData derives its fixed 16×9 light grid from the live physical pass viewport.
   // Recover that viewport here, keeping dilation per camera/pass without mutable material uniforms.

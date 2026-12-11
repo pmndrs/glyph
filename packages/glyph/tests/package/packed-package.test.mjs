@@ -271,7 +271,8 @@ async function verifyIsolatedPackedConsumers(archive, availableVersions, context
       missingPeerImports: [
         { specifier: '@pmndrs/glyph/three', peer: 'three' },
         { specifier: '@pmndrs/glyph/typegpu', peer: 'typegpu' },
-        { specifier: '@pmndrs/glyph/pixi3d', peer: 'pixi.js' },
+        // Either PixiJS peer: Node names whichever the bundled /pixi3d graph resolves first.
+        { specifier: '@pmndrs/glyph/pixi3d', peer: ['pixi.js', '@pixi/3d'] },
       ],
     },
     {
@@ -419,9 +420,10 @@ function assertRuntimeImportRejects(consumerDirectory, specifier, peer) {
       encoding: 'utf8',
     },
   );
-  assert.notEqual(result.status, 0, `${specifier} must reject a missing ${peer} peer`);
+  const peers = [peer].flat();
+  assert.notEqual(result.status, 0, `${specifier} must reject a missing ${peers.join(' or ')} peer`);
   assert.match(`${result.stdout}\n${result.stderr}`, /ERR_MODULE_NOT_FOUND/);
-  assert.match(`${result.stdout}\n${result.stderr}`, new RegExp(escapeRegExp(peer)));
+  assert.match(`${result.stdout}\n${result.stderr}`, new RegExp(peers.map(escapeRegExp).join('|')));
 }
 
 function typescriptConfig(entry, includeWebGpuTypes, skipLibCheck) {
