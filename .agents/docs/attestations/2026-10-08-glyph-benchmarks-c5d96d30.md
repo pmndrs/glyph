@@ -1,9 +1,9 @@
 ---
 type: Attestation
-title: "@pmndrs/glyph-benchmarks at c5d96d30"
-description: "Contributor intent for @pmndrs/glyph-benchmarks, awaiting verification."
-package: "@pmndrs/glyph-benchmarks"
-concept: "packages/benchmarks.md"
+title: '@pmndrs/glyph-benchmarks at c5d96d30'
+description: 'Contributor intent for @pmndrs/glyph-benchmarks, awaiting verification.'
+package: '@pmndrs/glyph-benchmarks'
+concept: 'packages/benchmarks.md'
 source: 'sha256:c5d96d30943652c95c373dd28e68f2bb4c6ac1317b03bb3b43534ecb8d753b23'
 generated:
   by: process:docs-attest
