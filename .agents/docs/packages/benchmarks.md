@@ -279,6 +279,9 @@ sources:
   - id: raster-technique-compare-probe
     resource: ../../../benches/vitexec/raster-technique-compare.probe.ts
     title: Realtime comparison product probe
+  - id: raster-technique-compare-workflow
+    resource: ../../../benches/scripts/run-raster-technique-compare.mts
+    title: Headless MSDF and Slug sampling workflow
 generated:
   by: openai-codex/gpt-6
   at: '2026-10-19T16:37:00Z'
