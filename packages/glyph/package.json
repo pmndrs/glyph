@@ -29,7 +29,9 @@
     "dist",
     "src",
     "!dist/.tsbuildinfo",
+    "!dist/internal/native-graphemes.*",
     "!dist/internal/raster-baker-profile.*",
+    "!src/internal/native-graphemes.ts",
     "!src/internal/raster-baker-profile.ts"
   ],
   "type": "module",
