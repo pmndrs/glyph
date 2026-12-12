@@ -100,6 +100,32 @@ test('sparse detached writes cap upload-range bookkeeping', () => {
   attribute.dispose();
 });
 
+test('ranges recorded past the cap fold to their envelope before the next write merges', () => {
+  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(4096 * 16), 4);
+  // A host that is not uploading never clears ranges; these stand for what other writers left pending.
+  for (let record = 0; record < 4000; record += 2) attribute.addUpdateRange(record * 16, 16);
+  markStorageAttributeUpdated(attribute, 4050 * 16, 16);
+  assert.ok(attribute.updateRanges.length <= 32);
+  const coveredStart = Math.min(...attribute.updateRanges.map((range) => range.start));
+  const coveredEnd = Math.max(...attribute.updateRanges.map((range) => range.start + range.count));
+  assert.equal(coveredStart, 0);
+  assert.equal(coveredEnd, 4051 * 16);
+  attribute.dispose();
+});
+
+test('a texture-backed storage attribute keeps no update ranges', () => {
+  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(160 * 16), 4);
+  attribute.addUpdateRange(0, 16);
+  const texture = { needsUpdate: false };
+  attribute.pbo = texture;
+  const version = attribute.version;
+  for (let record = 0; record < 160; record += 2) markStorageAttributeUpdated(attribute, record * 16, 16);
+  assert.equal(attribute.updateRanges.length, 0);
+  assert.equal(texture.needsUpdate, true);
+  assert.ok(attribute.version > version);
+  attribute.dispose();
+});
+
 test('retained storage uses version-driven uploads and repacks a detached vec3 upload view', () => {
   const transforms = transformAttribute(2);
   assert.equal(transforms.usage, THREE.StreamDrawUsage);

@@ -159,15 +159,49 @@ export function commitTransforms(
   markStorageAttributeUpdated(attribute, start, end - start);
 }
 
-/** @internal Marks one storage-attribute span for both WebGPU and WebGL2/PBO uploads. */
+/**
+ * @internal Marks one written storage-attribute span for upload. A host clears update ranges only when it uploads the
+ * attribute: a draw that is not rendered leaves them pending, and the WebGL2 fallback reads storage through a texture
+ * and never clears them. So a texture-backed attribute keeps none, and the list is otherwise bounded.
+ */
 export function markStorageAttributeUpdated(
   attribute: THREE.StorageInstancedBufferAttribute,
   start: number,
   count: number,
 ): void {
-  mergeUpdateRange(attribute, start, count);
   attribute.needsUpdate = true;
-  invalidatePboTexture(attribute);
+  if (!invalidateStorageTexture(attribute)) mergeUpdateRange(attribute, start, count);
+}
+
+/** @internal The texture the WebGL2 fallback samples in place of a storage buffer, once that host has built one. */
+export function storageTexture(attribute: THREE.StorageInstancedBufferAttribute): THREE.DataTexture | undefined {
+  return (attribute as THREE.StorageInstancedBufferAttribute & { pbo?: THREE.DataTexture }).pbo;
+}
+
+/**
+ * @internal Dirties the texture behind a texture-backed storage attribute and drops the update ranges that path never
+ * reads. Returns whether the attribute is texture-backed.
+ */
+export function invalidateStorageTexture(attribute: THREE.StorageInstancedBufferAttribute): boolean {
+  const texture = storageTexture(attribute);
+  if (texture === undefined) return false;
+  texture.needsUpdate = true;
+  if (attribute.updateRanges.length !== 0) attribute.clearUpdateRanges();
+  return true;
+}
+
+/** @internal Replaces every pending update range with the one span that covers them all. */
+export function foldUpdateRanges(attribute: THREE.BufferAttribute): void {
+  const ranges = attribute.updateRanges;
+  if (ranges.length < 2) return;
+  let start = Infinity;
+  let end = 0;
+  for (const range of ranges) {
+    start = Math.min(start, range.start);
+    end = Math.max(end, range.start + range.count);
+  }
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(start, end - start);
 }
 
 function scalarBytes(array: ScalarArray): Uint8Array {
@@ -274,6 +308,8 @@ function commitPaddedBufferUpload(buffer: RetainedBuffer, start: number, end: nu
 }
 
 function mergeUpdateRange(attribute: THREE.BufferAttribute, start: number, count: number): void {
+  // Ranges recorded elsewhere may exceed the cap; fold them first so the merge below stays a short scan.
+  if (attribute.updateRanges.length > MAX_UPDATE_RANGES) foldUpdateRanges(attribute);
   let mergedStart = start;
   let mergedEnd = start + count;
   for (let index = attribute.updateRanges.length - 1; index >= 0; index -= 1) {
@@ -292,9 +328,4 @@ function mergeUpdateRange(attribute: THREE.BufferAttribute, start: number, count
     attribute.clearUpdateRanges();
   }
   attribute.addUpdateRange(mergedStart, mergedEnd - mergedStart);
-}
-
-function invalidatePboTexture(attribute: THREE.StorageInstancedBufferAttribute): void {
-  const pbo = (attribute as THREE.StorageInstancedBufferAttribute & { pbo?: THREE.DataTexture }).pbo;
-  if (pbo !== undefined) pbo.needsUpdate = true;
 }
