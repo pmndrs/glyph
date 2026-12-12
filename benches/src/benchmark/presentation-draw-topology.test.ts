@@ -9,7 +9,7 @@ describe('Presentation draw topology', () => {
     ['billboard-labels', 1],
     ['paragraph-stress', 1],
     ['rich-text', 5],
-    ['editorial', 3],
+    ['editorial', 1],
   ] satisfies ReadonlyArray<readonly [ComparisonWorkloadId, number]>)('pins %s at %i draws', (workload, drawCount) => {
     expect(() => assertPresentationDrawTopology(workload, drawCount)).not.toThrow();
     expect(() => assertPresentationDrawTopology(workload, drawCount + 1)).toThrow(
