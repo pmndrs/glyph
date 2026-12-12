@@ -6,7 +6,7 @@ import { bitmap, glyph, msdf } from '@pmndrs/glyph';
 import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
 import {
   codecDescriptor,
-  TYPEGPU_GLYPH_FACTS_BUFFER_ID,
+  TYPEGPU_GLYPH_INFO_BUFFER_ID,
   TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
   TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
 } from '../../dist/typegpu/internal/codec.js';
@@ -84,34 +84,31 @@ test('a TypeGPU config samples Bitmap pages linearly unless it asks for nearest'
   );
 });
 
-test('a TypeGPU config publishes glyph fact lanes only when it is created with glyphFacts', () => {
+test('a TypeGPU config publishes glyph info lanes only when it is created with glyphInfo', () => {
   const root = { createUniform: () => ({}), device: {} };
   const lanes = (options) => {
     const { descriptor } = defineTypeGpuConfig({ root, format: 'rgba8unorm', ...options }).encode({ ids: id });
     return {
       perDraw: descriptor.capabilitySets[0].maxBuffersPerDraw,
-      facts: descriptor.programs.map(
-        (program) => program.buffers.filter((buffer) => buffer.id === TYPEGPU_GLYPH_FACTS_BUFFER_ID).length,
+      info: descriptor.programs.map(
+        (program) => program.buffers.filter((buffer) => buffer.id === TYPEGPU_GLYPH_INFO_BUFFER_ID).length,
       ),
     };
   };
   const twoParameters = (position, viewport) => [position, viewport];
   const glyphParameters = (position, viewport, glyphIndex, glyphOrigin) => [glyphIndex, glyphOrigin];
-  assert.deepEqual(lanes({}), { perDraw: 9, facts: [0, 0, 0] });
-  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, facts: [0, 0, 0] });
-  assert.deepEqual(lanes({ glyphFacts: true }), { perDraw: 10, facts: [1, 1, 1] });
-  assert.deepEqual(lanes({ glyphFacts: true, transformColor: glyphParameters }), { perDraw: 10, facts: [1, 1, 1] });
+  assert.deepEqual(lanes({}), { perDraw: 9, info: [0, 0, 0] });
+  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, info: [0, 0, 0] });
+  assert.deepEqual(lanes({ glyphInfo: true }), { perDraw: 10, info: [1, 1, 1] });
+  assert.deepEqual(lanes({ glyphInfo: true, transformColor: glyphParameters }), { perDraw: 10, info: [1, 1, 1] });
   // A callback that asks for a glyph on a config that publishes none would compile against missing arguments.
   for (const name of ['transformPosition', 'transformColor']) {
     assert.throws(
       () => defineTypeGpuConfig({ root, format: 'rgba8unorm', [name]: glyphParameters }),
-      new RegExp(`${name} declares glyph parameters.*glyphFacts: true`),
+      new RegExp(`${name} declares glyph parameters.*glyphInfo: true`),
     );
   }
-  assert.throws(
-    () => defineTypeGpuConfig({ root, format: 'rgba8unorm', glyphFacts: 1 }),
-    /glyphFacts must be a boolean/,
-  );
+  assert.throws(() => defineTypeGpuConfig({ root, format: 'rgba8unorm', glyphInfo: 1 }), /glyphInfo must be a boolean/);
 });
 
 function renderedState(draws) {

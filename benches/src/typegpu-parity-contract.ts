@@ -50,7 +50,7 @@ export interface FontCost {
   readonly bufferBytes: number;
 }
 
-export interface GlyphFactsProof {
+export interface GlyphInfoProof {
   readonly glyphs: number;
   /** Underline pixels whose colour is the interpolated index and first-glyph origin `glyphs()` gives. */
   readonly decorationPixels: number;
@@ -66,7 +66,7 @@ export interface ParityProof {
    * Draws one text per raster format through callbacks that declare the glyph parameters and reads each glyph's index
    * and origin back out of its pixels; returns how many glyphs were held to `glyphs()` and what disagreed.
    */
-  glyphFacts(): Promise<GlyphFactsProof>;
+  glyphInfo(): Promise<GlyphInfoProof>;
   /** RGBA rows to a PNG file and back, both base64; the pixels are opaque, so the round trip is exact. */
   toPng(rgba: string, width: number, height: number): Promise<string>;
   fromPng(png: string): Promise<string>;

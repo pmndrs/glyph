@@ -20,7 +20,7 @@ use super::*;
 /// Whether a preparation may leave positioning for later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PositioningDemand {
-    /// Publication, an inspection read, or a read that asks for glyph facts: position now.
+    /// Publication, an inspection read, or a read that asks for glyph info: position now.
     Now,
     /// A summary-only read or the frame's batch ahead of publication.
     Deferrable,

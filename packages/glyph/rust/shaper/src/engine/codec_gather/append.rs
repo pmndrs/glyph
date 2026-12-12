@@ -301,7 +301,7 @@ impl CodecGatherWorkspace {
     /// Rows use the decoration program's declared lanes; false means no decoration program.
     /// A row fills its lanes by position: the rectangle in the first four F32 lanes, then the
     /// baseline and the layout indices of its first and last glyph, which a program publishes
-    /// only when its host asked for glyph facts.
+    /// only when its host asked for glyph info.
     pub fn append_decorations(
         &mut self,
         codec: &ValidatedCodec,

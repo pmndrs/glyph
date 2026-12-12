@@ -125,11 +125,11 @@ handle.with(cameraLayout);
 // @ts-expect-error A bound draw view does not create or own text.
 bound.createText({ font, text: 'Hello' });
 
-// A config that publishes glyph facts tells its callbacks which glyph they draw; a two-parameter one is still a callback.
+// A config that publishes glyph info tells its callbacks which glyph they draw; a two-parameter one is still a callback.
 defineTypeGpuConfig({
   root,
   format: 'rgba8unorm',
-  glyphFacts: true,
+  glyphInfo: true,
   transformPosition: (position, viewport, glyphIndex, glyphOrigin) => {
     'use gpu';
     const phase: number = glyphIndex;

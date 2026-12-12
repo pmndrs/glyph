@@ -2807,9 +2807,9 @@ mod tests {
         query.limits.max_clusters = 256;
         query.limits.max_lines = 256;
         query.limits.max_output_bytes = 1 << 20;
-        // Glyph facts make each read position, so warm and cold summaries compare whole.
+        // Glyph info make each read position, so warm and cold summaries compare whole.
         query.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT
-            | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+            | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, query, 1)
             .unwrap();
@@ -3265,10 +3265,10 @@ mod tests {
 
         let mut borrowed_query = update(1, 1, 1);
         borrowed_query.limits = query_limits;
-        // The query reads glyph facts, so its records equal the publication's below.
+        // The query reads glyph info, so its records equal the publication's below.
         borrowed_query.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT
             | super::super::frame::SEMANTIC_VIEW_BORROWED_LAYOUT
-            | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+            | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
         super::super::work_attribution::reset();
         let before_query_shape_calls = crate::SHAPINGS.with(core::cell::Cell::get);
         let measured = engine
@@ -5815,7 +5815,7 @@ mod tests {
                         parse_style_mutations(&styles, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1)
                             .unwrap();
                     // Positions in the read itself: this test inspects positioning at preparation.
-                    edit.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+                    edit.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
                     let measured = engine
                         .measure_paragraph_with_shaper(&mut shaper, edit, id)
                         .unwrap();
@@ -6699,7 +6699,7 @@ mod tests {
         let limits = moved.limits;
         super::super::work_attribution::reset();
         // Positions in the read itself: this test inspects positioning at preparation.
-        moved.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+        moved.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, moved, 1)
             .unwrap();
@@ -8158,7 +8158,7 @@ mod tests {
                         .unwrap();
                 super::super::work_attribution::reset();
                 // Positions in the read itself: this test inspects positioning at preparation.
-                request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+                request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
                 let measured = warm_engine
                     .measure_paragraph_with_shaper(&mut warm_shaper, request, 1)
                     .unwrap();
@@ -8384,7 +8384,7 @@ mod tests {
                                 .unwrap();
                         // Positions in the read itself: this test inspects positioning at preparation.
                         measured_request.semantic_view_mask |=
-                            super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+                            super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
                         let measured = warm_engine
                             .measure_paragraph_with_shaper(&mut warm_shaper, measured_request, 1)
                             .unwrap();
@@ -8581,7 +8581,7 @@ mod tests {
                 parse_text_mutations(&text, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
             super::super::work_attribution::reset();
             // Positions in the read itself: this test inspects positioning at preparation.
-            request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+            request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
             let measured = engine
                 .measure_paragraph_with_shaper(&mut shaper, request, 1)
                 .unwrap();
@@ -8687,7 +8687,7 @@ mod tests {
         request.style_mutations =
             parse_style_mutations(&styles, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
         // Positions in the read itself: this test inspects positioning at preparation.
-        request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+        request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, request, 1)
             .unwrap();
@@ -8881,7 +8881,7 @@ mod tests {
                 parse_text_mutations(&text, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
             if !mixed {
                 // Positions in the read itself: this test inspects positioning at preparation.
-                request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+                request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
                 let measured = engine
                     .measure_paragraph_with_shaper(&mut shaper, request, 1)
                     .unwrap();
@@ -8910,7 +8910,7 @@ mod tests {
                 parse_style_mutations(&styles, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
             super::super::work_attribution::reset();
             // Positions in the read itself: this test inspects positioning at preparation.
-            request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+            request.semantic_view_mask |= super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
             let measured = engine
                 .measure_paragraph_with_shaper(&mut shaper, request, 1)
                 .unwrap();

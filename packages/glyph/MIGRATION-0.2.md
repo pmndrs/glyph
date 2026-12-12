@@ -202,7 +202,7 @@ outline. `glyphAt`, `outlineAt`, and the local/world matrix methods throw `Range
 indices instead of returning a partial result.
 
 For per-letter motion or colour that does not need independent objects, a material can read each glyph's index and
-origin instead of splitting: see `glyphFacts` in the [changelog](./CHANGELOG.md).
+origin instead of splitting: see `glyphInfo` in the [changelog](./CHANGELOG.md).
 
 ## Move caret and selection reads to the editing methods
 

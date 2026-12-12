@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:typegpu-parity", "summary": "Render the direct TypeGPU renderer on a real WebGPU device and compare its pixels with Three's at the same camera and with a saved capture; --perf reports draws, bind groups and frame cost.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --scenes=a,b selects scenes; --baseline=<dir> compares with saved captures (default benches/render-reference/typegpu-start); --capture=<dir> writes captures; --out=<dir> writes this run's images; --tolerance=<n> sets the channel tolerance (default 8; a pixel may leave the capture only towards Three); --perf adds the one-text, 200 and 1,000 label measurements; --shader-hash prints a digest of every WGSL module the scenes compile instead of the glyph-facts read-back.", "writes": "Only the directories named by --capture and --out." } */
+/* @workflow { "name": "benchmark:typegpu-parity", "summary": "Render the direct TypeGPU renderer on a real WebGPU device and compare its pixels with Three's at the same camera and with a saved capture; --perf reports draws, bind groups and frame cost.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --scenes=a,b selects scenes; --baseline=<dir> compares with saved captures (default benches/render-reference/typegpu-start); --capture=<dir> writes captures; --out=<dir> writes this run's images; --tolerance=<n> sets the channel tolerance (default 8; a pixel may leave the capture only towards Three); --perf adds the one-text, 200 and 1,000 label measurements; --shader-hash prints a digest of every WGSL module the scenes compile instead of the glyph-info read-back.", "writes": "Only the directories named by --capture and --out." } */
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -18,7 +18,7 @@ const captureDirectory = option('capture');
 const outDirectory = option('out');
 const selected = option('scenes')?.split(',');
 const withPerf = process.argv.includes('--perf');
-/** Prints a digest of every WGSL module the scenes compile, instead of running the glyph-facts read-back. */
+/** Prints a digest of every WGSL module the scenes compile, instead of running the glyph-info read-back. */
 const shaderHash = process.argv.includes('--shader-hash');
 
 interface Difference {
@@ -228,19 +228,19 @@ try {
       `\nshader modules: ${String(sources.length)} created, ${String(unique.length)} distinct, sha256 ${digest}\n`,
     );
   } else {
-    const facts = await page.evaluate(async () => (await window.typegpuParity).glyphFacts());
-    if (errors.length !== 0) throw new Error(`glyph facts: browser errors: ${errors.join(' | ')}`);
+    const info = await page.evaluate(async () => (await window.typegpuParity).glyphInfo());
+    if (errors.length !== 0) throw new Error(`glyph info: browser errors: ${errors.join(' | ')}`);
     process.stdout.write(
-      `\nglyph facts: ${String(facts.glyphs)} glyphs read back through TypeGPU's callbacks and a Three MSDF material in indexed mode, ${String(facts.failures.length)} disagree with glyphs()\n`,
+      `\nglyph info: ${String(info.glyphs)} glyphs read back through TypeGPU's callbacks and a Three MSDF material in indexed mode, ${String(info.failures.length)} disagree with glyphs()\n`,
     );
     process.stdout.write(
-      `decoration facts: ${String(facts.decorationPixels)} underline pixels of the Three text carry the interpolated index and the origin of their line's first glyph\n`,
+      `decoration info: ${String(info.decorationPixels)} underline pixels of the Three text carry the interpolated index and the origin of their line's first glyph\n`,
     );
-    if (facts.glyphs < 55) failures.push(`glyph facts: only ${String(facts.glyphs)} glyphs were drawn`);
-    if (facts.decorationPixels < 300) {
-      failures.push(`decoration facts: only ${String(facts.decorationPixels)} underline pixels were read`);
+    if (info.glyphs < 55) failures.push(`glyph info: only ${String(info.glyphs)} glyphs were drawn`);
+    if (info.decorationPixels < 300) {
+      failures.push(`decoration info: only ${String(info.decorationPixels)} underline pixels were read`);
     }
-    failures.push(...facts.failures.map((failure) => `glyph facts: ${failure}`));
+    failures.push(...info.failures.map((failure) => `glyph info: ${failure}`));
   }
 
   if (withPerf) {

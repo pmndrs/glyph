@@ -1,28 +1,28 @@
 import type { LayoutBox, ParagraphLayoutSummary, ParagraphLineMetrics } from '../layout.js';
 
-export interface LineGlyphFacts {
+export interface LineGlyphInfo {
   readonly glyphStart: number;
   readonly glyphCount: number;
   readonly inkBounds: LayoutBox | undefined;
 }
 
 /**
- * The positioned facts of one measurement: what a summary-only read leaves out because the engine answered it
- * from flow layout and left positioning owed. The paragraph totals are decoded with the record; the per-line facts,
+ * The positioned info of one measurement: what a summary-only read leaves out because the engine answered it
+ * from flow layout and left positioning owed. The paragraph totals are decoded with the record; the per-line info,
  * which only a reader of `lines` needs, are decoded on first demand.
  */
-export class GlyphFacts {
+export class GlyphInfo {
   readonly glyphCount: number;
   readonly missingGlyphCount: number;
   readonly inkBounds: LayoutBox | undefined;
-  #lines: readonly LineGlyphFacts[] | (() => readonly LineGlyphFacts[]);
+  #lines: readonly LineGlyphInfo[] | (() => readonly LineGlyphInfo[]);
 
-  /** `lines`: the per-line facts, or how to decode them on first demand. */
+  /** `lines`: the per-line info, or how to decode it on first demand. */
   constructor(
     glyphCount: number,
     missingGlyphCount: number,
     inkBounds: LayoutBox | undefined,
-    lines: readonly LineGlyphFacts[] | (() => readonly LineGlyphFacts[]),
+    lines: readonly LineGlyphInfo[] | (() => readonly LineGlyphInfo[]),
   ) {
     this.glyphCount = glyphCount;
     this.missingGlyphCount = missingGlyphCount;
@@ -30,13 +30,13 @@ export class GlyphFacts {
     this.#lines = lines;
   }
 
-  get lines(): readonly LineGlyphFacts[] {
+  get lines(): readonly LineGlyphInfo[] {
     if (typeof this.#lines === 'function') this.#lines = this.#lines();
     return this.#lines;
   }
 }
 
-/** The eager part of a summary whose glyph facts are deferred. */
+/** The eager part of a summary whose glyph info is deferred. */
 export type MeasuredSummaryFields = Omit<
   ParagraphLayoutSummary,
   'glyphCount' | 'missingGlyphCount' | 'inkBounds' | 'lines'
@@ -44,69 +44,69 @@ export type MeasuredSummaryFields = Omit<
 export type MeasuredLineFields = Omit<ParagraphLineMetrics, 'glyphStart' | 'glyphCount' | 'inkBounds'>;
 
 /**
- * The glyph facts of one measurement read, computed on first read when the read left them deferred.
+ * The glyph info of one measurement read, computed on first read when the read left it deferred.
  *
  * A summary answers for the text as it was measured. Its owner binds a resolver that positions the measured
  * preparation on demand, and resolves every outstanding measurement of a paragraph before the engine prepares that
- * paragraph again, so a later read of these facts never sees a newer preparation. Once resolved the facts are plain
- * data and the resolver, with everything it reached, is released; the engine keeps no generation for them.
+ * paragraph again, so a later read of this info never sees a newer preparation. Once resolved the info is plain
+ * data and the resolver, with everything it reached, is released; the engine keeps no generation for it.
  *
- * It also records whether the caller read any of them through the summary: the owner positions the next read up
+ * It also records whether the caller read any of it through the summary: the owner positions the next read up
  * front for a caller that does, so that caller pays one engine call per read rather than two.
  */
-export class DeferredGlyphFacts {
-  #resolver: (() => GlyphFacts) | undefined;
-  #facts: GlyphFacts | undefined;
+export class DeferredGlyphInfo {
+  #resolver: (() => GlyphInfo) | undefined;
+  #info: GlyphInfo | undefined;
   #lost: Error | undefined;
   #read = false;
 
-  /** Facts a read already carried: nothing is deferred, but reads of them are still observed. */
-  static answered(facts: GlyphFacts): DeferredGlyphFacts {
-    const answered = new DeferredGlyphFacts();
-    answered.#facts = facts;
+  /** Info a read already carried: nothing is deferred, but reads of it are still observed. */
+  static answered(info: GlyphInfo): DeferredGlyphInfo {
+    const answered = new DeferredGlyphInfo();
+    answered.#info = info;
     return answered;
   }
 
   get pending(): boolean {
-    return this.#facts === undefined && this.#lost === undefined;
+    return this.#info === undefined && this.#lost === undefined;
   }
 
-  /** Whether a caller read a glyph fact through the summary. */
+  /** Whether a caller read glyph info through the summary. */
   get read(): boolean {
     return this.#read;
   }
 
   /** Called by the owner when it adopts the summary. */
-  bind(resolver: () => GlyphFacts): void {
+  bind(resolver: () => GlyphInfo): void {
     if (this.pending) this.#resolver = resolver;
   }
 
-  /** Fills the facts from a positioned measurement of the same preparation. */
-  settle(facts: GlyphFacts): void {
+  /** Fills the info from a positioned measurement of the same preparation. */
+  settle(info: GlyphInfo): void {
     if (!this.pending) return;
-    this.#facts = facts;
+    this.#info = info;
     this.#resolver = undefined;
   }
 
-  /** The facts as a caller's read of the summary sees them. */
-  readBySummary(): GlyphFacts {
+  /** The info as a caller's read of the summary sees it. */
+  readBySummary(): GlyphInfo {
     this.#read = true;
     return this.resolve();
   }
 
-  /** Positions now, through the bound resolver, if nothing has filled the facts yet. */
-  resolve(): GlyphFacts {
-    if (this.#facts !== undefined) return this.#facts;
+  /** Positions now, through the bound resolver, if nothing has filled the info yet. */
+  resolve(): GlyphInfo {
+    if (this.#info !== undefined) return this.#info;
     if (this.#lost !== undefined) throw this.#lost;
     const resolver = this.#resolver;
     if (resolver === undefined) throw new Error('a deferred layout summary was read before its text adopted it');
     this.settle(resolver());
-    return this.#facts!;
+    return this.#info!;
   }
 
   /**
-   * Records that the preparation these facts describe no longer exists and cannot be positioned. Reached only when
-   * an engine failure discarded the root before anything read the facts.
+   * Records that the preparation this info describes no longer exists and cannot be positioned. Reached only when
+   * an engine failure discarded the root before anything read the info.
    */
   lose(error: Error): void {
     if (!this.pending) return;
@@ -125,26 +125,26 @@ export class SummaryLines {
     this.#fields = fields;
   }
 
-  /** The lines, with facts as plain data once known and as accessors while they are still owed. */
-  materialize(facts: DeferredGlyphFacts): readonly ParagraphLineMetrics[] {
+  /** The lines, with info as plain data once known and as accessors while it is still owed. */
+  materialize(info: DeferredGlyphInfo): readonly ParagraphLineMetrics[] {
     if (this.#lines !== undefined) return this.#lines;
     const fields = typeof this.#fields === 'function' ? this.#fields() : this.#fields!;
     this.#fields = undefined;
-    if (facts.pending) {
-      this.#lines = Object.freeze(fields.map((line) => deferredLine(line, facts)));
+    if (info.pending) {
+      this.#lines = Object.freeze(fields.map((line) => deferredLine(line, info)));
     } else {
-      const answered = facts.resolve().lines;
+      const answered = info.resolve().lines;
       this.#lines = Object.freeze(fields.map((line, index) => Object.freeze({ ...line, ...answered[index]! })));
     }
     return this.#lines;
   }
 }
 
-/** The positioned facts a full summary carries. */
-export function glyphFactsOf(summary: ParagraphLayoutSummary): GlyphFacts {
+/** The positioned info a full summary carries. */
+export function glyphInfoOf(summary: ParagraphLayoutSummary): GlyphInfo {
   const deferred = deferredSummaries.get(summary);
-  if (deferred !== undefined) return deferred.facts.resolve();
-  return new GlyphFacts(summary.glyphCount, summary.missingGlyphCount, summary.inkBounds, () =>
+  if (deferred !== undefined) return deferred.info.resolve();
+  return new GlyphInfo(summary.glyphCount, summary.missingGlyphCount, summary.inkBounds, () =>
     summary.lines.map((line) => ({
       glyphStart: line.glyphStart,
       glyphCount: line.glyphCount,
@@ -154,85 +154,85 @@ export function glyphFactsOf(summary: ParagraphLayoutSummary): GlyphFacts {
 }
 
 interface DeferredSummaryParts {
-  readonly facts: DeferredGlyphFacts;
+  readonly info: DeferredGlyphInfo;
   readonly lines: SummaryLines;
 }
 
 const deferredSummaries = new WeakMap<ParagraphLayoutSummary, DeferredSummaryParts>();
 
-/** The facts behind a summary a measurement read produced, or `undefined` for a summary of plain data. */
-export function deferredGlyphFacts(summary: ParagraphLayoutSummary): DeferredGlyphFacts | undefined {
-  return deferredSummaries.get(summary)?.facts;
+/** The info behind a summary a measurement read produced, or `undefined` for a summary of plain data. */
+export function deferredGlyphInfo(summary: ParagraphLayoutSummary): DeferredGlyphInfo | undefined {
+  return deferredSummaries.get(summary)?.info;
 }
 
-/** Line facts share one accessor shape: the getters read the line's facts through `this`. */
-const lineFactsOwner = new WeakMap<object, DeferredGlyphFacts>();
+/** Line info share one accessor shape: the getters read the line's info through `this`. */
+const lineInfoOwner = new WeakMap<object, DeferredGlyphInfo>();
 
-function lineFacts(line: object): LineGlyphFacts {
-  const facts = lineFactsOwner.get(line)!;
-  return facts.readBySummary().lines[(line as ParagraphLineMetrics).index]!;
+function lineInfo(line: object): LineGlyphInfo {
+  const info = lineInfoOwner.get(line)!;
+  return info.readBySummary().lines[(line as ParagraphLineMetrics).index]!;
 }
 
-const lineFactDescriptors: PropertyDescriptorMap = {
+const lineInfoDescriptors: PropertyDescriptorMap = {
   glyphStart: {
     enumerable: true,
     get(this: object) {
-      return lineFacts(this).glyphStart;
+      return lineInfo(this).glyphStart;
     },
   },
   glyphCount: {
     enumerable: true,
     get(this: object) {
-      return lineFacts(this).glyphCount;
+      return lineInfo(this).glyphCount;
     },
   },
   inkBounds: {
     enumerable: true,
     get(this: object) {
-      return lineFacts(this).inkBounds;
+      return lineInfo(this).inkBounds;
     },
   },
 };
 
-function deferredLine(fields: MeasuredLineFields, facts: DeferredGlyphFacts): ParagraphLineMetrics {
+function deferredLine(fields: MeasuredLineFields, info: DeferredGlyphInfo): ParagraphLineMetrics {
   // The eager fields are the reader's own object; the deferred ones are shared accessors on it.
-  const line = Object.defineProperties(fields, lineFactDescriptors) as ParagraphLineMetrics;
-  lineFactsOwner.set(line, facts);
+  const line = Object.defineProperties(fields, lineInfoDescriptors) as ParagraphLineMetrics;
+  lineInfoOwner.set(line, info);
   return Object.freeze(line);
 }
 
 /**
- * A summary whose glyph count, missing-glyph count, ink and lines are computed on first read. Reading a glyph fact
+ * A summary whose glyph count, missing-glyph count, ink and lines are computed on first read. Reading glyph info
  * positions the measured preparation if nothing has yet; every other field is the flow's answer.
  */
 export function deferredSummary(
   fields: MeasuredSummaryFields,
   lines: SummaryLines,
-  facts: DeferredGlyphFacts,
+  info: DeferredGlyphInfo,
 ): ParagraphLayoutSummary {
   const summary: ParagraphLayoutSummary = Object.freeze({
     ...fields,
     get glyphCount(): number {
-      return facts.readBySummary().glyphCount;
+      return info.readBySummary().glyphCount;
     },
     get missingGlyphCount(): number {
-      return facts.readBySummary().missingGlyphCount;
+      return info.readBySummary().missingGlyphCount;
     },
     get inkBounds(): LayoutBox | undefined {
-      return facts.readBySummary().inkBounds;
+      return info.readBySummary().inkBounds;
     },
     // A rebuilt summary shares its line array, as a spread copy of an eager summary does.
     get lines(): readonly ParagraphLineMetrics[] {
-      return lines.materialize(facts);
+      return lines.materialize(info);
     },
   });
-  deferredSummaries.set(summary, { facts, lines });
+  deferredSummaries.set(summary, { info, lines });
   return summary;
 }
 
 /**
- * Rebuilds a summary with replaced eager fields, keeping deferred facts deferred: spreading a deferred summary would
- * read its facts and position the paragraph.
+ * Rebuilds a summary with replaced eager fields, keeping deferred info deferred: spreading a deferred summary would
+ * read its info and position the paragraph.
  */
 export function withSummaryFields(
   summary: ParagraphLayoutSummary,
@@ -245,5 +245,5 @@ export function withSummaryFields(
     if (key === 'glyphCount' || key === 'missingGlyphCount' || key === 'inkBounds' || key === 'lines') continue;
     eager[key] = summary[key];
   }
-  return deferredSummary({ ...(eager as MeasuredSummaryFields), ...fields }, parts.lines, parts.facts);
+  return deferredSummary({ ...(eager as MeasuredSummaryFields), ...fields }, parts.lines, parts.info);
 }

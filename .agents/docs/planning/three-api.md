@@ -635,11 +635,11 @@ A material on a span overrides the text material; a text material overrides the 
 share identity. Different materials may still share instance buffers—the command buffer determines draw segmentation, while
 the Three executor decides which GPU resources can be shared safely.
 
-### Glyph facts
+### Glyph info
 
-A handle created with `defineThreeConfig({ glyphFacts: true })` also tells a glyph material which glyph it is drawing.
-The facts are off by default: they are 16 more bytes per glyph instance for every text of the handle, and a material of
-a handle without them throws when it reads one. A decoration context carries the same two names for the glyphs its
+A handle created with `defineThreeConfig({ glyphInfo: true })` also tells a glyph material which glyph it is drawing.
+Glyph info is off by default: it is 16 more bytes per glyph instance for every text of the handle, and a material of
+a handle without it throws when it reads either node. A decoration context carries the same two names for the glyphs its
 rectangle runs under (below).
 
 | Node          | Value                                                                                                                                                                                                                                                                                   |
@@ -647,7 +647,7 @@ rectangle runs under (below).
 | `glyphIndex`  | `Node<'uint'>`: the glyph's index in its text's layout order, the index `label.glyphs()` reports it at. Blank glyphs count, so drawn indices have gaps; a right-to-left run counts in drawn order, left to right; a ligature is one glyph; lines, fonts and formats share one sequence. |
 | `glyphOrigin` | `Node<'vec3'>`: the glyph's pen origin on its baseline in `paragraphPosition` space, `(glyphs().x[i], -glyphs().y[i], 0)`. It is the pivot `Glyphs.setMatrixAt` turns a glyph about, not the centre of its quad.                                                                        |
 
-A material that reads either fact adds one storage buffer to its vertex stage: 7 for Bitmap and Slug and 8 for MSDF in
+A material that reads either node adds one storage buffer to its vertex stage: 7 for Bitmap and Slug and 8 for MSDF in
 indexed transform mode, WebGPU's default `maxStorageBuffersPerShaderStage`. The index reaches the shader as a float,
 exact up to 16,777,216 glyphs in one text; a `Text` holds 65,536 UTF-16 units by default.
 
@@ -679,7 +679,7 @@ for an exact per-glyph turn.
 #### Decorations
 
 An underline, overline or line-through is one rectangle per decorated run on a line (cut at every line break and font
-change). With `glyphFacts: true` its material context has the same two names, so an expression written for glyphs is
+change). With `glyphInfo: true` its material context has the same two names, so an expression written for glyphs is
 defined on the rectangle under them:
 
 | Node          | Value on a `kind: 'decoration'` context                                                                                                                                                                                                                                            |

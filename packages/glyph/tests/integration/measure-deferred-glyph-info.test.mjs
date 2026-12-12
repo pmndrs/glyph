@@ -1,4 +1,4 @@
-// A summary-only `measure()` answers from flow layout and computes its glyph facts (glyph and missing-glyph counts,
+// A summary-only `measure()` answers from flow layout and computes its glyph info (glyph and missing-glyph counts,
 // line glyph spans, ink) on first read. These tests hold it to the deferred, never-stale contract: exact before the
 // first publication, exact for the text as it was measured after later edits, exact in `onLayout` on the first
 // frame, and no growth across many measure and edit cycles.
@@ -19,7 +19,7 @@ test.after(() => fonts.dispose());
 
 async function createScene(t) {
   const font = await fonts.load('inter');
-  const handle = glyph.handle(`three:measure-deferred-glyph-facts:${String(nextHandle++)}`, ThreeConfig);
+  const handle = glyph.handle(`three:measure-deferred-glyph-info:${String(nextHandle++)}`, ThreeConfig);
   t.after(() => handle.dispose());
   const scene = new THREE.Scene();
   const add = (properties) => {
@@ -30,7 +30,7 @@ async function createScene(t) {
   return { add, frame: () => scene.updateMatrixWorld(true) };
 }
 
-/** Every field of a summary, glyph facts included, as plain data. */
+/** Every field of a summary, glyph info included, as plain data. */
 function summaryOf(measurement) {
   return {
     width: measurement.width,
@@ -63,7 +63,7 @@ async function coldSummary(t, properties) {
 const paragraph = 'The quick brown fox jumps over the lazy dog. '.repeat(16);
 const wide = { text: paragraph, constraints: { width: { mode: 'exact', size: 320 } } };
 
-test('measure() before the first publication is exact, glyph facts included', { timeout }, async (t) => {
+test('measure() before the first publication is exact, glyph info included', { timeout }, async (t) => {
   const expected = await coldSummary(t, wide);
   const { add } = await createScene(t);
   const text = add(wide);
@@ -74,14 +74,14 @@ test('measure() before the first publication is exact, glyph facts included', { 
   assert.equal(crossings.engine_update_batch, undefined, 'a read never publishes');
   assert.equal(measurement.lineCount, expected.lineCount);
   assert.equal(measurement.width, expected.width);
-  // The first read of a glyph fact positions the measured preparation, through one read that asks for them.
-  const facts = crossingsOf(() => measurement.glyphCount);
-  assert.deepEqual(facts, { engine_measure_paragraph: 1 });
+  // The first read of glyph info positions the measured preparation, through one read that asks for it.
+  const info = crossingsOf(() => measurement.glyphCount);
+  assert.deepEqual(info, { engine_measure_paragraph: 1 });
   assert.deepEqual(summaryOf(measurement), expected);
   assert.deepEqual(
     crossingsOf(() => summaryOf(measurement)),
     {},
-    'resolved facts are plain data',
+    'resolved info is plain data',
   );
 });
 
@@ -99,7 +99,7 @@ test('a summary answers for the text as it was measured after later edits', { ti
   text.set(edited);
   const second = text.measure();
   assert.deepEqual(summaryOf(second), expectedAfter);
-  assert.deepEqual(summaryOf(first), expectedBefore, 'the earlier summary keeps its own glyph facts');
+  assert.deepEqual(summaryOf(first), expectedBefore, 'the earlier summary keeps its own glyph info');
 
   // Measured, published by a frame, then edited by a setter the next frame prepares in its batch.
   text.set(wide);
@@ -111,7 +111,7 @@ test('a summary answers for the text as it was measured after later edits', { ti
   assert.deepEqual(summaryOf(text.measure()), expectedAfter);
 });
 
-test('onLayout reads exact glyph facts before the first render', { timeout }, async (t) => {
+test('onLayout reads exact glyph info before the first render', { timeout }, async (t) => {
   const expected = await coldSummary(t, wide);
   const { add, frame } = await createScene(t);
   const text = add(wide);
@@ -129,7 +129,7 @@ test('measure and edit cycles keep no generation alive', { timeout }, async (t) 
   const cycle = (index) => {
     text.constraints = { width: { mode: 'exact', size: 240 + (index % 7) * 16 } };
     text.text = `${paragraph}${String(index)}`;
-    // Read every other summary's facts; leave the rest unread across the next edit.
+    // Read every other summary's info; leave the rest unread across the next edit.
     const measurement = text.measure();
     if (index % 2 === 0) void measurement.glyphCount;
     if (index % 5 === 0) frame();
@@ -153,7 +153,7 @@ test('measure and edit cycles keep no generation alive', { timeout }, async (t) 
   }
 });
 
-test('a caller that reads glyph facts gets them with its next read, until it stops', { timeout }, async (t) => {
+test('a caller that reads glyph info gets it with its next read, until it stops', { timeout }, async (t) => {
   const widths = [320, 300, 280, 260];
   const expected = await Promise.all(
     widths.map((size) => coldSummary(t, { text: paragraph, constraints: { width: { mode: 'exact', size } } })),
@@ -166,13 +166,13 @@ test('a caller that reads glyph facts gets them with its next read, until it sto
     return text.measure();
   };
 
-  // The first summary leaves its facts deferred; reading them costs one more read.
+  // The first summary leaves its info deferred; reading it costs one more read.
   const first = measureAt(1);
   assert.deepEqual(
     crossingsOf(() => first.glyphCount),
     { engine_measure_paragraph: 1 },
   );
-  // That caller reads facts, so its next read answers them: the read is the only call.
+  // That caller reads info, so its next read answers it: the read is the only call.
   let second;
   assert.deepEqual(
     crossingsOf(() => {
@@ -183,10 +183,10 @@ test('a caller that reads glyph facts gets them with its next read, until it sto
   assert.deepEqual(
     crossingsOf(() => summaryOf(second)),
     {},
-    'the read answered every glyph fact',
+    'the read answered all glyph info',
   );
   assert.deepEqual(summaryOf(second), expected[2]);
-  // A summary whose facts nobody reads ends that: the read after it defers them again.
+  // A summary whose info nobody reads ends that: the read after it defers the info again.
   const unread = measureAt(3);
   const deferred = measureAt(0);
   assert.deepEqual(
@@ -198,7 +198,7 @@ test('a caller that reads glyph facts gets them with its next read, until it sto
   assert.deepEqual(summaryOf(first), expected[1]);
 });
 
-test('a paragraph that is positioned anyway answers its glyph facts with the read', { timeout }, async (t) => {
+test('a paragraph that is positioned anyway answers its glyph info with the read', { timeout }, async (t) => {
   const label = { text: 'label 0042', constraints: { width: { mode: 'exact', size: 160 } } };
   const expected = await coldSummary(t, label);
   const { add, frame } = await createScene(t);

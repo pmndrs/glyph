@@ -119,7 +119,7 @@ export interface ThreeConfigOptions extends ThreeRootOptions {
   readonly bitmapFilter?: 'linear' | 'nearest';
   /**
    * Publishes each glyph's layout index and pen origin, which a text material reads as `glyphIndex` and `glyphOrigin`.
-   * Off by default, and a material of a handle without it throws when it reads either: the two facts are one record of 16
+   * Off by default, and a material of a handle without it throws when it reads either: the two values are one record of 16
    * bytes per glyph that the engine gathers and this renderer keeps for every text of the handle, whatever its
    * material. Only a material that reads them uploads the record to the GPU, as one more vertex-stage storage buffer
    * (8 at most, for MSDF in indexed transform mode: WebGPU's default limit). The index travels as a float, exact up
@@ -127,7 +127,7 @@ export interface ThreeConfigOptions extends ThreeRootOptions {
    * (16 bytes per underline, overline or line-through of a run on a line), and a material's decoration context then
    * has `glyphIndex` and `glyphOrigin` too.
    */
-  readonly glyphFacts?: boolean;
+  readonly glyphInfo?: boolean;
   /**
    * The most UTF-16 units one Text may hold; assigning more throws from the setter. Defaults to 65,536, which
    * keeps one paragraph under roughly a hundred megabytes of engine memory.

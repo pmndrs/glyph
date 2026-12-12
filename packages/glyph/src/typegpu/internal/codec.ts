@@ -12,14 +12,14 @@ const system = defineCodecBuffers({
   transformIndex: { id: id.buffer('glyph-typegpu/transform-index'), scalar: 'u32', lanes: ['transformIndex'] },
 });
 /** The lane behind the glyph parameters of `transformPosition` and `transformColor`; published only when one asks. */
-const glyphFacts = defineCodecBuffers({
-  glyphFacts: {
-    id: id.buffer('glyph-typegpu/glyph-facts'),
+const glyphInfo = defineCodecBuffers({
+  glyphInfo: {
+    id: id.buffer('glyph-typegpu/glyph-info'),
     scalar: 'f32',
     lanes: ['inlineOrigin', 'blockOrigin', 'glyphIndex', 'unused'],
   },
 });
-export const TYPEGPU_GLYPH_FACTS_BUFFER_ID: CodecBufferId = glyphFacts.glyphFacts.id;
+export const TYPEGPU_GLYPH_INFO_BUFFER_ID: CodecBufferId = glyphInfo.glyphInfo.id;
 export const TYPEGPU_PLACEMENT_SLOT_BUFFER_ID: CodecBufferId = system.placementSlot.id;
 /** Per-instance record in the renderer's transform table; every first-party program is indexed. */
 export const TYPEGPU_TRANSFORM_INDEX_BUFFER_ID: CodecBufferId = system.transformIndex.id;
@@ -35,21 +35,21 @@ const capabilities = {
   wholeBufferThresholdBasisPoints: 7500,
 } as const;
 /**
- * `glyphFactLanes` adds the glyph facts lane a config publishes when one of its callbacks declares the
+ * `glyphInfoLanes` adds the glyph info lane a config publishes when one of its callbacks declares the
  * glyph parameters. A config that asks for neither publishes, uploads and binds exactly what it did without them.
  */
-export function codecDescriptor(ids: CodecIdFactory, glyphFactLanes = false): CodecDescriptor {
+export function codecDescriptor(ids: CodecIdFactory, glyphInfoLanes = false): CodecDescriptor {
   const capabilitySet: CodecCapabilitySet = {
     ...capabilities,
-    // Bitmap's six vertex lanes plus the placement-slot and transform-index storage lanes, and the glyph facts
+    // Bitmap's six vertex lanes plus the placement-slot and transform-index storage lanes, and the glyph info
     // lane when published; stableGlyphId is published but never bound.
-    maxBuffersPerDraw: glyphFactLanes ? 10 : 9,
+    maxBuffersPerDraw: glyphInfoLanes ? 10 : 9,
   };
   // Batched programs read each Text's offset from the transform table, so many Texts share one draw.
   const options = {
     ids,
     namespace: 'typegpu',
-    system: glyphFactLanes ? { ...system, ...glyphFacts } : system,
+    system: glyphInfoLanes ? { ...system, ...glyphInfo } : system,
     capabilitySet,
     transformMode: 'indexed',
   } as const;

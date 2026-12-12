@@ -237,7 +237,7 @@ pub enum GlyphRole {
 
 /// One placed glyph of a line, in the order the pen laid it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlyphFacts {
+pub struct GlyphInfo {
     /// UTF-16 offset of the glyph's cluster.
     pub text: u32,
     pub level: u8,
@@ -269,11 +269,8 @@ pub trait LayoutSource {
     /// The paragraph's drop caps in line order.
     fn drop_cap(&self, index: usize) -> Option<DropCapFacts>;
     /// Calls `sink` with every glyph of a line in pen order, its drop cap's included.
-    fn line_glyphs(
-        &self,
-        line: usize,
-        sink: &mut dyn FnMut(GlyphFacts),
-    ) -> Result<(), EditingError>;
+    fn line_glyphs(&self, line: usize, sink: &mut dyn FnMut(GlyphInfo))
+    -> Result<(), EditingError>;
     /// Writes the glyph's `GDEF` ligature caret coordinates, ascending and in font design units
     /// from the glyph origin, and returns how many there are; `None` when the font has none for
     /// the glyph or any of them cannot be resolved without an outline.

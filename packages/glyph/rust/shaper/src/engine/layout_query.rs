@@ -32,11 +32,11 @@ pub(crate) const MEASUREMENT_FLAG_OVERFLOWED: u16 = 1;
 pub(crate) const MEASUREMENT_FLAG_INK_BOUNDS: u16 = 2;
 /// The read answered from flow layout and left positioning owed: the glyph count, the missing
 /// glyph count, every line's glyph span and the ink are not in this record. They are the
-/// positioned values a later read with glyph facts returns for the same preparation.
+/// positioned values a later read with glyph info returns for the same preparation.
 pub(crate) const MEASUREMENT_FLAG_GLYPHS_DEFERRED: u16 = 4;
 /// This summary, with its lines, describes the paragraph as prepared before the request's input:
-/// the glyph facts a deferred summary of that preparation answers with.
-pub(crate) const MEASUREMENT_FLAG_PRIOR_GLYPH_FACTS: u16 = 8;
+/// the glyph info a deferred summary of that preparation answers with.
+pub(crate) const MEASUREMENT_FLAG_PRIOR_GLYPH_INFO: u16 = 8;
 
 /// Union of glyph ink boxes in positioned space.
 ///
@@ -469,7 +469,7 @@ pub(crate) fn append_measurement_from_occurrences(
 }
 
 /// Serializes a measurement from flow layout alone, for a read that left positioning owed: every
-/// line metric and the paragraph box, with line advances from the flow, and no glyph facts.
+/// line metric and the paragraph box, with line advances from the flow, and no glyph info.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_measurement_from_flow(
@@ -519,7 +519,7 @@ pub(crate) fn append_measurement_from_inline_occurrences(
     positioned_count: usize,
     mut next_glyph: impl FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
     placement_translations: &[SegmentTranslation],
-    // `None`: the read asked for no glyph facts (`GLYPHS_DEFERRED`).
+    // `None`: the read asked for no glyph info (`GLYPHS_DEFERRED`).
     line_glyph_spans: Option<(&[u32], &[u32])>,
     intrinsic_extents: Option<LayoutExtents>,
     intrinsics: super::cluster_state::IntrinsicWidths,
@@ -564,7 +564,7 @@ fn append_measurement_from_occurrences_source(
     next_glyph: &mut dyn FnMut() -> Result<PositionedSemanticGlyph, EngineError>,
     placement_translations: &[SegmentTranslation],
     line_ink: Option<(&[LineInk], &[u32])>,
-    // `None`: positioning is owed, so the record carries no glyph facts (`GLYPHS_DEFERRED`).
+    // `None`: positioning is owed, so the record carries no glyph info (`GLYPHS_DEFERRED`).
     line_glyph_spans: Option<(&[u32], &[u32])>,
     semantic_line_inline_extents: Option<&[f64]>,
     intrinsic_extents: Option<LayoutExtents>,

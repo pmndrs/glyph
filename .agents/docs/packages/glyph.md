@@ -974,20 +974,20 @@ traversal publishes renderer commands from that preparation. The ownership split
 - transform and visibility changes update Three's renderer-local sidecar without calling Wasm;
 - an empty or normalized-equal update sends nothing.
 
-A summary-only read (no `glyphFacts` view, no inspection) commits flow layout and leaves positioning owed against the
+A summary-only read (no `glyphInfo` view, no inspection) commits flow layout and leaves positioning owed against the
 predecessor its commit keeps in each stage's pending slot; publication, glyph, ink, copy and editing reads and the next
 preparation of the paragraph settle it with the eager inputs, so retention, placement segments and canonical revisions
 equal an eager positioning
-([decision](../planning/decisions/summary-only-reads-defer-positioning.md)). Its measurement carries no glyph facts
-(`GLYPHS_DEFERRED`); the TypeScript summary computes them on first read, from a later read, the prior facts the next
+([decision](../planning/decisions/summary-only-reads-defer-positioning.md)). Its measurement carries no glyph info
+(`GLYPHS_DEFERRED`); the TypeScript summary computes it on first read, from a later read, the prior info the next
 preparation of that paragraph returns first, or the publication that positions it. An engine restart discards the
-measured preparation, so the planner keeps a lease on the measured desired state and re-derives the facts by preparing
+measured preparation, so the planner keeps a lease on the measured desired state and re-derives the info by preparing
 it (incremental equals cold) on first read, before that paragraph is prepared again, or before it is disposed; a text
 edited since is restated at its desired value by its next preparation. Two exceptions keep that off hot
-paths: TypeScript reads also set `availableGlyphFacts`, so a paragraph positioned once preparation ends (an inline leaf,
-or a width whose lines positioning already describes) carries its facts at no cost; and a text whose caller read the
-facts of its last summary asks for them up front (`glyphFacts`) on its next read, observing again whether they are read.
-The oracle never sets `availableGlyphFacts`, so equal oracle requests still return equal records. A measurement decides
+paths: TypeScript reads also set `availableGlyphInfo`, so a paragraph positioned once preparation ends (an inline leaf,
+or a width whose lines positioning already describes) carries its info at no cost; and a text whose caller read the
+info of its last summary asks for it up front (`glyphInfo`) on its next read, observing again whether it is read.
+The oracle never sets `availableGlyphInfo`, so equal oracle requests still return equal records. A measurement decides
 whether its visible layout fell short with `flow_consumed_clusters`, not a full `flow_extents` line measurement.
 Prepared measurement totals, glyph spans and ink use the same positioned representation. The obsolete line-only
 preparation selector, repair branch and flow-level glyph-total fallback are retired; production query/update entry points
@@ -1439,20 +1439,20 @@ identity may split draws without forcing a second copy of the canonical glyph bu
 A material can also be told which glyph it is drawing: the glyph's index in its text's layout order (the index
 `glyphs()` reports it at, counting blanks, in drawn order through a right-to-left run, one per ligature, continuing
 across lines, fonts and formats) and its pen origin on the baseline. Both come from one host system buffer,
-`glyphFacts`, a record of four floats: the index is the engine's one semantic input for it, converted to a float
+`glyphInfo`, a record of four floats: the index is the engine's one semantic input for it, converted to a float
 (exact up to 2^24), and the origin lanes store the pen origin every technique body already loads, relative to the placement slot. They are
 opt-in, because they are 16 bytes per glyph instance gathered for every text of a handle: Three, TypeGPU and PixiJS 3D each publish
-them only for a handle created with `glyphFacts: true`; a TypeGPU config without it compiles the programs it compiled
-before the facts existed. Three hands a glyph material context `glyphIndex` and
+them only for a handle created with `glyphInfo: true`; a TypeGPU config without it compiles the programs it compiled
+before glyph info existed. Three hands a glyph material context `glyphIndex` and
 `glyphOrigin` nodes (the origin in `paragraphPosition` space) through the same stage-selecting node as the positions,
 TypeGPU passes them to its callbacks in the pixels of `position`, and PixiJS 3D gives a recipe whose bits declare it
-the `aGlyphFacts` attribute. A decoration rectangle says which glyphs it runs under through the same lane: every
+the `aGlyphInfo` attribute. A decoration rectangle says which glyphs it runs under through the same lane: every
 `DecorationRecord` carries the layout index of the glyph at its inline start and at its inline end (a line's glyphs
 are indexed in visual order, so the first is always the leftmost of a horizontal line, whatever the direction of the
 text) and the line's baseline, and decoration rows fill the three F32 lanes after the rectangle with them. A
-decoration program publishes them only when its host declares `glyphFacts`
-(`createDecorationCodecProgram({ system: { glyphFacts } })`): the record is the first glyph's pen origin, its index,
-and the last glyph's index in the lane a glyph row leaves unused. Three declares it for a `glyphFacts: true` handle and
+decoration program publishes them only when its host declares `glyphInfo`
+(`createDecorationCodecProgram({ system: { glyphInfo } })`): the record is the first glyph's pen origin, its index,
+and the last glyph's index in the lane a glyph row leaves unused. Three declares it for a `glyphInfo: true` handle and
 hands a decoration material context `glyphIndex` as a float mixed along the rectangle (exactly each end glyph's index
 at its end) and `glyphOrigin` as the first glyph's origin; PixiJS 3D decorations still draw with their own flat
 material and take no recipe bits, and TypeGPU draws no decorations. A decoration row has no identity but its ordinal,

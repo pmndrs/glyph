@@ -149,7 +149,7 @@ test('a one-character assignment sends a one-unit range replacement from the rea
     assert.equal(
       queryMaterializationCalls,
       before.queryMaterializationCalls + 1,
-      'repeated measurement reuses the summary; the glyph read positions once for its glyph facts',
+      'repeated measurement reuses the summary; the glyph read positions once for its glyph info',
     );
     assert.equal(publicationCalls, before.publicationCalls, 'reads do not publish renderer state');
     assert.deepEqual(layoutOf(node), layoutOf(cold), 'the range edit leaves the layout of a cold build');

@@ -204,7 +204,7 @@ pub(crate) trait CanonicalClusterView {
     fn layout_run(&self, index: usize) -> Option<LayoutRun>;
 
     // Identity assignment and run lookup only need these lanes. A General arena can
-    // carry them before its full canonical cluster and glyph facts are populated.
+    // carry them before its full canonical cluster and glyph info is populated.
     fn identity_cluster_count(&self) -> usize {
         self.cluster_count()
     }

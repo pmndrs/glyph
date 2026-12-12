@@ -26,35 +26,35 @@ export const pixi3dSystemBuffers: {
   placementSlot: { id: PIXI3D_PLACEMENT_SLOT_BUFFER_ID, scalar: 'u32', lanes: ['placementSlot'] },
 });
 
-/** The lane behind the `aGlyphFacts` attribute; published only by a config created with `glyphFacts: true`. */
-export const pixi3dGlyphFactBuffers: {
-  readonly glyphFacts: {
+/** The lane behind the `aGlyphInfo` attribute; published only by a config created with `glyphInfo: true`. */
+export const pixi3dGlyphInfoBuffers: {
+  readonly glyphInfo: {
     readonly id: CodecBufferId;
     readonly scalar: 'f32';
     readonly lanes: readonly ['inlineOrigin', 'blockOrigin', 'glyphIndex', 'unused'];
   };
 } = defineCodecBuffers({
-  glyphFacts: {
-    id: id.buffer('glyph-pixi3d/glyph-facts'),
+  glyphInfo: {
+    id: id.buffer('glyph-pixi3d/glyph-info'),
     scalar: 'f32',
     lanes: ['inlineOrigin', 'blockOrigin', 'glyphIndex', 'unused'],
   },
 });
 
-export function pixi3dCodecDescriptor(ids: CodecIdFactory, glyphFacts = false): CodecDescriptor {
+export function pixi3dCodecDescriptor(ids: CodecIdFactory, glyphInfo = false): CodecDescriptor {
   const pixi3dCodecCapabilitySet: CodecCapabilitySet = Object.freeze({
     capabilities: Object.freeze(['storage-buffers', 'alias-vec2', 'alias-vec4', 'ordered-direct'] as const),
     maxBufferBytes: 16 * 1024 * 1024,
     updateAlignment: 4,
     coalesceGapBytes: 128,
     rangeCallPenaltyBytes: 256,
-    maxBuffersPerDraw: glyphFacts ? 10 : 9,
+    maxBuffersPerDraw: glyphInfo ? 10 : 9,
     maxResourcesPerDraw: 1,
     maxIndirectDraws: 0,
     fragmentationBudget: 8,
     wholeBufferThresholdBasisPoints: 7_500,
   });
-  const system = glyphFacts ? { ...pixi3dSystemBuffers, ...pixi3dGlyphFactBuffers } : pixi3dSystemBuffers;
+  const system = glyphInfo ? { ...pixi3dSystemBuffers, ...pixi3dGlyphInfoBuffers } : pixi3dSystemBuffers;
   return Object.freeze({
     capabilitySets: [pixi3dCodecCapabilitySet],
     programs: [

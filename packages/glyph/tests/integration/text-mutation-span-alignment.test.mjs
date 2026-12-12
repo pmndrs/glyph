@@ -200,7 +200,7 @@ test(
       split = mounted.nodes[0].split()[0];
       assert.equal(split.count, 2);
       assert.equal(preparations, 1, 'measurement, inspection, caret, selection, and split do not reprepare');
-      assert.equal(queryMaterializations, 0, 'the read answered its glyph facts; later reads reuse them');
+      assert.equal(queryMaterializations, 0, 'the read answered its glyph info; later reads reuse it');
 
       mounted.nodes[0].set({ text: 'overwritten before any read' });
       mounted.nodes[0].set({ text: 'C' });
@@ -560,7 +560,7 @@ test(
       assert.equal(mounted.nodes[1].measure().glyphCount, 1);
       assert.equal(resetCount, 2, 'restated texts need no further reset');
       assert.equal(restatementCount, 3, 'restated texts are not prepared again');
-      assert.equal(restatementQueryCount, 0, 'each restatement returned its summary, glyph facts included');
+      assert.equal(restatementQueryCount, 0, 'each restatement returned its summary, glyph info included');
       assert.deepEqual(rendererBytes(mounted), rendererBefore, 'measurement recovery does not publish renderer bytes');
 
       let batchPreparations = 0;
@@ -659,7 +659,7 @@ test('post-write recovery keeps flow revisions monotonic and restores keyed coun
     mounted.nodes[0].set({ flow: { regions: [region(120)] } });
     assert.equal(mounted.nodes[0].measure().glyphCount, 1);
     mounted.nodes[0].set({ text: 'BBB' });
-    assert.equal(completedRequests.length, 1, 'setters do not prepare (the read answered its glyph facts)');
+    assert.equal(completedRequests.length, 1, 'setters do not prepare (the read answered its glyph info)');
     failPreparation = true;
     assert.throws(
       () => mounted.nodes[0].measure(),
@@ -711,7 +711,7 @@ test('post-write recovery keeps flow revisions monotonic and restores keyed coun
     );
     assert.equal(resetCount, resetsBeforeRecovery + 1, 'the next read resets the derived root after the late failure');
     const recoveryRequests = completedRequests.slice(requestsBeforeRecovery);
-    // Comparing the whole summary reads its glyph facts: one restatement, then one read that positions it. Because
+    // Comparing the whole summary reads its glyph info: one restatement, then one read that positions it. Because
     // the caller read them, the reads below answer them with the read itself.
     assert.equal(recoveryRequests.length, 2, 'recovery is one restatement of the paragraph that was read');
     assert.deepEqual(
