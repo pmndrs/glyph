@@ -9,6 +9,7 @@
     "packages/glyph/src/mtsdf-baker-abi.ts",
     "packages/glyph/src/slug-baker-abi.ts",
     "packages/glyph/src/text-shaper-abi.ts",
+    "packages/glyph/src/internal/native-graphemes.ts",
     "packages/glyph/src/internal/raster-baker-profile.ts",
     "packages/glyph/src/shaders/tsl/slug/internal/reference.ts",
     "packages/glyph/src/shaders/typegpu/bitmap-reference.ts",

@@ -42,7 +42,10 @@ interface UnavailableEntry {
 type SizeEntry = MeasuredEntry | UnavailableEntry;
 
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
-const diagnosticModuleFragments = ['/packages/glyph/dist/internal/raster-baker-profile'];
+const diagnosticModuleFragments = [
+  '/packages/glyph/dist/internal/native-graphemes',
+  '/packages/glyph/dist/internal/raster-baker-profile',
+];
 const diagnosticCodeFragments = [
   'createProfiledDirectRasterBakerFromInstance',
   'profiled MSDF baker',
