@@ -1,0 +1,26 @@
+{
+  "name": "@pmndrs/glyph-feature-tour-shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "bake:sans": "pnpm glyph bake --input ../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf --output ./assets/inter-latin.font.glb --unicodes U+0020-007E,U+00B7,U+2026 --bitmap 32 --msdf --slug",
+    "bake:arabic": "pnpm glyph bake --input ../../benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf --output ./assets/amiri-arabic.font.glb --unicodes U+0020,U+0047,U+004C,U+0061,U+0064,U+0068,U+0069,U+006C,U+006E,U+0070,U+0074,U+0079,U+0627,U+0628,U+0629,U+062D,U+062F,U+0631,U+0633,U+0639,U+0643,U+0644,U+0645,U+0647,U+0648,U+064A --slug",
+    "bake:devanagari": "pnpm glyph bake --input ../../benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf --output ./assets/noto-sans-devanagari.font.glb --unicodes U+0020,U+002C,U+0915,U+0924,U+0926,U+0928,U+092E,U+092F,U+0930,U+0937,U+0938,U+0939,U+093E,U+093F,U+0940,U+0941,U+0947,U+094D --slug",
+    "bake": "pnpm bake:sans && pnpm bake:arabic && pnpm bake:devanagari",
+    "bake:check": "pnpm bake:sans --check && pnpm bake:arabic --check && pnpm bake:devanagari --check",
+    "check": "tsc --noEmit && oxfmt --check src package.json tsconfig.json README.md && pnpm bake:check"
+  },
+  "dependencies": {
+    "@pmndrs/glyph": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "oxfmt": "0.35.0",
+    "typescript": "7.0.2"
+  }
+}
