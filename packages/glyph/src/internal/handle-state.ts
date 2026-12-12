@@ -1821,7 +1821,7 @@ export class PlanTransport {
       const requestLength = uint32(request.byteLength, lengthLabel);
       const initialMemoryBuffer = this.#exports.memory.buffer;
       // A batch preparation states after its request which summaries it wants (a count, then the paragraph ids),
-      // then, the same way, which paragraphs' prior glyph facts it returns first.
+      // then, the same way, which paragraphs' prior glyph info it returns first.
       const trailerOffset = (requestLength + 3) & ~3;
       const measuredLength = measured === ALL_PARAGRAPHS_MEASURED ? 4 : 4 + (measured?.length ?? 0) * 4;
       const arenaLength =

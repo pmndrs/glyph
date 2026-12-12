@@ -7679,7 +7679,7 @@ test('Text.measure answers attached first-frame state without traversing matrice
   assert.equal(
     instrumentedGlyph.measureCrossings,
     2,
-    'attachment leaves the detached read current, so only the unread sibling is prepared by its first read; reading its glyph facts positions it',
+    'attachment leaves the detached read current, so only the unread sibling is prepared by its first read; reading its glyph info positions it',
   );
   assert.equal(instrumentedGlyph.prepareBatchCrossings, 0, 'reads prepare one paragraph each, never a batch');
   assert.equal(group.gpuBytes, 0, 'measurement must not realize renderer buffers');
@@ -7787,10 +7787,10 @@ test('unqueried text omits summary records and the first query materializes a re
   const measurement = label.measure();
   assert.ok(measurement.lineCount > 0);
   assert.ok(measurement.inkBounds);
-  // The paragraph is prepared and unchanged, so the read only serializes, and positions now for its glyph facts.
+  // The paragraph is prepared and unchanged, so the read only serializes, and positions now for its glyph info.
   assert.equal(
     instrumentedGlyph.latestMeasurementRequestSemanticViewMask,
-    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphFacts,
+    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphInfo,
     'the first explicit query requests current measurement and borrowed-layout records',
   );
   assert.deepEqual(
@@ -7825,8 +7825,8 @@ test('unqueried text omits summary records and the first query materializes a re
   assert.equal(instrumentedGlyph.prepareBatchCrossings, batchesBeforeEdit + 1, 'the frame prepares the unread edit');
   assert.equal(
     instrumentedGlyph.latestPreparationRequestSemanticViewMask,
-    summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphFacts,
-    'a previously requested summary stays current: the batch requests it, with any glyph facts that cost nothing, for the caller that read the last one',
+    summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphInfo,
+    'a previously requested summary stays current: the batch requests it, with any glyph info that cost nothing, for the caller that read the last one',
   );
   const crossingsAfterEdit = instrumentedGlyph.measureCrossings;
   assert.equal(crossingsAfterEdit, crossingsAfterQuery, 'the frame makes no read crossing');
@@ -7848,10 +7848,10 @@ test('unqueried text omits summary records and the first query materializes a re
     crossingsAfterEdit + 1,
     'a read of an unprepared edit prepares it and returns its summary in one crossing',
   );
-  // The caller read the last summary's glyph facts, so this read answers them up front.
+  // The caller read the last summary's glyph info, so this read answers it up front.
   assert.equal(
     instrumentedGlyph.latestMeasurementRequestSemanticViewMask,
-    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphFacts,
+    summaryMask | textShaperAbi.engine.semanticViewMasks.glyphInfo,
   );
   assert.notEqual(rereadMeasurement.glyphCount, editedGlyphCount, 'the read answers for the new value');
   const batchesBeforePublication = instrumentedGlyph.prepareBatchCrossings;
@@ -8349,7 +8349,7 @@ test('a frame keeps the summary current only for a caller that read the previous
     assert.deepEqual([instrumentedGlyph.prepareBatchCrossings, instrumentedGlyph.crossings], [1, 1]);
     assert.equal(
       instrumentedGlyph.latestPreparationRequestSemanticViewMask,
-      summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphFacts,
+      summaryMask | textShaperAbi.engine.semanticViewMasks.availableGlyphInfo,
       'the batch returns the summary of a text whose previous summary was read',
     );
     label.text = 'nine';
@@ -9090,7 +9090,7 @@ test('one Three root grows aggregate glyph storage without reserving one aggrega
     }
     scene.updateMatrixWorld();
     assertCommitted(group, `recycling cycle ${String(cycle)} must remain publishable`);
-    // The relabeled Texts' earlier summaries owe glyph facts; the publication answers them, once each.
+    // The relabeled Texts' earlier summaries owe glyph info; the publication answers it, once each.
     assert.ok(
       instrumentedGlyph.latestSemanticParagraphCount <= 48,
       `recycling cycle ${String(cycle)} publishes no duplicate semantic records`,

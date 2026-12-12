@@ -23,9 +23,17 @@ fn geometry_with_width(width: f32) -> Vec<u8> {
     let mut geometry = multiline_root_geometry_bytes();
     let constraint = ENGINE_UPDATE_REQUEST_HEADER_SIZE as usize;
     let region = constraint + abi::ENGINE_CONSTRAINT_RECORD_SIZE as usize;
-    write_f32(&mut geometry, constraint + abi::ENGINE_CONSTRAINT_WIDTH, width);
+    write_f32(
+        &mut geometry,
+        constraint + abi::ENGINE_CONSTRAINT_WIDTH,
+        width,
+    );
     write_f32(&mut geometry, region + abi::ENGINE_REGION_INLINE_END, width);
-    write_f32(&mut geometry, region + abi::ENGINE_REGION_CLIP_INLINE_END, width);
+    write_f32(
+        &mut geometry,
+        region + abi::ENGINE_REGION_CLIP_INLINE_END,
+        width,
+    );
     geometry
 }
 
@@ -101,8 +109,10 @@ fn deferred_publish(engine: &mut TextEngine, shaper: &mut ShaperRegistry) {
 fn positioning_a_read_left_owed_equals_positioning_it_in_the_read() {
     let measure = super::super::frame::SEMANTIC_VIEW_MEASUREMENT
         | super::super::frame::SEMANTIC_VIEW_BORROWED_LAYOUT;
-    let [(mut deferred, mut deferred_shaper), (mut eager, mut eager_shaper)] =
-        deferred_positioning_engines();
+    let [
+        (mut deferred, mut deferred_shaper),
+        (mut eager, mut eager_shaper),
+    ] = deferred_positioning_engines();
     let mut deferred_text = utf16(&"Every summary-only read answers from flow layout. ".repeat(24));
     let mut eager_text = deferred_text.clone();
     let width = |width| DeferredRead {
@@ -152,13 +162,23 @@ fn positioning_a_read_left_owed_equals_positioning_it_in_the_read() {
                 &mut eager_shaper,
                 &mut eager_text,
                 *read,
-                measure | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS,
+                measure | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO,
             );
         }
         deferred_publish(&mut deferred, &mut deferred_shaper);
         deferred_publish(&mut eager, &mut eager_shaper);
-        let warm = deferred.planners.get(&4).unwrap().first_paragraph_state().unwrap();
-        let cold = eager.planners.get(&4).unwrap().first_paragraph_state().unwrap();
+        let warm = deferred
+            .planners
+            .get(&4)
+            .unwrap()
+            .first_paragraph_state()
+            .unwrap();
+        let cold = eager
+            .planners
+            .get(&4)
+            .unwrap()
+            .first_paragraph_state()
+            .unwrap();
         let context = alloc::format!("step {step}");
         assert!(!warm.positioning_owed(), "{context}: publication settles");
         assert_visible_shape_equal(warm, cold, &context);
@@ -199,7 +219,10 @@ fn positioning_a_read_left_owed_equals_positioning_it_in_the_read() {
             "{context}: published buffer bytes"
         );
     }
-    assert!(owed_reads >= 8, "the script defers positioning: {owed_reads} reads");
+    assert!(
+        owed_reads >= 8,
+        "the script defers positioning: {owed_reads} reads"
+    );
 }
 
 #[test]
@@ -215,7 +238,12 @@ fn a_read_of_glyphs_settles_owed_positioning_and_keeps_no_predecessor() {
             edit: (cycle % 3 == 0).then_some((cycle * 7, 0, "z")),
         };
         deferred_read(&mut engine, &mut shaper, &mut text, read, measure);
-        let paragraph = engine.planners.get(&4).unwrap().first_paragraph_state().unwrap();
+        let paragraph = engine
+            .planners
+            .get(&4)
+            .unwrap()
+            .first_paragraph_state()
+            .unwrap();
         if paragraph.positioning_owed() {
             owed += 1;
             // A glyph read refuses to answer from a superseded arena; its entry settles first.
@@ -227,7 +255,12 @@ fn a_read_of_glyphs_settles_owed_positioning_and_keeps_no_predecessor() {
         engine.settle_paragraph_positioning(&shaper, 4, 1).unwrap();
         let count = engine.borrowed_paragraph_layout(4, 1).unwrap();
         assert!(count > 0);
-        let paragraph = engine.planners.get(&4).unwrap().first_paragraph_state().unwrap();
+        let paragraph = engine
+            .planners
+            .get(&4)
+            .unwrap()
+            .first_paragraph_state()
+            .unwrap();
         assert!(!paragraph.positioning_owed());
         // Settled, the kept predecessors are released: no stage holds a second generation.
         assert!(!paragraph.clusters.is_prepared() && !paragraph.flow_layout.is_prepared());
@@ -242,11 +275,11 @@ fn a_read_of_glyphs_settles_owed_positioning_and_keeps_no_predecessor() {
 }
 
 #[test]
-fn available_glyph_facts_are_carried_exactly_when_positioning_is_current() {
+fn available_glyph_info_is_carried_exactly_when_positioning_is_current() {
     let measure = super::super::frame::SEMANTIC_VIEW_MEASUREMENT
         | super::super::frame::SEMANTIC_VIEW_BORROWED_LAYOUT;
-    let available = measure | super::super::frame::SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS;
-    let required = measure | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+    let available = measure | super::super::frame::SEMANTIC_VIEW_AVAILABLE_GLYPH_INFO;
+    let required = measure | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
     let [(mut engine, mut shaper), (mut eager, mut eager_shaper)] = deferred_positioning_engines();
     let mut text = utf16(&"Every summary-only read answers from flow layout. ".repeat(24));
     let mut eager_text = text.clone();
@@ -263,20 +296,40 @@ fn available_glyph_facts_are_carried_exactly_when_positioning_is_current() {
     // A new width leaves positioning owed: the facts are not free, so they stay deferred, exactly
     // as a read without the bit defers them.
     let owed = deferred_read_records(&mut engine, &mut shaper, &mut text, narrower, available);
-    assert!(engine.planners.get(&4).unwrap().first_paragraph_state().unwrap().positioning_owed());
+    assert!(
+        engine
+            .planners
+            .get(&4)
+            .unwrap()
+            .first_paragraph_state()
+            .unwrap()
+            .positioning_owed()
+    );
     assert_ne!(owed[0].flags & deferred_flag, 0);
     let [(mut plain, mut plain_shaper), _] = deferred_positioning_engines();
     let mut plain_text = utf16(&"Every summary-only read answers from flow layout. ".repeat(24));
     assert_eq!(
         owed,
-        deferred_read_records(&mut plain, &mut plain_shaper, &mut plain_text, narrower, measure),
+        deferred_read_records(
+            &mut plain,
+            &mut plain_shaper,
+            &mut plain_text,
+            narrower,
+            measure
+        ),
         "owed facts are deferred whether or not the read accepts available ones"
     );
 
     // Positioned, the same paragraph answers the facts as a read that requires them does.
     engine.settle_paragraph_positioning(&shaper, 4, 1).unwrap();
     let current = deferred_read_records(&mut engine, &mut shaper, &mut text, unchanged, available);
-    deferred_read(&mut eager, &mut eager_shaper, &mut eager_text, narrower, required);
+    deferred_read(
+        &mut eager,
+        &mut eager_shaper,
+        &mut eager_text,
+        narrower,
+        required,
+    );
     let positioned = deferred_read_records(
         &mut eager,
         &mut eager_shaper,

@@ -729,7 +729,7 @@ fn retained_output_scope(
         })
 }
 
-/// Appends the measurement, inspection and glyph-fact views the update asks for.
+/// Appends the measurement, inspection and glyph-info views the update asks for.
 #[inline(always)]
 fn append_update_measurements(
     planner: &mut PlannerState,
@@ -739,7 +739,7 @@ fn append_update_measurements(
     if pass.request.semantic_view_mask
         & (crate::engine::frame::SEMANTIC_VIEW_MEASUREMENT
             | crate::engine::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION
-            | crate::engine::frame::SEMANTIC_VIEW_GLYPH_FACTS)
+            | crate::engine::frame::SEMANTIC_VIEW_GLYPH_INFO)
         == 0
     {
         return Ok(());
@@ -760,19 +760,19 @@ fn append_due_measurements(
     let mask = pass.request.semantic_view_mask;
     let include_layout_inspection =
         mask & crate::engine::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION != 0;
-    // Glyph facts alone ask for the summaries, with their facts, of the paragraphs prepared
+    // Glyph info alone ask for the summaries, with their facts, of the paragraphs prepared
     // since the last publication only: the ones a summary-only read may have measured.
-    let glyph_facts_only = mask
+    let glyph_info_only = mask
         & (crate::engine::frame::SEMANTIC_VIEW_MEASUREMENT
             | crate::engine::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION)
         == 0
-        && mask & crate::engine::frame::SEMANTIC_VIEW_GLYPH_FACTS != 0;
+        && mask & crate::engine::frame::SEMANTIC_VIEW_GLYPH_INFO != 0;
     for order_index in 0..planner.active_order().len() {
         let paragraph_id = planner.active_order()[order_index].id;
         if !measurement_due(
             planner,
             paragraph_id,
-            glyph_facts_only,
+            glyph_info_only,
             pass.preparation_changed,
         )? {
             continue;
@@ -796,8 +796,8 @@ fn append_due_measurements(
             include_layout_inspection,
             mask & crate::engine::frame::SEMANTIC_VIEW_BORROWED_LAYOUT != 0,
             // Publication positions every paragraph, so its views carry
-            // glyph facts.
-            GlyphFactDemand::Required,
+            // glyph info.
+            GlyphInfoDemand::Required,
         )
         .map_err(|error| error.in_paragraph(paragraph_id))?;
     }
@@ -809,7 +809,7 @@ fn append_due_measurements(
 fn measurement_due(
     planner: &PlannerState,
     paragraph_id: u32,
-    glyph_facts_only: bool,
+    glyph_info_only: bool,
     preparation_changed: bool,
 ) -> Result<bool, EngineError> {
     let input_unchanged = planner.semantic_input_spans(paragraph_id).is_empty();
@@ -821,9 +821,9 @@ fn measurement_due(
     if input_unchanged && !positioned_changed && !preparation_changed {
         return Ok(false);
     }
-    // Glyph facts answer summaries of paragraphs prepared since the last
+    // Glyph info answer summaries of paragraphs prepared since the last
     // publication; a refused one was emptied and has none to answer.
-    Ok(!(glyph_facts_only
+    Ok(!(glyph_info_only
         && (!planner.unpublished_preparation_ids.contains(&paragraph_id)
             || paragraph.state.geometry.active().constraints.is_empty())))
 }

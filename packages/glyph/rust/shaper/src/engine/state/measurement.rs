@@ -140,28 +140,28 @@ impl TextEngine {
     }
 }
 
-/// Whether a measurement carries its paragraph's glyph facts: glyph and missing-glyph counts, line
+/// Whether a measurement carries its paragraph's glyph info: glyph and missing-glyph counts, line
 /// glyph spans and ink.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::engine) enum GlyphFactDemand {
+pub(in crate::engine) enum GlyphInfoDemand {
     /// Left deferred (`MEASUREMENT_FLAG_GLYPHS_DEFERRED`): the read answers from flow layout.
     Deferred,
-    /// Carried when they cost nothing more (`SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS`), deferred
+    /// Carried when they cost nothing more (`SEMANTIC_VIEW_AVAILABLE_GLYPH_INFO`), deferred
     /// otherwise.
     Available,
     /// Carried, positioning the paragraph if a read left it owed.
     Required,
 }
-impl GlyphFactDemand {
+impl GlyphInfoDemand {
     /// The demand a request's semantic view mask states.
     pub(in crate::engine) fn of_view_mask(mask: u32) -> Self {
         if mask
-            & (crate::engine::frame::SEMANTIC_VIEW_GLYPH_FACTS
+            & (crate::engine::frame::SEMANTIC_VIEW_GLYPH_INFO
                 | crate::engine::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION)
             != 0
         {
             Self::Required
-        } else if mask & crate::engine::frame::SEMANTIC_VIEW_AVAILABLE_GLYPH_FACTS != 0 {
+        } else if mask & crate::engine::frame::SEMANTIC_VIEW_AVAILABLE_GLYPH_INFO != 0 {
             Self::Available
         } else {
             Self::Deferred
@@ -182,18 +182,17 @@ pub(super) fn append_paragraph_measurement(
     limits: crate::engine::frame::UpdateLimits,
     include_layout_inspection: bool,
     include_borrowed_layout: bool,
-    glyph_facts: GlyphFactDemand,
+    glyph_info: GlyphInfoDemand,
 ) -> Result<(), EngineError> {
-    // A measurement carries glyph facts exactly when its request asks for them, whatever the
+    // A measurement carries glyph info exactly when its request asks for it, whatever the
     // paragraph's history: a summary-only read answers from flow layout whether or not its
     // positioning is owed, so equal requests over equal text return equal records. Only a
     // request that accepts them when available (a host that never compares records) gets them
     // from a paragraph that is positioned anyway.
-    let required_glyph_facts =
-        glyph_facts == GlyphFactDemand::Required || include_layout_inspection;
+    let required_glyph_info = glyph_info == GlyphInfoDemand::Required || include_layout_inspection;
     if let Some(leaf) = state.active_inline() {
         // An inline leaf positions its glyphs as it prepares them.
-        let include_glyph_facts = required_glyph_facts || glyph_facts == GlyphFactDemand::Available;
+        let include_glyph_info = required_glyph_info || glyph_info == GlyphInfoDemand::Available;
         let line = leaf.line.as_ref().ok_or(EngineError::InvalidRequest)?;
         let fragment = leaf.fragment.as_ref().ok_or(EngineError::InvalidRequest)?;
         let count =
@@ -210,7 +209,7 @@ pub(super) fn append_paragraph_measurement(
             line,
             fragment,
             leaf.inline_extent,
-            if include_glyph_facts {
+            if include_glyph_info {
                 leaf.semantic_count()
             } else {
                 0
@@ -224,7 +223,7 @@ pub(super) fn append_paragraph_measurement(
                 Ok(row)
             },
             leaf.placement_translations(),
-            include_glyph_facts.then_some((&starts[..], &counts[..])),
+            include_glyph_info.then_some((&starts[..], &counts[..])),
             None,
             leaf.intrinsics,
             include_layout_inspection || include_borrowed_layout,
@@ -277,10 +276,10 @@ pub(super) fn append_paragraph_measurement(
         )?;
     }
     // Positions that describe the current flow make the facts free.
-    let include_glyph_facts = required_glyph_facts
-        || (glyph_facts == GlyphFactDemand::Available && !state.positioning_owed());
-    // Glyph facts count positioned glyphs, so they position now.
-    if include_glyph_facts && state.positioning_owed() {
+    let include_glyph_info = required_glyph_info
+        || (glyph_info == GlyphInfoDemand::Available && !state.positioning_owed());
+    // Glyph info counts positioned glyphs, so it positions now.
+    if include_glyph_info && state.positioning_owed() {
         state.settle_positioning(shaper.as_deref().ok_or(EngineError::InvalidRequest)?)?;
     }
     let flow_thread_id = constraint.flow_thread_id;
@@ -295,7 +294,7 @@ pub(super) fn append_paragraph_measurement(
             )
         })
         .transpose()?;
-    if include_glyph_facts {
+    if include_glyph_info {
         let text = &state.text.active().units;
         let clusters = state.clusters.active();
         let positioned = state.positioned.active();

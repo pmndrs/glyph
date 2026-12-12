@@ -14,7 +14,7 @@ pub(crate) enum PreparationTarget<'request> {
     One(u32),
     /// Every paragraph the request carries text, style or geometry input for. Only the listed
     /// ones have their summary serialized when the request asks for measurement views. The second
-    /// list names the paragraphs whose prior glyph facts the batch returns first.
+    /// list names the paragraphs whose prior glyph info the batch returns first.
     Dirty(MeasuredParagraphs<'request>, MeasuredParagraphs<'request>),
 }
 
@@ -32,7 +32,7 @@ impl<'request> MeasuredParagraphs<'request> {
     /// Reads the trailer a batch writes after its request: a `u32` count, then that many
     /// ascending paragraph ids, the paragraphs whose summary is serialized (a count of `u32::MAX`
     /// asks for every prepared paragraph); then a second count and list, never `u32::MAX`, the
-    /// paragraphs whose prior glyph facts are returned before their input applies.
+    /// paragraphs whose prior glyph info is returned before their input applies.
     pub(crate) fn parse_batch(trailer: &'request [u8]) -> Result<(Self, Self), EngineError> {
         let measured = Self::parse(trailer)?;
         let length = match measured {
@@ -185,7 +185,7 @@ impl TextEngine {
         // is owed until something reads positions (`deferred_positioning`).
         let positioning = if request.semantic_view_mask
             & (super::super::frame::SEMANTIC_VIEW_LAYOUT_INSPECTION
-                | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS)
+                | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO)
             == 0
         {
             PositioningDemand::Deferrable
@@ -226,12 +226,12 @@ impl TextEngine {
                         measured && interest.contains(paragraph_id)
                     }
                 };
-                // A host holding a summary whose glyph facts were deferred has them answered
+                // A host holding a summary whose glyph info was deferred has it answered
                 // here, for the preparation this request is about to replace.
                 let prior = match target {
                     PreparationTarget::One(_) => {
                         request.semantic_view_mask
-                            & super::super::frame::SEMANTIC_VIEW_PRIOR_GLYPH_FACTS
+                            & super::super::frame::SEMANTIC_VIEW_PRIOR_GLYPH_INFO
                             != 0
                     }
                     PreparationTarget::Dirty(_, prior) => {
@@ -266,12 +266,12 @@ impl TextEngine {
                                 request.limits,
                                 false,
                                 true,
-                                GlyphFactDemand::Required,
+                                GlyphInfoDemand::Required,
                             )
                         })();
                         if let Some(record) = records.get_mut(summary) {
                             record.flags |=
-                                super::super::layout_query::MEASUREMENT_FLAG_PRIOR_GLYPH_FACTS;
+                                super::super::layout_query::MEASUREMENT_FLAG_PRIOR_GLYPH_INFO;
                         }
                         planner.semantic_records = records;
                         query?;
@@ -322,7 +322,7 @@ impl TextEngine {
                         request.semantic_view_mask
                             & super::super::frame::SEMANTIC_VIEW_BORROWED_LAYOUT
                             != 0,
-                        GlyphFactDemand::of_view_mask(request.semantic_view_mask),
+                        GlyphInfoDemand::of_view_mask(request.semantic_view_mask),
                     );
                     planner.semantic_records = records;
                     query
@@ -498,7 +498,7 @@ mod measured_paragraph_tests {
     }
 
     #[test]
-    fn a_batch_trailer_names_its_prior_glyph_facts_after_its_summaries() {
+    fn a_batch_trailer_names_its_prior_glyph_info_after_its_summaries() {
         let bytes = trailer(&[1, 4, 2, 4, 9]);
         let (measured, prior) = MeasuredParagraphs::parse_batch(&bytes).unwrap();
         assert!(measured.contains(4) && !measured.contains(9));

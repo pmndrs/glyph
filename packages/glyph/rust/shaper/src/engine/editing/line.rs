@@ -12,7 +12,7 @@ use alloc::{rc::Rc, vec::Vec};
 use crate::unicode;
 
 use super::{
-    Editing, EditingError, FragmentFacts, GlyphFacts, GlyphRole, LayoutSource, MAX_LIGATURE_CARETS,
+    Editing, EditingError, FragmentFacts, GlyphInfo, GlyphRole, LayoutSource, MAX_LIGATURE_CARETS,
 };
 
 /// Whether a UTF-16 unit starts a hard line break, as the cluster build decides it.
@@ -256,7 +256,7 @@ impl<S: LayoutSource> Editing<S> {
 
     fn build_line(&self, line: usize) -> Result<Vec<LineBox>, EditingError> {
         let facts = self.source.line(line).ok_or(EditingError::Layout)?;
-        let mut glyphs: Vec<GlyphFacts> = Vec::new();
+        let mut glyphs: Vec<GlyphInfo> = Vec::new();
         self.source
             .line_glyphs(line, &mut |glyph| glyphs.push(glyph))?;
         let mut boxes = Vec::new();
@@ -282,7 +282,7 @@ impl<S: LayoutSource> Editing<S> {
         top: f64,
         height: f64,
         fragment: FragmentFacts,
-        glyphs: &[GlyphFacts],
+        glyphs: &[GlyphInfo],
         drop_cap: bool,
     ) -> Result<LineBox, EditingError> {
         let text = self.source.text();
@@ -439,7 +439,7 @@ impl<S: LayoutSource> Editing<S> {
         owner: &Owner,
         right: f64,
         (group_start, group_end): (usize, usize),
-        glyphs: &[GlyphFacts],
+        glyphs: &[GlyphInfo],
     ) {
         let boundaries = self.boundaries();
         let count = group_end - group_start;
@@ -500,7 +500,7 @@ impl<S: LayoutSource> Editing<S> {
     /// and they fall in order strictly inside the cluster.
     fn font_carets(
         &self,
-        glyphs: &[GlyphFacts],
+        glyphs: &[GlyphInfo],
         wanted: usize,
         (left, right): (f64, f64),
         rtl: bool,
@@ -557,7 +557,7 @@ impl<S: LayoutSource> Editing<S> {
 /// distances from the cluster's logical start edge. Glyphs with no advance are marks and do not
 /// count. False when the glyphs do not pair off with the graphemes.
 fn glyph_boundaries(
-    glyphs: &[GlyphFacts],
+    glyphs: &[GlyphInfo],
     count: usize,
     (left, right): (f64, f64),
     rtl: bool,

@@ -10,8 +10,8 @@ use crate::{
     bidi::BidiAnalysis,
     engine::{
         editing::{
-            DropCapFacts, Editing, EditingError, FragmentFacts, GlyphFacts, GlyphRole,
-            LayoutSource, LineFacts, MAX_LIGATURE_CARETS, TextUnit, ligature_carets,
+            DropCapFacts, Editing, EditingError, FragmentFacts, GlyphInfo, GlyphRole, LayoutSource,
+            LineFacts, MAX_LIGATURE_CARETS, TextUnit, ligature_carets,
         },
         flow_composition::{FlowFragment, FlowLine},
         placement_state::GlyphSource,
@@ -147,15 +147,15 @@ impl ParagraphSource<'_> {
             })
     }
 
-    fn glyph_facts(
+    fn glyph_info(
         &self,
         glyph: SemanticGlyph,
         x_offset: i32,
         role: GlyphRole,
         drop_cap: bool,
-    ) -> GlyphFacts {
+    ) -> GlyphInfo {
         let scale = self.scale(&glyph);
-        GlyphFacts {
+        GlyphInfo {
             text: glyph.cluster,
             level: glyph.bidi_level,
             pen: f64::from(glyph.inline_origin) - f64::from(x_offset) * scale,
@@ -265,7 +265,7 @@ impl LayoutSource for ParagraphSource<'_> {
     fn line_glyphs(
         &self,
         line: usize,
-        sink: &mut dyn FnMut(GlyphFacts),
+        sink: &mut dyn FnMut(GlyphInfo),
     ) -> Result<(), EditingError> {
         if let Some(leaf) = self.paragraph.active_inline() {
             if line != 0 {
@@ -278,7 +278,7 @@ impl LayoutSource for ParagraphSource<'_> {
                     .get(row.placement_segment as usize)
                     .ok_or(EditingError::Layout)?;
                 let glyph = row.placed(translation).map_err(|_| EditingError::Layout)?;
-                sink(self.glyph_facts(glyph, shaped.x_offset, GlyphRole::Text, false));
+                sink(self.glyph_info(glyph, shaped.x_offset, GlyphRole::Text, false));
             }
             return Ok(());
         }
@@ -316,7 +316,7 @@ impl LayoutSource for ParagraphSource<'_> {
                 GlyphRole::Text
             };
             let drop_cap = matches!(row.span.line, SourceLine::DropCap(_));
-            sink(self.glyph_facts(glyph, x_offset, role, drop_cap));
+            sink(self.glyph_info(glyph, x_offset, role, drop_cap));
         }
         Ok(())
     }

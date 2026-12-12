@@ -32,7 +32,7 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
   [decision](decisions/cff-subset-outline-table.md)); one CJK character prepares 3,864 bytes, was 15.98 MB.
 - **#315** keep the Tres example at three draws; close the PR as conflicting with our probe.
 - **#313** moves to 0.3.0 (needs an oracle re-freeze).
-- **API:** `glyphFacts` keeps its name and per-handle scope. Exposing the stable glyph id is deferred to 0.3.0: reading
+- **API:** `glyphInfo` keeps its name and per-handle scope. Exposing the stable glyph id is deferred to 0.3.0: reading
   one more lane would push MSDF in indexed mode past WebGPU's default eight vertex storage buffers. PixiJS 3D decoration
   material format, draw-space origin, package-drawn caret and per-glyph decoration segments are 0.3.0.
 - **Frozen `harfbuzz.json` references** stay. The `harfbuzzReferenceVersion` artifact field stays.

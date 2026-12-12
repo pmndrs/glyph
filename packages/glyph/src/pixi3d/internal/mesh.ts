@@ -11,7 +11,7 @@ import type { Pixi3DBufferBinding } from './bindings.js';
 import { glyphBitmapBit } from '../bitmap-bit.js';
 import {
   pixi3dBitmapBuffers,
-  pixi3dGlyphFactBuffers,
+  pixi3dGlyphInfoBuffers,
   pixi3dMsdfBuffers,
   pixi3dSlugBuffers,
   pixi3dSystemBuffers,
@@ -102,8 +102,8 @@ export function createRasterMeshes(
       : resource.format === 'pmndrs.msdf'
         ? msdfRecords(resource.msdf, lanes, recordIndex, recordCount)
         : slugRecords(resource.slug, lanes, recordIndex, recordCount);
-  if (material?.extraBits.some((bit) => bit.attributes?.aGlyphFacts !== undefined) === true) {
-    appendGlyphFacts(pages, lanes, recordIndex);
+  if (material?.extraBits.some((bit) => bit.attributes?.aGlyphInfo !== undefined) === true) {
+    appendGlyphInfo(pages, lanes, recordIndex);
   }
   const meshes: Mesh3D[] = [];
   try {
@@ -116,29 +116,29 @@ export function createRasterMeshes(
 }
 
 /**
- * Gives every record the `aGlyphFacts` field a recipe's bits declared: the pen origin in the paragraph space of the
+ * Gives every record the `aGlyphInfo` field a recipe's bits declared: the pen origin in the paragraph space of the
  * vertex position (+Y up), then the layout index. Only such a recipe reads the lane or carries the field.
  */
-function appendGlyphFacts(pages: Map<PageDraw, GlyphRecord[]>, lanes: SpanLanes, recordIndex: number): void {
+function appendGlyphInfo(pages: Map<PageDraw, GlyphRecord[]>, lanes: SpanLanes, recordIndex: number): void {
   if (
     !lanes.bindings.some(
       ({ input }) =>
-        input.declaration.kind === 'codec' && input.declaration.value.id === pixi3dGlyphFactBuffers.glyphFacts.id,
+        input.declaration.kind === 'codec' && input.declaration.value.id === pixi3dGlyphInfoBuffers.glyphInfo.id,
     )
   ) {
     throw new TypeError(
-      'Pixi3D text material declares aGlyphFacts, which its handle does not publish; create the handle with definePixi3DConfig({ glyphFacts: true })',
+      'Pixi3D text material declares aGlyphInfo, which its handle does not publish; create the handle with definePixi3DConfig({ glyphInfo: true })',
     );
   }
-  const facts = lane(lanes, pixi3dGlyphFactBuffers.glyphFacts.id, 'f32', 4, 'glyphFacts');
+  const info = lane(lanes, pixi3dGlyphInfoBuffers.glyphInfo.id, 'f32', 4, 'glyphInfo');
   for (const records of pages.values()) {
     for (const [position, record] of records.entries()) {
       const index = recordIndex + record.ordinal;
-      const [originX, originY, glyphIndex] = f32x(facts.bytes, index, 4);
+      const [originX, originY, glyphIndex] = f32x(info.bytes, index, 4);
       const [x, y] = placedOrigin(lanes, index, [originX, originY]);
       records[position] = {
         ...record,
-        fields: [...record.fields, { name: 'aGlyphFacts', type: 'float32x4', value: [x, -y, glyphIndex, 0] }],
+        fields: [...record.fields, { name: 'aGlyphInfo', type: 'float32x4', value: [x, -y, glyphIndex, 0] }],
       };
     }
   }

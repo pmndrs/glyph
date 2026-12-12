@@ -263,7 +263,7 @@ fn assert_single_run(engine: &TextEngine, text: &[u16]) {
 }
 
 /// Replaces the whole text, which the engine reduces to one edit by its common prefix and
-/// suffix, and reads the measurement, the borrowed layout and the glyph facts.
+/// suffix, and reads the measurement, the borrowed layout and the glyph info.
 fn replace_text_request<'a>(
     engine: &TextEngine,
     bytes: &'a [u8],
@@ -274,7 +274,7 @@ fn replace_text_request<'a>(
     window_limits(&mut request);
     request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_MEASUREMENT
         | super::super::frame::SEMANTIC_VIEW_BORROWED_LAYOUT
-        | super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+        | super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
     request.text_mutations =
         parse_text_mutations(bytes, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
     request.style_mutations =
@@ -577,7 +577,7 @@ fn letter_edit_reuses_unicode_and_a_following_length_edit_matches_whole_run() {
         request.text_mutations =
             parse_text_mutations(&same, ENGINE_UPDATE_REQUEST_HEADER_SIZE, 1).unwrap();
         // Borrowed glyphs are compared below, so the read positions.
-        request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_GLYPH_FACTS;
+        request.semantic_view_mask = super::super::frame::SEMANTIC_VIEW_GLYPH_INFO;
         let measured = engine
             .measure_paragraph_with_shaper(shaper, request, 1)
             .unwrap();

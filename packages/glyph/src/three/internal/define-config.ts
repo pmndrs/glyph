@@ -26,8 +26,8 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
   const msdfAtlas = options.msdfAtlas ?? 'msdf';
   if (msdfAtlas !== 'msdf' && msdfAtlas !== 'sdf') throw new TypeError('ThreeConfig msdfAtlas must be "msdf" or "sdf"');
   const bitmapFilter = normalizeBitmapFilter(options.bitmapFilter, 'ThreeConfig');
-  const glyphFacts = options.glyphFacts ?? false;
-  if (typeof glyphFacts !== 'boolean') throw new TypeError('ThreeConfig glyphFacts must be a boolean');
+  const glyphInfo = options.glyphInfo ?? false;
+  if (typeof glyphInfo !== 'boolean') throw new TypeError('ThreeConfig glyphInfo must be a boolean');
   const capacity =
     options.capacity === undefined ? undefined : normalizeGlyphBufferCapacity(options.capacity, 'ThreeConfig capacity');
   const config = defineGlyphConfig({
@@ -42,7 +42,7 @@ export function createThreeConfig(options: ThreeConfigOptions, shaders: ThreeSha
             ids,
             transformMode,
             programs.map((program) => program.codec),
-            glyphFacts,
+            glyphInfo,
           ),
         options.material,
         shaders,

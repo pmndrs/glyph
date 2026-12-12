@@ -10,7 +10,7 @@ use super::*;
 struct Mock {
     text: Vec<u16>,
     graphemes: Vec<u32>,
-    glyphs: Vec<GlyphFacts>,
+    glyphs: Vec<GlyphInfo>,
     /// Ligature carets by glyph id, in design units.
     carets: Vec<(u16, Vec<i32>)>,
     paragraph_level: u8,
@@ -32,7 +32,7 @@ impl Mock {
             .glyphs
             .last()
             .map_or(self.origin, |last| last.pen + last.advance);
-        self.glyphs.push(GlyphFacts {
+        self.glyphs.push(GlyphInfo {
             text,
             level,
             pen,
@@ -108,7 +108,7 @@ impl LayoutSource for Mock {
     fn line_glyphs(
         &self,
         _line: usize,
-        sink: &mut dyn FnMut(GlyphFacts),
+        sink: &mut dyn FnMut(GlyphInfo),
     ) -> Result<(), EditingError> {
         self.glyphs.iter().copied().for_each(sink);
         Ok(())

@@ -1,4 +1,4 @@
-import { deferredGlyphFacts, withSummaryFields } from './internal/deferred-glyph-facts.js';
+import { deferredGlyphInfo, withSummaryFields } from './internal/deferred-glyph-info.js';
 import type { LayoutPoint, ParagraphLayoutSummary, ParagraphMeasurement } from './layout.js';
 import type { Constraints, TextAnchor } from './text-properties.js';
 
@@ -42,10 +42,9 @@ export function withTextAnchor<Value extends ParagraphMeasurement>(
 ): Value {
   if (anchor === undefined && measurement.anchorOffset.x === 0 && measurement.anchorOffset.y === 0) return measurement;
   const anchorOffset = resolveTextAnchor(measurement, anchor);
-  // Spreading a summary with deferred glyph facts would read them, positioning its paragraph.
+  // Spreading a summary with deferred glyph info would read it, positioning its paragraph.
   const summary = measurement as unknown as ParagraphLayoutSummary;
-  if (deferredGlyphFacts(summary) !== undefined)
-    return withSummaryFields(summary, { anchorOffset }) as unknown as Value;
+  if (deferredGlyphInfo(summary) !== undefined) return withSummaryFields(summary, { anchorOffset }) as unknown as Value;
   return Object.freeze({ ...measurement, anchorOffset });
 }
 

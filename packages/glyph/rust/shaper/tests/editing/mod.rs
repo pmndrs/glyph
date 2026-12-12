@@ -6,7 +6,7 @@ use std::{env, fs, path::PathBuf};
 
 use pmndrs_glyph_shaper::engine::{
     ParagraphSource,
-    editing::{Editing, GlyphFacts, LayoutSource, TextPosition, TextUnit},
+    editing::{Editing, GlyphInfo, LayoutSource, TextPosition, TextUnit},
     oracle::{
         fonts::{FontLibrary, FontRoot, font_spec},
         matrix::utf16,
@@ -128,7 +128,7 @@ pub fn lay_out_if_present(stack: &[&str], model: &Model) -> Option<Session> {
     Some(session)
 }
 
-pub fn glyphs(queries: &Queries<'_>, line: usize) -> Vec<GlyphFacts> {
+pub fn glyphs(queries: &Queries<'_>, line: usize) -> Vec<GlyphInfo> {
     let mut glyphs = Vec::new();
     queries
         .source()

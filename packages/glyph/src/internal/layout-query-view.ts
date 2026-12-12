@@ -7,14 +7,14 @@ import type {
   LineFontMetrics,
 } from '../layout.js';
 import {
-  DeferredGlyphFacts,
-  GlyphFacts,
+  DeferredGlyphInfo,
+  GlyphInfo,
   SummaryLines,
   deferredSummary,
-  type LineGlyphFacts,
+  type LineGlyphInfo,
   type MeasuredLineFields,
   type MeasuredSummaryFields,
-} from './deferred-glyph-facts.js';
+} from './deferred-glyph-info.js';
 import type { BorrowedLayoutPublication, PlanPublication, PlanTransport } from './handle-state.js';
 
 const zeroFontMetrics: LineFontMetrics = Object.freeze({
@@ -102,10 +102,10 @@ function lineFieldsOf(
 }
 
 /**
- * Every measurement with glyph facts carries line glyph spans based at the index where glyph records would begin,
+ * Every measurement with glyph info carries line glyph spans based at the index where glyph records would begin,
  * whether or not the view serialized them; owned glyph demand combines these spans with the borrowed arena.
  */
-function lineGlyphFactsOf(view: DataView, line: number, glyphStart: number, inkMeasured: boolean): LineGlyphFacts {
+function lineGlyphInfoOf(view: DataView, line: number, glyphStart: number, inkMeasured: boolean): LineGlyphInfo {
   return {
     glyphStart: view.getUint32(line + recordLayout.itemStart, true) - glyphStart,
     glyphCount: view.getUint32(line + recordLayout.itemCount, true),
@@ -165,27 +165,27 @@ function lineFieldsOfBlock(block: LineBlock, first: LineFontMetrics | undefined)
   return lines;
 }
 
-function lineGlyphFactsOfBlock(block: LineBlock): readonly LineGlyphFacts[] {
-  const lines: LineGlyphFacts[] = [];
+function lineGlyphInfoOfBlock(block: LineBlock): readonly LineGlyphInfo[] {
+  const lines: LineGlyphInfo[] = [];
   for (let index = 0; index < block.count; index += 1) {
     lines.push(
-      lineGlyphFactsOf(block.view, block.base + index * recordLayout.size, block.glyphStart, block.inkMeasured),
+      lineGlyphInfoOf(block.view, block.base + index * recordLayout.size, block.glyphStart, block.inkMeasured),
     );
   }
   return lines;
 }
 
-/** The glyph facts one measurement record carries; a copied block's per-line facts are decoded on first demand. */
-function glyphFactsOfRecord(
+/** The glyph info one measurement record carries; a copied block's per-line info is decoded on first demand. */
+function glyphInfoOfRecord(
   view: DataView,
   record: number,
   { block, borrowed }: ReturnType<typeof lineBlockOf>,
-): GlyphFacts {
-  return new GlyphFacts(
+): GlyphInfo {
+  return new GlyphInfo(
     view.getUint32(record + recordLayout.parentId, true),
     view.getUint32(record + recordLayout.textStart, true),
     inkBoundsOf(view, record, block.inkMeasured),
-    borrowed ? lineGlyphFactsOfBlock(block) : () => lineGlyphFactsOfBlock(block),
+    borrowed ? lineGlyphInfoOfBlock(block) : () => lineGlyphInfoOfBlock(block),
   );
 }
 
@@ -202,8 +202,8 @@ function assertMeasurementLine(view: SemanticViewReader, line: number, paragraph
  * Reads an explicitly requested semantic sidecar. Rendering never calls this reader.
  *
  * `observed`: the summaries are a caller's measurement read. They decode their lines on first read and record reads of
- * their glyph facts (`DeferredGlyphFacts.read`), whether the engine carried those facts or deferred them. Otherwise a
- * summary that carries its facts is plain data.
+ * their glyph info (`DeferredGlyphInfo.read`), whether the engine carried that info or deferred it. Otherwise a
+ * summary that carries its info is plain data.
  */
 export function readPlannerMeasurements(
   publication: PlanPublication,
@@ -216,14 +216,14 @@ export function readPlannerMeasurements(
     const record = view.record(table, index);
     if (view.u16(record + recordLayout.kind) !== semanticKinds.paragraphMeasurement) continue;
     const flags = view.u16(record + recordLayout.flags);
-    if ((flags & measurementFlags.priorGlyphFacts) !== 0) continue;
+    if ((flags & measurementFlags.priorGlyphInfo) !== 0) continue;
     const paragraphId = view.u32(record + recordLayout.id);
     if (measurements.has(paragraphId)) throw new TypeError('text engine returned duplicate paragraph measurements');
     const lineStart = view.u32(record + recordLayout.itemStart);
     const lineCount = view.u32(record + recordLayout.itemCount);
     if (lineStart + lineCount > table.count)
       throw new RangeError('paragraph measurement line span is outside the query');
-    // A summary-only read answered from flow: its glyph facts are computed on first read (`DeferredGlyphFacts`).
+    // A summary-only read answered from flow: its glyph info is computed on first read (`DeferredGlyphInfo`).
     const glyphsDeferred = (flags & measurementFlags.glyphsDeferred) !== 0;
     const lazy = glyphsDeferred || observed;
     const firstLine =
@@ -259,15 +259,15 @@ export function readPlannerMeasurements(
         assertMeasurementLine(view, view.record(table, lineStart + lineIndex), paragraphId);
       }
       const located = lineBlockOf(view, table, lineStart, lineCount, flags);
-      const facts = glyphsDeferred
-        ? new DeferredGlyphFacts()
-        : DeferredGlyphFacts.answered(glyphFactsOfRecord(view.view, record, located));
+      const info = glyphsDeferred
+        ? new DeferredGlyphInfo()
+        : DeferredGlyphInfo.answered(glyphInfoOfRecord(view.view, record, located));
       const lines = new SummaryLines(
         located.borrowed
           ? lineFieldsOfBlock(located.block, firstLine?.fontMetrics)
           : () => lineFieldsOfBlock(located.block, firstLine?.fontMetrics),
       );
-      measurements.set(paragraphId, deferredSummary(fields, lines, facts));
+      measurements.set(paragraphId, deferredSummary(fields, lines, info));
       continue;
     }
     const inkMeasured = (flags & measurementFlags.inkBounds) !== 0;
@@ -303,28 +303,28 @@ export function readPlannerMeasurements(
 }
 
 /**
- * Reads the glyph facts of the measurements a request returned: with `prior`, the facts it returned for paragraphs
+ * Reads the glyph info of the measurements a request returned: with `prior`, the info it returned for paragraphs
  * as they were before its input, which the deferred summaries of those earlier preparations answer with; otherwise
- * the facts of the measurements it made.
+ * the info of the measurements it made.
  */
-export function readPlannerGlyphFacts(publication: PlanPublication, prior: boolean): ReadonlyMap<number, GlyphFacts> {
+export function readPlannerGlyphInfo(publication: PlanPublication, prior: boolean): ReadonlyMap<number, GlyphInfo> {
   const view = new SemanticViewReader(publication);
   const table = view.table();
-  const facts = new Map<number, GlyphFacts>();
+  const info = new Map<number, GlyphInfo>();
   for (let index = 0; index < table.count; index += 1) {
     const record = view.record(table, index);
     if (view.u16(record + recordLayout.kind) !== semanticKinds.paragraphMeasurement) continue;
     const flags = view.u16(record + recordLayout.flags);
-    if (((flags & measurementFlags.priorGlyphFacts) !== 0) !== prior) continue;
+    if (((flags & measurementFlags.priorGlyphInfo) !== 0) !== prior) continue;
     if ((flags & measurementFlags.glyphsDeferred) !== 0) continue;
     const lineStart = view.u32(record + recordLayout.itemStart);
     const lineCount = view.u32(record + recordLayout.itemCount);
     if (lineStart + lineCount > table.count)
       throw new RangeError('paragraph measurement line span is outside the query');
     const located = lineBlockOf(view, table, lineStart, lineCount, flags);
-    facts.set(view.u32(record + recordLayout.id), glyphFactsOfRecord(view.view, record, located));
+    info.set(view.u32(record + recordLayout.id), glyphInfoOfRecord(view.view, record, located));
   }
-  return facts;
+  return info;
 }
 
 /** Keeps the private per-glyph columns of a canonical inspection out of the public measurement cache. */

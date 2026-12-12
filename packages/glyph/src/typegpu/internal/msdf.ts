@@ -6,7 +6,7 @@ import { msdfDistances } from '../../shaders/typegpu/msdf/distance.js';
 import { decorationPaint } from '../../shaders/typegpu/decoration-shader.js';
 import { ResidentMsdfAtlas } from './msdf-atlas.js';
 import {
-  TYPEGPU_GLYPH_FACTS_BUFFER_ID,
+  TYPEGPU_GLYPH_INFO_BUFFER_ID,
   TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
   TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
 } from './codec.js';
@@ -14,7 +14,7 @@ import {
   colorTransform,
   corner,
   drawGlyph,
-  publishesGlyphFacts,
+  publishesGlyphInfo,
   recordDraw,
   sceneFunctions,
   shaderRoot,
@@ -368,16 +368,16 @@ const bothFragment = tgpu.fragmentFn({
   return composeEffects(field, input.color, input.outline, input.width, input.shadow, shadow, input.position);
 });
 
-// A config created with `glyphFacts: true` draws through these instead: the same four programs with the glyph index
+// A config created with `glyphInfo: true` draws through these instead: the same four programs with the glyph index
 // and origin lanes as vertex inputs and flat varyings, recorded for the callbacks before anything else runs.
-const glyphVertexIn = { ...vertexIn, glyphFacts: d.vec4f };
+const glyphVertexIn = { ...vertexIn, glyphInfo: d.vec4f };
 const glyphVaryings = { glyphIndex: d.interpolate('flat', d.u32), glyphOrigin: d.interpolate('flat', d.vec2f) };
-const glyphFactsLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance');
+const glyphInfoLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance');
 /** Records the glyph of a vertex and returns its origin in the pixels `transformPosition` receives. */
-function drawnGlyphOrigin(instance: number, facts: d.v4f): d.v2f {
+function drawnGlyphOrigin(instance: number, info: d.v4f): d.v2f {
   'use gpu';
-  const placed = scene.placedOrigin(facts.xy, instance).add(scene.textOffset(instance));
-  drawGlyph(d.u32(facts.z), placed);
+  const placed = scene.placedOrigin(info.xy, instance).add(scene.textOffset(instance));
+  drawGlyph(d.u32(info.z), placed);
   return placed;
 }
 const plainGlyphVertex = tgpu.vertexFn({
@@ -385,7 +385,7 @@ const plainGlyphVertex = tgpu.vertexFn({
   out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings },
 })((input) => {
   'use gpu';
-  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphInfo);
   const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(0), d.f32(0));
   return {
     position: glyph.position,
@@ -393,7 +393,7 @@ const plainGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphIndex: d.u32(input.glyphInfo.z),
     glyphOrigin,
   };
 });
@@ -411,7 +411,7 @@ const outlineGlyphVertex = tgpu.vertexFn({
   out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings },
 })((input) => {
   'use gpu';
-  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphInfo);
   const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(1), d.f32(0));
   return {
     position: glyph.position,
@@ -419,7 +419,7 @@ const outlineGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphIndex: d.u32(input.glyphInfo.z),
     glyphOrigin,
     outline: glyph.outline,
     width: glyph.width,
@@ -439,7 +439,7 @@ const shadowGlyphVertex = tgpu.vertexFn({
   out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...shadowVaryings },
 })((input) => {
   'use gpu';
-  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphInfo);
   const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(0), d.f32(1));
   return {
     position: glyph.position,
@@ -447,7 +447,7 @@ const shadowGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphIndex: d.u32(input.glyphInfo.z),
     glyphOrigin,
     shadowUv: glyph.shadowUv,
     shadow: glyph.shadow,
@@ -468,7 +468,7 @@ const bothGlyphVertex = tgpu.vertexFn({
   out: { position: d.builtin.position, ...fillVaryings, ...glyphVaryings, ...outlineVaryings, ...shadowVaryings },
 })((input) => {
   'use gpu';
-  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphFacts);
+  const glyphOrigin = drawnGlyphOrigin(input.instance, input.glyphInfo);
   const glyph = msdfGlyph(input.index, input.instance, input.rect, input.effectColor, input.effect, d.f32(1), d.f32(1));
   return {
     position: glyph.position,
@@ -476,7 +476,7 @@ const bothGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphFacts.z),
+    glyphIndex: d.u32(input.glyphInfo.z),
     glyphOrigin,
     outline: glyph.outline,
     width: glyph.width,
@@ -512,7 +512,7 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
   const cached = programsByConfig.get(options);
   if (cached !== undefined) return cached;
   const configured = shaderRoot(options);
-  const facts = publishesGlyphFacts(options);
+  const info = publishesGlyphInfo(options);
   const common = {
     attribs: {
       rect: rectLayout.attrib,
@@ -525,10 +525,10 @@ function msdfPrograms(options: PipelineOptions): MsdfPrograms {
     depthStencil: options.depthStencil,
   };
   const create = (key: EffectKey): TgpuRenderPipeline => {
-    if (facts) {
+    if (info) {
       const glyphCommon = {
         ...common,
-        attribs: { ...common.attribs, glyphFacts: glyphFactsLayout.attrib },
+        attribs: { ...common.attribs, glyphInfo: glyphInfoLayout.attrib },
       };
       switch (key) {
         case 0:
@@ -656,8 +656,8 @@ export function msdfResource(
                 .with(colorLayout, lane(b.color.id))
                 .with(effectColorLayout, lane(b.effectColor.id))
                 .with(effectLayout, lane(b.effect.id));
-              if (publishesGlyphFacts(options)) {
-                pipelineForVariant = pipelineForVariant.with(glyphFactsLayout, lane(TYPEGPU_GLYPH_FACTS_BUFFER_ID));
+              if (publishesGlyphInfo(options)) {
+                pipelineForVariant = pipelineForVariant.with(glyphInfoLayout, lane(TYPEGPU_GLYPH_INFO_BUFFER_ID));
               }
               bound[variant] = pipelineForVariant;
             }

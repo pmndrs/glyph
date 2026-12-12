@@ -16,10 +16,10 @@ import { TextOffsetError as ThreeTextOffsetError } from '@pmndrs/glyph/three';
 
 const handle: Pixi3DHandle = glyph.handle('pixi3d:typed', Pixi3DConfig);
 void glyph.handle('pixi3d:defined', definePixi3DConfig());
-// Glyph facts are published only by a config that asks for them.
-void glyph.handle('pixi3d:facts', definePixi3DConfig({ glyphFacts: true }));
+// Glyph info is published only by a config that asks for it.
+void glyph.handle('pixi3d:info', definePixi3DConfig({ glyphInfo: true }));
 // @ts-expect-error The switch is a boolean.
-definePixi3DConfig({ glyphFacts: 'yes' });
+definePixi3DConfig({ glyphInfo: 'yes' });
 void glyph.handle('pixi3d:nearest', definePixi3DConfig({ bitmapFilter: 'nearest' }));
 // @ts-expect-error Only 'linear' and 'nearest' are page filters.
 definePixi3DConfig({ bitmapFilter: 'point' });

@@ -135,7 +135,7 @@ export const textShaperAbi = {
       "glyphsDeferred": 4,
       "inkBounds": 2,
       "overflowed": 1,
-      "priorGlyphFacts": 8
+      "priorGlyphInfo": 8
     },
     "overflowModes": {
       "clip": 2,
@@ -220,12 +220,12 @@ export const textShaperAbi = {
     },
     "semanticViewMasks": {
       "all": 3,
-      "availableGlyphFacts": 32,
+      "availableGlyphInfo": 32,
       "borrowedLayout": 4,
-      "glyphFacts": 8,
+      "glyphInfo": 8,
       "layoutInspection": 2,
       "measurement": 1,
-      "priorGlyphFacts": 16
+      "priorGlyphInfo": 16
     },
     "styleFields": {
       "all": 65535,

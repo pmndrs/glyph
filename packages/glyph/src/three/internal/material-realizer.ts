@@ -41,7 +41,7 @@ type RawMaterialContext = {
   >;
 }[BuiltinMaterialContextKey];
 /**
- * One draw's raw vertex graphs: the paragraph-local and final draw-local positions, and the draw's glyph facts. A
+ * One draw's raw vertex graphs: the paragraph-local and final draw-local positions, and the draw's glyph info. A
  * glyph's index is its own; a decoration's runs from its first glyph's to its last along the rectangle.
  */
 interface RawMaterialNodes {
@@ -56,8 +56,8 @@ interface RawMaterialNodes {
  * The lane behind a caller material's `glyphIndex` and `glyphOrigin`: origin x and y, then the index. A decoration
  * record's fourth float is the index of the last glyph its rectangle runs under.
  */
-interface GlyphFactLanes {
-  readonly facts: RetainedBuffer;
+interface GlyphInfoLanes {
+  readonly info: RetainedBuffer;
   readonly buffers: readonly RetainedBuffer[];
 }
 
@@ -118,7 +118,7 @@ export class ThreeMaterialRealizer {
     if (rect === undefined || packed === undefined) {
       throw new Error('decoration draw is missing its rectangle or packed Codec buffer');
     }
-    const facts = this.#glyphFactLanes(buffers, selection);
+    const info = this.#glyphInfoLanes(buffers, selection);
     // A decoration follows the snapping of the glyphs it runs under, resolved exactly as their Bitmap draw resolves it,
     // and only a snapped one reads its line's baseline.
     const pixelSnapping = this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false;
@@ -126,16 +126,16 @@ export class ThreeMaterialRealizer {
     if (pixelSnapping && baseline === undefined)
       throw new Error('snapped decoration draw is missing its baseline lane');
     const lanes = materialBuffers(
-      [rect, packed, ...(baseline === undefined ? [] : [baseline]), ...(facts?.buffers ?? [])],
+      [rect, packed, ...(baseline === undefined ? [] : [baseline]), ...(info?.buffers ?? [])],
       transform,
     );
-    const factsKey = facts === undefined ? '' : `:facts:${facts.facts.storageKey}`;
+    const infoKey = info === undefined ? '' : `:info:${info.info.storageKey}`;
     const snapKey = baseline === undefined ? ':snap=false' : `:snap=true:${baseline.storageKey}`;
-    const key = `decoration:${this.key(selection)}:${rect.storageKey}:${packed.storageKey}${factsKey}${snapKey}:${transformProgramKey(
+    const key = `decoration:${this.key(selection)}:${rect.storageKey}:${packed.storageKey}${infoKey}${snapKey}:${transformProgramKey(
       transform,
       this.#context.transformGeneration,
     )}`;
-    const shape = `decoration:${this.key(selection)}${facts === undefined ? '' : ':facts'}${snapKey}:${this.#transformShape(transform)}`;
+    const shape = `decoration:${this.key(selection)}${info === undefined ? '' : ':info'}${snapKey}:${this.#transformShape(transform)}`;
     const cached = this.#cached(key, shape, lanes);
     if (cached !== undefined) return cached;
     const instance = runInstance();
@@ -161,7 +161,7 @@ export class ThreeMaterialRealizer {
           return created;
         },
       },
-      { paragraph: shader.position, draw: position, glyph: decorationFacts(facts, instance) },
+      { paragraph: shader.position, draw: position, glyph: decorationInfo(info, instance) },
     );
     this.#retain(key, material, undefined, lanes, transform.kind, shape);
     return material;
@@ -192,8 +192,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(bitmapSchema, buffers, 'Bitmap');
     const required = [part.origin, part.size, part.uvOrigin, part.uvSize, part.color, part.page];
     const placement = this.#placementSources(buffers);
-    const facts = this.#glyphFactLanes(buffers, selection);
-    const retained = [...required, ...placement.buffers, ...(facts?.buffers ?? [])];
+    const info = this.#glyphInfoLanes(buffers, selection);
+    const retained = [...required, ...placement.buffers, ...(info?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('bitmap', resource, selection, retained, buffers, transform, [
       `snap=${String(this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false)}`,
@@ -229,7 +229,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => bitmapMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
     );
     this.#retain(key, material, resource, lanes, transform.kind, shape);
     return material;
@@ -244,8 +244,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(msdfSchema, buffers, 'MSDF');
     const required = [part.rect, part.color, part.effectColor, part.effect];
     const placement = this.#placementSources(buffers);
-    const facts = this.#glyphFactLanes(buffers, selection);
-    const retained = [...required, ...placement.buffers, ...(facts?.buffers ?? [])];
+    const info = this.#glyphInfoLanes(buffers, selection);
+    const retained = [...required, ...placement.buffers, ...(info?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('msdf', resource, selection, retained, buffers, transform);
     const shape = this.#cacheShape('msdf', resource, selection, retained, buffers, transform);
@@ -312,7 +312,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
@@ -335,8 +335,8 @@ export class ThreeMaterialRealizer {
     const part = schemaDrawBuffers(slugSchema, buffers, 'Slug');
     const required = [part.rect, part.color, part.glyph];
     const placementTable = this.#placementTable();
-    const facts = this.#glyphFactLanes(buffers, selection);
-    const retained = [...required, placementTable, ...(facts?.buffers ?? [])];
+    const info = this.#glyphInfoLanes(buffers, selection);
+    const retained = [...required, placementTable, ...(info?.buffers ?? [])];
     const lanes = materialBuffers(retained, transform);
     const key = this.#cacheKey('slug', resource, selection, retained, buffers, transform);
     const shape = this.#cacheShape('slug', resource, selection, retained, buffers, transform);
@@ -396,7 +396,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphFacts(facts, instance, placementOffset) },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
     );
     registerSlugPageUse(material, page);
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -559,16 +559,16 @@ export class ThreeMaterialRealizer {
     return { slots, table, buffers: [slots, table] };
   }
 
-  /** The glyph fact lanes of a draw a caller's material renders, when its handle publishes them. */
-  #glyphFactLanes(
+  /** The glyph info lanes of a draw a caller's material renders, when its handle publishes it. */
+  #glyphInfoLanes(
     buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
     selection: MaterialSelection,
-  ): GlyphFactLanes | undefined {
+  ): GlyphInfoLanes | undefined {
     if (selection?.material === undefined) return undefined;
-    const facts = buffers.get(threeSystemBuffers.glyphFacts.id);
-    // A handle created without `glyphFacts` does not publish the lane.
-    if (facts === undefined) return undefined;
-    return { facts, buffers: [facts] };
+    const info = buffers.get(threeSystemBuffers.glyphInfo.id);
+    // A handle created without `glyphInfo` does not publish the lane.
+    if (info === undefined) return undefined;
+    return { info, buffers: [info] };
   }
 
   #placementTable(): RetainedBuffer {
@@ -644,7 +644,7 @@ export class ThreeMaterialRealizer {
 
   /**
    * The default material drives its raw vertex graphs directly and builds nothing more. A caller's factory receives
-   * each position and glyph fact as a stage-safe node, which any node of either stage may read any number of times.
+   * each position and glyph info as a stage-safe node, which any node of either stage may read any number of times.
    */
   #createMaterial(
     selection: MaterialSelection,
@@ -665,14 +665,14 @@ export class ThreeMaterialRealizer {
       const placed = { ...context, ...positions };
       created = factory.create(
         glyph === undefined || glyphOrigin === undefined || !('span' in glyph)
-          ? withoutGlyphFacts(placed)
+          ? withoutGlyphInfo(placed)
           : { ...placed, glyphIndex: stageNode(glyph.span, 'float'), glyphOrigin },
       );
     } else {
       const placed = { ...context, ...positions };
       created = factory.create(
         glyph === undefined || glyphOrigin === undefined || !('index' in glyph)
-          ? withoutGlyphFacts(placed)
+          ? withoutGlyphInfo(placed)
           : { ...placed, glyphIndex: stageNode(glyph.index, 'uint'), glyphOrigin },
       );
     }
@@ -840,7 +840,7 @@ function affineColumns(transforms: THREE.StorageInstancedBufferAttribute, firstC
 }
 
 /**
- * A vertex graph (a position, or a per-glyph fact read from instance storage) that is safe to read from either stage.
+ * A vertex graph (a position, or a per-glyph info read from instance storage) that is safe to read from either stage.
  *
  * The vertex stage reads the graph itself, so a material passing a position to `positionNode` compiles to the default
  * material's vertex program; a three.js `vertexStage()` varying there instead loses a TypeGPU-backed graph's
@@ -885,47 +885,47 @@ function stageNode<Type extends 'vec3' | 'uint' | 'float'>(node: THREE.Node<Type
   return TSL.nodeObject(staged) as THREE.Node<Type>;
 }
 
-function unpublishedGlyphFact(name: 'glyphIndex' | 'glyphOrigin'): TypeError {
+function unpublishedGlyphInfo(name: 'glyphIndex' | 'glyphOrigin'): TypeError {
   return new TypeError(
-    `text material read ${name}, which its handle does not publish; create the handle with defineThreeConfig({ glyphFacts: true })`,
+    `text material read ${name}, which its handle does not publish; create the handle with defineThreeConfig({ glyphInfo: true })`,
   );
 }
 
-/** A context of a handle that publishes no glyph facts: reading either one says how to get them. */
-function withoutGlyphFacts<Context extends object>(
+/** A context of a handle that publishes no glyph info: reading either value says how to get it. */
+function withoutGlyphInfo<Context extends object>(
   context: Context,
 ): Context & { readonly glyphIndex: never; readonly glyphOrigin: never } {
   return {
     ...context,
     get glyphIndex(): never {
-      throw unpublishedGlyphFact('glyphIndex');
+      throw unpublishedGlyphInfo('glyphIndex');
     },
     get glyphOrigin(): never {
-      throw unpublishedGlyphFact('glyphOrigin');
+      throw unpublishedGlyphInfo('glyphOrigin');
     },
   };
 }
 
 /**
- * A decoration rectangle's facts. Its record names the first and last glyph it runs under, and a line's glyphs are
+ * A decoration rectangle's info. Its record names the first and last glyph it runs under, and a line's glyphs are
  * indexed in the order they are drawn, so the index at a point of the rectangle is the mix of the two along its inline
  * axis: each end takes exactly its glyph's index. The unit quad's own `x` spans the rectangle from 0 to 1; it is read
  * from the geometry because Three reassigns `positionLocal` to the material's `positionNode` before it evaluates the
  * varying a fragment read goes through.
  */
-function decorationFacts(lanes: GlyphFactLanes | undefined, instance: THREE.Node<'uint'>): RawMaterialNodes['glyph'] {
+function decorationInfo(lanes: GlyphInfoLanes | undefined, instance: THREE.Node<'uint'>): RawMaterialNodes['glyph'] {
   if (lanes === undefined) return undefined;
-  const record = storageVec4(lanes.facts, instance);
+  const record = storageVec4(lanes.info, instance);
   return { span: TSL.mix(record.z, record.w, TSL.positionGeometry.x), origin: record.xy };
 }
 
-function glyphFacts(
-  lanes: GlyphFactLanes | undefined,
+function glyphInfo(
+  lanes: GlyphInfoLanes | undefined,
   instance: THREE.Node<'uint'>,
   placementOffset: THREE.Node<'vec2'>,
 ): RawMaterialNodes['glyph'] {
   if (lanes === undefined) return undefined;
-  const record = storageVec4(lanes.facts, instance);
+  const record = storageVec4(lanes.info, instance);
   return { index: TSL.uint(record.z), origin: record.xy.add(placementOffset) };
 }
 

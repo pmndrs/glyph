@@ -27,16 +27,16 @@ export type Pixi3DGlyphConfig = GlyphConfigFor<typeof Pixi3DSchema, Pixi3DRoot, 
 
 export interface Pixi3DConfigOptions {
   /**
-   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphFacts` attribute
+   * Publishes each glyph's layout index and pen origin for shader bits that declare the `aGlyphInfo` attribute
    * (`float32x4`: the origin's x and y, then the index). The index is the one `Pixi3DText.glyphs()` reports the glyph
    * at, counting every glyph of the text in the order it is drawn, blanks included; it is a position, not an identity,
    * and an edit before a glyph shifts it. The origin is `glyphs().x`, `-glyphs().y` at that index: the pen origin on
    * the baseline in the paragraph space of the vertex `position` the Glyph raster bit writes, so `position.xy -
-   * aGlyphFacts.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it
-   * throws when a bit declares the attribute: the facts are 16 more bytes per glyph that the engine gathers for every
+   * aGlyphInfo.xy` is a vertex's offset from its own glyph. Off by default, and a material of a handle without it
+   * throws when a bit declares the attribute: the info is 16 more bytes per glyph that the engine gathers for every
    * text of the handle. Only a material whose bits declare the attribute carries it per vertex.
    */
-  readonly glyphFacts?: boolean;
+  readonly glyphInfo?: boolean;
   /**
    * How every Bitmap text of the handle samples its strike pages. `'linear'` (default) interpolates neighbouring
    * texels, so a strike drawn at another size or between pixels stays smooth. `'nearest'` reads the nearest texel,
@@ -48,13 +48,13 @@ export interface Pixi3DConfigOptions {
 
 export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyphConfig {
   if (typeof config !== 'object' || config === null) throw new TypeError('Pixi3D config options must be an object');
-  const glyphFacts = config.glyphFacts ?? false;
-  if (typeof glyphFacts !== 'boolean') throw new TypeError('Pixi3D config glyphFacts must be a boolean');
+  const glyphInfo = config.glyphInfo ?? false;
+  if (typeof glyphInfo !== 'boolean') throw new TypeError('Pixi3D config glyphInfo must be a boolean');
   const bitmapFilter = normalizeBitmapFilter(config.bitmapFilter, 'Pixi3D config');
   return defineGlyphConfig({
     schema: Pixi3DSchema,
     fonts: { default: 'msdf', formats: { bitmap, msdf, slug } },
-    encode: ({ ids }) => ({ descriptor: pixi3dCodecDescriptor(ids, glyphFacts) }),
+    encode: ({ ids }) => ({ descriptor: pixi3dCodecDescriptor(ids, glyphInfo) }),
     resolve: ({ format, resourceName, payload }) => {
       const resource = resolveRasterResource(format, resourceName, payload, bitmapFilter);
       return resourceLease(resource, () => {

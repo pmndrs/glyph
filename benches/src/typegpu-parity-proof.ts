@@ -22,7 +22,7 @@ import interFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import showcaseManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import type { Counters, FontCost, GlyphFactsProof, ParityPerf, ParityProof } from './typegpu-parity-contract';
+import type { Counters, FontCost, GlyphInfoProof, ParityPerf, ParityProof } from './typegpu-parity-contract';
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
@@ -30,7 +30,7 @@ import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticat
 // A row of 832 RGBA pixels is a multiple of 256 bytes, which a texture-to-buffer copy requires.
 const WIDTH = 832;
 const HEIGHT = 600;
-/** The glyph-fact callbacks shrink every glyph to this about its origin and drop odd-indexed glyphs this far. */
+/** The glyph-info callbacks shrink every glyph to this about its origin and drop odd-indexed glyphs this far. */
 const FACTS_SCALE = 0.75;
 const FACTS_DROP = 26;
 /** Pixels a drawn glyph must show with its own index and origin; a thin stem at the smallest size has more. */
@@ -440,14 +440,14 @@ async function start(): Promise<ParityProof> {
       },
     }),
   );
-  // A config that publishes glyph facts: every glyph shrinks about its own origin and odd ones drop, and the
-  // colour is the glyph's index and origin, so both stages' facts can be read back out of the pixels.
-  const facts = glyph.handle(
-    'typegpu-parity:glyph-facts',
+  // A config that publishes glyph info: every glyph shrinks about its own origin and odd ones drop, and the
+  // colour is the glyph's index and origin, so both stages' info can be read back out of the pixels.
+  const info = glyph.handle(
+    'typegpu-parity:glyph-info',
     defineTypeGpuConfig({
       root,
       format,
-      glyphFacts: true,
+      glyphInfo: true,
       transformPosition: (position, viewport, glyphIndex, glyphOrigin) => {
         'use gpu';
         const scaled = glyphOrigin.add(position.xy.sub(glyphOrigin).mul(FACTS_SCALE));
@@ -456,7 +456,7 @@ async function start(): Promise<ParityProof> {
       },
       transformColor: (color, _fragmentPosition, glyphIndex, glyphOrigin) => {
         'use gpu';
-        // Every pixel at least half covered is written whole, so a fact is never blended away: the Bitmap strike is
+        // Every pixel at least half covered is written whole, so a value is never blended away: the Bitmap strike is
         // drawn shrunk and filtered, and a thin stem of it need not cover any pixel fully.
         return d.vec4f(
           d.f32(glyphIndex + 1) / 255,
@@ -528,8 +528,8 @@ async function start(): Promise<ParityProof> {
   const threeMsdf = glyph.handle('typegpu-parity:three', defineThreeConfig({}));
   const threeSdf = glyph.handle('typegpu-parity:three-sdf', defineThreeConfig({ msdfAtlas: 'sdf' }));
   const threeNearest = glyph.handle('typegpu-parity:three-nearest', defineThreeConfig({ bitmapFilter: 'nearest' }));
-  // Indexed transform mode, the default: the case where a material reading both facts binds the most storage.
-  const threeFacts = glyph.handle('typegpu-parity:three-facts', defineThreeConfig({ glyphFacts: true }));
+  // Indexed transform mode, the default: the case where a material reading both values binds the most storage.
+  const threeInfo = glyph.handle('typegpu-parity:three-info', defineThreeConfig({ glyphInfo: true }));
 
   const pixelCamera = new THREE.OrthographicCamera(0, WIDTH, 0, -HEIGHT, 0.1, 10);
   pixelCamera.position.z = 1;
@@ -903,8 +903,8 @@ async function start(): Promise<ParityProof> {
     }
   }
 
-  /** Holds every inked glyph of `layout`, drawn at (`left`, `top`), to the pixels the glyph-fact shaders wrote. */
-  function readGlyphFacts(
+  /** Holds every inked glyph of `layout`, drawn at (`left`, `top`), to the pixels the glyph-info shaders wrote. */
+  function readGlyphInfo(
     label: string,
     layout: ReturnType<TypeGpuText['glyphs']>,
     left: number,
@@ -954,7 +954,7 @@ async function start(): Promise<ParityProof> {
    * at the right end. The rectangles are the ones the draws hold; the indices and origins are `glyphs()` alone.
    * Glyphs draw over an underline, so a pixel a dropped glyph covers is skipped by its colour, not counted.
    */
-  function readDecorationFacts(
+  function readDecorationInfo(
     world: THREE.Object3D,
     layout: ReturnType<TypeGpuText['glyphs']>,
     left: number,
@@ -1012,12 +1012,12 @@ async function start(): Promise<ParityProof> {
   }
 
   /**
-   * One text per raster format through the TypeGPU glyph-fact callbacks, then the same specimen through Three's MSDF
-   * path in indexed transform mode with a material that reads both facts in both stages. Each drawn glyph must put
+   * One text per raster format through the TypeGPU glyph-info callbacks, then the same specimen through Three's MSDF
+   * path in indexed transform mode with a material that reads both values in both stages. Each drawn glyph must put
    * enough pixels carrying its own index and origin inside the box its ink was scaled and dropped to; the expectation
    * is `glyphs()` alone.
    */
-  async function glyphFacts(): Promise<GlyphFactsProof> {
+  async function glyphInfo(): Promise<GlyphInfoProof> {
     const specimens = [
       { font: 'inter', x: 40.5, y: 30.25, size: 56 },
       { font: 'bitmap', x: 60.25, y: 230.5, size: 32 },
@@ -1025,7 +1025,7 @@ async function start(): Promise<ParityProof> {
     ] as const;
     const specimen = 'To wave ME\nline two';
     const texts = specimens.map(({ font, x, y, size }) =>
-      facts.createText({
+      info.createText({
         font: fonts[font] as FontFace<typeof msdf>,
         text: specimen,
         position: [x, y],
@@ -1037,10 +1037,10 @@ async function start(): Promise<ParityProof> {
     let decorationPixels = 0;
     try {
       glyph.shape();
-      const pixels = await readPixels(facts);
+      const pixels = await readPixels(info);
       for (const [index, text] of texts.entries()) {
         const { font, x: left, y: top } = specimens[index]!;
-        glyphs += readGlyphFacts(`typegpu ${font}`, text.glyphs(), left, top, pixels, failures);
+        glyphs += readGlyphInfo(`typegpu ${font}`, text.glyphs(), left, top, pixels, failures);
       }
     } finally {
       for (const text of texts) text.dispose();
@@ -1049,7 +1049,7 @@ async function start(): Promise<ParityProof> {
 
     const [left, top] = [40.5, 30.25];
     const world = new THREE.Scene();
-    const label = threeFacts.createText({
+    const label = threeInfo.createText({
       font: fonts.inter as FontFace<typeof msdf>,
       text: specimen,
       style: { fontSize: 56, color: '#ffffff', decoration: { underline: true, color: '#ffffff' } },
@@ -1058,7 +1058,7 @@ async function start(): Promise<ParityProof> {
         (context) => {
           const material = context.createDefaultMaterial();
           if (context.kind === 'decoration') {
-            // An underline stays where it is and is painted with the facts of the glyphs it runs under.
+            // An underline stays where it is and is painted with the info of the glyphs it runs under.
             material.colorNode = TSL.vec3(
               TSL.float(context.glyphIndex).add(1).div(255),
               context.glyphOrigin.x.add(left).div(WIDTH),
@@ -1089,8 +1089,8 @@ async function start(): Promise<ParityProof> {
       renderer.render(world, pixelCamera);
       const read = await renderer.readRenderTargetPixelsAsync(threeTarget, 0, 0, WIDTH, HEIGHT);
       const pixels = new Uint8Array(read.buffer, read.byteOffset, read.byteLength);
-      glyphs += readGlyphFacts('three msdf indexed', label.glyphs(), left, top, pixels, failures);
-      decorationPixels = readDecorationFacts(world, label.glyphs(), left, top, pixels, failures);
+      glyphs += readGlyphInfo('three msdf indexed', label.glyphs(), left, top, pixels, failures);
+      decorationPixels = readDecorationInfo(world, label.glyphs(), left, top, pixels, failures);
     } finally {
       label.removeFromParent();
       label.dispose();
@@ -1102,7 +1102,7 @@ async function start(): Promise<ParityProof> {
 
   return {
     scenes: Object.keys(scenes),
-    glyphFacts,
+    glyphInfo,
     async fontCosts() {
       const result = await fontCosts();
       if (errors.length !== 0) throw new Error(errors.splice(0).join('\n'));

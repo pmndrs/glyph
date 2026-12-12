@@ -105,9 +105,9 @@ function systemCodecBuffers(
             buffer: { id: system.transformIndex.id, scalar: 'u32' as const, vectorWidth: 1 },
           },
         ]),
-    ...(system.glyphFacts === undefined
+    ...(system.glyphInfo === undefined
       ? []
-      : [{ name: 'glyphFacts', buffer: { id: system.glyphFacts.id, scalar: 'f32' as const, vectorWidth: 4 } }]),
+      : [{ name: 'glyphInfo', buffer: { id: system.glyphInfo.id, scalar: 'f32' as const, vectorWidth: 4 } }]),
   ];
 }
 

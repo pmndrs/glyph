@@ -59,7 +59,7 @@ import {
   copyPreparedLayoutInspection,
   measurementFromLayoutInspection,
   readPlannerLayouts,
-  readPlannerGlyphFacts,
+  readPlannerGlyphInfo,
   readPlannerMeasurements,
 } from './layout-query-view.js';
 import {
@@ -90,7 +90,7 @@ import {
   type TextRangeReplacement,
 } from '../text-mutation.js';
 import type { TextQuery } from './text-queries.js';
-import { deferredGlyphFacts, glyphFactsOf, type DeferredGlyphFacts, type GlyphFacts } from './deferred-glyph-facts.js';
+import { deferredGlyphInfo, glyphInfoOf, type DeferredGlyphInfo, type GlyphInfo } from './deferred-glyph-info.js';
 
 const MAX_U32 = 0xffff_ffff;
 /**
@@ -470,24 +470,24 @@ interface RetainedTextState {
   measurementRead: boolean;
   inspection: TextInspection | undefined;
   /**
-   * The glyph facts a summary-only read left to compute on first read. They answer for the preparation that read
-   * adopted, so they are resolved before the engine prepares or removes this paragraph again.
+   * The glyph info a summary-only read left to compute on first read. It answers for the preparation that read
+   * adopted, so it is resolved before the engine prepares or removes this paragraph again.
    */
-  deferredFacts: DeferredGlyphFacts | undefined;
+  deferredInfo: DeferredGlyphInfo | undefined;
   /**
-   * The glyph facts of the last summary a measurement handed out, deferred or not. When its caller read them, the
-   * next read asks for glyph facts up front instead of leaving them for a second engine call.
+   * The glyph info of the last summary a measurement handed out, deferred or not. When its caller read it, the
+   * next read asks for glyph info up front instead of leaving it for a second engine call.
    */
-  observedFacts: DeferredGlyphFacts | undefined;
+  observedInfo: DeferredGlyphInfo | undefined;
   /**
-   * Deferred glyph facts whose preparation an engine restart discarded, with the desired state they measured,
-   * leased until they are re-derived. They are re-derived before this paragraph is prepared again.
+   * Deferred glyph info whose preparation an engine restart discarded, with the desired state it measured,
+   * leased until it is re-derived. That happens before this paragraph is prepared again.
    */
-  orphanedFacts: OrphanedGlyphFacts | undefined;
+  orphanedInfo: OrphanedGlyphInfo | undefined;
 }
 
-interface OrphanedGlyphFacts {
-  readonly facts: DeferredGlyphFacts;
+interface OrphanedGlyphInfo {
+  readonly info: DeferredGlyphInfo;
   readonly measured: ResolvedTextOptions;
 }
 
@@ -539,7 +539,7 @@ interface PreparationRecords {
   readonly paragraphs: ParagraphPreparation[];
   /** Paragraphs whose summary is serialized when the request does not measure all of them. */
   readonly measured: number[];
-  /** Paragraphs whose deferred glyph facts the request answers before applying their input. */
+  /** Paragraphs whose deferred glyph info the request answers before applying their input. */
   readonly prior: number[];
 }
 
@@ -579,8 +579,8 @@ interface PendingPublication {
 interface StagedBatchPublication {
   readonly checkpointGeneration: number;
   readonly semanticViewMask: number;
-  /** The publication returns the glyph facts deferred summaries still owe. */
-  readonly glyphFacts: boolean;
+  /** The publication returns the glyph info deferred summaries still owe. */
+  readonly glyphInfo: boolean;
 }
 
 /** @internal A request written into one root's arena, waiting for an engine-wide batch call. */
@@ -685,8 +685,8 @@ class RenderPlannerImpl {
   /** Set by an engine restart: the next preparation gives each paragraph its own request. */
   #isolateNextPreparation = false;
   readonly #texts = new Set<RetainedTextState>();
-  /** Texts whose last adopted summary may still owe glyph facts; pruned when they are answered. */
-  readonly #deferredFactTexts = new Set<RetainedTextState>();
+  /** Texts whose last adopted summary may still owe glyph info; pruned when it is answered. */
+  readonly #deferredInfoTexts = new Set<RetainedTextState>();
   /** Owners whose renderer publication is behind their desired state. */
   readonly #pendingTexts = new Set<RetainedTextState>();
   /** Owners whose desired state the engine has not prepared: a setter adds, a read or the batch removes. */
@@ -853,9 +853,9 @@ class RenderPlannerImpl {
       measurement: undefined,
       measurementRead: false,
       inspection: undefined,
-      deferredFacts: undefined,
-      orphanedFacts: undefined,
-      observedFacts: undefined,
+      deferredInfo: undefined,
+      orphanedInfo: undefined,
+      observedInfo: undefined,
     };
     try {
       state.preparedOrder = this.#preparationOrderForCreation(state.metrics.order);
@@ -1111,7 +1111,7 @@ class RenderPlannerImpl {
     return copyGlyphLayoutInspection(inspection.source, inspection.columns.outlineAt);
   }
 
-  /** @internal Gives Three the canonical private columns plus the current renderer-readiness fact. */
+  /** @internal Gives Three the canonical private columns plus the current renderer-readiness state. */
   _ownedInspection(state: RetainedTextState): OwnedTextInspectionView {
     const inspection = this.#currentOwnedInspection(state);
     return {
@@ -1231,8 +1231,8 @@ class RenderPlannerImpl {
   _disposeText(state: RetainedTextState): void {
     if (state.disposed) return;
     this.#assertPublicationMutationAllowed();
-    this.#settleOrphanedFacts(state);
-    this.#settleGlyphFacts(state);
+    this.#settleOrphanedInfo(state);
+    this.#settleGlyphInfo(state);
     state.disposed = true;
     state.styleIds.length = 0;
     this.#transforms = undefined;
@@ -1284,16 +1284,16 @@ class RenderPlannerImpl {
     // A paragraph is published only at a revision whose layout phase completed. One that became dirty after
     // this frame's preparation is held: the renderer keeps what it draws and the next frame prepares it.
     if (!force && !this.#hasPublishableChange()) return undefined;
-    for (const removed of this.#preparationRemovals) this.#settleGlyphFacts(removed);
+    for (const removed of this.#preparationRemovals) this.#settleGlyphInfo(removed);
     const checkpointGeneration = this.#checkpointGeneration;
-    // Publication positions every paragraph a read left owed. While an adopted summary still owes glyph facts, the
-    // publication returns them, so a later read of those facts costs no crossing per paragraph.
-    const glyphFacts = this.#glyphFactsWanted();
+    // Publication positions every paragraph a read left owed. While an adopted summary still owes glyph info, the
+    // publication returns it, so a later read of that info costs no crossing per paragraph.
+    const glyphInfo = this.#glyphInfoWanted();
     const semanticViewMask =
-      options.semanticViewMask | (glyphFacts ? textShaperAbi.engine.semanticViewMasks.glyphFacts : 0);
+      options.semanticViewMask | (glyphInfo ? textShaperAbi.engine.semanticViewMasks.glyphInfo : 0);
     const frame = this.#compileFrame({ ...options, semanticViewMask }, checkpointGeneration);
     this.#stagedRequestLength = this.#transport.stageUpdate(frame);
-    this.#stagedBatch = { checkpointGeneration, semanticViewMask: options.semanticViewMask, glyphFacts };
+    this.#stagedBatch = { checkpointGeneration, semanticViewMask: options.semanticViewMask, glyphInfo };
     return this;
   }
 
@@ -1325,7 +1325,7 @@ class RenderPlannerImpl {
       throw new Error('render planner is already staged');
     }
     if (this.#unprepared.size === 0) return undefined;
-    this.#settleUnpreparedOrphanedFacts();
+    this.#settleUnpreparedOrphanedInfo();
     if (this.#isolateNextPreparation) {
       this.#prepareIsolated(measureAll);
       return undefined;
@@ -1335,7 +1335,7 @@ class RenderPlannerImpl {
       .filter((state) => !holdObserved || !heldForObservedLayout(state))
       .sort((left, right) => left.paragraphId - right.paragraphId);
     if (states.length === 0) return undefined;
-    for (const removed of this.#preparationRemovals) this.#settleGlyphFacts(removed);
+    for (const removed of this.#preparationRemovals) this.#settleGlyphInfo(removed);
     const records = emptyPreparationRecords();
     for (const state of states) this.#collectPreparation(records, state, measureAll);
     if (records.paragraphs.length === 0) return undefined;
@@ -1361,8 +1361,8 @@ class RenderPlannerImpl {
       return;
     }
     records.paragraphs.push(preparation);
-    // A summary of the preparation this one replaces may still owe its glyph facts: the batch answers them first.
-    if (state.deferredFacts?.pending === true) records.prior.push(state.paragraphId);
+    // A summary of the preparation this one replaces may still owe its glyph info: the batch answers it first.
+    if (state.deferredInfo?.pending === true) records.prior.push(state.paragraphId);
     // Only a paragraph whose summary someone will read has it serialized; its siblings stay unmeasured.
     if (!measureAll && wantsMeasurement(state)) records.measured.push(state.paragraphId);
     if (!state.created) {
@@ -1419,7 +1419,7 @@ class RenderPlannerImpl {
     this.#stagedRequestLength = 0;
     try {
       let measurements: ReadonlyMap<number, ParagraphLayoutSummary> | undefined;
-      let prior: ReadonlyMap<number, GlyphFacts> | undefined;
+      let prior: ReadonlyMap<number, GlyphInfo> | undefined;
       try {
         this.#transport.consumeStagedPreparation(
           resultPointer,
@@ -1427,7 +1427,7 @@ class RenderPlannerImpl {
           staged.includeMeasurement || staged.prior.length !== 0
             ? (publication) => {
                 if (staged.includeMeasurement) measurements = readPlannerMeasurements(publication);
-                if (staged.prior.length !== 0) prior = readPlannerGlyphFacts(publication, true);
+                if (staged.prior.length !== 0) prior = readPlannerGlyphInfo(publication, true);
               }
             : undefined,
         );
@@ -1438,7 +1438,7 @@ class RenderPlannerImpl {
         return;
       }
       for (const preparation of staged.paragraphs) {
-        this.#settlePriorGlyphFacts(preparation.state, prior);
+        this.#settlePriorGlyphInfo(preparation.state, prior);
         this.#adoptParagraphPreparation(preparation, measurements?.get(preparation.state.paragraphId));
       }
       this.#adoptPreparedRemovals(staged.removals);
@@ -1464,9 +1464,9 @@ class RenderPlannerImpl {
       // The request's lifecycle committed whatever happened to its paragraphs.
       state.created = true;
       if (state.paragraphId < refusedParagraph) {
-        // The refused batch delivered no records, so prior glyph facts it answered are unavailable.
-        if (state.deferredFacts?.pending === true) {
-          this.#loseGlyphFacts(state, new Error('a batch refusal discarded this summary’s glyph facts'));
+        // The refused batch delivered no records, so prior glyph info it answered is unavailable.
+        if (state.deferredInfo?.pending === true) {
+          this.#loseGlyphInfo(state, new Error('a batch refusal discarded this summary’s glyph info'));
         }
         this.#adoptParagraphPreparation(preparation, undefined);
       } else if (state.paragraphId === refusedParagraph) this.#markRefused(state, error);
@@ -1543,7 +1543,7 @@ class RenderPlannerImpl {
       const publication = this.#transport.consumeStagedUpdate(resultPointer, memoryBuffer);
       this.#engineRevision = publication.engineRevision;
       this.#cacheSemanticViews(publication, staged.semanticViewMask);
-      if (staged.glyphFacts) this.#settlePublishedGlyphFacts(publication);
+      if (staged.glyphInfo) this.#settlePublishedGlyphInfo(publication);
       const transforms = this.#resolvedTransforms();
       this.#commitDesiredState();
       this.#stagedPublication = { publication, transforms, checkpointGeneration: staged.checkpointGeneration };
@@ -1627,8 +1627,8 @@ class RenderPlannerImpl {
     if (this.#disposed) return;
     this.#assertPublicationMutationAllowed();
     for (const state of this.#texts) {
-      this.#settleOrphanedFacts(state);
-      this.#settleGlyphFacts(state);
+      this.#settleOrphanedInfo(state);
+      this.#settleGlyphInfo(state);
     }
     this.#disposed = true;
     this.#transforms = undefined;
@@ -1695,9 +1695,9 @@ class RenderPlannerImpl {
     for (const state of this.#texts) {
       const measurement = measurements.get(state.paragraphId);
       if (measurement === undefined) continue;
-      // Publication positions the preparation a summary-only read measured: its facts are these.
-      state.deferredFacts?.settle(glyphFactsOf(measurement));
-      state.deferredFacts = undefined;
+      // Publication positions the preparation a summary-only read measured: this is its info.
+      state.deferredInfo?.settle(glyphInfoOf(measurement));
+      state.deferredInfo = undefined;
       state.measurement = withTextAnchor(measurement, state.desired.source.constraints?.anchor);
     }
   }
@@ -1731,7 +1731,7 @@ class RenderPlannerImpl {
     };
   }
 
-  #preparationRequestHeader(includeMeasurement: boolean, glyphFacts = false, priorFacts = false) {
+  #preparationRequestHeader(includeMeasurement: boolean, glyphInfo = false, priorInfo = false) {
     return {
       rootId: this.#transport.handle,
       codecHandle: this.#codec.handle,
@@ -1740,16 +1740,16 @@ class RenderPlannerImpl {
       consumedRevision: this.#revision,
       acknowledgedPublicationGeneration: this.#acknowledgedGeneration,
       // A summary-only read answers from flow layout and leaves positioning owed to the publication or to the next
-      // read of positions; its summary computes glyph facts on first read (`#resolveGlyphFacts`), unless the
+      // read of positions; its summary computes glyph info on first read (`#resolveGlyphInfo`), unless the
       // paragraph is positioned anyway and the engine can answer them at no cost.
       semanticViewMask:
         (includeMeasurement
           ? textShaperAbi.engine.semanticViewMasks.measurement |
             textShaperAbi.engine.semanticViewMasks.borrowedLayout |
-            (glyphFacts
-              ? textShaperAbi.engine.semanticViewMasks.glyphFacts
-              : textShaperAbi.engine.semanticViewMasks.availableGlyphFacts)
-          : 0) | (priorFacts ? textShaperAbi.engine.semanticViewMasks.priorGlyphFacts : 0),
+            (glyphInfo
+              ? textShaperAbi.engine.semanticViewMasks.glyphInfo
+              : textShaperAbi.engine.semanticViewMasks.availableGlyphInfo)
+          : 0) | (priorInfo ? textShaperAbi.engine.semanticViewMasks.priorGlyphInfo : 0),
       limits: this.#limits,
     };
   }
@@ -1772,12 +1772,12 @@ class RenderPlannerImpl {
     const { state } = preparation;
     if (preparation.geometryChanged) commitFlowEntityRevisions(state);
     state.geometryRevision = preparation.geometryRevision;
-    const facts = measurement === undefined ? undefined : deferredGlyphFacts(measurement);
-    if (facts !== undefined) state.observedFacts = facts;
-    if (facts?.pending === true) {
-      facts.bind(() => this.#resolveGlyphFacts(state));
-      state.deferredFacts = facts;
-      this.#deferredFactTexts.add(state);
+    const info = measurement === undefined ? undefined : deferredGlyphInfo(measurement);
+    if (info !== undefined) state.observedInfo = info;
+    if (info?.pending === true) {
+      info.bind(() => this.#resolveGlyphInfo(state));
+      state.deferredInfo = info;
+      this.#deferredInfoTexts.add(state);
     }
     state.measurement =
       measurement === undefined ? undefined : withTextAnchor(measurement, state.desired.source.constraints?.anchor);
@@ -1805,7 +1805,7 @@ class RenderPlannerImpl {
     state.pendingFlowExclusions = new Map();
     state.measurement = undefined;
     state.inspection = undefined;
-    this.#loseGlyphFacts(state, error);
+    this.#loseGlyphInfo(state, error);
     state.dirty = true;
     this.#pendingTexts.add(state);
     this.#unprepared.delete(state);
@@ -1828,8 +1828,8 @@ class RenderPlannerImpl {
    * Prepares one paragraph for a read. Returns whether the engine changed its retained preparation; a paragraph
    * that is already prepared only has its summary serialized when the read needs one.
    */
-  #prepareTextCandidate(state: RetainedTextState, includeMeasurement: boolean, glyphFacts = false): boolean {
-    this.#settleOrphanedFacts(state);
+  #prepareTextCandidate(state: RetainedTextState, includeMeasurement: boolean, glyphInfo = false): boolean {
+    this.#settleOrphanedInfo(state);
     const preparation = this.#paragraphPreparation(state);
     const removals = this.#preparationRemovals.size === 0 ? EMPTY_REQUEST_ITEMS : [...this.#preparationRemovals];
     const preparationChanged = preparation.changed || removals.length !== 0;
@@ -1842,9 +1842,9 @@ class RenderPlannerImpl {
       return false;
     }
     // The engine is about to move this paragraph, and any it removes, past the preparation their summaries measured.
-    // A removed paragraph's facts are answered now; this one's ride on the read itself.
-    const priorFacts = preparationChanged && state.deferredFacts?.pending === true;
-    if (preparationChanged) for (const removed of removals) this.#settleGlyphFacts(removed);
+    // A removed paragraph's info is answered now; this one's rides on the read itself.
+    const priorInfo = preparationChanged && state.deferredInfo?.pending === true;
+    if (preparationChanged) for (const removed of removals) this.#settleGlyphInfo(removed);
     const geometry = preparation.geometryChanged
       ? compileGeometry(state, 0, 0, preparation.geometryRevision)
       : undefined;
@@ -1862,13 +1862,13 @@ class RenderPlannerImpl {
               order: created.preparedOrder,
             })),
           ];
-    // A read that changes nothing only serializes: it positions now rather than return facts for later.
-    const answerFacts = glyphFacts || !preparationChanged;
-    // So does a read whose caller read the glyph facts of the summary before, which saves that caller a second call;
+    // A read that changes nothing only serializes: it positions now rather than return info for later.
+    const answerInfo = glyphInfo || !preparationChanged;
+    // So does a read whose caller read the glyph info of the summary before, which saves that caller a second call;
     // its summary still observes whether they are read, so a caller that stops reading them stops paying for them.
-    const observeFacts = !answerFacts && includeMeasurement && state.observedFacts?.read === true;
+    const observeInfo = !answerInfo && includeMeasurement && state.observedInfo?.read === true;
     const request: PlannerFrameUpdate = {
-      ...this.#preparationRequestHeader(includeMeasurement, answerFacts || observeFacts, priorFacts),
+      ...this.#preparationRequestHeader(includeMeasurement, answerInfo || observeInfo, priorInfo),
       paragraphMutations,
       paragraphOrderMutations: EMPTY_REQUEST_ITEMS,
       textMutations: preparation.text === undefined ? EMPTY_REQUEST_ITEMS : [preparation.text],
@@ -1881,17 +1881,17 @@ class RenderPlannerImpl {
         : EMPTY_REQUEST_ITEMS,
     };
     let measurement: ParagraphLayoutSummary | undefined;
-    let prior: ReadonlyMap<number, GlyphFacts> | undefined;
+    let prior: ReadonlyMap<number, GlyphInfo> | undefined;
     try {
       this.#transport.prepareParagraph(
         request,
         state.paragraphId,
-        includeMeasurement || priorFacts
+        includeMeasurement || priorInfo
           ? (publication) => {
               if (includeMeasurement) {
-                measurement = readPlannerMeasurements(publication, observeFacts).get(state.paragraphId);
+                measurement = readPlannerMeasurements(publication, observeInfo).get(state.paragraphId);
               }
-              if (priorFacts) prior = readPlannerGlyphFacts(publication, true);
+              if (priorInfo) prior = readPlannerGlyphInfo(publication, true);
             }
           : undefined,
       );
@@ -1907,7 +1907,7 @@ class RenderPlannerImpl {
       throw new Error('text engine returned no measurement for prepared text');
     const inspection = state.inspection;
     for (const created of creations) created.created = true;
-    if (priorFacts) this.#settlePriorGlyphFacts(state, prior);
+    if (priorInfo) this.#settlePriorGlyphInfo(state, prior);
     this.#adoptParagraphPreparation(preparation, measurement);
     if (!preparationChanged) state.inspection = inspection;
     this.#adoptPreparedRemovals(removals);
@@ -2261,16 +2261,16 @@ class RenderPlannerImpl {
     this.#transport.assertMutationAllowed();
   }
 
-  /** `glyphFacts`: the caller reads positions, so the read positions now instead of leaving glyph facts deferred. */
-  #assertTextQueryable(state: RetainedTextState, glyphFacts = false): void {
+  /** `glyphInfo`: the caller reads positions, so the read positions now instead of leaving glyph info deferred. */
+  #assertTextQueryable(state: RetainedTextState, glyphInfo = false): void {
     this.#assertMutable();
     this.#ensureEngineRebuilt();
     if (state.disposed) throw new Error('text engine text has been disposed');
     // A withheld paragraph has no layout to read: preparing it would put it back into the publication it broke.
     if (this.#withheld.has(state)) throw this.#withheld.get(state);
     // A read is never stale: it prepares this paragraph, and only this one, when a setter left it dirty.
-    if (this.#unprepared.has(state) || state.measurement === undefined) this.#prepareForRead(state, glyphFacts);
-    else if (glyphFacts) this.#settleGlyphFacts(state);
+    if (this.#unprepared.has(state) || state.measurement === undefined) this.#prepareForRead(state, glyphInfo);
+    else if (glyphInfo) this.#settleGlyphInfo(state);
     // Every query reads the summary, so the next preparation keeps it current for a caller that alternates.
     state.measurementRead = true;
   }
@@ -2286,13 +2286,13 @@ class RenderPlannerImpl {
    * Prepares the paragraph a read asks about. If the engine traps, it was replaced and knows nothing, so the
    * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold.
    */
-  #prepareForRead(state: RetainedTextState, glyphFacts = false): void {
+  #prepareForRead(state: RetainedTextState, glyphInfo = false): void {
     try {
-      this.#prepareAlone(state, true, glyphFacts);
+      this.#prepareAlone(state, true, glyphInfo);
     } catch (error) {
       if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
       try {
-        this.#prepareAlone(state, true, glyphFacts);
+        this.#prepareAlone(state, true, glyphInfo);
       } catch (again) {
         if (again instanceof GlyphEngineRestartError && again.restarted) {
           state.refusal = textRefusal(state.desired.text, again);
@@ -2304,9 +2304,9 @@ class RenderPlannerImpl {
   }
 
   /** Prepares one paragraph by its own request and adopts the result. */
-  #prepareAlone(state: RetainedTextState, includeMeasurement: boolean, glyphFacts = false): void {
+  #prepareAlone(state: RetainedTextState, includeMeasurement: boolean, glyphInfo = false): void {
     try {
-      this.#prepareTextCandidate(state, includeMeasurement, glyphFacts);
+      this.#prepareTextCandidate(state, includeMeasurement, glyphInfo);
       this.#transport.acceptPreparedMutation();
     } catch (error) {
       this.#invalidateUnadoptedPreparation();
@@ -2315,19 +2315,19 @@ class RenderPlannerImpl {
   }
 
   /**
-   * Re-derives glyph facts an engine restart orphaned by preparing the desired state they measured, which gives the
+   * Re-derives glyph info an engine restart orphaned by preparing the desired state it measured, which gives the
    * layout that preparation had (incremental equals cold). A text edited since is prepared at its measured value for
    * this one request and restated at its desired value by its next preparation.
    */
-  #rederiveOrphanedFacts(state: RetainedTextState): GlyphFacts {
+  #rederiveOrphanedInfo(state: RetainedTextState): GlyphInfo {
     this.#assertMutable();
     this.#ensureEngineRebuilt();
     // A withheld paragraph is never restated: preparing it would put it back into the publication it broke.
     if (this.#withheld.has(state)) throw this.#withheld.get(state);
-    const { facts, measured } = state.orphanedFacts!;
-    state.orphanedFacts = undefined;
+    const { info, measured } = state.orphanedInfo!;
+    state.orphanedInfo = undefined;
     const desired = state.desired;
-    const observed = state.observedFacts;
+    const observed = state.observedInfo;
     const edited = measured !== desired;
     try {
       if (edited) {
@@ -2335,10 +2335,10 @@ class RenderPlannerImpl {
         state.geometryDirty = true;
       }
       this.#prepareAlone(state, true, true);
-      return glyphFactsOf(requirePreparedMeasurement(state));
+      return glyphInfoOf(requirePreparedMeasurement(state));
     } catch (error) {
       // Nothing holds the measured state any more, so a later read reports this failure.
-      facts.lose(error instanceof Error ? error : new Error(String(error)));
+      info.lose(error instanceof Error ? error : new Error(String(error)));
       throw error;
     } finally {
       if (edited) {
@@ -2353,96 +2353,96 @@ class RenderPlannerImpl {
         this.#unprepared.add(state);
         this.#dirtyListener?.();
       }
-      state.observedFacts = observed;
+      state.observedInfo = observed;
       releaseResolvedText(measured);
     }
   }
 
-  /** Re-derives the orphaned glyph facts of every unprepared paragraph by their own requests, before a batch. */
-  #settleUnpreparedOrphanedFacts(): void {
-    for (const state of [...this.#unprepared]) this.#settleOrphanedFacts(state);
+  /** Re-derives the orphaned glyph info of every unprepared paragraph by their own requests, before a batch. */
+  #settleUnpreparedOrphanedInfo(): void {
+    for (const state of [...this.#unprepared]) this.#settleOrphanedInfo(state);
   }
 
-  /** Re-derives orphaned glyph facts before the paragraph is prepared again or retired; a failure is kept for them. */
-  #settleOrphanedFacts(state: RetainedTextState): void {
-    const orphaned = state.orphanedFacts;
+  /** Re-derives orphaned glyph info before the paragraph is prepared again or retired; a failure is kept for it. */
+  #settleOrphanedInfo(state: RetainedTextState): void {
+    const orphaned = state.orphanedInfo;
     if (orphaned === undefined) return;
     try {
-      orphaned.facts.resolve();
+      orphaned.info.resolve();
     } catch (error) {
       // Refused before it took the measured state (a withheld paragraph): nothing can re-derive them now.
-      if (state.orphanedFacts === undefined) return;
-      state.orphanedFacts = undefined;
-      orphaned.facts.lose(error instanceof Error ? error : new Error(String(error)));
+      if (state.orphanedInfo === undefined) return;
+      state.orphanedInfo = undefined;
+      orphaned.info.lose(error instanceof Error ? error : new Error(String(error)));
       releaseResolvedText(orphaned.measured);
     }
   }
 
   /** Answers deferred summaries from the summaries a publication returned for the paragraphs it positioned. */
-  #settlePublishedGlyphFacts(publication: PlanPublication): void {
-    const published = readPlannerGlyphFacts(publication, false);
-    for (const state of this.#deferredFactTexts) {
-      const facts = published.get(state.paragraphId);
-      if (facts === undefined || state.deferredFacts === undefined) continue;
-      state.deferredFacts.settle(facts);
-      state.deferredFacts = undefined;
-      this.#deferredFactTexts.delete(state);
+  #settlePublishedGlyphInfo(publication: PlanPublication): void {
+    const published = readPlannerGlyphInfo(publication, false);
+    for (const state of this.#deferredInfoTexts) {
+      const info = published.get(state.paragraphId);
+      if (info === undefined || state.deferredInfo === undefined) continue;
+      state.deferredInfo.settle(info);
+      state.deferredInfo = undefined;
+      this.#deferredInfoTexts.delete(state);
     }
   }
 
-  /** Whether an adopted summary still owes glyph facts; forgets the texts whose facts are answered. */
-  #glyphFactsWanted(): boolean {
-    for (const state of this.#deferredFactTexts) {
-      if (state.deferredFacts?.pending !== true || state.disposed) this.#deferredFactTexts.delete(state);
+  /** Whether an adopted summary still owes glyph info; forgets the texts whose info is answered. */
+  #glyphInfoWanted(): boolean {
+    for (const state of this.#deferredInfoTexts) {
+      if (state.deferredInfo?.pending !== true || state.disposed) this.#deferredInfoTexts.delete(state);
     }
-    return this.#deferredFactTexts.size !== 0;
+    return this.#deferredInfoTexts.size !== 0;
   }
 
-  /** Answers a deferred summary from the prior glyph facts the preparation that replaced it returned. */
-  #settlePriorGlyphFacts(state: RetainedTextState, prior: ReadonlyMap<number, GlyphFacts> | undefined): void {
-    const facts = state.deferredFacts;
-    if (facts === undefined) return;
+  /** Answers a deferred summary from the prior glyph info the preparation that replaced it returned. */
+  #settlePriorGlyphInfo(state: RetainedTextState, prior: ReadonlyMap<number, GlyphInfo> | undefined): void {
+    const info = state.deferredInfo;
+    if (info === undefined) return;
     const answered = prior?.get(state.paragraphId);
     if (answered !== undefined) {
-      state.deferredFacts = undefined;
-      facts.settle(answered);
-    } else if (facts.pending) {
-      this.#loseGlyphFacts(state, new Error('text engine returned no prior glyph facts for a deferred summary'));
+      state.deferredInfo = undefined;
+      info.settle(answered);
+    } else if (info.pending) {
+      this.#loseGlyphInfo(state, new Error('text engine returned no prior glyph info for a deferred summary'));
     }
   }
 
   /**
-   * The preparation a deferred summary measured can no longer be read: its facts report why when read. A failure
+   * The preparation a deferred summary measured can no longer be read: its info report why when read. A failure
    * that invalidates the root rebinds them instead (`#forgetEngineState`); a refusal emptied the paragraph.
    */
-  #loseGlyphFacts(state: RetainedTextState, error: unknown): void {
-    const facts = state.deferredFacts;
-    if (facts === undefined) return;
-    state.deferredFacts = undefined;
-    facts.lose(error instanceof Error ? error : new Error(String(error)));
+  #loseGlyphInfo(state: RetainedTextState, error: unknown): void {
+    const info = state.deferredInfo;
+    if (info === undefined) return;
+    state.deferredInfo = undefined;
+    info.lose(error instanceof Error ? error : new Error(String(error)));
   }
 
   /**
-   * Resolves the glyph facts a summary-only read left deferred, while the engine still holds the preparation they
-   * describe. A failure is kept for the summary to report when read; the caller's own work proceeds.
+   * Resolves the glyph info a summary-only read left deferred, while the engine still holds the preparation it
+   * describes. A failure is kept for the summary to report when read; the caller's own work proceeds.
    */
-  #settleGlyphFacts(state: RetainedTextState): void {
-    const facts = state.deferredFacts;
-    if (facts === undefined) return;
-    state.deferredFacts = undefined;
-    if (!facts.pending) return;
+  #settleGlyphInfo(state: RetainedTextState): void {
+    const info = state.deferredInfo;
+    if (info === undefined) return;
+    state.deferredInfo = undefined;
+    if (!info.pending) return;
     try {
-      facts.resolve();
+      info.resolve();
     } catch (error) {
-      facts.lose(error instanceof Error ? error : new Error(String(error)));
+      info.lose(error instanceof Error ? error : new Error(String(error)));
     }
   }
 
   /**
-   * Positions the paragraph's current preparation, if a read left it owed, and returns its glyph facts. Runs only
-   * while that preparation is the one the deferred summary measured (`#settleGlyphFacts` runs before any other).
+   * Positions the paragraph's current preparation, if a read left it owed, and returns its glyph info. Runs only
+   * while that preparation is the one the deferred summary measured (`#settleGlyphInfo` runs before any other).
    */
-  #resolveGlyphFacts(state: RetainedTextState): GlyphFacts {
+  #resolveGlyphInfo(state: RetainedTextState): GlyphInfo {
     if (this.#disposed || state.disposed || this.#engineNeedsRebuild) {
       throw new Error('the engine no longer holds the preparation this layout summary measured');
     }
@@ -2457,18 +2457,18 @@ class RenderPlannerImpl {
       exclusions: EMPTY_REQUEST_ITEMS,
       inlineObjects: EMPTY_REQUEST_ITEMS,
     };
-    let facts: GlyphFacts | undefined;
+    let info: GlyphInfo | undefined;
     try {
       this.#transport.prepareParagraph(request, state.paragraphId, (publication) => {
-        facts = readPlannerGlyphFacts(publication, false).get(state.paragraphId);
+        info = readPlannerGlyphInfo(publication, false).get(state.paragraphId);
       });
       this.#transport.acceptPreparedMutation();
     } catch (error) {
       this.#invalidateUnadoptedPreparation();
       throw error;
     }
-    if (facts === undefined) throw new Error('text engine returned no measurement for prepared text');
-    return facts;
+    if (info === undefined) throw new Error('text engine returned no measurement for prepared text');
+    return info;
   }
 
   #invalidateUnadoptedPreparation(): void {
@@ -2522,14 +2522,14 @@ class RenderPlannerImpl {
       state.pendingFlowExclusions = new Map();
       state.measurement = undefined;
       state.inspection = undefined;
-      // The restarted engine holds nothing of the measured preparation: the facts keep its desired state, and the
+      // The restarted engine holds nothing of the measured preparation: the info keep its desired state, and the
       // lease on it, to re-derive them from.
-      const facts = state.deferredFacts;
-      state.deferredFacts = undefined;
-      const orphaned = facts?.pending === true && prepared !== undefined;
+      const info = state.deferredInfo;
+      state.deferredInfo = undefined;
+      const orphaned = info?.pending === true && prepared !== undefined;
       if (orphaned) {
-        state.orphanedFacts = { facts, measured: prepared };
-        facts.bind(() => this.#rederiveOrphanedFacts(state));
+        state.orphanedInfo = { info, measured: prepared };
+        info.bind(() => this.#rederiveOrphanedInfo(state));
       }
       state.dirty = true;
       state.lifecycleDirty = true;
