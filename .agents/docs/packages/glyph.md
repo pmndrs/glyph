@@ -55,6 +55,12 @@ sources:
   - id: text-properties
     resource: ../../../packages/glyph/src/text-properties.ts
     title: Paragraph input contract
+  - id: native-graphemes
+    resource: ../../../packages/glyph/src/internal/native-graphemes.ts
+    title: Experimental native grapheme segmentation for the micro-engine lane
+  - id: native-grapheme-benchmark
+    resource: ../../../packages/glyph/scripts/benchmark-native-graphemes.mts
+    title: Native helper against the shipped engine's grapheme segmentation, agreement, throughput and bytes
   - id: layout-query
     resource: ../../../packages/glyph/src/layout.ts
     title: Explicit layout-query values
@@ -2456,6 +2462,45 @@ Brotli bytes, but retained two physical-storage engines. D-362 later retired the
 the decision register and append-only log retain its design and benchmark history.
 
 ## Current size and performance evidence
+
+### Native grapheme spike for the micro-engine lane
+
+`src/internal/native-graphemes.ts` is an experiment for a future micro JavaScript engine: a lazily constructed
+`Intl.Segmenter` that returns extended grapheme boundaries and throws synchronously where the host has none. No source
+module imports it, it is excluded from the packed files, and the package-size workflow refuses a production graph that
+contains it. The shipped engine does not use it and does not change: grapheme boundaries come from Rust
+(`rust/shaper/src/unicode.rs`, pinned to Unicode 17), and a `Text` validates offsets against those only.
+
+The `glyph:native-grapheme-spike` workflow compares the helper with that shipped segmentation, read the only way an
+application can, through `Text.boundary(position, 'grapheme')`. On 2026-12-11, Node 24.18.0 (ICU 78.3, Unicode 17),
+darwin-arm64, Apple M4, with another build running on the host:
+
+- Agreement: `Intl.Segmenter`, the engine and the `unicode-segmenter` test oracle each pass all 766 Unicode 17
+  GraphemeBreakTest vectors, and the helper's boundaries equal the engine's on every one, and on a 3,400-unit mixed-script
+  paragraph. `tests/integration/native-grapheme-agreement.test.mjs` keeps the vector agreement checked. It holds for a
+  host whose ICU carries Unicode 17; another host's `Intl.Segmenter` answers from its own Unicode version.
+- Throughput, median of 31 passes after 5 warm-up rounds:
+
+  | Corpus                                       | Native helper | Engine, query only | Engine, set text and query |
+  | -------------------------------------------- | ------------: | -----------------: | -------------------------: |
+  | 766 vectors (2,097 units, 1,391 graphemes)   |      0.844 ms |           0.973 ms |                  11.658 ms |
+  | One paragraph (3,400 units, 2,360 graphemes) |      0.129 ms |           0.620 ms |                   1.591 ms |
+
+  The native column is JavaScript and ICU only. "Query only" reads texts the engine already prepared: one Wasm crossing
+  and one decoded record per grapheme and no segmentation, because the engine keeps the boundaries it computed while
+  preparing. "Set text and query" adds the preparation of a changed text, which is Unicode analysis, shaping and layout
+  together; the engine has no entry point that segments alone, so that column bounds its segmentation cost from above
+  and does not measure it. Two further runs stayed within 0.816 to 0.888 ms and 0.952 to 0.974 ms for the first two
+  vector columns.
+
+- Bytes: the helper alone is 682 raw / 418 gzip bytes as a minified ES module. The shipped `text-shaper.wasm` is
+  1,335,366 raw / 531,540 gzip bytes, and the share of it that grapheme segmentation costs is not isolable: the grapheme
+  categories share one trie with the word, sentence and emoji categories (about 3.9 kB gzip for all four, see the
+  vendored `unicode-segmentation` fork), the dense kernel resolves grapheme boundaries in the same pass and tables as
+  line breaks, and shaping, layout and editing all consume the result. No figure is claimed for it.
+
+This supports `Intl.Segmenter` as a correct and small grapheme source for an engine that ships no Unicode tables on a
+Unicode 17 host. It is not evidence for replacing the Rust segmentation, whose boundaries are identical everywhere.
 
 The checked package-size record after public-export simplification reports:
 
