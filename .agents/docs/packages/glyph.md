@@ -1267,7 +1267,11 @@ device, render-pass, or implicit-standalone-batch API.
 
 Three retained storage uses `StreamDrawUsage` so its common attribute manager follows the attribute version instead of
 unconditionally uploading every `DynamicDrawUsage` resource on every render. Accepted buffer and transform mutations
-still merge update ranges, advance the storage version, and invalidate Three's WebGL2 PBO texture view. When a backend
+still merge update ranges, advance the storage version, and invalidate Three's WebGL2 PBO texture view. Three clears
+update ranges only when it uploads the attribute, so pending ranges are bounded rather than left to the host: a
+texture-backed (WebGL2 PBO) attribute keeps none because that path never reads them, per-frame transform
+synchronization folds the ranges to their envelope once they outnumber the table's rows (draws that are not rendered),
+and a merge first folds any list longer than its 32-range cap. When a backend
 replaces a three-component attribute view with four-component padded storage, publication repacks every affected record
 into that detached view before advancing the version. Transform-table growth disposes the superseded attribute only after
 the candidate publishes; rejection disposes only the candidate, and root teardown disposes the final table.
@@ -2698,7 +2702,7 @@ elision; focused cases cover later draw entries, a 1,000-record shared draw, ind
 fallback, draw-boundary split/merge, resource lifetime, exact patch ranges, and rejection semantics. Run the Rust engine
 and authenticated outline/Unicode tests with `pnpm scripts run glyph:shaper-tests`, optionally passing a test-name filter.
 
-Three retains pending attribute upload ranges until its renderer consumes them. Consecutive Rust publications and
+Three retains pending attribute upload ranges until its renderer consumes them, within the bounds above. Consecutive Rust publications and
 presentation-origin restoration before rendering coalesce overlapping or adjacent ranges instead of clearing earlier
 writes. Paragraph transform identities return to a binding-local free list only after the Rust removal
 transaction commits, bounding the indexed transform table under create/dispose churn. A disposed `Text` may remain in
