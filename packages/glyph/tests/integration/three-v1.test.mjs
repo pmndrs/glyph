@@ -554,72 +554,204 @@ test('one Three root binds one Scene and exposes its semantic name to material f
   }
 });
 
-test('castShadow and receiveShadow on a Text or its TextGroup reach exactly the draws of that text', async (t) => {
+/**
+ * What each draw of a root states to Three and what its material reads for each record: the mesh's own flags, and
+ * the records whose text casts or receives. An indexed draw reads its texts' flags from the transform table, where one
+ * `vec4` per transform follows the last matrix; a direct draw places one text, whose flags its mesh states.
+ */
+function shadowStates(scene) {
+  return rootDraws(scene).map((draw) => {
+    const start = draw.userData.pmndrsGlyphRunStart;
+    const count = draw.geometry.instanceCount;
+    const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
+    const indices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
+    const firstFlags = table === undefined ? 0 : (table.count / 5) * 4;
+    let casting = 0;
+    let receiving = 0;
+    for (let record = start; record < start + count; record += 1) {
+      const text = table === undefined ? 0 : table.getX(firstFlags + indices.getX(record));
+      casting += table === undefined ? Number(draw.castShadow) : text & 1;
+      receiving += table === undefined ? Number(draw.receiveShadow) : (text >> 1) & 1;
+    }
+    return { cast: draw.castShadow, receive: draw.receiveShadow, records: count, casting, receiving };
+  });
+}
+
+test('shadow flags never decide a draw: interleaved casters and receivers keep the draws of a scene without shadows', async (t) => {
   const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const fonts = await Promise.all([
+    loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] })),
+    loadFont({ baked: { bytes: gunzipSync(await readFile(interSlugFontUrl)) } }, slug),
+  ]);
   const scene = new THREE.Scene();
-  const group = three.createTextGroup();
-  const labels = ['A', 'BC', 'DEF'].map((text) => three.createText({ font, text }));
-  group.add(labels[2]);
-  scene.add(labels[0], labels[1], group);
+  // Two formats in alternating pairs, each text two glyphs: every draw holds ten texts and twenty records.
+  const labels = Array.from({ length: 20 }, (_, index) =>
+    three.createText({ font: fonts[index % 4 < 2 ? 0 : 1], text: 'Ab' }),
+  );
+  // Half the texts enter after the first publication, so the root's publication object is traversed before them.
+  scene.add(...labels.slice(0, 10));
+  scene.updateMatrixWorld(true);
+  scene.add(...labels.slice(10));
   t.after(() => {
     for (const label of labels) label.dispose();
-    group.dispose();
-    font.dispose();
+    for (const font of fonts) font.dispose();
   });
-  /** Glyph records drawn by casting and by non-casting draws. */
-  const records = () => {
-    const counts = { casting: 0, plain: 0 };
-    for (const draw of rootDraws(scene)) counts[draw.castShadow ? 'casting' : 'plain'] += draw.geometry.instanceCount;
-    return counts;
+  const plain = { cast: false, receive: false, records: 20, casting: 0, receiving: 0 };
+  const state = (set) => {
+    for (const [index, label] of labels.entries()) {
+      label.castShadow = set.cast?.(index) ?? false;
+      label.receiveShadow = set.receive?.(index) ?? false;
+    }
+    scene.updateMatrixWorld(true);
+    return shadowStates(scene);
   };
 
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(records(), { casting: 0, plain: 6 }, 'text does not cast by default');
+  assert.deepEqual(state({}), [plain, plain], 'text neither casts nor receives by default: one draw per format');
+  const draws = rootDraws(scene);
   assert.equal(
-    rootDraws(scene).every((draw) => draw.material.maskShadowNode?.isNode === true),
+    draws.every((draw) => draw.material.maskShadowNode?.isNode === true),
     true,
     'every default material masks its shadow by ink, so a caster never writes whole quads',
   );
 
+  for (let round = 0; round < 3; round += 1) {
+    const everyOther = { ...plain, cast: true, casting: 10 };
+    assert.deepEqual(
+      state({ cast: (index) => index % 2 === 1 }),
+      [everyOther, everyOther],
+      'every other text casting leaves each format one draw, which casts for those ten records alone',
+    );
+    assert.deepEqual(
+      state({ cast: (index) => index === 0 }),
+      [{ ...plain, cast: true, casting: 2 }, plain],
+      'one caster among many reaches the shadow pass through its own draw and no other',
+    );
+    assert.deepEqual(
+      state({ cast: () => true }),
+      [
+        { ...plain, cast: true, casting: 20 },
+        { ...plain, cast: true, casting: 20 },
+      ],
+      'every text casting',
+    );
+    const everyOtherReceives = { ...plain, receive: true, receiving: 10 };
+    assert.deepEqual(
+      state({ receive: (index) => index % 2 === 0 }),
+      [everyOtherReceives, everyOtherReceives],
+      'every other text receiving leaves each format one draw, lit through shadow maps for those ten records alone',
+    );
+    assert.deepEqual(
+      state({ receive: (index) => index === 19 }),
+      [plain, { ...plain, receive: true, receiving: 2 }],
+      'one receiver among many compiles shadow sampling into its own draw and no other',
+    );
+    assert.deepEqual(
+      state({ cast: (index) => index % 2 === 1, receive: (index) => index % 4 < 2 }),
+      [
+        { cast: true, receive: true, records: 20, casting: 10, receiving: 20 },
+        { ...plain, cast: true, casting: 10 },
+      ],
+      'the two flags are independent: all four combinations share the draws',
+    );
+    assert.deepEqual(state({}), [plain, plain], 'clearing every flag returns the draws to neither');
+    assert.deepEqual(rootDraws(scene), draws, 'no flag change replaced, added or removed a draw');
+  }
+});
+
+test('castShadow and receiveShadow on a TextGroup add to the texts it encloses', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const outer = three.createTextGroup({ batching: 'shared' });
+  const inner = three.createTextGroup({ batching: 'shared' });
+  const labels = ['A', 'BC', 'DEF', 'GHIJ'].map((text) => three.createText({ font, text }));
+  inner.add(labels[3]);
+  outer.add(labels[2], inner);
+  scene.add(labels[0], labels[1], outer);
+  t.after(() => {
+    for (const label of labels) label.dispose();
+    inner.dispose();
+    outer.dispose();
+    font.dispose();
+  });
+  const plain = { cast: false, receive: false, records: 10, casting: 0, receiving: 0 };
+  const states = () => {
+    scene.updateMatrixWorld(true);
+    return shadowStates(scene);
+  };
+
+  assert.deepEqual(states(), [plain], 'groups that share the root pool leave one draw');
   labels[1].castShadow = true;
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(records(), { casting: 2, plain: 4 }, 'a caster leaves the draw it shared with non-casters');
-
-  group.castShadow = true;
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(records(), { casting: 5, plain: 1 }, 'a TextGroup casts for the text it encloses');
-
-  group.castShadow = false;
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(records(), { casting: 2, plain: 4 }, 'clearing the group leaves only the Text that casts itself');
-
-  labels[1].castShadow = false;
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(records(), { casting: 0, plain: 6 }, 'clearing the flag stops the cast');
-
-  /** Glyph records drawn by draws that receive, alone or while casting. */
-  const receiving = () =>
-    rootDraws(scene)
-      .filter((draw) => draw.receiveShadow)
-      .map((draw) => `${draw.castShadow ? 'cast+' : ''}receive:${String(draw.geometry.instanceCount)}`)
-      .sort();
-  assert.deepEqual(receiving(), [], 'text does not receive by default');
-  labels[0].receiveShadow = true;
-  labels[1].castShadow = true;
-  group.receiveShadow = true;
-  group.castShadow = true;
-  scene.updateMatrixWorld(true);
+  assert.deepEqual(states(), [{ ...plain, cast: true, casting: 2 }], 'a Text casts for its own records');
+  outer.castShadow = true;
   assert.deepEqual(
-    receiving(),
-    ['cast+receive:3', 'receive:1'],
-    'each combination of the two flags is its own draw, and a TextGroup receives for the text it encloses',
+    states(),
+    [{ ...plain, cast: true, casting: 9 }],
+    'a TextGroup casts for every text beneath it, nested groups included',
   );
-  assert.deepEqual(records(), { casting: 5, plain: 1 }, 'receiving does not change which records cast');
-  labels[0].receiveShadow = false;
-  group.receiveShadow = false;
-  scene.updateMatrixWorld(true);
-  assert.deepEqual(receiving(), [], 'clearing the flag stops the draws receiving');
+  inner.receiveShadow = true;
+  assert.deepEqual(
+    states(),
+    [{ cast: true, receive: true, records: 10, casting: 9, receiving: 4 }],
+    'a nested TextGroup receives for the text it encloses',
+  );
+  outer.remove(inner);
+  scene.add(inner);
+  assert.deepEqual(
+    states(),
+    [{ cast: true, receive: true, records: 10, casting: 5, receiving: 4 }],
+    'a text moved out of a casting group stops casting and keeps what its own group states',
+  );
+  outer.castShadow = false;
+  inner.receiveShadow = false;
+  assert.deepEqual(
+    states(),
+    [{ ...plain, cast: true, casting: 2 }],
+    'clearing the groups leaves only the Text that casts itself',
+  );
+  labels[1].castShadow = false;
+  assert.deepEqual(states(), [plain], 'clearing the flag stops the cast');
+});
+
+test('direct transform draws and split copies carry the shadow flags of their one Text', async (t) => {
+  const three = await createThreeTestHandle(t, defineThreeConfig({ transformMode: 'direct' }));
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const labels = ['A', 'BC', 'DEF'].map((text) => three.createText({ font, text }));
+  scene.add(...labels);
+  let copies = [];
+  t.after(() => {
+    for (const copy of copies) copy?.dispose();
+    for (const label of labels) label.dispose();
+    font.dispose();
+  });
+  const flags = () => {
+    scene.updateMatrixWorld(true);
+    return rootDraws(scene).map(
+      (draw) => `${String(draw.geometry.instanceCount)}:${Number(draw.castShadow)}${Number(draw.receiveShadow)}`,
+    );
+  };
+
+  assert.deepEqual(flags(), ['1:00', '2:00', '3:00'], 'each Text is its own draw, which neither casts nor receives');
+  labels[1].castShadow = true;
+  labels[2].receiveShadow = true;
+  assert.deepEqual(flags(), ['1:00', '2:10', '3:01'], 'each draw states its own Text');
+  copies = labels[1].split();
+  const copiedDraws = copies[0].children.filter((child) => child.isMesh);
+  assert.ok(copiedDraws.length > 0);
+  assert.equal(
+    copiedDraws.every((draw) => draw.castShadow && !draw.receiveShadow),
+    true,
+    'a split copy keeps the flags its Text had when split',
+  );
+  labels[1].castShadow = false;
+  labels[2].receiveShadow = false;
+  assert.deepEqual(flags(), ['1:00', '2:00', '3:00'], 'clearing the flags clears the draws');
+  assert.equal(
+    copiedDraws.every((draw) => draw.castShadow),
+    true,
+    'the copy no longer follows its Text',
+  );
 });
 
 test('Text renderOrder ranks grouped paragraphs while standalone Text keeps Three draw order', async (t) => {
