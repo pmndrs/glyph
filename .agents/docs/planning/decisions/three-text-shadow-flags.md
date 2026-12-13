@@ -25,8 +25,8 @@ Three text takes its shadow behaviour from Three's own `castShadow` and `receive
   the `opacityNode` it draws with is at least half of that coverage.
 - **The flags are not public types.** `ThreeMaterialBinding` has no shadow field.
 - **The flags never decide a draw.** They are no part of a material binding or of any other batching identity. Each
-  text's pair is data beside its transform (in indexed mode, a fifth `vec4` record per transform at the end of the
-  transform table). A draw mesh states the union of the pairs of the texts it draws, and its material selects per
+  text's pair is data inside its transform (in indexed mode, the fourth component of the first column of its row of
+  the transform table, where an affine matrix has a zero; the row stays 64 bytes). A draw mesh states the union of the pairs of the texts it draws, and its material selects per
   glyph: the shadow mask also requires that the glyph's text casts (or receives, under a variance map), and the
   received shadow is applied only to a text that receives. The main pass draws what it draws with every flag clear;
   the shadow passes add one draw per light face for each draw mesh that holds a caster.
@@ -78,12 +78,25 @@ The pair shares the transform table's buffer instead of a table of its own becau
 WebGPU guarantees eight per shader stage, and an MSDF draw with a caller's material already binds eight in its
 vertex stage: a ninth failed pipeline creation in `benchmark:text-shadow`.
 
+Within that buffer the pair was first a fifth `vec4` record per transform, after the last matrix: 80 bytes per
+transform instead of 64 for every root, to carry two bits. It now takes a component the matrix does not use. A row
+is the root-relative matrix of a text, a product of matrices Three composes with a last row of `0, 0, 0, 1`, so the
+fourth component of each of its first three columns is an exact positive zero. Every position is placed by the
+first three rows alone; the one reader of the whole `mat4` is the Slug vertex stage, for its dilation. The first
+column's fourth component holds the pair as a float (0 to 3, exact in float32 and in the float texture of the
+WebGL2 fallback), the Slug stage builds its matrix with a literal zero there, and the CPU readers of a row skip the
+component. A row with no flag is the same bits as before the pair existed, a flag change
+uploads its row as one range, and the table's layout no longer depends on its capacity. The sign bit of a matrix
+component and the unused components of the other columns were not needed.
+
 ## Consequences
 
 - Flags cost no main-pass draw. A draw mesh in which any text casts is drawn once per light face by the shadow
   passes, non-casting glyphs included and then discarded; a root with one caster among many texts in one mesh pays
   that mesh's vertex work in the shadow pass.
-- The transform table is a quarter larger, 80 bytes per transform instead of 64, whether or not anything casts.
+- The transform table is the size it is without shadows, 64 bytes per transform. The matrix it holds is affine by
+  contract: the fourth component of a row's first column is the pair, not part of the matrix, so a `Text` or ancestor
+  matrix written by hand with a projective last row loses that component, which no position ever used.
 - `maskShadowNode` and `receivedShadowNode` of a caller's material are wrapped, not replaced: the caller's own mask
   or received-shadow hook still runs, for the texts that cast or receive.
 - Built-in text materials are unlit, so `receiveShadow` changes nothing for them; it takes effect with a lit caller

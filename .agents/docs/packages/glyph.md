@@ -1077,19 +1077,27 @@ other batching identity, so they never decide a draw: the main pass draws a scen
 clear, whichever texts cast or receive. They were part of the binding's identity at first, and since the ordered plan
 emits one draw per run of adjacent records with one binding (material is a draw key, not a storage key,
 `config/codec.ts`), 200 labels of which every other one cast took 139 draws instead of 9.
-Each text's pair is instead data beside its transform. In indexed transform mode the transform table has a fifth
-`vec4` record per transform, after the last matrix, whose `x` holds the pair (the same buffer, because an MSDF draw
-with a caller's material already binds the eight storage buffers a WebGPU vertex stage is guaranteed). A draw mesh
+Each text's pair is instead data inside its transform. In indexed transform mode a row of the transform table is the
+four `vec4` columns of an affine matrix, and the pair takes the fourth component of the first column, which the
+matrix has as zero: the shader reads the pair there and builds the matrix with the zero put back, and every other
+reader of a row (the CPU bound, the hidden-row test) skips that component. The row stays 64 bytes, and with no flag
+stated it is bit for bit the matrix alone. It is an existing row because an MSDF draw with a caller's material already
+binds the eight storage buffers a WebGPU vertex stage is guaranteed, so the pair cannot have a table of its own. The
+zero is exact: a row is `inverse(root.matrixWorld) * text.matrixWorld`, optionally times an anchor translation,
+Three composes every `Object3D.matrix` with a last row of `0, 0, 0, 1`, and the product of such matrices has a
+positive zero there (`tests/integration/three-v1.test.mjs` asserts it under rotation, non-uniform and negative scale
+and a transformed parent). A matrix written by hand with a projective last row was never honoured: every position is
+placed by the first three rows only. A draw mesh
 states the union of the pairs of the texts whose records it draws, since Three reads both flags from the mesh it
 submits and compiles a lit material's shadow sampling only for a mesh that receives, and the material selects per
 glyph: its `maskShadowNode` also requires that the glyph's text casts (casts or receives, under a variance map, where
 Three draws receivers too), and its `receivedShadowNode` leaves the light of a text that does not receive
 unshadowed. A direct-mode draw places one text and states exactly that text's pair. The shadow passes therefore add
 one draw per light face for each draw mesh that holds a caster, and non-casting glyphs of such a mesh are rasterized
-there and discarded. Changing a flag is a transform synchronization, not a publication: one table record and a scan
-of the transform indices of the indexed draws. `Text` and `TextGroup` compare the pair in their per-frame matrix
-visit, as they do `renderOrder`; until a text or group of a root first states a flag, the renderer writes no pair and
-scans nothing, and the only cost is the fifth record: 16 bytes per row of the transform table.
+there and discarded. Changing a flag is a transform synchronization, not a publication: that text's row is uploaded
+as one range, as when it moves, and the transform indices of the indexed draws are scanned. `Text` and `TextGroup`
+compare the pair in their per-frame matrix visit, as they do `renderOrder`; until a text or group of a root first
+states a flag, the renderer scans nothing, and the table costs no byte more than it does without shadows.
 Three's shadow pass draws a caster with the caster's `positionNode` and no blending, so every built-in Bitmap, MSDF,
 Slug and decoration material carries a `maskShadowNode`, compiled only by a shadow pass that draws the material. A
 shadow map holds one depth per texel, so a fragment casts or does not, by two separate tests: a layer of ink covers

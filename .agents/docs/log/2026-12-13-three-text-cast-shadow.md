@@ -15,8 +15,9 @@ outside the glyph.
 Change: `castShadow` and `receiveShadow` on a `Text`, or on a `TextGroup` enclosing it, are per-text data beside the
 text's transform and no part of any batching identity, so they never decide a draw; no exported type changed
 ([decision](../planning/decisions/three-text-shadow-flags.md), which also records that a group adds to what its
-texts state). In indexed transform mode the pair is a fifth `vec4` record per transform at the end of the transform
-table, each draw mesh states the union of the pairs of the texts it draws, and the material selects per glyph: the
+texts state). In indexed transform mode the pair takes the fourth component of the first column of the text's row of
+the transform table, which the affine matrix there has as zero, so a row stays 64 bytes and is the bits of its
+matrix alone until a flag is stated; each draw mesh states the union of the pairs of the texts it draws, and the material selects per glyph: the
 shadow mask also requires that the glyph's text casts (or receives, under a variance map), and
 `receivedShadowNode` shades only a text that receives. A direct-mode draw is one text and states its pair. Every built-in Bitmap, MSDF, Slug and decoration material sets `maskShadowNode`: a fragment casts where
 fill or outline covers at least half of it and that layer's paint alpha is at least 0.5, tested separately, so
@@ -39,9 +40,24 @@ builds). The 90th percentile is not comparable: it is 0.6 to 0.8 ms in every pat
 139-draw one, 0.42 to 0.48 ms. Measured in one page after other patterns, both builds render the same 5 draws in
 0.5 ms instead of 0.1 ms; that was not investigated.
 
-Cost when nothing casts: one comparison of two flags per `Text` and `TextGroup` in the per-frame matrix visit, 16
-more bytes per row of the transform table, and mask nodes per material that no pass compiles. The concatenated
-`dist/three` modules grow from 46,550 to 48,110 gzip bytes (`gzip -9`). With 400 MSDF texts in direct transform mode on Chromium 149 (three 0.187.0,
+Cost when nothing casts: one comparison of two flags per `Text` and `TextGroup` in the per-frame matrix visit and
+mask nodes per material that no pass compiles; the transform table is the 64 bytes per transform it is on main. The
+concatenated `dist/three` modules grow from 46,550 to 47,983 gzip bytes (`gzip -9`).
+
+The pair was at first a fifth `vec4` record per transform, 80 bytes a row for every root, and `dist/three` was 48,113
+gzip bytes. Moving it into the row changed no pixel: the 400 frames `benchmark:text-shadow` saves (idle and casting,
+all 200 runs) are byte-identical before and after, as are its 200 result lines, and the frames of twelve scenes with
+no flag set (a 10,013-glyph paragraph, and 200 labels of 2,690 glyphs under rotation, non-uniform and negative scale
+and a transformed parent; Bitmap, MSDF and Slug; WebGPU and WebGL2; 1280 by 720) have the same SHA-256 on main, with
+the fifth record and with the pair in the row. Those scenes' tables are 128 and 16,384 bytes where the fifth record
+made them 160 and 20,480. The whole `renderer.render()` call (mean of 600 calls a page load, three loads of each
+build in alternation, Chromium 149, on a machine with a load average of 6 to 11 from other work, timer resolution
+0.1 ms) took, fifth record then in the row: MSDF paragraph 0.33 and 0.33 ms on WebGPU, 0.25 and 0.24 ms on WebGL2;
+MSDF labels 0.51 and 0.46 ms, 0.40 and 0.40 ms; Slug paragraph 0.34 and 0.32 ms, 0.26 and 0.25 ms; Slug labels 0.53
+and 0.47 ms, 0.39 and 0.41 ms. Single loads of one build differ by as much, so this shows no cost and proves no
+gain.
+
+With 400 MSDF texts in direct transform mode on Chromium 149 (three 0.187.0,
 WebGPU, 1280 by 720, median of 200 `renderer.render()` calls): 401 draws and 1.4 ms when nothing casts, 801 draws and
 2.2 ms when every text casts, and 1,201 draws and 3.1 ms with Three's default two shadow draws per caster. WebGL2
 measured 1.5, 2.2 and 3.1 ms. The same texts in indexed mode are one draw: 2, 3 and 4 draws at 0.3 ms each. These
@@ -65,7 +81,12 @@ faded material, an overlap of 0.57 with the drop shadow, and no darkening on rec
 `tests/integration/three-v1.test.mjs` holds that the draws of 20 interleaved Bitmap and Slug texts are the same
 objects with the same ranges through interleaved, single and full casters and receivers, mixed pairs and three
 toggle rounds, that each record reads its own text's pair, that a `TextGroup` adds to the texts it encloses, and
-that direct draws and `split()` copies carry their one text's pair. `<Text castShadow
+that direct draws and `split()` copies carry their one text's pair. It also holds that the table is 64 bytes per
+transform, that each row is its text's root-relative matrix with an exact `0, 0, 0, 1` last row and the pair in the
+first column's fourth component (rotation, non-uniform and negative scale, a transformed parent), that moving a
+caster keeps its pair and a flag set under a still matrix uploads that row as one range, through four frames of
+moving and toggling at once, and that a hidden caster's row is the zero matrix plus its pair and adds nothing to the
+draw's bound. `<Text castShadow
 receiveShadow>` and `<TextGroup castShadow>` were mounted once through `@pmndrs/glyph/react` (R3F) and
 `@pmndrs/glyph/vue` (Tres) in Chromium, and the flags reached the draw meshes in both.
 
