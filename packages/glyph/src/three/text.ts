@@ -1797,8 +1797,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
     }
-    if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
-    const visible = this.visible;
+    // Before the host tree is observed: a Text's first visit may publish its root's first frame from there, and that
+    // publication states the flags of the rows it writes only once the root knows a flag is stated.
     const shadows = objectShadowFlags(this);
     const groupShadowRevision = root.groupShadowRevision;
     let shadowsChanged = groupShadowRevision !== this.#observedGroupShadowRevision;
@@ -1808,6 +1808,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       root.shadowsChanged(shadows, false);
       shadowsChanged = true;
     }
+    if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
+    const visible = this.visible;
     // The renderer keeps a Text's shadow flags beside its transform, so a change of either synchronizes that row.
     if (
       observeMatrix(this.matrixWorld.elements, this.#observedWorld) ||

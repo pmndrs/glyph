@@ -754,6 +754,37 @@ test('direct transform draws and split copies carry the shadow flags of their on
   );
 });
 
+test("shadow flags set before a root's first frame are stated by that frame", async (t) => {
+  for (const transformMode of ['indexed', 'direct']) {
+    for (const flagged of ['text', 'group']) {
+      const three = await createThreeTestHandle(t, defineThreeConfig({ transformMode }));
+      const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+      const scene = new THREE.Scene();
+      const text = three.createText({ font, text: 'AB' });
+      const group = flagged === 'group' ? three.createTextGroup() : undefined;
+      (group ?? text).castShadow = true;
+      (group ?? text).receiveShadow = true;
+      group?.add(text);
+      scene.add(group ?? text);
+      t.after(() => {
+        text.dispose();
+        group?.dispose();
+        font.dispose();
+      });
+
+      // The first traversal of a Scene publishes from the Text's own visit, before the root's objects are in it.
+      scene.updateMatrixWorld(true);
+      const draws = rootDraws(scene);
+      assert.equal(draws.length, 1);
+      assert.deepEqual(
+        [draws[0].castShadow, draws[0].receiveShadow],
+        [true, true],
+        `${transformMode} draw of a flagged ${flagged}, first frame`,
+      );
+    }
+  }
+});
+
 test('Text renderOrder ranks grouped paragraphs while standalone Text keeps Three draw order', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
