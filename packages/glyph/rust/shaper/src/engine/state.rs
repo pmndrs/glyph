@@ -14178,5 +14178,6 @@ mod tests {
     include!("state/deferred_positioning_tests.rs");
     include!("state/run_local_prefix_tests.rs");
     include!("state/resized_window_tests.rs");
+    include!("state/detached_cluster_tests.rs");
     include!("state_gather_equivalence_tests.rs");
 }

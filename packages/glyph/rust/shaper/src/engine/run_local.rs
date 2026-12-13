@@ -1429,6 +1429,101 @@ mod tests {
         }
     }
 
+    /// Readers of the cluster-to-block lane differ in what they accept. The paragraph's
+    /// placement takes a blockless cluster; the inline leaf and the line-edge islands index a
+    /// block for every cluster they read, and stage only clusters that own a glyph. So the
+    /// kernel must give every cluster that owns a glyph a block holding its glyphs, whatever
+    /// the 64-cluster cut, a detached neighbour or a precision split does around it, and may
+    /// leave without one only a detached cluster or glyphless clusters with no rows to join.
+    #[test]
+    fn every_cluster_that_owns_a_glyph_is_in_a_block_that_holds_its_glyphs() {
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = |bound: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) % bound
+        };
+        let mut blockless_glyphless = 0;
+        for case in 0..400 {
+            let count = 1 + next(200) as usize;
+            // Which of the three ways a block ends early this run exercises.
+            let (detaches, splits, ligatures) = (case % 2 == 1, case % 3 == 1, case % 5 != 0);
+            let mut arena = RunLocalArena::default();
+            let mut writer = arena.begin_run();
+            // Per cluster: its first glyph and glyph count, or `None` when it was detached.
+            let mut staged = Vec::new();
+            let mut glyphs = 0;
+            for _ in 0..count {
+                if detaches && next(16) == 0 {
+                    writer.push_detached_cluster().unwrap();
+                    staged.push(None);
+                    continue;
+                }
+                let owned = if ligatures && next(4) == 0 {
+                    0
+                } else {
+                    1 + next(3)
+                };
+                writer.begin_cluster().unwrap();
+                let wide = splits && next(8) == 0;
+                for _ in 0..owned {
+                    writer
+                        .push_glyph(glyph(glyphs, if wide { 5_000 } else { 10 }))
+                        .unwrap();
+                    glyphs += 1;
+                }
+                writer
+                    .finish_cluster(ClusterFinish::Resync(if wide { 5_000.0 } else { 10.0 }))
+                    .unwrap();
+                staged.push(Some((glyphs - owned, owned)));
+            }
+            let span = writer.finish().unwrap();
+            assert_eq!(span.cluster_count as usize, count, "case {case}");
+            for (ordinal, (cluster, &block)) in
+                staged.iter().zip(arena.cluster_blocks()).enumerate()
+            {
+                let context = format!("case {case}, cluster {ordinal} of {count}");
+                let Some((first, owned)) = *cluster else {
+                    assert_eq!(block, u32::MAX, "{context}: detached");
+                    continue;
+                };
+                if block == u32::MAX {
+                    assert_eq!(owned, 0, "{context}: glyphs without a block");
+                    // Alone: its candidate (to the next cut or detached cluster) has no glyph.
+                    let chunk = ordinal / LAYOUT_CHUNK * LAYOUT_CHUNK;
+                    let glyphless =
+                        |cluster: &Option<(u32, u32)>| cluster.is_some_and(|(_, owned)| owned == 0);
+                    let before = staged[chunk..ordinal]
+                        .iter()
+                        .rev()
+                        .take_while(|cluster| cluster.is_some())
+                        .all(glyphless);
+                    let after = staged[ordinal..count.min(chunk + LAYOUT_CHUNK)]
+                        .iter()
+                        .take_while(|cluster| cluster.is_some())
+                        .all(glyphless);
+                    assert!(
+                        splits || (before && after),
+                        "{context}: left out of a block"
+                    );
+                    blockless_glyphless += 1;
+                    continue;
+                }
+                let block = arena.blocks()[block as usize];
+                if owned != 0 {
+                    assert!(
+                        block.source_glyph_start <= first
+                            && first + owned <= block.source_glyph_start + block.source_glyph_count,
+                        "{context}: glyphs outside its block"
+                    );
+                }
+            }
+        }
+        assert!(
+            blockless_glyphless > 0,
+            "the cases isolate a glyphless cluster"
+        );
+    }
+
     #[test]
     fn fixed_blocks_split_on_the_full_resynchronized_envelope() {
         let mut arena = RunLocalArena::default();
