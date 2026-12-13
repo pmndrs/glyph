@@ -823,6 +823,7 @@ function applyReusedDrawUpdate(update: ReusedDrawUpdate): void {
   update.mesh.matrixAutoUpdate = update.matrixAutoUpdate;
   update.mesh.visible = update.visible;
   update.mesh.renderOrder = update.renderOrder;
+  update.mesh.castShadow = update.castShadow;
 }
 
 function applyTransformUpdate(update: PreparedTransformUpdate): void {

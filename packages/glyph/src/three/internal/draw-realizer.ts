@@ -114,6 +114,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
       const transform = transformRealization(byCodecId, transformId);
       const materialKey = materials.key(draw.material);
       const renderOrderBase = owner.renderOrderBase ?? draw.material?.renderOrder ?? 0;
+      const castShadow = draw.material?.castShadow ?? false;
       const clipId = draw.clip === undefined ? 0 : bindingId(draw.clip);
 
       const spanCount = child.kind === 'batch' ? child.instances.length : 1;
@@ -168,6 +169,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
             primitiveKind: decoration ? 'decoration' : 'glyph',
             matrixAutoUpdate: transform.kind !== 'direct',
             renderOrder: renderOrderBase + drawIndex,
+            castShadow,
             depthKey: draw.depthKey,
           });
           reused.add(reusable);
@@ -215,6 +217,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
           mesh.matrixAutoUpdate = transform.kind !== 'direct';
           mesh.visible = visible;
           mesh.renderOrder = renderOrderBase + drawIndex;
+          mesh.castShadow = castShadow;
         }
         next.push(mesh);
         nextKeys.push(key);

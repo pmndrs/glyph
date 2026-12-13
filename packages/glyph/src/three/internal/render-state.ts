@@ -64,6 +64,7 @@ export interface ReusedDrawUpdate {
   readonly primitiveKind: 'decoration' | 'glyph';
   readonly matrixAutoUpdate: boolean;
   readonly renderOrder: number;
+  readonly castShadow: boolean;
   readonly depthKey: number;
 }
 

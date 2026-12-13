@@ -74,6 +74,8 @@ export interface ThreeMaterialBinding {
   readonly material: ThreeTextMaterial | undefined;
   readonly pixelSnapping: boolean;
   readonly renderOrder: number;
+  /** Three's `castShadow` for every draw of this binding: set on the Text or on a TextGroup enclosing it. */
+  readonly castShadow: boolean;
 }
 
 export interface ThreeResolvedMaterialBinding extends ThreeMaterialBinding {

@@ -554,6 +554,51 @@ test('one Three root binds one Scene and exposes its semantic name to material f
   }
 });
 
+test('castShadow on a Text or its TextGroup reaches exactly the draws of that text', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const group = three.createTextGroup();
+  const labels = ['A', 'BC', 'DEF'].map((text) => three.createText({ font, text }));
+  group.add(labels[2]);
+  scene.add(labels[0], labels[1], group);
+  t.after(() => {
+    for (const label of labels) label.dispose();
+    group.dispose();
+    font.dispose();
+  });
+  /** Glyph records drawn by casting and by non-casting draws. */
+  const records = () => {
+    const counts = { casting: 0, plain: 0 };
+    for (const draw of rootDraws(scene)) counts[draw.castShadow ? 'casting' : 'plain'] += draw.geometry.instanceCount;
+    return counts;
+  };
+
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records(), { casting: 0, plain: 6 }, 'text does not cast by default');
+  assert.equal(
+    rootDraws(scene).every((draw) => draw.material.maskShadowNode?.isNode === true),
+    true,
+    'every default material masks its shadow by ink, so a caster never writes whole quads',
+  );
+
+  labels[1].castShadow = true;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records(), { casting: 2, plain: 4 }, 'a caster leaves the draw it shared with non-casters');
+
+  group.castShadow = true;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records(), { casting: 5, plain: 1 }, 'a TextGroup casts for the text it encloses');
+
+  group.castShadow = false;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records(), { casting: 2, plain: 4 }, 'clearing the group leaves only the Text that casts itself');
+
+  labels[1].castShadow = false;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(records(), { casting: 0, plain: 6 }, 'clearing the flag stops the cast');
+});
+
 test('Text renderOrder ranks grouped paragraphs while standalone Text keeps Three draw order', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));

@@ -676,7 +676,12 @@ export class ThreeMaterialRealizer {
           : { ...placed, glyphIndex: stageNode(glyph.index, 'uint'), glyphOrigin },
       );
     }
-    return this.#own(created ?? context.createDefaultMaterial());
+    const material = this.#own(created ?? context.createDefaultMaterial());
+    // A caller's material that states no shadow mask of its own casts its technique's ink from wherever it places it.
+    if (material.maskShadowNode === null && material.maskNode === null) {
+      material.maskShadowNode = inkShadowMask(context.shader.opacity);
+    }
+    return material;
   }
 
   #root(selection: MaterialSelection): ThreeRootContext {
@@ -948,6 +953,15 @@ function snappedDecorationPoints(
   };
 }
 
+/**
+ * What a text draw writes into a shadow map. Three's shadow pass draws a caster's quads with the caster's position
+ * node and no blending, so without a mask every glyph casts its whole quad; this keeps the fragments at least half
+ * covered by ink. The node is compiled only by a shadow pass that draws the material.
+ */
+function inkShadowMask(opacity: THREE.Node<'float'>): THREE.Node<'bool'> {
+  return opacity.greaterThanEqual(0.5);
+}
+
 function bitmapMaterial(
   shader: Readonly<{ clipPosition: THREE.Node<'vec4'>; color: THREE.Node<'vec3'>; opacity: THREE.Node<'float'> }>,
   position: THREE.Node<'vec3'>,
@@ -957,6 +971,7 @@ function bitmapMaterial(
   material.vertexNode = shader.clipPosition;
   material.colorNode = shader.color;
   material.opacityNode = shader.opacity;
+  material.maskShadowNode = inkShadowMask(shader.opacity);
   return material;
 }
 
@@ -968,6 +983,7 @@ function coverageMaterial(
   material.positionNode = position;
   material.colorNode = shader.color;
   material.opacityNode = shader.opacity;
+  material.maskShadowNode = inkShadowMask(shader.opacity);
   return material;
 }
 
