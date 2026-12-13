@@ -1,9 +1,9 @@
 ---
 type: Attestation
-title: "@pmndrs/glyph at ead50fac"
-description: "Contributor intent for @pmndrs/glyph, awaiting verification."
-package: "@pmndrs/glyph"
-concept: "packages/glyph.md"
+title: '@pmndrs/glyph at ead50fac'
+description: 'Contributor intent for @pmndrs/glyph, awaiting verification.'
+package: '@pmndrs/glyph'
+concept: 'packages/glyph.md'
 source: 'sha256:ead50facc529b58d00e6980fde4027834ffe794d1828dac2f6bfa7fbb599fbe3'
 generated:
   by: process:docs-attest

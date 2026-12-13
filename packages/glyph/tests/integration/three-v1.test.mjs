@@ -3335,17 +3335,25 @@ test('Text.split imports a planner-assisted copy with exact world alignment and 
     assert.deepEqual(Array.from(detachedOrigins.array), detachedOriginsBeforeSourceEdit);
     const transforms = draw.geometry.getAttribute('_pmndrsGlyphInstanceTransforms');
     assert.ok(transforms.count / 4 >= comparedRecords, 'storage covers the copied plan physical record capacity');
-    const pbo = { needsUpdate: false };
-    transforms.pbo = pbo;
+    const rewriteEveryGlyph = () => {
+      for (let index = 0; index < detached.count; index += 1) {
+        const local = new THREE.Matrix4();
+        detached.getMatrixAt(index, local);
+        detached.setMatrixAt(index, local);
+      }
+    };
     const version = transforms.version;
-    for (let index = 0; index < detached.count; index += 1) {
-      const local = new THREE.Matrix4();
-      detached.getMatrixAt(index, local);
-      detached.setMatrixAt(index, local);
-    }
+    rewriteEveryGlyph();
     assert.ok(transforms.version > version, 'glyph writes must advance the storage version');
     assert.equal(transforms.updateRanges.length, 1, 'per-glyph writes should coalesce into one upload range');
+    const pbo = { needsUpdate: false };
+    transforms.pbo = pbo;
+    const textureVersion = transforms.version;
+    rewriteEveryGlyph();
+    assert.ok(transforms.version > textureVersion, 'texture-backed glyph writes must advance the storage version');
     assert.equal(pbo.needsUpdate, true, 'the WebGL2 PBO mirror must be dirtied with the canonical storage');
+    assert.equal(transforms.updateRanges.length, 0, 'the WebGL2 texture path never reads ranges, so none are kept');
+    delete transforms.pbo;
 
     const world = new THREE.Matrix4().compose(
       new THREE.Vector3(11, 4, -5),
@@ -4689,6 +4697,49 @@ test('TextGroup drops disposed descendants and reuses their committed transform 
   assert.equal(draw.geometry.instanceCount, 1);
   group.dispose();
   survivor.dispose();
+  font.dispose();
+  fontDomain.dispose();
+});
+
+test('moving Text keeps indexed-transform upload ranges bounded while no host uploads them', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const fontDomain = createThreeFontDomain();
+  const font = await fontDomain.loadFont({ baked: dataUrl(await readFile(fontUrl)) }, bitmap({ strikes: [16] }));
+  const root = three('transform-range-bound');
+  const scene = new THREE.Scene();
+  const group = root.createTextGroup();
+  const labels = Array.from({ length: 8 }, (_, index) => root.createText({ font, text: String(index) }));
+  group.add(...labels);
+  scene.add(group);
+  scene.updateMatrixWorld();
+
+  const transforms = rootDraws(scene, 'transform-range-bound')[0].geometry.getAttribute('_pmndrsGlyphTransforms');
+  const rows = transforms.array.length / 16;
+  const moveEveryLabel = () => {
+    for (const label of labels) label.position.x += 1;
+    scene.updateMatrixWorld();
+  };
+  // A host clears update ranges only when it uploads the attribute. Nothing renders here, as when the draws are hidden.
+  for (let frame = 0; frame < 4 * rows; frame += 1) moveEveryLabel();
+  assert.ok(transforms.updateRanges.length > 0, 'moved transforms offer an upload range');
+  assert.ok(
+    transforms.updateRanges.length <= rows + labels.length,
+    `pending ranges stay bounded by the table, received ${transforms.updateRanges.length} for ${rows} rows`,
+  );
+
+  // The WebGL2 fallback samples the table through this texture and never reads or clears update ranges.
+  const texture = { needsUpdate: false };
+  transforms.pbo = texture;
+  for (let frame = 0; frame < 4 * rows; frame += 1) moveEveryLabel();
+  assert.equal(texture.needsUpdate, true, 'moved transforms dirty the WebGL2 texture');
+  assert.equal(transforms.updateRanges.length, 0, 'a texture-backed table keeps no update ranges');
+  texture.needsUpdate = false;
+  scene.updateMatrixWorld();
+  assert.equal(texture.needsUpdate, false, 'an unchanged frame leaves the WebGL2 texture clean');
+
+  root.dispose();
+  for (const label of labels) label.dispose();
+  group.dispose();
   font.dispose();
   fontDomain.dispose();
 });

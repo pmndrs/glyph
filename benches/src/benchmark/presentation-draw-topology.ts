@@ -2,7 +2,7 @@ import type { ComparisonWorkloadId } from '../workloads/comparison/contracts';
 
 const exactDrawCounts: Partial<Record<ComparisonWorkloadId, number>> = {
   'billboard-labels': 1,
-  editorial: 3,
+  editorial: 1,
   'icon-grid': 2,
   'paragraph-stress': 1,
   'rich-text': 5,

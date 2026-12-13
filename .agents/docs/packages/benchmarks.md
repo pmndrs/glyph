@@ -841,7 +841,7 @@ and non-abort failures reach the browser console. Draw/glyph telemetry traverses
 Rust-planned meshes are siblings of authored entry nodes. The shared TSL/TypeGPU Presentation probe rejects every
 zero-glyph cell and enforces the workload's draw topology both at settled mount and after the visibility soak. The
 complete 60-cell correctness sweep covers all ten workloads in Bitmap/MTSDF/Slug on WebGPU and forced WebGL2. Icon Grid
-retains two draws, Rich Text retains five draws instead of 36, Editorial retains three, Camera Billboard retains one,
+retains two draws, Rich Text retains five draws instead of 36, Editorial retains one (three until clipped columns stopped splitting draws), Camera Billboard retains one,
 and the other workloads remain within their established 1–3 draw topology. Private Vite probes ask the operating system
 for unused loopback ports, so browser workflows can run alongside the maintainer's ordinary development server. Camera
 Billboard receives the host's active perspective camera on every animation frame, computes distance ranks in TypeScript, and

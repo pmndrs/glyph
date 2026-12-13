@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { LayoutPoint } from '../layout.js';
 
+import { foldUpdateRanges, invalidateStorageTexture, storageTexture } from './internal/host-buffer.js';
 import { visibleBelowRoot } from './internal/scene-tree.js';
 
 export interface ThreeTransformState {
@@ -21,6 +22,8 @@ export class ThreeTransformSynchronizer {
 
   sync(state: ThreeTransformState, transformIds: Iterable<number>, worldMatricesCurrent: boolean): number {
     const target = state.transformAttribute.array as Float32Array;
+    const attribute = state.transformAttribute;
+    const textureBacked = storageTexture(attribute) !== undefined;
     let rootPrepared = false;
     let changedTransforms = 0;
     let indexedChanged = 0;
@@ -57,7 +60,7 @@ export class ThreeTransformSynchronizer {
           transformChanged = true;
         }
         if (transformChanged) {
-          state.transformAttribute.addUpdateRange(offset, 16);
+          if (!textureBacked) attribute.addUpdateRange(offset, 16);
           indexedChanged += 1;
         }
       }
@@ -83,9 +86,12 @@ export class ThreeTransformSynchronizer {
     }
     if (changedTransforms === 0) return 0;
     if (indexedChanged !== 0) {
-      state.transformAttribute.needsUpdate = true;
-      const pbo = (state.transformAttribute as THREE.StorageInstancedBufferAttribute & { pbo?: THREE.DataTexture }).pbo;
-      if (pbo !== undefined) pbo.needsUpdate = true;
+      attribute.needsUpdate = true;
+      // One synchronization records at most one range per row. More than that means the host is not uploading (the
+      // draws are not rendered), so the pending ranges collapse to their envelope instead of growing every frame.
+      if (!invalidateStorageTexture(attribute) && attribute.updateRanges.length > target.length / 16) {
+        foldUpdateRanges(attribute);
+      }
     }
     return changedTransforms;
   }
