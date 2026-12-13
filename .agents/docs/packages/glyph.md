@@ -1069,6 +1069,21 @@ oracle must see the dropped glyphs. Its R3F lane drives the same oracle through 
 `@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
 siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
 on a fresh renderer, in both transform modes.
+Text casts into Three's shadow maps through Three's own `castShadow`, off by default as on any `Object3D`: set on a
+`Text`, or on a `TextGroup` enclosing it, it is resolved with the text's material, pixel snapping and render order
+into `ThreeMaterialBinding.castShadow`, which is part of the binding's identity, so text that casts never shares a
+draw with text that does not and the flag is written to exactly the meshes that draw it. A mixed batch therefore
+costs one more draw per material binding. `Text` and `TextGroup` compare the flag in their per-frame matrix visit, as
+they do `renderOrder`; nothing else runs for text that does not cast. Three's shadow pass draws a caster with the
+caster's `positionNode` and no blending, so every built-in Bitmap, MSDF, Slug and decoration material carries a
+`maskShadowNode` that keeps fragments whose final opacity is at least 0.5; the node is compiled only by a shadow pass
+that draws the material. The shadow is therefore the ink, including an MSDF outline or 2D drop shadow at that
+opacity, and fill below half opacity casts nothing. A caller material that sets neither `maskShadowNode` nor
+`maskNode` gets the same mask from its technique's `shader.opacity`, and its `positionNode` moves the shadow with the
+glyphs; a material whose own opacity should shape the shadow sets `maskShadowNode`. External raster programs own
+their material and get no mask. `split()` copies keep the flag their `Text` had when split; `castShadow` on a
+`Glyphs` or `Decorations` is not observed. Text materials are unlit and do not receive shadows.
+`benchmark:text-shadow` proves the shape on both backends.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,

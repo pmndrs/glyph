@@ -565,6 +565,19 @@ paragraph and draw-local positions in the fragment stage, with and without a ver
 target is compared with an independent `glyphs().inkBounds` and inverse-world-transform oracle. Page and console errors
 fail the run, and `--case=<name>` selects one case. It measures coordinate correctness, not performance.
 
+`benchmark:text-shadow` is a browser conformance proof that Three text with `castShadow` casts its ink. A text stands
+in front of a lit wall parallel to it under an orthographic camera at one unit per pixel and a directional light at 45
+degrees, so the shadow of the ink is the ink moved down by the wall's distance. The expected shape is the text's own
+coverage, read from a frame without the wall, never a stored reference: the darkened wall pixels must overlap it by
+at least 0.85 (intersection over union) and fill at most 0.75 of the ink's box, and no wall pixel may be dark before
+the flag is set or after it is cleared. A second text that never casts stands beside the caster. It runs Bitmap, MSDF
+and Slug with the TSL and TypeGPU shaders on asserted WebGPU and WebGL2 backends: the flag on a `Text` in direct and
+indexed transform modes, on its `TextGroup`, and a caller material with no shadow mask that displaces every vertex. The
+negative control is a material whose `maskShadowNode` keeps every fragment, which is what a shadow pass draws without
+glyph coverage; the same judgement must reject it. Each frame is rendered from Three's animation loop, because Three
+redraws a shadow map once per camera per frame of that loop. Page errors, console errors and console warnings fail
+the run; `--technique`, `--backend` and `--shaders` select a subset and `--output=<directory>` saves the frames.
+
 The public paragraph-contract target now passes its complete exact matrix through the retained Rust path: two bidi
 layouts, nine line-policy layouts, twelve CJK layouts, and one UIKit-shaped measurement/layout seam. The UIKit fixture
 models the frame ABI's f32 style input rather than the deleted TypeScript engine's JavaScript-double input. Its final-line
