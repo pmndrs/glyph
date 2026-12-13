@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:text-shadow", "summary": "Verify that Three text with castShadow darkens a lit wall in the shape of its ink (Bitmap, MSDF and Slug; the TSL and the TypeGPU shader library; WebGPU and WebGL2; direct and indexed transforms; set on a Text or its TextGroup; a caller material that displaces vertices), that text without it darkens nothing, and that the same judgement rejects a shadow drawn without glyph coverage.", "requirements": "Built Glyph runtime, the baked Inter Bitmap, MTSDF and Slug fixtures, and project Chromium with WebGPU and WebGL2. PORT and PORTLESS_URL are honoured when set. Optional --technique=<bitmap|mtsdf|slug>, --backend=<webgpu|webgl2> and --shaders=<stable|typegpu> select a subset; --output=<directory> saves the idle and casting frame of every case as PNG.", "writes": "Optional external PNG frames; no repository files." } */
+/* @workflow { "name": "benchmark:text-shadow", "summary": "Verify that Three text with castShadow darkens a lit wall in the shape of its ink and is drawn once per light face by the shadow passes (Bitmap, MSDF and Slug; the TSL and the TypeGPU shader library; WebGPU and WebGL2; direct and indexed transforms; set on a Text or its TextGroup; caller materials that displace vertices or fade; style opacity around one half; MSDF outline and 2D drop shadow; an underline; lit from behind; spot and point lights; a variance shadow map), that a lit caller material with receiveShadow is shaded by another object, that text without the flags darkens nothing, and that the same judgement rejects a shadow drawn without glyph coverage.", "requirements": "Built Glyph runtime, the baked Inter Bitmap, MTSDF and Slug fixtures, and project Chromium with WebGPU and WebGL2. PORT and PORTLESS_URL are honoured when set. Optional --technique=<bitmap|mtsdf|slug>, --backend=<webgpu|webgl2>, --shaders=<stable|typegpu> and --case=<name> select a subset; --output=<directory> saves the idle and casting frame of every case as PNG.", "writes": "Optional external PNG frames; no repository files." } */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,22 @@ import { createServer, type ViteDevServer } from 'vite';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
 /** The browser probe's result shape; kept local so this Node script does not type-load browser modules. */
-type TextShadowCase = 'text' | 'group' | 'displaced' | 'unmasked';
+type TextShadowCase =
+  | 'text'
+  | 'group'
+  | 'displaced'
+  | 'opacity'
+  | 'fade'
+  | 'outline'
+  | 'drop-shadow'
+  | 'underline'
+  | 'behind'
+  | 'spot'
+  | 'point'
+  | 'vsm'
+  | 'receive'
+  | 'unmasked';
+type Technique = 'bitmap' | 'mtsdf' | 'slug';
 interface TextShadowResult {
   readonly backend: 'webgpu' | 'webgl2';
   readonly failures: readonly string[];
@@ -22,13 +37,32 @@ const backends = selection('--backend=', ['webgpu', 'webgl2'] as const);
 /** `stable` is `@pmndrs/glyph/three`; `typegpu` is the same renderer over the TypeGPU shader library. */
 const shaderSets = selection('--shaders=', ['stable', 'typegpu'] as const);
 const output = option('--output=');
-const cases = [
-  { scenario: 'text', transformMode: 'direct' },
-  { scenario: 'text', transformMode: 'indexed' },
-  { scenario: 'group', transformMode: 'indexed' },
-  { scenario: 'displaced', transformMode: 'indexed' },
-  { scenario: 'unmasked', transformMode: 'indexed' },
-] as const satisfies readonly { readonly scenario: TextShadowCase; readonly transformMode: 'direct' | 'indexed' }[];
+const onlyCase = option('--case=');
+/** Outline and 2D drop shadow are MSDF style effects; every other case runs on every technique. */
+const cases = (
+  [
+    { scenario: 'text', transformMode: 'direct' },
+    { scenario: 'text', transformMode: 'indexed' },
+    { scenario: 'group', transformMode: 'indexed' },
+    { scenario: 'displaced', transformMode: 'indexed' },
+    { scenario: 'opacity', transformMode: 'indexed' },
+    { scenario: 'fade', transformMode: 'indexed' },
+    { scenario: 'outline', transformMode: 'indexed', techniques: ['mtsdf'] },
+    { scenario: 'drop-shadow', transformMode: 'indexed', techniques: ['mtsdf'] },
+    { scenario: 'underline', transformMode: 'indexed' },
+    { scenario: 'behind', transformMode: 'indexed' },
+    { scenario: 'spot', transformMode: 'indexed' },
+    { scenario: 'point', transformMode: 'indexed' },
+    { scenario: 'vsm', transformMode: 'indexed' },
+    { scenario: 'receive', transformMode: 'indexed' },
+    { scenario: 'unmasked', transformMode: 'indexed' },
+  ] as const satisfies readonly {
+    readonly scenario: TextShadowCase;
+    readonly transformMode: 'direct' | 'indexed';
+    readonly techniques?: readonly Technique[];
+  }[]
+).filter((candidate) => onlyCase === undefined || candidate.scenario === onlyCase);
+if (cases.length === 0) throw new Error(`--case=${String(onlyCase)} is not a text shadow case`);
 
 let server: ViteDevServer | undefined;
 let browser: Awaited<ReturnType<typeof launchProjectChromium>> | undefined;
@@ -54,7 +88,9 @@ try {
   for (const shaders of shaderSets) {
     for (const backend of backends) {
       for (const technique of techniques) {
-        for (const { scenario, transformMode } of cases) {
+        for (const selected of cases) {
+          const { scenario, transformMode } = selected;
+          if ('techniques' in selected && !selected.techniques.some((value) => value === technique)) continue;
           const page = await browser.newPage({ ignoreHTTPSErrors: origin.startsWith('https:') });
           const errors: string[] = [];
           page.on('pageerror', (error) => errors.push(error.message));
