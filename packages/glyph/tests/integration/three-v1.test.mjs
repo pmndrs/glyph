@@ -554,7 +554,7 @@ test('one Three root binds one Scene and exposes its semantic name to material f
   }
 });
 
-test('castShadow on a Text or its TextGroup reaches exactly the draws of that text', async (t) => {
+test('castShadow and receiveShadow on a Text or its TextGroup reach exactly the draws of that text', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
   const scene = new THREE.Scene();
@@ -597,6 +597,29 @@ test('castShadow on a Text or its TextGroup reaches exactly the draws of that te
   labels[1].castShadow = false;
   scene.updateMatrixWorld(true);
   assert.deepEqual(records(), { casting: 0, plain: 6 }, 'clearing the flag stops the cast');
+
+  /** Glyph records drawn by draws that receive, alone or while casting. */
+  const receiving = () =>
+    rootDraws(scene)
+      .filter((draw) => draw.receiveShadow)
+      .map((draw) => `${draw.castShadow ? 'cast+' : ''}receive:${String(draw.geometry.instanceCount)}`)
+      .sort();
+  assert.deepEqual(receiving(), [], 'text does not receive by default');
+  labels[0].receiveShadow = true;
+  labels[1].castShadow = true;
+  group.receiveShadow = true;
+  group.castShadow = true;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(
+    receiving(),
+    ['cast+receive:3', 'receive:1'],
+    'each combination of the two flags is its own draw, and a TextGroup receives for the text it encloses',
+  );
+  assert.deepEqual(records(), { casting: 5, plain: 1 }, 'receiving does not change which records cast');
+  labels[0].receiveShadow = false;
+  group.receiveShadow = false;
+  scene.updateMatrixWorld(true);
+  assert.deepEqual(receiving(), [], 'clearing the flag stops the draws receiving');
 });
 
 test('Text renderOrder ranks grouped paragraphs while standalone Text keeps Three draw order', async (t) => {

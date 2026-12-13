@@ -57,6 +57,7 @@ import { ThreeCommandBufferRenderer } from './command-buffer-renderer.js';
 import type { ThreeRootContext, ThreeTextMaterial } from './material.js';
 import type { ThreeBindings, ThreeMaterialBinding } from './schema.js';
 import { setThreeBatchScope } from './internal/batch-scope.js';
+import { objectShadowFlags, setThreeShadowFlags } from './internal/shadow-flags.js';
 import { cullingScopeChanged, cullingTreeChanged, registerCullingScope } from './internal/culling-scope.js';
 import { trackDrawRenderer } from './internal/draw-realizer.js';
 import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
@@ -1396,7 +1397,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #observedVisible = true;
   #observedParent: THREE.Object3D | null = null;
   #observedRenderOrder = 0;
-  #observedCastShadow = false;
+  #observedShadows = 0;
   #observedFrustumCulled = true;
   #transformQueued = false;
   #onLayout: TextLayoutCallback | undefined;
@@ -1765,8 +1766,9 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedRenderOrder = this.renderOrder;
       root.markReconcileDirty();
     }
-    if (this.castShadow !== this.#observedCastShadow) {
-      this.#observedCastShadow = this.castShadow;
+    const shadows = objectShadowFlags(this);
+    if (shadows !== this.#observedShadows) {
+      this.#observedShadows = shadows;
       root.markReconcileDirty();
     }
     if (this.frustumCulled !== this.#observedFrustumCulled) {
@@ -1861,7 +1863,7 @@ export class TextGroup extends THREE.Object3D {
   readonly #texts: Text<RasterFormatMetadata>[] = [];
   #disposed = false;
   #observedFrustumCulled = true;
-  #observedCastShadow = false;
+  #observedShadows = 0;
 
   /** Ordinary applications construct TextGroup through `handle.createTextGroup()`. */
   constructor(token: typeof threeTextConstructionToken, options: TextGroupOptions, root: object) {
@@ -1954,8 +1956,9 @@ export class TextGroup extends THREE.Object3D {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
     }
-    if (this.castShadow !== this.#observedCastShadow) {
-      this.#observedCastShadow = this.castShadow;
+    const shadows = objectShadowFlags(this);
+    if (shadows !== this.#observedShadows) {
+      this.#observedShadows = shadows;
       this.#root.markReconcileDirty();
     }
     duringSceneTraversal(() => this.#root.observeGroupPresentation(this));
@@ -2019,8 +2022,8 @@ interface TextPresentation {
   readonly pixelSnapping: boolean;
   /** Three's render order for the draw mesh, stated by the Text or its nearest TextGroup. */
   readonly renderOrder: number;
-  /** Whether the Text, or a TextGroup enclosing it, has Three's `castShadow` set. */
-  readonly castShadow: boolean;
+  /** Three's `castShadow` and `receiveShadow`, each set when the Text or a TextGroup enclosing it sets it. */
+  readonly shadows: number;
 }
 
 class ThreeRootPublication {
@@ -2125,7 +2128,7 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.castShadow,
+          presentation.shadows,
         ) ||
         this.#materialInvalidated
       ) {
@@ -2171,7 +2174,7 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.castShadow,
+          presentation.shadows,
         )
       ) {
         return true;
@@ -2284,7 +2287,7 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.castShadow,
+          presentation.shadows,
         ) &&
         Object.is(current.stagedOrderRank, presentation.group === undefined ? 0 : paragraphOrderRank(text))
       )
@@ -2587,7 +2590,7 @@ class ThreeRootPublication {
         presentation.material,
         presentation.pixelSnapping,
         presentation.renderOrder,
-        presentation.castShadow,
+        presentation.shadows,
       ) &&
       previous.committedOrder === order &&
       previous.committedOrderScope === orderScope &&
@@ -2598,8 +2601,8 @@ class ThreeRootPublication {
       text,
       presentation,
       order,
-      (material, pixelSnapping, renderOrder, castShadow, batchGroup) =>
-        this.#materialBindings.get(material, pixelSnapping, renderOrder, castShadow, batchGroup),
+      (material, pixelSnapping, renderOrder, shadows, batchGroup) =>
+        this.#materialBindings.get(material, pixelSnapping, renderOrder, shadows, batchGroup),
     );
     if (previous === undefined) {
       const handle = this.#services.createText(state);
@@ -2691,21 +2694,21 @@ function coreTextState(
     material: ThreeTextMaterial | undefined,
     pixelSnapping: boolean,
     renderOrder: number,
-    castShadow: boolean,
+    shadows: number,
     batchGroup: TextGroup | undefined,
   ) => ThreeMaterialBinding,
 ) {
-  const { batchGroup, castShadow, pixelSnapping, renderOrder } = presentation;
+  const { batchGroup, pixelSnapping, renderOrder, shadows } = presentation;
   const material = materialBinding(
     desired.material ?? presentation.material,
     pixelSnapping,
     renderOrder,
-    castShadow,
+    shadows,
     batchGroup,
   );
   const spans = mapTextSpanBindings(desired.spans, {
     font: (font) => font,
-    material: (spanMaterial) => materialBinding(spanMaterial, pixelSnapping, renderOrder, castShadow, batchGroup),
+    material: (spanMaterial) => materialBinding(spanMaterial, pixelSnapping, renderOrder, shadows, batchGroup),
   });
   return {
     font: desired.font,
@@ -2737,7 +2740,7 @@ class ThreeMaterialBindingCache {
     material: ThreeTextMaterial | undefined,
     pixelSnapping: boolean,
     renderOrder: number,
-    castShadow: boolean,
+    shadows: number,
     batchGroup: TextGroup | undefined,
   ): ThreeMaterialBinding {
     let bindings = this.#shared;
@@ -2759,12 +2762,14 @@ class ThreeMaterialBindingCache {
       variants = bindings.custom.get(material) ?? new Map();
       bindings.custom.set(material, variants);
     }
-    // Three reads `castShadow` from the mesh it submits, so text that casts never shares a draw with text that does not.
-    const key = `${pixelSnapping ? 1 : 0}:${castShadow ? 1 : 0}:${String(renderOrder)}`;
+    // Three reads `castShadow` and `receiveShadow` from the mesh it submits, and compiles a lit material differently
+    // for a mesh that receives, so texts that differ in either flag never share a draw.
+    const key = `${pixelSnapping ? 1 : 0}:${String(shadows)}:${String(renderOrder)}`;
     let binding = variants.get(key);
     if (binding === undefined) {
-      binding = Object.freeze({ material, pixelSnapping, renderOrder, castShadow });
+      binding = Object.freeze({ material, pixelSnapping, renderOrder });
       setThreeBatchScope(binding, batchGroup);
+      setThreeShadowFlags(binding, shadows);
       variants.set(key, binding);
     }
     return binding;
@@ -3215,7 +3220,8 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
   let material: ThreeTextMaterial | undefined;
   let pixelSnapping: boolean | undefined;
   let renderOrder: number | undefined;
-  let castShadow = text.castShadow;
+  // Three's flags are plain booleans with no unset state, so a group can only add to what its texts state.
+  let shadows = objectShadowFlags(text);
   let parent = text.parent;
   while (parent !== null) {
     if (parent instanceof TextGroup) {
@@ -3232,7 +3238,7 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
       material ??= parent.material;
       pixelSnapping ??= parent.pixelSnapping;
       renderOrder ??= statedTextGroupRenderOrder(parent);
-      castShadow ||= parent.castShadow;
+      shadows |= objectShadowFlags(parent);
     }
     parent = parent.parent;
   }
@@ -3253,7 +3259,7 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
       resolvedMaterial,
       resolvedPixelSnapping,
       resolvedRenderOrder,
-      castShadow,
+      shadows,
     )
   )
     return cached;
@@ -3263,7 +3269,7 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
     material: resolvedMaterial,
     pixelSnapping: resolvedPixelSnapping,
     renderOrder: resolvedRenderOrder,
-    castShadow,
+    shadows,
   });
   textPresentations.set(text, presentation);
   return presentation;
@@ -3305,7 +3311,7 @@ function sameTextPresentation(
   material: TextPresentation['material'],
   pixelSnapping: TextPresentation['pixelSnapping'],
   renderOrder: TextPresentation['renderOrder'],
-  castShadow: TextPresentation['castShadow'],
+  shadows: TextPresentation['shadows'],
 ): boolean {
   return (
     left.group === group &&
@@ -3313,7 +3319,7 @@ function sameTextPresentation(
     left.material === material &&
     left.pixelSnapping === pixelSnapping &&
     left.renderOrder === renderOrder &&
-    left.castShadow === castShadow
+    left.shadows === shadows
   );
 }
 

@@ -824,6 +824,7 @@ function applyReusedDrawUpdate(update: ReusedDrawUpdate): void {
   update.mesh.visible = update.visible;
   update.mesh.renderOrder = update.renderOrder;
   update.mesh.castShadow = update.castShadow;
+  update.mesh.receiveShadow = update.receiveShadow;
 }
 
 function applyTransformUpdate(update: PreparedTransformUpdate): void {

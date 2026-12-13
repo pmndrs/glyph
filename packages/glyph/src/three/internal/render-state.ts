@@ -65,6 +65,7 @@ export interface ReusedDrawUpdate {
   readonly matrixAutoUpdate: boolean;
   readonly renderOrder: number;
   readonly castShadow: boolean;
+  readonly receiveShadow: boolean;
   readonly depthKey: number;
 }
 

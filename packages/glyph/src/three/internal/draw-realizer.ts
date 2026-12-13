@@ -14,6 +14,7 @@ import { trackStorageRenderer } from './attribute-disposal.js';
 import { transformAttribute, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
 import { glyphOriginBuffer, glyphStorageKey, ThreeMaterialRealizer, transformProgramKey } from './material-realizer.js';
 import { threeBatchScope } from './batch-scope.js';
+import { CAST_SHADOW, RECEIVE_SHADOW, threeShadowFlags } from './shadow-flags.js';
 import { attachMsdfDrawState } from './msdf-draws.js';
 import { attachSlugDrawState } from './slug-residency.js';
 import { drawBoundsSource, GlyphDraw } from './draw-bounds.js';
@@ -114,7 +115,9 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
       const transform = transformRealization(byCodecId, transformId);
       const materialKey = materials.key(draw.material);
       const renderOrderBase = owner.renderOrderBase ?? draw.material?.renderOrder ?? 0;
-      const castShadow = draw.material?.castShadow ?? false;
+      const shadows = threeShadowFlags(draw.material);
+      const castShadow = (shadows & CAST_SHADOW) !== 0;
+      const receiveShadow = (shadows & RECEIVE_SHADOW) !== 0;
       const clipId = draw.clip === undefined ? 0 : bindingId(draw.clip);
 
       const spanCount = child.kind === 'batch' ? child.instances.length : 1;
@@ -170,6 +173,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
             matrixAutoUpdate: transform.kind !== 'direct',
             renderOrder: renderOrderBase + drawIndex,
             castShadow,
+            receiveShadow,
             depthKey: draw.depthKey,
           });
           reused.add(reusable);
@@ -218,6 +222,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
           mesh.visible = visible;
           mesh.renderOrder = renderOrderBase + drawIndex;
           mesh.castShadow = castShadow;
+          mesh.receiveShadow = receiveShadow;
         }
         next.push(mesh);
         nextKeys.push(key);
