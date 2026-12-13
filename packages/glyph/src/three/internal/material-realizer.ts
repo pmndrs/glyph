@@ -21,7 +21,7 @@ import type { ThreeRootContext, ThreeTextMaterialContextMap } from '../material.
 import type { ThreeRasterProgramBuffer } from '../raster-program.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeBufferBinding, ThreeResolvedMaterialBinding, ThreeResolvedResourceBinding } from '../schema.js';
-import { transformCapacity, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
+import type { RetainedBuffer, ThreeBufferBindingId } from './host-buffer.js';
 import { resourceGroup, textureArrayResource } from './portable-resource.js';
 import { CAST_SHADOW, RECEIVE_SHADOW } from './shadow-flags.js';
 import type {
@@ -642,7 +642,7 @@ export class ThreeMaterialRealizer {
     const stableIds = buffers.get(threeSystemBuffers.stableGlyphId.id);
     const retained = stableIds === undefined ? undefined : this.#owner.glyphStorage?.(glyphStorageKey(stableIds));
     if (retained === undefined) return undefined;
-    return affineColumns(transformStorage(retained.transforms), instance.mul(4)).position;
+    return affinePosition(...tableColumns(transformStorage(retained.transforms), instance.mul(4)));
   }
 
   #bitmapPages(binding: ThreeResolvedResourceBinding, data: PortableTextureArrayPayload): THREE.DataArrayTexture {
@@ -870,29 +870,40 @@ function indexedTransformNodes(
   transforms: THREE.StorageInstancedBufferAttribute,
   instance: THREE.Node<'uint'>,
 ) {
-  const transformIndex = storageUint(indices, instance);
   const table = transformStorage(transforms);
-  // Each transform's shadow flags follow the last matrix of the table, one record per transform.
-  const flags = table.element(transformIndex.add(TSL.uint(transformCapacity(transforms) * 4)));
-  return { ...affineColumns(table, transformIndex.mul(4)), shadows: TSL.uint(flags.x) };
+  const [column0, column1, column2, column3] = tableColumns(table, storageUint(indices, instance).mul(4));
+  return {
+    // The first column of the affine map ends in a zero, which the table replaces with the text's shadow flags.
+    matrix: TSL.mat4(TSL.vec4(column0.xyz, 0), column1, column2, column3),
+    position: affinePosition(column0, column1, column2, column3),
+    shadows: TSL.uint(column0.w),
+  };
 }
 
 function transformStorage(transforms: THREE.StorageInstancedBufferAttribute) {
   return TSL.storage(transforms, 'vec4', transforms.count).setPBO(true);
 }
 
+type Column = THREE.Node<'vec4'>;
+
 /** One column-major 4x4 stored as four consecutive vec4 records. */
-function affineColumns(table: ReturnType<typeof transformStorage>, firstColumn: THREE.Node<'uint'>) {
-  const column0 = table.element(firstColumn);
-  const column1 = table.element(firstColumn.add(1));
-  const column2 = table.element(firstColumn.add(2));
-  const column3 = table.element(firstColumn.add(3));
-  return {
-    matrix: TSL.mat4(column0, column1, column2, column3),
-    position(position: THREE.Node<'vec3'>): THREE.Node<'vec3'> {
-      const local = TSL.vec4(position, 1);
-      return column0.mul(local.x).add(column1.mul(local.y)).add(column2.mul(local.z)).add(column3.mul(local.w)).xyz;
-    },
+function tableColumns(
+  table: ReturnType<typeof transformStorage>,
+  firstColumn: THREE.Node<'uint'>,
+): readonly [Column, Column, Column, Column] {
+  return [
+    table.element(firstColumn),
+    table.element(firstColumn.add(1)),
+    table.element(firstColumn.add(2)),
+    table.element(firstColumn.add(3)),
+  ];
+}
+
+/** Places a position by the first three rows of a matrix: the fourth is never read, whatever its columns end in. */
+function affinePosition(column0: Column, column1: Column, column2: Column, column3: Column) {
+  return (position: THREE.Node<'vec3'>): THREE.Node<'vec3'> => {
+    const local = TSL.vec4(position, 1);
+    return column0.mul(local.x).add(column1.mul(local.y)).add(column2.mul(local.z)).add(column3.mul(local.w)).xyz;
   };
 }
 

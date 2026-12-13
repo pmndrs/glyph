@@ -6,7 +6,12 @@ import { slug, slugSchema } from '../../raster/slug.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeResolvedMaterialBinding } from '../schema.js';
 import type { DrawGeometry } from './geometry.js';
-import { unwrittenSince, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
+import {
+  SHADOW_FLAGS_COMPONENT,
+  unwrittenSince,
+  type RetainedBuffer,
+  type ThreeBufferBindingId,
+} from './host-buffer.js';
 import type { ThreeHostResource, TransformRealization } from './render-state.js';
 import { cullingGeneration, cullingOptOutObserved, optsOutOfCulling } from './culling-scope.js';
 
@@ -612,9 +617,10 @@ function observeLinearPart(elements: readonly number[], observed: Float64Array):
   return changed;
 }
 
+/** Whether a row is the hidden encoding: zero apart from the component that holds its text's shadow flags. */
 function zeroRow(table: Float32Array, offset: number): boolean {
   for (let index = 0; index < 16; index += 1) {
-    if (table[offset + index] !== 0) return false;
+    if (index !== SHADOW_FLAGS_COMPONENT && table[offset + index] !== 0) return false;
   }
   return true;
 }

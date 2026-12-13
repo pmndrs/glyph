@@ -21,8 +21,7 @@ import {
   commitBufferMutations,
   commitTransforms,
   includeMutationRange,
-  markStorageAttributeUpdated,
-  shadowFlagOffset,
+  SHADOW_FLAGS_COMPONENT,
   transformCapacity,
   scalarArray,
   threeCodecAttributeName,
@@ -293,13 +292,12 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
    */
   #uniteIndexedShadows(): void {
     const table = this.#transformAttribute.array as Float32Array;
-    const flags = shadowFlagOffset(this.#transformAttribute, 0);
     for (const { mesh, transformIndices } of this.#indexedDraws) {
       const start = mesh.userData.pmndrsGlyphRunStart as number;
       const end = start + (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount;
       let shadows = 0;
       for (let record = start; record < end && shadows !== ALL_SHADOW_FLAGS; record += 1) {
-        shadows |= table[flags + transformIndices[record]! * 4]!;
+        shadows |= table[transformIndices[record]! * 16 + SHADOW_FLAGS_COMPONENT]!;
       }
       setDrawShadowFlags(mesh, shadows);
     }
@@ -479,7 +477,6 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     syncSlugDraws(prepared.draws.draws, prepared);
     if (prepared.transforms !== undefined) {
       commitTransforms(prepared.context.transformAttribute, prepared.transforms);
-      commitShadowFlags(prepared.context.transformAttribute, prepared.transforms);
       for (const update of prepared.transforms.direct) applyTransformUpdate(update);
     }
     this.#buffers = prepared.context.buffers;
@@ -706,8 +703,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     const values = new Float32Array(pending.length * 16);
     const direct: PreparedTransformUpdate[] = [];
     const shadowFlags = this.#owner.shadowFlags;
-    const shadows: number[] | undefined = shadowFlags === undefined ? undefined : [];
-    if (pending.length === 0) return { rows, values, shadows, direct };
+    if (pending.length === 0) return { rows, values, direct };
     draws.root.updateWorldMatrix(true, false, true);
     const rootInverse = new THREE.Matrix4().copy(draws.root.matrixWorld).invert();
     const relative = new THREE.Matrix4();
@@ -718,16 +714,17 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
       const objectShadows = shadowFlags === undefined ? 0 : shadowFlags(object);
       if (draws.activeTransformIndices.has(transformId)) {
         if (transformId >= capacity) throw new RangeError('transform identity exceeds its prepared table');
-        // Rows start zeroed, which is also the hidden encoding.
-        if (visible) values.set(relative.elements, rows.length * 16);
+        // Rows start zeroed, which is also the hidden encoding; a hidden row keeps its text's flags all the same.
+        const offset = rows.length * 16;
+        if (visible) values.set(relative.elements, offset);
+        values[offset + SHADOW_FLAGS_COMPONENT] = objectShadows;
         rows.push(transformId);
-        shadows?.push(objectShadows);
       }
       for (const mesh of draws.directDrawsByTransform.get(transformId) ?? []) {
         direct.push({ mesh, matrix: relative.clone(), visible, shadows: objectShadows });
       }
     }
-    return { rows, values, shadows, direct };
+    return { rows, values, direct };
   }
 
   /** The drawn transform identities whose committed row cannot be kept. */
@@ -881,23 +878,6 @@ function applyReusedDrawUpdate(update: ReusedDrawUpdate): void {
   update.mesh.matrixAutoUpdate = update.matrixAutoUpdate;
   update.mesh.visible = update.visible;
   update.mesh.renderOrder = update.renderOrder;
-}
-
-/** Restates the shadow flags of every transform row a publication replaced. */
-function commitShadowFlags(transforms: THREE.StorageInstancedBufferAttribute, prepared: PreparedTransforms): void {
-  const { rows, shadows } = prepared;
-  if (shadows === undefined || rows.length === 0) return;
-  const table = transforms.array as Float32Array;
-  let start = table.length;
-  let end = 0;
-  for (let index = 0; index < rows.length; index += 1) {
-    const offset = shadowFlagOffset(transforms, rows[index]!);
-    if (table[offset] === shadows[index]) continue;
-    table[offset] = shadows[index]!;
-    start = Math.min(start, offset);
-    end = Math.max(end, offset + 4);
-  }
-  if (end > start) markStorageAttributeUpdated(transforms, start, end - start);
 }
 
 function applyTransformUpdate(update: PreparedTransformUpdate): void {

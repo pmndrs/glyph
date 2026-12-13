@@ -556,8 +556,9 @@ test('one Three root binds one Scene and exposes its semantic name to material f
 
 /**
  * What each draw of a root states to Three and what its material reads for each record: the mesh's own flags, and
- * the records whose text casts or receives. An indexed draw reads its texts' flags from the transform table, where one
- * `vec4` per transform follows the last matrix; a direct draw places one text, whose flags its mesh states.
+ * the records whose text casts or receives. An indexed draw reads its texts' flags from the transform table, where
+ * they take the fourth component of the first column of each transform's matrix; a direct draw places one text, whose
+ * flags its mesh states.
  */
 function shadowStates(scene) {
   return rootDraws(scene).map((draw) => {
@@ -565,11 +566,10 @@ function shadowStates(scene) {
     const count = draw.geometry.instanceCount;
     const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
     const indices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
-    const firstFlags = table === undefined ? 0 : (table.count / 5) * 4;
     let casting = 0;
     let receiving = 0;
     for (let record = start; record < start + count; record += 1) {
-      const text = table === undefined ? 0 : table.getX(firstFlags + indices.getX(record));
+      const text = table === undefined ? 0 : table.getW(indices.getX(record) * 4);
       casting += table === undefined ? Number(draw.castShadow) : text & 1;
       receiving += table === undefined ? Number(draw.receiveShadow) : (text >> 1) & 1;
     }
@@ -711,6 +711,163 @@ test('castShadow and receiveShadow on a TextGroup add to the texts it encloses',
   );
   labels[1].castShadow = false;
   assert.deepEqual(states(), [plain], 'clearing the flag stops the cast');
+});
+
+test('shadow flags ride in each transform row: 64 bytes a transform, and neither a move nor a toggle loses the other', async (t) => {
+  const three = await createThreeTestHandle(t);
+  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
+  const scene = new THREE.Scene();
+  const parent = new THREE.Group();
+  parent.position.set(40, -12, 3);
+  parent.rotation.set(0.3, -0.2, 0.7);
+  parent.scale.set(1.5, 0.75, 2);
+  // Record counts tell the texts apart: one to five glyphs, in scene order.
+  const labels = ['A', 'BC', 'DEF', 'GHIJ', 'KLMNO'].map((text) => three.createText({ font, text }));
+  const [still, moving, stretched, mirrored, nested] = labels;
+  moving.rotation.z = 0.4;
+  stretched.scale.set(3, 0.5, 1);
+  stretched.rotation.set(0.1, 0.2, 0.3);
+  mirrored.scale.set(-1, 2, 1);
+  mirrored.position.set(-7, 9, 0);
+  nested.position.set(5, 6, 7);
+  nested.scale.set(1, -1.25, 1);
+  parent.add(nested);
+  scene.add(still, moving, stretched, mirrored, parent);
+  t.after(() => {
+    for (const label of labels) label.dispose();
+    font.dispose();
+  });
+
+  scene.updateMatrixWorld(true);
+  const draws = rootDraws(scene);
+  assert.equal(draws.length, 1, 'the texts share one indexed draw');
+  const [draw] = draws;
+  const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
+  const indices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
+  const start = draw.userData.pmndrsGlyphRunStart;
+  // Each text's transform identity, read from the first record of its run.
+  const rows = [];
+  for (let record = start, label = 0; label < labels.length; record += label + 1, label += 1) {
+    rows.push(indices.getX(record));
+  }
+  assert.equal(new Set(rows).size, labels.length, 'every text has a transform row of its own');
+  let capacity = 1;
+  while (capacity <= Math.max(...rows)) capacity *= 2;
+  assert.equal(table.itemSize, 4);
+  assert.equal(
+    table.array.byteLength,
+    capacity * 64,
+    'the table is four vec4 records, 64 bytes, per transform: shadow flags add none',
+  );
+
+  const relative = new THREE.Matrix4();
+  /** Asserts every row is its text's root-relative matrix with the stated flags in the first column's fourth slot. */
+  const assertRows = (flags, stage) => {
+    scene.updateMatrixWorld(true);
+    assert.deepEqual(rootDraws(scene), draws, `${stage}: the draw is retained`);
+    assert.equal(draw.geometry.getAttribute('_pmndrsGlyphTransforms'), table, `${stage}: the table is retained`);
+    const rootInverse = new THREE.Matrix4().copy(draw.parent.matrixWorld).invert();
+    for (const [index, label] of labels.entries()) {
+      relative.multiplyMatrices(rootInverse, label.matrixWorld);
+      const expected = Array.from(relative.elements, Math.fround);
+      assert.deepEqual(
+        [expected[3], expected[7], expected[11], expected[15]],
+        [0, 0, 0, 1],
+        `${stage}: the root-relative matrix of text ${index} is affine, exactly`,
+      );
+      assert.ok(Object.is(expected[3], 0), `${stage}: the slot the flags take is a positive zero in the matrix`);
+      expected[3] = flags[index];
+      assert.deepEqual(
+        Array.from(table.array.subarray(rows[index] * 16, rows[index] * 16 + 16)),
+        expected,
+        `${stage}: row of text ${index}`,
+      );
+    }
+    const cast = flags.some((pair) => (pair & 1) !== 0);
+    const receive = flags.some((pair) => (pair & 2) !== 0);
+    assert.deepEqual([draw.castShadow, draw.receiveShadow], [cast, receive], `${stage}: the draw states the union`);
+  };
+  /** The pending upload ranges of the table, which nothing clears here: no host renders. */
+  const pendingRanges = () => table.updateRanges.map(({ start: offset, count }) => [offset, count]);
+
+  assertRows([0, 0, 0, 0, 0], 'no flag stated: every row is the bits of its matrix alone');
+
+  moving.castShadow = true;
+  stretched.receiveShadow = true;
+  mirrored.castShadow = true;
+  mirrored.receiveShadow = true;
+  nested.castShadow = true;
+  assertRows([0, 1, 2, 3, 1], 'flags on rotated, stretched, mirrored and nested texts');
+
+  // Move a casting text: its flags stay with its row.
+  table.clearUpdateRanges();
+  let version = table.version;
+  moving.position.set(11, -4, 2);
+  moving.rotation.z = -1.1;
+  assertRows([0, 1, 2, 3, 1], 'a casting text moved');
+  assert.deepEqual(pendingRanges(), [[rows[1] * 16, 16]], 'a move uploads that row and no other');
+  assert.ok(table.version > version, 'a move marks the table for upload');
+
+  // Toggle a flag under a still matrix: the row is uploaded although no matrix changed.
+  table.clearUpdateRanges();
+  version = table.version;
+  stretched.castShadow = true;
+  assertRows([0, 1, 3, 3, 1], 'a flag set on a still text');
+  assert.deepEqual(pendingRanges(), [[rows[2] * 16, 16]], 'a flag change alone uploads that row, as one range');
+  assert.ok(table.version > version, 'a flag change alone marks the table for upload');
+
+  // An unchanged frame uploads nothing.
+  table.clearUpdateRanges();
+  version = table.version;
+  assertRows([0, 1, 3, 3, 1], 'an unchanged frame');
+  assert.deepEqual(pendingRanges(), [], 'an unchanged frame offers no range');
+  assert.equal(table.version, version, 'an unchanged frame leaves the table clean');
+
+  // Toggle flags on texts as they move, the parent of one included: one range per row.
+  for (let frame = 0; frame < 4; frame += 1) {
+    table.clearUpdateRanges();
+    moving.position.x += 3;
+    moving.castShadow = frame % 2 === 1;
+    moving.receiveShadow = frame % 2 === 0;
+    parent.rotation.y += 0.25;
+    parent.scale.x *= -1;
+    nested.castShadow = frame % 2 === 0;
+    mirrored.scale.y *= -1;
+    assertRows([0, frame % 2 === 0 ? 2 : 1, 3, 3, frame % 2 === 0 ? 1 : 0], `moving and toggling, frame ${frame}`);
+    assert.deepEqual(
+      pendingRanges().sort(([left], [right]) => left - right),
+      [rows[1], rows[3], rows[4]].sort((left, right) => left - right).map((row) => [row * 16, 16]),
+      `frame ${frame}: each changed row is one range, whether its matrix, its flags or both changed`,
+    );
+  }
+
+  // A hidden text keeps its flags in a row that is otherwise the zero matrix, and adds nothing to the draw's bound.
+  const bound = draw.boundingSphere.clone();
+  still.castShadow = true;
+  still.visible = false;
+  scene.updateMatrixWorld(true);
+  const hidden = Array.from(table.array.subarray(rows[0] * 16, rows[0] * 16 + 16));
+  assert.deepEqual(
+    hidden,
+    [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'a hidden caster: zero matrix, flags kept',
+  );
+  still.castShadow = false;
+  scene.updateMatrixWorld(true);
+  const hiddenPlain = draw.boundingSphere.clone();
+  still.castShadow = true;
+  scene.updateMatrixWorld(true);
+  assert.ok(draw.boundingSphere.equals(hiddenPlain), 'the flags of a hidden row do not make it a placed one');
+  still.visible = true;
+  still.castShadow = false;
+  assertRows([0, 1, 3, 3, 0], 'shown again and cleared');
+  assert.ok(draw.boundingSphere.equals(bound), 'the bound returns with the text');
+
+  for (const label of labels) {
+    label.castShadow = false;
+    label.receiveShadow = false;
+  }
+  assertRows([0, 0, 0, 0, 0], 'every flag cleared: the rows are the bits of their matrices again');
 });
 
 test('direct transform draws and split copies carry the shadow flags of their one Text', async (t) => {

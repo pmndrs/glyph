@@ -76,11 +76,12 @@ export interface PreparedTransformUpdate {
 }
 
 export interface PreparedTransforms {
-  /** Transform identities whose table rows are replaced, parallel to sixteen `values` each. */
+  /**
+   * Transform identities whose table rows are replaced, parallel to sixteen `values` each: the matrix, with the
+   * shadow flags of the row's text in the component the table keeps them in.
+   */
   readonly rows: readonly number[];
   readonly values: Float32Array;
-  /** The shadow flags of each row's text, parallel to `rows`; absent while the owner states none. */
-  readonly shadows: readonly number[] | undefined;
   readonly direct: readonly PreparedTransformUpdate[];
 }
 

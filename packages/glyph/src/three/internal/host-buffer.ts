@@ -109,31 +109,28 @@ export function threeCodecAttributeName(id: ThreeBufferBindingId): ThreeCodecAtt
 }
 
 /**
- * The table every indexed draw reads by each record's transform identity, as `vec4` records: the four columns of
- * every transform's matrix, then, after the last matrix, one record per transform whose `x` holds the shadow flags of
- * its text. The flags share the matrices' buffer because a material's vertex stage has no storage binding to spare:
- * an MSDF draw with a caller's material already binds the eight WebGPU guarantees.
+ * The table every indexed draw reads by each record's transform identity: one row of four `vec4` records per
+ * transform, the columns of its matrix. The matrix is an affine map, whose first column ends in a zero, so that
+ * component holds the shadow flags of the transform's text instead, and a reader that needs the whole matrix puts
+ * the zero back. The flags are zero, the bits the matrix has there, until a text states one. They sit in a row the
+ * draws already read because a material's vertex stage has no storage binding to spare for a table of their own: an
+ * MSDF draw with a caller's material already binds the eight WebGPU guarantees.
  */
 export function transformAttribute(capacity: number): THREE.StorageInstancedBufferAttribute {
-  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(capacity * TRANSFORM_RECORDS * 4), 4);
+  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(capacity * 16), 4);
   // Three's common attribute manager uploads DynamicDrawUsage on every render call, regardless of version.
   // Retained storage uses explicit dirty/version markers so shared draws upload each change once on either backend.
   attribute.setUsage(THREE.StreamDrawUsage);
   return attribute;
 }
 
-/** `vec4` records one transform takes in its table: four matrix columns and one of shadow flags. */
-const TRANSFORM_RECORDS = 5;
-
 /** How many transform identities a transform table has rows for. */
 export function transformCapacity(table: THREE.StorageInstancedBufferAttribute): number {
-  return table.count / TRANSFORM_RECORDS;
+  return table.count / 4;
 }
 
-/** The array offset of one transform's shadow flags in its transform table. */
-export function shadowFlagOffset(table: THREE.StorageInstancedBufferAttribute, transformId: number): number {
-  return (transformCapacity(table) * 4 + transformId) * 4;
-}
+/** The component of a transform's row that holds its text's shadow flags: the fourth of the first column. */
+export const SHADOW_FLAGS_COMPONENT = 3;
 
 export function includeMutationRange(upload: StagedBufferUpload, byteOffset: number, byteLength: number): void {
   if (byteLength === 0) return;

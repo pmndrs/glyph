@@ -4,9 +4,8 @@ import type { LayoutPoint } from '../layout.js';
 import {
   foldUpdateRanges,
   invalidateStorageTexture,
-  shadowFlagOffset,
+  SHADOW_FLAGS_COMPONENT,
   storageTexture,
-  transformCapacity,
 } from './internal/host-buffer.js';
 import { setDrawShadowFlags } from './internal/shadow-flags.js';
 import { visibleBelowRoot } from './internal/scene-tree.js';
@@ -63,28 +62,25 @@ export class ThreeTransformSynchronizer {
       let transformChanged = false;
       let shadowsChanged = false;
       const shadows = shadowFlags === undefined ? undefined : shadowFlags(object);
-      if (indexed && shadows !== undefined) {
-        const offset = shadowFlagOffset(attribute, transformId);
-        if (target[offset] !== shadows) {
-          target[offset] = shadows;
-          if (!textureBacked) attribute.addUpdateRange(offset, 4);
-          indexedChanged += 1;
+      if (indexed) {
+        // The row's flags share its upload: a flag that changes under a still matrix writes the row as a move does.
+        const offset = transformId * 16;
+        const flags = shadows ?? 0;
+        if (target[offset + SHADOW_FLAGS_COMPONENT] !== flags) {
           shadowsChanged = true;
           this.indexedShadowsChanged = true;
         }
-      }
-      if (indexed) {
-        const offset = transformId * 16;
         if (visible) {
-          if (!matrixEquals(target, offset, this.#relativeTransform.elements)) {
+          if (shadowsChanged || !matrixEquals(target, offset, this.#relativeTransform.elements)) {
             target.set(this.#relativeTransform.elements, offset);
             transformChanged = true;
           }
-        } else if (!zeroMatrixEquals(target, offset)) {
+        } else if (shadowsChanged || !zeroMatrixEquals(target, offset)) {
           target.fill(0, offset, offset + 16);
           transformChanged = true;
         }
         if (transformChanged) {
+          target[offset + SHADOW_FLAGS_COMPONENT] = flags;
           if (!textureBacked) attribute.addUpdateRange(offset, 16);
           indexedChanged += 1;
         }
@@ -113,10 +109,9 @@ export class ThreeTransformSynchronizer {
     if (changedTransforms === 0) return 0;
     if (indexedChanged !== 0) {
       attribute.needsUpdate = true;
-      // One synchronization records at most two ranges per row, its matrix and its shadow flags. More than that means
-      // the host is not uploading (the draws are not rendered), so the pending ranges collapse to their envelope
-      // instead of growing every frame.
-      if (!invalidateStorageTexture(attribute) && attribute.updateRanges.length > 2 * transformCapacity(attribute)) {
+      // One synchronization records at most one range per row. More than that means the host is not uploading (the
+      // draws are not rendered), so the pending ranges collapse to their envelope instead of growing every frame.
+      if (!invalidateStorageTexture(attribute) && attribute.updateRanges.length > target.length / 16) {
         foldUpdateRanges(attribute);
       }
     }
@@ -124,16 +119,18 @@ export class ThreeTransformSynchronizer {
   }
 }
 
+/** Whether a row holds `matrix`, apart from the component that holds its shadow flags. */
 function matrixEquals(target: Float32Array, offset: number, matrix: readonly number[]): boolean {
   for (let index = 0; index < 16; index += 1) {
-    if (target[offset + index] !== Math.fround(matrix[index]!)) return false;
+    if (index !== SHADOW_FLAGS_COMPONENT && target[offset + index] !== Math.fround(matrix[index]!)) return false;
   }
   return true;
 }
 
+/** Whether a row is the hidden encoding: zero apart from the component that holds its shadow flags. */
 function zeroMatrixEquals(target: Float32Array, offset: number): boolean {
   for (let index = 0; index < 16; index += 1) {
-    if (target[offset + index] !== 0) return false;
+    if (index !== SHADOW_FLAGS_COMPONENT && target[offset + index] !== 0) return false;
   }
   return true;
 }
