@@ -122,7 +122,8 @@ glyph.shape();
 handle.draw(pass, { width: canvas.clientWidth, height: canvas.clientHeight });
 ```
 
-See the [TypeGPU hello world](apps/typegpu-hello-world/README.md) example for more details.
+See the [TypeGPU hello world](apps/typegpu-hello-world/README.md) example for more details, and the
+[TypeGPU feature tour](apps/typegpu-feature-tour/README.md) for layout, effects, scripts, editing and per-glyph shaders.
 
 ## PixiJS 3D
 
@@ -156,6 +157,9 @@ default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for a
 TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
 draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
 3D's own sort.
+
+The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
+scripts, editing and a per-glyph shader bit on both backends.
 
 With [`@pixi/react`](https://react.pixijs.io) 9, `@pmndrs/glyph/pixi3d/react` is the same text as a component:
 

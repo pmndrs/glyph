@@ -1,0 +1,25 @@
+{
+  "name": "@pmndrs/glyph-pixi3d-feature-tour",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port ${PORT:-5175}",
+    "build": "vite build",
+    "check": "tsc --noEmit && oxfmt --check src scripts index.html package.json tsconfig.json vite.config.ts README.md && vite build",
+    "test": "node scripts/live-check.mts"
+  },
+  "dependencies": {
+    "@pixi/3d": "catalog:pixi3d",
+    "@pmndrs/glyph": "workspace:*",
+    "@pmndrs/glyph-feature-tour-shared": "workspace:*",
+    "pixi.js": "catalog:pixi3d"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "oxfmt": "0.35.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitexec": "0.1.17"
+  }
+}

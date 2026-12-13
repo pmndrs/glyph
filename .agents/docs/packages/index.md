@@ -5,6 +5,9 @@
 - [`@pmndrs/glyph-examples`](examples.md) — paired imperative Three.js and R3F examples over shared assets.
 
 - [`@pmndrs/glyph-typegpu-hello-world`](typegpu-hello-world.md) — editable text using the high-level TypeGPU integration.
+- [`@pmndrs/glyph-feature-tour-shared`](feature-tour-shared.md) — content, editor, checks and fonts shared by the two feature tours.
+- [`@pmndrs/glyph-pixi3d-feature-tour`](pixi3d-feature-tour.md) — twelve-panel tour of the PixiJS 3D integration on WebGPU and WebGL2.
+- [`@pmndrs/glyph-typegpu-feature-tour`](typegpu-feature-tour.md) — ten-panel tour of the TypeGPU integration.
 - [`@pmndrs/glyph-tres-playground`](tres-playground.md) — Vue adapter playground rendering every raster format inside a TresJS canvas.
 
 Repository validation requires exactly one concept per workspace package. Freshness is attested by contributors and verified after merge rather than stored in the concept; see [attested docs intent](../planning/decisions/attested-docs-intent.md).
