@@ -1069,21 +1069,36 @@ oracle must see the dropped glyphs. Its R3F lane drives the same oracle through 
 `@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
 siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
 on a fresh renderer, in both transform modes.
-Text casts into Three's shadow maps through Three's own `castShadow`, off by default as on any `Object3D`: set on a
-`Text`, or on a `TextGroup` enclosing it, it is resolved with the text's material, pixel snapping and render order
-into `ThreeMaterialBinding.castShadow`, which is part of the binding's identity, so text that casts never shares a
-draw with text that does not and the flag is written to exactly the meshes that draw it. A mixed batch therefore
-costs one more draw per material binding. `Text` and `TextGroup` compare the flag in their per-frame matrix visit, as
-they do `renderOrder`; nothing else runs for text that does not cast. Three's shadow pass draws a caster with the
-caster's `positionNode` and no blending, so every built-in Bitmap, MSDF, Slug and decoration material carries a
-`maskShadowNode` that keeps fragments whose final opacity is at least 0.5; the node is compiled only by a shadow pass
-that draws the material. The shadow is therefore the ink, including an MSDF outline or 2D drop shadow at that
-opacity, and fill below half opacity casts nothing. A caller material that sets neither `maskShadowNode` nor
-`maskNode` gets the same mask from its technique's `shader.opacity`, and its `positionNode` moves the shadow with the
-glyphs; a material whose own opacity should shape the shadow sets `maskShadowNode`. External raster programs own
-their material and get no mask. `split()` copies keep the flag their `Text` had when split; `castShadow` on a
-`Glyphs` or `Decorations` is not observed. Text materials are unlit and do not receive shadows.
-`benchmark:text-shadow` proves the shape on both backends.
+Text casts into and is lit through Three's shadow maps by Three's own `castShadow` and `receiveShadow`, both off by
+default as on any `Object3D`. A text has a flag when it, or a `TextGroup` enclosing it, sets it: the flags are plain
+booleans, so a group adds to what its texts state and a text cannot opt out of its group
+([decision](../planning/decisions/three-text-shadow-flags.md)). The pair is resolved with the text's material, pixel
+snapping and render order into the identity of its material binding and kept in an internal table beside the batch
+scope (`ThreeMaterialBinding` has no shadow field), so texts that differ in either flag never share a draw and the
+flags are written to exactly the meshes that draw them: Three reads both from the mesh it submits, and compiles a lit
+material's shadow sampling only for a mesh that receives. A mixed batch therefore costs one more draw per material
+binding per distinct pair. `Text` and `TextGroup` compare the pair in their per-frame matrix visit, as they do
+`renderOrder`; nothing else runs for text that neither casts nor receives.
+Three's shadow pass draws a caster with the caster's `positionNode` and no blending, so every built-in Bitmap, MSDF,
+Slug and decoration material carries a `maskShadowNode`, compiled only by a shadow pass that draws the material. A
+shadow map holds one depth per texel, so a fragment casts or does not, by two separate tests: a layer of ink covers
+at least half of the fragment, and that layer's paint alpha (style opacity included) is at least 0.5. Opacity
+therefore never changes the outline of the shadow: a text at 0.5 casts the shadow it casts at 1, and at 0.49 none.
+The layers are the fill and the MSDF outline; the 2D drop shadow of `style.shadow` does not cast. A caller material
+that sets neither `maskShadowNode` nor `maskNode` gets the same shape, moved by its `positionNode`, and casts while
+the `opacityNode` it draws with is at least half of that coverage, so a material that fades `shader.opacity` stops
+casting below half; one without an `opacityNode` casts the technique's ink. Shadows proportional to opacity are not
+implemented. External raster programs own their material and get no mask.
+Three copies `transparent` from a caster to its shadow material and draws a transparent double-sided material twice,
+so each draw mesh raises `forceSinglePass` on the shadow material in `onBeforeShadow` and clears it in
+`onAfterShadow` (Three creates that material with the flag clear and never sets it; the hooks and the check exist in
+three 0.185.0 to 0.187.0): a shadow pass draws each casting mesh once per light face that sees it, with culling off,
+and text lit from behind still casts.
+Built-in text materials are unlit, so `receiveShadow` changes nothing for them; a lit caller material on a receiving
+text is darkened by other objects' shadows. Under a variance shadow map Three also draws receivers into the map.
+`split()` copies keep the flags their `Text` had when split; `castShadow` and `receiveShadow` on a `Glyphs` or
+`Decorations` are not observed. React and Vue pass both properties through to the `Text` and `TextGroup` objects.
+`benchmark:text-shadow` proves the shape, the draw count and the receive on both backends.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,
