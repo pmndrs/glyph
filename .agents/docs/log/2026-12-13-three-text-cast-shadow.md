@@ -12,11 +12,13 @@ never reached the meshes that draw it, and forcing `castShadow` onto those meshe
 Three's shadow pass draws a caster with its `positionNode` and no blending, and nothing discarded the fragments
 outside the glyph.
 
-Change: `castShadow` and `receiveShadow` on a `Text`, or on a `TextGroup` enclosing it, are resolved into the identity
-of the text's material binding and written to the draws of that binding, so texts that differ in either flag never
-share a draw. The pair is kept in an internal table; no exported type changed
+Change: `castShadow` and `receiveShadow` on a `Text`, or on a `TextGroup` enclosing it, are per-text data beside the
+text's transform and no part of any batching identity, so they never decide a draw; no exported type changed
 ([decision](../planning/decisions/three-text-shadow-flags.md), which also records that a group adds to what its
-texts state). Every built-in Bitmap, MSDF, Slug and decoration material sets `maskShadowNode`: a fragment casts where
+texts state). In indexed transform mode the pair is a fifth `vec4` record per transform at the end of the transform
+table, each draw mesh states the union of the pairs of the texts it draws, and the material selects per glyph: the
+shadow mask also requires that the glyph's text casts (or receives, under a variance map), and
+`receivedShadowNode` shades only a text that receives. A direct-mode draw is one text and states its pair. Every built-in Bitmap, MSDF, Slug and decoration material sets `maskShadowNode`: a fragment casts where
 fill or outline covers at least half of it and that layer's paint alpha is at least 0.5, tested separately, so
 opacity never changes the outline of the shadow, and the 2D drop shadow does not cast. A caller material that sets
 neither `maskShadowNode` nor `maskNode` gets the same shape and casts while its `opacityNode` is at least half of
@@ -25,14 +27,33 @@ caster is drawn once per light face instead of twice. The defaults are unchanged
 `maskShadowNode`, `onBeforeShadow`, `onAfterShadow`, the `forceSinglePass` check and the `receiveShadow` reads were
 checked in the published 0.185.0, 0.186.0 and 0.187.0 sources.
 
-Cost when nothing casts: one comparison of two flags per `Text` and `TextGroup` in the per-frame matrix visit, and
-mask nodes per material that no pass compiles. The concatenated `dist/three` modules grow from 46,550 to 47,274 gzip bytes (`gzip -9`). With 400 MSDF texts in direct transform mode on Chromium 149 (three 0.187.0,
+The first version of this branch resolved the pair into the identity of the text's material binding instead. The
+ordered plan emits one draw per run of adjacent records with one binding, so casters interleaved with non-casters
+split the draws at every change: 200 labels (100 MSDF and 100 Slug in alternating rows of ten, indexed mode, one
+directional shadow light, a wall and a box) drew 5 calls a frame with no caster, 7 with every label casting and 139
+with every other one. With the flags out of the identity the same scene draws 5, 7 and 7; the first row casting 6
+(was 7), one MSDF and one Slug label 7 (was 9), and 5 again with the flags cleared. The whole `renderer.render()`
+call with every other label casting takes a median 0.12 ms where it took 0.36 ms (three page loads of 600 calls
+each, WebGPU, 1600 by 1200, Chromium 149; no caster and every caster measure 0.13 and 0.12 to 0.13 ms in both
+builds). The 90th percentile is not comparable: it is 0.6 to 0.8 ms in every pattern of both builds except the
+139-draw one, 0.42 to 0.48 ms. Measured in one page after other patterns, both builds render the same 5 draws in
+0.5 ms instead of 0.1 ms; that was not investigated.
+
+Cost when nothing casts: one comparison of two flags per `Text` and `TextGroup` in the per-frame matrix visit, 16
+more bytes per row of the transform table, and mask nodes per material that no pass compiles. The concatenated
+`dist/three` modules grow from 46,550 to 48,110 gzip bytes (`gzip -9`). With 400 MSDF texts in direct transform mode on Chromium 149 (three 0.187.0,
 WebGPU, 1280 by 720, median of 200 `renderer.render()` calls): 401 draws and 1.4 ms when nothing casts, 801 draws and
 2.2 ms when every text casts, and 1,201 draws and 3.1 ms with Three's default two shadow draws per caster. WebGL2
-measured 1.5, 2.2 and 3.1 ms. The same texts in indexed mode are one draw: 2, 3 and 4 draws at 0.3 ms each.
+measured 1.5, 2.2 and 3.1 ms. The same texts in indexed mode are one draw: 2, 3 and 4 draws at 0.3 ms each. These
+were measured with the flags in the binding identity and not repeated.
 
-Checked on Chromium 149 with three 0.187.0: [`benchmark:text-shadow`](../packages/benchmarks.md) passes 152 cases
-(Bitmap, MSDF, Slug; TSL and TypeGPU shaders; WebGPU and WebGL2). The darkened wall pixels overlap the text's own
+Checked on Chromium 149 with three 0.187.0: [`benchmark:text-shadow`](../packages/benchmarks.md) passes 188 cases
+(Bitmap, MSDF, Slug; TSL and TypeGPU shaders; WebGPU and WebGL2): the 152 of the first version, each indexed caster
+now one draw call cheaper, and 36 for texts that share a draw. In a row of five texts in one draw, every other one
+casting darkens no wall pixel in the columns of the two between them, one casting alone darkens only its column,
+the row is one draw mesh in every frame and the frame's draw calls return when the flags clear; the same row over
+two formats is two draw meshes, of which only the one holding a single caster reaches the shadow pass; and under a
+lit caller material only the receivers' ink goes dark. The darkened wall pixels overlap the text's own
 coverage, moved to where the light projects it, by 0.93 to 0.99 under the directional light, variance map included,
 and agree within a pixel under the spot and point lights. Opacity 0.6 and 0.5 darken exactly the pixels the opaque
 text darkens and 0.49 none; a material at a tenth of its opacity darkens none; the outline casts a ring, an underline casts with its text and the drop shadow casts nothing; the shadow passes draw each casting mesh once per light face (one or two faces of the point light's cube, by where the text stands);
@@ -41,11 +62,16 @@ while its text has `receiveShadow`. The negative control, a material whose shado
 by 0.30 to 0.40 and is rejected in all 12 runs. Run against the source before these fixes, the same probe reported
 two shadow draws per face in every case, 76 and 105 changed pixels at opacity 0.6 and 0.5, a full shadow from the
 faded material, an overlap of 0.57 with the drop shadow, and no darkening on receive.
-`tests/integration/three-v1.test.mjs` holds the draw split for both flags and their round trip. `<Text castShadow
+`tests/integration/three-v1.test.mjs` holds that the draws of 20 interleaved Bitmap and Slug texts are the same
+objects with the same ranges through interleaved, single and full casters and receivers, mixed pairs and three
+toggle rounds, that each record reads its own text's pair, that a `TextGroup` adds to the texts it encloses, and
+that direct draws and `split()` copies carry their one text's pair. `<Text castShadow
 receiveShadow>` and `<TextGroup castShadow>` were mounted once through `@pmndrs/glyph/react` (R3F) and
 `@pmndrs/glyph/vue` (Tres) in Chromium, and the flags reached the draw meshes in both.
 
 Not covered: `castShadow` or `receiveShadow` set on a `Glyphs` or `Decorations` after `split()` is not observed (the
 copies keep their `Text`'s flags); a text that both casts and receives and browsers other than Chromium were not run; three 0.185.0 and 0.186.0 were read, not run; shadows proportional to opacity and a
-built-in lit material are not implemented; external raster programs get no mask. PixiJS 3D text still does not cast:
+built-in lit material are not implemented; external raster programs get no coverage mask, and their per-text
+selection in a shared draw was not run on a GPU; the non-casting glyphs of a draw that holds a caster are rasterized
+in the shadow pass and discarded there, which was not timed for a large draw with one caster. PixiJS 3D text still does not cast:
 `@pixi/3d` 0.1.0 draws its shadow pass without material bits.

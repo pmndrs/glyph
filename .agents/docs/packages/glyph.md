@@ -1072,13 +1072,24 @@ on a fresh renderer, in both transform modes.
 Text casts into and is lit through Three's shadow maps by Three's own `castShadow` and `receiveShadow`, both off by
 default as on any `Object3D`. A text has a flag when it, or a `TextGroup` enclosing it, sets it: the flags are plain
 booleans, so a group adds to what its texts state and a text cannot opt out of its group
-([decision](../planning/decisions/three-text-shadow-flags.md)). The pair is resolved with the text's material, pixel
-snapping and render order into the identity of its material binding and kept in an internal table beside the batch
-scope (`ThreeMaterialBinding` has no shadow field), so texts that differ in either flag never share a draw and the
-flags are written to exactly the meshes that draw them: Three reads both from the mesh it submits, and compiles a lit
-material's shadow sampling only for a mesh that receives. A mixed batch therefore costs one more draw per material
-binding per distinct pair. `Text` and `TextGroup` compare the pair in their per-frame matrix visit, as they do
-`renderOrder`; nothing else runs for text that neither casts nor receives.
+([decision](../planning/decisions/three-text-shadow-flags.md)). The flags are no part of a material binding or of any
+other batching identity, so they never decide a draw: the main pass draws a scene in the draws it has with every flag
+clear, whichever texts cast or receive. They were part of the binding's identity at first, and since the ordered plan
+emits one draw per run of adjacent records with one binding (material is a draw key, not a storage key,
+`config/codec.ts`), 200 labels of which every other one cast took 139 draws instead of 9.
+Each text's pair is instead data beside its transform. In indexed transform mode the transform table has a fifth
+`vec4` record per transform, after the last matrix, whose `x` holds the pair (the same buffer, because an MSDF draw
+with a caller's material already binds the eight storage buffers a WebGPU vertex stage is guaranteed). A draw mesh
+states the union of the pairs of the texts whose records it draws, since Three reads both flags from the mesh it
+submits and compiles a lit material's shadow sampling only for a mesh that receives, and the material selects per
+glyph: its `maskShadowNode` also requires that the glyph's text casts (casts or receives, under a variance map, where
+Three draws receivers too), and its `receivedShadowNode` leaves the light of a text that does not receive
+unshadowed. A direct-mode draw places one text and states exactly that text's pair. The shadow passes therefore add
+one draw per light face for each draw mesh that holds a caster, and non-casting glyphs of such a mesh are rasterized
+there and discarded. Changing a flag is a transform synchronization, not a publication: one table record and a scan
+of the transform indices of the indexed draws. `Text` and `TextGroup` compare the pair in their per-frame matrix
+visit, as they do `renderOrder`; until a text or group of a root first states a flag, the renderer writes no pair and
+scans nothing, and the only cost is the fifth record: 16 bytes per row of the transform table.
 Three's shadow pass draws a caster with the caster's `positionNode` and no blending, so every built-in Bitmap, MSDF,
 Slug and decoration material carries a `maskShadowNode`, compiled only by a shadow pass that draws the material. A
 shadow map holds one depth per texel, so a fragment casts or does not, by two separate tests: a layer of ink covers
@@ -1088,7 +1099,8 @@ The layers are the fill and the MSDF outline; the 2D drop shadow of `style.shado
 that sets neither `maskShadowNode` nor `maskNode` gets the same shape, moved by its `positionNode`, and casts while
 the `opacityNode` it draws with is at least half of that coverage, so a material that fades `shader.opacity` stops
 casting below half; one without an `opacityNode` casts the technique's ink. Shadows proportional to opacity are not
-implemented. External raster programs own their material and get no mask.
+implemented. External raster programs own their material and get no coverage mask: in a shared draw only the
+per-text selection is added, so their casting texts cast whole quads.
 Three copies `transparent` from a caster to its shadow material and draws a transparent double-sided material twice,
 so each draw mesh raises `forceSinglePass` on the shadow material in `onBeforeShadow` and clears it in
 `onAfterShadow` (Three creates that material with the flag clear and never sets it; the hooks and the check exist in
@@ -1098,7 +1110,8 @@ Built-in text materials are unlit, so `receiveShadow` changes nothing for them; 
 text is darkened by other objects' shadows. Under a variance shadow map Three also draws receivers into the map.
 `split()` copies keep the flags their `Text` had when split; `castShadow` and `receiveShadow` on a `Glyphs` or
 `Decorations` are not observed. React and Vue pass both properties through to the `Text` and `TextGroup` objects.
-`benchmark:text-shadow` proves the shape, the draw count and the receive on both backends.
+`benchmark:text-shadow` proves the shape, the draw count, the receive, and that texts sharing a draw keep it while
+only the flagged ones cast or are shaded, on both backends.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,
