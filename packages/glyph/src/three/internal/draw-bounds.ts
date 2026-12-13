@@ -153,6 +153,35 @@ export class GlyphDraw extends THREE.Mesh {
     return this.#bounds?.sphere(this);
   }
 
+  /**
+   * Three copies `transparent` from a caster to its shadow material and then draws a transparent double-sided
+   * material twice, back faces and then front faces. Text quads are coplanar, so one pass with culling off writes
+   * the same depths in half the draws and still casts when lit from behind. The flag is read from the shadow
+   * material Three hands every caster, so it is raised for this draw alone.
+   */
+  override onBeforeShadow(
+    _renderer: unknown,
+    _scene: unknown,
+    _camera: unknown,
+    _shadowCamera: unknown,
+    _geometry: unknown,
+    depthMaterial: THREE.Material,
+  ): void {
+    depthMaterial.forceSinglePass = true;
+  }
+
+  /** Three creates its shadow materials with the flag clear and never sets it, so clearing it restores them. */
+  override onAfterShadow(
+    _renderer: unknown,
+    _scene: unknown,
+    _camera: unknown,
+    _shadowCamera: unknown,
+    _geometry: unknown,
+    depthMaterial: THREE.Material,
+  ): void {
+    depthMaterial.forceSinglePass = false;
+  }
+
   /** A clone draws the same records from the same geometry, so it keeps the bound or stays unculled with it. */
   override copy(source: this, recursive?: boolean): this {
     super.copy(source, recursive);
