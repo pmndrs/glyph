@@ -15,6 +15,7 @@ import { createSlugPage, registerSlugPageUse } from './slug-residency.js';
 import { registerMsdfAtlasUse, registerMsdfEffectVariants } from './msdf-draws.js';
 import type { TslMsdfEffects } from '../../shaders/tsl/index.js';
 import type { SnappedDecorationPoints } from '../../shaders/tsl/bitmap-shader.js';
+import { perGlyph } from '../../shaders/shared/msdf-quad-tsl.js';
 import { atlasTextureArray } from './portable-resource.js';
 import type { ThreeRootContext, ThreeTextMaterialContextMap } from '../material.js';
 import type { ThreeRasterProgramBuffer } from '../raster-program.js';
@@ -51,6 +52,13 @@ interface RawMaterialNodes {
     | Readonly<{ index: THREE.Node<'uint'>; origin: THREE.Node<'vec2'> }>
     | Readonly<{ span: THREE.Node<'float'>; origin: THREE.Node<'vec2'> }>
     | undefined;
+  /** The layers of the draw that cast a shadow: fill and outline, never the 2D drop shadow. */
+  readonly ink: readonly InkLayer[];
+}
+/** One layer of ink: how much of the fragment it covers, and the alpha it is painted with, each without the other. */
+interface InkLayer {
+  readonly coverage: THREE.Node<'float'>;
+  readonly alpha: THREE.Node<'float'>;
 }
 /**
  * The lane behind a caller material's `glyphIndex` and `glyphOrigin`: origin x and y, then the index. A decoration
@@ -161,7 +169,13 @@ export class ThreeMaterialRealizer {
           return created;
         },
       },
-      { paragraph: shader.position, draw: position, glyph: decorationInfo(info, instance) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: decorationInfo(info, instance),
+        // A decoration rectangle is solid: its opacity is its paint alpha.
+        ink: [{ coverage: TSL.float(1), alpha: shader.opacity }],
+      },
     );
     this.#retain(key, material, undefined, lanes, transform.kind, shape);
     return material;
@@ -207,13 +221,14 @@ export class ThreeMaterialRealizer {
     const instance = runInstance();
     const placementOffset = this.#placementOffset(instance, placement);
     const texture = this.#bitmapPages(resource.binding, atlas);
+    const color = storageVec4(part.color, instance);
     const shader = this.#coordinator.shaders.bitmapShader(
       {
         origin: storageVec2(part.origin, instance).add(placementOffset),
         size: storageVec2(part.size, instance),
         uvOrigin: storageVec2(part.uvOrigin, instance),
         uvSize: storageVec2(part.uvSize, instance),
-        color: storageVec4(part.color, instance),
+        color,
         pageIndex: storageUint(part.page, instance),
       },
       { page: texture },
@@ -229,7 +244,12 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => bitmapMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: glyphInfo(info, instance, placementOffset),
+        ink: [{ coverage: shader.coverage, alpha: color.a }],
+      },
     );
     this.#retain(key, material, resource, lanes, transform.kind, shape);
     return material;
@@ -300,9 +320,16 @@ export class ThreeMaterialRealizer {
         effects,
         singleChannel: atlas.singleChannel,
       });
-      return { shader, position: place(shader.position) };
+      const ink: InkLayer[] = [{ coverage: shader.fillCoverage, alpha: instanceNodes.fillColor.a }];
+      if (effects.outline) {
+        // The outline's alpha is the top byte of its packed color, as the technique's `effectColor` lane packs it.
+        // Read here, not through a shader library's decoder: this module serves both shader sets.
+        const outlineAlpha = TSL.float(instanceNodes.effectColor.x.shiftRight(TSL.uint(24))).mul(1 / 255);
+        ink.push({ coverage: shader.outlineCoverage, alpha: perGlyph(outlineAlpha) });
+      }
+      return { shader, position: place(shader.position), ink };
     };
-    const { shader, position } = graph({ outline: true, shadow: true });
+    const { shader, position, ink } = graph({ outline: true, shadow: true });
     const material = this.#createMaterial(
       selection,
       {
@@ -312,14 +339,14 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset), ink },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
     if (selection?.material === undefined) {
       registerMsdfEffectVariants(material, (effects) => {
         const variant = graph(effects);
-        return coverageMaterial(variant.shader, variant.position);
+        return castInk(coverageMaterial(variant.shader, variant.position), variant.ink);
       });
     }
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -367,6 +394,7 @@ export class ThreeMaterialRealizer {
     const viewport = TSL.uniform(new THREE.Vector2(1, 1)).onRenderUpdate(({ renderer }, self) =>
       renderer?.getDrawingBufferSize(self.value),
     );
+    const color = TSL.varying(storageVec4(part.color, instance));
     const shader = this.#coordinator.shaders.slugShader(
       {
         origin: rect.xy.add(placementOffset),
@@ -374,7 +402,7 @@ export class ThreeMaterialRealizer {
         emOrigin: row.quad.xy,
         emSize,
         bandTransform: TSL.varying(row.band),
-        color: TSL.varying(storageVec4(part.color, instance)),
+        color,
         inverseScale,
         curveBaseTexel: starts.x,
         horizontalHeaderBase: starts.y,
@@ -396,7 +424,12 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: glyphInfo(info, instance, placementOffset),
+        ink: [{ coverage: shader.coverage, alpha: color.a }],
+      },
     );
     registerSlugPageUse(material, page);
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -652,7 +685,7 @@ export class ThreeMaterialRealizer {
     nodes: RawMaterialNodes,
   ): THREE.NodeMaterial {
     const factory = selection?.material;
-    if (factory === undefined) return this.#own(context.createDefaultMaterial());
+    if (factory === undefined) return this.#own(castInk(context.createDefaultMaterial(), nodes.ink));
     const positions = {
       paragraphPosition: stageNode(nodes.paragraph, 'vec3'),
       position: stageNode(nodes.draw, 'vec3'),
@@ -677,9 +710,12 @@ export class ThreeMaterialRealizer {
       );
     }
     const material = this.#own(created ?? context.createDefaultMaterial());
-    // A caller's material that states no shadow mask of its own casts its technique's ink from wherever it places it.
+    // A caller's material that states no shadow mask of its own casts its technique's ink from wherever it places it,
+    // while the opacity it draws that ink with is at least half.
     if (material.maskShadowNode === null && material.maskNode === null) {
-      material.maskShadowNode = inkShadowMask(context.shader.opacity);
+      // Upstream types `opacityNode` as an unparameterized `Node`; Three multiplies the drawn alpha by it as a float.
+      const drawn = material.opacityNode as THREE.Node<'float'> | null;
+      castInk(material, nodes.ink, drawn ?? undefined);
     }
     return material;
   }
@@ -954,12 +990,35 @@ function snappedDecorationPoints(
 }
 
 /**
- * What a text draw writes into a shadow map. Three's shadow pass draws a caster's quads with the caster's position
- * node and no blending, so without a mask every glyph casts its whole quad; this keeps the fragments at least half
- * covered by ink. The node is compiled only by a shadow pass that draws the material.
+ * Sets what a text draw writes into a shadow map. Three's shadow pass draws a caster's quads with the caster's
+ * position node and no blending, so without a mask every glyph casts its whole quad. A shadow map holds depth, not
+ * opacity, so each fragment either casts or does not, by two separate tests:
+ *
+ * - shape: a layer covers at least half of the fragment, whatever it is painted with, so opacity never thins or
+ *   fattens the outline of the shadow;
+ * - alpha: that layer's paint alpha is at least 0.5, so a layer casts whole or not at all.
+ *
+ * `drawn` is the opacity a caller's material draws with. It is compared with half of the covering layers'
+ * coverage, which is the same alpha test on what that material shows: `shader.opacity` scaled to a tenth casts
+ * nothing, and coverage cancels out of the comparison. The node is compiled only by a shadow pass that draws the
+ * material.
  */
-function inkShadowMask(opacity: THREE.Node<'float'>): THREE.Node<'bool'> {
-  return opacity.greaterThanEqual(0.5);
+function castInk<Material extends THREE.NodeMaterial>(
+  material: Material,
+  ink: readonly InkLayer[],
+  drawn?: THREE.Node<'float'>,
+): Material {
+  let mask: THREE.Node<'bool'> | undefined;
+  let coverage: THREE.Node<'float'> | undefined;
+  for (const layer of ink) {
+    const casts = layer.coverage.greaterThanEqual(0.5).and(layer.alpha.greaterThanEqual(0.5));
+    mask = mask === undefined ? casts : mask.or(casts);
+    coverage = coverage === undefined ? layer.coverage : coverage.add(layer.coverage);
+  }
+  if (mask !== undefined && coverage !== undefined) {
+    material.maskShadowNode = drawn === undefined ? mask : mask.and(drawn.greaterThanEqual(coverage.mul(0.5)));
+  }
+  return material;
 }
 
 function bitmapMaterial(
@@ -971,7 +1030,6 @@ function bitmapMaterial(
   material.vertexNode = shader.clipPosition;
   material.colorNode = shader.color;
   material.opacityNode = shader.opacity;
-  material.maskShadowNode = inkShadowMask(shader.opacity);
   return material;
 }
 
@@ -983,7 +1041,6 @@ function coverageMaterial(
   material.positionNode = position;
   material.colorNode = shader.color;
   material.opacityNode = shader.opacity;
-  material.maskShadowNode = inkShadowMask(shader.opacity);
   return material;
 }
 
