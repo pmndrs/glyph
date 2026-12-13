@@ -39,6 +39,13 @@ type TransformMode = 'direct' | 'indexed';
  * - `spot`, `point`: a perspective light, whose shadow is the ink scaled about the light.
  * - `vsm`: a variance shadow map.
  * - `receive`: a lit caller material on a Text with `receiveShadow`, under the shadow of another object.
+ * - `interleaved`: five texts in a row that share one draw, of which every other one casts, then one alone, then
+ *   every other one again. The draw stays one, the shadow passes draw it once, and only the casters' columns of the
+ *   wall go dark.
+ * - `mixed`: the same row over two raster formats in alternation, so two draws, each holding a caster between
+ *   non-casters; one caster alone then reaches the shadow pass through its own draw only.
+ * - `receive-interleaved`: the same row under one lit caller material and another object's shadow, of which every
+ *   other text receives, then one alone. The draw stays one and only the receivers' ink goes dark.
  * - `unmasked`: the negative control, a material whose shadow mask keeps every fragment, which is what a shadow pass
  *   draws when glyph coverage is not applied. The same judgement must reject it.
  */
@@ -56,6 +63,9 @@ export type TextShadowCase =
   | 'point'
   | 'vsm'
   | 'receive'
+  | 'interleaved'
+  | 'mixed'
+  | 'receive-interleaved'
   | 'unmasked';
 
 export interface TextShadowResult {
@@ -82,6 +92,8 @@ export interface TextShadowResult {
   /** Draw calls the shadow passes added for the casting text, and how many light faces see it. */
   readonly shadowDrawCalls: number;
   readonly lightFaces: number;
+  /** Draw meshes of text in the frame that casts or receives: what the main pass draws for the texts. */
+  readonly textDraws: number;
   /** Why the shadow is not the caster's ink; empty when it is. */
   readonly failures: readonly string[];
   /** PNG data URLs of the idle and casting frames, when asked for. */
@@ -95,6 +107,8 @@ interface Frame {
   /** Visible meshes in the scene, each of which the main pass draws once, and those among them that cast. */
   readonly meshes: number;
   readonly casting: readonly THREE.Mesh[];
+  /** Visible draw meshes of text. */
+  readonly textDraws: number;
 }
 
 /**
@@ -126,14 +140,24 @@ export async function probeTextShadow(
   if (scenario === 'vsm') renderer.shadowMap.type = THREE.VSMShadowMap;
   let root: ReturnType<typeof createBenchmarkThreeRoot> | undefined;
   let font: Font<RasterFormatMetadata> | undefined;
+  let secondFont: Font<RasterFormatMetadata> | undefined;
   let caster: Text<RasterFormatMetadata> | undefined;
   let bystander: Text<RasterFormatMetadata> | undefined;
+  /** The row cases: one text per column of the frame. */
+  const row: Text<RasterFormatMetadata>[] = [];
+  const inRow = scenario === 'interleaved' || scenario === 'mixed' || scenario === 'receive-interleaved';
+  const receives = scenario === 'receive' || scenario === 'receive-interleaved';
+  /** The columns whose text casts or receives, and the one that does so alone: each stands between two that do not. */
+  const flagged: readonly number[] = scenario === 'mixed' ? [0, 3] : [0, 2, 4];
+  const alone = scenario === 'mixed' ? 0 : 2;
+  /** `receive-interleaved` shades every column; `receive` shades the left of its one text. */
+  const occluderWidth = inRow ? width : occluderRight;
   let group: TextGroup | undefined;
   let target: THREE.RenderTarget | undefined;
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(4 * width, 4 * width), new THREE.MeshLambertMaterial());
   /** `receive` only: stands between the light and the left of the caster, above the camera's view. */
   const occluder = new THREE.Mesh(
-    new THREE.PlaneGeometry(occluderRight, 80),
+    new THREE.PlaneGeometry(occluderWidth, 80),
     // Three's shadow pass draws the faces a single-sided material hides from the light.
     new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
   );
@@ -152,34 +176,51 @@ export async function probeTextShadow(
           : scenario === 'underline'
             ? { ...opaque, decoration: { underline: true, thickness: underlineThickness } }
             : opaque;
-    caster = root.createText({ font, text: 'BO8', style });
-    bystander = root.createText({ font, text: 'QD', style: opaque });
-    caster.position.set(16, -12, 0);
-    bystander.position.set(bystanderColumn + 16, -12, 0);
+    if (inRow) {
+      if (scenario === 'mixed') secondFont = await loadFont(technique === 'slug' ? 'mtsdf' : 'slug');
+      for (const [column, glyph] of rowGlyphs.entries()) {
+        // The second format draws at its own size, so both stay inside their columns.
+        const second = secondFont !== undefined && column % 2 === 1;
+        const text = root.createText({
+          font: second ? secondFont! : font,
+          text: glyph,
+          style: second ? { ...opaque, fontSize: 64 } : opaque,
+        });
+        text.position.set(column * columnWidth + 12, -12, 0);
+        row.push(text);
+      }
+    }
+    caster = inRow ? row[alone]! : root.createText({ font, text: 'BO8', style });
+    bystander = inRow ? undefined : root.createText({ font, text: 'QD', style: opaque });
+    if (!inRow) {
+      caster.position.set(16, -12, 0);
+      bystander!.position.set(bystanderColumn + 16, -12, 0);
+    }
     if (scenario === 'behind') {
       caster.rotation.y = Math.PI;
       caster.position.x = bystanderColumn - 10;
     }
     const fade = TSL.uniform(1);
-    if (scenario === 'displaced' || scenario === 'fade' || scenario === 'receive') {
+    if (scenario === 'displaced' || scenario === 'fade' || receives) {
       const offset = scenario === 'displaced' ? displacement : 0;
-      caster.material = defineTextMaterial(
+      const drawn = defineTextMaterial(
         (context) => {
           // Only the built-in techniques are drawn here; an external raster's context carries no shader output.
           if (!('shader' in context)) return context.createDefaultMaterial();
-          const material =
-            scenario === 'receive'
-              ? new THREE.MeshLambertNodeMaterial(textDraw)
-              : new THREE.MeshBasicNodeMaterial(textDraw);
+          const material = receives
+            ? new THREE.MeshLambertNodeMaterial(textDraw)
+            : new THREE.MeshBasicNodeMaterial(textDraw);
           material.positionNode = context.position.add(TSL.vec3(0, -offset, 0));
           material.colorNode = context.shader.color;
           material.opacityNode = context.shader.opacity.mul(fade);
           // The quads carry no normals; the text faces the camera.
-          if (scenario === 'receive') material.normalNode = TSL.vec3(0, 0, 1);
+          if (receives) material.normalNode = TSL.vec3(0, 0, 1);
           return material;
         },
         { boundsPadding: offset },
       );
+      // One material for the whole row, so its texts keep sharing a draw.
+      for (const text of inRow ? row : [caster]) text.material = drawn;
     } else if (scenario === 'unmasked') {
       caster.material = defineTextMaterial((context) => {
         const material = context.createDefaultMaterial();
@@ -192,11 +233,18 @@ export async function probeTextShadow(
     if (scenario === 'group') {
       group = root.createTextGroup();
       group.add(caster);
-      scene.add(group, bystander);
+      scene.add(group, ...(bystander === undefined ? [] : [bystander]));
     } else {
-      scene.add(caster, bystander);
+      scene.add(...(bystander === undefined ? row : [caster, bystander]));
     }
-    const shadowSource: THREE.Object3D = group ?? caster;
+    /** The objects whose flag a case sets: the caster or its group, or the flagged columns of a row. */
+    const flag = (name: 'castShadow' | 'receiveShadow', columns: readonly number[] | undefined): void => {
+      if (!inRow) (group ?? caster!)[name] = columns !== undefined;
+      else for (const [column, text] of row.entries()) text[name] = columns?.includes(column) ?? false;
+    };
+    /** Whether a frame column belongs to a text that is flagged. */
+    const flaggedColumn = (x: number, columns: readonly number[] = flagged): boolean =>
+      inRow ? columns.includes(Math.floor(x / columnWidth)) : x < bystanderColumn;
     wall.position.set(width / 2, -height / 2, -wallDepth);
     wall.receiveShadow = true;
     const light = createLight(scenario);
@@ -205,10 +253,10 @@ export async function probeTextShadow(
     // A variance map also draws its receivers, so the wall needs a bias not to shade itself.
     if (scenario === 'vsm') light.shadow.bias = -0.01;
     scene.add(wall, light);
-    if (scenario === 'receive') {
+    if (receives) {
       // Its shadow falls `occluderDepth` lower on the text's plane, over the caster's rows; it is itself above the
       // camera's view. The light is raised until the lit text saturates, so its ink reads as it does unlit.
-      occluder.position.set(occluderRight / 2, occluderDepth - 44, occluderDepth);
+      occluder.position.set(occluderWidth / 2, occluderDepth - 44, occluderDepth);
       light.intensity = 6;
       occluder.castShadow = true;
       scene.add(occluder);
@@ -248,13 +296,15 @@ export async function probeTextShadow(
             renderer.render(scene, camera);
             const drawCalls = renderer.info.render.drawCalls;
             let meshes = 0;
+            let textDraws = 0;
             const casting: THREE.Mesh[] = [];
             scene.traverseVisible((object) => {
               if (!(object instanceof THREE.Mesh)) return;
               meshes += 1;
+              if (object !== occluder && object !== wall) textDraws += 1;
               if (object.castShadow && object !== occluder) casting.push(object);
             });
-            read().then((pixels) => resolve({ pixels, drawCalls, meshes, casting }), reject);
+            read().then((pixels) => resolve({ pixels, drawCalls, meshes, casting, textDraws }), reject);
           } catch (error) {
             reject(error instanceof Error ? error : new Error(String(error)));
           }
@@ -285,7 +335,8 @@ export async function probeTextShadow(
             if (cx >= 0 && cx < width && cy >= 0 && cy < height) covered[cy * width + cx] = 1;
           }
         }
-        if (value < 128 || x >= bystanderColumn) continue;
+        // A row that receives is judged on every text's ink; a shadow is judged against the casters' ink alone.
+        if (value < 128 || !(scenario === 'receive-interleaved' || flaggedColumn(x))) continue;
         ink[y * width + x] = 1;
         inkPixels += 1;
         left = Math.min(left, x);
@@ -297,30 +348,40 @@ export async function probeTextShadow(
     const inkBoxPixels = inkPixels === 0 ? 0 : (right - left + 1) * (bottom - top + 1);
     if (inkPixels < 300) failures.push(`the caster draws only ${String(inkPixels)} ink pixels`);
 
-    if (scenario === 'receive') {
+    if (receives) {
       // The lit text over black, under the other object's shadow: without the flag Three compiles no shadow into
-      // the text's material, and with it the ink left of the occluder's edge goes dark.
+      // the text's material, and with it the ink of a text that receives goes dark where the shadow falls.
       const idle = await frame();
-      caster.receiveShadow = true;
+      flag('receiveShadow', flagged);
       const receiving = await frame();
-      caster.receiveShadow = false;
+      flag('receiveShadow', undefined);
       const after = await frame();
-      let shadedInk = 0;
-      let shadedDark = 0;
-      let litDark = 0;
+      /**
+       * Ink pixels in the shadow of a frame's receivers, those of them that are dark, and dark ink that should be
+       * lit: right of the occluder's edge, or in a row, the ink of a text that does not receive.
+       */
+      const judge = (pixels: Uint8Array, columns: readonly number[]) => {
+        let shadedInk = 0;
+        let shadedDark = 0;
+        let litDark = 0;
+        for (let index = 0; index < ink.length; index += 1) {
+          if (ink[index] === 0) continue;
+          const x = index % width;
+          const dark = pixels[index * 4]! < 64;
+          if (inRow ? flaggedColumn(x, columns) : x < occluderRight - 4) {
+            shadedInk += 1;
+            if (dark) shadedDark += 1;
+          } else if ((inRow || x >= occluderRight + 4) && dark) {
+            litDark += 1;
+          }
+        }
+        return { shadedInk, shadedDark, litDark };
+      };
       let idleDark = 0;
       for (let index = 0; index < ink.length; index += 1) {
-        if (ink[index] === 0) continue;
-        const x = index % width;
-        const dark = receiving.pixels[index * 4]! < 64;
-        if (idle.pixels[index * 4]! < 128 || after.pixels[index * 4]! < 128) idleDark += 1;
-        if (x < occluderRight - 4) {
-          shadedInk += 1;
-          if (dark) shadedDark += 1;
-        } else if (x >= occluderRight + 4 && dark) {
-          litDark += 1;
-        }
+        if (ink[index] === 1 && (idle.pixels[index * 4]! < 128 || after.pixels[index * 4]! < 128)) idleDark += 1;
       }
+      const { shadedInk, shadedDark, litDark } = judge(receiving.pixels, flagged);
       if (idleDark !== 0) failures.push(`${String(idleDark)} ink pixels are dark while the text does not receive`);
       if (shadedInk < 300) failures.push(`only ${String(shadedInk)} ink pixels stand in the shadow`);
       if (shadedDark < 0.95 * shadedInk) {
@@ -328,6 +389,36 @@ export async function probeTextShadow(
       }
       if (litDark !== 0) failures.push(`${String(litDark)} ink pixels outside the shadow went dark`);
       if (receiving.casting.length !== 0) failures.push('a text that only receives was drawn as a caster');
+      if (inRow) {
+        flag('receiveShadow', [alone]);
+        const one = await frame();
+        const single = judge(one.pixels, [alone]);
+        if (single.shadedInk < 100 || single.shadedDark < 0.95 * single.shadedInk) {
+          failures.push(
+            `one receiver among five darkened ${String(single.shadedDark)} of ${String(single.shadedInk)} of its ink pixels`,
+          );
+        }
+        if (single.litDark !== 0) {
+          failures.push(`${String(single.litDark)} ink pixels of texts beside the one receiver went dark`);
+        }
+        flag('receiveShadow', flagged);
+        const again = await frame();
+        let changed = 0;
+        for (let index = 0; index < ink.length; index += 1) {
+          if (receiving.pixels[index * 4] !== again.pixels[index * 4]) changed += 1;
+        }
+        if (changed !== 0) failures.push(`${String(changed)} pixels differ once every other text receives again`);
+        flag('receiveShadow', undefined);
+        for (const [state, taken] of Object.entries({ idle, receiving, after, one, again })) {
+          if (taken.textDraws !== 1) {
+            failures.push(`the row is ${String(taken.textDraws)} draws in the ${state} frame, not one`);
+          }
+        }
+        if (one.drawCalls !== receiving.drawCalls || again.drawCalls !== receiving.drawCalls) {
+          failures.push('the draw calls of a receiving frame depend on which texts receive');
+        }
+        if (after.drawCalls !== idle.drawCalls) failures.push('the draw calls did not return once nothing receives');
+      }
       return {
         backend,
         technique,
@@ -342,6 +433,7 @@ export async function probeTextShadow(
         castDrawCalls: receiving.drawCalls,
         shadowDrawCalls: 0,
         lightFaces: 1,
+        textDraws: receiving.textDraws,
         failures,
         images: capture ? { idle: png(idle.pixels), cast: png(receiving.pixels) } : undefined,
       };
@@ -349,11 +441,11 @@ export async function probeTextShadow(
 
     wall.visible = true;
     const idleBefore = await frame();
-    shadowSource.castShadow = true;
+    flag('castShadow', flagged);
     const casting = await frame();
-    shadowSource.castShadow = false;
+    flag('castShadow', undefined);
     const idleAfter = await frame();
-    shadowSource.castShadow = true;
+    flag('castShadow', flagged);
     const recast = await frame();
 
     /** Where the light projects a point of the text's plane onto the wall, inverted: the source of a wall pixel. */
@@ -432,6 +524,52 @@ export async function probeTextShadow(
       );
     }
     if (recast.drawCalls !== casting.drawCalls) failures.push('the draw calls changed after the flag went off and on');
+    if (idleAfter.drawCalls !== idleBefore.drawCalls) {
+      failures.push('the draw calls did not return once nothing casts');
+    }
+
+    if (inRow) {
+      // Under this light a shadow falls straight down its own column, so a text that does not cast leaves its
+      // column of the wall lit even though it shares the casters' draw.
+      const strayIn = (pixels: Uint8Array, columns: readonly number[]): number => {
+        let count = 0;
+        for (let index = 0; index < ink.length; index += 1) {
+          if (!flaggedColumn(index % width, columns) && darkened(pixels, index)) count += 1;
+        }
+        return count;
+      };
+      const stray = strayIn(casting.pixels, flagged);
+      if (stray !== 0) failures.push(`${String(stray)} wall pixels are dark under texts that do not cast`);
+      const formats = scenario === 'mixed' ? 2 : 1;
+      for (const [state, taken] of Object.entries({ idleBefore, casting, idleAfter, recast })) {
+        if (taken.textDraws !== formats) {
+          failures.push(`the row is ${String(taken.textDraws)} draws in the ${state} frame, not ${String(formats)}`);
+        }
+      }
+      if (casting.casting.length !== formats) {
+        failures.push(`${String(casting.casting.length)} draws cast for casters in ${String(formats)} formats`);
+      }
+
+      flag('castShadow', [alone]);
+      const one = await frame();
+      const oneShadow = dark(one.pixels);
+      const oneStray = strayIn(one.pixels, [alone]);
+      if (oneShadow < 100) failures.push(`one caster among five darkens only ${String(oneShadow)} wall pixels`);
+      if (oneStray !== 0) failures.push(`${String(oneStray)} wall pixels are dark beside the one caster's column`);
+      if (one.textDraws !== formats) failures.push('one caster among five changed the draws of the row');
+      // Only the draw that holds the caster reaches the shadow pass, whatever the other formats draw.
+      const oneShadowDraws = one.drawCalls - one.meshes - (idleBefore.drawCalls - idleBefore.meshes);
+      if (one.casting.length !== 1 || oneShadowDraws !== 1) {
+        failures.push(
+          `one caster among five put ${String(one.casting.length)} draws in the shadow pass, drawn ${String(oneShadowDraws)} times`,
+        );
+      }
+      flag('castShadow', flagged);
+      const again = await frame();
+      const changed = difference(casting.pixels, again.pixels);
+      if (changed !== 0) failures.push(`${String(changed)} wall pixels differ once every other text casts again`);
+      if (again.drawCalls !== casting.drawCalls) failures.push('the draw calls changed across the toggle sequence');
+    }
 
     if (scenario === 'opacity') {
       for (const opacity of [0.6, 0.5]) {
@@ -467,6 +605,7 @@ export async function probeTextShadow(
       castDrawCalls: casting.drawCalls,
       shadowDrawCalls,
       lightFaces,
+      textDraws: casting.textDraws,
       failures,
       images: capture ? { idle: png(idleBefore.pixels), cast: png(casting.pixels) } : undefined,
     };
@@ -477,11 +616,13 @@ export async function probeTextShadow(
     wall.material.dispose();
     occluder.geometry.dispose();
     occluder.material.dispose();
-    caster?.dispose();
+    if (!inRow) caster?.dispose();
     bystander?.dispose();
+    for (const text of row) text.dispose();
     group?.dispose();
     if (root !== undefined) disposeBenchmarkThreeRoot(root);
     font?.dispose();
+    secondFont?.dispose();
     await disposeConfiguredRenderer(renderer);
   }
 }
@@ -497,6 +638,9 @@ const minimumLit = 40;
 /** `receive`: the occluder's shadow covers the text's plane left of this column, from this far in front of it. */
 const occluderRight = 100;
 const occluderDepth = 200;
+/** The row cases: one glyph per column, each well inside its column at either font size. */
+const rowGlyphs = ['B', 'O', '8', 'D', 'Q'] as const;
+const columnWidth = width / rowGlyphs.length;
 /** What every caller material of the probe shares with the default text material. */
 const textDraw = { depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true } as const;
 

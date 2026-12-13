@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:text-shadow", "summary": "Verify that Three text with castShadow darkens a lit wall in the shape of its ink and is drawn once per light face by the shadow passes (Bitmap, MSDF and Slug; the TSL and the TypeGPU shader library; WebGPU and WebGL2; direct and indexed transforms; set on a Text or its TextGroup; caller materials that displace vertices or fade; style opacity around one half; MSDF outline and 2D drop shadow; an underline; lit from behind; spot and point lights; a variance shadow map), that a lit caller material with receiveShadow is shaded by another object, that text without the flags darkens nothing, and that the same judgement rejects a shadow drawn without glyph coverage.", "requirements": "Built Glyph runtime, the baked Inter Bitmap, MTSDF and Slug fixtures, and project Chromium with WebGPU and WebGL2. PORT and PORTLESS_URL are honoured when set. Optional --technique=<bitmap|mtsdf|slug>, --backend=<webgpu|webgl2>, --shaders=<stable|typegpu> and --case=<name> select a subset; --output=<directory> saves the idle and casting frame of every case as PNG.", "writes": "Optional external PNG frames; no repository files." } */
+/* @workflow { "name": "benchmark:text-shadow", "summary": "Verify that Three text with castShadow darkens a lit wall in the shape of its ink and is drawn once per light face by the shadow passes (Bitmap, MSDF and Slug; the TSL and the TypeGPU shader library; WebGPU and WebGL2; direct and indexed transforms; set on a Text or its TextGroup; caller materials that displace vertices or fade; style opacity around one half; MSDF outline and 2D drop shadow; an underline; lit from behind; spot and point lights; a variance shadow map), that a lit caller material with receiveShadow is shaded by another object, that texts sharing a draw keep that draw whichever of them cast or receive (every other text of a row, one alone, two formats in alternation) while only those texts shade the wall or are shaded, that text without the flags darkens nothing, and that the same judgement rejects a shadow drawn without glyph coverage.", "requirements": "Built Glyph runtime, the baked Inter Bitmap, MTSDF and Slug fixtures, and project Chromium with WebGPU and WebGL2. PORT and PORTLESS_URL are honoured when set. Optional --technique=<bitmap|mtsdf|slug>, --backend=<webgpu|webgl2>, --shaders=<stable|typegpu> and --case=<name> select a subset; --output=<directory> saves the idle and casting frame of every case as PNG.", "writes": "Optional external PNG frames; no repository files." } */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,9 @@ type TextShadowCase =
   | 'point'
   | 'vsm'
   | 'receive'
+  | 'interleaved'
+  | 'mixed'
+  | 'receive-interleaved'
   | 'unmasked';
 type Technique = 'bitmap' | 'mtsdf' | 'slug';
 interface TextShadowResult {
@@ -55,6 +58,9 @@ const cases = (
     { scenario: 'point', transformMode: 'indexed' },
     { scenario: 'vsm', transformMode: 'indexed' },
     { scenario: 'receive', transformMode: 'indexed' },
+    { scenario: 'interleaved', transformMode: 'indexed' },
+    { scenario: 'mixed', transformMode: 'indexed' },
+    { scenario: 'receive-interleaved', transformMode: 'indexed' },
     { scenario: 'unmasked', transformMode: 'indexed' },
   ] as const satisfies readonly {
     readonly scenario: TextShadowCase;
