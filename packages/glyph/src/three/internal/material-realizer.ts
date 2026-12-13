@@ -21,8 +21,9 @@ import type { ThreeRootContext, ThreeTextMaterialContextMap } from '../material.
 import type { ThreeRasterProgramBuffer } from '../raster-program.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeBufferBinding, ThreeResolvedMaterialBinding, ThreeResolvedResourceBinding } from '../schema.js';
-import type { RetainedBuffer, ThreeBufferBindingId } from './host-buffer.js';
+import { transformCapacity, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
 import { resourceGroup, textureArrayResource } from './portable-resource.js';
+import { CAST_SHADOW, RECEIVE_SHADOW } from './shadow-flags.js';
 import type {
   MaterialRealization,
   MaterialStorageNode,
@@ -54,6 +55,8 @@ interface RawMaterialNodes {
     | undefined;
   /** The layers of the draw that cast a shadow: fill and outline, never the 2D drop shadow. */
   readonly ink: readonly InkLayer[];
+  /** The shadow flags of each glyph's text, in a draw that texts share; a direct draw's mesh states its one text's. */
+  readonly shadows: THREE.Node<'uint'> | undefined;
 }
 /** One layer of ink: how much of the fragment it covers, and the alpha it is painted with, each without the other. */
 interface InkLayer {
@@ -152,7 +155,7 @@ export class ThreeMaterialRealizer {
       rect: storageVec4(rect, instance),
       packed: storageUvec2(packed, instance),
     });
-    const placeDraw = this.#positionTransform(instance, buffers, transform);
+    const { place: placeDraw, shadows } = this.#drawTransform(instance, buffers, transform);
     const position = placeDraw(shader.position);
     const snappedPosition =
       baseline === undefined ? undefined : snappedDecorationPoints(rect, baseline, instance, placeDraw);
@@ -175,6 +178,7 @@ export class ThreeMaterialRealizer {
         glyph: decorationInfo(info, instance),
         // A decoration rectangle is solid: its opacity is its paint alpha.
         ink: [{ coverage: TSL.float(1), alpha: shader.opacity }],
+        shadows,
       },
     );
     this.#retain(key, material, undefined, lanes, transform.kind, shape);
@@ -234,7 +238,8 @@ export class ThreeMaterialRealizer {
       { page: texture },
       { pixelSnapping: this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false },
     );
-    const position = this.#position(shader.position, instance, buffers, transform);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
+    const position = place(shader.position);
     const material = this.#createMaterial(
       selection,
       {
@@ -249,6 +254,7 @@ export class ThreeMaterialRealizer {
         draw: position,
         glyph: glyphInfo(info, instance, placementOffset),
         ink: [{ coverage: shader.coverage, alpha: color.a }],
+        shadows,
       },
     );
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -288,7 +294,7 @@ export class ThreeMaterialRealizer {
     const layer = TSL.floor(cell.w.div(MSDF_GLYPH_TABLE_LAYER_STEP));
     const uvOrigin = cell.xy.div(atlasSize);
     const uvSize = TSL.vec2(cell.z, cell.w.sub(layer.mul(MSDF_GLYPH_TABLE_LAYER_STEP))).div(atlasSize);
-    const place = this.#positionTransform(instance, buffers, transform);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const modelViewProjection = TSL.cameraProjectionMatrix.mul(TSL.modelViewMatrix);
     const instanceNodes = {
       origin: rect.xy.add(placementOffset),
@@ -339,14 +345,14 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset), ink },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset), ink, shadows },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
     if (selection?.material === undefined) {
       registerMsdfEffectVariants(material, (effects) => {
         const variant = graph(effects);
-        return castInk(coverageMaterial(variant.shader, variant.position), variant.ink);
+        return shadowByText(castInk(coverageMaterial(variant.shader, variant.position), variant.ink), shadows);
       });
     }
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -429,6 +435,7 @@ export class ThreeMaterialRealizer {
         draw: position,
         glyph: glyphInfo(info, instance, placementOffset),
         ink: [{ coverage: shader.coverage, alpha: color.a }],
+        shadows: indexed?.shadows,
       },
     );
     registerSlugPageUse(material, page);
@@ -450,6 +457,7 @@ export class ThreeMaterialRealizer {
     if (cached !== undefined) return cached.material;
     const instance = runInstance();
     const placementOffset = this.#placementOffset(instance, placement);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const namedBuffers = new Map<string, ThreeRasterProgramBuffer>();
     for (const [name, declaration] of Object.entries(resolved.program.schema.buffers)) {
       const source = buffers.get(declaration.id);
@@ -473,10 +481,10 @@ export class ThreeMaterialRealizer {
         instance,
         material: selection?.material,
         root: this.#root(selection),
-        transformPosition: (position) =>
-          this.#position(position.add(TSL.vec3(placementOffset, 0)), instance, buffers, transform),
+        transformPosition: (position) => place(position.add(TSL.vec3(placementOffset, 0))),
       }),
     );
+    shadowByText(material, shadows);
     this.#retain(key, material, resource, materialBuffers(required, transform), transform.kind);
     return material;
   }
@@ -555,29 +563,29 @@ export class ThreeMaterialRealizer {
     return undefined;
   }
 
-  #position(
-    position: THREE.Node<'vec3'>,
+  /**
+   * The glyph-local to object-local map of one draw and, for a draw texts share, each glyph's shadow flags. Every use
+   * shares the same storage reads: a storage node is a binding of its own, and a vertex stage has few.
+   */
+  #drawTransform(
     instance: THREE.Node<'uint'>,
     buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
     transform: TransformRealization,
-  ): THREE.Node<'vec3'> {
-    return this.#positionTransform(instance, buffers, transform)(position);
-  }
-
-  /** The glyph-local to object-local map of one draw; every use shares the same storage reads. */
-  #positionTransform(
-    instance: THREE.Node<'uint'>,
-    buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
-    transform: TransformRealization,
-  ): (position: THREE.Node<'vec3'>) => THREE.Node<'vec3'> {
+  ): Readonly<{
+    place: (position: THREE.Node<'vec3'>) => THREE.Node<'vec3'>;
+    shadows: THREE.Node<'uint'> | undefined;
+  }> {
     const glyph = this.#glyphTransform(instance, buffers);
     const indexed =
       transform.kind === 'indexed'
         ? indexedTransformNodes(transform.indices, this.#context.transformAttribute, instance)
         : undefined;
-    return (position) => {
-      const placed = glyph === undefined ? position : glyph(position);
-      return indexed === undefined ? placed : indexed.position(placed);
+    return {
+      place: (position) => {
+        const placed = glyph === undefined ? position : glyph(position);
+        return indexed === undefined ? placed : indexed.position(placed);
+      },
+      shadows: indexed?.shadows,
     };
   }
 
@@ -634,7 +642,7 @@ export class ThreeMaterialRealizer {
     const stableIds = buffers.get(threeSystemBuffers.stableGlyphId.id);
     const retained = stableIds === undefined ? undefined : this.#owner.glyphStorage?.(glyphStorageKey(stableIds));
     if (retained === undefined) return undefined;
-    return affineColumns(retained.transforms, instance.mul(4)).position;
+    return affineColumns(transformStorage(retained.transforms), instance.mul(4)).position;
   }
 
   #bitmapPages(binding: ThreeResolvedResourceBinding, data: PortableTextureArrayPayload): THREE.DataArrayTexture {
@@ -685,7 +693,9 @@ export class ThreeMaterialRealizer {
     nodes: RawMaterialNodes,
   ): THREE.NodeMaterial {
     const factory = selection?.material;
-    if (factory === undefined) return this.#own(castInk(context.createDefaultMaterial(), nodes.ink));
+    if (factory === undefined) {
+      return this.#own(shadowByText(castInk(context.createDefaultMaterial(), nodes.ink), nodes.shadows));
+    }
     const positions = {
       paragraphPosition: stageNode(nodes.paragraph, 'vec3'),
       position: stageNode(nodes.draw, 'vec3'),
@@ -717,7 +727,7 @@ export class ThreeMaterialRealizer {
       const drawn = material.opacityNode as THREE.Node<'float'> | null;
       castInk(material, nodes.ink, drawn ?? undefined);
     }
-    return material;
+    return shadowByText(material, nodes.shadows);
   }
 
   #root(selection: MaterialSelection): ThreeRootContext {
@@ -861,12 +871,18 @@ function indexedTransformNodes(
   instance: THREE.Node<'uint'>,
 ) {
   const transformIndex = storageUint(indices, instance);
-  return affineColumns(transforms, transformIndex.mul(4));
+  const table = transformStorage(transforms);
+  // Each transform's shadow flags follow the last matrix of the table, one record per transform.
+  const flags = table.element(transformIndex.add(TSL.uint(transformCapacity(transforms) * 4)));
+  return { ...affineColumns(table, transformIndex.mul(4)), shadows: TSL.uint(flags.x) };
+}
+
+function transformStorage(transforms: THREE.StorageInstancedBufferAttribute) {
+  return TSL.storage(transforms, 'vec4', transforms.count).setPBO(true);
 }
 
 /** One column-major 4x4 stored as four consecutive vec4 records. */
-function affineColumns(transforms: THREE.StorageInstancedBufferAttribute, firstColumn: THREE.Node<'uint'>) {
-  const table = TSL.storage(transforms, 'vec4', transforms.count).setPBO(true);
+function affineColumns(table: ReturnType<typeof transformStorage>, firstColumn: THREE.Node<'uint'>) {
   const column0 = table.element(firstColumn);
   const column1 = table.element(firstColumn.add(1));
   const column2 = table.element(firstColumn.add(2));
@@ -1018,6 +1034,36 @@ function castInk<Material extends THREE.NodeMaterial>(
   if (mask !== undefined && coverage !== undefined) {
     material.maskShadowNode = drawn === undefined ? mask : mask.and(drawn.greaterThanEqual(coverage.mul(0.5)));
   }
+  return material;
+}
+
+/**
+ * Limits what a draw shared by several texts casts and receives to the glyphs of the texts that state it. Three
+ * decides both per mesh: it draws a mesh into a shadow map when the mesh casts (or, under a variance map, receives),
+ * and compiles shadow sampling into a lit material for a mesh that receives. The mesh carries the union of its texts'
+ * flags, so the shadow mask keeps a glyph only when its own text is one Three would have drawn, and the shadow a lit
+ * material receives is left at one for a glyph whose text does not receive. Neither node is compiled by a pass that
+ * does not use it, so a scene without shadows compiles the programs it compiled before.
+ */
+function shadowByText<Material extends THREE.NodeMaterial>(
+  material: Material,
+  shadows: THREE.Node<'uint'> | undefined,
+): Material {
+  if (shadows === undefined) return material;
+  const drawnIntoMaps = TSL.uniform(CAST_SHADOW, 'uint').onRenderUpdate(({ renderer }) =>
+    renderer?.shadowMap.type === THREE.VSMShadowMap ? CAST_SHADOW | RECEIVE_SHADOW : CAST_SHADOW,
+  );
+  const casts = perGlyph(TSL.select(shadows.bitAnd(drawnIntoMaps).notEqual(TSL.uint(0)), 1, 0)).greaterThan(0.5);
+  // Upstream types both masks as unparameterized nodes; Three discards on their negation, as booleans.
+  const mask = (material.maskShadowNode ?? material.maskNode) as THREE.Node<'bool'> | null;
+  material.maskShadowNode = mask === null ? casts : mask.and(casts);
+  const receives = perGlyph(TSL.select(shadows.bitAnd(TSL.uint(RECEIVE_SHADOW)).notEqual(TSL.uint(0)), 1, 0));
+  // Upstream types the hook as taking nothing. Three calls it with the light's shadow factor: a float, or a color
+  // under transmitted shadows, which `mix` blends by component just the same.
+  type ReceivedShadow = (shadow: THREE.Node<'float'>) => THREE.Node<'float'>;
+  const received = material.receivedShadowNode as ReceivedShadow | null;
+  const receiveByText: ReceivedShadow = (shadow) => TSL.mix(1, received === null ? shadow : received(shadow), receives);
+  material.receivedShadowNode = receiveByText as unknown as () => THREE.Node;
   return material;
 }
 

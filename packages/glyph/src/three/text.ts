@@ -57,7 +57,7 @@ import { ThreeCommandBufferRenderer } from './command-buffer-renderer.js';
 import type { ThreeRootContext, ThreeTextMaterial } from './material.js';
 import type { ThreeBindings, ThreeMaterialBinding } from './schema.js';
 import { setThreeBatchScope } from './internal/batch-scope.js';
-import { objectShadowFlags, setThreeShadowFlags } from './internal/shadow-flags.js';
+import { objectShadowFlags } from './internal/shadow-flags.js';
 import { cullingScopeChanged, cullingTreeChanged, registerCullingScope } from './internal/culling-scope.js';
 import { trackDrawRenderer } from './internal/draw-realizer.js';
 import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
@@ -419,6 +419,10 @@ export class ThreeRootHost {
   #fullTransformSync = true;
   /** The publication object is not the last child of its Scene, so some Texts are traversed after it. */
   #publishesBeforeLateTexts = false;
+  /** A Text or TextGroup of this root has stated `castShadow` or `receiveShadow`; until then nothing reads them. */
+  #shadowsStated = false;
+  /** Counts the changes of a TextGroup's shadow flags, which every Text it encloses resolves again. */
+  #groupShadowRevision = 0;
   /**
    * A Scene traversal has reached the publication object, so every member traversed before it has reported its
    * current world matrix and every member after it will; outside that window a publication recomputes each row.
@@ -482,6 +486,9 @@ export class ThreeRootHost {
       anchorOffset: (object, preparing) => this.#binding?.anchorOffset(object, preparing),
       get retainsSynchronizedTransforms(): boolean {
         return implementation.#traversalPublishing;
+      },
+      get shadowFlags() {
+        return implementation.#shadowsStated ? resolveShadowFlags : undefined;
       },
     });
   }
@@ -755,6 +762,21 @@ export class ThreeRootHost {
   /** @internal A reconciliation input that Three exposes only as a plain property changed. */
   markReconcileDirty(): void {
     this.#reconcileDirty = true;
+  }
+
+  /** @internal The TextGroup shadow-flag changes a traversed Text compares with the count it last resolved under. */
+  get groupShadowRevision(): number {
+    return this.#groupShadowRevision;
+  }
+
+  /**
+   * @internal A traversed Text or TextGroup observed its `castShadow` or `receiveShadow` change. The flags are no
+   * input of a publication: a Text reports the change as it reports a move, and the Texts a group encloses, which
+   * the traversal visits after it, each do so on seeing the count advance.
+   */
+  shadowsChanged(flags: number, group: boolean): void {
+    if (flags !== 0) this.#shadowsStated = true;
+    if (group && this.#shadowsStated) this.#groupShadowRevision += 1;
   }
 
   /** @internal A Text or one of its ancestors was reparented without a registration change. */
@@ -1398,6 +1420,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #observedParent: THREE.Object3D | null = null;
   #observedRenderOrder = 0;
   #observedShadows = 0;
+  #observedGroupShadowRevision = 0;
   #observedFrustumCulled = true;
   #transformQueued = false;
   #onLayout: TextLayoutCallback | undefined;
@@ -1654,6 +1677,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     if (stableIds.length === 0) throw new Error('cannot split text with no drawable glyphs');
     const source = this.#root.member(this);
     const glyphRenderOrderBase = binding.glyphRenderOrderBase(source, stableIds);
+    // The copies leave the Text's draws, so they keep the flags it has now.
+    const shadows = resolveShadowFlags(this);
     const glyphs = createGlyphs({
       text: this.text,
       source,
@@ -1661,6 +1686,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       layout: copyGlyphLayoutInspection(placements.layout, placements.layout.outlineAt),
       resources: this.#root.rendererResources,
       renderOrderBase: glyphRenderOrderBase,
+      shadows,
       copy: (renderer, boundary) => binding.copyGlyphs(source, stableIds, renderer, boundary),
     });
     let decorations: Decorations | undefined;
@@ -1670,6 +1696,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
         anchorOffset: placements.layout.anchorOffset,
         resources: this.#root.rendererResources,
         renderOrderBase: glyphRenderOrderBase,
+        shadows,
         copy: (renderer, boundary) => binding.copyDecorations(source, renderer, boundary),
       });
       if (decorations === undefined) {
@@ -1766,18 +1793,27 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedRenderOrder = this.renderOrder;
       root.markReconcileDirty();
     }
-    const shadows = objectShadowFlags(this);
-    if (shadows !== this.#observedShadows) {
-      this.#observedShadows = shadows;
-      root.markReconcileDirty();
-    }
     if (this.frustumCulled !== this.#observedFrustumCulled) {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
     }
     if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
     const visible = this.visible;
-    if (observeMatrix(this.matrixWorld.elements, this.#observedWorld) || visible !== this.#observedVisible) {
+    const shadows = objectShadowFlags(this);
+    const groupShadowRevision = root.groupShadowRevision;
+    let shadowsChanged = groupShadowRevision !== this.#observedGroupShadowRevision;
+    this.#observedGroupShadowRevision = groupShadowRevision;
+    if (shadows !== this.#observedShadows) {
+      this.#observedShadows = shadows;
+      root.shadowsChanged(shadows, false);
+      shadowsChanged = true;
+    }
+    // The renderer keeps a Text's shadow flags beside its transform, so a change of either synchronizes that row.
+    if (
+      observeMatrix(this.matrixWorld.elements, this.#observedWorld) ||
+      visible !== this.#observedVisible ||
+      shadowsChanged
+    ) {
       this.#observedVisible = visible;
       if (this.#transformQueued) return;
       this.#transformQueued = true;
@@ -1950,16 +1986,17 @@ export class TextGroup extends THREE.Object3D {
   }
 
   override updateMatrixWorld(force?: boolean): void {
+    // Observed before the traversal descends, so that the Texts beneath resolve the group's flags on this visit.
+    const shadows = objectShadowFlags(this);
+    if (shadows !== this.#observedShadows && !this.#disposed) {
+      this.#observedShadows = shadows;
+      this.#root.shadowsChanged(shadows, true);
+    }
     super.updateMatrixWorld(force);
     if (this.#disposed) return;
     if (this.frustumCulled !== this.#observedFrustumCulled) {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
-    }
-    const shadows = objectShadowFlags(this);
-    if (shadows !== this.#observedShadows) {
-      this.#observedShadows = shadows;
-      this.#root.markReconcileDirty();
     }
     duringSceneTraversal(() => this.#root.observeGroupPresentation(this));
   }
@@ -2022,8 +2059,6 @@ interface TextPresentation {
   readonly pixelSnapping: boolean;
   /** Three's render order for the draw mesh, stated by the Text or its nearest TextGroup. */
   readonly renderOrder: number;
-  /** Three's `castShadow` and `receiveShadow`, each set when the Text or a TextGroup enclosing it sets it. */
-  readonly shadows: number;
 }
 
 class ThreeRootPublication {
@@ -2128,7 +2163,6 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.shadows,
         ) ||
         this.#materialInvalidated
       ) {
@@ -2174,7 +2208,6 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.shadows,
         )
       ) {
         return true;
@@ -2287,7 +2320,6 @@ class ThreeRootPublication {
           presentation.material,
           presentation.pixelSnapping,
           presentation.renderOrder,
-          presentation.shadows,
         ) &&
         Object.is(current.stagedOrderRank, presentation.group === undefined ? 0 : paragraphOrderRank(text))
       )
@@ -2590,7 +2622,6 @@ class ThreeRootPublication {
         presentation.material,
         presentation.pixelSnapping,
         presentation.renderOrder,
-        presentation.shadows,
       ) &&
       previous.committedOrder === order &&
       previous.committedOrderScope === orderScope &&
@@ -2601,8 +2632,8 @@ class ThreeRootPublication {
       text,
       presentation,
       order,
-      (material, pixelSnapping, renderOrder, shadows, batchGroup) =>
-        this.#materialBindings.get(material, pixelSnapping, renderOrder, shadows, batchGroup),
+      (material, pixelSnapping, renderOrder, batchGroup) =>
+        this.#materialBindings.get(material, pixelSnapping, renderOrder, batchGroup),
     );
     if (previous === undefined) {
       const handle = this.#services.createText(state);
@@ -2694,21 +2725,14 @@ function coreTextState(
     material: ThreeTextMaterial | undefined,
     pixelSnapping: boolean,
     renderOrder: number,
-    shadows: number,
     batchGroup: TextGroup | undefined,
   ) => ThreeMaterialBinding,
 ) {
-  const { batchGroup, pixelSnapping, renderOrder, shadows } = presentation;
-  const material = materialBinding(
-    desired.material ?? presentation.material,
-    pixelSnapping,
-    renderOrder,
-    shadows,
-    batchGroup,
-  );
+  const { batchGroup, pixelSnapping, renderOrder } = presentation;
+  const material = materialBinding(desired.material ?? presentation.material, pixelSnapping, renderOrder, batchGroup);
   const spans = mapTextSpanBindings(desired.spans, {
     font: (font) => font,
-    material: (spanMaterial) => materialBinding(spanMaterial, pixelSnapping, renderOrder, shadows, batchGroup),
+    material: (spanMaterial) => materialBinding(spanMaterial, pixelSnapping, renderOrder, batchGroup),
   });
   return {
     font: desired.font,
@@ -2740,7 +2764,6 @@ class ThreeMaterialBindingCache {
     material: ThreeTextMaterial | undefined,
     pixelSnapping: boolean,
     renderOrder: number,
-    shadows: number,
     batchGroup: TextGroup | undefined,
   ): ThreeMaterialBinding {
     let bindings = this.#shared;
@@ -2762,14 +2785,11 @@ class ThreeMaterialBindingCache {
       variants = bindings.custom.get(material) ?? new Map();
       bindings.custom.set(material, variants);
     }
-    // Three reads `castShadow` and `receiveShadow` from the mesh it submits, and compiles a lit material differently
-    // for a mesh that receives, so texts that differ in either flag never share a draw.
-    const key = `${pixelSnapping ? 1 : 0}:${String(shadows)}:${String(renderOrder)}`;
+    const key = `${pixelSnapping ? 1 : 0}:${String(renderOrder)}`;
     let binding = variants.get(key);
     if (binding === undefined) {
       binding = Object.freeze({ material, pixelSnapping, renderOrder });
       setThreeBatchScope(binding, batchGroup);
-      setThreeShadowFlags(binding, shadows);
       variants.set(key, binding);
     }
     return binding;
@@ -3212,6 +3232,20 @@ function paragraphOrderRank(text: Text<RasterFormatMetadata>): number {
   return text.renderOrder === 0 ? 0 : text.renderOrder;
 }
 
+/**
+ * Three's `castShadow` and `receiveShadow` of the Text a transform places, each set when the Text or a TextGroup
+ * enclosing it sets it: the flags are plain booleans with no unset state, so a group can only add to what its texts
+ * state.
+ */
+function resolveShadowFlags(object: THREE.Object3D): number {
+  if (!(object instanceof Text)) return 0;
+  let shadows = objectShadowFlags(object);
+  for (let parent = object.parent; parent !== null; parent = parent.parent) {
+    if (parent instanceof TextGroup && !parent.disposed) shadows |= objectShadowFlags(parent);
+  }
+  return shadows;
+}
+
 function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresentation {
   const root = reconciler.root(text);
   let group: TextGroup | undefined;
@@ -3220,8 +3254,6 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
   let material: ThreeTextMaterial | undefined;
   let pixelSnapping: boolean | undefined;
   let renderOrder: number | undefined;
-  // Three's flags are plain booleans with no unset state, so a group can only add to what its texts state.
-  let shadows = objectShadowFlags(text);
   let parent = text.parent;
   while (parent !== null) {
     if (parent instanceof TextGroup) {
@@ -3238,7 +3270,6 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
       material ??= parent.material;
       pixelSnapping ??= parent.pixelSnapping;
       renderOrder ??= statedTextGroupRenderOrder(parent);
-      shadows |= objectShadowFlags(parent);
     }
     parent = parent.parent;
   }
@@ -3252,15 +3283,7 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
   const cached = textPresentations.get(text);
   if (
     cached !== undefined &&
-    sameTextPresentation(
-      cached,
-      group,
-      batchGroup,
-      resolvedMaterial,
-      resolvedPixelSnapping,
-      resolvedRenderOrder,
-      shadows,
-    )
+    sameTextPresentation(cached, group, batchGroup, resolvedMaterial, resolvedPixelSnapping, resolvedRenderOrder)
   )
     return cached;
   const presentation: TextPresentation = Object.freeze({
@@ -3269,7 +3292,6 @@ function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresenta
     material: resolvedMaterial,
     pixelSnapping: resolvedPixelSnapping,
     renderOrder: resolvedRenderOrder,
-    shadows,
   });
   textPresentations.set(text, presentation);
   return presentation;
@@ -3311,15 +3333,13 @@ function sameTextPresentation(
   material: TextPresentation['material'],
   pixelSnapping: TextPresentation['pixelSnapping'],
   renderOrder: TextPresentation['renderOrder'],
-  shadows: TextPresentation['shadows'],
 ): boolean {
   return (
     left.group === group &&
     left.batchGroup === batchGroup &&
     left.material === material &&
     left.pixelSnapping === pixelSnapping &&
-    left.renderOrder === renderOrder &&
-    left.shadows === shadows
+    left.renderOrder === renderOrder
   );
 }
 

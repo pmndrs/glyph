@@ -18,6 +18,8 @@ interface DecorationsOptions {
   readonly copy: (renderer: ThreeCommandBufferRenderer, boundary: ThreePublicationBoundary) => GlyphCopy<void>;
   readonly resources: ThreeRendererResources;
   readonly renderOrderBase: number;
+  /** Three's `castShadow` and `receiveShadow` of the split Text, as shadow flags. */
+  readonly shadows: number;
 }
 
 const decorationsConstructorToken: unique symbol = Symbol('pmndrs.glyph.Decorations');
@@ -85,6 +87,7 @@ export class Decorations extends THREE.Object3D {
         renderOrderBase: options.renderOrderBase,
         objectForTransform: () => this,
         ...(anchor.x === 0 && anchor.y === 0 ? {} : { anchorOffset: () => anchor }),
+        ...(options.shadows === 0 ? {} : { shadowFlags: () => options.shadows }),
       };
       target = new ThreeCommandBufferRenderer(options.resources, owner);
       this.#target = target;

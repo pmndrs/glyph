@@ -21,7 +21,6 @@ import type { ThreeTransformMode } from './codec.js';
 import type { ThreeRootContext, ThreeTextMaterial } from './material.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
 import { inheritThreeBatchScope } from './internal/batch-scope.js';
-import { inheritThreeShadowFlags } from './internal/shadow-flags.js';
 import type { ThreeRoot, ThreeRootOptions } from './text.js';
 
 export interface ThreeProgramBinding {
@@ -154,7 +153,6 @@ export const ThreeSchema: GlyphSchema<ThreeBindings, ThreePublicationBoundary> =
   material: (root, binding) => {
     const resolved = Object.freeze({ ...binding, material: binding.material ?? root.material, root: root.root });
     inheritThreeBatchScope(binding, resolved);
-    inheritThreeShadowFlags(binding, resolved);
     return resolved;
   },
   transform: (root, object, recordIndex) => root.objectForTransform?.(recordIndex, object) ?? object,

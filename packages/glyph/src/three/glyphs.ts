@@ -52,6 +52,8 @@ interface GlyphsOptions {
   readonly copy: (renderer: ThreeCommandBufferRenderer, boundary: ThreePublicationBoundary) => GlyphCopy<void>;
   readonly resources: ThreeRendererResources;
   readonly renderOrderBase: number;
+  /** Three's `castShadow` and `receiveShadow` of the split Text, as shadow flags. */
+  readonly shadows: number;
 }
 
 const glyphsConstructorToken: unique symbol = Symbol('pmndrs.glyph.Glyphs');
@@ -153,6 +155,7 @@ export class Glyphs extends THREE.Object3D {
         objectForTransform() {
           return owner;
         },
+        ...(options.shadows === 0 ? {} : { shadowFlags: () => options.shadows }),
         prepareGlyphStorage(storageKey, capacityRecords) {
           const existing = owner.#storages.get(storageKey);
           if (existing !== undefined) {

@@ -1,7 +1,14 @@
 import * as THREE from 'three/webgpu';
 import type { LayoutPoint } from '../layout.js';
 
-import { foldUpdateRanges, invalidateStorageTexture, storageTexture } from './internal/host-buffer.js';
+import {
+  foldUpdateRanges,
+  invalidateStorageTexture,
+  shadowFlagOffset,
+  storageTexture,
+  transformCapacity,
+} from './internal/host-buffer.js';
+import { setDrawShadowFlags } from './internal/shadow-flags.js';
 import { visibleBelowRoot } from './internal/scene-tree.js';
 
 export interface ThreeTransformState {
@@ -12,6 +19,8 @@ export interface ThreeTransformState {
   readonly transformAttribute: THREE.StorageInstancedBufferAttribute;
   readonly anchorOffset?: (object: THREE.Object3D) => LayoutPoint | undefined;
   readonly visibleObject?: (object: THREE.Object3D) => boolean;
+  /** Three's shadow flags of the text behind a transform object; absent while the owner states none. */
+  readonly shadowFlags?: ((object: THREE.Object3D) => number) | undefined;
 }
 
 /** Cheap scene-side synchronization that never enters the Glyph engine or command decoder. */
@@ -19,11 +28,15 @@ export class ThreeTransformSynchronizer {
   readonly #rootInverse = new THREE.Matrix4();
   readonly #relativeTransform = new THREE.Matrix4();
   readonly #anchorTranslation = new THREE.Matrix4();
+  /** Whether the latest synchronization changed the shadow flags of a row that indexed draws read. */
+  indexedShadowsChanged = false;
 
   sync(state: ThreeTransformState, transformIds: Iterable<number>, worldMatricesCurrent: boolean): number {
     const target = state.transformAttribute.array as Float32Array;
     const attribute = state.transformAttribute;
     const textureBacked = storageTexture(attribute) !== undefined;
+    const shadowFlags = state.shadowFlags;
+    this.indexedShadowsChanged = false;
     let rootPrepared = false;
     let changedTransforms = 0;
     let indexedChanged = 0;
@@ -48,6 +61,18 @@ export class ThreeTransformSynchronizer {
       }
       const visible = state.visibleObject?.(object) ?? visibleBelowRoot(object, state.renderObject);
       let transformChanged = false;
+      let shadowsChanged = false;
+      const shadows = shadowFlags === undefined ? undefined : shadowFlags(object);
+      if (indexed && shadows !== undefined) {
+        const offset = shadowFlagOffset(attribute, transformId);
+        if (target[offset] !== shadows) {
+          target[offset] = shadows;
+          if (!textureBacked) attribute.addUpdateRange(offset, 4);
+          indexedChanged += 1;
+          shadowsChanged = true;
+          this.indexedShadowsChanged = true;
+        }
+      }
       if (indexed) {
         const offset = transformId * 16;
         if (visible) {
@@ -66,6 +91,7 @@ export class ThreeTransformSynchronizer {
       }
       if (directDraws !== undefined) {
         for (const draw of directDraws) {
+          if (shadows !== undefined && setDrawShadowFlags(draw, shadows)) shadowsChanged = true;
           let drawChanged = false;
           if (draw.visible !== visible) {
             draw.visible = visible;
@@ -82,14 +108,15 @@ export class ThreeTransformSynchronizer {
           }
         }
       }
-      if (transformChanged) changedTransforms += 1;
+      if (transformChanged || shadowsChanged) changedTransforms += 1;
     }
     if (changedTransforms === 0) return 0;
     if (indexedChanged !== 0) {
       attribute.needsUpdate = true;
-      // One synchronization records at most one range per row. More than that means the host is not uploading (the
-      // draws are not rendered), so the pending ranges collapse to their envelope instead of growing every frame.
-      if (!invalidateStorageTexture(attribute) && attribute.updateRanges.length > target.length / 16) {
+      // One synchronization records at most two ranges per row, its matrix and its shadow flags. More than that means
+      // the host is not uploading (the draws are not rendered), so the pending ranges collapse to their envelope
+      // instead of growing every frame.
+      if (!invalidateStorageTexture(attribute) && attribute.updateRanges.length > 2 * transformCapacity(attribute)) {
         foldUpdateRanges(attribute);
       }
     }

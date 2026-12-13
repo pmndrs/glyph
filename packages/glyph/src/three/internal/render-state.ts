@@ -64,8 +64,6 @@ export interface ReusedDrawUpdate {
   readonly primitiveKind: 'decoration' | 'glyph';
   readonly matrixAutoUpdate: boolean;
   readonly renderOrder: number;
-  readonly castShadow: boolean;
-  readonly receiveShadow: boolean;
   readonly depthKey: number;
 }
 
@@ -73,12 +71,16 @@ export interface PreparedTransformUpdate {
   readonly mesh: THREE.Mesh;
   readonly matrix: THREE.Matrix4;
   readonly visible: boolean;
+  /** The shadow flags of the one text this direct draw places. */
+  readonly shadows: number;
 }
 
 export interface PreparedTransforms {
   /** Transform identities whose table rows are replaced, parallel to sixteen `values` each. */
   readonly rows: readonly number[];
   readonly values: Float32Array;
+  /** The shadow flags of each row's text, parallel to `rows`; absent while the owner states none. */
+  readonly shadows: readonly number[] | undefined;
   readonly direct: readonly PreparedTransformUpdate[];
 }
 
@@ -93,6 +95,14 @@ export interface PreparedDrawReplacement {
   readonly activeTransformIndices: ReadonlySet<number>;
   readonly directDrawsByTransform: ReadonlyMap<number, THREE.Mesh[]>;
   readonly batchDrawsByScope: WeakMap<THREE.Object3D, THREE.Mesh[]>;
+  /** Draws whose records name their transforms by index, each with the lane that holds those indices. */
+  readonly indexedDraws: readonly IndexedDraw[];
+}
+
+/** One draw shared by every text whose records it holds: each record names its text's transform identity. */
+export interface IndexedDraw {
+  readonly mesh: THREE.Mesh;
+  readonly transformIndices: Uint32Array;
 }
 
 export interface PreparationContext {

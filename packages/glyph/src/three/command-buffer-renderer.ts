@@ -21,6 +21,9 @@ import {
   commitBufferMutations,
   commitTransforms,
   includeMutationRange,
+  markStorageAttributeUpdated,
+  shadowFlagOffset,
+  transformCapacity,
   scalarArray,
   threeCodecAttributeName,
   transformAttribute,
@@ -33,7 +36,10 @@ import { disposeDrawGeometry, updateGeometryInstances } from './internal/geometr
 import { prepareDrawReplacement } from './internal/draw-realizer.js';
 import { visibleBelowRoot } from './internal/scene-tree.js';
 import { GlyphOriginIndex } from './internal/glyph-origin-index.js';
+import { ALL_SHADOW_FLAGS, setDrawShadowFlags } from './internal/shadow-flags.js';
+import { threeSystemBuffers } from './codec.js';
 import type {
+  IndexedDraw,
   MaterialRealization,
   OriginSegment,
   PreparationContext,
@@ -64,6 +70,12 @@ export interface ThreeRendererHost {
   readonly retainsSynchronizedTransforms?: boolean;
   /** Placement-only paragraph translation; candidate state is used transactionally during decode. */
   anchorOffset?(object: THREE.Object3D, preparing: boolean): LayoutPoint | undefined;
+  /**
+   * Three's `castShadow` and `receiveShadow`, as shadow flags, of the text a transform object places. Absent while no
+   * text of the owner states either, which is when the renderer does no shadow work at all. The owner synchronizes a
+   * transform whose flags change, as it does one that moves.
+   */
+  readonly shadowFlags?: ((object: THREE.Object3D) => number) | undefined;
   /** Optional transform remapping used when a copied plan is imported beneath a detached root. */
   objectForTransform?(transformId: number, source: THREE.Object3D): THREE.Object3D;
   /** Allocates detached per-record storage before any material captures it. */
@@ -105,6 +117,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
   #transformGeneration = 1;
   #draws: THREE.Mesh[] = [];
   #drawKeys: string[] = [];
+  #indexedDraws: readonly IndexedDraw[] = [];
   #originSegments: OriginSegment[] = [];
   readonly #bindingIds = new WeakMap<object, number>();
   #nextBindingId = 1;
@@ -131,6 +144,9 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
       },
       ...(owner.visibleObject === undefined ? {} : { visibleObject: owner.visibleObject }),
       ...(owner.anchorOffset === undefined ? {} : { anchorOffset: (object) => owner.anchorOffset!(object, false) }),
+      get shadowFlags() {
+        return owner.shadowFlags;
+      },
     };
   }
 
@@ -263,7 +279,30 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
   }
 
   #syncTransformsCore(transformIds: Iterable<number>, worldMatricesCurrent: boolean): number {
-    return this.#transformSynchronizer.sync(this.#transformState, transformIds, worldMatricesCurrent);
+    const synchronizer = this.#transformSynchronizer;
+    const changed = synchronizer.sync(this.#transformState, transformIds, worldMatricesCurrent);
+    if (synchronizer.indexedShadowsChanged) this.#uniteIndexedShadows();
+    return changed;
+  }
+
+  /**
+   * Gives each indexed draw the union of the shadow flags of the texts whose records it holds: Three draws a mesh into
+   * a shadow map, and compiles shadow sampling into its lit material, by the mesh's own flags, and the material then
+   * casts and receives per glyph. One pass over the draws' transform indices, run when a flag or the records change
+   * and never while the owner states no flag.
+   */
+  #uniteIndexedShadows(): void {
+    const table = this.#transformAttribute.array as Float32Array;
+    const flags = shadowFlagOffset(this.#transformAttribute, 0);
+    for (const { mesh, transformIndices } of this.#indexedDraws) {
+      const start = mesh.userData.pmndrsGlyphRunStart as number;
+      const end = start + (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount;
+      let shadows = 0;
+      for (let record = start; record < end && shadows !== ALL_SHADOW_FLAGS; record += 1) {
+        shadows |= table[flags + transformIndices[record]! * 4]!;
+      }
+      setDrawShadowFlags(mesh, shadows);
+    }
   }
 
   dispose(): void {
@@ -365,6 +404,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
               activeTransformIndices: this.#activeTransformIndices,
               directDrawsByTransform: this.#directDrawsByTransform,
               batchDrawsByScope: this.#batchDrawsByScope,
+              indexedDraws: this.#indexedDraws,
             };
       if (replacesTransforms && frame.displayList.kind === 'replace' && frame.displayList.retainedTopology === true) {
         preparedDraws = {
@@ -439,6 +479,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     syncSlugDraws(prepared.draws.draws, prepared);
     if (prepared.transforms !== undefined) {
       commitTransforms(prepared.context.transformAttribute, prepared.transforms);
+      commitShadowFlags(prepared.context.transformAttribute, prepared.transforms);
       for (const update of prepared.transforms.direct) applyTransformUpdate(update);
     }
     this.#buffers = prepared.context.buffers;
@@ -466,6 +507,18 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
       this.#activeTransformIndices.clear();
       for (const id of prepared.draws.activeTransformIndices) this.#activeTransformIndices.add(id);
       this.#batchDrawsByScope = prepared.draws.batchDrawsByScope;
+      this.#indexedDraws = prepared.draws.indexedDraws;
+    }
+    // A publication may replace the draws, restate a row's flags, or move records between retained draws.
+    if (
+      this.#owner.shadowFlags !== undefined &&
+      (prepared.draws.changed ||
+        prepared.transforms !== undefined ||
+        prepared.bufferMutations.uploads.some(
+          ({ buffer }) => buffer.codecBufferId === threeSystemBuffers.transformIndex.id,
+        ))
+    ) {
+      this.#uniteIndexedShadows();
     }
     for (const material of prepared.context.newMaterials) this.#ownedMaterials.add(material);
     if (prepared.draws.changed) {
@@ -652,25 +705,29 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     const rows: number[] = [];
     const values = new Float32Array(pending.length * 16);
     const direct: PreparedTransformUpdate[] = [];
-    if (pending.length === 0) return { rows, values, direct };
+    const shadowFlags = this.#owner.shadowFlags;
+    const shadows: number[] | undefined = shadowFlags === undefined ? undefined : [];
+    if (pending.length === 0) return { rows, values, shadows, direct };
     draws.root.updateWorldMatrix(true, false, true);
     const rootInverse = new THREE.Matrix4().copy(draws.root.matrixWorld).invert();
     const relative = new THREE.Matrix4();
-    const capacity = (attribute.array as Float32Array).length;
+    const capacity = transformCapacity(attribute);
     for (const transformId of pending) {
       const object = transforms.get(transformId)!;
       const visible = this.#candidateTransform(object, draws.root, rootInverse, relative);
+      const objectShadows = shadowFlags === undefined ? 0 : shadowFlags(object);
       if (draws.activeTransformIndices.has(transformId)) {
-        if (transformId * 16 > capacity - 16) throw new RangeError('transform identity exceeds its prepared table');
+        if (transformId >= capacity) throw new RangeError('transform identity exceeds its prepared table');
         // Rows start zeroed, which is also the hidden encoding.
         if (visible) values.set(relative.elements, rows.length * 16);
         rows.push(transformId);
+        shadows?.push(objectShadows);
       }
       for (const mesh of draws.directDrawsByTransform.get(transformId) ?? []) {
-        direct.push({ mesh, matrix: relative.clone(), visible });
+        direct.push({ mesh, matrix: relative.clone(), visible, shadows: objectShadows });
       }
     }
-    return { rows, values, direct };
+    return { rows, values, shadows, direct };
   }
 
   /** The drawn transform identities whose committed row cannot be kept. */
@@ -780,6 +837,7 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
     }
     this.#draws = [];
     this.#drawKeys = [];
+    this.#indexedDraws = [];
   }
 }
 
@@ -823,12 +881,28 @@ function applyReusedDrawUpdate(update: ReusedDrawUpdate): void {
   update.mesh.matrixAutoUpdate = update.matrixAutoUpdate;
   update.mesh.visible = update.visible;
   update.mesh.renderOrder = update.renderOrder;
-  update.mesh.castShadow = update.castShadow;
-  update.mesh.receiveShadow = update.receiveShadow;
+}
+
+/** Restates the shadow flags of every transform row a publication replaced. */
+function commitShadowFlags(transforms: THREE.StorageInstancedBufferAttribute, prepared: PreparedTransforms): void {
+  const { rows, shadows } = prepared;
+  if (shadows === undefined || rows.length === 0) return;
+  const table = transforms.array as Float32Array;
+  let start = table.length;
+  let end = 0;
+  for (let index = 0; index < rows.length; index += 1) {
+    const offset = shadowFlagOffset(transforms, rows[index]!);
+    if (table[offset] === shadows[index]) continue;
+    table[offset] = shadows[index]!;
+    start = Math.min(start, offset);
+    end = Math.max(end, offset + 4);
+  }
+  if (end > start) markStorageAttributeUpdated(transforms, start, end - start);
 }
 
 function applyTransformUpdate(update: PreparedTransformUpdate): void {
   update.mesh.visible = update.visible;
+  setDrawShadowFlags(update.mesh, update.shadows);
   update.mesh.matrix.copy(update.matrix);
   update.mesh.matrixWorldNeedsUpdate = true;
 }
