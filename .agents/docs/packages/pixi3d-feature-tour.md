@@ -31,9 +31,10 @@ The app draws all twelve panels of `@pmndrs/glyph-feature-tour-shared` through `
 panel backgrounds, the selection and the caret. The moving labels are nodes of a second `View3D` with a perspective
 camera placed over their panel. Text uses an unlit `FlatMaterial` through one shared `Pixi3DTextMaterial`.
 
-Beyond the shared plain specs it authors rich text with `txt` and `span` (colour, size, letter spacing, opacity,
-underline, line-through), a drop cap whose size comes from its span, a `flow` region with a polygon exclusion, and a
-`glyphInfo` handle whose material appends a shader bit reading `aGlyphInfo` on both backends.
+Every text is one `createText` call from a shared `TextSpec`. Beyond the plain specs it draws the shared rich runs
+through `formatSegments` (`txt` and `span`: colour, size, letter spacing, opacity, underline, line-through), a drop cap
+whose size comes from its span, the shared `flow` region with a polygon exclusion, and a `glyphInfo` handle whose
+material appends a shader bit reading `aGlyphInfo` on both backends.
 
 `pixi3d:tour:dev` serves it; `?backend=webgl` selects WebGL2. `pixi3d:tour:live-check` builds it and runs `verifyTour`
 once per backend, reading the canvas in the task that drew it. The probe draws one frame after resizing the renderer:
