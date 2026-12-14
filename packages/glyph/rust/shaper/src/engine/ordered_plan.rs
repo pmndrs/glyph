@@ -166,6 +166,8 @@ struct PrepareContext<'a> {
     capability: &'a super::codec::CapabilitySet,
     input: OrderedPlanInput<'a>,
     checkpoint: bool,
+    /// The host asked for the bindings even if they equal the live ones.
+    publish_bindings: bool,
     changed_intervals: Option<&'a [Range<usize>]>,
     /// Inputs the gather changed, when every instance kept its input and physical slot.
     changed_inputs: Option<ChangedInputs>,
@@ -210,6 +212,8 @@ pub struct OrderedPlanCompiler {
     pending_capability_set: u32,
     buffer_id_limit: u32,
     publish_bindings: bool,
+    /// Set by `require_bindings` for the next preparation, which consumes it.
+    bindings_required: bool,
     retained_host_topology: bool,
     bindings_dirty: bool,
     reuse_live_bindings: bool,
@@ -282,6 +286,8 @@ impl OrderedPlanCompiler {
         output_scope: Option<RetainedOutputScope<'_>>,
         bounds_changed: bool,
     ) -> Result<(), OrderedPlanError> {
+        // Consumed before any refusal, so a request never outlives the preparation it was made for.
+        let publish_bindings = mem::take(&mut self.bindings_required);
         if self.prepared {
             return Err(OrderedPlanError::AlreadyPrepared);
         }
@@ -328,6 +334,7 @@ impl OrderedPlanCompiler {
             capability,
             input,
             checkpoint,
+            publish_bindings,
             // Exact output intervals cover gathered glyph metadata, including bounds.
             changed_intervals: if retained_topology {
                 output_scope
@@ -351,6 +358,13 @@ impl OrderedPlanCompiler {
         self.pending_order_independent = Some(input.order_independent);
         self.prepared = true;
         Ok(())
+    }
+
+    /// Makes the next preparation publish its bindings even when they equal the live ones. The
+    /// host asks when its transform table changed: records name transforms only by identity, so
+    /// equal records would otherwise leave the host without the display list that carries the table.
+    pub(crate) fn require_bindings(&mut self) {
+        self.bindings_required = true;
     }
 
     pub(crate) fn has_state(&self) -> bool {
@@ -3332,6 +3346,51 @@ mod tests {
             cold.publish_bindings,
         );
         assert_eq!(host.snapshot(), oracle.snapshot());
+    }
+
+    #[test]
+    fn required_bindings_publish_equal_records_once() {
+        let codec = codec();
+        let glyphs = [glyph(1, 1), glyph(2, 1), glyph(3, 1)];
+        let x = [1.0, 2.0, 3.0];
+        let mut compiler = OrderedPlanCompiler::default();
+        prepare(&mut compiler, &codec, &glyphs, &x, true);
+        compiler.commit().unwrap();
+
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        let unchanged = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        assert!(unchanged.draws.is_empty() && unchanged.primitives.is_empty());
+        compiler.abort();
+
+        compiler.require_bindings();
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        let required = compiler
+            .plan_view(7, CAPABILITY, codec.fingerprint())
+            .unwrap();
+        let mut cold = OrderedPlanCompiler::default();
+        prepare(&mut cold, &codec, &glyphs, &x, true);
+        let control = cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap();
+        assert!(!required.draws.is_empty());
+        assert_eq!(required.draws, control.draws);
+        assert_eq!(required.primitives, control.primitives);
+        assert!(
+            required.patches.is_empty() && required.retirements.is_empty(),
+            "equal records republish their bindings without touching retained storage"
+        );
+        compiler.commit().unwrap();
+
+        prepare(&mut compiler, &codec, &glyphs, &x, false);
+        assert!(
+            compiler
+                .plan_view(7, CAPABILITY, codec.fingerprint())
+                .unwrap()
+                .draws
+                .is_empty(),
+            "one request publishes one preparation"
+        );
+        compiler.abort();
     }
 
     #[test]

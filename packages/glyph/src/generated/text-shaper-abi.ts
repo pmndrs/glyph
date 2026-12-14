@@ -102,7 +102,8 @@ export const textShaperAbi = {
       "rectangle": 1
     },
     "frameFlags": {
-      "compositingIndependent": 1
+      "compositingIndependent": 1,
+      "publishBindings": 2
     },
     "glyphFlags": {
       "produced": 3,

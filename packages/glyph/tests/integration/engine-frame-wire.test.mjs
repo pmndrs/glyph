@@ -382,6 +382,7 @@ test('production frame compiler carries full style, polygon, exclusion, and inli
     acknowledgedPublicationGeneration: 5,
     semanticViewMask: abi.engine.semanticViewMasks.all,
     compositingIndependent: true,
+    publishBindings: true,
     limits: {
       maxParagraphs: 4,
       maxClusters: 32,
@@ -521,7 +522,10 @@ test('production frame compiler carries full style, polygon, exclusion, and inli
   });
   const request = abi.layouts.engineUpdateRequest;
   const header = new DataView(bytes.buffer, bytes.byteOffset, request.size);
-  assert.equal(header.getUint32(request.flags, true), abi.engine.frameFlags.compositingIndependent);
+  assert.equal(
+    header.getUint32(request.flags, true),
+    abi.engine.frameFlags.compositingIndependent | abi.engine.frameFlags.publishBindings,
+  );
   assert.equal(header.getUint32(request.byteLength, true), bytes.byteLength);
   assert.equal(header.getUint32(request.textMutationCount, true), 1);
   assert.equal(header.getUint32(request.styleMutationCount, true), 1);

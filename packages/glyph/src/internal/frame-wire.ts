@@ -208,6 +208,12 @@ export interface PlannerFrameUpdate {
   readonly acknowledgedPublicationGeneration: number;
   readonly semanticViewMask?: number;
   readonly compositingIndependent?: boolean;
+  /**
+   * The transform table this publication delivers differs from the one the renderer last accepted. Draw records
+   * name transforms only by identity, so the engine publishes its bindings even when every record is unchanged and
+   * the renderer receives the display list that carries the table.
+   */
+  readonly publishBindings?: boolean;
   readonly limits: PlannerFrameLimits;
   readonly paragraphMutations?: readonly PlannerParagraphMutation[];
   readonly paragraphOrderMutations?: readonly PlannerParagraphOrderMutation[];
@@ -517,7 +523,8 @@ function writeHeader(view: DataView, frame: PlannerFrameUpdate, byteLength: numb
   const limits = frame.limits;
   view.setUint32(
     layout.flags,
-    frame.compositingIndependent === true ? textShaperAbi.engine.frameFlags.compositingIndependent : 0,
+    (frame.compositingIndependent === true ? textShaperAbi.engine.frameFlags.compositingIndependent : 0) |
+      (frame.publishBindings === true ? textShaperAbi.engine.frameFlags.publishBindings : 0),
     true,
   );
   view.setUint32(layout.abiVersion, u32(textShaperAbi.version, 'abiVersion'), true);

@@ -9,6 +9,7 @@ impl OrderedPlanCompiler {
         retained_topology: bool,
     ) -> Result<(), OrderedPlanError> {
         if retained_topology
+            && !context.publish_bindings
             && self.committed_order_independent == Some(context.input.order_independent)
             && !self.bindings_dirty
             && self.retained_storage_bindings_match()?
@@ -145,6 +146,7 @@ impl OrderedPlanCompiler {
                     } == *next
                 });
         self.publish_bindings = context.checkpoint
+            || context.publish_bindings
             || !retained_draws
             || self.draws != self.live_draws
             || self.primitives != self.live_primitives;

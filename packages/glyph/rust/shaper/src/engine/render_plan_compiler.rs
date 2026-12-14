@@ -204,6 +204,7 @@ impl RenderPlanCompiler {
             acknowledged_publication_generation,
             None,
             false,
+            false,
         )
     }
 
@@ -218,6 +219,7 @@ impl RenderPlanCompiler {
         acknowledged_publication_generation: u32,
         output_scope: Option<OwnedOutputScope<'_>>,
         bounds_changed: bool,
+        publish_bindings: bool,
     ) -> Result<(), RenderPlanCompilerError> {
         if self.prepared_strategy != PreparedStrategy::None {
             return Err(RenderPlanCompilerError::AlreadyPrepared);
@@ -239,6 +241,9 @@ impl RenderPlanCompiler {
             || !placement.patches.is_empty()
             || !placement.buffers.is_empty()
             || !placement.retirements.is_empty();
+        if publish_bindings {
+            self.ordered.require_bindings();
+        }
         self.ordered.prepare_scoped(
             codec,
             capability_set,
@@ -637,6 +642,7 @@ mod tests {
                 0,
                 None,
                 false,
+                false,
             )
             .unwrap();
         compiler.commit_owned(1).unwrap();
@@ -655,8 +661,18 @@ mod tests {
             true,
         )
         .unwrap();
-        cold.prepare_owned(&codec, CAPABILITY, input(&shifted), true, 2, 1, None, false)
-            .unwrap();
+        cold.prepare_owned(
+            &codec,
+            CAPABILITY,
+            input(&shifted),
+            true,
+            2,
+            1,
+            None,
+            false,
+            false,
+        )
+        .unwrap();
         let expected = cold.plan_view(7, CAPABILITY, codec.fingerprint()).unwrap();
         let expected_primitives = expected.primitives.to_vec();
         let expected_draws = expected.draws.to_vec();
@@ -691,6 +707,7 @@ mod tests {
                             super::super::codec_gather::ChangedInputs::ALL,
                         ),
                     }),
+                    false,
                     false,
                 )
                 .unwrap();
@@ -745,6 +762,7 @@ mod tests {
                     ),
                 }),
                 false,
+                false,
             )
             .unwrap();
         let plan = compiler
@@ -776,7 +794,8 @@ mod tests {
                 0,
                 3,
                 None,
-                false
+                false,
+                false,
             ),
             Err(RenderPlanCompilerError::InvalidIdentity)
         ));
@@ -892,6 +911,7 @@ mod tests {
                         &correspondence,
                     ),
                 }),
+                false,
                 false,
             )
             .unwrap();
