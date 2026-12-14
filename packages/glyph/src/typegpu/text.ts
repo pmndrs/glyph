@@ -21,6 +21,7 @@ import type {
   TextStyle,
   ParagraphLayout,
   Constraints,
+  TextFlow,
 } from '../index.js';
 import type { LayoutBox, LayoutPoint } from '../layout.js';
 import type { bitmap } from '../raster/bitmap.js';
@@ -29,6 +30,7 @@ import type { slug } from '../raster/slug.js';
 import { pixelSnappedMaterial, type Bindings } from './internal/bindings.js';
 import type { TypeGpuTransform } from './internal/renderer.js';
 import { reuseOrCreateTextPropertySnapshot, reuseOrCreateTextStyleSnapshot } from '../config/text-property.js';
+import { normalizeTextFlow } from '../text-properties.js';
 import { GlyphInputError, glyphInputError, PostCommitError, validatingInput } from '../glyph-error.js';
 import { sameConstraintSizes } from '../text-anchor.js';
 import { layoutCallbackFailure, type RenderFailures } from '../render-failures.js';
@@ -48,6 +50,8 @@ export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = Typ
   readonly style?: Omit<TextStyle, 'decoration'> & { readonly decoration?: never };
   readonly layout?: ParagraphLayout;
   readonly constraints?: Constraints;
+  /** Paragraph-local regions the lines flow through in order, and shapes they wrap around; `undefined` removes them. */
+  readonly flow?: TextFlow | undefined;
   readonly rasterPixelRatio?: number;
   /**
    * Rounds each Bitmap glyph quad's corners onto whole pixels of the viewport `draw()` is given, after
@@ -81,6 +85,7 @@ const semanticUpdateKeys = {
   style: 'style',
   layout: 'layout',
   constraints: 'constraints',
+  flow: 'flow',
   rasterPixelRatio: 'rasterPixelRatio',
 } as const satisfies { readonly [Key in TypeGpuSemanticTextKey]: Key };
 
@@ -111,7 +116,16 @@ function ownedSemanticState<Selection extends TypeGpuFontSelection>(
             reuseOrCreateTextPropertySnapshot(previous?.constraints, next.constraints!, 'TypeGPU text constraints'),
           ),
         }),
+    ...(next.flow === undefined ? {} : { flow: ownedFlow(previous?.flow, next.flow) }),
   });
+}
+
+/** A flow that states the regions the text already has keeps the retained one, so it lays nothing out again. */
+function ownedFlow(previous: TextFlow | undefined, next: TextFlow): TextFlow {
+  if (next === previous) return next;
+  return validatingInput(['flow'], () =>
+    reuseOrCreateTextPropertySnapshot(previous, normalizeTextFlow(next, 'TypeGPU text flow'), 'TypeGPU text flow'),
+  );
 }
 
 /** Retained text. Create with a configured TypeGPU handle's createText(). */
@@ -442,6 +456,7 @@ function coreTextState<Selection extends TypeGpuFontSelection>(
     ...(next.style === undefined ? {} : { style: next.style }),
     ...(next.layout === undefined ? {} : { layout: next.layout }),
     ...(next.constraints === undefined ? {} : { constraints: next.constraints }),
+    ...(next.flow === undefined ? {} : { flow: next.flow }),
     ...(next.rasterPixelRatio === undefined ? {} : { rasterPixelRatio: next.rasterPixelRatio }),
   };
 }
@@ -481,6 +496,7 @@ function isAnchorOnlyChange<Selection extends TypeGpuFontSelection>(
     previous.text === next.text &&
     previous.style === next.style &&
     previous.layout === next.layout &&
+    previous.flow === next.flow &&
     Object.is(previous.rasterPixelRatio, next.rasterPixelRatio) &&
     sameConstraintSizes(previous.constraints, next.constraints)
   );
@@ -531,6 +547,7 @@ function hasSemanticUpdate<Selection extends TypeGpuFontSelection>(update: TypeG
     Object.hasOwn(update, semanticUpdateKeys.style) ||
     Object.hasOwn(update, semanticUpdateKeys.layout) ||
     Object.hasOwn(update, semanticUpdateKeys.constraints) ||
+    Object.hasOwn(update, semanticUpdateKeys.flow) ||
     Object.hasOwn(update, semanticUpdateKeys.rasterPixelRatio)
   );
 }

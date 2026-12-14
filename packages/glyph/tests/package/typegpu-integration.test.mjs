@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
-import { bitmap, glyph, msdf } from '@pmndrs/glyph';
+import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
 import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
 import {
   codecDescriptor,
@@ -482,6 +482,66 @@ test('TypeGPU text snapshots nested desired state before comparing later updates
     }
 
     text.dispose();
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
+});
+
+/** One rectangular region with a rectangle cut out of its inline start, beside which the first lines are shorter. */
+function notchedFlow(width, notch) {
+  return {
+    regions: [
+      {
+        key: 'body',
+        shape: { kind: 'rectangle', bounds: [0, 0, width, 400] },
+        exclusions: [{ key: 'notch', shape: { kind: 'rectangle', bounds: [0, 0, notch, 30] } }],
+      },
+    ],
+  };
+}
+
+test('TypeGPU text flows around exclusions, snapshots its flow and drops it when told', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:flow', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  try {
+    await font.load();
+    const flow = notchedFlow(200, 80);
+    const text = handle.createText({
+      font,
+      text: 'The first lines run beside the shape and the later lines take the whole width of the region again.',
+      style: { fontSize: 16 },
+      constraints: { width: { mode: 'exact', size: 200 } },
+      flow,
+    });
+    const lineStarts = () => {
+      const { lineCount, lineGlyphStarts, x } = text.glyphs();
+      return Array.from(lineGlyphStarts.subarray(0, lineCount), (first) => x[first]);
+    };
+    const flowed = lineStarts();
+    assert.ok(flowed[0] >= 80, 'the first line starts after the exclusion');
+    assert.ok(flowed.at(-1) < 5, 'a line under the exclusion starts at the region edge');
+
+    // Equal regions are the regions the text has; a caller mutating its own object later changes nothing.
+    glyph.shape();
+    host.uploads.length = 0;
+    text.update({ flow: notchedFlow(200, 80) });
+    flow.regions[0].exclusions[0].shape.bounds[2] = 10;
+    glyph.shape();
+    assert.deepEqual(lineStarts(), flowed);
+    assert.deepEqual(host.uploads, [], 'an equal flow uploads nothing');
+
+    text.update({ flow: notchedFlow(200, 120) });
+    assert.ok(lineStarts()[0] >= 120, 'a changed exclusion reflows the text');
+    text.update({ flow: undefined });
+    assert.ok(lineStarts()[0] < 5, 'without a flow the text is an ordinary paragraph');
+
+    assert.throws(
+      () => text.update({ flow: { regions: [] } }),
+      (error) => error instanceof GlyphInputError && error.path.join('.') === 'flow',
+    );
+    assert.ok(lineStarts()[0] < 5, 'a refused flow leaves the text as it was');
   } finally {
     handle.dispose();
     font.dispose();

@@ -60,6 +60,10 @@ const handle: TypeGpuHandle = glyph.handle('typegpu:typed', defineTypeGpuConfig(
 const font = glyph.fontFace('/inter.font.glb');
 const text = handle.createText({ font, text: 'Hello', style: { fontSize: 32 }, position: [12, 24] });
 text.update({ constraints: { width: { mode: 'at-most', size: 640 } } });
+text.update({
+  flow: { regions: [{ key: 'body', shape: { kind: 'rectangle', bounds: [0, 0, 320, 200] } }] },
+});
+text.update({ flow: undefined });
 text.measure();
 text.glyphs();
 const borrowedCluster: number = text.readGlyphs((layout) => {
