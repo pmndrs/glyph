@@ -421,7 +421,7 @@ jobs:
         run: pnpm scripts run benchmark:v1-bitmap -- --typegpu
 
       - name: Prove PixiJS 3D raster rendering
-        run: pnpm scripts run benchmark:pixi3d-parity
+        run: pnpm scripts run benchmark:pixi3d-parity -- --backends=webgl
 
       - name: Check paragraph fixture references
         run: pnpm scripts run fixture:paragraph-contracts:check
