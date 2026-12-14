@@ -5,7 +5,7 @@ import test from 'node:test';
 import { Container3D, Mesh3D } from '@pixi/3d';
 import { bitmap, glyph, msdf } from '@pmndrs/glyph';
 import { definePixi3DConfig } from '@pmndrs/glyph/pixi3d';
-import { ThreeConfig } from '@pmndrs/glyph/three';
+import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
 import { threeSystemBuffers } from '../../dist/three/codec.js';
@@ -43,14 +43,22 @@ async function createThreeScene(t, config = ThreeConfig) {
   return { scene, add, replace, frame: () => scene.updateMatrixWorld() };
 }
 
-/** Counts the glyph instances each transform row draws: `"<x translation>"` for a visible row, `"hidden"` otherwise. */
+/**
+ * Counts the glyph instances drawn at each x translation, `"hidden"` for those not drawn. An indexed draw places each
+ * instance by its transform row; a direct draw places all of its instances by its own matrix.
+ */
 function drawnGlyphs(scene) {
   const counts = {};
   const draws = scene.getObjectByName('@pmndrs/glyph:anonymous')?.children.filter((child) => child.isMesh) ?? [];
   for (const draw of draws) {
     const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
     const indices = draw.geometry.getAttribute(transformIndexAttribute);
-    assert.ok(table !== undefined && indices !== undefined, 'every draw reads an indexed transform table');
+    assert.equal(table === undefined, indices === undefined, 'a draw is indexed or direct, never half of each');
+    if (table === undefined) {
+      const key = draw.visible ? String(draw.matrix.elements[12]) : 'hidden';
+      counts[key] = (counts[key] ?? 0) + draw.geometry.instanceCount;
+      continue;
+    }
     for (let instance = 0; instance < draw.geometry.instanceCount; instance += 1) {
       const row = indices.array[instance] * 16;
       const key = draw.visible && table.array[row + 15] !== 0 ? String(table.array[row + 12]) : 'hidden';
@@ -192,6 +200,38 @@ test('Three: a Text disposed without a replacement stops drawing and leaves the 
   late.position.x = 8;
   frame();
   assert.deepEqual(drawnGlyphs(scene), { 101: 2, 51: 3, 8: 3 });
+});
+
+test('Three direct transforms: an equal Text that replaces a disposed one draws, moves and hides', async (t) => {
+  const { scene, add, replace, frame } = await createThreeScene(t, defineThreeConfig({ transformMode: 'direct' }));
+  add('QD', 100);
+  const first = add('BO8', 7);
+  frame();
+  assert.deepEqual(drawnGlyphs(scene), { 100: 2, 7: 3 });
+  assert.ok(
+    scene
+      .getObjectByName('@pmndrs/glyph:anonymous')
+      .children.every((draw) => !draw.geometry.hasAttribute('_pmndrsGlyphTransforms')),
+    'direct mode draws through no transform table',
+  );
+
+  const second = replace(first, 'BO8', 7);
+  frame();
+  assert.deepEqual(drawnGlyphs(scene), { 100: 2, 7: 3 }, 'the replacement draws where it stands');
+
+  second.position.x = 27;
+  frame();
+  assert.deepEqual(drawnGlyphs(scene), { 100: 2, 27: 3 }, 'the replacement moves its glyphs');
+
+  second.visible = false;
+  frame();
+  assert.deepEqual(drawnGlyphs(scene), { 100: 2, hidden: 3 }, 'the replacement hides its glyphs');
+
+  second.visible = true;
+  first.position.x = 500;
+  first.updateMatrixWorld(true);
+  frame();
+  assert.deepEqual(drawnGlyphs(scene), { 100: 2, 27: 3 }, 'the disposed Text no longer drives any glyph');
 });
 
 test('TypeGPU: an equal Text that replaces a disposed one within a frame draws at its own position', async () => {
