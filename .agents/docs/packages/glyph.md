@@ -3467,6 +3467,12 @@ Three text. Neither is engine state, so the write bumps the text's presentation 
 and forces a publication; the renderer then rebuilds only the draws built at another revision, from the retained
 lanes, without shaping or laying the text out again, and keeps every sibling's meshes.
 
+Every quad is wound counter-clockwise seen from +z (`quadIndices` in `src/pixi3d/internal/mesh.ts`, and the native
+rows' canonical quad). PixiJS 3D takes that as the front face and gives a mesh with no normal attribute the normal +z,
+turned around on a back face of a double-sided material, so the default lit material is lit by a light that shines
+on the page and a single-sided material shows the text from its front. The quads were wound clockwise before, which
+left default text black under any light on its face.
+
 PixiJS 3D culls a mesh by its geometry's `bounds3D` (a sphere around it, tested on the CPU for blended meshes) and
 never culls a geometry whose bounds are empty, so each draw states a box that holds everything it can light
 (`cullBounds` and `cullPadding` in `src/pixi3d/internal/mesh.ts`, the rule of `src/three/internal/draw-bounds.ts`).

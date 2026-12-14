@@ -167,7 +167,8 @@ export function createNativeGlyphMesh(
             offset: 0,
           },
         },
-        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        // Counter-clockwise from +z once the format's bit has negated y: see `quadIndices` in mesh.ts.
+        indices: new Uint32Array([0, 2, 1, 0, 3, 2]),
       }),
   );
   const mesh = new Mesh3D({ geometry, material, castShadow: false, receiveShadow: false });

@@ -451,6 +451,14 @@ const CORNERS = [
   [0, 1],
 ] as const;
 
+/**
+ * The two triangles of a quad whose four vertices follow `CORNERS`. Every format negates y, so the corners run
+ * clockwise seen from +z, and the triangles are wound against them: counter-clockwise, which PixiJS 3D takes as the
+ * front face. A lit material's normal (+z with no normal attribute, flipped for a back face) then faces the reader,
+ * and a single-sided material shows the text from its front.
+ */
+export const quadIndices = (base: number): readonly number[] => [base, base + 2, base + 1, base, base + 3, base + 2];
+
 /** Four vertices per record, each repeating the record's fields, plus the unit corner, its UV and the effect seed. */
 function expandedGeometry(records: readonly GlyphRecord[], bounds3D: Box): Geometry3D {
   const vertexCount = records.length * 4;
@@ -473,7 +481,7 @@ function expandedGeometry(records: readonly GlyphRecord[], bounds3D: Box): Geome
       for (const [field, column] of columns.entries())
         column.data.set(record.fields[field]!.value, vertex * column.width);
     }
-    indices.set([base, base + 1, base + 2, base, base + 2, base + 3], glyph * 6);
+    indices.set(quadIndices(base), glyph * 6);
   }
   const attributes: Record<string, ReturnType<typeof attribute>> = {
     aPosition: attribute(positions, 'float32x3', 'position'),
@@ -635,7 +643,7 @@ export function createDecorationMeshes(
       }
     }
     const base = i * 4;
-    indices.set([base, base + 1, base + 2, base, base + 2, base + 3], i * 6);
+    indices.set(quadIndices(base), i * 6);
     expandQuad(bounds3D, box);
   }
   const geometry = new Geometry3D({
