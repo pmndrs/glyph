@@ -125,6 +125,7 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 - `npm install @pmndrs/glyph three` no longer fails with `ERESOLVE`: the optional `react` peer range is now `>=19.0.0 <20` (was `<19.3`). React 19.0.0 and React Three Fiber 9.7.0 remain the minimums; React 19.3.1 is checked under Fiber 9.8.2 and 10.0.0-alpha.6.
 - Importing a browser entry as a native ES module no longer throws on `process.env` where `process` is undefined.
+- A `Text` created in the same frame that an equal `Text` of the same root was disposed (what a changed React or Vue `key` does) is drawn and follows its own position and visibility. Three drew nothing for it and ignored its object changes until its content changed, and TypeGPU drew it at the origin.
 - Vue: `Text` props are type-checked in templates and TSX. A wrong `font`, `textStyle`, `layout`, `constraints`, `flow`, `rasterPixelRatio`, `material` or `pixelSnapping` value was accepted before, in 0.1.0 too, and is now a compile error; pass-through Object3D props are unchanged.
 - A Vite application that excludes `@pmndrs/glyph` from dependency pre-bundling no longer loads a second copy of TypeGPU, which failed with `schemaOrConstructor is not a function`.
 - Text is no longer refused with `InvalidRequest` when font fallback falls inside a grapheme (a ZWNJ after a letter the first font lacks), when a grapheme crosses a script or bidi boundary, or when a lone combining mark has negative letter spacing.

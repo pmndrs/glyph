@@ -695,6 +695,11 @@ class RenderPlannerImpl {
   readonly #withheld = new WeakMap<RetainedTextState, unknown>();
   #stagedPreparation: StagedPreparation | undefined;
   #transforms: readonly ResolvedPlanTransform[] | undefined;
+  /**
+   * The transform table of the publication the renderer last accepted. A renderer learns the table only from a
+   * display list, so a publication whose table is another one asks the engine for its bindings.
+   */
+  #acceptedTransforms: readonly ResolvedPlanTransform[] | undefined;
   readonly #removed = new Set<RetainedTextState>();
   readonly #preparationRemovals = new Set<RetainedTextState>();
   // Indexes only the base order currently installed in Rust. Desired renderer order remains
@@ -1952,6 +1957,7 @@ class RenderPlannerImpl {
       // One Text owns one deterministic paragraph. Its compatible spans may always coalesce;
       // callers express ordering between paragraphs through the Three scene adapter.
       compositingIndependent: true,
+      publishBindings: this.#resolvedTransforms().transforms !== this.#acceptedTransforms,
       limits: this.#limits,
       paragraphMutations: paragraphMutations ?? EMPTY_REQUEST_ITEMS,
       paragraphOrderMutations: paragraphOrderMutations ?? EMPTY_REQUEST_ITEMS,
@@ -2162,7 +2168,12 @@ class RenderPlannerImpl {
         retainedHostTopology &&= committed?.flowTransforms[index]?.handle === transform.handle;
       }
     }
-    if (this.#transforms !== undefined) return { transforms: this.#transforms, retainedHostTopology };
+    if (this.#transforms !== undefined) {
+      return {
+        transforms: this.#transforms,
+        retainedHostTopology: retainedHostTopology && this.#transforms === this.#acceptedTransforms,
+      };
+    }
     const transforms = new Map<
       RenderPlanTransformId,
       { readonly binding: HandleTransformBinding; readonly instanceIds: ParagraphId[] }
@@ -2192,7 +2203,7 @@ class RenderPlannerImpl {
         retain(transformIndex, this.#handleState._resolveOpaqueBinding('transform', transform.handle));
       }
     }
-    this.#transforms = Object.freeze(
+    const resolved = Object.freeze(
       [...transforms].map(([transformIndex, { binding, instanceIds }]) =>
         Object.freeze({
           transformIndex,
@@ -2201,7 +2212,13 @@ class RenderPlannerImpl {
         }),
       ),
     );
-    return { transforms: this.#transforms, retainedHostTopology };
+    // A table rebuilt to what the renderer already holds stays that table, so only a real change republishes it.
+    const accepted = this.#acceptedTransforms;
+    this.#transforms = accepted !== undefined && sameTransformTable(resolved, accepted) ? accepted : resolved;
+    return {
+      transforms: this.#transforms,
+      retainedHostTopology: retainedHostTopology && this.#transforms === accepted,
+    };
   }
 
   #assertUniqueBaseOrders(): void {
@@ -2242,8 +2259,9 @@ class RenderPlannerImpl {
     }
   }
 
-  #accept({ publication, checkpointGeneration }: PendingPublication): void {
+  #accept({ publication, transforms, checkpointGeneration }: PendingPublication): void {
     this.#automaticRetries = 0;
+    this.#acceptedTransforms = transforms.transforms;
     // Whatever was held out of this publication still needs a frame.
     if (this.#unprepared.size !== 0) this.#dirtyListener?.();
     this.#revision = publication.revision;
@@ -3521,6 +3539,22 @@ function requirePreparedMeasurement(state: RetainedTextState): ParagraphLayoutSu
     throw new Error('retained text has no current prepared measurement');
   }
   return state.measurement;
+}
+
+/** Whether two resolved transform tables bind the same identities to the same objects for the same paragraphs. */
+function sameTransformTable(left: readonly ResolvedPlanTransform[], right: readonly ResolvedPlanTransform[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a.transformIndex !== b.transformIndex || a.binding !== b.binding) return false;
+    const aIds = a.instanceIds;
+    const bIds = b.instanceIds;
+    if (aIds === bIds) continue;
+    if (aIds === undefined || bIds === undefined || aIds.length !== bIds.length) return false;
+    for (let id = 0; id < aIds.length; id += 1) if (aIds[id] !== bIds[id]) return false;
+  }
+  return true;
 }
 
 function checkedNextCheckpointGeneration(value: number): number {
