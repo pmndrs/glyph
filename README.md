@@ -151,15 +151,15 @@ view.root.addChild(text);
 ```
 
 A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
-next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker
-or your own loop calls it. (A renderer initialised before this entry was imported publishes at the end of the task
-that changed the text, so a change made in a ticker callback draws one frame later.) Text uses PixiJS 3D's lit
-`Material3D` by default, so scene lights light it and other meshes shadow it (`receiveShadow: false` opts a text out);
-`Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
-`FlatMaterial`. `text.material` and `text.pixelSnapping` can change after creation. PixiJS 3D culls text outside the
-camera's view: a material whose vertex code moves glyphs states how far with `boundsPadding` (without it that text is
-never culled), and `cullable: false` opts a text out. Shader math is Glyph's TypeGPU library resolved at build time to
-WGSL and GLSL, so this entry has no TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps
+next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker or
+your own loop calls it. (A change made while a render is under way, as from an `onRender` callback, is drawn by the one
+after it, and so is a ticker callback's change under a renderer initialised before this entry was imported.) Text uses
+PixiJS 3D's lit `Material3D` by default, so scene lights light it and other meshes shadow it (`receiveShadow: false`
+opts a text out); `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an
+unlit `FlatMaterial`. `text.material` and `text.pixelSnapping` can change after creation. PixiJS 3D culls text outside
+the camera's view: a material whose vertex code moves glyphs states how far with `boundsPadding` (without it that text
+is never culled), and `cullable: false` opts a text out. Shader math is Glyph's TypeGPU library resolved at build time
+to WGSL and GLSL, so this entry has no TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps
 every baked atlas page resident and draws untrimmed quads, decorations do not take the text material's shader bits,
 overlapping texts follow PixiJS 3D's own sort and there is no `TextGroup`, and text casts no shadow.
 

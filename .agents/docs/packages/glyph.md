@@ -3493,8 +3493,20 @@ and is never culled, as before. The geometry pool compares bounds as well as byt
 culled by different boxes.
 
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
-decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
-ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow.
+decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, and CSS
+under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow; there is no `TextGroup`.
+
+A `TextGroup` with Three's contract, ordered spans in few draws, cannot be built on `@pixi/3d` 0.1.0 (nor on
+`0.1.0-dev.21ba11e`, whose sort is the same). Its transparent pass orders meshes only by the squared distance of each
+node's origin (`dist/core/render-passes/transparent/transparentSortUtils.mjs:22`), no mesh or material option states an
+order, and equal distances fall back to add order, which the removal of any other mesh scrambles by moving the last entry
+into the hole (`dist/core/batcher/SortedMesh3DView.mjs:80-86`). Spans that cannot share one mesh therefore have no
+dependable order, and they cannot share one where they differ in material or atlas page: a material slot is a plain
+`texture_2d` (`dist/core/shader/bits/materialBindingsBit.mjs:17`). One mesh per group is the part that does work; the
+[log entry](../log/2026-12-14-pixi3d-no-text-group.md) holds the design and what the next PixiJS 3D build changes.
+
+On WebGPU, 0.1.0 loses geometry in a second `Application` on the page, with plain `Mesh3D` nodes as much as with text;
+on WebGL2 several Applications draw text correctly.
 
 `@pmndrs/glyph/pixi3d/react` (`src/pixi3d/react.ts`) is the `@pixi/react` binding, with `@pixi/react` `>=9.0.0 <10` as
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
