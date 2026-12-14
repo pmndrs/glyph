@@ -1,8 +1,19 @@
 // Real-device proof for the direct TypeGPU renderer: the same scenes through `@pmndrs/glyph/typegpu` and through the
 // Three MSDF path at the same camera, read back as pixels, plus draw/bind-group/upload counters and frame timings.
-import { bitmap, glyph, msdf, slug, type FontFace } from '@pmndrs/glyph';
+import {
+  bitmap,
+  glyph,
+  msdf,
+  slug,
+  span,
+  txt,
+  type Font,
+  type FontFace,
+  type FontFaceSelection,
+  type TextFlow,
+} from '@pmndrs/glyph';
 import { decorationSchema } from '@pmndrs/glyph/core';
-import { defineTextMaterial, defineThreeConfig, type Text as ThreeText } from '@pmndrs/glyph/three';
+import { defineTextMaterial, defineThreeConfig } from '@pmndrs/glyph/three';
 import {
   defineTypeGpuConfig,
   type TypeGpuHandle,
@@ -26,6 +37,7 @@ import type { Counters, FontCost, GlyphInfoProof, ParityPerf, ParityProof } from
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { loadBenchmarkFont } from './workloads/font-assets/library';
 
 // A row of 832 RGBA pixels is a multiple of 256 bytes, which a texture-to-buffer copy requires.
 const WIDTH = 832;
@@ -38,9 +50,19 @@ const FACTS_MINIMUM_PIXELS = 6;
 
 type Style = NonNullable<TypeGpuTextOptions['style']>;
 type FontName = 'inter' | 'latin' | 'dancing' | 'devanagari' | 'bitmap' | 'slug';
-interface Item {
+type Fonts = Readonly<
+  Record<FontName, FontFace<typeof msdf> | FontFace<ReturnType<typeof bitmap>> | FontFace<typeof slug>>
+>;
+/** `span()` takes a loaded font, not a font face; one text mixes these, so each stands for any of the formats. */
+type SpanFonts = Readonly<
+  Record<'inter' | 'dancing' | 'bitmap' | 'slug', Font<typeof msdf | typeof bitmap | typeof slug>>
+>;
+type TextOptions = TypeGpuTextOptions;
+interface Item extends Pick<TextOptions, 'layout' | 'constraints' | 'flow'> {
   readonly font: FontName;
   readonly text: string;
+  /** Formatted content drawn instead of `text`; its spans name the fonts of the page. */
+  readonly rich?: (fonts: SpanFonts) => TextOptions['text'];
   readonly x: number;
   readonly y: number;
   readonly style: Style;
@@ -286,7 +308,150 @@ function snappedBitmapItems(): Item[] {
   return items;
 }
 
+const ESSAY =
+  'Text flows through its regions in order and around the shapes cut out of them. Each line asks how much of the ' +
+  'region is free at its height, so a shape in the middle splits the line in two and one at an edge shortens it. ' +
+  'When a region is full the next line starts the next one, and the paragraph stays a single text.';
+
+/** Two regions with a disc and a corner cut out of them, in each raster format. */
+function flowScene(): Scene {
+  const disc = Array.from({ length: 24 }, (_, index) => {
+    const turn = (index / 24) * Math.PI * 2;
+    return [120 + Math.cos(turn) * 44, 92 + Math.sin(turn) * 44] as const;
+  });
+  return {
+    items: (['inter', 'bitmap', 'slug'] as const).map((font, index) => ({
+      font,
+      text: ESSAY,
+      x: 10.3 + index * 272,
+      y: 12.4,
+      style: { fontSize: 16, color: index === 1 ? '#80c0ff' : '#ffffff' },
+      layout: { overflow: 'clip' },
+      flow: {
+        regions: [
+          {
+            key: 'disc',
+            shape: { kind: 'rectangle', bounds: [0, 0, 240, 190] },
+            exclusions: [
+              { key: 'disc', shape: { kind: 'polygon', vertices: disc }, wrapSide: 'both', marginInline: 4 },
+            ],
+          },
+          {
+            key: 'corner',
+            shape: { kind: 'rectangle', bounds: [20, 220, 240, 560] },
+            exclusions: [{ key: 'corner', shape: { kind: 'rectangle', bounds: [140, 220, 240, 280] } }],
+          },
+        ],
+      },
+    })),
+  };
+}
+
+/** Spans that change colour, size, spacing, opacity, effects and font (so raster format) inside one paragraph. */
+function spanScene(): Scene {
+  const rich = (fonts: SpanFonts): TextOptions['text'] => {
+    const red = span({ color: '#ff3030' });
+    const large = span({ fontSize: 34, color: '#ffb000' });
+    const spaced = span({ letterSpacing: 4, opacity: 0.55 });
+    const outlined = span(fonts.inter, { fontSize: 30, outline: { color: '#3060ff', width: 1.5 } });
+    const shadowed = span(fonts.dancing, { fontSize: 36, shadow: { color: '#30c060', offset: [2, 2] } });
+    const curves = span(fonts.slug, { fontSize: 30 });
+    const strike = span(fonts.bitmap, { fontSize: 16, color: '#80c0ff' });
+    return txt`One ${red`paragraph`} with ${large`large ${red`and red`} letters`}, ${spaced`spacing`}, ${outlined`an outline`}, ${shadowed`a shadow`}, ${curves`curves`} and ${strike`a bitmap strike`}, wrapped as one text.`;
+  };
+  const base = { text: '', rich, layout: { wrap: 'word' } } as const;
+  return {
+    items: (['inter', 'slug', 'bitmap'] as const).map((font, index) => ({
+      ...base,
+      font,
+      x: 12.3,
+      y: 10.4 + index * 195,
+      style: { fontSize: 22, color: '#ffffff' },
+      constraints: { width: { mode: 'exact', size: 560 + index * 90 } },
+    })),
+  };
+}
+
+/** Every decoration line on every raster format, over wrapped lines, spans and an effect, and translucent. */
+function decorationScene(): Scene {
+  const items: Item[] = [];
+  for (const [index, font] of (['inter', 'bitmap', 'slug'] as const).entries()) {
+    const x = 10.3 + index * 274;
+    items.push(
+      {
+        font,
+        text: 'Underlined, then wrapped onto more lines: gypq',
+        x,
+        y: 8.4,
+        style: { fontSize: 24, color: '#ffffff', decoration: { underline: true } },
+        layout: { wrap: 'word' },
+        constraints: { width: { mode: 'exact', size: 250 } },
+      },
+      {
+        font,
+        text: 'All three gypq',
+        x,
+        y: 130.4,
+        style: {
+          fontSize: 32,
+          color: '#80c0ff',
+          decoration: { underline: true, overline: true, lineThrough: true, color: '#ff3030' },
+        },
+        layout: { wrap: 'none' },
+      },
+      {
+        font,
+        text: 'Thick and translucent',
+        x,
+        y: 200.4,
+        style: {
+          fontSize: 22,
+          color: '#ffffff',
+          opacity: 0.5,
+          decoration: { underline: true, lineThrough: true, color: '#ffb00080', thickness: 5, offset: 4 },
+        },
+        layout: { wrap: 'none' },
+      },
+      {
+        font,
+        text: '',
+        rich: (fonts) =>
+          txt`A ${span({ decoration: { underline: true }, color: '#30c060' })`linked`} word, a ${span(fonts.slug, {
+            fontSize: 30,
+            decoration: { lineThrough: true, color: '#ff3030' },
+          })`struck`} one and ${span(fonts.inter, {
+            decoration: { underline: true },
+            outline: { color: '#3060ff', width: 1 },
+          })`an outlined`} one.`,
+        x,
+        y: 260.4,
+        style: { fontSize: 24, color: '#ffffff' },
+        layout: { wrap: 'word' },
+        constraints: { width: { mode: 'exact', size: 250 } },
+      },
+    );
+  }
+  return { items };
+}
+
 const scenes: Readonly<Record<string, Scene>> = {
+  flow: flowScene(),
+  spans: spanScene(),
+  decorations: decorationScene(),
+  // A rectangle has hard edges, and at its first position one pixel centre fell on one within float error, where each
+  // renderer's own projection rounds its own way. A fraction of a pixel keeps centres off every edge.
+  'decorations-persp': {
+    items: decorationScene().items.map((item) => ({ ...item, x: item.x + 0.27, y: item.y + 0.19 })),
+    perspective: true,
+  },
+  // A snapped line keeps a whole-pixel distance from its line's snapped baseline, at every fractional position.
+  'snapped-decorations': {
+    items: snappedBitmapItems().map((item) => ({
+      ...item,
+      style: { ...item.style, decoration: { underline: true, lineThrough: true, color: '#ff3030' } },
+    })),
+    snapped: true,
+  },
   one: { items: [{ font: 'inter', text: 'Hello, TypeGPU!', x: 24, y: 40, style: { fontSize: 72, color: '#ffffff' } }] },
   fx: fxScene(),
   'fx-plain': fxScene('plain'),
@@ -411,7 +576,7 @@ async function start(): Promise<ParityProof> {
   const slugFont = new Blob([await fetchAuthenticatedGzipAsset(interSlugFontUrl, slugFixture, 'inter Slug fixture')], {
     type: 'model/gltf-binary',
   });
-  const fonts: Record<FontName, FontFace<typeof msdf> | FontFace<ReturnType<typeof bitmap>> | FontFace<typeof slug>> = {
+  const fonts: Fonts = {
     inter: glyph.fontFace(await gzipFont(interFontUrl, 'inter'), { format: msdf }),
     latin: glyph.fontFace(interLatinFontUrl, { format: msdf }),
     dancing: glyph.fontFace(await gzipFont(dancingFontUrl, 'dancing-script'), { format: msdf }),
@@ -420,6 +585,13 @@ async function start(): Promise<ParityProof> {
     slug: glyph.fontFace(slugFont, { format: slug }),
   };
   await Promise.all(Object.values(fonts).map((font) => font.load()));
+  const [spanInter, spanDancing, spanBitmap, spanSlug] = await Promise.all([
+    loadBenchmarkFont({ baked: interFontUrl }, msdf),
+    loadBenchmarkFont({ baked: dancingFontUrl }, msdf),
+    loadBenchmarkFont({ baked: interBitmapFontUrl }, bitmap({ strikes: [16, 32] })),
+    loadBenchmarkFont({ baked: interSlugFontUrl }, slug),
+  ]);
+  const spanFonts: SpanFonts = { inter: spanInter, dancing: spanDancing, bitmap: spanBitmap, slug: spanSlug };
 
   const format = 'rgba8unorm';
   const matrix = root.createUniform(d.mat4x4f);
@@ -464,6 +636,19 @@ async function start(): Promise<ParityProof> {
           glyphOrigin.y / HEIGHT,
           std.step(0.5, color.a),
         );
+      },
+    }),
+  );
+  // The colours of `info` without its motion, so an underline stays where Three's is.
+  const painted = glyph.handle(
+    'typegpu-parity:glyph-info-paint',
+    defineTypeGpuConfig({
+      root,
+      format,
+      glyphInfo: true,
+      transformColor: (color, _fragmentPosition, glyphIndex, glyphOrigin) => {
+        'use gpu';
+        return d.vec4f(d.f32(glyphIndex + 1) / 255, glyphOrigin.x / WIDTH, glyphOrigin.y / HEIGHT, color.a);
       },
     }),
   );
@@ -550,17 +735,26 @@ async function start(): Promise<ParityProof> {
     return sheet;
   };
 
+  /** What an item asks of either renderer, besides its font and where it goes. */
+  const content = (
+    item: Item,
+  ): Pick<TextOptions, 'text' | 'style' | 'layout' | 'constraints'> & { readonly flow?: TextFlow } => ({
+    text: item.rich === undefined ? item.text : item.rich(spanFonts),
+    style: item.style,
+    layout: item.layout ?? { wrap: 'none' },
+    ...(item.constraints === undefined ? {} : { constraints: item.constraints }),
+    ...(item.flow === undefined ? {} : { flow: item.flow }),
+  });
+
   async function captureThree(scene: Scene): Promise<Uint8Array> {
     const world = new THREE.Scene();
     const sheet = page(world, scene);
-    const texts: ThreeText<typeof msdf>[] = [];
+    const texts: { removeFromParent(): unknown; dispose(): void }[] = [];
     try {
       for (const item of scene.items) {
         const text = (scene.sdf === true ? threeSdf : scene.nearest === true ? threeNearest : threeMsdf).createText({
-          font: fonts[item.font] as FontFace<typeof msdf>,
-          text: item.text,
-          style: item.style,
-          layout: { wrap: 'none' },
+          font: fonts[item.font] as FontFaceSelection<typeof msdf | typeof bitmap | typeof slug>,
+          ...content(item),
           ...(scene.snapped === true ? { pixelSnapping: true } : {}),
         });
         text.position.set(item.x, -item.y, 0);
@@ -612,10 +806,8 @@ async function start(): Promise<ParityProof> {
     return scene.items.map((item) =>
       handle.createText({
         font: fonts[item.font],
-        text: item.text,
+        ...content(item),
         position: [item.x, item.y],
-        style: item.style,
-        layout: { wrap: 'none' },
         ...(scene.snapped === true ? { pixelSnapping: true } : {}),
       }),
     );
@@ -949,12 +1141,13 @@ async function start(): Promise<ParityProof> {
   }
 
   /**
-   * Holds every underline under `world` to the pixels its material wrote along its middle row: the origin of the
+   * Holds every underline under `world` to the pixels a renderer wrote along its middle row: the origin of the
    * line's first glyph everywhere, and an index that runs from that glyph's at the left end to the line's last glyph's
    * at the right end. The rectangles are the ones the draws hold; the indices and origins are `glyphs()` alone.
    * Glyphs draw over an underline, so a pixel a dropped glyph covers is skipped by its colour, not counted.
    */
   function readDecorationInfo(
+    label: string,
     world: THREE.Object3D,
     layout: ReturnType<TypeGpuText['glyphs']>,
     left: number,
@@ -974,7 +1167,7 @@ async function start(): Promise<ParityProof> {
     });
     rects.sort((a, b) => a[1] - b[1]);
     if (rects.length !== layout.lineCount) {
-      failures.push(`three decoration: ${String(rects.length)} underlines for ${String(layout.lineCount)} lines`);
+      failures.push(`${label} decoration: ${String(rects.length)} underlines for ${String(layout.lineCount)} lines`);
       return 0;
     }
     let read = 0;
@@ -1004,7 +1197,7 @@ async function start(): Promise<ParityProof> {
       // Most of the row is the underline itself, and what was read spans both of its ends.
       if (matching < width * 0.6 || lowest > first + 2 || highest < last) {
         failures.push(
-          `three decoration line ${String(line)}: ${String(matching)} of ${width.toFixed(0)} pixels on row ${String(y)} carry an index from ${String(first + 1)} to ${String(last + 1)} (read ${String(lowest)} to ${String(highest)}) and origin (${origin[0].toFixed(1)}, ${origin[1].toFixed(1)})`,
+          `${label} decoration line ${String(line)}: ${String(matching)} of ${width.toFixed(0)} pixels on row ${String(y)} carry an index from ${String(first + 1)} to ${String(last + 1)} (read ${String(lowest)} to ${String(highest)}) and origin (${origin[0].toFixed(1)}, ${origin[1].toFixed(1)})`,
         );
       }
     }
@@ -1015,7 +1208,7 @@ async function start(): Promise<ParityProof> {
    * One text per raster format through the TypeGPU glyph-info callbacks, then the same specimen through Three's MSDF
    * path in indexed transform mode with a material that reads both values in both stages. Each drawn glyph must put
    * enough pixels carrying its own index and origin inside the box its ink was scaled and dropped to; the expectation
-   * is `glyphs()` alone.
+   * is `glyphs()` alone. Both draw the specimen underlined too, and the same expectation holds their underlines.
    */
   async function glyphInfo(): Promise<GlyphInfoProof> {
     const specimens = [
@@ -1090,7 +1283,21 @@ async function start(): Promise<ParityProof> {
       const read = await renderer.readRenderTargetPixelsAsync(threeTarget, 0, 0, WIDTH, HEIGHT);
       const pixels = new Uint8Array(read.buffer, read.byteOffset, read.byteLength);
       glyphs += readGlyphInfo('three msdf indexed', label.glyphs(), left, top, pixels, failures);
-      decorationPixels = readDecorationInfo(world, label.glyphs(), left, top, pixels, failures);
+      decorationPixels = readDecorationInfo('three', world, label.glyphs(), left, top, pixels, failures);
+      const direct = painted.createText({
+        font: fonts.inter,
+        text: specimen,
+        position: [left, top],
+        style: { fontSize: 56, color: '#ffffff', decoration: { underline: true, color: '#ffffff' } },
+        layout: { wrap: 'none' },
+      });
+      try {
+        glyph.shape();
+        const drawn = await readPixels(painted);
+        decorationPixels += readDecorationInfo('typegpu', world, direct.glyphs(), left, top, drawn, failures);
+      } finally {
+        direct.dispose();
+      }
     } finally {
       label.removeFromParent();
       label.dispose();

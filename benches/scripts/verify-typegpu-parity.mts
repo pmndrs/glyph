@@ -125,7 +125,8 @@ try {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${String(address.port)}/typegpu-parity.html`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`http://127.0.0.1:${String(address.port)}/typegpu-parity.html`, { waitUntil: 'commit' });
+  // Vite transforms the library from source on first load, so loading counts against the one limit below.
   await page.waitForFunction(() => window.typegpuParity !== undefined, undefined, { timeout: 120_000 });
   const scenes = await page.evaluate(async () => (await window.typegpuParity).scenes);
   const toPng = async (rgba: string, width: number, height: number): Promise<Buffer> =>
@@ -234,10 +235,10 @@ try {
       `\nglyph info: ${String(info.glyphs)} glyphs read back through TypeGPU's callbacks and a Three MSDF material in indexed mode, ${String(info.failures.length)} disagree with glyphs()\n`,
     );
     process.stdout.write(
-      `decoration info: ${String(info.decorationPixels)} underline pixels of the Three text carry the interpolated index and the origin of their line's first glyph\n`,
+      `decoration info: ${String(info.decorationPixels)} underline pixels of the Three and the TypeGPU text carry the interpolated index and the origin of their line's first glyph\n`,
     );
     if (info.glyphs < 55) failures.push(`glyph info: only ${String(info.glyphs)} glyphs were drawn`);
-    if (info.decorationPixels < 300) {
+    if (info.decorationPixels < 600) {
       failures.push(`decoration info: only ${String(info.decorationPixels)} underline pixels were read`);
     }
     failures.push(...info.failures.map((failure) => `glyph info: ${failure}`));
