@@ -3523,7 +3523,7 @@ font and by a sibling, the caller's ref, StrictMode, the error boundary, publica
 thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex
