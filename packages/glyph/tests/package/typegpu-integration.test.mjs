@@ -97,10 +97,10 @@ test('a TypeGPU config publishes glyph info lanes only when it is created with g
   };
   const twoParameters = (position, viewport) => [position, viewport];
   const glyphParameters = (position, viewport, glyphIndex, glyphOrigin) => [glyphIndex, glyphOrigin];
-  assert.deepEqual(lanes({}), { perDraw: 9, info: [0, 0, 0] });
-  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, info: [0, 0, 0] });
-  assert.deepEqual(lanes({ glyphInfo: true }), { perDraw: 10, info: [1, 1, 1] });
-  assert.deepEqual(lanes({ glyphInfo: true, transformColor: glyphParameters }), { perDraw: 10, info: [1, 1, 1] });
+  assert.deepEqual(lanes({}), { perDraw: 9, info: [0, 0, 0, 0] });
+  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, info: [0, 0, 0, 0] });
+  assert.deepEqual(lanes({ glyphInfo: true }), { perDraw: 10, info: [1, 1, 1, 1] });
+  assert.deepEqual(lanes({ glyphInfo: true, transformColor: glyphParameters }), { perDraw: 10, info: [1, 1, 1, 1] });
   // A callback that asks for a glyph on a config that publishes none would compile against missing arguments.
   for (const name of ['transformPosition', 'transformColor']) {
     assert.throws(

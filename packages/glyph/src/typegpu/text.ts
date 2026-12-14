@@ -49,7 +49,7 @@ export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = Typ
   readonly font: Selection;
   /** A string, or `txt` with `span`s that change the style or font of part of it. */
   readonly text: TextInput<FontFaceRasterOf<Selection>>;
-  readonly style?: Omit<TextStyle, 'decoration'> & { readonly decoration?: never };
+  readonly style?: TextStyle;
   readonly layout?: ParagraphLayout;
   readonly constraints?: Constraints;
   /** Paragraph-local regions the lines flow through in order, and shapes they wrap around; `undefined` removes them. */
@@ -78,8 +78,8 @@ export type TypeGpuTextUpdate<Selection extends TypeGpuFontSelection = TypeGpuFo
 >;
 type TypeGpuSemanticTextOptions<Selection extends TypeGpuFontSelection> = Omit<
   TypeGpuTextOptions<Selection>,
-  'position' | 'style' | 'onLayout' | 'pixelSnapping'
-> & { readonly style?: TextStyle };
+  'position' | 'onLayout' | 'pixelSnapping'
+>;
 type TypeGpuSemanticTextKey = Exclude<keyof TypeGpuTextOptions, 'position' | 'onLayout' | 'pixelSnapping'>;
 const semanticUpdateKeys = {
   font: 'font',
@@ -183,7 +183,6 @@ export function createText<Selection extends TypeGpuFontSelection>(
   failures: RenderFailures,
   onDispose: () => void,
 ): TypeGpuTextPublication<Selection> {
-  assertNoDecoration(options.style);
   const {
     position: _initialPosition,
     onLayout: initialOnLayout,
@@ -249,7 +248,6 @@ export function createText<Selection extends TypeGpuFontSelection>(
     const { position: _position, ...semanticUpdate } = update;
     const previousState = state;
     const nextInput = { ...previousState, ...semanticUpdate };
-    assertNoDecoration(nextInput.style);
     const next = ownedSemanticState(previousState, nextInput);
     const wasPendingSemantic = pendingSemantic;
     // Only a re-anchoring of published text is placed at once; both reads answer from the prepared layout.
@@ -478,12 +476,6 @@ function pixelSnappingMaterial(value: unknown): object | undefined {
   if (value === undefined || value === false) return undefined;
   if (value === true) return pixelSnappedMaterial;
   throw new GlyphInputError(['pixelSnapping'], 'TypeGPU text pixelSnapping must be a boolean');
-}
-
-function assertNoDecoration(style: Pick<TextStyle, 'decoration'> | undefined): void {
-  if (style?.decoration !== undefined) {
-    throw new GlyphInputError(['style', 'decoration'], 'TypeGPU text decoration lines are not supported');
-  }
 }
 
 /** Refuses content that is neither a string nor formatted text, with the path Three reports for the same input. */

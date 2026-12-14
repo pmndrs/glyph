@@ -30,6 +30,10 @@ import {
  * a glyph shifts it. `glyphOrigin` is the glyph's pen origin on its baseline in the pixels of `position`:
  * `glyphs().x[glyphIndex]`, `glyphs().y[glyphIndex]` moved by the anchor and `text.position`, so `position.xy -
  * glyphOrigin` is the vertex's offset from its own glyph. Without `glyphInfo` neither is passed.
+ *
+ * Decoration lines are placed by the same callback. A line is one rectangle per run of glyphs it decorates: the
+ * vertices of its inline start are passed the first of those glyphs' index and those of its inline end the last one's,
+ * all with the first glyph's origin, so it follows its two end glyphs and stays straight between them.
  */
 export type TypeGpuPositionTransform = (
   position: d.v3f,
@@ -43,7 +47,8 @@ export type TypeGpuPositionTransform = (
  * cell, so it cannot paint where the glyph has no coverage.
  *
  * In a config created with `glyphInfo: true` it receives the `glyphIndex` and `glyphOrigin` of
- * {@link TypeGpuPositionTransform} for the glyph the fragment belongs to; the origin stays in logical pixels.
+ * {@link TypeGpuPositionTransform} for the glyph the fragment belongs to; the origin stays in logical pixels. A
+ * decoration line's fragments receive the index interpolated between its two ends and rounded to a whole one.
  */
 export type TypeGpuColorTransform = (
   color: d.v4f,
@@ -161,7 +166,7 @@ export function defineTypeGpuConfig(options: TypeGpuConfigOptions): TypeGpuGlyph
     },
     root: {
       create(context) {
-        const renderer = new Renderer(options.root);
+        const renderer = new Renderer(options);
         const texts = new Map<TypeGpuText, TypeGpuTextPublication>();
         const failures = new RenderFailures();
         let disposed = false;

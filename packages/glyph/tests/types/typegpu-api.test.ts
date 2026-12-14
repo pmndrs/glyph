@@ -83,7 +83,6 @@ void text.onError;
 // @ts-expect-error Nor a construction option for one.
 handle.createText({ font, text: 'Hello', onError: () => undefined });
 handle('overlay').draw(pass, { width: 640, height: 320 });
-// @ts-expect-error Decoration lines are not part of the TypeGPU integration yet.
 text.update({ style: { decoration: { underline: true } } });
 // @ts-expect-error A shader function cannot be imported from the application integration.
 import { bitmapVertex as applicationShader } from '@pmndrs/glyph/typegpu';

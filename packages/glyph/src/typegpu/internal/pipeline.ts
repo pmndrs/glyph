@@ -12,15 +12,18 @@ import tgpu, {
 import type { CodecBufferId } from '../../index.js';
 import type { TypeGpuConfigOptions } from '../config.js';
 
-/** What a batched (indexed-transform) program binds: the lanes of one buffer set plus the session tables. */
-export interface BatchLanes {
+/** What every program binds: the lanes of one buffer set, and the table that places the texts they belong to. */
+export interface TextLanes {
   readonly buffers: ReadonlyMap<CodecBufferId, GPUBuffer>;
   /** The renderer's retained copy of each lane; current only from the frame's commit onwards. */
   readonly bytes: ReadonlyMap<CodecBufferId, Uint8Array>;
-  readonly placementTable: GPUBuffer;
   /** One `vec2f` text offset per transform record, indexed by the instance's transformIndex lane. */
   readonly transformTable: GPUBuffer;
   readonly viewport: TgpuUniform<d.Vec2f>;
+}
+/** What a batched (indexed-transform) glyph program binds: its lanes plus the session tables. */
+export interface BatchLanes extends TextLanes {
+  readonly placementTable: GPUBuffer;
 }
 /**
  * One bind group and vertex-buffer set shared by every draw over the same lanes and tables. Draws are instance
@@ -34,7 +37,10 @@ export interface BatchDrawBinding {
    * prepare what those records draw (MSDF makes their glyphs resident).
    */
   variant(start: number, count: number): number;
-  /** `pixelSnapping` is the drawn texts' option; only Bitmap reads it, and it compiles its snapped program on first use. */
+  /**
+   * `pixelSnapping` is the drawn texts' option; Bitmap and decorations read it, and each compiles its snapped program
+   * on first use.
+   */
   draw(
     pass: TgpuRenderPass | GPURenderPassEncoder,
     bindGroups: readonly TgpuBindGroup[],
@@ -44,9 +50,9 @@ export interface BatchDrawBinding {
     pixelSnapping: boolean,
   ): void;
 }
-export interface TypeGpuResource {
+export interface TypeGpuResource<Lanes extends TextLanes = BatchLanes> {
   /** Bindings that draws of many Texts share; every program reads its Text's offset from the transform table. */
-  bind(lanes: BatchLanes): BatchDrawBinding;
+  bind(lanes: Lanes): BatchDrawBinding;
   dispose(): void;
 }
 export type PipelineOptions = TypeGpuConfigOptions;
@@ -137,20 +143,23 @@ export function createSceneGroup(
     transforms: lanes.transformTable,
   });
 }
-/** What a batched layout must hold for the scene functions: the session tables and the viewport. */
-export interface SceneLayout {
+/** What a layout must hold to place an instance's text: the transform table and the viewport. */
+export interface TextLayout {
   readonly $: {
     readonly viewport: d.v2f;
-    readonly placementSlots: readonly number[];
-    readonly placements: readonly d.v2f[];
     readonly transformIndices: readonly number[];
     readonly transforms: readonly d.v2f[];
   };
 }
-/** The scene reads of one batched layout; MSDF adds its font to its own layout, so it reads through its own. */
-export interface SceneFunctions {
-  /** An instance's origin moved by its paragraph placement. */
-  placedOrigin(origin: d.v2f, instance: number): d.v2f;
+/** What a batched layout must hold for the scene functions: the session tables and the viewport. */
+export interface SceneLayout {
+  readonly $: TextLayout['$'] & {
+    readonly placementSlots: readonly number[];
+    readonly placements: readonly d.v2f[];
+  };
+}
+/** The reads that place an instance's text, through the layout of the program that draws it. */
+export interface TextFunctions {
   /** The offset of the Text an instance belongs to (its position and anchor), from the transform table. */
   textOffset(instance: number): d.v2f;
   /** The logical viewport the current draw() was given. */
@@ -158,12 +167,13 @@ export interface SceneFunctions {
   /** Projects a paragraph-space position (y up) moved by a text offset. */
   projectText(position: d.v3f, offset: d.v2f): d.v4f;
 }
-export function sceneFunctions(layout: SceneLayout): SceneFunctions {
+/** The scene reads of one batched layout; MSDF adds its font to its own layout, so it reads through its own. */
+export interface SceneFunctions extends TextFunctions {
+  /** An instance's origin moved by its paragraph placement. */
+  placedOrigin(origin: d.v2f, instance: number): d.v2f;
+}
+export function textFunctions(layout: TextLayout): TextFunctions {
   return {
-    placedOrigin: (origin: d.v2f, instance: number): d.v2f => {
-      'use gpu';
-      return origin.add(layout.$.placements[layout.$.placementSlots[instance]!]!);
-    },
     textOffset: (instance: number): d.v2f => {
       'use gpu';
       return d.vec2f(layout.$.transforms[layout.$.transformIndices[instance]!]!);
@@ -175,6 +185,15 @@ export function sceneFunctions(layout: SceneLayout): SceneFunctions {
     projectText: (position: d.v3f, offset: d.v2f): d.v4f => {
       'use gpu';
       return projectWithScene(position, layout.$.viewport, offset);
+    },
+  };
+}
+export function sceneFunctions(layout: SceneLayout): SceneFunctions {
+  return {
+    ...textFunctions(layout),
+    placedOrigin: (origin: d.v2f, instance: number): d.v2f => {
+      'use gpu';
+      return origin.add(layout.$.placements[layout.$.placementSlots[instance]!]!);
     },
   };
 }
