@@ -32,6 +32,7 @@ const roots = [
   'apps/typegpu-feature-tour/scripts',
   'apps/pixi3d-feature-tour/scripts',
   'apps/r3f-feature-tour/scripts',
+  'apps/tres-feature-tour/scripts',
 ];
 const workflowPattern = /\/\* @workflow\s+(\{[\s\S]*?\})\s+\*\//g;
 
