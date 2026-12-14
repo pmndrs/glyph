@@ -160,8 +160,13 @@ unlit `FlatMaterial`. `text.material` and `text.pixelSnapping` can change after 
 the camera's view: a material whose vertex code moves glyphs states how far with `boundsPadding` (without it that text
 is never culled), and `cullable: false` opts a text out. Shader math is Glyph's TypeGPU library resolved at build time
 to WGSL and GLSL, so this entry has no TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps
-every baked atlas page resident and draws untrimmed quads, decorations do not take the text material's shader bits,
-overlapping texts follow PixiJS 3D's own sort and there is no `TextGroup`, and text casts no shadow.
+every baked atlas page resident and draws untrimmed quads, decorations do not take the text material's shader bits, and
+overlapping texts follow PixiJS 3D's own sort.
+
+This entry is experimental. It does not yet have, from the Three renderer:
+
+- shadows cast by text: PixiJS 3D 0.1 leaves blended meshes out of its shadow pass;
+- `TextGroup` and batched draws: each text draws on its own, because PixiJS 3D orders transparent draws by distance alone.
 
 The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
 scripts, editing and a per-glyph shader bit on both backends.
@@ -303,6 +308,7 @@ Glyph is pre-release and its features may change with time. **✅ Stable** is th
 | CJK                                  | 🟡 Partial      | Horizontal shaping and layout. Large-coverage paging and vertical writing are future work.                          |
 | Direct TypeGPU rendering and shaders | 🧪 Experimental | Bitmap, MSDF, and Slug in caller-owned WebGPU render passes, plus standalone shader exports.                        |
 | TypeGPU shaders in Three.js          | 🧪 Experimental | WebGPU and WebGL2 adapters. Full visual parity with the native TSL path is not yet established.                     |
+| PixiJS 3D                            | 🧪 Experimental | Bitmap, MSDF, and Slug on WebGPU and WebGL2 for `@pixi/3d` 0.1. No shadow casting or `TextGroup` batching.          |
 
 ## Roadmap
 

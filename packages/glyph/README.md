@@ -142,7 +142,8 @@ WebGPU and WebGL2.
 
 - `@pmndrs/glyph/typegpu` draws text in a render pass that you own. It is experimental.
 - `@pmndrs/glyph/three/typegpu` is a `ThreeConfig` whose shaders are TypeGPU, not TSL. It is experimental.
-- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d).
+- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d). It is
+  experimental: text receives shadows but casts none, and each text draws on its own.
 
 The [repository README](https://github.com/pmndrs/glyph#readme) has a full example for each renderer.
 The [TypeGPU feature tour](https://github.com/pmndrs/glyph/blob/main/apps/typegpu-feature-tour/README.md) and the
