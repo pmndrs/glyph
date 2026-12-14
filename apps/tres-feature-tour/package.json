@@ -1,0 +1,31 @@
+{
+  "name": "@pmndrs/glyph-tres-feature-tour",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port ${PORT:-5177}",
+    "build": "vite build",
+    "check": "vue-tsgo --noEmit && oxlint --deny-warnings . && oxfmt --check src scripts index.html package.json tsconfig.json vite.config.ts README.md .oxlintrc.json && vite build",
+    "live:check": "node scripts/live-check.mts",
+    "test": "pnpm live:check"
+  },
+  "dependencies": {
+    "@pmndrs/glyph": "workspace:*",
+    "@pmndrs/glyph-feature-tour-shared": "workspace:*",
+    "@tresjs/core": "5.12.0",
+    "three": "catalog:renderer",
+    "vue": "3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-vue": "6.0.8",
+    "oxfmt": "0.35.0",
+    "oxlint": "1.75.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitexec": "0.1.17",
+    "vue-tsgo": "0.3.0"
+  }
+}

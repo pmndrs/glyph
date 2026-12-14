@@ -1,6 +1,15 @@
-// What both feature tours show: the panel grid, the copy, and every text that is plain data. Nothing here imports a
-// renderer, so the PixiJS 3D tour and the TypeGPU tour draw the same content and are held to the same checks.
-import type { Constraints, ParagraphLayout, TextStyle } from '@pmndrs/glyph';
+// What every feature tour shows: the panel grid, the copy, and each text as data. Nothing here imports a renderer, so
+// the four tours draw the same content and are held to the same checks.
+import {
+  span,
+  txt,
+  type Constraints,
+  type FormattedText,
+  type ParagraphLayout,
+  type TextFlow,
+  type TextFlowPoint,
+  type TextStyle,
+} from '@pmndrs/glyph';
 
 export type FontKey = 'sans' | 'arabic' | 'devanagari';
 export type FormatKey = 'bitmap' | 'msdf' | 'slug';
@@ -99,12 +108,15 @@ export function layoutTour(capabilities: readonly Capability[]): TourLayout {
   };
 }
 
+/** The body of a panel the layout shows; throws for a panel it leaves out. */
+export function panelBody(layout: TourLayout, id: PanelId): Rect {
+  const panel = layout.panels.find((candidate) => candidate.id === id);
+  if (panel === undefined) throw new Error(`The tour has no ${id} panel`);
+  return panel.body;
+}
+
 /** Where a panel's title is drawn, relative to the panel. */
-export const TITLE = {
-  x: PADDING,
-  y: 14,
-  style: { fontSize: 12, letterSpacing: 1.5, color: palette.dim },
-} as const;
+const TITLE = { x: PADDING, y: 14 } as const;
 
 /** A style every integration draws: decorations are left to the panels of the integrations that have them. */
 export type PlainStyle = Omit<TextStyle, 'decoration'>;
@@ -137,12 +149,11 @@ const OVERFLOW_ESSAY =
   'A box with a fixed height shows the lines that fit. The rest of this sentence exists only to be longer ' +
   'than the box, so that the last line that fits has to end early, in an ellipsis or at a clean edge, ' +
   'depending on the mode the paragraph asked for.';
-export const REFLOW_ESSAY =
+const REFLOW_ESSAY =
   'This paragraph is laid out again whenever its width changes. Words move between lines, the line count ' +
   'changes, and the renderer uploads only what the new layout needs.';
 export const EDITING_TEXT = 'Edit this line: carets, words and selections come from the text.';
-export const WAVE_TEXT = 'Wave by glyph';
-export const FLOW_ESSAY = Array.from(
+const FLOW_ESSAY = Array.from(
   { length: 6 },
   () =>
     'Text can flow through any region and around any shape inside it. Each line is cut where it meets the ' +
@@ -300,6 +311,44 @@ export const specs: readonly TextSpec[] = [
   ),
 ];
 
+/** A spec's layout inputs as text options take them: an input the spec leaves out is absent, not `undefined`. */
+export function specLayout(spec: TextSpec): { layout?: ParagraphLayout; constraints?: Constraints } {
+  return {
+    ...(spec.layout === undefined ? {} : { layout: spec.layout }),
+    ...(spec.constraints === undefined ? {} : { constraints: spec.constraints }),
+  };
+}
+
+/** Where a text's paragraph box starts on the page, in layout pixels from the top-left corner. */
+export function specOrigin(layout: TourLayout, spec: Pick<TextSpec, 'panel' | 'x' | 'y'>): { x: number; y: number } {
+  const body = panelBody(layout, spec.panel);
+  return { x: body.x + spec.x, y: body.y + spec.y };
+}
+
+/** The texts that do not change and need no capability: each shown panel's title as `<panel>/title`, and its specs. */
+export function plainSpecs(layout: TourLayout): readonly TextSpec[] {
+  return layout.panels.flatMap((panel) => [
+    row(
+      'title',
+      panel.id,
+      panel.title,
+      TITLE.y - BODY_TOP,
+      { fontSize: 12, letterSpacing: 1.5, color: palette.dim },
+      { x: TITLE.x - PADDING, layout: { wrap: 'none' } },
+    ),
+    ...specs.filter((spec) => spec.panel === panel.id),
+  ]);
+}
+
+/** The faces a tour loads, by the font and the raster format a spec names. */
+export type FontTable<Face> = { readonly [Font in FontKey]?: { readonly [Format in FormatKey]?: Face } };
+/** The face a spec is drawn with; throws for a font and format the tour's assets do not bake together. */
+export function pickFont<Face>(fonts: FontTable<Face>, spec: Pick<TextSpec, 'font' | 'format'>): Face {
+  const face = fonts[spec.font]?.[spec.format];
+  if (face === undefined) throw new Error(`The tour bakes no ${spec.format} face for ${spec.font}`);
+  return face;
+}
+
 /** Width of the `live/reflow` paragraph: it narrows and widens once every eight seconds, widest at 0. */
 export function reflowWidth(seconds: number): number {
   const narrow = 190;
@@ -310,16 +359,49 @@ export function counterText(seconds: number): string {
   return `Frame ${String(Math.round(seconds * 60)).padStart(5, '0')} · ${seconds.toFixed(2)} s`;
 }
 
+/** `editing/field` as it starts: the text the shared editor's caret and selection run over. */
+export const fieldSpec: TextSpec = row(
+  'field',
+  'editing',
+  EDITING_TEXT,
+  0,
+  { fontSize: 22 },
+  {
+    constraints: width(BODY.width),
+  },
+);
+
+/** The two texts of the live panel at a time: a paragraph whose width changes and a counter whose string does. */
+export function liveSpecs(seconds: number): { readonly reflow: TextSpec; readonly counter: TextSpec } {
+  return {
+    reflow: row(
+      'reflow',
+      'live',
+      REFLOW_ESSAY,
+      0,
+      { fontSize: 14 },
+      {
+        format: 'slug',
+        constraints: width(reflowWidth(seconds)),
+      },
+    ),
+    counter: row(
+      'counter',
+      'live',
+      counterText(seconds),
+      180,
+      { fontSize: 24, color: palette.amber },
+      {
+        format: 'bitmap',
+        layout: { wrap: 'none' },
+      },
+    ),
+  };
+}
+
 export const MOTION_LABELS = 48;
 const MOTION_LABEL_WIDTH = 60;
 const MOTION_LABEL_HEIGHT = 18;
-export function motionLabel(index: number): { text: string; format: FormatKey; style: PlainStyle } {
-  return {
-    text: `node ${String(index).padStart(2, '0')}`,
-    format: (['msdf', 'slug', 'bitmap'] as const)[index % 3]!,
-    style: { fontSize: 11 + (index % 4), color: [palette.ink, palette.amber, palette.green][index % 3]! },
-  };
-}
 /** Top-left corner of a moving label, relative to the panel body, and its turn in radians. Stays inside the body. */
 export function motionPose(index: number, seconds: number): { x: number; y: number; angle: number } {
   const phase = (index / MOTION_LABELS) * Math.PI * 2;
@@ -331,6 +413,26 @@ export function motionPose(index: number, seconds: number): { x: number; y: numb
     x: spanX + Math.cos(turn) * spanX * ring,
     y: spanY + Math.sin(turn) * spanY * ring,
     angle: Math.sin(turn) * 0.35,
+  };
+}
+
+/** A moving label at a time: `x` and `y` are its pose, and `angle` its turn in radians. */
+export interface MotionSpec extends TextSpec {
+  readonly angle: number;
+}
+/** Moving label `index` as `motion/<index>`, where `motionPose` puts it at `seconds`. */
+export function motionSpec(index: number, seconds: number): MotionSpec {
+  const { x, y, angle } = motionPose(index, seconds);
+  return {
+    ...row(
+      String(index),
+      'motion',
+      `node ${String(index).padStart(2, '0')}`,
+      y,
+      { fontSize: 11 + (index % 4), color: [palette.ink, palette.amber, palette.green][index % 3]! },
+      { x, format: (['msdf', 'slug', 'bitmap'] as const)[index % 3]!, layout: { wrap: 'none' } },
+    ),
+    angle,
   };
 }
 
@@ -346,5 +448,126 @@ export const WAVE = {
   to: palette.blue,
 } as const;
 
+/** `glyphInfo/wave`: the text whose glyphs the wave moves and colours. Its integration needs `glyphInfo`. */
+export const waveSpec: TextSpec = row(
+  'wave',
+  'glyphInfo',
+  'Wave by glyph',
+  WAVE.y,
+  { fontSize: WAVE.fontSize },
+  {
+    x: WAVE.x,
+    layout: { wrap: 'none' },
+  },
+);
+
+/** A run of a rich text: plain words, or words with the style their span adds to the paragraph's. */
+export type Segment = string | { readonly text: string; readonly style: TextStyle };
+/** A text cut into runs. `text` is the runs joined: the string its offsets and queries refer to. */
+export interface SpanSpec extends TextSpec {
+  readonly segments: readonly Segment[];
+}
+const spans = (spec: TextSpec, segments: readonly Segment[]): SpanSpec => ({
+  ...spec,
+  text: segments.map((segment) => (typeof segment === 'string' ? segment : segment.text)).join(''),
+  segments,
+});
+
+/** The runs as one formatted text, for an integration whose texts take `txt` and `span`. */
+export function formatSegments(segments: readonly Segment[]): FormattedText<never> {
+  return segments.reduce<FormattedText<never>>(
+    (text, segment) =>
+      typeof segment === 'string' ? txt`${text}${segment}` : txt`${text}${span(segment.style)`${segment.text}`}`,
+    txt``,
+  );
+}
+
+/**
+ * The rich panel. Spans change style inside one paragraph and decorations follow the text they belong to; a drop cap
+ * is the paragraph's first letter at the size its span gives it, set beside the opening lines.
+ */
+export const richSpecs: { readonly body: SpanSpec; readonly cap: SpanSpec } = {
+  body: spans(row('body', 'rich', '', 0, { fontSize: 15 }, { format: 'slug', constraints: width(BODY.width) }), [
+    'Spans change ',
+    { text: 'colour', style: { color: palette.amber } },
+    ', ',
+    { text: 'size', style: { fontSize: 24 } },
+    ' and ',
+    { text: 'spacing', style: { letterSpacing: 3, opacity: 0.55 } },
+    ' inside one paragraph. A span can be ',
+    { text: 'underlined', style: { color: palette.green, decoration: { underline: true } } },
+    ' or ',
+    { text: 'struck through', style: { color: palette.red, decoration: { lineThrough: true } } },
+    '.',
+  ]),
+  cap: spans(
+    row(
+      'cap',
+      'rich',
+      '',
+      112,
+      { fontSize: 12.5 },
+      {
+        format: 'slug',
+        layout: { dropCap: { lines: 3, marginInline: 4 } },
+        constraints: width(BODY.width),
+      },
+    ),
+    [
+      { text: 'D', style: { fontSize: 46, color: palette.amber } },
+      'rop caps come from the same paragraph: the first letter keeps the size and colour of its span, and the ' +
+        'lines beside it are shortened to make room. Below the cap the lines return to the full width of the box.',
+    ],
+  ),
+};
+
 /** The disc `flow/body` runs around, relative to the paragraph. */
 export const FLOW_DISC = { x: BODY.width / 2, y: BODY.height / 2, radius: 52 } as const;
+const DISC_VERTICES = 32;
+
+/** A text laid out through flow regions instead of its constraints. */
+export interface FlowSpec extends TextSpec {
+  readonly flow: TextFlow;
+}
+/** `flow/body`: one region the size of the panel body, with the disc cut out of it. */
+export const flowSpec: FlowSpec = {
+  ...row('body', 'flow', FLOW_ESSAY, 0, { fontSize: 11 }, { layout: { overflow: 'clip' } }),
+  flow: {
+    regions: [
+      {
+        key: 'body',
+        shape: { kind: 'rectangle', bounds: [0, 0, BODY.width, BODY.height] },
+        exclusions: [
+          {
+            key: 'disc',
+            shape: {
+              kind: 'polygon',
+              vertices: Array.from({ length: DISC_VERTICES }, (_, index): TextFlowPoint => {
+                const turn = (index / DISC_VERTICES) * Math.PI * 2;
+                return [
+                  FLOW_DISC.x + Math.cos(turn) * FLOW_DISC.radius,
+                  FLOW_DISC.y + Math.sin(turn) * FLOW_DISC.radius,
+                ];
+              }),
+            },
+            wrapSide: 'both',
+            marginInline: 4,
+          },
+        ],
+      },
+    ],
+  },
+};
+
+/** Every text an integration with these panels creates: titles, plain specs, and the texts of the other panels. */
+export function textCount(layout: TourLayout): number {
+  const others: Partial<Record<PanelId, number>> = {
+    editing: 1,
+    live: 2,
+    motion: MOTION_LABELS,
+    glyphInfo: 1,
+    rich: 2,
+    flow: 1,
+  };
+  return layout.panels.reduce((total, panel) => total + (others[panel.id] ?? 0), plainSpecs(layout).length);
+}

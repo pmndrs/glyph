@@ -114,6 +114,9 @@ Glyph targets React Three Fiber v10 and is developed on 10.0.0-alpha.6, whose `C
 default. Fiber 9.7 and later is also supported: pass an initialized `WebGPURenderer` through the async `gl` factory of
 `Canvas`.
 
+The [React Three Fiber feature tour](https://github.com/pmndrs/glyph/blob/main/apps/r3f-feature-tour/README.md) draws every text feature through these
+components on WebGPU and WebGL2.
+
 ### TresJS (Vue)
 
 ```vue
@@ -130,6 +133,9 @@ import { GlyphProvider, Text } from '@pmndrs/glyph/vue';
 
 Pass a `WebGPURenderer` factory to `TresCanvas` through its `renderer` prop.
 
+The [TresJS feature tour](https://github.com/pmndrs/glyph/blob/main/apps/tres-feature-tour/README.md) draws every text feature through these components on
+WebGPU and WebGL2.
+
 ### TypeGPU and PixiJS 3D
 
 - `@pmndrs/glyph/typegpu` draws text in a render pass that you own. It is experimental.
@@ -137,6 +143,9 @@ Pass a `WebGPURenderer` factory to `TresCanvas` through its `renderer` prop.
 - `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d).
 
 The [repository README](https://github.com/pmndrs/glyph#readme) has a full example for each renderer.
+The [TypeGPU feature tour](https://github.com/pmndrs/glyph/blob/main/apps/typegpu-feature-tour/README.md) and the
+[PixiJS 3D feature tour](https://github.com/pmndrs/glyph/blob/main/apps/pixi3d-feature-tour/README.md) draw the same panels as the two above, as far as each
+integration reaches.
 
 ## Entry points
 

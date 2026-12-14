@@ -1,7 +1,7 @@
 ---
 type: Workspace Package
 title: '@pmndrs/glyph-feature-tour-shared'
-description: Renderer-neutral content, editor, checks and fonts shared by the PixiJS 3D and TypeGPU feature tours.
+description: Content, editor, checks, glue helpers and fonts shared by the four feature tours.
 resource: ../../../apps/feature-tour-shared
 workspace_package: '@pmndrs/glyph-feature-tour-shared'
 documentation_type: reference
@@ -19,6 +19,15 @@ sources:
   - id: verify
     resource: ../../../apps/feature-tour-shared/src/verify.ts
     title: Layout and pixel checks of a tour
+  - id: capture
+    resource: ../../../apps/feature-tour-shared/src/capture.ts
+    title: Canvas capture and the check of a framework-mounted tour
+  - id: three
+    resource: ../../../apps/feature-tour-shared/src/three.ts
+    title: Display-referred Three output and the per-glyph wave material
+  - id: live-check
+    resource: ../../../apps/feature-tour-shared/scripts/run-live-check.mts
+    title: Process side of every tour's live check
 generated:
   by: process:package-concept
   at: '2026-12-12T22:00:00Z'
@@ -26,13 +35,29 @@ generated:
 
 # Package reference: `@pmndrs/glyph-feature-tour-shared`
 
-This private package imports only the root of `@pmndrs/glyph`. `layoutTour(capabilities)` lays the panels an
-integration can show three across; `specs` lists every text that is plain data, keyed `panel/name`, with its font,
-format, style, layout and constraints. The animated panels are pure functions of seconds (`reflowWidth`, `counterText`,
-`motionPose`, `WAVE`), so a tour draws the same frame for the same time.
+The main entry imports only the root of `@pmndrs/glyph`; `./three` is the one module that imports a renderer.
+`layoutTour(capabilities)` lays the panels an integration can show three across. Every text is a `TextSpec` keyed
+`panel/name` with its font, format, style, layout and constraints: `plainSpecs(layout)` is each shown panel's title
+and the static `specs`; `fieldSpec`, `liveSpecs(seconds)`, `motionSpec(index, seconds)` and `waveSpec` are the
+editing, live, motion and per-glyph texts; `richSpecs` carries runs (`segments`, turned into `txt`/`span` by
+`formatSegments` or into nested components by a framework tour) and `flowSpec` carries flow regions. `specOrigin`,
+`specLayout` and `pickFont` turn a spec into what a text call or component takes, and `textCount(layout)` is how many
+texts a tour of that layout creates. The animated specs are pure functions of seconds, so a tour draws the same frame
+for the same time.
 
 `createEditor(text)` keeps a focus and an anchor and uses only `caret`, `hitTest`, `move`, `boundary`, `rangeRects` and
-`replace`.
+`replace`. `controlledText(mounted, replace)` is that text when a framework's state owns the string; `editorMarks`
+returns the caret and selection rectangles in page coordinates; `bindEditorInput` binds pointer and keyboard events of
+any canvas to the editor. `createRegistry()` holds a tour's texts by key and resolves `filled(count)` once that many
+are registered.
+
+The glue helpers are numbers and DOM only: `pageFrustum`, `planeOver`, `pagePosition`, `labelRotation` and `DEPTH`
+place the page in a Y-up scene; `canvasReader` copies a canvas of one pixel per layout unit; `verifyMountedTour` holds
+a framework-mounted tour, requires the backend the page asked for, and runs `verifyTour` over its canvas.
+`./three` exports `PAGE_OUTPUT`, `displayColor`, `pageTextMaterial` and `createWaveMaterial`: Three blends in linear
+light under its default sRGB output, and the page, like the PixiJS 3D and TypeGPU tours, blends in display space, so
+the Three tours render without an output transform and their text material applies the sRGB transfer before blending.
+`vite.ts` ships the font licenses, and `scripts/run-live-check.mts` builds a tour and runs its probe once per page.
 
 `verifyTour(tour)` asks a tour for a text by key (with the canvas position of its paragraph box) and for one opaque RGBA
 frame per requested time at one pixel per layout unit. It requires two frames of one time to be identical, nothing drawn

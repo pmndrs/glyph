@@ -1,46 +1,49 @@
 import { Container3D, FlatMaterial, View3D, type ShaderBit } from '@pixi/3d';
-import { bitmap, glyph, msdf, slug, span, txt, type TextFlowPoint } from '@pmndrs/glyph';
+import { bitmap, glyph, msdf, slug } from '@pmndrs/glyph';
 import {
   definePixi3DConfig,
   Pixi3DTextMaterial,
   type Pixi3DFontSelection,
+  type Pixi3DHandle,
   type Pixi3DText,
-  type Pixi3DTextOptions,
 } from '@pmndrs/glyph/pixi3d';
 import {
-  BODY,
-  EDITING_TEXT,
-  FLOW_DISC,
-  FLOW_ESSAY,
   MOTION_LABELS,
-  REFLOW_ESSAY,
-  TITLE,
   WAVE,
-  WAVE_TEXT,
-  counterText,
+  bindEditorInput,
   createEditor,
+  createRegistry,
+  editorMarks,
+  fieldSpec,
+  flowSpec,
+  formatSegments,
+  labelRotation,
   layoutTour,
-  motionLabel,
-  motionPose,
+  liveSpecs,
+  motionSpec,
+  pagePosition,
   palette,
-  reflowWidth,
-  specs,
-  type FontKey,
-  type FormatKey,
-  type PanelId,
-  type PlacedText,
-  type Rect,
+  panelBody,
+  pickFont,
+  plainSpecs,
+  requestedBackend,
+  richSpecs,
+  specLayout,
+  specOrigin,
+  waveSpec,
+  type FontTable,
+  type TextSpec,
 } from '@pmndrs/glyph-feature-tour-shared';
 import arabicUrl from '@pmndrs/glyph-feature-tour-shared/assets/amiri-arabic.font.glb?url';
 import sansUrl from '@pmndrs/glyph-feature-tour-shared/assets/inter-latin.font.glb?url';
 import devanagariUrl from '@pmndrs/glyph-feature-tour-shared/assets/noto-sans-devanagari.font.glb?url';
 import { Application, Graphics } from 'pixi.js';
-import './style.css';
+import '@pmndrs/glyph-feature-tour-shared/style.css';
 
 const canvas = document.querySelector('canvas')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 /** `?backend=webgl` draws through WebGL2; the default is WebGPU. */
-const backend = new URLSearchParams(location.search).get('backend') === 'webgl' ? 'webgl' : 'webgpu';
+const backend = requestedBackend();
 
 const layout = layoutTour(['spans', 'decorations', 'flow']);
 canvas.style.aspectRatio = `${String(layout.width)} / ${String(layout.height)}`;
@@ -141,16 +144,11 @@ async function start(signal: AbortSignal) {
     },
     arabic: { slug: glyph.fontFace(arabicUrl, { format: slug }) },
     devanagari: { slug: glyph.fontFace(devanagariUrl, { format: slug }) },
-  };
+  } satisfies FontTable<Pixi3DFontSelection>;
   const faces = Object.values(fonts).flatMap((family) => Object.values(family));
   signal.addEventListener('abort', () => {
     for (const face of faces) face.dispose();
   });
-  function face(font: FontKey, format: FormatKey): Pixi3DFontSelection {
-    const found = (fonts as Partial<Record<FontKey, Partial<Record<FormatKey, Pixi3DFontSelection>>>>)[font]?.[format];
-    if (found === undefined) throw new Error(`The tour bakes no ${format} face for ${font}`);
-    return found;
-  }
 
   await glyph.init();
   const handle = glyph.handle('feature-tour:pixi3d', definePixi3DConfig());
@@ -177,116 +175,59 @@ async function start(signal: AbortSignal) {
     create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
   });
 
-  const panels = new Map(layout.panels.map((panel) => [panel.id, panel]));
-  const body = (id: PanelId): Rect => {
-    const panel = panels.get(id);
-    if (panel === undefined) throw new Error(`The tour has no ${id} panel`);
-    return panel.body;
-  };
   let pixelRatio = window.devicePixelRatio;
-  const texts = new Map<string, PlacedText>();
+  const registry = createRegistry();
   const nodes = new Set<Pixi3DText>();
-  /** Creates a text whose paragraph box starts at a page position and registers it under its key. */
-  function place<Selection extends Pixi3DFontSelection>(
-    key: string,
-    x: number,
-    y: number,
-    options: Omit<Pixi3DTextOptions<Selection>, 'material' | 'rasterPixelRatio'>,
-  ): Pixi3DText<Selection> {
-    const text = handle.createText({ ...options, material: unlit, rasterPixelRatio: pixelRatio });
-    text.position.set(x, -y, 0);
-    sheet.addChild(text);
-    texts.set(key, { text, x, y });
+  interface Placement {
+    /** The formatted text or the string drawn, when it is not the spec's own. */
+    readonly text?: Parameters<Pixi3DHandle['createText']>[0]['text'];
+    readonly flow?: Parameters<Pixi3DHandle['createText']>[0]['flow'];
+    readonly handle?: Pixi3DHandle;
+    readonly material?: Pixi3DTextMaterial;
+    /** The node the text is added to: the page, unless the text lives in another view. */
+    readonly parent?: Container3D;
+  }
+  /** Creates the text of a spec, registers it under its key, and adds it where its paragraph box starts. */
+  function place(spec: TextSpec, placement: Placement = {}): Pixi3DText {
+    const text = (placement.handle ?? handle).createText({
+      ...specLayout(spec),
+      ...(placement.flow === undefined ? {} : { flow: placement.flow }),
+      font: pickFont<Pixi3DFontSelection>(fonts, spec),
+      text: placement.text ?? spec.text,
+      style: spec.style,
+      material: placement.material ?? unlit,
+      rasterPixelRatio: pixelRatio,
+    });
+    const at = specOrigin(layout, spec);
+    registry.set(spec.key, { text, ...at });
     nodes.add(text);
+    if (placement.parent === undefined) {
+      text.position.set(...pagePosition(at));
+      sheet.addChild(text);
+    } else placement.parent.addChild(text);
     return text;
   }
 
-  for (const panel of layout.panels) {
-    place(`${panel.id}/title`, panel.x + TITLE.x, panel.y + TITLE.y, {
-      font: fonts.sans.msdf,
-      text: panel.title,
-      style: TITLE.style,
-      layout: { wrap: 'none' },
-    });
-  }
   // Every text that is plain data: one createText call each.
-  for (const spec of specs) {
-    const origin = body(spec.panel);
-    place(spec.key, origin.x + spec.x, origin.y + spec.y, {
-      font: face(spec.font, spec.format),
-      text: spec.text,
-      style: spec.style,
-      ...(spec.layout === undefined ? {} : { layout: spec.layout }),
-      ...(spec.constraints === undefined ? {} : { constraints: spec.constraints }),
-    });
-  }
+  for (const spec of plainSpecs(layout)) place(spec);
 
-  const editing = body('editing');
-  const field = place('editing/field', editing.x, editing.y, {
-    font: fonts.sans.msdf,
-    text: EDITING_TEXT,
-    style: { fontSize: 22, color: palette.ink },
-    constraints: { width: { mode: 'exact', size: editing.width } },
-  });
-  const editor = createEditor(field);
+  const editing = specOrigin(layout, fieldSpec);
+  const editor = createEditor(place(fieldSpec));
 
-  const live = body('live');
-  const reflow = place('live/reflow', live.x, live.y, {
-    font: fonts.sans.slug,
-    text: REFLOW_ESSAY,
-    style: { fontSize: 14, color: palette.ink },
-    constraints: { width: { mode: 'exact', size: reflowWidth(0) } },
-  });
-  const counter = place('live/counter', live.x, live.y + 180, {
-    font: fonts.sans.bitmap,
-    text: counterText(0),
-    style: { fontSize: 24, color: palette.amber },
-    layout: { wrap: 'none' },
-  });
+  const live = liveSpecs(0);
+  const reflow = place(live.reflow);
+  const counter = place(live.counter);
 
-  // Spans change style and typeface inside one paragraph, and decorations follow the text they belong to.
-  const rich = body('rich');
-  const richText = txt`Spans change ${span({ color: palette.amber })`colour`}, ${span({ fontSize: 24 })`size`} and ${span({ letterSpacing: 3, opacity: 0.55 })`spacing`} inside one paragraph. A span can be ${span({ color: palette.green, decoration: { underline: true } })`underlined`} or ${span({ color: palette.red, decoration: { lineThrough: true } })`struck through`}.`;
-  place('rich/body', rich.x, rich.y, {
-    font: fonts.sans.slug,
-    text: richText,
-    style: { fontSize: 15, color: palette.ink },
-    constraints: { width: { mode: 'exact', size: rich.width } },
-  });
-  // A drop cap is the paragraph's first letter at the size its span gives it, set beside the opening lines.
-  place('rich/cap', rich.x, rich.y + 112, {
-    font: fonts.sans.slug,
-    text: txt`${span({ fontSize: 46, color: palette.amber })`D`}rop caps come from the same paragraph: the first letter keeps the size and colour of its span, and the lines beside it are shortened to make room. Below the cap the lines return to the full width of the box.`,
-    style: { fontSize: 12.5, color: palette.ink },
-    layout: { dropCap: { lines: 3, marginInline: 4 } },
-    constraints: { width: { mode: 'exact', size: rich.width } },
-  });
+  // Spans change style inside one paragraph, and decorations follow the text they belong to.
+  place(richSpecs.body, { text: formatSegments(richSpecs.body.segments) });
+  place(richSpecs.cap, { text: formatSegments(richSpecs.cap.segments) });
 
   // One region the size of the panel body, with a disc cut out of it.
-  const flow = body('flow');
-  const disc: TextFlowPoint[] = Array.from({ length: 32 }, (_, index) => {
-    const turn = (index / 32) * Math.PI * 2;
-    return [FLOW_DISC.x + Math.cos(turn) * FLOW_DISC.radius, FLOW_DISC.y + Math.sin(turn) * FLOW_DISC.radius];
-  });
-  place('flow/body', flow.x, flow.y, {
-    font: fonts.sans.msdf,
-    text: FLOW_ESSAY,
-    style: { fontSize: 11, color: palette.ink },
-    layout: { overflow: 'clip' },
-    flow: {
-      regions: [
-        {
-          key: 'body',
-          shape: { kind: 'rectangle', bounds: [0, 0, BODY.width, BODY.height] },
-          exclusions: [{ key: 'disc', shape: { kind: 'polygon', vertices: disc }, wrapSide: 'both', marginInline: 4 }],
-        },
-      ],
-    },
-  });
+  place(flowSpec, { flow: flowSpec.flow });
 
   // The moving labels live in a second view with a perspective camera, placed over their panel: text is an ordinary
   // node of a 3D scene. At the panel's plane one world unit is still one layout pixel.
-  const motion = body('motion');
+  const motion = panelBody(layout, 'motion');
   const stage3d = new View3D({ width: motion.width, height: motion.height, background: null, toneMapping: 'none' });
   stage3d.position.set(motion.x, motion.y);
   const fov = 40;
@@ -297,57 +238,33 @@ async function start(signal: AbortSignal) {
     motion.height / 2 / Math.tan((fov * Math.PI) / 360),
   );
   app.stage.addChild(stage3d);
-  const labels = Array.from({ length: MOTION_LABELS }, (_, index) => {
-    const label = motionLabel(index);
-    const text = handle.createText({
-      font: face('sans', label.format),
-      text: label.text,
-      style: label.style,
-      layout: { wrap: 'none' },
-      material: unlit,
-      rasterPixelRatio: pixelRatio,
-    });
-    stage3d.root.addChild(text);
-    nodes.add(text);
-    return text;
-  });
+  const labels = Array.from({ length: MOTION_LABELS }, (_, index) =>
+    place(motionSpec(index, 0), { parent: stage3d.root }),
+  );
 
-  const wave = body('glyphInfo');
-  const waveText = waveHandle.createText({
-    font: fonts.sans.msdf,
-    text: WAVE_TEXT,
-    style: { fontSize: WAVE.fontSize, color: palette.ink },
-    layout: { wrap: 'none' },
-    material: waveMaterial,
-    rasterPixelRatio: pixelRatio,
-  });
-  waveText.position.set(wave.x + WAVE.x, -(wave.y + WAVE.y), 0);
-  sheet.addChild(waveText);
-  nodes.add(waveText);
-  texts.set('glyphInfo/wave', { text: waveText, x: wave.x + WAVE.x, y: wave.y + WAVE.y });
+  place(waveSpec, { handle: waveHandle, material: waveMaterial });
 
   /** Sets every animation to a time, lays out what changed, and redraws the marks of the editor. */
   function setTime(time: number): void {
     waveMaterial.update({ waveSeconds: time });
-    reflow.constraints = { width: { mode: 'exact', size: reflowWidth(time) } };
-    counter.text = counterText(time);
+    const now = liveSpecs(time);
+    if (now.reflow.constraints !== undefined) reflow.constraints = now.reflow.constraints;
+    counter.text = now.counter.text;
     // Moving a text is a node transform: its glyphs are not shaped or laid out again.
     for (const [index, label] of labels.entries()) {
-      const pose = motionPose(index, time);
-      label.position.set(pose.x, -pose.y, 0);
-      label.rotation.set(0, pose.angle, -pose.angle * 0.5);
-      texts.set(`motion/${String(index)}`, { text: label, x: motion.x + pose.x, y: motion.y + pose.y });
+      const spec = motionSpec(index, time);
+      label.position.set(...pagePosition(spec));
+      label.rotation.set(...labelRotation(spec.angle));
+      registry.set(spec.key, { text: label, ...specOrigin(layout, spec) });
     }
     glyph.shape();
 
-    // The caret and selection are read after shaping, in the field's own coordinates.
-    const geometry = editor.geometry();
+    // The caret and selection are read after shaping.
+    const { caret, selection } = editorMarks(editor, editing);
     marks.clear();
-    for (const box of geometry.selection) marks.rect(editing.x + box.x, editing.y + box.y, box.width, box.height);
-    if (geometry.selection.length !== 0) marks.fill(palette.selection);
-    marks
-      .rect(editing.x + geometry.caret.x - 1, editing.y + geometry.caret.y, 2, geometry.caret.height)
-      .fill(palette.caret);
+    for (const box of selection) marks.rect(box.x, box.y, box.width, box.height);
+    if (selection.length !== 0) marks.fill(palette.selection);
+    marks.rect(caret.x, caret.y, caret.width, caret.height).fill(palette.caret);
   }
 
   function draw(): void {
@@ -372,7 +289,7 @@ async function start(signal: AbortSignal) {
     if (signal.aborted || !playing) return;
     setTime((now - origin) / 1000);
     draw();
-    status.textContent = `${app.renderer.name} · ${String(texts.size)} texts · ${String(layout.panels.length)} panels`;
+    status.textContent = `${app.renderer.name} · ${String(registry.size)} texts · ${String(layout.panels.length)} panels`;
     frameRequest = requestAnimationFrame(frame);
   }
   /** Stops the clock, so a caller can set times itself. */
@@ -382,39 +299,7 @@ async function start(signal: AbortSignal) {
   }
   signal.addEventListener('abort', pause);
 
-  /** A pointer position in the editing field's own coordinates. */
-  function fieldPoint(event: PointerEvent): { x: number; y: number } | undefined {
-    const bounds = canvas.getBoundingClientRect();
-    const scale = layout.width / bounds.width;
-    const x = (event.clientX - bounds.left) * scale - editing.x;
-    const y = (event.clientY - bounds.top) * scale - editing.y;
-    return x >= -8 && y >= -8 && x <= editing.width + 8 && y <= editing.height + 8 ? { x, y } : undefined;
-  }
-  canvas.addEventListener(
-    'pointerdown',
-    (event) => {
-      const point = fieldPoint(event);
-      if (point === undefined) return;
-      editor.pointTo(point, event.shiftKey);
-    },
-    { signal },
-  );
-  canvas.addEventListener('dblclick', () => editor.select('word'), { signal });
-  canvas.addEventListener(
-    'keydown',
-    (event) => {
-      const unit = event.altKey || event.ctrlKey ? 'word' : 'grapheme';
-      const arrows = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const;
-      if (event.key in arrows) {
-        const direction = arrows[event.key as keyof typeof arrows];
-        editor.move(direction, direction === 'up' || direction === 'down' ? 'line' : unit, event.shiftKey);
-      } else if (event.key === 'Backspace') editor.deleteBackward();
-      else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey) editor.insert(event.key);
-      else return;
-      event.preventDefault();
-    },
-    { signal },
-  );
+  bindEditorInput(canvas, editor, panelBody(layout, fieldSpec.panel), layout.width, signal);
 
   setTime(0);
   resize();
@@ -427,14 +312,10 @@ async function start(signal: AbortSignal) {
     app,
     layout,
     editor,
-    richText: richText.text,
+    richText: richSpecs.body.text,
     setTime,
     draw,
     pause,
-    text(key: string): PlacedText {
-      const placed = texts.get(key);
-      if (placed === undefined) throw new Error(`The tour has no text ${key}`);
-      return placed;
-    },
+    text: registry.text,
   };
 }

@@ -31,7 +31,7 @@ which `@pmndrs/glyph/typegpu` does not take. One render pass records the app's o
 backgrounds, selection, caret), then the default text root, then a second root created with `glyphInfo: true` whose
 position and colour callbacks read the glyph index and a seconds uniform supplied through `with(bindGroup)`.
 
-Moving labels are `update({ position })` writes; the reflow paragraph and the Bitmap counter are layout updates every
+Every text is one `createText` call from a shared `TextSpec`. Moving labels are `update({ position })` writes; the reflow paragraph and the Bitmap counter are layout updates every
 frame. `record(pass)` draws into any pass whose target is the layout, so the probe renders into a texture of one pixel
 per layout unit and reads it back.
 

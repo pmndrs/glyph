@@ -1,0 +1,31 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
+  "plugins": ["react", "jsx-a11y"],
+  "categories": { "correctness": "error", "perf": "warn", "suspicious": "warn" },
+  "env": { "browser": true, "es2025": true },
+  "settings": { "react": { "version": "19.2.8" } },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "react/react-compiler": "error",
+    "react/rules-of-hooks": "error",
+    "eslint/no-await-in-loop": "off",
+    "eslint/no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          "three",
+          {
+            "name": "@react-three/fiber/webgpu",
+            "message": "Fiber 10.0.0-alpha.6 renders with WebGPURenderer from the root entry; /webgpu is deprecated."
+          },
+          {
+            "name": "@react-three/fiber/legacy",
+            "message": "The legacy entry renders with WebGLRenderer, which cannot draw Glyph's node materials."
+          }
+        ],
+        "patterns": ["three/src/*", "three/addons/*", "three/examples/*"]
+      }
+    ]
+  },
+  "ignorePatterns": ["dist/**"]
+}

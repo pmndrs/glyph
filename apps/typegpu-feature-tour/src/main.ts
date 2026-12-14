@@ -1,31 +1,32 @@
 import { bitmap, glyph, msdf, slug } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuFontSelection, type TypeGpuText } from '@pmndrs/glyph/typegpu';
 import {
-  EDITING_TEXT,
   MOTION_LABELS,
-  REFLOW_ESSAY,
-  TITLE,
   WAVE,
-  WAVE_TEXT,
-  counterText,
+  bindEditorInput,
   createEditor,
+  createRegistry,
+  editorMarks,
+  fieldSpec,
   layoutTour,
-  motionLabel,
-  motionPose,
+  liveSpecs,
+  motionSpec,
   palette,
-  reflowWidth,
-  specs,
-  type FontKey,
-  type FormatKey,
-  type PanelId,
-  type PlacedText,
+  panelBody,
+  pickFont,
+  plainSpecs,
+  specLayout,
+  specOrigin,
+  waveSpec,
+  type FontTable,
   type Rect,
+  type TextSpec,
 } from '@pmndrs/glyph-feature-tour-shared';
 import arabicUrl from '@pmndrs/glyph-feature-tour-shared/assets/amiri-arabic.font.glb?url';
 import sansUrl from '@pmndrs/glyph-feature-tour-shared/assets/inter-latin.font.glb?url';
 import devanagariUrl from '@pmndrs/glyph-feature-tour-shared/assets/noto-sans-devanagari.font.glb?url';
 import { d, std, tgpu, type TgpuRenderPass } from 'typegpu';
-import './style.css';
+import '@pmndrs/glyph-feature-tour-shared/style.css';
 
 const canvas = document.querySelector('canvas')!;
 const status = document.querySelector<HTMLElement>('#status')!;
@@ -98,19 +99,11 @@ async function start(signal: AbortSignal) {
     },
     arabic: { slug: glyph.fontFace(arabicUrl, { format: slug }) },
     devanagari: { slug: glyph.fontFace(devanagariUrl, { format: slug }) },
-  };
+  } satisfies FontTable<TypeGpuFontSelection>;
   const faces = Object.values(fonts).flatMap((family) => Object.values(family));
   signal.addEventListener('abort', () => {
     for (const face of faces) face.dispose();
   });
-  function face(font: FontKey, formatKey: FormatKey): TypeGpuFontSelection {
-    const found = (fonts as Partial<Record<FontKey, Partial<Record<FormatKey, TypeGpuFontSelection>>>>)[font]?.[
-      formatKey
-    ];
-    if (found === undefined) throw new Error(`The tour bakes no ${formatKey} face for ${font}`);
-    return found;
-  }
-
   await glyph.init();
   // Two roots: the default pixel projection, and one whose shader callbacks are told which glyph they draw.
   const handle = glyph.handle('feature-tour:typegpu', defineTypeGpuConfig({ root, format }));
@@ -142,96 +135,38 @@ async function start(signal: AbortSignal) {
   });
   await Promise.all(faces.map((font) => font.load()));
 
-  const panels = new Map(layout.panels.map((panel) => [panel.id, panel]));
-  const body = (id: PanelId): Rect => {
-    const panel = panels.get(id);
-    if (panel === undefined) throw new Error(`The tour has no ${id} panel`);
-    return panel.body;
-  };
   let pixelRatio = 1;
-  const texts = new Map<string, PlacedText & { readonly text: TypeGpuText }>();
-  /** Creates a text at a canvas position and registers it under its key. */
-  function place(
-    key: string,
-    x: number,
-    y: number,
-    options: Omit<Parameters<typeof handle.createText>[0], 'position' | 'rasterPixelRatio'>,
-    owner = handle,
-  ): TypeGpuText {
-    const text = owner.createText({ ...options, position: [x, y], rasterPixelRatio: pixelRatio });
-    texts.set(key, { text, x, y });
+  const registry = createRegistry();
+  const nodes = new Set<TypeGpuText>();
+  /** Creates the text of a spec where its paragraph box starts and registers it under its key. */
+  function place(spec: TextSpec, owner = handle): TypeGpuText {
+    const at = specOrigin(layout, spec);
+    const text = owner.createText({
+      ...specLayout(spec),
+      font: pickFont<TypeGpuFontSelection>(fonts, spec),
+      text: spec.text,
+      style: spec.style,
+      position: [at.x, at.y],
+      rasterPixelRatio: pixelRatio,
+    });
+    registry.set(spec.key, { text, ...at });
+    nodes.add(text);
     return text;
   }
 
-  for (const panel of layout.panels) {
-    place(`${panel.id}/title`, panel.x + TITLE.x, panel.y + TITLE.y, {
-      font: fonts.sans.msdf,
-      text: panel.title,
-      style: TITLE.style,
-      layout: { wrap: 'none' },
-    });
-  }
   // Every text that is plain data: one createText call each.
-  for (const spec of specs) {
-    if (!panels.has(spec.panel)) continue;
-    const origin = body(spec.panel);
-    place(spec.key, origin.x + spec.x, origin.y + spec.y, {
-      font: face(spec.font, spec.format),
-      text: spec.text,
-      style: spec.style,
-      ...(spec.layout === undefined ? {} : { layout: spec.layout }),
-      ...(spec.constraints === undefined ? {} : { constraints: spec.constraints }),
-    });
-  }
+  for (const spec of plainSpecs(layout)) place(spec);
 
-  const editing = body('editing');
-  const field = place('editing/field', editing.x, editing.y, {
-    font: fonts.sans.msdf,
-    text: EDITING_TEXT,
-    style: { fontSize: 22, color: palette.ink },
-    constraints: { width: { mode: 'exact', size: editing.width } },
-  });
-  const editor = createEditor(field);
+  const editing = specOrigin(layout, fieldSpec);
+  const editor = createEditor(place(fieldSpec));
 
-  const live = body('live');
-  const reflow = place('live/reflow', live.x, live.y, {
-    font: fonts.sans.slug,
-    text: REFLOW_ESSAY,
-    style: { fontSize: 14, color: palette.ink },
-    constraints: { width: { mode: 'exact', size: reflowWidth(0) } },
-  });
-  const counter = place('live/counter', live.x, live.y + 180, {
-    font: fonts.sans.bitmap,
-    text: counterText(0),
-    style: { fontSize: 24, color: palette.amber },
-    layout: { wrap: 'none' },
-  });
+  const live = liveSpecs(0);
+  const reflow = place(live.reflow);
+  const counter = place(live.counter);
 
-  const motion = body('motion');
-  const labels = Array.from({ length: MOTION_LABELS }, (_, index) => {
-    const label = motionLabel(index);
-    const pose = motionPose(index, 0);
-    return place(`motion/${String(index)}`, motion.x + pose.x, motion.y + pose.y, {
-      font: face('sans', label.format),
-      text: label.text,
-      style: label.style,
-      layout: { wrap: 'none' },
-    });
-  });
+  const labels = Array.from({ length: MOTION_LABELS }, (_, index) => place(motionSpec(index, 0)));
 
-  const wave = body('glyphInfo');
-  place(
-    'glyphInfo/wave',
-    wave.x + WAVE.x,
-    wave.y + WAVE.y,
-    {
-      font: fonts.sans.msdf,
-      text: WAVE_TEXT,
-      style: { fontSize: WAVE.fontSize, color: palette.ink },
-      layout: { wrap: 'none' },
-    },
-    waveHandle,
-  );
+  place(waveSpec, waveHandle);
 
   const panelQuads = layout.panels.map((panel) => ({
     rect: d.vec4f(panel.x, panel.y, panel.width, panel.height),
@@ -242,28 +177,28 @@ async function start(signal: AbortSignal) {
   /** Sets every animation to a time, lays out what changed, and stages the rectangles of the editor. */
   function setTime(time: number): void {
     seconds.write(time);
-    reflow.update({ constraints: { width: { mode: 'exact', size: reflowWidth(time) } } });
-    counter.update({ text: counterText(time) });
+    const now = liveSpecs(time);
+    reflow.update(specLayout(now.reflow));
+    counter.update({ text: now.counter.text });
     // Moving a text is a position write: its glyphs are not shaped or laid out again.
     for (const [index, label] of labels.entries()) {
-      const pose = motionPose(index, time);
-      const x = motion.x + pose.x;
-      const y = motion.y + pose.y;
-      label.update({ position: [x, y] });
-      texts.set(`motion/${String(index)}`, { text: label, x, y });
+      const spec = motionSpec(index, time);
+      const at = specOrigin(layout, spec);
+      label.update({ position: [at.x, at.y] });
+      registry.set(spec.key, { text: label, ...at });
     }
     glyph.shape();
 
-    // The caret and selection are read after shaping, in the field's own coordinates.
-    const geometry = editor.geometry();
-    const placed = (box: Rect, color: string) => ({
-      rect: d.vec4f(editing.x + box.x, editing.y + box.y, box.width, box.height),
+    // The caret and selection are read after shaping.
+    const { caret, selection } = editorMarks(editor, editing);
+    const filled = (box: Rect, color: string) => ({
+      rect: d.vec4f(box.x, box.y, box.width, box.height),
       color: d.vec4f(...channels(color), 1),
     });
     const staged = [
       ...panelQuads,
-      ...geometry.selection.slice(0, MAX_QUADS - panelQuads.length - 1).map((box) => placed(box, palette.selection)),
-      placed({ ...geometry.caret, x: geometry.caret.x - 1, width: 2 }, palette.caret),
+      ...selection.slice(0, MAX_QUADS - panelQuads.length - 1).map((box) => filled(box, palette.selection)),
+      filled(caret, palette.caret),
     ];
     quadCount = staged.length;
     quads.write([...staged, ...Array.from({ length: MAX_QUADS - staged.length }, () => staged[0]!)]);
@@ -295,7 +230,7 @@ async function start(signal: AbortSignal) {
     const ratio = canvas.width / layout.width;
     if (ratio === pixelRatio) return;
     pixelRatio = ratio;
-    for (const { text } of texts.values()) text.update({ rasterPixelRatio: ratio });
+    for (const text of nodes) text.update({ rasterPixelRatio: ratio });
   }
 
   let playing = true;
@@ -305,7 +240,7 @@ async function start(signal: AbortSignal) {
     if (signal.aborted || !playing) return;
     setTime((now - origin) / 1000);
     draw();
-    status.textContent = `WebGPU · ${String(texts.size)} texts · ${String(layout.panels.length)} panels`;
+    status.textContent = `WebGPU · ${String(registry.size)} texts · ${String(layout.panels.length)} panels`;
     frameRequest = requestAnimationFrame(frame);
   }
   /** Stops the clock, so a caller can set times itself. */
@@ -315,39 +250,7 @@ async function start(signal: AbortSignal) {
   }
   signal.addEventListener('abort', pause);
 
-  /** A pointer position in the editing field's own coordinates. */
-  function fieldPoint(event: PointerEvent): { x: number; y: number } | undefined {
-    const bounds = canvas.getBoundingClientRect();
-    const scale = layout.width / bounds.width;
-    const x = (event.clientX - bounds.left) * scale - editing.x;
-    const y = (event.clientY - bounds.top) * scale - editing.y;
-    return x >= -8 && y >= -8 && x <= editing.width + 8 && y <= editing.height + 8 ? { x, y } : undefined;
-  }
-  canvas.addEventListener(
-    'pointerdown',
-    (event) => {
-      const point = fieldPoint(event);
-      if (point === undefined) return;
-      editor.pointTo(point, event.shiftKey);
-    },
-    { signal },
-  );
-  canvas.addEventListener('dblclick', () => editor.select('word'), { signal });
-  canvas.addEventListener(
-    'keydown',
-    (event) => {
-      const unit = event.altKey || event.ctrlKey ? 'word' : 'grapheme';
-      const arrows = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const;
-      if (event.key in arrows) {
-        const direction = arrows[event.key as keyof typeof arrows];
-        editor.move(direction, direction === 'up' || direction === 'down' ? 'line' : unit, event.shiftKey);
-      } else if (event.key === 'Backspace') editor.deleteBackward();
-      else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey) editor.insert(event.key);
-      else return;
-      event.preventDefault();
-    },
-    { signal },
-  );
+  bindEditorInput(canvas, editor, panelBody(layout, fieldSpec.panel), layout.width, signal);
 
   resize();
   const observer = new ResizeObserver(resize);
@@ -362,10 +265,6 @@ async function start(signal: AbortSignal) {
     setTime,
     record,
     pause,
-    text(key: string): PlacedText {
-      const placed = texts.get(key);
-      if (placed === undefined) throw new Error(`The tour has no text ${key}`);
-      return placed;
-    },
+    text: registry.text,
   };
 }

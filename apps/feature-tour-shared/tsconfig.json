@@ -1,13 +1,15 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "composite": false,
     "customConditions": ["source"],
     "declaration": false,
     "declarationMap": false,
     "isolatedDeclarations": false,
     "lib": ["DOM", "DOM.Iterable", "ES2025"],
+    "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src", "scripts", "vite.ts"]
 }
