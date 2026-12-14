@@ -92,6 +92,7 @@ export function createRasterMeshes(
   material: Pixi3DTextMaterial | undefined,
   pixelSnapping: boolean,
   cullable: boolean,
+  receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D[] {
   if (placementTable.scalarType !== 'f32' || placementTable.vectorWidth !== 2) {
@@ -114,7 +115,8 @@ export function createRasterMeshes(
   }
   const meshes: Mesh3D[] = [];
   try {
-    for (const [draw, records] of pages) meshes.push(realizePage(draw, records, material, cullable, pool));
+    for (const [draw, records] of pages)
+      meshes.push(realizePage(draw, records, material, cullable, receiveShadow, pool));
     return meshes;
   } catch (error) {
     destroyBitmapMeshes(meshes);
@@ -382,6 +384,7 @@ function realizePage(
   records: readonly GlyphRecord[],
   extension: Pixi3DTextMaterial | undefined,
   cullable: boolean,
+  receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D {
   const extraBits = extension?.extraBits ?? [];
@@ -402,6 +405,7 @@ function realizePage(
       records[0]!.fields,
       bounds,
       () => material(draw.bits(extraBits).map(nativeGlyphBit)),
+      receiveShadow,
       pool,
     );
   }
@@ -424,7 +428,7 @@ function realizePage(
       geometry: pool.geometry(expandedGeometry(records, culled)),
       material: leased,
       castShadow: false,
-      receiveShadow: false,
+      receiveShadow,
     });
     if (!exact) measureBy(mesh, bounds);
     pool.own(mesh);

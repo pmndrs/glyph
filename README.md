@@ -153,12 +153,15 @@ view.root.addChild(text);
 A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
 next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker
 or your own loop calls it. (A renderer initialised before this entry was imported publishes at the end of the task
-that changed the text, so a change made in a ticker callback draws one frame later.) Text uses PixiJS 3D's lit `Material3D` by
-default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
-`FlatMaterial`. Shader math is Glyph's TypeGPU library resolved at build time to WGSL and GLSL, so this entry has no
-TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
-draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
-3D's own sort.
+that changed the text, so a change made in a ticker callback draws one frame later.) Text uses PixiJS 3D's lit
+`Material3D` by default, so scene lights light it and other meshes shadow it (`receiveShadow: false` opts a text out);
+`Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
+`FlatMaterial`. `text.material` and `text.pixelSnapping` can change after creation. PixiJS 3D culls text outside the
+camera's view: a material whose vertex code moves glyphs states how far with `boundsPadding` (without it that text is
+never culled), and `cullable: false` opts a text out. Shader math is Glyph's TypeGPU library resolved at build time to
+WGSL and GLSL, so this entry has no TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps
+every baked atlas page resident and draws untrimmed quads, decorations do not take the text material's shader bits,
+overlapping texts follow PixiJS 3D's own sort and there is no `TextGroup`, and text casts no shadow.
 
 The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
 scripts, editing and a per-glyph shader bit on both backends.
@@ -181,8 +184,8 @@ extend({ View3D });
 </pixiView3D>;
 ```
 
-`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Text options are props,
-`material` and `pixelSnapping` included; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
+`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
+every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
 through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
 failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
 

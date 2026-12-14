@@ -130,6 +130,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
                 span.transform.material,
                 span.transform.pixelSnapping,
                 span.transform.cullable,
+                span.transform.receiveShadow,
                 this.#pool,
               );
         created.push(...meshes);

@@ -70,6 +70,12 @@ export interface Pixi3DTextOptions<Selection extends Pixi3DFontSelection = Pixi3
    * for a whole view.
    */
   readonly cullable?: boolean;
+  /**
+   * Whether shadows cast by other meshes darken this text, as `Mesh3D.receiveShadow` does. On by default, and it
+   * shows only where PixiJS 3D draws shadows at all: on a lit material (the default one is) in a view with a
+   * shadow-casting light. Text casts no shadow of its own.
+   */
+  readonly receiveShadow?: boolean;
 }
 
 /** Partial desired-state replacement accepted by {@link Pixi3DText.update}; an explicit `undefined` material restores the default. */
@@ -173,6 +179,13 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
   set cullable(value: boolean) {
     this.update({ cullable: value });
   }
+  /** Whether shadows cast by other meshes darken this text. */
+  get receiveShadow(): boolean {
+    return this.#state.receiveShadow !== false;
+  }
+  set receiveShadow(value: boolean) {
+    this.update({ receiveShadow: value });
+  }
   /** @internal A draw built at another revision is rebuilt by the next publication. */
   get presentationRevision(): number {
     return this.#presentationRevision;
@@ -263,7 +276,8 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     const presentationChanged =
       next.material !== this.#state.material ||
       (next.pixelSnapping === true) !== (this.#state.pixelSnapping === true) ||
-      (next.cullable !== false) !== (this.#state.cullable !== false);
+      (next.cullable !== false) !== (this.#state.cullable !== false) ||
+      (next.receiveShadow !== false) !== (this.#state.receiveShadow !== false);
     this.#state = next;
     if (presentationChanged) {
       this.#presentationRevision += 1;
@@ -501,6 +515,11 @@ function assertTextOptions<Selection extends Pixi3DFontSelection>(options: Pixi3
   validatingInput(['pixelSnapping'], () => {
     if (options.pixelSnapping !== undefined && typeof options.pixelSnapping !== 'boolean') {
       throw new TypeError('Pixi3D text pixelSnapping must be a boolean');
+    }
+  });
+  validatingInput(['receiveShadow'], () => {
+    if (options.receiveShadow !== undefined && typeof options.receiveShadow !== 'boolean') {
+      throw new TypeError('Pixi3D text receiveShadow must be a boolean');
     }
   });
   validatingInput(['cullable'], () => {

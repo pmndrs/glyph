@@ -3471,7 +3471,11 @@ Every quad is wound counter-clockwise seen from +z (`quadIndices` in `src/pixi3d
 rows' canonical quad). PixiJS 3D takes that as the front face and gives a mesh with no normal attribute the normal +z,
 turned around on a back face of a double-sided material, so the default lit material is lit by a light that shines
 on the page and a single-sided material shows the text from its front. The quads were wound clockwise before, which
-left default text black under any light on its face.
+left default text black under any light on its face. Glyph meshes are created with the text's `receiveShadow`
+(default `true`, PixiJS 3D's own default and name), which PixiJS 3D compiles into a lit material only in a view with a
+shadow-casting light; `text.receiveShadow` and `update()` change it through the presentation revision. Decorations
+draw unlit and take no shadow. Text casts none: 0.1.0 leaves blended materials out of the shadow pass and its shadow
+pass runs no material bits.
 
 PixiJS 3D culls a mesh by its geometry's `bounds3D` (a sphere around it, tested on the CPU for blended meshes) and
 never culls a geometry whose bounds are empty, so each draw states a box that holds everything it can light
@@ -3490,7 +3494,7 @@ culled by different boxes.
 
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
 decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
-ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
+ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow.
 
 `@pmndrs/glyph/pixi3d/react` (`src/pixi3d/react.ts`) is the `@pixi/react` binding, with `@pixi/react` `>=9.0.0 <10` as
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
@@ -3519,12 +3523,14 @@ font and by a sibling, the caller's ref, StrictMode, the error boundary, publica
 thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex
 bit carries 300 px, and requires the culled frame to equal the frame of the same view with `cull: 'off'` in every
-pixel. `--cost` reports draw calls and whole-frame time instead. The [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
+pixel; `lighting` draws the default lit material under one directional light and requires text lit from its face
+and not from behind (paragraphs and a lone character, all three formats), dark under the shadow of a mesh in the
+light's path, and lit again with `receiveShadow: false`. `--cost` reports draw calls and whole-frame time instead. The [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.
 
 ## Retained host topology publication

@@ -152,6 +152,7 @@ const optionKeys = [
   'material',
   'pixelSnapping',
   'cullable',
+  'receiveShadow',
 ] as const;
 function textOf(children: Pixi3DReactTextChild): TextInput<FontFaceRasterOf<Pixi3DFontSelection>> {
   if (isPlain(children)) return joined(children);
@@ -247,6 +248,7 @@ export const Text: TextComponent = forwardRef(function Text(
     material,
     pixelSnapping,
     cullable,
+    receiveShadow,
     ...container
   } = properties;
   const provided = use(RootContext);
@@ -265,8 +267,9 @@ export const Text: TextComponent = forwardRef(function Text(
       ...(material === undefined ? {} : { material }),
       ...(pixelSnapping === undefined ? {} : { pixelSnapping }),
       ...(cullable === undefined ? {} : { cullable }),
+      ...(receiveShadow === undefined ? {} : { receiveShadow }),
     }),
-    [constraints, cullable, flow, font, layout, material, pixelSnapping, rasterPixelRatio, style, text],
+    [constraints, cullable, flow, font, layout, material, pixelSnapping, rasterPixelRatio, receiveShadow, style, text],
   );
   const owner = useMemo(() => createTextOwner(root), [root]);
   // The node's layout effects build the text ahead of this one in every commit, so the caller's ref holds the text

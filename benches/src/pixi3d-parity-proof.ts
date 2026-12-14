@@ -1,6 +1,6 @@
 // Real-device proof for `@pmndrs/glyph/pixi3d`: the same scenes through PixiJS 3D (WebGPU or WebGL2, from `?backend=`)
 // and through Glyph's Three renderer on WebGPU, at the same camera, read back as pixels.
-import { Container3D, FlatMaterial, View3D } from '@pixi/3d';
+import { Container3D, CubeGeometry, DirectionalLight, FlatMaterial, Material3D, Mesh3D, View3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, slug, type FontFace } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
@@ -695,7 +695,101 @@ async function start(): Promise<Pixi3DParityProof> {
     return { facts, failures };
   }
 
-  const checks: Readonly<Record<string, () => Pixi3DParityCheck>> = { culling: cullingCheck };
+  /** Mean of the brightest channel over the pixels a frame lights, and how many it lights. */
+  const brightness = (pixels: Uint8Array): { lit: number; mean: number } => {
+    let lit = 0;
+    let sum = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      const value = Math.max(pixels[offset]!, pixels[offset + 1]!, pixels[offset + 2]!);
+      if (value === 0) continue;
+      lit += 1;
+      sum += value;
+    }
+    return { lit, mean: lit === 0 ? 0 : sum / lit };
+  };
+
+  /**
+   * The package's default material is PixiJS 3D's lit PBR one. A light that shines onto the face of a text lights it
+   * and one behind it does not, and a mesh between the light and the text shadows it unless the text opts out.
+   */
+  function lightingCheck(): Pixi3DParityCheck {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    for (const technique of ['bitmap', 'msdf', 'slug'] as const) {
+      const scene = scenes[`${technique}-paragraph`]!;
+      const { root, sheet } = pixiPage(scene);
+      // A directional light shines along its local -Z: unrotated, straight onto the page the camera reads.
+      const light = new DirectionalLight({ intensity: 3, castShadow: true });
+      root.addChild(light);
+      const texts = scene.items.map((item) => {
+        const text = pixiHandle.createText(textOptions(scene, item) as Parameters<typeof pixiHandle.createText>[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        return text;
+      });
+      // Behind the camera, on the path of the oblique light below to every text of the page.
+      const slab = new Mesh3D({
+        geometry: new CubeGeometry({ width: WIDTH * 2, height: HEIGHT * 2, depth: 10 }),
+        material: new Material3D(),
+      });
+      slab.position.set(WIDTH / 2 + 600, -HEIGHT / 2, 600);
+      try {
+        pixiFrame();
+        const towards = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI, 0);
+        const behind = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI / 4, 0);
+        const oblique = brightness(pixiFrame());
+        root.addChild(slab);
+        pixiFrame();
+        const shadowed = brightness(pixiFrame());
+        for (const text of texts) text.receiveShadow = false;
+        pixiFrame();
+        const exempt = brightness(pixiFrame());
+        const total = ({ lit, mean }: { lit: number; mean: number }): number => Math.round(lit * mean);
+        facts.push(
+          `${technique}: lit from the front ${towards.mean.toFixed(1)} over ${String(towards.lit)} px, from behind ${behind.mean.toFixed(1)} over ${String(behind.lit)} px, obliquely ${oblique.mean.toFixed(1)} over ${String(oblique.lit)} px; under a shadow ${shadowed.mean.toFixed(1)} over ${String(shadowed.lit)} px, with receiveShadow off ${exempt.mean.toFixed(1)} over ${String(exempt.lit)} px`,
+        );
+        if (towards.lit < 1000 || towards.mean < 64)
+          failures.push(`${technique}: a light on the face of the text does not light it`);
+        if (total(behind) * 4 > total(towards)) failures.push(`${technique}: a light behind the text lights its face`);
+        if (total(oblique) * 4 < total(towards))
+          failures.push(`${technique}: an oblique light does not light the text`);
+        if (total(shadowed) * 4 > total(oblique))
+          failures.push(`${technique}: a mesh in the light's path does not shadow the text`);
+        if (total(exempt) * 2 < total(oblique))
+          failures.push(`${technique}: receiveShadow: false still shadows the text`);
+        // A lone character draws from a native material row on the shared quad, not from the paragraph's vertices.
+        for (const text of texts) text.visible = false;
+        root.removeChild(slab);
+        const lone = pixiHandle.createText({
+          font: fontOf(scene, scene.items[0]!),
+          text: 'W',
+          style: { fontSize: 96 },
+        });
+        lone.position.set(WIDTH / 2, -HEIGHT / 2, 0);
+        sheet.addChild(lone);
+        texts.push(lone);
+        light.rotation.set(0, 0, 0);
+        pixiFrame();
+        const loneFront = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI, 0);
+        const loneBehind = brightness(pixiFrame());
+        facts.push(
+          `${technique}: a lone character lit from the front ${loneFront.mean.toFixed(1)} over ${String(loneFront.lit)} px, from behind ${loneBehind.mean.toFixed(1)} over ${String(loneBehind.lit)} px`,
+        );
+        if (loneFront.lit < 200 || loneFront.mean < 64 || total(loneBehind) * 4 > total(loneFront))
+          failures.push(`${technique}: a lone character is not lit from its front alone`);
+      } finally {
+        for (const text of texts) text.dispose();
+        slab.destroy();
+        root.destroy({ children: true });
+      }
+    }
+    return { facts, failures };
+  }
+
+  const checks: Readonly<Record<string, () => Pixi3DParityCheck>> = { culling: cullingCheck, lighting: lightingCheck };
 
   return {
     backend,
