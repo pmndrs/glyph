@@ -159,6 +159,7 @@ pub(crate) fn parse_update_request(bytes: &[u8], root_id: u32) -> Result<UpdateR
         capability_set: positive(bytes, ENGINE_UPDATE_CAPABILITY_SET)?,
         semantic_view_mask,
         compositing_independent: flags & super::frame::FRAME_FLAG_COMPOSITING_INDEPENDENT != 0,
+        publish_bindings: flags & super::frame::FRAME_FLAG_PUBLISH_BINDINGS != 0,
         limits,
         paragraph_mutations,
         paragraph_order_mutations,
@@ -201,6 +202,19 @@ mod tests {
             parse_update_request(&independent, 4)
                 .unwrap()
                 .compositing_independent
+        );
+
+        assert!(!parsed.publish_bindings);
+        let mut publishing = bytes.clone();
+        write_u32(
+            &mut publishing,
+            ENGINE_UPDATE_FLAGS,
+            super::super::frame::FRAME_FLAG_PUBLISH_BINDINGS,
+        );
+        assert!(
+            parse_update_request(&publishing, 4)
+                .unwrap()
+                .publish_bindings
         );
 
         let mut unknown_flag = bytes.clone();

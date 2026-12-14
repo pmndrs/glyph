@@ -4,7 +4,12 @@ pub(crate) const RESULT_FLAG_ROOT_INVALIDATED: u32 = 1 << 2;
 /// The failure is one paragraph's: it was reset to empty and the rest of the root is intact.
 pub(crate) const RESULT_FLAG_PARAGRAPH_REFUSED: u32 = 1 << 3;
 pub(crate) const FRAME_FLAG_COMPOSITING_INDEPENDENT: u32 = 1;
-pub(crate) const FRAME_FLAGS: u32 = FRAME_FLAG_COMPOSITING_INDEPENDENT;
+/// The host's transform table changed since the publication it last accepted. Draw records name
+/// transforms only by identity, so equal records do not show the change: the plan publishes its
+/// bindings anyway and the host receives the display list that carries the new table.
+pub(crate) const FRAME_FLAG_PUBLISH_BINDINGS: u32 = 1 << 1;
+pub(crate) const FRAME_FLAGS: u32 =
+    FRAME_FLAG_COMPOSITING_INDEPENDENT | FRAME_FLAG_PUBLISH_BINDINGS;
 pub(crate) const SEMANTIC_VIEW_MEASUREMENT: u32 = 1 << 0;
 pub(crate) const SEMANTIC_VIEW_LAYOUT_INSPECTION: u32 = 1 << 1;
 pub(crate) const SEMANTIC_VIEW_BORROWED_LAYOUT: u32 = 1 << 2;
@@ -138,6 +143,7 @@ pub(crate) struct UpdateRequest<'a> {
     pub capability_set: u32,
     pub semantic_view_mask: u32,
     pub compositing_independent: bool,
+    pub publish_bindings: bool,
     pub limits: UpdateLimits,
     pub paragraph_mutations: super::semantic_wire::ParagraphMutationBatch<'a>,
     pub paragraph_order_mutations: super::semantic_wire::ParagraphOrderMutationBatch<'a>,

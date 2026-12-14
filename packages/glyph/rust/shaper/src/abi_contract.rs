@@ -2760,7 +2760,8 @@ pub fn json() -> String {
             "borrowedGlyphCapacity": crate::engine::layout_borrow::BORROWED_GLYPH_CAPACITY,
             "defaultRootTextCapacity": DEFAULT_ROOT_TEXT_CAPACITY,
             "frameFlags": {
-                "compositingIndependent": crate::engine::frame::FRAME_FLAG_COMPOSITING_INDEPENDENT
+                "compositingIndependent": crate::engine::frame::FRAME_FLAG_COMPOSITING_INDEPENDENT,
+                "publishBindings": crate::engine::frame::FRAME_FLAG_PUBLISH_BINDINGS
             },
             "semanticF32Fields": {
                 "inlineStart": SEMANTIC_F32_INLINE_START,

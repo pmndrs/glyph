@@ -13044,6 +13044,7 @@ mod tests {
             capability_set: 1,
             semantic_view_mask: 0,
             compositing_independent: false,
+            publish_bindings: false,
             limits: super::super::frame::UpdateLimits {
                 max_paragraphs: 1,
                 max_clusters: 1,

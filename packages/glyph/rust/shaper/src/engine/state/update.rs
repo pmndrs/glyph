@@ -279,6 +279,7 @@ fn prepare_root_update(
     let positioned_changed = prepare_update_placement(planner, pass)?;
     let gather_output_matches_next = if !pass.checkpoint
         && !positioned_changed
+        && !request.publish_bindings
         && request.compositing_independent == planner.compositing_independent
     {
         planner.plan.prepare_reuse().map_err(plan_error)?;
@@ -303,6 +304,7 @@ fn reorder_only(planner: &PlannerState, pass: UpdatePass<'_>) -> bool {
     !pass.checkpoint
         && !pass.preparation_changed
         && planner.lifecycle_changed
+        && !pass.request.publish_bindings
         && order_only_request(pass.request)
         && pass.request.compositing_independent == planner.compositing_independent
         && !planner_has_decorations(planner)
@@ -637,6 +639,7 @@ fn prepare_gathered_plan(
             request.acknowledged_publication_generation,
             output_scope,
             gather.bounds_changed(),
+            request.publish_bindings,
         )
         .map_err(plan_error)?;
     Ok(())
