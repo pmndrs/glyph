@@ -1,5 +1,11 @@
 import { bitmap, glyph, msdf, slug } from '@pmndrs/glyph';
-import { defineTypeGpuConfig, type TypeGpuFontSelection, type TypeGpuText } from '@pmndrs/glyph/typegpu';
+import {
+  defineTypeGpuConfig,
+  type TypeGpuFontSelection,
+  type TypeGpuHandle,
+  type TypeGpuText,
+  type TypeGpuTextOptions,
+} from '@pmndrs/glyph/typegpu';
 import {
   MOTION_LABELS,
   WAVE,
@@ -8,6 +14,8 @@ import {
   createRegistry,
   editorMarks,
   fieldSpec,
+  flowSpec,
+  formatSegments,
   layoutTour,
   liveSpecs,
   motionSpec,
@@ -15,6 +23,7 @@ import {
   panelBody,
   pickFont,
   plainSpecs,
+  richSpecs,
   specLayout,
   specOrigin,
   waveSpec,
@@ -31,8 +40,8 @@ import '@pmndrs/glyph-feature-tour-shared/style.css';
 const canvas = document.querySelector('canvas')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 
-// The TypeGPU integration takes plain strings: no spans, decorations or flow regions, so those panels are left out.
-const layout = layoutTour([]);
+// The TypeGPU integration has every capability the panels ask for.
+const layout = layoutTour(['spans', 'decorations', 'flow']);
 canvas.style.aspectRatio = `${String(layout.width)} / ${String(layout.height)}`;
 
 const ctrl = new AbortController();
@@ -139,7 +148,11 @@ async function start(signal: AbortSignal) {
   const registry = createRegistry();
   const nodes = new Set<TypeGpuText>();
   /** Creates the text of a spec where its paragraph box starts and registers it under its key. */
-  function place(spec: TextSpec, owner = handle): TypeGpuText {
+  function place(
+    spec: TextSpec,
+    content: Partial<Pick<TypeGpuTextOptions, 'text' | 'flow'>> = {},
+    owner: TypeGpuHandle = handle,
+  ): TypeGpuText {
     const at = specOrigin(layout, spec);
     const text = owner.createText({
       ...specLayout(spec),
@@ -148,6 +161,7 @@ async function start(signal: AbortSignal) {
       style: spec.style,
       position: [at.x, at.y],
       rasterPixelRatio: pixelRatio,
+      ...content,
     });
     registry.set(spec.key, { text, ...at });
     nodes.add(text);
@@ -164,9 +178,14 @@ async function start(signal: AbortSignal) {
   const reflow = place(live.reflow);
   const counter = place(live.counter);
 
+  // Formatted content: the spec's spans become the text, and the flow panel states its regions.
+  place(richSpecs.body, { text: formatSegments(richSpecs.body.segments) });
+  place(richSpecs.cap, { text: formatSegments(richSpecs.cap.segments) });
+  place(flowSpec, { flow: flowSpec.flow });
+
   const labels = Array.from({ length: MOTION_LABELS }, (_, index) => place(motionSpec(index, 0)));
 
-  place(waveSpec, waveHandle);
+  place(waveSpec, {}, waveHandle);
 
   const panelQuads = layout.panels.map((panel) => ({
     rect: d.vec4f(panel.x, panel.y, panel.width, panel.height),
@@ -265,6 +284,7 @@ async function start(signal: AbortSignal) {
     setTime,
     record,
     pause,
+    richText: richSpecs.body.text,
     text: registry.text,
   };
 }

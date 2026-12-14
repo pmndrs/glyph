@@ -1,7 +1,7 @@
 ---
 type: Workspace Package
 title: '@pmndrs/glyph-typegpu-feature-tour'
-description: Ten-panel feature tour of the TypeGPU integration, verified on WebGPU.
+description: Twelve-panel feature tour of the TypeGPU integration, verified on WebGPU.
 resource: ../../../apps/typegpu-feature-tour
 workspace_package: '@pmndrs/glyph-typegpu-feature-tour'
 documentation_type: reference
@@ -26,12 +26,12 @@ generated:
 
 # Package reference: `@pmndrs/glyph-typegpu-feature-tour`
 
-The app draws the ten panels of `@pmndrs/glyph-feature-tour-shared` that need no spans, decorations or flow regions,
-which `@pmndrs/glyph/typegpu` does not take. One render pass records the app's own instanced-rectangle pipeline (panel
+The app draws all twelve panels of `@pmndrs/glyph-feature-tour-shared`. One render pass records the app's own instanced-rectangle pipeline (panel
 backgrounds, selection, caret), then the default text root, then a second root created with `glyphInfo: true` whose
 position and colour callbacks read the glyph index and a seconds uniform supplied through `with(bindGroup)`.
 
-Every text is one `createText` call from a shared `TextSpec`. Moving labels are `update({ position })` writes; the reflow paragraph and the Bitmap counter are layout updates every
+Every text is one `createText` call from a shared `TextSpec`; the rich panel's two texts pass `formatSegments(...)` as
+their `text` and the flow panel passes its spec's `flow`. Moving labels are `update({ position })` writes; the reflow paragraph and the Bitmap counter are layout updates every
 frame. `record(pass)` draws into any pass whose target is the layout, so the probe renders into a texture of one pixel
 per layout unit and reads it back.
 
