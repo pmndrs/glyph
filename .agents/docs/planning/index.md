@@ -14,6 +14,7 @@
 - [Example renderer](example-renderer.md) — why a non-Three consumer exists, what it proves about the public GlyphConfig contract, and how it divides work with the TypeGPU shader subpath.
 - [Renderer integration guide](../guides/renderer-integration.md) — how to implement a custom engine through one inferred `GlyphConfig` using the same public contract as Three.
 - [TypeGPU-first shader authority](typegpu-first-shader-authority.md) — exploratory package shape and falsifiable proof ladder for sharing complete raster kernels with direct WebGPU hosts, Three.js, and gpucat without changing core.
+- [TypeGPU parity matrix](typegpu-parity.md) — what the TSL path supports, which TypeGPU surface matches it, each remaining gap with its size, and the ahead-of-time compilation state.
 - [Merged v0 raster and baker plugin guide](raster-baker-plugin.md) — build against the implemented combined runtime/renderer module before the target v1 extraction replaces it.
 - [Architecture](architecture.md) — system ownership, import boundaries, and runtime flow.
 - [External gpucat integration fitness plan](gpucat-integration.md) — public-surface mapping, external-package boundary, ordering/lifecycle plan, and remaining shader-reuse proof for gpucat.
