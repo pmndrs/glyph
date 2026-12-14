@@ -3467,6 +3467,21 @@ Three text. Neither is engine state, so the write bumps the text's presentation 
 and forces a publication; the renderer then rebuilds only the draws built at another revision, from the retained
 lanes, without shaping or laying the text out again, and keeps every sibling's meshes.
 
+PixiJS 3D culls a mesh by its geometry's `bounds3D` (a sphere around it, tested on the CPU for blended meshes) and
+never culls a geometry whose bounds are empty, so each draw states a box that holds everything it can light
+(`cullBounds` and `cullPadding` in `src/pixi3d/internal/mesh.ts`, the rule of `src/three/internal/draw-bounds.ts`).
+Bitmap, MSDF and decoration draws state exactly their quads: their ink never leaves them, and pixel snapping rounds a
+projected corner to the nearest pixel edge, which cannot bring a quad from outside a frustum plane inside it. Slug
+widens each quad on screen by its antialiasing fringe, so each quad is padded by its own larger extent. A
+`Pixi3DTextMaterial` states `boundsPadding`, the distance its vertex code moves a vertex, and the box grows by it on
+every axis; without one, a realized material holding a bit Glyph did not write that has vertex code gets empty bounds
+and is never culled, because nothing bounds where it draws. `cullable: false` on a text (PixiJS's own name for the
+2D opt-out) empties the bounds of all its draws; `View3D`'s `cull: 'off'` stays the per-view switch. A mesh whose
+cull box is not its quads keeps them as `boundsVolume` and `hitVolume`, so measured bounds and picking do not change.
+A lone character drawn from a native material row shares one canonical quad with every other, so it has empty bounds
+and is never culled, as before. The geometry pool compares bounds as well as bytes, since the same records can be
+culled by different boxes.
+
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
 decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
 ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
@@ -3497,9 +3512,13 @@ the core consumer can import nothing from `/pixi3d` without its peers, nor the P
 font and by a sibling, the caller's ref, StrictMode, the error boundary, publication with no ticker listener, a refusal
 thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
-shape, and the reported failure; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
+shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
+`boundsPadding` and `cullable`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
-the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
+the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
+`culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex
+bit carries 300 px, and requires the culled frame to equal the frame of the same view with `cull: 'off'` in every
+pixel. `--cost` reports draw calls and whole-frame time instead. The [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.
 
 ## Retained host topology publication

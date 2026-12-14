@@ -15,7 +15,7 @@ import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import type { Pixi3DBackend, Pixi3DParityCost, Pixi3DParityProof } from './pixi3d-parity-contract';
+import type { Pixi3DBackend, Pixi3DParityCheck, Pixi3DParityCost, Pixi3DParityProof } from './pixi3d-parity-contract';
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
@@ -572,9 +572,140 @@ async function start(): Promise<Pixi3DParityProof> {
     }
   }
 
+  const litPixels = (pixels: Uint8Array): number => {
+    let lit = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      if (Math.max(pixels[offset]!, pixels[offset + 1]!, pixels[offset + 2]!) > 0) lit += 1;
+    }
+    return lit;
+  };
+  const differingPixels = (left: Uint8Array, right: Uint8Array): number => {
+    let differing = 0;
+    for (let offset = 0; offset < left.length; offset += 4) {
+      if (
+        left[offset] !== right[offset] ||
+        left[offset + 1] !== right[offset + 1] ||
+        left[offset + 2] !== right[offset + 2]
+      )
+        differing += 1;
+    }
+    return differing;
+  };
+
+  /**
+   * PixiJS 3D culls a text's draws by the bounds Glyph states. With the camera moved so texts cross every edge of the
+   * view, a culled frame must equal the frame of the same view with culling off, pixel for pixel: culling may only
+   * ever drop a draw that lights nothing.
+   */
+  function cullingCheck(): Pixi3DParityCheck {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const judge = (label: string, mount: (sheet: Container3D) => Pixi3DText[], scene: Scene): void => {
+      const { root, sheet } = pixiPage(scene);
+      const texts = mount(sheet);
+      const home = view.camera.position.clone();
+      // What is judged is culling, so the frame that first draws the scene is not one of the judged frames: on WebGPU,
+      // PixiJS 3D 0.1.0 shows the previous frame again in the frame that first grows a view past its largest mesh count.
+      pixiFrame();
+      try {
+        let lit = 0;
+        let differing = 0;
+        const shifts = [
+          [0, 0],
+          [0.47, 0],
+          [-0.47, 0],
+          [0, 0.47],
+          [0, -0.47],
+          [0.83, 0.83],
+          [-0.83, -0.83],
+        ] as const;
+        for (const [x, y] of shifts) {
+          view.camera.position.set(home.x + x * WIDTH, home.y + y * HEIGHT, home.z);
+          view.cull = 'gpu';
+          const culled = pixiFrame();
+          view.cull = 'off';
+          const unculled = pixiFrame();
+          lit += litPixels(unculled);
+          differing += differingPixels(culled, unculled);
+        }
+        facts.push(
+          `${label}: ${String(lit)} lit pixels over ${String(shifts.length)} cameras, ${String(differing)} differ when culled`,
+        );
+        if (lit < 1000) failures.push(`${label}: only ${String(lit)} pixels lit, so the check saw no text`);
+        if (differing !== 0) failures.push(`${label}: culling changed ${String(differing)} pixels`);
+      } finally {
+        view.cull = 'gpu';
+        view.camera.position.copyFrom(home);
+        for (const text of texts) text.dispose();
+        root.destroy({ children: true });
+      }
+    };
+    const mountScene = (scene: Scene, options: { material?: Pixi3DTextMaterial }) => (sheet: Container3D) =>
+      scene.items.map((item) => {
+        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const text = handle.createText({
+          ...textOptions(scene, item),
+          material: options.material ?? unlit,
+        } as Parameters<typeof handle.createText>[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        return text;
+      });
+    for (const name of [
+      'bitmap-labels',
+      'snapped-bitmap',
+      'msdf-labels',
+      'msdf-effects',
+      'msdf-persp',
+      'slug-labels',
+      'slug-sizes',
+      'slug-persp',
+    ]) {
+      judge(name, mountScene(scenes[name]!, {}), scenes[name]!);
+    }
+    // A caller's vertex code carries every glyph 300 px from the quad Glyph placed: half the labels start outside the
+    // view and are drawn inside it. Undeclared, the draws are never culled; declared, they are culled by the padded box.
+    const carry = 300;
+    const carried = (boundsPadding?: number): Pixi3DTextMaterial =>
+      new Pixi3DTextMaterial({
+        shared: true,
+        extraBits: [
+          {
+            name: 'pixi3d-parity:carry',
+            gpu: { vertex: { beforeTransform: `position.x += ${String(carry)}.0;` } },
+            gl: { vertex: { beforeTransform: `position.x += ${String(carry)}.0;` } },
+          },
+        ],
+        ...(boundsPadding === undefined ? {} : { boundsPadding }),
+        create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
+      });
+    const shifted = (scene: Scene): Scene => ({
+      ...scene,
+      items: scene.items.map((item) => ({ ...item, x: item.x - carry })),
+    });
+    for (const technique of ['bitmap', 'msdf', 'slug'] as const) {
+      const scene = shifted(scenes[`${technique}-labels`]!);
+      judge(`${technique}-labels carried by a caller bit`, mountScene(scene, { material: carried() }), scene);
+      judge(
+        `${technique}-labels carried, boundsPadding ${String(carry)}`,
+        mountScene(scene, { material: carried(carry) }),
+        scene,
+      );
+    }
+    return { facts, failures };
+  }
+
+  const checks: Readonly<Record<string, () => Pixi3DParityCheck>> = { culling: cullingCheck };
+
   return {
     backend,
     scenes: Object.keys(scenes),
+    checks: Object.keys(checks),
+    async check(name) {
+      const check = checks[name];
+      if (check === undefined) throw new Error(`unknown check ${name}`);
+      return check();
+    },
     async cost(name, frames, offscreen) {
       const scene = scenes[name];
       if (scene === undefined) throw new Error(`unknown scene ${name}`);

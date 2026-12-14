@@ -32,6 +32,13 @@ export interface Pixi3DTextMaterialOptions<Data extends Pixi3DTextMaterialData =
   readonly nativeRecords?: boolean;
   /** Creates a fresh material for each compatible realization (or each mesh without shared). */
   readonly create?: Pixi3DTextMaterialFactory;
+  /**
+   * How far the material's vertex code moves any vertex from the quad Glyph places it on, in the text's local units.
+   * PixiJS 3D culls a text's draws by the quads they place, grown by this distance. Left out, a material whose own
+   * bits have vertex code is never culled, since nothing bounds where it draws, and a material with none is culled by
+   * its quads; state `0` for vertex code that only passes values to the fragment stage.
+   */
+  readonly boundsPadding?: number;
 }
 
 interface MaterialState {
@@ -55,9 +62,12 @@ export class Pixi3DTextMaterial<Data extends Pixi3DTextMaterialData = Pixi3DText
   /** Whether this recipe permits renderer-owned record fields and lowered Glyph vertex inputs. */
   readonly nativeRecords: boolean;
   readonly create: Pixi3DTextMaterialFactory | undefined;
+  /** The declared distance its vertex code moves a vertex, or `undefined` when the options left it out. */
+  readonly boundsPadding: number | undefined;
 
   constructor(options: Pixi3DTextMaterialOptions<Data>) {
     assertOptions(options);
+    this.boundsPadding = options.boundsPadding;
     this.extraBits = Object.freeze([...(options.extraBits ?? [])]);
     this.create = options.create;
     this.shared = options.shared ?? false;
@@ -143,6 +153,10 @@ function assertOptions(options: Pixi3DTextMaterialOptions): void {
   }
   if (options.create !== undefined && typeof options.create !== 'function') {
     throw new TypeError('Pixi3D text material create must be a function');
+  }
+  const padding = options.boundsPadding;
+  if (padding !== undefined && (typeof padding !== 'number' || !(padding >= 0) || !Number.isFinite(padding))) {
+    throw new RangeError('Pixi3D text material boundsPadding must be a finite number >= 0');
   }
 }
 

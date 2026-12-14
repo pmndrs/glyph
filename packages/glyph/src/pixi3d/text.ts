@@ -63,6 +63,13 @@ export interface Pixi3DTextOptions<Selection extends Pixi3DFontSelection = Pixi3
    * text's Bitmap and decoration draws at the next publication without shaping it again.
    */
   readonly pixelSnapping?: boolean;
+  /**
+   * Whether PixiJS 3D may skip this text's draws while they are outside the camera's view, as `Container.cullable`
+   * does for a 2D node. On by default: each draw is culled by the quads it places, grown by what its format and
+   * material can add. `false` submits every draw whatever the camera sees, and `View3D`'s own `cull: 'off'` does so
+   * for a whole view.
+   */
+  readonly cullable?: boolean;
 }
 
 /** Partial desired-state replacement accepted by {@link Pixi3DText.update}; an explicit `undefined` material restores the default. */
@@ -88,7 +95,7 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
   readonly #services: GlyphRootServices<Pixi3DBindings, void, Pixi3DRootBoundary>;
   #controller: GlyphTextController<FontFaceRasterOf<Selection>, Pixi3DBindings['materialInput'], Pixi3DText>;
   #font: Font<FontFaceRasterOf<Selection>>;
-  /** Counts changes to what this text's draws are built from besides its records: material and pixel snapping. */
+  /** Counts changes to what this text's draws are built from besides its records: material, snapping, culling, shadows. */
   #presentationRevision = 0;
   #state: Pixi3DTextOptions<Selection>;
   #disposed = false;
@@ -158,6 +165,13 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
   }
   set pixelSnapping(value: boolean) {
     this.update({ pixelSnapping: value });
+  }
+  /** Whether PixiJS 3D may cull this text's draws outside the camera's view. */
+  get cullable(): boolean {
+    return this.#state.cullable !== false;
+  }
+  set cullable(value: boolean) {
+    this.update({ cullable: value });
   }
   /** @internal A draw built at another revision is rebuilt by the next publication. */
   get presentationRevision(): number {
@@ -247,7 +261,9 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     this.#font = nextFont;
     const anchorChanged = next.constraints?.anchor !== this.#state.constraints?.anchor;
     const presentationChanged =
-      next.material !== this.#state.material || (next.pixelSnapping === true) !== (this.#state.pixelSnapping === true);
+      next.material !== this.#state.material ||
+      (next.pixelSnapping === true) !== (this.#state.pixelSnapping === true) ||
+      (next.cullable !== false) !== (this.#state.cullable !== false);
     this.#state = next;
     if (presentationChanged) {
       this.#presentationRevision += 1;
@@ -485,6 +501,11 @@ function assertTextOptions<Selection extends Pixi3DFontSelection>(options: Pixi3
   validatingInput(['pixelSnapping'], () => {
     if (options.pixelSnapping !== undefined && typeof options.pixelSnapping !== 'boolean') {
       throw new TypeError('Pixi3D text pixelSnapping must be a boolean');
+    }
+  });
+  validatingInput(['cullable'], () => {
+    if (options.cullable !== undefined && typeof options.cullable !== 'boolean') {
+      throw new TypeError('Pixi3D text cullable must be a boolean');
     }
   });
 }

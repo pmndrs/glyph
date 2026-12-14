@@ -151,6 +151,7 @@ const optionKeys = [
   'rasterPixelRatio',
   'material',
   'pixelSnapping',
+  'cullable',
 ] as const;
 function textOf(children: Pixi3DReactTextChild): TextInput<FontFaceRasterOf<Pixi3DFontSelection>> {
   if (isPlain(children)) return joined(children);
@@ -235,8 +236,19 @@ export const Text: TextComponent = forwardRef(function Text(
   properties: Omit<Pixi3DReactTextProps, 'ref'>,
   forwardedRef: Ref<Pixi3DText>,
 ): ReactElement | null {
-  const { font, children, style, layout, constraints, flow, rasterPixelRatio, material, pixelSnapping, ...container } =
-    properties;
+  const {
+    font,
+    children,
+    style,
+    layout,
+    constraints,
+    flow,
+    rasterPixelRatio,
+    material,
+    pixelSnapping,
+    cullable,
+    ...container
+  } = properties;
   const provided = use(RootContext);
   const root = provided ?? use(defaultHandle());
   if (!font.isLoaded()) use(fontLoad(font));
@@ -252,8 +264,9 @@ export const Text: TextComponent = forwardRef(function Text(
       ...(rasterPixelRatio === undefined ? {} : { rasterPixelRatio }),
       ...(material === undefined ? {} : { material }),
       ...(pixelSnapping === undefined ? {} : { pixelSnapping }),
+      ...(cullable === undefined ? {} : { cullable }),
     }),
-    [constraints, flow, font, layout, material, pixelSnapping, rasterPixelRatio, style, text],
+    [constraints, cullable, flow, font, layout, material, pixelSnapping, rasterPixelRatio, style, text],
   );
   const owner = useMemo(() => createTextOwner(root), [root]);
   // The node's layout effects build the text ahead of this one in every commit, so the caller's ref holds the text

@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:pixi3d-parity", "summary": "Render the same scenes through @pmndrs/glyph/pixi3d (PixiJS 3D on WebGPU and on WebGL2) and through Glyph's Three renderer at the same camera in headless Chrome, and compare their pixels.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --backends=webgpu,webgl selects PixiJS 3D backends; --scenes=a,b selects scenes; --tolerance=<n> sets the channel tolerance (default 8); --out=<dir> writes each scene's Pixi and Three images; --where prints the first pixels over the tolerance; --console prints the page's other console messages. --cost instead reports, per scene, the GPU draw calls of one frame and the median time of a whole render call with every text on screen and with every text off screen (--frames=<n>, default 60).", "writes": "Only the directory named by --out." } */
+/* @workflow { "name": "benchmark:pixi3d-parity", "summary": "Render the same scenes through @pmndrs/glyph/pixi3d (PixiJS 3D on WebGPU and on WebGL2) and through Glyph's Three renderer at the same camera in headless Chrome, and compare their pixels.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --backends=webgpu,webgl selects PixiJS 3D backends; --scenes=a,b selects scenes; --tolerance=<n> sets the channel tolerance (default 8); --out=<dir> writes each scene's Pixi and Three images; --where prints the first pixels over the tolerance; --console prints the page's other console messages; --checks=a,b selects the checks the page judges without Three (culling), which otherwise run when --scenes is not given. --cost instead reports, per scene, the GPU draw calls of one frame and the median time of a whole render call with every text on screen and with every text off screen (--frames=<n>, default 60).", "writes": "Only the directory named by --out." } */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,7 @@ const option = (name: string): string | undefined =>
 const tolerance = Number(option('tolerance') ?? 8);
 const outDirectory = option('out');
 const selected = option('scenes')?.split(',');
+const selectedChecks = option('checks')?.split(',') ?? (selected === undefined ? undefined : []);
 const backends = (option('backends')?.split(',') ?? ['webgpu', 'webgl']) as Pixi3DBackend[];
 const cost = process.argv.includes('--cost');
 const frames = Number(option('frames') ?? 60);
@@ -208,6 +209,15 @@ try {
           `${backend} ${scene}: ${String(difference.over)} pixels (${(share * 100).toFixed(2)}% of lit) differ from Three by more than ${String(tolerance)}/255`,
         );
       }
+    }
+    const checks = await page.evaluate(async () => (await window.pixi3dParity).checks);
+    for (const check of checks) {
+      if (selectedChecks !== undefined && !selectedChecks.includes(check)) continue;
+      const found = await page.evaluate(async (name) => (await window.pixi3dParity).check(name), check);
+      if (errors.length !== 0) throw new Error(`${backend} ${check}: browser errors: ${errors.splice(0).join(' | ')}`);
+      process.stdout.write(`\nPixiJS 3D on ${backend}: ${check}\n\n`);
+      for (const fact of found.facts) process.stdout.write(`- ${fact}\n`);
+      for (const failure of found.failures) failures.push(`${backend} ${check}: ${failure}`);
     }
     await page.close();
   }

@@ -39,7 +39,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
   #spans: readonly Span[] = [];
   #draws: readonly PreparedDraw[] = [];
   readonly #pool = new Pixi3DMeshPool();
-  /** A text changed its material or pixel snapping: the next frame rebuilds its draws though no record changed. */
+  /** A text changed how its records are drawn (material, pixel snapping, culling, shadows): the next frame rebuilds its draws. */
   #presentationDirty = false;
   #disposed = false;
   constructor(
@@ -117,6 +117,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
                 span.start,
                 span.count,
                 span.transform.pixelSnapping,
+                span.transform.cullable,
                 this.#pool,
               )
             : createRasterMeshes(
@@ -128,6 +129,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
                 span.count,
                 span.transform.material,
                 span.transform.pixelSnapping,
+                span.transform.cullable,
                 this.#pool,
               );
         created.push(...meshes);
