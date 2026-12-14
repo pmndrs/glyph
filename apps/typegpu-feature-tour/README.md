@@ -3,7 +3,8 @@
 Ten panels of Glyph text drawn through `@pmndrs/glyph/typegpu` into one caller-owned render pass, after the app's own
 instanced-rectangle pipeline (panel backgrounds, the selection and the caret). The TypeGPU integration takes plain
 strings, so the tour leaves out the two panels that need spans, decorations or flow regions; the
-[PixiJS 3D tour](../pixi3d-feature-tour/README.md) shows them.
+[PixiJS 3D](../pixi3d-feature-tour/README.md), [React Three Fiber](../r3f-feature-tour/README.md) and
+[TresJS](../tres-feature-tour/README.md) tours show them.
 
 Run `mise exec -- pnpm scripts run typegpu:tour:dev` from the workspace root and open the printed URL.
 `mise exec -- pnpm scripts run typegpu:tour:live-check` builds the app and runs the shared checks in headless Chromium.

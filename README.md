@@ -89,7 +89,7 @@ useSlug.preload('/fonts/Inter.font.glb');
 
 A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere under the provider. The provider also acts as an optional Suspense and Error boundary to handle glyph errors or suspend while loading fonts.
 
-Check out the [React Three Fiber playground](apps/r3f-hello-world/README.md) example for more details.
+Check out the [React Three Fiber playground](apps/r3f-hello-world/README.md) example for more details, and the [React Three Fiber feature tour](apps/r3f-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 
 ## TypeGPU
 
@@ -214,7 +214,7 @@ const createRenderer = (context: TresRendererSetupContext) => new WebGPURenderer
 
 A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
 
-See the [TresJS playground](apps/tres-playground/README.md) example for more details.
+See the [TresJS playground](apps/tres-playground/README.md) example for more details, and the [TresJS feature tour](apps/tres-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 
 ## Integrate with a custom renderer
 
