@@ -1466,7 +1466,8 @@ decoration program publishes them only when its host declares `glyphInfo`
 and the last glyph's index in the lane a glyph row leaves unused. Three declares it for a `glyphInfo: true` handle and
 hands a decoration material context `glyphIndex` as a float mixed along the rectangle (exactly each end glyph's index
 at its end) and `glyphOrigin` as the first glyph's origin; PixiJS 3D decorations still draw with their own flat
-material and take no recipe bits, and TypeGPU draws no decorations. A decoration row has no identity but its ordinal,
+material and take no recipe bits, and TypeGPU passes a line's vertices the first or last glyph's index and its fragments
+the interpolated index rounded to a whole one. A decoration row has no identity but its ordinal,
 so its content revision is the revision the update commits, which no earlier gather used. The index is a position that an edit shifts, never an identity;
 on a detached `Glyphs` both are what `split()` captured. A codec that publishes the index makes the gather visit a
 whole paragraph whenever a retained line's first layout index moved, since no other input of its records changed.
@@ -1924,13 +1925,14 @@ canonical, mirrored in TSL, generated for PixiJS 3D): to the nearest boundary, e
 above a halfway point rounds down. Strike quads at whole-pixel text positions sit exactly halfway (baselines on half
 pixels), and `round()` sent the two edges of one quad different ways through float error and WGSL's round-half-to-even,
 stretching it by a pixel; the threshold keeps every 1:1 quad whole, so snapped linear and nearest reads agree. MSDF and
-Slug glyphs ignore the option. The decorations of a snapped text (Three, PixiJS 3D; TypeGPU draws none) snap their
+Slug glyphs ignore the option. The decorations of a snapped text snap their
 inline edges as glyph corners do and are placed along the block axis from their line's snapped baseline
 (`snapDecorationClipAxis`): the baseline rounds by the glyphs' rule, then the rectangle's offset from it and its
 thickness (at least one pixel) round by the same rule, so an underline keeps one whole-pixel distance from the snapped
 glyphs at every sub-pixel position. Every decoration program publishes the line's baseline as the one-float
 `decorationSchema.buffers.baseline` lane (lane 4 of a decoration row); only a snapped decoration reads it (Three binds
-it as storage, PixiJS 3D copies it into the snapped mesh's `aGlyphDecorationSnap` attribute). Direct TypeGPU uses the
+it as storage, TypeGPU as a vertex attribute, and PixiJS 3D copies it into the snapped mesh's `aGlyphDecorationSnap`
+attribute). Direct TypeGPU uses the
 viewport given to `draw()` as the pixel grid (exact when it is the attachment's size in device pixels) and compiles the
 snapped Bitmap program only when a snapped text first draws; PixiJS 3D reads the physical pass viewport from
 `camera.uLightTileTransform` as Slug's dilation does and appends an internal snap bit (`afterTransform`) to a snapped
@@ -3359,7 +3361,8 @@ caller-owned TypeGPU root and attachment settings, with optional GPU callbacks.
 publications. The adapter uses public GlyphConfig services and portable bitmap, MSDF, and Slug codecs with direct,
 ordered draws. It neither imports Three.js nor submits during `glyph.shape()`. The application ends and submits its pass.
 
-Text options include a loaded FontFace, content, style, paragraph layout, constraints, raster pixel ratio, and 2D position.
+Text options include a loaded FontFace, content (a string or `txt` with `span`s), style with decorations, paragraph
+layout, constraints, flow regions, raster pixel ratio, and 2D position.
 MSDF supports outline and shadow. `transformPosition` maps top-left, y-down logical pixel positions (after text translation)
 to homogeneous clip coordinates. `transformColor` receives straight RGBA after coverage/effects plus physical fragment
 coordinates. Both callbacks are fixed per config and may capture caller-owned uniforms for changes without reshaping.
@@ -3370,7 +3373,10 @@ Binding groups does not reshape text or rebuild pipelines. The originating root 
 resources stay caller-owned. TypeGPU reports missing required groups at draw time. Slug estimates its screen-space dilation using nearby projections;
 this supports matrix projections exactly and nonlinear deformations approximately. Optional depth state must match the
 caller-owned pass attachment; transparent text uses caller-controlled depth writes and ordering.
-Decoration lines, rich spans, and third-party raster programs are not part of this high-level API. Renderer buffers and textures are released with their owning roots/resources;
+Decoration lines are rectangles with no font resource: one program per config, compiled when a text first draws one, and
+a second for snapped text. Core decides the paint order, so an underline draws before the glyphs of its batch, as in
+Three. Materials per text, rotation and scale per text, groups, culling and third-party raster programs are not part of
+this high-level API; the [parity matrix](../planning/typegpu-parity.md) lists each gap. Renderer buffers and textures are released with their owning roots/resources;
 the caller's TypeGPU root stays alive. Shader-only consumers use `/shaders/typegpu`, including independently importable leaves.
 
 The [TypeGPU hello-world package](typegpu-hello-world.md) supplies the application and GPU verification workflow.
@@ -3394,7 +3400,7 @@ checks cover vertex/fragment layouts, replacement, parent-view isolation, missin
 
 The Three split is exercised through `pnpm scripts run benchmark:v1-bitmap`, with `-- --typegpu` selecting the experimental entry. The same Bitmap, MTSDF, Slug, decoration, retained-update, detached-glyph, and custom-material assertions run on WebGPU and WebGL2 for either config. A focused package test also runs one Bitmap-plus-decoration material factory through `/three` and `/three/typegpu` and requires the same shader context. The packed-consumer test bundles the root and stable `/three` while rejecting any TypeGPU peer request, then proves the TypeGPU shader, direct-renderer, and Three bridge entries both request their optional peers and bundle when those peers are supplied externally.
 
-The split verification on 2026-09-07 passed both browser workflows. Bitmap produced 3,109 lit pixels with native TSL and 2,685 with the experimental shaders on each backend; custom Bitmap composition likewise produced 2,642 versus 2,185. MTSDF and Slug lit-pixel counts matched in these fixtures. These checks establish rendering and lifecycle behavior, not complete visual parity; the Bitmap difference remains a reason to keep the experimental entry separate.
+The split verification on 2026-09-07 passed both browser workflows. Bitmap produced 3,109 lit pixels with native TSL and 2,685 with the experimental shaders on each backend; custom Bitmap composition likewise produced 2,642 versus 2,185. MTSDF and Slug lit-pixel counts matched in these fixtures. These checks establish rendering and lifecycle behavior, not visual parity. `benchmark:three-shader-parity` does: it draws 40 cases on each backend with both shader sets (every format, effect combination, filter, snapping, decorations, transform mode, perspective, glyph info, and the nodes a caller's material can read) and allows no pixel more than 8/255 apart; on 2026-12-14 the largest difference was 1/255.
 
 Published distributions include hidden JavaScript source maps and referenced declaration maps. The build rebases staging-relative source paths onto the packaged source tree before atomically publishing dist; packed-package checks verify every map source and declaration reference resolves inside the installed package. Hidden JS maps add install bytes but no runtime imports or browser map requests. The repository-only raster-baker profiler is excluded together with its source and maps.
 
