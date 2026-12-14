@@ -51,7 +51,7 @@ msdfFragment
   .with(msdfAtlasSizeAccessor, d.vec2f(1024, 1024))
   .with(msdfPixelRangeAccessor, d.f32(4));
 
-import { glyph, type BorrowedGlyph } from '@pmndrs/glyph';
+import { glyph, span, txt, type BorrowedGlyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuHandle } from '@pmndrs/glyph/typegpu';
 import type { TgpuRoot, TgpuRenderPass } from 'typegpu';
 declare const root: TgpuRoot;
@@ -64,6 +64,9 @@ text.update({
   flow: { regions: [{ key: 'body', shape: { kind: 'rectangle', bounds: [0, 0, 320, 200] } }] },
 });
 text.update({ flow: undefined });
+text.update({ text: txt`plain ${span({ color: '#ff0000' })`red`}` });
+// @ts-expect-error Text content is a string or formatted text.
+text.update({ text: 12 });
 text.measure();
 text.glyphs();
 const borrowedCluster: number = text.readGlyphs((layout) => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
-import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
+import { bitmap, glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
 import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
 import {
   codecDescriptor,
@@ -542,6 +542,49 @@ test('TypeGPU text flows around exclusions, snapshots its flow and drops it when
       (error) => error instanceof GlyphInputError && error.path.join('.') === 'flow',
     );
     assert.ok(lineStarts()[0] < 5, 'a refused flow leaves the text as it was');
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
+});
+
+test('TypeGPU spans change the style and font of part of a text and follow its edits', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:spans', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  try {
+    await font.load();
+    const text = handle.createText({
+      font,
+      text: txt`small ${span({ fontSize: 40, color: '#ff0000' })`LARGE`} small`,
+      style: { fontSize: 10, color: '#ffffff' },
+    });
+    const sizes = () => {
+      const { glyphCount, glyphFontSizes } = text.glyphs();
+      return Array.from(glyphFontSizes.subarray(0, glyphCount)).join(' ');
+    };
+    const run = (size, count) => Array(count).fill(size).join(' ');
+    assert.equal(sizes(), [run(10, 6), run(40, 5), run(10, 6)].join(' '));
+
+    // Text typed after a span's last letter joins it; the spans after an edit still cover their own letters.
+    text.replace(11, 11, 'ER');
+    assert.equal(sizes(), [run(10, 6), run(40, 7), run(10, 6)].join(' '));
+    text.replace(0, 5, 'a');
+    assert.equal(sizes(), [run(10, 2), run(40, 7), run(10, 6)].join(' '));
+
+    // The last span goes with the text it covered, which leaves ordinary plain text.
+    text.replace(2, 9, '');
+    assert.equal(sizes(), run(10, 8));
+    glyph.shape();
+    handle.draw({}, { width: 640, height: 240 });
+
+    for (const content of [12, undefined, { text: 'no spans' }]) {
+      assert.throws(
+        () => text.update({ text: content }),
+        (error) => error instanceof GlyphInputError && error.path.join('.') === 'text',
+      );
+    }
+    assert.equal(sizes(), run(10, 8));
   } finally {
     handle.dispose();
     font.dispose();

@@ -1,3 +1,4 @@
+import type { TextInput } from '../formatted-text.js';
 import {
   replaceInText,
   type TextCaret,
@@ -46,7 +47,8 @@ export type TypeGpuFontSelection = FontFaceSelection<
 >;
 export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
   readonly font: Selection;
-  readonly text: string;
+  /** A string, or `txt` with `span`s that change the style or font of part of it. */
+  readonly text: TextInput<FontFaceRasterOf<Selection>>;
   readonly style?: Omit<TextStyle, 'decoration'> & { readonly decoration?: never };
   readonly layout?: ParagraphLayout;
   readonly constraints?: Constraints;
@@ -54,7 +56,7 @@ export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = Typ
   readonly flow?: TextFlow | undefined;
   readonly rasterPixelRatio?: number;
   /**
-   * Rounds each Bitmap glyph quad's corners onto whole pixels of the viewport `draw()` is given, after
+   * Rounds the corners of each Bitmap glyph quad, and of the text's decoration lines, onto whole pixels of the viewport `draw()` is given, after
    * `transformPosition`: sharp at rest, but animated motion moves in whole-pixel steps. MSDF and Slug glyphs ignore it.
    * The viewport is the pixel grid, so draw with the target's size in device pixels for the quads to land on them.
    * Off by default and fixed at construction; a config whose texts never set it compiles no snapped program.
@@ -93,6 +95,7 @@ function ownedSemanticState<Selection extends TypeGpuFontSelection>(
   previous: TypeGpuSemanticTextOptions<Selection> | undefined,
   next: TypeGpuSemanticTextOptions<Selection>,
 ): TypeGpuSemanticTextOptions<Selection> {
+  assertTextContent(next.text);
   return Object.freeze({
     ...next,
     ...(next.style === undefined
@@ -153,7 +156,10 @@ export interface TypeGpuText<Selection extends TypeGpuFontSelection = TypeGpuFon
   boundary(position: TextPosition, unit: TextUnit): TextRange;
   /** The rectangles covering `[start, end)`: one per run of the range that is contiguous on its line. */
   rangeRects(start: number, end: number): readonly LayoutBox[];
-  /** Replaces UTF-16 code units `[start, end)` with `insert`; both offsets must be grapheme boundaries of the current text. */
+  /**
+   * Replaces UTF-16 code units `[start, end)` with `insert`; both offsets must be grapheme boundaries of the current
+   * text. Spans follow the edit: inserted text takes the style of the grapheme before it.
+   */
   replace(start: number, end: number, insert: string): void;
   dispose(): void;
 }
@@ -359,8 +365,14 @@ export function createText<Selection extends TypeGpuFontSelection>(
       assertActive();
       if (typeof insert !== 'string') throw new GlyphInputError(['insert'], 'replace() insert must be a string');
       const range = controller.editing.beginReplace(start, end, insert);
-      // TypeGPU text is plain: there are no spans to rebase.
-      applyUpdate({ text: replaceInText(state.text, [], range, insert).text } as TypeGpuTextUpdate<Selection>);
+      const current = state.text;
+      const next =
+        typeof current === 'string'
+          ? replaceInText(current, [], range, insert)
+          : replaceInText(current.text, current.spans, range, insert);
+      applyUpdate({
+        text: next.spans.length === 0 ? next.text : next,
+      } as TypeGpuTextUpdate<Selection>);
     },
     dispose() {
       if (disposed) return;
@@ -384,7 +396,7 @@ export function createText<Selection extends TypeGpuFontSelection>(
       try {
         onLayout(text, layout);
       } catch (error) {
-        failures.defer(layoutCallbackFailure(state.text, error));
+        failures.defer(layoutCallbackFailure(plainText(state.text), error));
       }
     },
     prepare() {
@@ -472,6 +484,19 @@ function assertNoDecoration(style: Pick<TextStyle, 'decoration'> | undefined): v
   if (style?.decoration !== undefined) {
     throw new GlyphInputError(['style', 'decoration'], 'TypeGPU text decoration lines are not supported');
   }
+}
+
+/** Refuses content that is neither a string nor formatted text, with the path Three reports for the same input. */
+function assertTextContent(text: unknown): void {
+  if (typeof text === 'string') return;
+  const formatted = text as Partial<Exclude<TextInput<never>, string>> | null | undefined;
+  if (typeof formatted?.text !== 'string' || !Array.isArray(formatted.spans)) {
+    throw new GlyphInputError(['text'], 'TypeGPU text content must be a string or formatted text');
+  }
+}
+
+function plainText(input: string | { readonly text: string }): string {
+  return typeof input === 'string' ? input : input.text;
 }
 
 /** The position an update asks for: its own when it names `position` (absent means the origin), else the current one. */
