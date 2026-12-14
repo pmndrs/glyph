@@ -257,9 +257,9 @@ async function start(signal: AbortSignal) {
       label.rotation.set(...labelRotation(spec.angle));
       registry.set(spec.key, { text: label, ...specOrigin(layout, spec) });
     }
-    glyph.shape();
 
-    // The caret and selection are read after shaping.
+    // The caret and selection are read from the text's current state; the render below publishes every change of this
+    // frame.
     const { caret, selection } = editorMarks(editor, editing);
     marks.clear();
     for (const box of selection) marks.rect(box.x, box.y, box.width, box.height);

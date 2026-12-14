@@ -3443,9 +3443,21 @@ glyph draws as the unplaced unit quad. With the levels, a `'shape'` pass (outlin
 and a `'cutout'` pass over an `alphaMode: 'mask'` material draws its ink. Text meshes are created with
 `castShadow: false`, so the shadow pass does not draw them. 0.1.0 has no levels and ignores the field.
 
+Publication needs no call from the application (`src/pixi3d/internal/publication.ts`). The root's `invalidated` hook,
+and a text's own anchor write, mark the entry pending; importing the entry registers one PixiJS system
+(`glyphText`, WebGL and WebGPU) whose `prerender` runs `glyph.shape()` when something is pending, at the start of every
+`renderer.render()` and so ahead of each view's scene update, whether a ticker or the application's own loop renders.
+PixiJS adds registered systems in `renderer.init()`, so a renderer initialised before the entry was imported has none:
+every request also queues one microtask that publishes at the end of the task, which draws a change made in a ticker
+callback one frame late there and is a boolean check everywhere else. A render with nothing pending does not call
+`glyph.shape()`; any renderer's render publishes every root; an explicit `glyph.shape()` stays valid and leaves the
+automatic one a call that finds no dirty root. A failure of an automatic publication is reported uncaught through
+`reportError`, once, because a throw from a render inside PixiJS's ticker ends its frame loop; an explicit
+`glyph.shape()` still throws to its caller.
+
 Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` accept
-placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by `glyph.shape()`
-and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted `glyph.shape()` (an unchanged root defers it, since a
+placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by the publication
+that found it and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted publication (an unchanged root defers it, since a
 throw from that hook would reject the root); it was silent before the render-time throw decision. Text provides desired measurements, ink, glyph columns,
 the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `replace`) and native bounds; `split()` returns independently disposable glyph and decoration snapshots.
 `Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
@@ -3466,11 +3478,9 @@ caller's `ref` until it shows again. `Text` suspends on `font.load()` through `u
 that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own.
 
-Mounted texts share one `glyph.shape()` listener per Application ticker at `UPDATE_PRIORITY.LOW + 1`: after `useTick`
-callbacks, ahead of the render. A throw from a Ticker listener ends PixiJS's frame loop, so the listener catches a
-refusal `glyph.shape()` throws and reports it uncaught through `reportError`, once, while the rest of the scene keeps
-rendering. A destroyed text releases its meshes at the next shape, so the commit that destroys one queues a shape of
-its own for the Application whose last text took the listener with it. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
+The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
+the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
+Glyph system. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
 `Pixi3DConfig` after `glyph.init()` and lives as long as the page. The entry is one text per component: named font
 tables, nested spans, font hooks and an ordered group stay with `/react`.
 
@@ -3480,9 +3490,11 @@ the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `
 the core consumer can import nothing from `/pixi3d` without its peers, nor the PixiJS-only consumer from
 `/pixi3d/react` without React. `tests/integration/pixi3d-react-lifecycle.test.mjs` mounts the binding on a
 `@pixi/react` root in node, with a stubbed Application, and covers mounting, prop writes, replacement, suspense on the
-font and by a sibling, the caller's ref, StrictMode, the error boundary, the ticker listener and its order, a refusal
-thrown by `glyph.shape()`, and disposal; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
-through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
+font and by a sibling, the caller's ref, StrictMode, the error boundary, publication with no ticker listener, a refusal
+thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
+publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
+shape, and the reported failure; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 33 scenes
+through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.
 

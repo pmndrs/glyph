@@ -2,8 +2,7 @@
 import '@pixi/react/3d';
 
 import { Container3D } from '@pixi/3d';
-import { extend, useApplication, type PixiReactElementProps } from '@pixi/react';
-import { UPDATE_PRIORITY, type Ticker } from 'pixi.js';
+import { extend, type PixiReactElementProps } from '@pixi/react';
 import {
   createContext,
   createElement,
@@ -142,56 +141,6 @@ function fontLoad(font: Pixi3DFontSelection): Promise<unknown> {
   return load;
 }
 
-const shapedTickers = new WeakMap<Ticker, { count: number }>();
-// After `useTick` callbacks at the default priority, ahead of the Application's render at `LOW`.
-const shapePriority = UPDATE_PRIORITY.LOW + 1;
-const shape = (): void => {
-  try {
-    glyph.shape();
-  } catch (error) {
-    // A throw from a Ticker listener skips the frame's render and ends the frame loop. The refused text draws nothing;
-    // its failure is reported uncaught, once, and the rest of the scene keeps rendering.
-    if (typeof reportError === 'function') reportError(error);
-    else
-      queueMicrotask(() => {
-        throw error;
-      });
-  }
-};
-
-let shapeQueued = false;
-
-/**
- * Shapes once after the commit that destroyed a text. A destroyed text releases its meshes at the next shape, and the
- * last text of an Application takes the ticker's listener with it.
- */
-function shapeAfterDestroy(): void {
-  if (shapeQueued) return;
-  shapeQueued = true;
-  queueMicrotask(() => {
-    shapeQueued = false;
-    shape();
-  });
-}
-
-/** Shapes once per tick of `ticker` for as long as any text mounted under its Application retains it. */
-function retainShape(ticker: Ticker): () => void {
-  let retained = shapedTickers.get(ticker);
-  if (retained === undefined) {
-    retained = { count: 0 };
-    shapedTickers.set(ticker, retained);
-    ticker.add(shape, undefined, shapePriority);
-  }
-  const entry = retained;
-  entry.count += 1;
-  return () => {
-    entry.count -= 1;
-    if (entry.count > 0) return;
-    ticker.remove(shape);
-    shapedTickers.delete(ticker);
-  };
-}
-
 type MutableOptions = Omit<Pixi3DTextOptions, 'material' | 'pixelSnapping'>;
 const mutableKeys = ['font', 'text', 'style', 'layout', 'constraints', 'flow', 'rasterPixelRatio'] as const;
 function textOf(children: Pixi3DReactTextChild): TextInput<FontFaceRasterOf<Pixi3DFontSelection>> {
@@ -275,16 +224,15 @@ function createTextOwner(
       text.destroy();
       text = undefined;
       applied = undefined;
-      shapeAfterDestroy();
     },
   };
 }
 
 /**
  * One retained `Pixi3DText` from `createText()`, held by a `Container3D` that takes every prop the text does not.
- * It suspends until its font has loaded and shapes on its Application's ticker ahead of each render. A failed font
- * load or refused input reaches the nearest error boundary inside the Application. `material` and `pixelSnapping` are
- * fixed at construction: changing either builds a new text.
+ * It suspends until its font has loaded, and is published as every `Pixi3DText` is: by the next render after a change.
+ * A failed font load or refused input reaches the nearest error boundary inside the Application. `material` and
+ * `pixelSnapping` are fixed at construction: changing either builds a new text.
  */
 export const Text: TextComponent = forwardRef(function Text(
   properties: Omit<Pixi3DReactTextProps, 'ref'>,
@@ -325,10 +273,6 @@ function TextNode({
   readonly desired: MutableOptions;
   readonly container: Omit<Container3DProps, keyof TextOptionProps<Pixi3DFontSelection> | 'font'>;
 }): ReactElement {
-  const { app, isInitialised } = useApplication();
-  const ticker = isInitialised ? (app.ticker as Ticker | undefined) : undefined;
-  useLayoutEffect(() => (ticker === undefined ? undefined : retainShape(ticker)), [ticker]);
-
   // Layout effects stop while a Suspense boundary hides the holder and run again when it shows: the text is kept
   // across that, with its edits and listeners, and receives the options of the render that showed it.
   useLayoutEffect(() => {

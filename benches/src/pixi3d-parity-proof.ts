@@ -392,7 +392,10 @@ async function start(): Promise<Pixi3DParityProof> {
     return { root, sheet };
   }
 
-  /** Draws one frame and reads the canvas back in the same task, before the swap chain can present it. */
+  /**
+   * Draws one frame and reads the canvas back in the same task, before the swap chain can present it. No scene calls
+   * `glyph.shape()` for PixiJS 3D: the render publishes what the task changed.
+   */
   function pixiFrame(): Uint8Array {
     app.render();
     const surface = new OffscreenCanvas(WIDTH, HEIGHT);
@@ -425,12 +428,10 @@ async function start(): Promise<Pixi3DParityProof> {
     };
     try {
       mount(scene.items.slice(0, scene.grownFrom));
-      glyph.shape();
       pixiFrame();
       if (scene.grownFrom !== undefined) {
         for (let from = scene.grownFrom; from < scene.items.length; from += 16) {
           mount(scene.items.slice(from, from + 16));
-          glyph.shape();
           pixiFrame();
         }
       }
@@ -439,26 +440,24 @@ async function start(): Promise<Pixi3DParityProof> {
           for (const [index, item] of scene.items.entries()) {
             texts[index]!.text = item.text.slice(0, Math.ceil((item.text.length * step) / 6));
           }
-          glyph.shape();
           pixiFrame();
         }
       }
       if (scene.edited === true) {
         for (const [index, item] of scene.items.entries()) texts[index]!.text = item.text;
-        glyph.shape();
       }
       if (scene.widenedFrom !== undefined) {
         for (const [index, item] of scene.items.entries()) {
           texts[index]!.constraints = { width: { mode: 'at-most', size: item.width! } };
         }
-        glyph.shape();
       }
+      const pixels = pixiFrame();
       const meshes = texts.reduce((count, text) => count + text.children.length, 0);
-      return { pixels: pixiFrame(), meshes };
+      return { pixels, meshes };
     } finally {
       for (const text of texts) text.dispose();
       root.destroy({ children: true });
-      glyph.shape();
+      // The next scene's first frame publishes the disposal with its own texts.
     }
   }
 

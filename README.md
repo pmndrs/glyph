@@ -148,10 +148,12 @@ await font.load();
 
 const text = handle.createText({ font, text: 'Hello, PixiJS 3D', style: { fontSize: 0.5, color: '#ffffff' } });
 view.root.addChild(text);
-app.ticker.add(() => glyph.shape());
 ```
 
-A text is a `Container3D`: position, rotate and parent it like any other node. Text uses PixiJS 3D's lit `Material3D` by
+A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
+next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker
+or your own loop calls it. (A renderer initialised before this entry was imported publishes at the end of the task
+that changed the text, so a change made in a ticker callback draws one frame later.) Text uses PixiJS 3D's lit `Material3D` by
 default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
 `FlatMaterial`. Shader math is Glyph's TypeGPU library resolved at build time to WGSL and GLSL, so this entry has no
 TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
@@ -179,7 +181,7 @@ extend({ View3D });
 </pixiView3D>;
 ```
 
-`Text` suspends until its font has loaded and shapes on the Application's ticker ahead of each render. Text options are
+`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Text options are
 props; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
 through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
 failed font load or invalid prop reaches an error boundary placed inside `<Application>`.

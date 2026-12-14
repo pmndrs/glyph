@@ -5,7 +5,6 @@ import test, { after } from 'node:test';
 import { Component, StrictMode, Suspense, createElement, use, useLayoutEffect } from 'react';
 
 import { Container3D, Mesh3D } from '@pixi/3d';
-import { UPDATE_PRIORITY } from 'pixi.js';
 import { bitmap, glyph, msdf, span, txt } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 
@@ -96,7 +95,7 @@ test('Text joins the strings and numbers of its JSX body and passes formatted te
   }
 });
 
-test('Text shapes on the ticker of its Application while it is mounted', async () => {
+test('Text is published as every Pixi3DText is, with no listener on the ticker of its Application', async () => {
   const font = await bitmapFace();
   await font.load();
   const texts = collector();
@@ -104,33 +103,16 @@ test('Text shapes on the ticker of its Application while it is mounted', async (
     provided(createElement(Text, { font, ref: texts.ref }, 'Ag'), createElement(Text, { font }, 'second')),
   );
   try {
-    assert.equal(host.ticker.count, 1, 'every text of one Application shares one listener');
-    assert.equal(meshes(texts.last()).length, 0, 'nothing is drawn before the first shape');
-    const order = [];
-    const observe = (phase) => () => order.push([phase, meshes(texts.last()).length > 0]);
-    const beforeShape = observe('useTick');
-    const atRender = observe('render');
-    host.ticker.add(beforeShape, undefined, UPDATE_PRIORITY.NORMAL);
-    host.ticker.add(atRender, undefined, UPDATE_PRIORITY.LOW);
-    await host.tick();
-    host.ticker.remove(beforeShape);
-    host.ticker.remove(atRender);
-    assert.deepEqual(
-      order,
-      [
-        ['useTick', false],
-        ['render', true],
-      ],
-      'shaping runs after the default priority and ahead of the render',
-    );
-    assert.ok(meshes(texts.last()).length > 0);
-    await host.render(provided(createElement(Text, { font, ref: texts.ref }, 'Ag')));
-    assert.equal(host.ticker.count, 1);
+    assert.equal(host.ticker.count, 0, 'publication needs nothing from the Application');
+    const [first] = meshes(texts.last());
+    assert.ok(first !== undefined, 'the commit that mounted the text published it');
+    await host.render(provided(createElement(Text, { font, ref: texts.ref }, 'Wy')));
+    assert.equal(texts.seen.length, 1);
+    assert.notEqual(meshes(texts.last())[0], first, 'the commit that changed the text published the change');
   } finally {
     await host.unmount();
     font.dispose();
   }
-  assert.equal(host.ticker.count, 0, 'the last text to unmount removes the listener');
 });
 
 test('a render writes the props it changed to the retained text and restores the ones it removed', async () => {
@@ -250,27 +232,23 @@ test('unmounting disposes the text, and mounting again builds a new one', async 
   const host = await mountPixi(tree());
   const first = texts.last();
   const holder = first.parent;
-  await host.tick();
   const drawn = meshes(first);
   assert.ok(drawn.length > 0);
   await host.render(provided());
   assert.equal(first.disposed, true);
   assert.equal(first.parent, null);
   assert.equal(holder.destroyed, true);
-  assert.equal(host.ticker.count, 0);
   assert.ok(
     drawn.every((mesh) => mesh.destroyed),
-    'the last text to unmount releases its meshes without a tick',
+    'the commit that unmounted the text released its meshes',
   );
   await host.render(tree());
   const second = texts.last();
   assert.notEqual(second, first);
   assert.equal(second.disposed, false);
-  assert.equal(host.ticker.count, 1);
   await host.unmount();
   font.dispose();
   assert.equal(second.disposed, true);
-  assert.equal(host.ticker.count, 0);
 });
 
 test('Text draws without a provider, and under a provider that names a root of the default handle', async () => {
@@ -289,7 +267,6 @@ test('Text draws without a provider, and under a provider that names a root of t
   try {
     assert.ok(unprovided.last() instanceof Pixi3DText);
     assert.ok(named.last() instanceof Pixi3DText);
-    await host.tick();
     assert.ok(meshes(unprovided.last()).length > 0);
     assert.ok(meshes(named.last()).length > 0);
   } finally {
@@ -315,7 +292,7 @@ test('Text refuses a formatted text or an element among joined children', async 
   }
 });
 
-test('Text starts shaping once its Application has initialised', async () => {
+test('Text mounts and is published while its Application is still initialising', async () => {
   const font = await bitmapFace();
   await font.load();
   const texts = collector();
@@ -323,9 +300,8 @@ test('Text starts shaping once its Application has initialised', async () => {
   const host = await mountPixi(tree(), { initialised: false });
   try {
     assert.ok(texts.last() instanceof Pixi3DText);
-    assert.equal(host.ticker.count, 0);
+    assert.ok(meshes(texts.last()).length > 0);
     await host.initialise(tree());
-    assert.equal(host.ticker.count, 1);
     assert.equal(texts.seen.length, 1);
   } finally {
     await host.unmount();
@@ -333,30 +309,28 @@ test('Text starts shaping once its Application has initialised', async () => {
   }
 });
 
-test('a refusal thrown by glyph.shape() is reported uncaught, and the tick goes on to its render', async (context) => {
+test('a refusal thrown by the publication of a commit is reported uncaught, and the text stays mounted', async (context) => {
   const font = await bitmapFace();
   await font.load();
-  const host = await mountPixi(provided(createElement(Text, { font }, 'Ag')));
+  const texts = collector();
+  const tree = (content) => provided(createElement(Text, { font, ref: texts.ref }, content));
+  const host = await mountPixi(tree('Ag'));
   const reported = [];
-  let rendered = 0;
-  const render = () => void (rendered += 1);
-  host.ticker.add(render, undefined, UPDATE_PRIORITY.LOW);
   globalThis.reportError = (error) => void reported.push(error);
   try {
     const refusal = new Error('refused');
     const shape = context.mock.method(glyph, 'shape', () => {
       throw refusal;
     });
-    await host.tick();
+    await host.render(tree('Wy'));
     shape.mock.restore();
     assert.deepEqual(reported, [refusal]);
-    assert.equal(rendered, 1);
-    await host.tick();
+    assert.equal(texts.last().disposed, false);
+    await host.render(tree('fj'));
     assert.equal(reported.length, 1);
-    assert.equal(rendered, 2);
+    assert.equal(texts.seen.length, 1);
   } finally {
     delete globalThis.reportError;
-    host.ticker.remove(render);
     await host.unmount();
     font.dispose();
   }
@@ -376,7 +350,6 @@ test('an option the text refuses reaches the error boundary and ends the text', 
     await host.render(tree({ rasterPixelRatio: -1 }));
     assert.equal(caught[0]?.name, 'GlyphInputError');
     assert.equal(text.disposed, true);
-    assert.equal(host.ticker.count, 0);
   } finally {
     await host.unmount();
     font.dispose();
@@ -407,14 +380,12 @@ test('a text hidden by its Suspense boundary is kept, and shown again with the o
     await host.render(tree(pending));
     assert.equal(text.disposed, false, 'a sibling that suspends hides the text');
     assert.equal(texts.cleared, 1, 'the ref is empty while the text is hidden');
-    assert.equal(host.ticker.count, 0);
     const style = { fontSize: 32 };
     release();
     await host.render(tree(undefined, style));
     assert.deepEqual(texts.seen, [text, text], 'the same text is shown again');
     assert.equal(text.text, 'Edited');
     assert.equal(text.style, style);
-    assert.equal(host.ticker.count, 1);
   } finally {
     await host.unmount();
     font.dispose();
@@ -456,19 +427,20 @@ test("the caller's ref holds the new text in the layout effects of the commit th
   const hold = (value) => {
     held = value;
   };
-  function Probe({ material }) {
+  function Probe() {
     useLayoutEffect(() => {
-      observed.push(held?.material);
+      observed.push(held);
     });
-    return createElement(Text, { font, ref: hold, ...(material === undefined ? {} : { material }) }, 'Ag');
+    return createElement(Text, { font, ref: hold }, 'Ag');
   }
   const host = await mountPixi(provided(createElement(Probe, {})));
   try {
-    const material = new Pixi3DTextMaterial({});
-    await host.render(provided(createElement(Probe, { material })));
+    // A text belongs to one root: drawing through another root replaces it.
+    await host.render(createElement(GlyphProvider, { handle: handle('second') }, createElement(Probe, {})));
     assert.equal(observed.length, 2);
-    assert.notEqual(observed[0], material);
-    assert.equal(observed[1], material, 'the commit that replaces the text hands the new one over');
+    assert.notEqual(observed[1], observed[0]);
+    assert.equal(observed[0].disposed, true);
+    assert.equal(observed[1].disposed, false, 'the commit that replaces the text hands the new one over');
   } finally {
     await host.unmount();
     font.dispose();
@@ -489,10 +461,8 @@ test('StrictMode mounts the text twice and leaves one', async () => {
     assert.equal(first.disposed, true);
     assert.equal(second.disposed, false);
     assert.equal(second.parent.children.length, 1);
-    assert.equal(host.ticker.count, 1);
     await host.unmount();
     assert.equal(second.disposed, true);
-    assert.equal(host.ticker.count, 0);
   } finally {
     await host.unmount();
     font.dispose();

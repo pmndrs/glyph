@@ -36,6 +36,7 @@ import type { RenderFailures } from '../render-failures.js';
 import { replaceInText } from '../text-editing.js';
 
 import type { Pixi3DBindings, Pixi3DRootBoundary } from './internal/bindings.js';
+import { requestPublication } from './internal/publication.js';
 import { isPixi3DTextMaterial, type Pixi3DTextMaterial } from './material.js';
 
 export type Pixi3DFontSelection = FontFaceSelection<
@@ -232,7 +233,11 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     this.#font = nextFont;
     const anchorChanged = next.constraints?.anchor !== this.#state.constraints?.anchor;
     this.#state = next;
-    if (anchorChanged) this.#services.invalidate();
+    if (anchorChanged) {
+      // An anchor is not engine state, so the planner reports no dirt for it: the root is asked to publish again.
+      this.#services.invalidate();
+      requestPublication();
+    }
   }
 
   /** Allocation-light desired metrics in unanchored paragraph space (top-left, +X right, +Y down).
