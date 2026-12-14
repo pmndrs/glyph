@@ -2,7 +2,6 @@ import * as TSL from 'three/tsl';
 import type { DataTexture, Node } from 'three/webgpu';
 
 import { slugVertexPosition } from '../../shared/slug-vertex-tsl.js';
-import { slugDilate, slugDilateMatrix } from './slug-dilate.js';
 import { slugRender, type SlugRenderOptions } from './slug-render.js';
 
 /** One glyph instance's canonical Slug fields, resolved to nodes; core owns address/count field meaning, the program owns how it stores them. */
@@ -92,9 +91,7 @@ export interface TslSlugShaderOutput {
 /** Builds the canonical Slug graph; composing over it inherits band walk, quadratic solve, and AA. `position`/`coverage` are two halves of one graph — using `coverage` requires driving material position from `position`. Reads `positionLocal` from a `[0, 1]` unit quad, origin upper-left. */
 export function slugShader(instance: TslSlugInstanceNodes, resources: TslSlugShaderResources): TslSlugShaderOutput {
   const renderCoordinate = TSL.varyingProperty('vec2', 'pmndrsSlugRenderCoordinate');
-  const position = TSL.Fn(() =>
-    slugVertexPosition(instance, resources, renderCoordinate, { slugDilate, slugDilateMatrix }),
-  )();
+  const position = TSL.Fn(() => slugVertexPosition(instance, resources, renderCoordinate))();
   // The default `coverage` is the first evaluation and keeps the plain names; each later call gets `At1`, `At2`, …
   let evaluations = 0;
   const coverageAt = (coordinate: Node<'vec2'>): Node<'float'> => {

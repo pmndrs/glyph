@@ -2,7 +2,7 @@ import * as TSL from 'three/tsl';
 import type { Node } from 'three/webgpu';
 
 import type { TslSlugInstanceNodes, TslSlugShaderResources } from '../tsl/slug/shader.js';
-import type { slugDilate, slugDilateMatrix } from '../tsl/slug/slug-dilate.js';
+import { slugDilate, slugDilateMatrix } from '../tsl/slug/slug-dilate.js';
 
 /** Where one corner of the technique's `[0, 1]` unit quad (origin upper-left) lands for a glyph. */
 interface SlugQuadVertex {
@@ -14,12 +14,6 @@ interface SlugQuadVertex {
   readonly emCoordinate: Node<'vec2'>;
 }
 
-/** The half-pixel dilation a Slug graph applies; the TSL graph and the TypeGPU-backed graph each bring their own. */
-export interface SlugDilation {
-  readonly slugDilate: typeof slugDilate;
-  readonly slugDilateMatrix: typeof slugDilateMatrix;
-}
-
 /**
  * The vertex half of a Slug graph: maps `positionLocal` on the unit quad onto the glyph, dilates it by half a pixel
  * with the per-glyph MVP rows or matrix, writes the em-space `renderCoordinate` varying, and returns the position.
@@ -29,12 +23,11 @@ export function slugVertexPosition(
   instance: TslSlugInstanceNodes,
   resources: TslSlugShaderResources,
   renderCoordinate: ReturnType<typeof TSL.varyingProperty>,
-  dilation: SlugDilation,
 ): Node<'vec3'> {
   const { localPosition, outwardNormal, emCoordinate } = slugQuadVertex(instance);
   const dilated =
     resources.modelViewProjection === undefined
-      ? dilation.slugDilate(
+      ? slugDilate(
           localPosition,
           outwardNormal,
           emCoordinate,
@@ -44,7 +37,7 @@ export function slugVertexPosition(
           resources.modelViewProjectionRow3,
           resources.viewport,
         )
-      : dilation.slugDilateMatrix(
+      : slugDilateMatrix(
           localPosition,
           outwardNormal,
           emCoordinate,

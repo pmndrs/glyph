@@ -27,6 +27,35 @@ export function msdfCoverageFromDistances(input: MsdfCoverageInput, distances: d
   return d.vec3f(fillCoverage, outlineOnly, shadowCoverage);
 }
 
+/**
+ * The coverage of one effect, for a program that composes only the effects its glyphs have. The quad must stay inside
+ * its atlas cell, as a glyph's own quad does, so the fill and the outline take no inside test.
+ */
+export function msdfFillCoverage(distances: d.v3f): number {
+  'use gpu';
+  return distanceCoverage(distances.x, distances.z);
+}
+
+/** The outline ring with the fill subtracted, so the two never double-count a fragment. */
+export function msdfOutlineCoverage(distances: d.v3f, outlineWidth: number): number {
+  'use gpu';
+  return std.max(
+    distanceCoverage(distances.y + outlineWidth, distances.z) - distanceCoverage(distances.x, distances.z),
+    0,
+  );
+}
+
+/** The fill displaced by the shadow offset, which may leave the glyph's own atlas cell. */
+export function msdfShadowCoverage(
+  shadowSample: d.v4f,
+  shadowCoordinate: d.v2f,
+  uvBounds: d.v4f,
+  pixelRange: number,
+): number {
+  'use gpu';
+  return distanceCoverage(shadowSample.a - 0.5, pixelRange) * insideRectangle(shadowCoordinate, uvBounds);
+}
+
 function distanceCoverage(distance: number, pixelsPerDistanceUnit: number): number {
   'use gpu';
   return std.clamp(distance * pixelsPerDistanceUnit + 0.5, 0, 1);

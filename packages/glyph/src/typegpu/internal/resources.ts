@@ -14,6 +14,7 @@ import {
 } from '../../shaders/typegpu/bitmap-shader.js';
 import { slugRender, SlugShaderGlyph } from '../../shaders/typegpu/slug/slug-render.js';
 import { slugDilate } from '../../shaders/typegpu/slug/core/dilate.js';
+import { slugCornerEm, slugCornerNormal, slugCornerPosition } from '../../shaders/typegpu/slug/core/quad.js';
 import {
   slugBandCurveTexelSlot,
   slugBandCurveWidthAccessor,
@@ -316,9 +317,9 @@ function slugResource(
       const row = slugPage.$.glyphs[input.glyph.x]!;
       const origin = slugScene.placedOrigin(input.rect.xy, input.instance);
       const offset = slugScene.textOffset(input.instance);
-      const local = d.vec2f(origin.x + unit.x * input.rect.z, -(origin.y + unit.y * input.rect.w));
-      const normal = d.vec2f((unit.x - 0.5) * input.rect.z, -(unit.y - 0.5) * input.rect.w);
-      const em = d.vec2f(row.quad.x + unit.x * row.quad.z, row.quad.y - unit.y * row.quad.w);
+      const local = slugCornerPosition(origin, input.rect.zw, unit);
+      const normal = slugCornerNormal(input.rect.zw, unit);
+      const em = slugCornerEm(row.quad.xy, row.quad.zw, unit);
       // Em units per layout unit: the quad is the em quad scaled by the font size.
       const inverseScale = (row.quad.z + row.quad.w) / std.max(input.rect.z + input.rect.w, 1e-30);
       // Local homogeneous projection derivatives keep Slug's half-pixel expansion in screen space.
