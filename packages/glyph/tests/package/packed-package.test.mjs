@@ -63,6 +63,7 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     'CHANGELOG.md',
     'LICENSE',
     'MIGRATION-0.2.md',
+    'README.md',
     'bin',
     'dist',
     'package.json',
