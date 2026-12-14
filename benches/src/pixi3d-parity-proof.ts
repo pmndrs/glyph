@@ -15,7 +15,7 @@ import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import type { Pixi3DBackend, Pixi3DParityProof } from './pixi3d-parity-contract';
+import type { Pixi3DBackend, Pixi3DParityCost, Pixi3DParityProof } from './pixi3d-parity-contract';
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
@@ -55,7 +55,71 @@ interface Scene {
 }
 
 const backend: Pixi3DBackend = new URLSearchParams(location.search).get('backend') === 'webgl' ? 'webgl' : 'webgpu';
+const drawCalls = countDrawCalls();
 window.pixi3dParity = start();
+
+/**
+ * Counts GPU draw calls from here on. A WebGPU render bundle's draws are counted each time the bundle is executed,
+ * and a WebGL multi-draw is one call.
+ */
+function countDrawCalls(): { count: number } {
+  const calls = { count: 0 };
+  const counted = <Target extends object>(
+    target: Target | undefined,
+    names: readonly string[],
+    add: (owner: object) => void,
+  ) => {
+    if (target === undefined) return;
+    for (const name of names) {
+      const original = (target as Record<string, unknown>)[name];
+      if (typeof original !== 'function') continue;
+      (target as Record<string, unknown>)[name] = function (this: object, ...values: unknown[]): unknown {
+        add(this);
+        return (original as (...values: unknown[]) => unknown).apply(this, values);
+      };
+    }
+  };
+  const gpuDraws = ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect'];
+  if (typeof GPURenderPassEncoder !== 'undefined') {
+    counted(GPURenderPassEncoder.prototype, gpuDraws, () => void (calls.count += 1));
+    const recorded = new WeakMap<object, number>();
+    counted(GPURenderBundleEncoder.prototype, gpuDraws, (encoder) =>
+      recorded.set(encoder, (recorded.get(encoder) ?? 0) + 1),
+    );
+    const finish = GPURenderBundleEncoder.prototype.finish;
+    GPURenderBundleEncoder.prototype.finish = function (this: GPURenderBundleEncoder, descriptor) {
+      const bundle = finish.call(this, descriptor);
+      recorded.set(bundle, recorded.get(this) ?? 0);
+      return bundle;
+    };
+    const execute = GPURenderPassEncoder.prototype.executeBundles;
+    GPURenderPassEncoder.prototype.executeBundles = function (this: GPURenderPassEncoder, bundles) {
+      for (const bundle of bundles) calls.count += recorded.get(bundle) ?? 0;
+      execute.call(this, bundles);
+    };
+  }
+  const glDraws = ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'];
+  counted(WebGL2RenderingContext.prototype, glDraws, () => void (calls.count += 1));
+  const getExtension = WebGL2RenderingContext.prototype.getExtension;
+  const wrapped = new WeakSet<object>();
+  WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string): unknown {
+    const extension = (getExtension as (this: WebGL2RenderingContext, name: string) => unknown).call(this, name) as
+      | object
+      | null;
+    if (extension !== null && name === 'WEBGL_multi_draw' && !wrapped.has(extension)) {
+      wrapped.add(extension);
+      const multiDraws = [
+        'multiDrawArraysWEBGL',
+        'multiDrawElementsWEBGL',
+        'multiDrawArraysInstancedWEBGL',
+        'multiDrawElementsInstancedWEBGL',
+      ];
+      counted(Object.getPrototypeOf(extension) as object, multiDraws, () => void (calls.count += 1));
+    }
+    return extension;
+  } as typeof getExtension;
+  return calls;
+}
 
 const SAMPLE = 'Glyph Ag fj Wy @%';
 const DEVANAGARI = 'नमस्ते दुनिया, हिन्दी क्षत्रिय';
@@ -461,9 +525,61 @@ async function start(): Promise<Pixi3DParityProof> {
     }
   }
 
+  /** Resolves once the GPU has finished everything submitted so far. */
+  async function gpuDone(): Promise<void> {
+    const pixi = app.renderer as unknown as {
+      gpu?: { device: GPUDevice };
+      gl?: WebGL2RenderingContext;
+    };
+    if (pixi.gpu !== undefined) await pixi.gpu.device.queue.onSubmittedWorkDone();
+    else pixi.gl?.finish();
+  }
+
+  async function costPixi(scene: Scene, frames: number, offscreen: boolean): Promise<Pixi3DParityCost> {
+    const { root, sheet } = pixiPage(scene);
+    const texts: Pixi3DText[] = [];
+    try {
+      for (const item of scene.items) {
+        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const text = handle.createText({ ...textOptions(scene, item), material: unlit } as Parameters<
+          typeof handle.createText
+        >[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        texts.push(text);
+      }
+      if (offscreen) view.camera.position.x += WIDTH * 4;
+      // Warm: publication, pipelines and uploads belong to the first frames, not to a steady one.
+      for (let frame = 0; frame < 8; frame += 1) app.render();
+      await gpuDone();
+      const before = drawCalls.count;
+      app.render();
+      const draws = drawCalls.count - before;
+      const times: number[] = [];
+      for (let frame = 0; frame < frames; frame += 1) {
+        const started = performance.now();
+        app.render();
+        await gpuDone();
+        times.push(performance.now() - started);
+      }
+      times.sort((left, right) => left - right);
+      const meshes = texts.reduce((count, text) => count + text.children.length, 0);
+      return { texts: texts.length, meshes, draws, frameMs: times[times.length >> 1]! };
+    } finally {
+      for (const text of texts) text.dispose();
+      root.destroy({ children: true });
+      app.render();
+    }
+  }
+
   return {
     backend,
     scenes: Object.keys(scenes),
+    async cost(name, frames, offscreen) {
+      const scene = scenes[name];
+      if (scene === undefined) throw new Error(`unknown scene ${name}`);
+      return costPixi(scene, frames, offscreen);
+    },
     async capture(name) {
       const scene = scenes[name];
       if (scene === undefined) throw new Error(`unknown scene ${name}`);

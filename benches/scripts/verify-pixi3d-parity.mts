@@ -1,10 +1,10 @@
-/* @workflow { "name": "benchmark:pixi3d-parity", "summary": "Render the same scenes through @pmndrs/glyph/pixi3d (PixiJS 3D on WebGPU and on WebGL2) and through Glyph's Three renderer at the same camera in headless Chrome, and compare their pixels.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --backends=webgpu,webgl selects PixiJS 3D backends; --scenes=a,b selects scenes; --tolerance=<n> sets the channel tolerance (default 8); --out=<dir> writes each scene's Pixi and Three images; --where prints the first pixels over the tolerance; --console prints the page's other console messages.", "writes": "Only the directory named by --out." } */
+/* @workflow { "name": "benchmark:pixi3d-parity", "summary": "Render the same scenes through @pmndrs/glyph/pixi3d (PixiJS 3D on WebGPU and on WebGL2) and through Glyph's Three renderer at the same camera in headless Chrome, and compare their pixels.", "requirements": "Playwright Chromium with WebGPU and the baked rendering fixtures. --backends=webgpu,webgl selects PixiJS 3D backends; --scenes=a,b selects scenes; --tolerance=<n> sets the channel tolerance (default 8); --out=<dir> writes each scene's Pixi and Three images; --where prints the first pixels over the tolerance; --console prints the page's other console messages. --cost instead reports, per scene, the GPU draw calls of one frame and the median time of a whole render call with every text on screen and with every text off screen (--frames=<n>, default 60).", "writes": "Only the directory named by --out." } */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
-import type { Pixi3DBackend, Pixi3DParityCapture } from '../src/pixi3d-parity-contract.ts';
+import type { Pixi3DBackend, Pixi3DParityCapture, Pixi3DParityCost } from '../src/pixi3d-parity-contract.ts';
 import { oppositeCoverage, ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
@@ -15,6 +15,8 @@ const tolerance = Number(option('tolerance') ?? 8);
 const outDirectory = option('out');
 const selected = option('scenes')?.split(',');
 const backends = (option('backends')?.split(',') ?? ['webgpu', 'webgl']) as Pixi3DBackend[];
+const cost = process.argv.includes('--cost');
+const frames = Number(option('frames') ?? 60);
 
 interface Budget {
   /** Pixels over the tolerance, as a share of the pixels Three lights. */
@@ -123,6 +125,33 @@ try {
     });
     await page.waitForFunction(() => window.pixi3dParity !== undefined, undefined, { timeout: 120_000 });
     const scenes = await page.evaluate(async () => (await window.pixi3dParity).scenes);
+    if (cost) {
+      process.stdout.write(
+        `\nPixiJS 3D on ${backend}: cost of one steady frame, median of ${String(frames)} whole render calls\n\n`,
+      );
+      process.stdout.write(
+        `${row(['scene', 'texts', 'meshes', 'draws', 'frame ms', 'draws off screen', 'frame ms off screen'])}\n`,
+      );
+      process.stdout.write(`${row(Array.from({ length: 7 }, () => '---'))}\n`);
+      for (const scene of scenes) {
+        if (selected !== undefined && !selected.includes(scene)) continue;
+        const measure = (offscreen: boolean): Promise<Pixi3DParityCost> =>
+          page.evaluate(async ([name, count, away]) => (await window.pixi3dParity).cost(name, count, away), [
+            scene,
+            frames,
+            offscreen,
+          ] as const);
+        const on = await measure(false);
+        const off = await measure(true);
+        if (errors.length !== 0)
+          throw new Error(`${backend} ${scene}: browser errors: ${errors.splice(0).join(' | ')}`);
+        process.stdout.write(
+          `${row([scene, on.texts, on.meshes, on.draws, on.frameMs.toFixed(2), off.draws, off.frameMs.toFixed(2)])}\n`,
+        );
+      }
+      await page.close();
+      continue;
+    }
     process.stdout.write(`\nPixiJS 3D on ${backend} against Three on WebGPU\n\n`);
     process.stdout.write(`${row(['scene', 'meshes', 'lit px (Three)', 'over', 'over %', 'max', 'lost', 'budget'])}\n`);
     process.stdout.write(`${row(Array.from({ length: 8 }, () => '---'))}\n`);
@@ -190,4 +219,4 @@ if (failures.length !== 0) {
   process.stderr.write(`\n${failures.join('\n')}\n`);
   process.exit(1);
 }
-process.stdout.write('\npixi3d-parity-ok\n');
+process.stdout.write(cost ? '\npixi3d-cost-done\n' : '\npixi3d-parity-ok\n');
