@@ -13,20 +13,47 @@ const shaperWasm = new URL('../../dist/text-shaper.wasm', import.meta.url);
 /** The vertex code a bit adds after PixiJS 3D's own projection, on both backends. */
 const afterTransform = (bits) => bits.map((bit) => [bit.gpu?.vertex?.afterTransform, bit.gl?.vertex?.afterTransform]);
 
-test('Pixi3D pixelSnapping is a construction-fixed boolean, off by default', async () => {
+test('Pixi3D pixelSnapping is a boolean, off by default, that a later write changes without shaping again', async () => {
   await glyph.init({ wasm: await readFile(shaperWasm) });
   const handle = glyph.handle('pixi3d:snap-validation', definePixi3DConfig());
   const font = glyph.fontFace(new Blob([await readFile(bitmapFixture)]), { format: bitmap({ strikes: [16] }) });
   try {
     await font.load();
-    assert.throws(
-      () => handle.createText({ font, text: 'A', pixelSnapping: 1 }),
-      (error) => error instanceof GlyphInputError && error.path.join('.') === 'pixelSnapping',
-    );
+    const refused = (error) => error instanceof GlyphInputError && error.path.join('.') === 'pixelSnapping';
+    assert.throws(() => handle.createText({ font, text: 'A', pixelSnapping: 1 }), refused);
     const text = handle.createText({ font, text: 'A' });
+    const sibling = handle.createText({ font, text: 'B' });
     assert.equal(text.pixelSnapping, false);
-    assert.throws(() => text.update({ pixelSnapping: true }), /pixelSnapping is fixed at construction/);
+    assert.throws(() => text.update({ pixelSnapping: 1 }), refused);
+    assert.equal(text.pixelSnapping, false, 'a refused write keeps the previous value');
+    glyph.shape();
+    const mesh = (owner) => owner.children.find((child) => child instanceof Mesh3D);
+    const snaps = (owner) =>
+      afterTransform(mesh(owner).material.extraBits)
+        .flat()
+        .some((code) => code !== undefined);
+    const unsnapped = mesh(text);
+    const untouched = mesh(sibling);
+    assert.equal(snaps(text), false);
+
+    text.pixelSnapping = true;
+    assert.equal(text.pixelSnapping, true);
+    assert.equal(mesh(text), unsnapped, 'the write is drawn by the next publication');
+    glyph.shape();
+    assert.notEqual(mesh(text), unsnapped);
+    assert.equal(snaps(text), true);
+    assert.equal(mesh(sibling), untouched, 'a sibling keeps its draw');
+
+    const snapped = mesh(text);
+    text.update({ pixelSnapping: true });
+    glyph.shape();
+    assert.equal(mesh(text), snapped, 'writing the value it has rebuilds nothing');
+    text.update({ pixelSnapping: undefined });
+    glyph.shape();
+    assert.equal(text.pixelSnapping, false, '`undefined` restores the default');
+    assert.equal(snaps(text), false);
     text.dispose();
+    sibling.dispose();
   } finally {
     font.dispose();
     handle.dispose();

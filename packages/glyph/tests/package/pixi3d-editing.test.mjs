@@ -205,7 +205,8 @@ test('PixiJS 3D text refuses invalid caller input with GlyphInputError, as Three
   t.after(() => text.dispose());
   assert.throws(() => text.update(7), inputError([]));
   assert.throws(() => text.update({ style: { fontSize: -1 } }), inputError(['style']));
-  assert.throws(() => text.update({ material: undefined }), inputError(['material']));
+  assert.throws(() => text.update({ material: {} }), inputError(['material']));
+  assert.throws(() => text.update({ pixelSnapping: 'yes' }), inputError(['pixelSnapping']));
   assert.throws(() => text.update({ text: 'both', layout: { maxLines: 0 } }), inputError([]));
   assert.equal(text.text, 'kept', 'a refused update changes nothing');
 });

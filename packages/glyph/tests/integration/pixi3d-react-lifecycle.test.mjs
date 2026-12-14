@@ -141,31 +141,31 @@ test('a render writes the props it changed to the retained text and restores the
   }
 });
 
-test('changing material or pixelSnapping replaces the text, which fixes both at construction', async () => {
+test('changing material or pixelSnapping updates the retained text', async () => {
   const font = await bitmapFace();
   await font.load();
   const texts = collector();
   const render = (props, content = 'Ag') => provided(createElement(Text, { font, ref: texts.ref, ...props }, content));
   const host = await mountPixi(render({}));
   try {
-    const first = texts.last();
+    const text = texts.last();
+    const [plain] = meshes(text);
     const material = new Pixi3DTextMaterial({});
     await host.render(render({ material }));
-    const second = texts.last();
-    assert.notEqual(second, first);
-    assert.equal(first.disposed, true);
-    assert.equal(first.parent, null);
-    assert.equal(second.material, material);
-    // The same render changes options the old text could have taken: they reach the new text only.
+    assert.equal(texts.seen.length, 1, 'the same text takes the material');
+    assert.equal(text.material, material);
+    assert.notEqual(meshes(text)[0], plain, 'its draws are rebuilt with it');
     const style = { fontSize: 32 };
     await host.render(render({ material, pixelSnapping: true, style }, 'Wy'));
-    const third = texts.last();
-    assert.notEqual(third, second);
-    assert.equal(second.disposed, true);
-    assert.equal(third.pixelSnapping, true);
-    assert.equal(third.material, material);
-    assert.equal(third.text, 'Wy');
-    assert.equal(third.style, style);
+    assert.equal(texts.seen.length, 1);
+    assert.equal(text.pixelSnapping, true);
+    assert.equal(text.material, material);
+    assert.equal(text.text, 'Wy');
+    assert.equal(text.style, style);
+    await host.render(render({}, 'Wy'));
+    assert.equal(text.material, undefined, 'a removed prop restores the default');
+    assert.equal(text.pixelSnapping, false);
+    assert.equal(text.disposed, false);
   } finally {
     await host.unmount();
     font.dispose();

@@ -181,8 +181,8 @@ extend({ View3D });
 </pixiView3D>;
 ```
 
-`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Text options are
-props; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
+`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Text options are props,
+`material` and `pixelSnapping` included; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
 through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
 failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
 

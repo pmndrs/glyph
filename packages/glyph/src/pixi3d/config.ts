@@ -82,9 +82,15 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
         const services = context.services;
         const extension: Pixi3DRootExtension = {
           createText<Selection extends Pixi3DFontSelection>(options: Pixi3DTextOptions<Selection>) {
-            const text: Pixi3DText<Selection> = new Pixi3DText(fonts, services, options, () => {
-              texts.delete(text);
-            });
+            const text: Pixi3DText<Selection> = new Pixi3DText(
+              fonts,
+              services,
+              options,
+              () => {
+                texts.delete(text);
+              },
+              () => renderer.invalidatePresentation(),
+            );
             texts.add(text);
             return text;
           },

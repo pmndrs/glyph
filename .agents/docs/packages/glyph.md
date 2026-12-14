@@ -1919,7 +1919,7 @@ ordinary model-view-projection position so shared-root or camera animation prese
 a pixel-art presentation can opt in without changing shaping, layout, or render-plan records. It has one name,
 one default (`false`) and one rule in every renderer: Three, `/three/typegpu`, R3F and Vue (`Text` and `TextGroup`; an
 enclosing group's stated value wins), direct TypeGPU (`createText({ pixelSnapping })`, construction-fixed) and PixiJS 3D
-(`createText({ pixelSnapping })`, construction-fixed); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
+(`createText({ pixelSnapping })`, also writable afterwards through `text.pixelSnapping` and `update()`); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
 corner of a Bitmap glyph quad is rounded onto the physical pixel grid after projection by `snapClipAxis` (TypeGPU
 canonical, mirrored in TSL, generated for PixiJS 3D): to the nearest boundary, except that a corner within 1/256 px
 above a halfway point rounds down. Strike quads at whole-pixel text positions sit exactly halfway (baselines on half
@@ -3461,7 +3461,11 @@ that found it and is not retried until an edit. A refused paragraph draws nothin
 throw from that hook would reject the root); it was silent before the render-time throw decision. Text provides desired measurements, ink, glyph columns,
 the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `replace`) and native bounds; `split()` returns independently disposable glyph and decoration snapshots.
 `Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
-`BaseMaterial3D`.
+`BaseMaterial3D`. A text's `material` and `pixelSnapping` are desired state like its other options: `text.material`,
+`text.pixelSnapping` and `update()` take them after creation, with `material: undefined` restoring the default as on a
+Three text. Neither is engine state, so the write bumps the text's presentation revision, marks the root's renderer
+and forces a publication; the renderer then rebuilds only the draws built at another revision, from the retained
+lanes, without shaping or laying the text out again, and keeps every sibling's meshes.
 
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
 decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
@@ -3471,8 +3475,8 @@ ordered `TextGroup` and CSS under/over decoration order is not enforced where a 
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
 renders a `pixiContainer3D` holder, which takes every prop that is not a text option, and a layout effect calls
 `createText()` and parents the text under it. Later commits write changed `font`, `text`, `style`, `layout`,
-`constraints`, `flow` and `rasterPixelRatio` through `update()`. `material` and `pixelSnapping` are fixed at
-construction, so a change to either, or to the root, mounts a new holder and text. The text ends with the component's
+`constraints`, `flow`, `rasterPixelRatio`, `material` and `pixelSnapping` through `update()`. A text belongs to one
+root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
 caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use`; a failed load stays failed for
 that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
