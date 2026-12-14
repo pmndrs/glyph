@@ -11,7 +11,7 @@ import type {
   TextUnit,
 } from '@pmndrs/glyph';
 
-/** The editing queries of a retained text, as PixiJS 3D and TypeGPU texts both answer them. */
+/** The editing queries of a retained text, as every integration's text answers them. */
 export interface EditableText {
   caret(position: TextPosition): TextCaret;
   hitTest(point: LayoutPoint): TextPosition;
@@ -105,5 +105,43 @@ export function createEditor(text: EditableText, start = 0): Editor {
         selection: range.start === range.end ? [] : text.rangeRects(range.start, range.end),
       };
     },
+  };
+}
+
+/**
+ * An editable text whose string a framework's state owns: the queries go to the text mounted now, and `replace` to
+ * the state, which renders the new string into that text.
+ */
+export function controlledText(mounted: () => EditableText, replace: EditableText['replace']): EditableText {
+  return {
+    caret: (position) => mounted().caret(position),
+    hitTest: (point) => mounted().hitTest(point),
+    move: (position, direction, unit, goalX) => mounted().move(position, direction, unit, goalX),
+    boundary: (position, unit) => mounted().boundary(position, unit),
+    rangeRects: (start, end) => mounted().rangeRects(start, end),
+    replace,
+  };
+}
+
+/** Width of the drawn caret. */
+const CARET_WIDTH = 2;
+
+/**
+ * The rectangles an integration fills for the editor, moved to where the text's paragraph box starts: the selection,
+ * then the caret as a bar centred on its stop. Read after the text is shaped.
+ */
+export function editorMarks(
+  editor: Editor,
+  origin: LayoutPoint,
+): { readonly caret: LayoutBox; readonly selection: readonly LayoutBox[] } {
+  const { caret, selection } = editor.geometry();
+  return {
+    caret: {
+      x: origin.x + caret.x - CARET_WIDTH / 2,
+      y: origin.y + caret.y,
+      width: CARET_WIDTH,
+      height: caret.height,
+    },
+    selection: selection.map((box) => ({ ...box, x: origin.x + box.x, y: origin.y + box.y })),
   };
 }

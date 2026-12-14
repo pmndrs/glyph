@@ -5,6 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./three": "./src/three.ts",
+    "./style.css": "./src/style.css",
     "./assets/*": "./assets/*"
   },
   "scripts": {
@@ -13,14 +15,25 @@
     "bake:devanagari": "pnpm glyph bake --input ../../benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf --output ./assets/noto-sans-devanagari.font.glb --unicodes U+0020,U+002C,U+0915,U+0924,U+0926,U+0928,U+092E,U+092F,U+0930,U+0937,U+0938,U+0939,U+093E,U+093F,U+0940,U+0941,U+0947,U+094D --slug",
     "bake": "pnpm bake:sans && pnpm bake:arabic && pnpm bake:devanagari",
     "bake:check": "pnpm bake:sans --check && pnpm bake:arabic --check && pnpm bake:devanagari --check",
-    "check": "tsc --noEmit && oxfmt --check src package.json tsconfig.json README.md && pnpm bake:check"
+    "check": "tsc --noEmit && oxfmt --check src scripts vite.ts package.json tsconfig.json README.md && pnpm bake:check"
   },
   "dependencies": {
     "@pmndrs/glyph": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
+    "@types/three": "0.187.0",
     "oxfmt": "0.35.0",
-    "typescript": "7.0.2"
+    "three": "catalog:renderer",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  },
+  "peerDependencies": {
+    "three": "catalog:renderer"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
   }
 }
