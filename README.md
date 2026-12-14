@@ -158,6 +158,14 @@ TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keep
 draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
 3D's own sort.
 
+This entry is experimental. It does not yet have, from the Three renderer:
+
+- shadows: text neither casts nor receives them in PixiJS 3D 0.1;
+- `TextGroup` and batched draws: each text draws on its own;
+- frustum culling of text;
+- changing a text's material or `pixelSnapping` after it is created;
+- automatic publication: call `glyph.shape()` once a frame, as above.
+
 The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
 scripts, editing and a per-glyph shader bit on both backends.
 
@@ -298,6 +306,7 @@ Glyph is pre-release and its features may change with time. **✅ Stable** is th
 | CJK                                  | 🟡 Partial      | Horizontal shaping and layout. Large-coverage paging and vertical writing are future work.                          |
 | Direct TypeGPU rendering and shaders | 🧪 Experimental | Bitmap, MSDF, and Slug in caller-owned WebGPU render passes, plus standalone shader exports.                        |
 | TypeGPU shaders in Three.js          | 🧪 Experimental | WebGPU and WebGL2 adapters. Full visual parity with the native TSL path is not yet established.                     |
+| PixiJS 3D                            | 🧪 Experimental | Bitmap, MSDF, and Slug on WebGPU and WebGL2 for `@pixi/3d` 0.1. No shadows, `TextGroup` batching, or culling.       |
 
 ## Roadmap
 

@@ -134,7 +134,9 @@ Pass a `WebGPURenderer` factory to `TresCanvas` through its `renderer` prop.
 
 - `@pmndrs/glyph/typegpu` draws text in a render pass that you own. It is experimental.
 - `@pmndrs/glyph/three/typegpu` is a `ThreeConfig` whose shaders are TypeGPU, not TSL. It is experimental.
-- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d).
+- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d). It is
+  experimental: text does not cast or receive shadows, each text draws on its own, and you call `glyph.shape()` once a
+  frame.
 
 The [repository README](https://github.com/pmndrs/glyph#readme) has a full example for each renderer.
 
