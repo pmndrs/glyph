@@ -1227,6 +1227,13 @@ pending owner and queues its existing lifecycle retirement; empty publication re
 The same planner retains one frozen complete transform table. Successful membership changes and root or ordered flow
 transform handle changes invalidate it before binding release; ordinary edits and renderer retries reuse it. Existing
 desired and committed leases protect those handles, and removal invalidates membership before ordinal recycling.
+A renderer learns the table only from a display list, and draw records name transforms by identity alone, so a
+publication whose table is not the one the renderer last accepted sets the `publishBindings` frame flag: the engine
+then publishes its bindings even when every draw and primitive record equals the live one, and skips the reorder and
+reuse shortcuts that publish none. A table rebuilt to the accepted content stays the accepted table and asks for
+nothing, and retained host topology is certified only for the accepted table. Without the request, replacing a Text
+with an equal one in one frame changed only the transform-index lane, the display list stayed `unchanged`, and the
+renderer kept the disposed Text's row hidden and ignored the new Text.
 Each traversed Text reports only its own current Scene. When that Scene and the renderer-owned draw object are unchanged,
 that individual observation returns without allocating or scanning sibling Text instances. Root traversal still
 authenticates active membership, including raw ancestor removal/reparenting, and reconciles presentation before
