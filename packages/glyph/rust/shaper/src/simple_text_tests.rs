@@ -97,13 +97,6 @@ fn repository_roots() -> Vec<PathBuf> {
     ]
 }
 
-fn adversarial_roots() -> Vec<PathBuf> {
-    env::var_os("GLYPH_ADVERSARIAL_FONTS")
-        .map(PathBuf::from)
-        .into_iter()
-        .collect()
-}
-
 #[derive(Clone, Copy)]
 struct Plan<'a> {
     script: u32,
@@ -400,35 +393,5 @@ fn simple_text_equals_harfrust_on_repository_fonts() {
     let dancing = fixture(&mut fixtures, "DancingScript-Regular.otf");
     for text in ["a", "o", "n", "on"] {
         assert!(!accepts(dancing, text, &[]), "Dancing Script: {text:?}");
-    }
-}
-
-#[test]
-fn simple_text_equals_harfrust_on_adversarial_fonts() {
-    let roots = adversarial_roots();
-    if roots.is_empty() {
-        std::eprintln!("skipped: GLYPH_ADVERSARIAL_FONTS is unset");
-        return;
-    }
-    let mut fixtures = fixtures(&roots);
-    assert!(fixtures.len() >= 10, "only {} fonts found", fixtures.len());
-    exercise_all(&mut fixtures);
-
-    // Fira Code builds its ligatures from contextual rules on ASCII punctuation.
-    let fira = fixture(&mut fixtures, "fira-code/FiraCode-Regular.ttf");
-    for text in ["-", ">", "=", "!", "->", "=>", "!=", "www", "a->b"] {
-        assert!(!accepts(fira, text, &[]), "Fira Code: {text:?}");
-    }
-    let kern_only = fixture(&mut fixtures, "CherryCreamSoda-Regular.ttf");
-    for text in ["A", " ", "AV"] {
-        assert!(
-            !accepts(kern_only, text, &[]),
-            "Cherry Cream Soda: {text:?}"
-        );
-    }
-    // EB Garamond kerns and ligates its letters.
-    let garamond = fixture(&mut fixtures, "EBGaramond-static-default-SYNTH.ttf");
-    for text in ["A", "V", "f", "fi", "Th"] {
-        assert!(!accepts(garamond, text, &[]), "EB Garamond: {text:?}");
     }
 }

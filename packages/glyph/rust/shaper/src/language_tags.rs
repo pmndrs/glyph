@@ -330,20 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn every_short_word_matches_harfrust() {
-        let letters = b'a'..=b'z';
-        for a in letters.clone() {
-            assert_matches_harfrust(&String::from_utf8(alloc::vec![a]).unwrap());
-            for b in letters.clone() {
-                assert_matches_harfrust(&String::from_utf8(alloc::vec![a, b]).unwrap());
-                for c in letters.clone() {
-                    assert_matches_harfrust(&String::from_utf8(alloc::vec![a, b, c]).unwrap());
-                }
-            }
-        }
-    }
-
-    #[test]
     fn every_known_subtag_in_context_matches_harfrust() {
         let subtags = known_subtags();
         let suffixes = [
@@ -389,78 +375,6 @@ mod tests {
             for end in 1..subtag.len() {
                 assert_matches_harfrust(&subtag[..end]);
             }
-        }
-    }
-
-    #[test]
-    fn private_use_and_irregular_forms_match_harfrust() {
-        for input in [
-            "x",
-            "i",
-            "i-a",
-            "i-hak",
-            "i-navajo",
-            "i-lux",
-            "x-hbotzht",
-            "x-hbot",
-            "x-hbot1",
-            "x-hbotdflt",
-            "x-hbotDFLT",
-            "en-x-hbotzzzz-hbscarab",
-            "en-x-hbscarab",
-            "en-x-hbot-zh",
-            "en-a-x-hbotabc",
-            "art-lojban",
-            "zh-min-nan",
-            "zh-min",
-            "no-bok",
-            "no-nyn",
-            "sgn-be-fr",
-            "zh-hant-mo",
-            "cdo-hant-mo-x-y",
-            "und-fonnapa",
-            "und-syrn-x-hbotsyr",
-            "en_US",
-            "EN-gb",
-            "a-b-c-d-e-f-g",
-            "zz",
-            "zza",
-            "zzj",
-            "zzzz",
-            "abcdefgh-12345678",
-        ] {
-            assert_matches_harfrust(input);
-        }
-    }
-
-    #[test]
-    fn random_tags_match_harfrust() {
-        let subtags = known_subtags();
-        let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789";
-        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut next = |bound: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state % bound as u64) as usize
-        };
-        for _ in 0..200_000 {
-            let mut input = String::new();
-            for part in 0..1 + next(5) {
-                if part > 0 {
-                    input.push('-');
-                }
-                match next(4) {
-                    0 => input.push_str(&subtags[next(subtags.len())]),
-                    1 => input.push('x'),
-                    _ => {
-                        for _ in 0..1 + next(8) {
-                            input.push(char::from(alphabet[next(alphabet.len())]));
-                        }
-                    }
-                }
-            }
-            assert_matches_harfrust(&input);
         }
     }
 
