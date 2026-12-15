@@ -1,5 +1,3 @@
-import { float32Bits, float32UlpDistance } from '../../scripts/support/placement-representation-lab.mjs';
-
 // This decomposes already-published f32 values across observable spans; it cannot prove a future f64 split.
 export function summarizeRealCorpusPlacement(layout) {
   const slices = observableSlices(layout);
@@ -121,4 +119,21 @@ function minimum(values) {
 
 function maximum(values) {
   return values.length === 0 ? 0 : values.reduce((result, value) => Math.max(result, value), -Infinity);
+}
+
+const FLOAT32_BITS = new DataView(new ArrayBuffer(4));
+
+function float32Bits(value) {
+  FLOAT32_BITS.setFloat32(0, value, false);
+  return FLOAT32_BITS.getUint32(0, false);
+}
+
+function float32UlpDistance(left, right) {
+  return Math.abs(orderedFloat32Bits(left) - orderedFloat32Bits(right));
+}
+
+function orderedFloat32Bits(value) {
+  const bits = float32Bits(value);
+  const magnitude = bits & 0x7fff_ffff;
+  return bits >>> 31 === 0 ? 0x8000_0000 + magnitude : 0x8000_0000 - magnitude;
 }
