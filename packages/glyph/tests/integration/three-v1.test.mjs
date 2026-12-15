@@ -556,9 +556,9 @@ test('one Three root binds one Scene and exposes its semantic name to material f
 
 /**
  * What each draw of a root states to Three and what its material reads for each record: the mesh's own flags, and
- * the records whose text casts or receives. An indexed draw reads its texts' flags from the transform table, where
- * they take the fourth component of the first column of each transform's matrix; a direct draw places one text, whose
- * flags its mesh states.
+ * the records whose text casts. An indexed draw reads its texts' flags from the transform table, where they take the
+ * fourth component of the first column of each transform's matrix; a direct draw places one text, whose flags its mesh
+ * states. Receiving is the mesh's alone.
  */
 function shadowStates(scene) {
   return rootDraws(scene).map((draw) => {
@@ -567,13 +567,10 @@ function shadowStates(scene) {
     const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
     const indices = draw.geometry.getAttribute(glyphAttribute(threeSystemBuffers.transformIndex.id));
     let casting = 0;
-    let receiving = 0;
     for (let record = start; record < start + count; record += 1) {
-      const text = table === undefined ? 0 : table.getW(indices.getX(record) * 4);
-      casting += table === undefined ? Number(draw.castShadow) : text & 1;
-      receiving += table === undefined ? Number(draw.receiveShadow) : (text >> 1) & 1;
+      casting += table === undefined ? Number(draw.castShadow) : table.getW(indices.getX(record) * 4) & 1;
     }
-    return { cast: draw.castShadow, receive: draw.receiveShadow, records: count, casting, receiving };
+    return { cast: draw.castShadow, receive: draw.receiveShadow, records: count, casting };
   });
 }
 
@@ -596,7 +593,7 @@ test('shadow flags never decide a draw: interleaved casters and receivers keep t
     for (const label of labels) label.dispose();
     for (const font of fonts) font.dispose();
   });
-  const plain = { cast: false, receive: false, records: 20, casting: 0, receiving: 0 };
+  const plain = { cast: false, receive: false, records: 20, casting: 0 };
   const state = (set) => {
     for (const [index, label] of labels.entries()) {
       label.castShadow = set.cast?.(index) ?? false;
@@ -634,21 +631,21 @@ test('shadow flags never decide a draw: interleaved casters and receivers keep t
       ],
       'every text casting',
     );
-    const everyOtherReceives = { ...plain, receive: true, receiving: 10 };
+    const receives = { ...plain, receive: true };
     assert.deepEqual(
       state({ receive: (index) => index % 2 === 0 }),
-      [everyOtherReceives, everyOtherReceives],
-      'every other text receiving leaves each format one draw, lit through shadow maps for those ten records alone',
+      [receives, receives],
+      'every other text receiving leaves each format one draw, which receives as a whole',
     );
     assert.deepEqual(
       state({ receive: (index) => index === 19 }),
-      [plain, { ...plain, receive: true, receiving: 2 }],
+      [plain, receives],
       'one receiver among many compiles shadow sampling into its own draw and no other',
     );
     assert.deepEqual(
       state({ cast: (index) => index % 2 === 1, receive: (index) => index % 4 < 2 }),
       [
-        { cast: true, receive: true, records: 20, casting: 10, receiving: 20 },
+        { cast: true, receive: true, records: 20, casting: 10 },
         { ...plain, cast: true, casting: 10 },
       ],
       'the two flags are independent: all four combinations share the draws',
@@ -674,7 +671,7 @@ test('castShadow and receiveShadow on a TextGroup add to the texts it encloses',
     outer.dispose();
     font.dispose();
   });
-  const plain = { cast: false, receive: false, records: 10, casting: 0, receiving: 0 };
+  const plain = { cast: false, receive: false, records: 10, casting: 0 };
   const states = () => {
     scene.updateMatrixWorld(true);
     return shadowStates(scene);
@@ -692,14 +689,14 @@ test('castShadow and receiveShadow on a TextGroup add to the texts it encloses',
   inner.receiveShadow = true;
   assert.deepEqual(
     states(),
-    [{ cast: true, receive: true, records: 10, casting: 9, receiving: 4 }],
+    [{ cast: true, receive: true, records: 10, casting: 9 }],
     'a nested TextGroup receives for the text it encloses',
   );
   outer.remove(inner);
   scene.add(inner);
   assert.deepEqual(
     states(),
-    [{ cast: true, receive: true, records: 10, casting: 5, receiving: 4 }],
+    [{ cast: true, receive: true, records: 10, casting: 5 }],
     'a text moved out of a casting group stops casting and keeps what its own group states',
   );
   outer.castShadow = false;

@@ -23,7 +23,7 @@ import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeBufferBinding, ThreeResolvedMaterialBinding, ThreeResolvedResourceBinding } from '../schema.js';
 import type { RetainedBuffer, ThreeBufferBindingId } from './host-buffer.js';
 import { resourceGroup, textureArrayResource } from './portable-resource.js';
-import { CAST_SHADOW, RECEIVE_SHADOW } from './shadow-flags.js';
+import { CAST_SHADOW } from './shadow-flags.js';
 import type {
   MaterialRealization,
   MaterialStorageNode,
@@ -352,7 +352,7 @@ export class ThreeMaterialRealizer {
     if (selection?.material === undefined) {
       registerMsdfEffectVariants(material, (effects) => {
         const variant = graph(effects);
-        return shadowByText(castInk(coverageMaterial(variant.shader, variant.position), variant.ink), shadows);
+        return castByText(castInk(coverageMaterial(variant.shader, variant.position), variant.ink), shadows);
       });
     }
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -484,7 +484,7 @@ export class ThreeMaterialRealizer {
         transformPosition: (position) => place(position.add(TSL.vec3(placementOffset, 0))),
       }),
     );
-    shadowByText(material, shadows);
+    castByText(material, shadows);
     this.#retain(key, material, resource, materialBuffers(required, transform), transform.kind);
     return material;
   }
@@ -694,7 +694,7 @@ export class ThreeMaterialRealizer {
   ): THREE.NodeMaterial {
     const factory = selection?.material;
     if (factory === undefined) {
-      return this.#own(shadowByText(castInk(context.createDefaultMaterial(), nodes.ink), nodes.shadows));
+      return this.#own(castByText(castInk(context.createDefaultMaterial(), nodes.ink), nodes.shadows));
     }
     const positions = {
       paragraphPosition: stageNode(nodes.paragraph, 'vec3'),
@@ -727,7 +727,7 @@ export class ThreeMaterialRealizer {
       const drawn = material.opacityNode as THREE.Node<'float'> | null;
       castInk(material, nodes.ink, drawn ?? undefined);
     }
-    return shadowByText(material, nodes.shadows);
+    return castByText(material, nodes.shadows);
   }
 
   #root(selection: MaterialSelection): ThreeRootContext {
@@ -1049,32 +1049,22 @@ function castInk<Material extends THREE.NodeMaterial>(
 }
 
 /**
- * Limits what a draw shared by several texts casts and receives to the glyphs of the texts that state it. Three
- * decides both per mesh: it draws a mesh into a shadow map when the mesh casts (or, under a variance map, receives),
- * and compiles shadow sampling into a lit material for a mesh that receives. The mesh carries the union of its texts'
- * flags, so the shadow mask keeps a glyph only when its own text is one Three would have drawn, and the shadow a lit
- * material receives is left at one for a glyph whose text does not receive. Neither node is compiled by a pass that
- * does not use it, so a scene without shadows compiles the programs it compiled before.
+ * Limits what a draw shared by several texts casts to the glyphs of the texts that cast. Three draws a mesh into a
+ * shadow map by the mesh's own flags, and the mesh carries the union of its texts' flags, so the shadow mask keeps a
+ * glyph only when its own text casts. Receiving stays the mesh's: every glyph of a draw that holds a receiving text is
+ * shaded. The node is compiled only by a shadow pass, so a scene without shadows compiles the programs it did before.
  */
-function shadowByText<Material extends THREE.NodeMaterial>(
+function castByText<Material extends THREE.NodeMaterial>(
   material: Material,
   shadows: THREE.Node<'uint'> | undefined,
 ): Material {
   if (shadows === undefined) return material;
-  const drawnIntoMaps = TSL.uniform(CAST_SHADOW, 'uint').onRenderUpdate(({ renderer }) =>
-    renderer?.shadowMap.type === THREE.VSMShadowMap ? CAST_SHADOW | RECEIVE_SHADOW : CAST_SHADOW,
+  const casts = perGlyph(TSL.select(shadows.bitAnd(TSL.uint(CAST_SHADOW)).notEqual(TSL.uint(0)), 1, 0)).greaterThan(
+    0.5,
   );
-  const casts = perGlyph(TSL.select(shadows.bitAnd(drawnIntoMaps).notEqual(TSL.uint(0)), 1, 0)).greaterThan(0.5);
   // Upstream types both masks as unparameterized nodes; Three discards on their negation, as booleans.
   const mask = (material.maskShadowNode ?? material.maskNode) as THREE.Node<'bool'> | null;
   material.maskShadowNode = mask === null ? casts : mask.and(casts);
-  const receives = perGlyph(TSL.select(shadows.bitAnd(TSL.uint(RECEIVE_SHADOW)).notEqual(TSL.uint(0)), 1, 0));
-  // Upstream types the hook as taking nothing. Three calls it with the light's shadow factor: a float, or a color
-  // under transmitted shadows, which `mix` blends by component just the same.
-  type ReceivedShadow = (shadow: THREE.Node<'float'>) => THREE.Node<'float'>;
-  const received = material.receivedShadowNode as ReceivedShadow | null;
-  const receiveByText: ReceivedShadow = (shadow) => TSL.mix(1, received === null ? shadow : received(shadow), receives);
-  material.receivedShadowNode = receiveByText as unknown as () => THREE.Node;
   return material;
 }
 

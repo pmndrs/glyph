@@ -286,9 +286,9 @@ export class ThreeCommandBufferRenderer implements GlyphRenderer<ThreeBindings, 
 
   /**
    * Gives each indexed draw the union of the shadow flags of the texts whose records it holds: Three draws a mesh into
-   * a shadow map, and compiles shadow sampling into its lit material, by the mesh's own flags, and the material then
-   * casts and receives per glyph. One pass over the draws' transform indices, run when a flag or the records change
-   * and never while the owner states no flag.
+   * a shadow map, and compiles shadow sampling into its lit material, by the mesh's own flags. The material then casts
+   * per glyph, while every glyph of the draw receives. One pass over the draws' transform indices, run when a flag or
+   * the records change and never while the owner states no flag.
    */
   #uniteIndexedShadows(): void {
     const table = this.#transformAttribute.array as Float32Array;

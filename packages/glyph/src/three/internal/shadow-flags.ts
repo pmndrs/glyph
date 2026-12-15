@@ -2,8 +2,8 @@ import type * as THREE from 'three/webgpu';
 
 /** The text casts into shadow maps. */
 export const CAST_SHADOW = 1;
-/** The text is lit through shadow maps, when its material is lit at all. */
-export const RECEIVE_SHADOW = 2;
+/** The text is lit through shadow maps, when its material is lit at all; a draw receives when any of its texts does. */
+const RECEIVE_SHADOW = 2;
 /** Both flags: the most a draw can state. */
 export const ALL_SHADOW_FLAGS = 3;
 
