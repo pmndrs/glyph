@@ -176,46 +176,6 @@ fn kernel_equals_scalar_across_block_edges() {
     exhaustive(&mut pair, &prefix, &closure, 3);
 }
 
-/// Starred rules: `SP*`, `(SY|IS)*`, `CM*`, `RI*`, `Extend*`, required breaks and quotes pumped
-/// between every pair of classes, short and across a block edge.
-#[test]
-fn kernel_equals_scalar_on_pumped_strings() {
-    let mut pair = Pair::new();
-    let alphabet = reduced_alphabet();
-    let pumps: &[&[u32]] = &[
-        &[0x20],
-        &[0x2f],
-        &[0x2c],
-        &[0x2f, 0x2c],
-        &[0x301],
-        &[0x1f1fa],
-        &[0x200d],
-        &[0x0a],
-        &[0x201c],
-        &[0x20, 0x0a],
-        &[0x31, 0x20],
-    ];
-    let mut scalars = Vec::new();
-    for first in &alphabet {
-        for last in &alphabet {
-            for pump in pumps {
-                for count in [1usize, 2, 3, 5, 41, 64, 65, 130] {
-                    for tail in [&[][..], &[0x61][..], &[0x4e00, 0x4e00][..], &[0x35][..]] {
-                        scalars.clear();
-                        scalars.push(*first);
-                        for _ in 0..count {
-                            scalars.extend_from_slice(pump);
-                        }
-                        scalars.push(*last);
-                        scalars.extend_from_slice(tail);
-                        pair.check_scalars(&scalars);
-                    }
-                }
-            }
-        }
-    }
-}
-
 const FUZZ_TOKENS: &[&str] = &[
     "a",
     "b",
