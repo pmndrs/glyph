@@ -591,6 +591,9 @@ jobs:
           pnpm scripts run benchmark:workflow-check
           pnpm scripts run benchmark:release-comparison-check
 
+      - name: Run benchmark script tests
+        run: pnpm scripts run benchmark:script-tests
+
       - name: Run browser conformance suite
         run: |
           mkdir -p benches/.cache
