@@ -1,3 +1,17 @@
+---
+type: Plan
+title: 'Wire needs from the renderer lane'
+description: 'Proposed render-plan fields (per-span effect mask, engine-owned atlas residency records) that would replace JavaScript scans the MSDF renderer performs at commit.'
+status: draft
+sources:
+  - id: msdf-draws
+    resource: ../../../packages/glyph/src/three/internal/msdf-draws.ts
+    title: MSDF draw-span assembly
+generated:
+  by: process:render-reference-move
+  at: '2026-11-21T06:41:37Z'
+---
+
 # Wire needs from the renderer lane
 
 Two things the renderer does today by scanning instance lanes in JavaScript at commit
