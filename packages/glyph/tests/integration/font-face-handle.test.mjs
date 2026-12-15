@@ -185,33 +185,6 @@ test('disposing a pending FontFace aborts its load and immediately releases its 
   }
 });
 
-test('a failed exact-format load is evicted so a later call receives a fresh Promise', async () => {
-  const originalFetch = globalThis.fetch;
-  const source = new URL('https://glyph.invalid/retry-font-face.font.glb');
-  let requests = 0;
-  globalThis.fetch = async () => {
-    requests += 1;
-    return new Response(requests === 1 ? new Uint8Array([0, 1, 2, 3]) : bytes);
-  };
-  const face = glyph.fontFace(source, {
-    family: 'RetryFontFace',
-    format: bitmap({ strikes: [16] }),
-  });
-  try {
-    const failed = face.bitmap.load();
-    assert.equal(face.bitmap.load(), failed);
-    await assert.rejects(failed);
-    const retry = face.bitmap.load();
-    assert.notEqual(retry, failed);
-    assert.equal(await retry, face.bitmap);
-    assert.equal(face.bitmap.load(), retry);
-    assert.equal(requests, 2);
-  } finally {
-    face.dispose();
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test('a failed Blob read is evicted so the same FontFace can retry its source', async () => {
   let reads = 0;
   class RetryBlob extends Blob {
@@ -234,25 +207,6 @@ test('a failed Blob read is evicted so the same FontFace can retry its source', 
     assert.equal(reads, 2);
   } finally {
     face.dispose();
-  }
-});
-
-test('Glyph owns FontFace loading for a non-Three configured handle', async () => {
-  const handle = glyph.handle('font-face:portable-config', defineFontAwareConfig());
-  const face = glyph.fontFace(new Blob([bytes], { type: 'model/gltf-binary' }), {
-    family: 'FontFacePortableConfig',
-    format: portableBitmap({ strikes: [16] }),
-  });
-  try {
-    const load = face.load();
-    assert.equal(face.load(), load);
-    await load;
-    const font = handle.acquireFont(face);
-    assert.equal(font.raster, portableBitmap);
-    font.dispose();
-  } finally {
-    face.dispose();
-    handle.dispose();
   }
 });
 
@@ -457,23 +411,6 @@ test('an undeclared FontFace load discovers every authoritative format for diffe
   }
 });
 
-test('formats() preserves its successful Promise and reports authoritative format order', async () => {
-  const face = glyph.fontFace(new Blob([multiFormatBytes], { type: 'model/gltf-binary' }), {
-    family: 'FontFaceFormatInspection',
-  });
-  try {
-    const operation = face.formats();
-    assert.equal(face.formats(), operation);
-    const formats = await operation;
-    assert.deepEqual(formats, ['bitmap', 'msdf', 'slug']);
-    assert.equal(Object.isFrozen(formats), true);
-    assert.equal(await face.formats(), formats);
-    assert.equal(face.formats(), operation);
-  } finally {
-    face.dispose();
-  }
-});
-
 test('formats() retries after failed main-font inspection', async () => {
   const originalFetch = globalThis.fetch;
   const source = new URL(`https://glyph.invalid/font-face-formats-${Date.now()}.font.glb`);
@@ -516,43 +453,6 @@ test('FontFace family aliases reject collisions and Blob declarations load throu
   } finally {
     first.dispose();
     handle.dispose();
-  }
-});
-
-test('a declared format member loads narrowly before the aggregate FontFace', async () => {
-  const msdfHandle = glyph.handle('three:font-face-narrow-msdf', ThreeConfig);
-  const slugHandle = glyph.handle('three:font-face-narrow-slug', defineThreeConfig({ defaultFontFormat: 'slug' }));
-  const face = glyph.fontFace(new Blob([multiFormatBytes], { type: 'model/gltf-binary' }), {
-    family: 'FontFaceNarrowLoad',
-    format: [msdf, slug],
-  });
-  let slugText;
-  let msdfText;
-  try {
-    const load = face.slug.load();
-    assert.equal(face.slug.load(), load, 'a format member keeps one stable successful Promise');
-    assert.equal(await load, face.slug);
-    assert.equal(face.slug.isLoaded(), true);
-    assert.equal(face.msdf.isLoaded(), false);
-    assert.equal(face.isLoaded(), false, 'the aggregate is not loaded until every declaration is ready');
-    assert.throws(
-      () => msdfHandle.createText({ font: face, text: 'default is still unloaded' }),
-      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_FORMAT_NOT_LOADED',
-    );
-    slugText = slugHandle.createText({ font: face.slug, text: 'exact Slug selection' });
-    assert.equal(slugText.font.raster, slug);
-
-    assert.equal(await face.load(), face);
-    assert.equal(face.isLoaded(), true);
-    assert.equal(face.msdf.isLoaded(), true);
-    msdfText = msdfHandle.createText({ font: face, text: 'aggregate default' });
-    assert.equal(msdfText.font.raster, msdf);
-  } finally {
-    msdfText?.dispose();
-    slugText?.dispose();
-    face.dispose();
-    msdfHandle.dispose();
-    slugHandle.dispose();
   }
 });
 

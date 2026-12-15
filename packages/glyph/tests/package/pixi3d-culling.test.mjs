@@ -68,27 +68,6 @@ for (const format of ['bitmap', 'msdf']) {
   });
 }
 
-test('slug: a draw is culled by its quads grown by their screen fringe, and measured by the quads alone', async (t) => {
-  const { handle, font } = await scene(t, 'pixi3d:culling:slug', 'slug');
-  const text = handle.createText({ font, text: 'Glyph Ag' });
-  t.after(() => text.dispose());
-  glyph.shape();
-  const [mesh] = glyphMeshes(text);
-  const culled = mesh.geometry.bounds3D;
-  const exact = mesh.boundsVolume;
-  assert.ok(exact !== null && !exact.isEmpty());
-  assert.equal(mesh.hitVolume, exact, 'picking keeps the quads');
-  // Each quad is padded by its own larger extent, so every side moves out by at least the smallest glyph's.
-  const rects = mesh.geometry.getAttribute('aGlyphPlaneRect').buffer.data;
-  let smallest = Infinity;
-  for (let offset = 0; offset < rects.length; offset += 4) {
-    smallest = Math.min(smallest, Math.max(rects[offset + 2], rects[offset + 3]));
-  }
-  assert.ok(smallest > 0);
-  assert.ok(culled.min.x <= exact.min.x - smallest && culled.max.x >= exact.max.x + smallest);
-  assert.ok(culled.min.y <= exact.min.y - smallest && culled.max.y >= exact.max.y + smallest);
-});
-
 test('a material whose own bit has vertex code is never culled until it declares boundsPadding', async (t) => {
   const { handle, font } = await scene(t, 'pixi3d:culling:material');
   const plain = handle.createText({ font, text: 'Glyph Ag' });

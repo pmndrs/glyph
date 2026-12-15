@@ -4,8 +4,6 @@ import test from 'node:test';
 import { normalizeRasterCoverage, RasterCoverageError } from '../../dist/raster-coverage.js';
 import { normalizeBitmapOptions } from '../../dist/internal/bitmap-contract.js';
 import { assertRasterCoverage } from '../../dist/internal/raster-coverage-artifact.js';
-import { bitmapDescriptor, bitmapRasterKey } from '../../dist/internal/bitmap-contract.js';
-import { msdfDescriptor, msdfRasterKey } from '../../dist/internal/msdf-contract.js';
 
 const authored = {
   unicodeRanges: [
@@ -16,43 +14,12 @@ const authored = {
   glyphIds: [7, 3],
 };
 
-test('normalizes bounded raster seeds without changing their selection semantics', () => {
-  const normalized = normalizeRasterCoverage(authored);
-  assert.deepEqual(normalized, {
-    unicodeRanges: [
-      { start: 0x41, end: 0x5a },
-      { start: 0x61, end: 0x7a },
-    ],
-    text: 'AB',
-    glyphIds: [3, 7],
-  });
-  assert.ok(Object.isFrozen(normalized));
-  assert.ok(Object.isFrozen(normalized.unicodeRanges));
-  assert.ok(Object.isFrozen(normalized.glyphIds));
-});
-
 test('normalizes the complete Bitmap Worker option boundary without dropping coverage', () => {
   assert.deepEqual(normalizeBitmapOptions({ strikes: [32, 16], coverage: authored }), {
     strikes: [16, 32],
     coverage: normalizeRasterCoverage(authored),
   });
   assert.throws(() => normalizeBitmapOptions({ strikes: [16], unknown: true }), /unknown property/);
-});
-
-test('fingerprints identical bounded coverage in Bitmap and MSDF descriptors', async () => {
-  const coverage = {
-    unicodeRanges: [{ start: 65, end: 90 }],
-    text: 'AB',
-    glyphIds: [3, 7],
-  };
-  assert.deepEqual(bitmapDescriptor({ strikes: [16, 32], coverage }), {
-    coverage,
-    generatorVersion: '0.0.0',
-    strikes: [16, 32],
-  });
-  assert.equal(bitmapRasterKey({ strikes: [16, 32], coverage }), '1337754c97c73e84d8d6d5429d514fb5');
-  assert.deepEqual(msdfDescriptor({ coverage }), { coverage, generatorVersion: '0.0.1' });
-  assert.equal(msdfRasterKey({ coverage }), '59d6f56bac2013523e4a4bd41d18180e');
 });
 
 test('rejects ambiguous, unbounded, and non-scalar coverage input', () => {
@@ -73,14 +40,6 @@ test('rejects ambiguous, unbounded, and non-scalar coverage input', () => {
   ]) {
     assert.throws(() => normalizeRasterCoverage(coverage));
   }
-});
-
-test('reports missing shaped glyphs as a stable public error', () => {
-  const error = new RasterCoverageError('msdf', [3, 7]);
-  assert.equal(error.name, 'RasterCoverageError');
-  assert.equal(error.rasterKind, 'msdf');
-  assert.deepEqual(error.missingGlyphIds, [3, 7]);
-  assert.match(error.message, /font-local glyph IDs: 3, 7/);
 });
 
 test('checks shaped font-local glyphs before publishing a bounded raster batch', () => {

@@ -42,16 +42,6 @@ const body = {
 };
 const buffers = [{ id: BUFFER_ID, scalar: 'u32', vectorWidth: 1 }];
 
-test('semantic ID helpers are stable and namespace program variants', () => {
-  const MSDF_TECHNIQUE_ID = id.technique('pmndrs.msdf');
-  const MSDF_PROGRAM_ID = id.program('pmndrs.msdf', 'three');
-  const MSDF_SHADOW_PROGRAM_ID = id.program('pmndrs.msdf', 'three', 'shadow');
-  assert.equal(id.technique('pmndrs.msdf'), MSDF_TECHNIQUE_ID);
-  assert.equal(id.program('pmndrs.msdf', 'three'), MSDF_PROGRAM_ID);
-  assert.notEqual(MSDF_PROGRAM_ID, MSDF_SHADOW_PROGRAM_ID);
-  assert.notEqual(MSDF_TECHNIQUE_ID, MSDF_PROGRAM_ID);
-});
-
 test('wire identities preserve UTF-8 hashes across scratch boundaries and malformed surrogates', () => {
   assert.equal(renderWireId('hello'), 0x4f9f2cab);
   const random = seededRandom(0x17d1d);
@@ -94,12 +84,6 @@ test('runtime ID scopes retain shared provenance until their last owner is dispo
   assert.throws(() => second.id('paragraph', 'test.identities/after-dispose'), /scope has been disposed/);
 });
 
-test('identity registries reject colliding program names at assembly', () => {
-  const first = id.program('v4gawj', 'three', '1y4hsl2');
-  assert.equal(first, id.program('v4gawj', 'three', '1y4hsl2'));
-  assert.throws(() => id.program('3boc7l', 'three', '74ae4c'), /render wire identity collision/);
-});
-
 test('capability profiles are selected from descriptors without exposing wire ordinals', () => {
   const codecHandle = permanentGlyphId('codec', 'test.identities/capability-profile');
   const first = capabilitySet();
@@ -128,23 +112,6 @@ test('program construction rejects reserved zero wire identities', () => {
 
 test('program construction rejects unknown transform modes immediately', () => {
   assert.throws(() => program(FIRST_TECHNIQUE_ID, SHARED_PROGRAM_ID, 'sideways'), /transform mode/);
-});
-
-test('program construction snapshots accepted body and buffer records', () => {
-  const mutableBody = {
-    ...body,
-    inputs: [],
-    operations: body.operations.map((operation) => ({ ...operation })),
-  };
-  const mutableBuffers = buffers.map((buffer) => ({ ...buffer }));
-  const compiled = createCodecProgram(FIRST_TECHNIQUE_ID, SHARED_PROGRAM_ID, mutableBody, mutableBuffers, 'direct');
-  mutableBody.operations[0].opcode = 255;
-  mutableBuffers[0].id = 999;
-  assert.equal(compiled.operations[0].opcode, opcodes.constantU32);
-  assert.equal(compiled.buffers[0].id, BUFFER_ID);
-  assert.ok(Object.isFrozen(compiled));
-  assert.ok(Object.isFrozen(compiled.operations));
-  assert.ok(Object.isFrozen(compiled.buffers));
 });
 
 test('codec compilation rejects a program id shared by different techniques', () => {

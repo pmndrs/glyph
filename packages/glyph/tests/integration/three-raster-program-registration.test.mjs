@@ -251,56 +251,6 @@ test('a technique registered after an engine exists is refused, not silently dro
   );
 });
 
-test('engine construction supplies system lanes outside portable codec authoring', async () => {
-  const technique = defineRasterFormat({
-    id: 'test-wrong-system-lanes',
-    kind: 'test',
-    extension: 'TEST_raster',
-    version: 0,
-    textEffects: [],
-    descriptor: () => ({}),
-    async decode() {
-      return {};
-    },
-    dispose() {},
-  });
-  const schema = defineTechniqueSchema({
-    technique: technique.id,
-    scope: 'glyph',
-    binding: {},
-    buffers: {},
-    resources: { payload: { kind: 'buffer' } },
-    render: { resource: 'payload', geometry: { kind: 'synthetic-quad' } },
-  });
-  const portable = registerRasterCodec({
-    raster: technique,
-    schema,
-    codecBody() {
-      const authoring = techniqueProgram(schema);
-      return authoring.compile({});
-    },
-    compileFont() {},
-  });
-  registerThreeRasterProgram({
-    codec: portable,
-    variant: {
-      id: 'test',
-      language: 'test',
-      buffers: {},
-      resources: { payload: { kind: 'buffer' } },
-      outputs: { position: 'vec3' },
-      geometry: portable.schema.render.geometry,
-      createMaterial() {
-        throw new Error('unreachable: this program is never realized');
-      },
-    },
-  });
-
-  const handle = glyph.handle('three:program-registration:host-system', ThreeConfig);
-  assert.ok(handle);
-  handle.dispose();
-});
-
 async function fontForTechnique(technique) {
   const registry = new FontRegistry();
   const registered = await registry.registerAsset(

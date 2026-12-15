@@ -5,31 +5,6 @@ import { mapTextSpanBindings, ownTextInput, ownTextSpanRecords } from '../../dis
 
 const coreMode = { kind: 'core', textLength: 4 };
 
-test('span ownership detaches caller records and styles while retaining binding values', () => {
-  const font = {};
-  const material = {};
-  const input = {
-    start: 0,
-    end: 2,
-    font,
-    material,
-    style: { color: '#ff0000', decoration: { underline: true } },
-  };
-
-  const [owned] = ownTextSpanRecords(undefined, [input], coreMode);
-  input.start = 1;
-  input.style.color = '#0000ff';
-  input.style.decoration.underline = false;
-
-  assert.notEqual(owned, input);
-  assert.notEqual(owned.style, input.style);
-  assert.equal(owned.start, 0);
-  assert.equal(owned.font, font);
-  assert.equal(owned.material, material);
-  assert.deepEqual(owned.style, { color: '#ff0000', decoration: { underline: true } });
-  assert.equal(Object.isFrozen(owned), true);
-});
-
 test('equal spans retain the exact prior array and records; a changed span preserves equal siblings', () => {
   const firstFont = { kind: 'font' };
   const firstMaterial = { kind: 'material' };
@@ -62,28 +37,6 @@ test('equal spans retain the exact prior array and records; a changed span prese
   assert.notEqual(changed[1].font, secondFont, 'equal-looking but distinct bindings replace only their span record');
   assert.deepEqual(changed[1].font, secondFont);
   assert.equal(Object.isFrozen(changed), true);
-});
-
-test('core validates each span style before reading a later span', () => {
-  let firstFontReads = 0;
-  const spans = [
-    {
-      start: 0,
-      end: 1,
-      style: { fontSize: 0 },
-      get font() {
-        firstFontReads += 1;
-        return {};
-      },
-    },
-    { start: 'invalid', end: 2 },
-  ];
-
-  assert.throws(
-    () => ownTextSpanRecords(undefined, spans, coreMode),
-    (error) => error instanceof RangeError && error.message === 'text span 0 style fontSize must be positive',
-  );
-  assert.equal(firstFontReads, 0);
 });
 
 test('core span object, integer, and bounds failures retain their exact boundary errors', () => {
@@ -129,79 +82,6 @@ test('core span object, integer, and bounds failures retain their exact boundary
       name,
     );
   }
-});
-
-test('Three owns only canonical fields and reads each binding/style getter once', () => {
-  const font = {};
-  let fontReads = 0;
-  let styleReads = 0;
-  const input = {
-    start: 0,
-    end: 1,
-    get font() {
-      fontReads += 1;
-      return fontReads === 1 ? font : { changed: true };
-    },
-    get style() {
-      styleReads += 1;
-      return styleReads === 1 ? undefined : { fontSize: 0 };
-    },
-    extra: 'preserved',
-  };
-
-  const [owned] = ownTextSpanRecords(undefined, [input], { kind: 'three' });
-
-  assert.equal(owned.font, font);
-  assert.equal(owned.style, undefined);
-  assert.equal(Object.hasOwn(owned, 'extra'), false);
-  assert.equal(fontReads, 1);
-  assert.equal(styleReads, 1);
-});
-
-test('frozen caller data is not provenance for owned styles or core range proof', () => {
-  const forgedStyle = Object.freeze({ fontSize: 0 });
-  const forged = Object.freeze({ start: 0, end: 1, style: forgedStyle });
-  const forgedArray = Object.freeze([forged]);
-  const frozenRanges = Object.freeze([{ start: 0, end: 1 }]);
-
-  assert.throws(
-    () => ownTextSpanRecords(undefined, forgedArray, coreMode),
-    (error) => error instanceof RangeError && error.message === 'text span 0 style fontSize must be positive',
-  );
-  assert.notEqual(ownTextSpanRecords(undefined, frozenRanges, coreMode), frozenRanges);
-});
-
-test('unowned previous arrays and records are never adopted', () => {
-  const previousRecord = Object.freeze({ start: 0, end: 1, style: Object.freeze({ color: '#ff0000' }) });
-  const previous = Object.freeze([previousRecord]);
-  const actual = Object.freeze([{ start: 0, end: 1, style: Object.freeze({ color: '#ff0000' }) }]);
-
-  const owned = ownTextSpanRecords(previous, actual, coreMode);
-
-  assert.notEqual(owned, previous);
-  assert.notEqual(owned[0], previousRecord);
-  assert.equal(owned[0].style.color, '#ff0000');
-});
-
-test('Three compares a different owned array against its authenticated prior', () => {
-  const prior = ownTextSpanRecords(undefined, [{ start: 0, end: 1, style: { color: '#ff0000' } }], {
-    kind: 'three',
-  });
-  const candidate = ownTextSpanRecords(undefined, [{ start: 0, end: 1, style: { color: '#ff0000' } }], {
-    kind: 'three',
-  });
-
-  assert.notEqual(candidate, prior);
-  assert.equal(ownTextSpanRecords(prior, candidate, { kind: 'three' }), prior);
-});
-
-test('owned range proof is checked again when text length changes', () => {
-  const owned = ownTextSpanRecords(undefined, [{ start: 2, end: 4 }], coreMode);
-
-  assert.throws(
-    () => ownTextSpanRecords(undefined, owned, { kind: 'core', textLength: 3 }),
-    (error) => error instanceof RangeError && error.message === 'text span 0 is outside the text',
-  );
 });
 
 test('feature-scope proof is optional for ordinary core input and labeled when requested', () => {

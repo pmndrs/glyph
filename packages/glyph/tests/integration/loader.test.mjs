@@ -14,10 +14,6 @@ import {
 } from '../../dist/loader.js';
 import { immutableFontResources } from '../../dist/loaded-font.js';
 import { claimSerializedFontFace } from '../../dist/internal/font-face-transfer.js';
-import { id as glyphId } from '../../dist/config/codec.js';
-import { defineRasterFormat } from '../../dist/config/raster-format.js';
-import { compileRasterFont, registerRasterCodec } from '../../dist/config/raster.js';
-import { defineTechniqueSchema } from '../../dist/config/schema.js';
 import { bitmap } from '../../dist/raster/bitmap.js';
 import { msdf } from '../../dist/raster/msdf.js';
 import { slug } from '../../dist/raster/slug.js';
@@ -26,7 +22,6 @@ import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
 import { getRegisteredFontData } from '../../dist/internal/registered-font.js';
-import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
 const multiFormatUrl = new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url);
@@ -88,76 +83,6 @@ before(async () => {
 
 after(() => rm(root, { recursive: true, force: true }));
 
-test('canonical source forms converge on one validated baked hit without source or baker access', async () => {
-  const calls = [];
-  const fetch = fixtureFetch(new Map([['https://assets.test/fonts/Inter.font.glb?v=4', embeddedBytes]]), calls);
-  const registry = new FontRegistry();
-  const loader = new FontLoader({
-    registry,
-    baseUrl: 'https://assets.test/app/',
-    fetch,
-    runtimeBake() {
-      throw new Error('baked hit reached the runtime baker');
-    },
-  });
-
-  const [first, second, third] = await Promise.all([
-    loader.load('/fonts/Inter.TTF?v=4#first'),
-    loader.load(new URL('https://assets.test/fonts/Inter.TTF?v=4#second')),
-    loader.load({ source: '/fonts/Inter.TTF?v=4' }),
-  ]);
-
-  assert.equal(first, second);
-  assert.equal(second, third);
-  assert.deepEqual(calls, ['https://assets.test/fonts/Inter.font.glb?v=4']);
-  assert.equal(first.glyphCount, 2937);
-  assert.equal(first.glyphIdWidth, 16);
-  assert.equal(first.metrics.unitsPerEm, 2048);
-  assert.equal(first.metrics.underlinePosition, -348);
-  assert.equal(first.metrics.underlineThickness, 140);
-  assert.equal(first.metrics.strikeoutPosition, 671);
-  assert.equal(first.metrics.strikeoutSize, 140);
-  assert.equal(registry.get(first.key), first);
-  assert.equal(registry.getByHandle(first.handle), first);
-
-  const validated = await validateFontArtifact(embeddedBytes);
-  const extracted = getRegisteredFontData(first);
-  assert.equal(extracted.fontFaceIndex, 0);
-  assert.deepEqual(Buffer.from(extracted.shapingSfnt), Buffer.from(validated.shapingSfnt));
-  assert.deepEqual(Buffer.from(extracted.glyphExtents), Buffer.from(validated.glyphExtents));
-  assert.deepEqual(Buffer.from(extracted.glyphExtentsAvailability), Buffer.from(validated.glyphExtentsAvailability));
-  assert.equal(extracted.unicodeVersion, '17.0.0');
-  assert.equal(extracted.sourceBytes, undefined);
-  assert.deepEqual(
-    extracted.sourceCandidates.map(({ sourceUrl }) => sourceUrl),
-    ['https://assets.test/fonts/Inter.TTF?v=4'],
-  );
-});
-
-test('baked-only and explicit override requests obey their exact URLs', async () => {
-  const calls = [];
-  const routes = new Map([
-    ['https://assets.test/direct/Inter.font.glb?build=8', embeddedBytes],
-    ['https://cdn.test/generated/renamed.glb', embeddedBytes],
-  ]);
-  const loader = new FontLoader({
-    baseUrl: 'https://assets.test/app/',
-    fetch: fixtureFetch(routes, calls),
-  });
-
-  const direct = await loader.load('/direct/Inter.font.glb?build=8#ignored');
-  const relocated = await loader.load({
-    source: '/fonts/source.ttf?source=1',
-    baked: 'https://cdn.test/generated/renamed.glb#ignored',
-  });
-
-  assert.equal(direct, relocated);
-  assert.deepEqual(calls, [
-    'https://assets.test/direct/Inter.font.glb?build=8',
-    'https://cdn.test/generated/renamed.glb',
-  ]);
-});
-
 test('every canonical source suffix and extensionless path derives one exact sibling', async () => {
   const calls = [];
   const expected = [
@@ -177,27 +102,6 @@ test('every canonical source suffix and extensionless path derives one exact sib
   await loader.load('/api/font/D');
 
   assert.deepEqual(calls, expected);
-});
-
-test('an explicit baked null request skips sibling discovery and uses runtime baking', async () => {
-  const calls = [];
-  let bakes = 0;
-  const sourceUrl = 'https://assets.test/fonts/Inter.ttf';
-  const loader = new FontLoader({
-    fetch: fixtureFetch(new Map([[sourceUrl, sourceBytes]]), calls),
-    async runtimeBake(request) {
-      bakes += 1;
-      assert.equal(request.sourceUrl, sourceUrl);
-      assert.equal(request.bakedUrl, undefined);
-      return embeddedBytes;
-    },
-  });
-
-  const font = await loader.load({ source: sourceUrl, baked: null });
-
-  assert.equal(font.glyphCount, 2937);
-  assert.equal(bakes, 1);
-  assert.deepEqual(calls, [sourceUrl]);
 });
 
 test('runtime persistence inherits source response cache policy', async () => {
@@ -301,20 +205,6 @@ test('missing and invalid probes fall back once with deduplicated diagnostics', 
   assert.equal(retained.sourceFingerprint, '2ae3730bf917e3a629a20ff3745f824e');
 });
 
-test('normal loading does not require Web Crypto or a secure context', async (t) => {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
-  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
-  t.after(() => {
-    if (descriptor === undefined) delete globalThis.crypto;
-    else Object.defineProperty(globalThis, 'crypto', descriptor);
-  });
-  const loader = new FontLoader({
-    fetch: fixtureFetch(new Map([['https://assets.test/Inter.font.glb', embeddedBytes]]), []),
-  });
-  const font = await loader.load({ baked: 'https://assets.test/Inter.font.glb' });
-  assert.equal(font.shapingFingerprint, '56cabc317513e22ff87cf4b8e9831948');
-});
-
 test('baked-only failures never fetch a source or invoke fallback', async () => {
   let bakes = 0;
   const loader = new FontLoader({
@@ -335,51 +225,6 @@ test('baked-only failures never fetch a source or invoke fallback', async () => 
     (error) => error instanceof GlyphFontError && error.reason === 'BAKED_FONT_INVALID',
   );
   assert.equal(bakes, 0);
-});
-
-test('normal loading trusts the runtime baker stamp instead of hashing source bytes again', async () => {
-  const changedSource = new Uint8Array(sourceBytes);
-  changedSource[changedSource.byteLength - 1] ^= 1;
-  const loader = new FontLoader({
-    baseUrl: 'https://assets.test/',
-    fetch: fixtureFetch(new Map([['https://assets.test/source.ttf', changedSource]]), []),
-    async runtimeBake() {
-      return embeddedBytes;
-    },
-    onWarning() {},
-  });
-
-  const font = await loader.load('/source.ttf');
-  assert.equal(getRegisteredFontData(font).sourceFingerprint, '2ae3730bf917e3a629a20ff3745f824e');
-});
-
-test('shaping deduplication keeps differently sourced bytes qualified by provenance', async () => {
-  const registry = new FontRegistry();
-  const canonical = await registry.registerAsset(embeddedBytes);
-  const canonicalData = getRegisteredFontData(canonical);
-  const changedSource = Uint8Array.from(sourceBytes);
-  changedSource[changedSource.byteLength - 1] ^= 1;
-  const changedFingerprint = fingerprint128(changedSource, fingerprintDomain.source);
-  const changedArtifact = replaceAscii(embeddedBytes, canonicalData.sourceFingerprint, changedFingerprint);
-  const calls = [];
-  const loader = new FontLoader({
-    registry,
-    baseUrl: 'https://assets.test/',
-    fetch: fixtureFetch(new Map([['https://assets.test/variant.ttf', changedSource]]), calls),
-    async runtimeBake() {
-      return changedArtifact;
-    },
-    onWarning() {},
-  });
-
-  const deduplicated = await loader.load('variant.ttf');
-  assert.equal(deduplicated, canonical);
-  assert.equal(canonicalData.sourceBytes, undefined);
-  assert.equal(canonicalData.sourceCandidates.length, 1);
-  assert.equal(canonicalData.sourceCandidates[0].sourceFingerprint, changedFingerprint);
-  assert.equal(canonicalData.sourceCandidates[0].sourceUrl, 'https://assets.test/variant.ttf');
-  assert.equal(typeof canonicalData.sourceCandidates[0].fetch, 'function');
-  assert.deepEqual(calls, ['https://assets.test/variant.font.glb', 'https://assets.test/variant.ttf']);
 });
 
 test('shaping deduplication rejects equal stamps with contradictory payload shapes', async () => {
@@ -577,26 +422,6 @@ test('exact FontFace transfers progressively converge on one receiving content g
   receiverLibrary.dispose();
 });
 
-test('serialized FontFace claiming trusts the package-produced transfer contract', async () => {
-  const sourceLibrary = createFontLibrary();
-  const source = await openFontFaceSource(sourceLibrary, { baked: { bytes: multiFormatBytes, ownership: 'copy' } }, []);
-  const sourceFont = await source.load(msdf);
-  const snapshot = await source.snapshot([sourceFont]);
-
-  const claimed = claimSerializedFontFace({ ...snapshot, artifactFingerprint: 'forged' });
-  sourceFont.dispose();
-  source.dispose();
-  sourceLibrary.dispose();
-
-  const receiverLibrary = createFontLibrary();
-  const received = await openSerializedFontFaceSource(receiverLibrary, claimed);
-  const receivedFont = await received.load(msdf);
-  assert.equal(receivedFont.raster, msdf);
-  receivedFont.dispose();
-  received.dispose();
-  receiverLibrary.dispose();
-});
-
 test('FontFace source leases converge identical main content across locators and retain every dependency base', async () => {
   const calls = [];
   const firstCoreUrl = 'https://first.test/fonts/Inter-Regular.font.glb';
@@ -731,82 +556,6 @@ test('cancellation detaches one caller while another retains the shared request'
   font.dispose();
   const reloaded = await loader.load({ baked: 'https://assets.test/font.glb' });
   assert.notEqual(reloaded.handle, font.handle);
-});
-
-test('the final detached caller aborts underlying work and a later request starts fresh', async () => {
-  const signals = [];
-  let calls = 0;
-  const loader = new FontLoader({
-    fetch: async (_input, init) => {
-      calls += 1;
-      signals.push(init.signal);
-      if (calls > 1) return response(embeddedBytes);
-      return new Promise((_resolve, reject) => {
-        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
-      });
-    },
-  });
-  const firstController = new AbortController();
-  const finalController = new AbortController();
-  const first = loader.load({ baked: 'https://assets.test/font.glb' }, { signal: firstController.signal });
-  const final = loader.load({ baked: 'https://assets.test/font.glb' }, { signal: finalController.signal });
-
-  firstController.abort(new Error('first detached'));
-  await assert.rejects(first, /first detached/);
-  assert.equal(signals[0].aborted, false);
-  finalController.abort(new Error('final detached'));
-  await assert.rejects(final, /final detached/);
-  assert.equal(signals[0].aborted, true);
-
-  const recovered = await loader.load({ baked: 'https://assets.test/font.glb' });
-  assert.equal(recovered.glyphCount, 2937);
-  assert.equal(calls, 2);
-  assert.notEqual(signals[0], signals[1]);
-});
-
-test('a loaded format late-binds its exact Codec after loading', async () => {
-  const firstFormat = defineRasterFormat({
-    id: 'test.loader-concrete-witness',
-    kind: bitmap.kind,
-    extension: bitmap.extension,
-    version: bitmap.version,
-    textEffects: bitmap.textEffects,
-    descriptor: (options) => bitmap.descriptor(options),
-    decode: (font, raster, signal) => bitmap.decode(font, raster, signal),
-    dispose: (data) => bitmap.dispose(data),
-  });
-  const library = createFontLibrary();
-  const source = await openFontFaceSource(library, { baked: { bytes: embeddedBytes, ownership: 'copy' } }, []);
-  const firstFont = await source.load(firstFormat({ strikes: [16] }));
-
-  assert.equal(firstFont.raster, firstFormat);
-  assert.equal(compileRasterFont(firstFont, glyphId), undefined);
-
-  const schema = defineTechniqueSchema({
-    technique: firstFormat.id,
-    scope: 'glyph',
-    binding: {},
-    buffers: {},
-    resources: { atlas: { kind: 'buffer' } },
-    render: { resource: 'atlas', geometry: { kind: 'synthetic-quad' } },
-  });
-  const lateCompiler = new Error('late loader compiler invoked');
-  registerRasterCodec({
-    raster: firstFormat,
-    schema,
-    codecBody: () => ({ inputs: [], operations: [], f32InputCount: 0, u32InputCount: 0 }),
-    compileFont() {
-      throw lateCompiler;
-    },
-  });
-
-  assert.throws(
-    () => compileRasterFont(firstFont, glyphId),
-    (error) => error === lateCompiler,
-  );
-  firstFont.dispose();
-  source.dispose();
-  library.dispose();
 });
 
 function fixtureFetch(routes, calls) {

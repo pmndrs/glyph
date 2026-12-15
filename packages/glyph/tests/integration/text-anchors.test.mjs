@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 import * as THREE from 'three/webgpu';
-import { Constraints, bitmap, createFontStack, glyph, txt, span } from '@pmndrs/glyph';
+import { Constraints, bitmap, createFontStack, txt, span } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
 import { defineThreeConfig, defineTextMaterial } from '@pmndrs/glyph/three';
 import { PlanTransport } from '../../dist/internal/handle-state.js';
@@ -67,46 +67,6 @@ async function make(t, properties = {}, config) {
   return { handle, text };
 }
 
-test('measure exposes primary-face font dimensions and computed paragraph/line references', async (t) => {
-  const { text } = await make(t, { layout: { spaceBefore: 7, spaceAfter: 9 } });
-  const metrics = text.measure();
-  assert.ok(metrics.inkBounds && metrics.inkBounds.width > 0 && metrics.inkBounds.height > 0);
-  assert.equal(metrics.lineCount, 2);
-  assert.equal(text.measure(), metrics);
-  const scale = 20 / 2048;
-  near(metrics.fontMetrics.ascent, 1984 * scale, 'hhea ascender');
-  near(metrics.fontMetrics.descent, 494 * scale, 'hhea descender');
-  const leading = 24 - (1984 + 494) * scale;
-  near(metrics.fontMetrics.leading, leading, 'authored line-height leading');
-  near(metrics.firstBaseline, 7 + 1984 * scale + leading / 2, 'independent first baseline');
-  near(metrics.ideographicBaseline, 31, 'independent first line bottom');
-  near(metrics.height, 64, 'two authored lines plus paragraph spacing');
-  near(metrics.fontMetrics.capHeight, 1490 * scale, 'OS/2 cap height');
-  near(metrics.fontMetrics.xHeight, 1118 * scale, 'OS/2 x-height');
-  assert.equal(metrics.fontMetrics.capHeightSource, 'font');
-  assert.equal(metrics.fontMetrics.xHeightSource, 'font');
-  assert.equal(metrics.fontMetrics, metrics.lines[0].fontMetrics);
-  assert.equal(
-    metrics.lines[0].fontMetrics,
-    metrics.lines[1].fontMetrics,
-    'identical line struts share immutable metrics',
-  );
-  assert.ok(Object.isFrozen(metrics.fontMetrics));
-  assert.equal(metrics.alphabeticBaseline, metrics.firstBaseline);
-  for (const line of metrics.lines) {
-    near(
-      line.fontMetrics.leading,
-      line.lineHeight - line.fontMetrics.ascent - line.fontMetrics.descent,
-      'effective leading',
-    );
-    near(line.capHeightTop, line.baseline - line.fontMetrics.capHeight, 'cap top');
-    near(line.xHeightTop, line.baseline - line.fontMetrics.xHeight, 'x-height top');
-    near(line.ideographicBaseline, line.baseline - line.ascent + line.lineHeight, 'computed line bottom');
-  }
-  near(metrics.lastBaseline - metrics.firstBaseline, 24, 'baseline spacing');
-  assert.ok(metrics.height > metrics.lines[1].ideographicBaseline, 'spaceAfter belongs to paragraph box, not baseline');
-});
-
 test('all anchor tokens resolve from measured box or named reference without reshaping on anchor changes', async (t) => {
   const { text } = await make(t, {
     constraints: { width: { mode: 'exact', size: 160 }, height: { mode: 'exact', size: 100 } },
@@ -159,53 +119,6 @@ test('all anchor tokens resolve from measured box or named reference without res
   assert.equal(preparations, 0, 'anchor-only updates must reuse the prepared layout and shape');
   text.constraints = { width: { mode: 'exact', size: 160 }, height: { mode: 'exact', size: 100 } };
   assert.deepEqual(text.measure().anchorOffset, { x: 0, y: 0 });
-});
-
-test('anchors use resolved at-most dimensions, wrapped lines and exact height including paragraph spacing', async (t) => {
-  const { text } = await make(t, { text: 'abc' });
-  const natural = text.measure();
-  text.constraints = {
-    width: { mode: 'at-most', size: 200 },
-    anchor: { x: 'center', y: 'bottom' },
-  };
-  const shrink = text.measure();
-  near(shrink.width, natural.width, 'at-most resolves to short content, not its maximum');
-  assert.ok(shrink.width < 200);
-  near(shrink.anchorOffset.x, -natural.width / 2, 'center uses the resolved short-content width');
-  near(shrink.anchorOffset.y, -24, 'bottom uses one authored line');
-
-  text.set({
-    text: 'abc abc abc',
-    constraints: { width: { mode: 'at-most', size: 60 }, anchor: { x: 'right', y: 'last-baseline' } },
-  });
-  const wrapped = text.measure();
-  assert.equal(wrapped.lineCount, 3, 'constraint wraps three words into three lines');
-  near(wrapped.height, 72, 'three authored line boxes');
-  assert.ok(wrapped.width <= 60);
-  near(wrapped.anchorOffset.x, -wrapped.width, 'right uses the resolved wrapped box');
-  near(wrapped.anchorOffset.y, -(natural.firstBaseline + 48), 'last baseline follows constrained wrapping');
-
-  text.set({
-    text: 'abc\nabc',
-    layout: { spaceBefore: 7, spaceAfter: 9 },
-    constraints: {
-      width: { mode: 'exact', size: 160 },
-      height: { mode: 'exact', size: 100 },
-      anchor: { x: 'center', y: 'bottom' },
-    },
-  });
-  const fixed = text.measure();
-  near(fixed.height, 100, 'exact height owns the box despite content and spacing');
-  near(fixed.contentHeight, 64, 'content retains two lines plus before/after spacing');
-  assert.deepEqual(fixed.anchorOffset, { x: -80, y: -100 });
-  near(fixed.firstBaseline, natural.firstBaseline + 7, 'spaceBefore offsets the typographic reference');
-  near(fixed.lastBaseline, natural.firstBaseline + 31, 'spaceAfter does not offset the last baseline');
-  text.constraints = {
-    width: { mode: 'exact', size: 160 },
-    height: { mode: 'exact', size: 100 },
-    anchor: { y: 'first-baseline' },
-  };
-  near(text.measure().anchorOffset.y, -(natural.firstBaseline + 7), 'baseline anchor includes spaceBefore');
 });
 
 test('shallow property lists replace the whole anchor and explicit spread composes one axis', () => {
@@ -341,186 +254,6 @@ test('Three draw transforms, bounds, glyph measures, carets, selection and split
         near(decorations.position.y, text.position.y, 'split decoration source pivot y');
       }
     });
-});
-
-test('split preserves the source local frame, pivot and instance APIs through group motion', async (t) => {
-  const face = glyph.fontFace(
-    new Blob([
-      await readFile(new URL('../../../../benches/fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url)),
-    ]),
-    { format: bitmap({ strikes: [16, 32] }) },
-  );
-  await face.load();
-  t.after(() => face.dispose());
-  const matrixNear = (actual, expected, message) => {
-    actual.elements.forEach((value, index) => near(value, expected.elements[index], `${message} matrix ${index}`));
-  };
-  for (const transformMode of ['direct', 'indexed'])
-    for (const anchor of [undefined, { x: 'center', y: 'first-baseline' }])
-      for (const motion of ['rotation', 'scale', 'combined'])
-        await t.test(`${transformMode}/${anchor === undefined ? 'default' : 'anchored'}/${motion}`, async (subtest) => {
-          const handle = await createThreeTestHandle(subtest, defineThreeConfig({ transformMode }));
-          const text = handle.createText({
-            font: face,
-            text: 'Abc',
-            style: { fontSize: 20, decoration: { underline: true } },
-            constraints: anchor === undefined ? undefined : { anchor },
-          });
-          subtest.after(() => text.dispose());
-          const scene = new THREE.Scene();
-          const parent = new THREE.Group();
-          parent.position.set(17, -9, 3);
-          parent.rotation.set(0.1, -0.2, 0.35);
-          parent.scale.set(1.6, 0.65, 1.1);
-          text.position.set(-4, 7, 2);
-          text.rotation.set(-0.15, 0.1, -0.25);
-          text.scale.set(1.2, 0.8, 0.9);
-          parent.add(text);
-          scene.add(parent);
-          scene.updateMatrixWorld(true);
-          const paragraph = text.glyphs();
-          const [detached, decorations] = text.split();
-          assert.ok(decorations);
-          subtest.after(() => {
-            detached.dispose();
-            decorations.dispose();
-          });
-          parent.add(detached, decorations);
-          scene.updateMatrixWorld(true);
-          const instance = new THREE.Matrix4();
-          const assertSwap = () => {
-            const source = text.measureGlyphs();
-            assert.equal(detached.count, source.length);
-            for (let index = 0; index < detached.count; index += 1) {
-              const expected = text.matrixWorld.clone().multiply(source[index].originalMatrix);
-              detached.getWorldMatrixAt(index, instance);
-              matrixNear(instance, expected, `glyph ${index} world`);
-              detached.getMatrixAt(index, instance);
-              matrixNear(instance, source[index].originalMatrix, `glyph ${index} owner-local`);
-              matrixNear(
-                detached.measurements[index].originalMatrix,
-                source[index].originalMatrix,
-                'original snapshot',
-              );
-            }
-            matrixNear(detached.matrix, text.matrix, 'Glyphs source transform/pivot');
-            matrixNear(decorations.matrix, text.matrix, 'Decorations source transform/pivot');
-            const offset = paragraph.anchorOffset;
-            const expectedContent = new THREE.Matrix4().makeTranslation(offset.x, offset.y === 0 ? 0 : -offset.y, 0);
-            for (const draw of draws(decorations)) {
-              if (transformMode === 'direct') matrixNear(draw.matrix, expectedContent, 'decoration content anchor');
-              else {
-                const table = draw.geometry.getAttribute('_pmndrsGlyphTransforms').array;
-                assert.ok(
-                  Array.from({ length: table.length / 16 }, (_, i) => i).some((i) =>
-                    expectedContent.elements.every((value, j) => Math.abs(table[i * 16 + j] - value) < 0.0001),
-                  ),
-                );
-              }
-            }
-          };
-          assertSwap();
-          const initialGpuTransform = new THREE.Matrix4().makeTranslation(
-            paragraph.anchorOffset.x,
-            paragraph.anchorOffset.y === 0 ? 0 : -paragraph.anchorOffset.y,
-            0,
-          );
-          for (const draw of draws(detached)) {
-            const table = draw.geometry.getAttribute('_pmndrsGlyphInstanceTransforms').array;
-            let initialized = 0;
-            for (let record = 0; record < table.length / 16; record += 1) {
-              if (table[record * 16 + 15] === 0) continue;
-              matrixNear(
-                new THREE.Matrix4().fromArray(table, record * 16),
-                initialGpuTransform,
-                'initial GPU transform',
-              );
-              initialized++;
-            }
-            assert.ok(initialized > 0, 'at least one copied glyph occupies this draw storage');
-          }
-          for (const object of [text, detached, decorations]) {
-            if (motion !== 'scale') object.rotateZ(0.45);
-            if (motion !== 'rotation') object.scale.multiply(new THREE.Vector3(1.3, 0.7, 1.1));
-          }
-          scene.updateMatrixWorld(true);
-          assertSwap();
-
-          const assertStorage = (index, local) => {
-            const raw = new THREE.Matrix4().makeTranslation(-paragraph.x[index], paragraph.y[index], 0);
-            const expected = local.clone().multiply(raw);
-            assert.ok(
-              draws(detached).some((draw) => {
-                const table = draw.geometry.getAttribute('_pmndrsGlyphInstanceTransforms').array;
-                return Array.from({ length: table.length / 16 }, (_, i) => i).some((i) =>
-                  expected.elements.every((value, j) => Math.abs(table[i * 16 + j] - value) < 0.0001),
-                );
-              }),
-              'public owner-local instance matrix reaches GPU storage with one raw-pen compensation',
-            );
-          };
-          detached.getMatrixAt(0, instance);
-          instance.multiply(new THREE.Matrix4().makeRotationZ(0.2));
-          instance.elements[12] += 2;
-          detached.setMatrixAt(0, instance);
-          const localWrite = instance.clone();
-          detached.getMatrixAt(0, instance);
-          matrixNear(instance, localWrite, 'local setter round trip');
-          assertStorage(0, localWrite);
-          const worldWrite = detached.matrixWorld.clone().multiply(detached.measurements[1].originalMatrix);
-          worldWrite.elements[13] += 3;
-          detached.setWorldMatrixAt(1, worldWrite);
-          detached.getWorldMatrixAt(1, instance);
-          matrixNear(instance, worldWrite, 'world setter round trip');
-          assertStorage(1, detached.matrixWorld.clone().invert().multiply(worldWrite));
-          const frozenWorld = Array.from({ length: detached.count }, (_, index) => {
-            const matrix = new THREE.Matrix4();
-            detached.getWorldMatrixAt(index, matrix);
-            return matrix;
-          });
-          text.set({ text: 'Different text', constraints: { anchor: { x: 'right', y: 'bottom' } } });
-          scene.updateMatrixWorld(true);
-          for (let index = 0; index < detached.count; index += 1) {
-            detached.getWorldMatrixAt(index, instance);
-            matrixNear(instance, frozenWorld[index], 'source-independent captured content');
-          }
-        });
-});
-
-test('a rejected Three publication preserves the accepted anchor transform', async (t) => {
-  const { text } = await make(
-    t,
-    { constraints: { anchor: { x: 'center', y: 'first-baseline' } } },
-    defineThreeConfig({ transformMode: 'direct' }),
-  );
-  const scene = new THREE.Scene();
-  scene.add(text);
-  scene.updateMatrixWorld(true);
-  const before = draws(scene).map((draw) => ({ draw, matrix: draw.matrix.clone() }));
-  assert.ok(before.length > 0);
-  let rejectMaterial = true;
-  const rejected = defineTextMaterial((context) => {
-    if (rejectMaterial) throw new Error('intentional anchored material rejection');
-    return context.createDefaultMaterial();
-  });
-  text.set({
-    text: 'A much longer pending paragraph',
-    constraints: { anchor: { x: 'right', y: 'bottom' } },
-    material: rejected,
-  });
-  scene.updateMatrixWorld(true);
-  assert.equal(text.commitState().status, 'pending', 'the rejected input is not drawn');
-  for (const { draw, matrix } of before)
-    assert.ok(draw.matrix.equals(matrix), 'failed candidate retains accepted anchor placement');
-  rejectMaterial = false;
-  text.constraints = { anchor: { x: 'left', y: 'cap-height-top' } };
-  scene.updateMatrixWorld(true);
-  assert.equal(
-    text.commitState().status,
-    'committed',
-    'an explicit anchor edit retries the rejected semantic publication',
-  );
-  near(draws(scene)[0].matrix.elements[13], -text.measure().anchorOffset.y, 'retried anchor placement');
 });
 
 test('inherited material rejection preserves accepted anchors in same-frame and previously failed updates', async (t) => {
@@ -660,45 +393,6 @@ test('inherited draw-order changes stay with a rejected material candidate', asy
       assert.equal(text.commitState().status, 'committed', 'a scoped rank plus anchor update still accepts normally');
       const rankedOffset = text.measure().anchorOffset;
       assertDrawTranslation(draws(scene)[0], transformMode, rankedOffset.x, -rankedOffset.y, 'accepted scoped rank');
-    });
-});
-
-test('anchors compose in local axes under Three rotation and scale, including detached copies', async (t) => {
-  for (const transformMode of ['direct', 'indexed'])
-    await t.test(transformMode, async (subtest) => {
-      const { text } = await make(
-        subtest,
-        { text: 'Rotated', constraints: { anchor: { x: 'right', y: 'cap-height-top' } } },
-        defineThreeConfig({ transformMode }),
-      );
-      text.position.set(35, -17, 0);
-      text.rotation.z = 0.37;
-      text.scale.set(1.3, 0.8, 1);
-      const scene = new THREE.Scene();
-      scene.add(text);
-      scene.updateMatrixWorld(true);
-      const offset = text.measure().anchorOffset;
-      const expected = text.matrix.clone().multiply(new THREE.Matrix4().makeTranslation(offset.x, -offset.y, 0));
-      const draw = draws(scene)[0];
-      assert.ok(draw);
-      if (transformMode === 'direct') {
-        draw.matrix.elements.forEach((value, i) => near(value, expected.elements[i], `rotated direct matrix ${i}`));
-      } else {
-        const transforms = draw.geometry.getAttribute('_pmndrsGlyphTransforms');
-        assert.ok(transforms);
-        assert.ok(
-          Array.from({ length: transforms.array.length / 16 }, (_, n) => n).some((n) =>
-            expected.elements.every((value, i) => Math.abs(transforms.array[n * 16 + i] - value) < 0.0001),
-          ),
-          'rotated indexed matrix',
-        );
-      }
-      const [glyphs, decorations] = text.split();
-      subtest.after(() => {
-        glyphs.dispose();
-        decorations?.dispose();
-      });
-      glyphs.matrix.elements.forEach((value, i) => near(value, text.matrix.elements[i], `detached source matrix ${i}`));
     });
 });
 

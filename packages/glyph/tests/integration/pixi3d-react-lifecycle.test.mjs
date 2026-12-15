@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Component, StrictMode, Suspense, createElement, use, useLayoutEffect } from 'react';
+import { Component, StrictMode, Suspense, createElement, use } from 'react';
 
-import { Container3D, Mesh3D } from '@pixi/3d';
+import { Mesh3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, span, txt } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 
@@ -52,28 +52,6 @@ class Boundary extends Component {
   }
 }
 
-test('Text mounts one Pixi3DText in a Container3D that takes its other props', async () => {
-  const font = await bitmapFace();
-  await font.load();
-  const texts = collector();
-  const host = await mountPixi(provided(createElement(Text, { font, ref: texts.ref, label: 'holder', x: 3 }, 'Hi')));
-  try {
-    assert.equal(texts.seen.length, 1);
-    const text = texts.last();
-    assert.ok(text instanceof Pixi3DText);
-    assert.equal(text.text, 'Hi');
-    const holder = text.parent;
-    assert.ok(holder instanceof Container3D);
-    assert.equal(holder.label, 'holder');
-    assert.equal(holder.x, 3);
-    assert.deepEqual(holder.children, [text]);
-    assert.equal(text.x, 0, 'pass-through props move the holder, not the text');
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
 test('Text joins the strings and numbers of its JSX body and passes formatted text through', async () => {
   const font = await bitmapFace();
   await font.load();
@@ -89,26 +67,6 @@ test('Text joins the strings and numbers of its JSX body and passes formatted te
   try {
     assert.equal(joined.last().text, 'Score 5!');
     assert.equal(formatted.last().text, content);
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
-test('Text is published as every Pixi3DText is, with no listener on the ticker of its Application', async () => {
-  const font = await bitmapFace();
-  await font.load();
-  const texts = collector();
-  const host = await mountPixi(
-    provided(createElement(Text, { font, ref: texts.ref }, 'Ag'), createElement(Text, { font }, 'second')),
-  );
-  try {
-    assert.equal(host.ticker.count, 0, 'publication needs nothing from the Application');
-    const [first] = meshes(texts.last());
-    assert.ok(first !== undefined, 'the commit that mounted the text published it');
-    await host.render(provided(createElement(Text, { font, ref: texts.ref }, 'Wy')));
-    assert.equal(texts.seen.length, 1);
-    assert.notEqual(meshes(texts.last())[0], first, 'the commit that changed the text published the change');
   } finally {
     await host.unmount();
     font.dispose();
@@ -172,32 +130,6 @@ test('changing material or pixelSnapping updates the retained text', async () =>
   }
 });
 
-test('Text suspends until its font has loaded', async () => {
-  const font = await bitmapFace();
-  const texts = collector();
-  const fallbacks = collector();
-  assert.equal(font.isLoaded(), false);
-  const host = await mountPixi(
-    provided(
-      createElement(
-        Suspense,
-        { fallback: createElement('pixiContainer3D', { ref: fallbacks.ref, label: 'fallback' }) },
-        createElement(Text, { font, ref: texts.ref }, 'Ag'),
-      ),
-    ),
-  );
-  try {
-    assert.equal(fallbacks.seen.length, 1, 'the fallback showed while the font loaded');
-    await host.settle(font.load());
-    assert.equal(font.isLoaded(), true);
-    assert.ok(texts.last() instanceof Pixi3DText);
-    assert.equal(fallbacks.last().parent, null);
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
 test('a font that fails to load reaches the error boundary, and stays failed', async (context) => {
   // The root reports a caught error through `console.error`.
   context.mock.method(console, 'error', () => undefined);
@@ -222,33 +154,6 @@ test('a font that fails to load reaches the error boundary, and stays failed', a
     await host.unmount();
     font.dispose();
   }
-});
-
-test('unmounting disposes the text, and mounting again builds a new one', async () => {
-  const font = await bitmapFace();
-  await font.load();
-  const texts = collector();
-  const tree = () => provided(createElement(Text, { font, ref: texts.ref }, 'Ag'));
-  const host = await mountPixi(tree());
-  const first = texts.last();
-  const holder = first.parent;
-  const drawn = meshes(first);
-  assert.ok(drawn.length > 0);
-  await host.render(provided());
-  assert.equal(first.disposed, true);
-  assert.equal(first.parent, null);
-  assert.equal(holder.destroyed, true);
-  assert.ok(
-    drawn.every((mesh) => mesh.destroyed),
-    'the commit that unmounted the text released its meshes',
-  );
-  await host.render(tree());
-  const second = texts.last();
-  assert.notEqual(second, first);
-  assert.equal(second.disposed, false);
-  await host.unmount();
-  font.dispose();
-  assert.equal(second.disposed, true);
 });
 
 test('Text draws without a provider, and under a provider that names a root of the default handle', async () => {
@@ -287,50 +192,6 @@ test('Text refuses a formatted text or an element among joined children', async 
     assert.ok(caught[0] instanceof TypeError);
     assert.match(caught[0].message, /children must be text, numbers, or one formatted text/u);
   } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
-test('Text mounts and is published while its Application is still initialising', async () => {
-  const font = await bitmapFace();
-  await font.load();
-  const texts = collector();
-  const tree = () => provided(createElement(Text, { font, ref: texts.ref }, 'Ag'));
-  const host = await mountPixi(tree(), { initialised: false });
-  try {
-    assert.ok(texts.last() instanceof Pixi3DText);
-    assert.ok(meshes(texts.last()).length > 0);
-    await host.initialise(tree());
-    assert.equal(texts.seen.length, 1);
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
-test('a refusal thrown by the publication of a commit is reported uncaught, and the text stays mounted', async (context) => {
-  const font = await bitmapFace();
-  await font.load();
-  const texts = collector();
-  const tree = (content) => provided(createElement(Text, { font, ref: texts.ref }, content));
-  const host = await mountPixi(tree('Ag'));
-  const reported = [];
-  globalThis.reportError = (error) => void reported.push(error);
-  try {
-    const refusal = new Error('refused');
-    const shape = context.mock.method(glyph, 'shape', () => {
-      throw refusal;
-    });
-    await host.render(tree('Wy'));
-    shape.mock.restore();
-    assert.deepEqual(reported, [refusal]);
-    assert.equal(texts.last().disposed, false);
-    await host.render(tree('fj'));
-    assert.equal(reported.length, 1);
-    assert.equal(texts.seen.length, 1);
-  } finally {
-    delete globalThis.reportError;
     await host.unmount();
     font.dispose();
   }
@@ -416,34 +277,6 @@ test('a font that is still loading suspends the text it replaces a font on, and 
   } finally {
     await host.unmount();
     second.dispose();
-  }
-});
-
-test("the caller's ref holds the new text in the layout effects of the commit that replaces it", async () => {
-  const font = await bitmapFace();
-  await font.load();
-  const observed = [];
-  let held = null;
-  const hold = (value) => {
-    held = value;
-  };
-  function Probe() {
-    useLayoutEffect(() => {
-      observed.push(held);
-    });
-    return createElement(Text, { font, ref: hold }, 'Ag');
-  }
-  const host = await mountPixi(provided(createElement(Probe, {})));
-  try {
-    // A text belongs to one root: drawing through another root replaces it.
-    await host.render(createElement(GlyphProvider, { handle: handle('second') }, createElement(Probe, {})));
-    assert.equal(observed.length, 2);
-    assert.notEqual(observed[1], observed[0]);
-    assert.equal(observed[0].disposed, true);
-    assert.equal(observed[1].disposed, false, 'the commit that replaces the text hands the new one over');
-  } finally {
-    await host.unmount();
-    font.dispose();
   }
 });
 

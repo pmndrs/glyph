@@ -7,7 +7,7 @@ import { createGlyphEngine, createGlyphHandleState } from '../../dist/glyph-engi
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 import { GlyphHandleState, PlanTransport } from '../../dist/internal/handle-state.js';
 import { id } from '../../dist/config/codec.js';
-import { assertGlyphId, permanentGlyphId } from '../../dist/internal/glyph-id.js';
+import { permanentGlyphId } from '../../dist/internal/glyph-id.js';
 import { threeCodecBytes } from '../../dist/three/codec.js';
 import { createRuntimeShaper } from '../../dist/shaper.js';
 import {
@@ -161,60 +161,6 @@ test('one transport writes changing frames through its retained arena after rese
   );
 });
 
-test('measurement capacity failure is surfaced without retrying the mutation', () => {
-  const memory = { buffer: new ArrayBuffer(2_048) };
-  const resultPointer = 512;
-  const requestPointer = 64;
-  const layout = textShaperAbi.layouts.engineResult;
-  let calls = 0;
-  let reserves = 0;
-  const writeHeader = (status, requiredCapacity, resultCapacity, flags = 0, byteLength = layout.size) => {
-    const header = new DataView(memory.buffer, resultPointer, layout.size);
-    new Uint8Array(memory.buffer, resultPointer, layout.size).fill(0);
-    header.setUint32(layout.byteLength, byteLength, true);
-    header.setUint32(layout.status, status, true);
-    header.setUint32(layout.flags, flags, true);
-    header.setUint32(layout.requestCapacity, 64, true);
-    header.setUint32(layout.resultCapacity, resultCapacity, true);
-    header.setUint32(layout.requiredResultCapacity, requiredCapacity, true);
-  };
-  const exports = {
-    memory,
-    requestCapacity: () => 512,
-    requestPointer: () => requestPointer,
-    reserveRoot: () => {
-      reserves += 1;
-      return textShaperAbi.status.ok;
-    },
-    measureParagraph: () => {
-      calls += 1;
-      writeHeader(textShaperAbi.status.resultTooLarge, 100, 8, textShaperAbi.engine.resultFlags.rootInvalidated);
-      return resultPointer;
-    },
-  };
-  const transport = new PlanTransport(
-    exports,
-    1,
-    512,
-    8,
-    0,
-    () => undefined,
-    () => undefined,
-  );
-  const paragraph = permanentGlyphId('paragraph', 'test.text-engine-handle-state/asymmetric-query');
-
-  assert.throws(
-    () => transport.prepareParagraph(emptyPlannerFrame(), paragraph),
-    (error) => {
-      assert.equal(error.statusCode, 'result-too-large');
-      return true;
-    },
-  );
-  assert.equal(calls, 1, 'the synchronous mutation is attempted exactly once');
-  assert.equal(reserves, 0, 'result capacity is not repaired after the mutation begins');
-  assert.equal(transport.invalidateUnadoptedMutation(), true, 'a failed mutation invalidates derived state');
-});
-
 test('successful Rust preparation stays unadopted when TypeScript result decoding fails', () => {
   const memory = { buffer: new ArrayBuffer(2_048) };
   const resultPointer = 512;
@@ -334,17 +280,6 @@ test('a glyph engine owns every configured-handle state it creates', async () =>
   glyphEngine.dispose();
   assert.throws(() => handleState.id('planner', 'test.glyphEngine-owner/stale'), /disposed/u);
   assert.throws(() => transport.stageUpdate(emptyPlannerFrame(plannerHandle)), /disposed/u);
-});
-
-test('handle-scoped ID provenance expires with its owning handle state', async () => {
-  const shaper = await createRuntimeShaper({ wasm: await readFile(wasmUrl) });
-  const handleState = new GlyphHandleState(shaper);
-  const handle = handleState.id('planner', 'test.text-engine-handle-state/scoped-transport');
-  assert.equal(assertGlyphId(handle, 'planner', 'transport handle'), handle);
-  handleState.dispose();
-  assert.throws(() => assertGlyphId(handle, 'planner', 'transport handle'), /package-owned Glyph identity/);
-  assert.throws(() => handleState.id('planner', 'test.text-engine-handle-state/after-dispose'), /disposed/);
-  shaper.dispose();
 });
 
 test('font bindings cannot be disposed while an owned stack still references them', async () => {

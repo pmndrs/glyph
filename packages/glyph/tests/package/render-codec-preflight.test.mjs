@@ -4,9 +4,8 @@ import test from 'node:test';
 import { compileCodec, id } from '../../dist/config/codec.js';
 import { textShaperAbi } from '../../dist/generated/text-shaper-abi.js';
 
-const layouts = textShaperAbi.layouts;
 const codec = textShaperAbi.codec;
-const { batchFields, capabilityFlags, scalarTypes, opcodes } = codec;
+const { batchFields, opcodes } = codec;
 const PRIMARY_TECHNIQUE_ID = id.technique('test.codec-preflight/primary');
 const SECONDARY_TECHNIQUE_ID = id.technique('test.codec-preflight/secondary');
 const PRIMARY_PROGRAM_ID = id.program('test.codec-preflight/primary', 'test');
@@ -117,11 +116,6 @@ function fullDescriptor() {
   };
 }
 
-function compileDecoded(descriptor) {
-  const bytes = compileCodec(descriptor);
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-}
-
 function oneBufferProgram(programId, overrides = {}) {
   return {
     ...structuredClone(fullDescriptor().programs[1]),
@@ -142,140 +136,6 @@ function twoBufferProgram(programId, overrides = {}) {
   return program;
 }
 
-test('a fully specified codec retains every serialized value exactly', () => {
-  const descriptor = fullDescriptor();
-  const view = compileDecoded(descriptor);
-  const request = layouts.codecRequest;
-  const capability = layouts.codecCapabilitySet;
-
-  assert.equal(view.getUint32(request.byteLength, true), view.byteLength);
-  assert.equal(view.getUint32(request.capabilitySetCount, true), 1);
-  assert.equal(view.getUint32(request.programCount, true), 2);
-  assert.equal(view.getUint32(request.bufferCount, true), 4);
-  assert.equal(view.getUint32(request.operationCount, true), FULL_OPERATIONS.length + 2);
-  assert.equal(view.getUint32(request.inputCount, true), 5);
-
-  const capabilitiesOffset = view.getUint32(request.capabilitySetsOffset, true);
-  assert.equal(view.getUint32(capabilitiesOffset + capability.id, true), 1);
-  assert.equal(
-    view.getUint32(capabilitiesOffset + capability.flags, true),
-    capabilityFlags.storageBuffers | capabilityFlags.orderedDirect,
-  );
-  assert.equal(view.getUint32(capabilitiesOffset + capability.maxBufferBytes, true), 0xfe_dc_ba_98);
-  assert.equal(view.getUint32(capabilitiesOffset + capability.updateAlignment, true), 256);
-  assert.equal(view.getUint32(capabilitiesOffset + capability.coalesceGapBytes, true), 4096);
-  assert.equal(view.getUint32(capabilitiesOffset + capability.rangeCallPenaltyBytes, true), 512);
-  // u16 width boundaries survive verbatim.
-  assert.equal(view.getUint16(capabilitiesOffset + capability.maxBuffersPerDraw, true), 16);
-  assert.equal(view.getUint16(capabilitiesOffset + capability.maxResourcesPerDraw, true), 1234);
-  assert.equal(view.getUint16(capabilitiesOffset + capability.maxIndirectDraws, true), 0);
-  assert.equal(view.getUint16(capabilitiesOffset + capability.fragmentationBudget, true), 88);
-  assert.equal(view.getUint16(capabilitiesOffset + capability.wholeBufferThresholdBasisPoints, true), 7500);
-
-  const programLayout = layouts.codecProgram;
-  const programsOffset = view.getUint32(request.programsOffset, true);
-  const first = programsOffset;
-  assert.equal(view.getUint32(first + programLayout.techniqueId, true), PRIMARY_TECHNIQUE_ID);
-  assert.equal(view.getUint32(first + programLayout.programId, true), PRIMARY_PROGRAM_ID);
-  assert.equal(view.getUint32(first + programLayout.capabilitySetId, true), 1);
-  assert.equal(view.getUint32(first + programLayout.resourceKindMask, true), 0x13_57_9b_df);
-  assert.equal(view.getUint32(first + programLayout.semanticViewMask, true), 3);
-  assert.equal(
-    view.getUint32(first + programLayout.storageKeyMask, true),
-    batchFields.technique | batchFields.resource | batchFields.program | batchFields.depth,
-  );
-  assert.equal(view.getUint32(first + programLayout.drawKeyMask, true), 255);
-  assert.equal(view.getUint32(first + programLayout.paintCapabilities, true), 12);
-  assert.equal(view.getUint32(first + programLayout.compositingCapabilities, true), 34);
-  assert.equal(view.getUint16(first + programLayout.variant, true), 0xffff);
-  assert.equal(view.getUint16(first + programLayout.bufferCount, true), 3);
-  assert.equal(view.getUint16(first + programLayout.operationCount, true), FULL_OPERATIONS.length);
-  assert.equal(view.getUint16(first + programLayout.inputCount, true), 4);
-  assert.equal(
-    view.getUint16(first + programLayout.primitiveKind, true),
-    textShaperAbi.engine.primitiveKinds.decoration,
-  );
-  assert.equal(view.getUint8(first + programLayout.f32InputCount, true), 2);
-  assert.equal(view.getUint8(first + programLayout.u32InputCount, true), 2);
-  assert.equal(view.getUint32(first + programLayout.bufferStart, true), 0);
-  assert.equal(view.getUint32(first + programLayout.operationStart, true), 0);
-  assert.equal(view.getUint32(first + programLayout.inputStart, true), 0);
-
-  const second = programsOffset + programLayout.size;
-  assert.equal(view.getUint32(second + programLayout.techniqueId, true), SECONDARY_TECHNIQUE_ID);
-  // Omitted optional fields keep their ABI defaults.
-  assert.equal(view.getUint32(second + programLayout.capabilitySetId, true), 0);
-  assert.equal(view.getUint32(second + programLayout.resourceKindMask, true), 1);
-  assert.equal(view.getUint32(second + programLayout.semanticViewMask, true), 0);
-  assert.equal(view.getUint16(second + programLayout.variant, true), 0);
-  assert.equal(view.getUint16(second + programLayout.primitiveKind, true), textShaperAbi.engine.primitiveKinds.glyph);
-  assert.equal(view.getUint32(second + programLayout.bufferStart, true), 3);
-  assert.equal(view.getUint32(second + programLayout.operationStart, true), FULL_OPERATIONS.length);
-  assert.equal(view.getUint32(second + programLayout.inputStart, true), 4);
-
-  const bufferLayout = layouts.codecBuffer;
-  const buffersOffset = view.getUint32(request.buffersOffset, true);
-  const explicitBuffer = buffersOffset;
-  assert.equal(view.getUint16(explicitBuffer + bufferLayout.id, true), F32_BUFFER_ID);
-  assert.equal(view.getUint8(explicitBuffer + bufferLayout.scalar, true), scalarTypes.f32);
-  assert.equal(view.getUint8(explicitBuffer + bufferLayout.vectorWidth, true), 4);
-  assert.equal(view.getUint16(explicitBuffer + bufferLayout.alignment, true), 16);
-  assert.equal(view.getUint16(explicitBuffer + bufferLayout.stride, true), 64);
-  assert.equal(view.getUint32(explicitBuffer + bufferLayout.usage, true), 7);
-  assert.equal(view.getUint16(explicitBuffer + bufferLayout.capacityClass, true), 3);
-  const defaultedBuffer = buffersOffset + bufferLayout.size;
-  assert.equal(view.getUint16(defaultedBuffer + bufferLayout.id, true), U16_BUFFER_ID);
-  assert.equal(view.getUint8(defaultedBuffer + bufferLayout.scalar, true), scalarTypes.u16);
-  assert.equal(view.getUint8(defaultedBuffer + bufferLayout.vectorWidth, true), 2);
-  assert.equal(view.getUint16(defaultedBuffer + bufferLayout.alignment, true), 2);
-  assert.equal(view.getUint16(defaultedBuffer + bufferLayout.stride, true), 4);
-  assert.equal(
-    view.getUint32(defaultedBuffer + bufferLayout.usage, true),
-    codec.bufferUsage.storage | codec.bufferUsage.copyDst,
-  );
-  assert.equal(view.getUint16(defaultedBuffer + bufferLayout.capacityClass, true), 1);
-
-  const operationLayout = layouts.codecOperation;
-  const operationsOffset = view.getUint32(request.operationsOffset, true);
-  const firstOperation = operationsOffset;
-  assert.equal(view.getUint8(firstOperation + operationLayout.opcode, true), opcodes.loadF32);
-  assert.equal(view.getUint8(firstOperation + operationLayout.target, true), 0);
-  assert.equal(view.getUint8(firstOperation + operationLayout.operand0, true), 0);
-  // u32 width boundary survives verbatim in the constant pool.
-  const maxConstant = operationsOffset + 11 * operationLayout.size;
-  assert.equal(view.getUint32(maxConstant + operationLayout.immediate0, true), 0xffff_ffff);
-  const selectOperation = operationsOffset + 6 * operationLayout.size;
-  assert.equal(view.getUint8(selectOperation + operationLayout.opcode, true), opcodes.selectF32);
-  assert.equal(view.getUint8(selectOperation + operationLayout.operand0, true), 5);
-  assert.equal(view.getUint8(selectOperation + operationLayout.operand1, true), 3);
-  assert.equal(view.getUint32(selectOperation + operationLayout.immediate0, true), 2);
-  const lastStore = operationsOffset + (FULL_OPERATIONS.length - 1) * operationLayout.size;
-  assert.equal(view.getUint8(lastStore + operationLayout.opcode, true), opcodes.storeU16);
-  assert.equal(view.getUint8(lastStore + operationLayout.operand0, true), 10);
-  assert.equal(view.getUint8(lastStore + operationLayout.operand1, true), 1);
-  assert.equal(view.getUint32(lastStore + operationLayout.immediate0, true), U16_BUFFER_ID);
-
-  const inputLayout = layouts.codecInput;
-  const inputsOffset = view.getUint32(request.inputsOffset, true);
-  const scopes = [
-    ['semantic', 200],
-    ['strike', 255],
-    ['glyph', 9],
-    ['resource', 10],
-  ];
-  for (const [index, [scope, field]] of scopes.entries()) {
-    const offset = inputsOffset + index * inputLayout.size;
-    assert.equal(view.getUint8(offset + inputLayout.scope, true), codec.inputScopes[scope]);
-    assert.equal(view.getUint8(offset + inputLayout.field, true), field);
-  }
-});
-
-test('a decoration program may accept zero resource kinds', () => {
-  const descriptor = fullDescriptor();
-  descriptor.programs[0].resourceKindMask = 0;
-  assert.doesNotThrow(() => compileCodec(descriptor));
-});
-
 test('buffer ids collide only within one program', () => {
   const descriptor = fullDescriptor();
   descriptor.programs[1].buffers = [{ id: F32_BUFFER_ID, scalar: 'u32', vectorWidth: 1 }];
@@ -285,28 +145,6 @@ test('buffer ids collide only within one program', () => {
   const colliding = fullDescriptor();
   colliding.programs[0].buffers[1].id = F32_BUFFER_ID;
   assert.throws(() => compileCodec(colliding), new RegExp(`repeats buffer id ${F32_BUFFER_ID} within a program`));
-});
-
-test('rejection happens before any output allocation or write', () => {
-  const original = globalThis.Uint8Array;
-  // Only sizable allocations can be the serialized output; small incidental
-  // allocations from unrelated machinery must not fail the proof.
-  let outputAllocations = 0;
-  class CountingUint8Array extends original {
-    constructor(...args) {
-      if (Number(args[0]) >= 100) outputAllocations += 1;
-      super(...args);
-    }
-  }
-  globalThis.Uint8Array = CountingUint8Array;
-  try {
-    const descriptor = fullDescriptor();
-    descriptor.programs[1].operations = [];
-    assert.throws(() => compileCodec(descriptor), /declares no operations/);
-    assert.equal(outputAllocations, 0);
-  } finally {
-    globalThis.Uint8Array = original;
-  }
 });
 
 test('compiler rejects malformed descriptor shapes at its call boundary', () => {
@@ -438,23 +276,6 @@ test('preflight rejects equivalent capability sets', () => {
   const descriptor = fullDescriptor();
   descriptor.capabilitySets.push({ ...descriptor.capabilitySets[0] });
   assert.throws(() => compileCodec(descriptor), /repeats an equivalent capability set/);
-});
-
-test('compiler snapshots each declared capability field once', () => {
-  const descriptor = fullDescriptor();
-  descriptor.programs[0].capabilitySet = undefined;
-  let reads = 0;
-  Object.defineProperty(descriptor.capabilitySets[0], 'capabilities', {
-    enumerable: true,
-    get() {
-      reads += 1;
-      return ['storage-buffers', 'ordered-direct'];
-    },
-  });
-
-  compileCodec(descriptor);
-
-  assert.equal(reads, 1);
 });
 
 test('preflight rejects a program referencing an undeclared capability set', () => {

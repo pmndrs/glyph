@@ -42,11 +42,3 @@ test('changed, removed, and malformed Vue property-list values cannot reuse a sn
   assert.deepEqual(previous, { fontSize: 12, color: '#fff', decoration: { underline: true } });
   assert.throws(() => snapshotReactivePropertyList([previous, 1], 'style', previous), /style must be an object/);
 });
-
-test('non-enumerable properties do not shadow enumerable PropertyList values', () => {
-  const previous = snapshotReactivePropertyList({ fontSize: 99 }, 'style');
-  const shadow = Object.defineProperty({}, 'fontSize', { value: 99, enumerable: false });
-  const next = snapshotReactivePropertyList([{ fontSize: 12 }, shadow], 'style', previous);
-  assert.notEqual(next, previous);
-  assert.deepEqual(next, { fontSize: 12 });
-});

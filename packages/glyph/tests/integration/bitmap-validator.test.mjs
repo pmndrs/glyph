@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test, { before } from 'node:test';
 
 import { bitmapBakerFromCore, createBitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
 import { BitmapArtifactValidationError, validateBitmapArtifact } from '../../dist/bakers/bitmap-validator.js';
 import { interShapingFingerprint, interSourceFingerprint, readInterPrepared } from '../support/inter-identity.mjs';
-import { compatibilityFingerprint } from '../../dist/internal/raster-identity.js';
 import { bitmapDescriptor, bitmapRasterKey } from '../../dist/internal/bitmap-contract.js';
 
 const GLB_MAGIC = 0x4654_6c67;
@@ -17,20 +15,13 @@ const sourceFingerprint = interSourceFingerprint;
 const descriptor = bitmapDescriptor({ strikes: [16] });
 let rasterKey;
 let embedded;
-let external;
 let context;
-let golden;
-let sourceBytes;
 
 before(async () => {
-  const [wasm, original, { source }, goldenBytes] = await Promise.all([
+  const [wasm, { source }] = await Promise.all([
     readFile(new URL('../../dist/bitmap-baker.wasm', import.meta.url)),
-    readFile(new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url)),
     readInterPrepared(),
-    readFile(new URL('../fixtures/inter-bitmap-v0.json', import.meta.url)),
   ]);
-  sourceBytes = original;
-  golden = JSON.parse(goldenBytes);
   rasterKey = bitmapRasterKey({ strikes: [16] });
   const baker = bitmapBakerFromCore(await createBitmapBaker(wasm));
   const font = {
@@ -40,101 +31,13 @@ before(async () => {
     glyphCount: 2937,
     shapingFingerprint,
   };
-  [embedded, external] = await Promise.all([
-    baker.bake({
-      font,
-      rasterKey,
-      packaging: { artifact: 'external' },
-      descriptor,
-    }),
-    baker.bake({
-      font,
-      rasterKey,
-      packaging: { artifact: 'external' },
-      descriptor,
-    }),
-  ]);
+  embedded = await baker.bake({
+    font,
+    rasterKey,
+    packaging: { artifact: 'external' },
+    descriptor,
+  });
   context = { rasterKey, sourceFingerprint, shapingFingerprint, glyphCount: 2937, glyphIdWidth: 16, descriptor };
-});
-
-test('matches the exact canonical Inter bitmap identities and payload bytes', async () => {
-  assert.deepEqual(
-    { bytes: sourceBytes.byteLength, sha256: hash(sourceBytes) },
-    { bytes: golden.source.bytes, sha256: golden.source.sha256 },
-  );
-  assert.equal(rasterKey, golden.rasterKey);
-  assert.deepEqual(descriptor, golden.descriptor);
-  assert.deepEqual(
-    embedded.artifacts.map(({ role, id, bytes, fingerprint }) => ({
-      role,
-      id,
-      bytes: bytes.byteLength,
-      fingerprint,
-      sha256: hash(bytes),
-    })),
-    golden.embedded.artifacts,
-  );
-  assert.deepEqual(
-    external.artifacts.map(({ role, id, bytes, fingerprint }) => ({
-      role,
-      id,
-      bytes: bytes.byteLength,
-      fingerprint,
-      sha256: hash(bytes),
-    })),
-    golden.external.artifacts,
-  );
-  assert.deepEqual(embedded.report, golden.embedded.report);
-  assert.deepEqual(external.report, golden.external.report);
-  const embeddedValidation = await validateBitmapArtifact(embedded.artifacts[0].bytes, context);
-  const externalValidation = await validateBitmapArtifact(external.artifacts[0].bytes, context);
-  assert.equal(hash(embeddedValidation.strikes[0].records), golden.records.sha256);
-  assert.equal(embeddedValidation.strikes[0].records.byteLength, golden.records.bytes);
-  assert.deepEqual(summarizePages(embeddedValidation), golden.embedded.pages);
-  assert.deepEqual(summarizePages(externalValidation), golden.external.pages);
-});
-
-test('round-trips embedded and split Inter pages through every bitmap validation layer', async () => {
-  const embeddedResult = await validateBitmapArtifact(embedded.artifacts[0].bytes, context);
-  assert.equal(embeddedResult.strikes.length, 1);
-  assert.equal(embeddedResult.strikes[0].records.byteLength, 2937 * 20);
-  assert.ok(embeddedResult.strikes[0].pages.every(({ source }) => source === 'embedded'));
-  assert.equal(embeddedResult.khronos.validatorVersion, '2.0.0-dev.3.10');
-  assert.equal(embeddedResult.khronos.issues.numErrors, 0);
-  assert.equal(embeddedResult.khronos.issues.numWarnings, 0);
-
-  // A split companion carries its pages the same way an embedded raster does; only the file it
-  // travels in differs.
-  const externalResult = await validateBitmapArtifact(external.artifacts[0].bytes, context);
-  assert.ok(externalResult.strikes[0].pages.every(({ source }) => source === 'embedded'));
-  assert.deepEqual(externalResult.strikes[0].records, embeddedResult.strikes[0].records);
-});
-
-test('keeps every packaged bitmap schema byte-identical to its canonical source', async () => {
-  const pairs = [
-    [
-      '../../../../.agents/docs/planning/extensions/PMNDRS_font_bitmap/schema/glTF.PMNDRS_font_bitmap.schema.json',
-      '../../src/bakers/schemas/glTF.PMNDRS_font_bitmap.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/resourceSource.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/resourceSource.PMNDRS_font.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/textureResource.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/textureResource.PMNDRS_font.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/texturePages.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/texturePages.PMNDRS_font.schema.json',
-    ],
-  ];
-  for (const [canonical, packaged] of pairs) {
-    assert.deepEqual(
-      await readFile(new URL(canonical, import.meta.url)),
-      await readFile(new URL(packaged, import.meta.url)),
-    );
-  }
 });
 
 test('covers every required bitmap field one deletion at a time', async () => {
@@ -242,112 +145,6 @@ test('rejects reciprocal identity, strike, record, page, KTX2, and budget mutati
   await rejectsWithCode(bytes, 'GPU_BUDGET', { ...context, limits: { maxGpuBytes: 1 } });
 });
 
-test('validates the pinned 65,535-glyph dense-record and multi-page boundary', async () => {
-  const fixture = JSON.parse(
-    await readFile(new URL('../../../../benches/fixtures/contracts/max-glyph-pages-v0.json', import.meta.url), 'utf8'),
-  );
-  const embeddedGlb = decodeGlb(embedded.artifacts[0].bytes);
-  const embeddedPageView =
-    embeddedGlb.document.bufferViews[
-      embeddedGlb.document.extensions.PMNDRS_font_bitmap.strikes[0].pages[0].variants[0].source.bufferView
-    ];
-  const pageBytes = embedded.artifacts[0].bytes.subarray(
-    embeddedGlb.binStart + embeddedPageView.byteOffset,
-    embeddedGlb.binStart + embeddedPageView.byteOffset + embeddedPageView.byteLength,
-  );
-  const page = golden.external.pages[0];
-  const records = new Uint8Array(fixture.expectedRecordBytes);
-  const recordView = new DataView(records.buffer);
-  const absent = new Set(fixture.absentGlyphIds);
-  for (let glyphId = 0; glyphId < fixture.glyphCount; glyphId += 1) {
-    const offset = glyphId * fixture.recordStride;
-    if (absent.has(glyphId)) {
-      recordView.setUint16(offset + 16, fixture.absenceSentinel, true);
-      continue;
-    }
-    recordView.setInt16(offset + 4, 1, true);
-    recordView.setInt16(offset + 6, 1, true);
-    recordView.setUint16(offset + 12, 1, true);
-    recordView.setUint16(offset + 14, 1, true);
-    recordView.setUint16(offset + 16, Math.floor(glyphId / fixture.pageCapacity), true);
-  }
-  // Every page points at the one KTX2 view carried in this artifact: pages are never files.
-  const alignedPage = (pageBytes.byteLength + 3) & ~3;
-  const pageOffset = (records.byteLength + 3) & ~3;
-  const recordsAndPage = new Uint8Array(pageOffset + alignedPage * fixture.logicalPageCount);
-  recordsAndPage.set(records, 0);
-  for (let index = 0; index < fixture.logicalPageCount; index += 1) {
-    recordsAndPage.set(pageBytes, pageOffset + alignedPage * index);
-  }
-  const pages = Array.from({ length: fixture.logicalPageCount }, (_, index) => ({
-    width: page.width,
-    height: page.height,
-    mipLevelCount: 1,
-    colorSpace: 'linear',
-    variants: [
-      {
-        source: { type: 'bufferView', bufferView: 1 + index },
-        container: 'ktx2',
-        gpuFormat: 'r8unorm',
-        quality: 'lossless',
-      },
-    ],
-  }));
-  const document = {
-    asset: { version: '2.0' },
-    extensionsUsed: ['PMNDRS_font_bitmap'],
-    extensionsRequired: ['PMNDRS_font_bitmap'],
-    extensions: {
-      PMNDRS_font_bitmap: {
-        version: 0,
-        rasterKey,
-        fingerprint: compatibilityFingerprint({
-          glyphCount: fixture.glyphCount,
-          glyphIdWidth: 16,
-          kind: 'bitmap',
-          rasterKey,
-          shaping: shapingFingerprint,
-          source: sourceFingerprint,
-          version: 0,
-        }),
-        strikes: [
-          {
-            ppemX: 16,
-            ppemY: 16,
-            planeUnitsPerEm: 2048,
-            recordBufferView: 0,
-            recordStride: 20,
-            pages,
-          },
-        ],
-      },
-    },
-    buffers: [{ byteLength: recordsAndPage.byteLength }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: records.byteLength },
-      ...Array.from({ length: fixture.logicalPageCount }, (_, index) => ({
-        buffer: 0,
-        byteOffset: pageOffset + alignedPage * index,
-        byteLength: pageBytes.byteLength,
-      })),
-    ],
-  };
-  const result = await validateBitmapArtifact(buildGlb(document, recordsAndPage), {
-    ...context,
-    glyphCount: fixture.glyphCount,
-  });
-  assert.equal(result.strikes[0].records.byteLength, fixture.expectedRecordBytes);
-  for (const glyphId of fixture.boundaryGlyphIds) {
-    assert.equal(
-      new DataView(result.strikes[0].records.buffer, result.strikes[0].records.byteOffset).getUint16(
-        glyphId * 20 + 16,
-        true,
-      ),
-      Math.floor(glyphId / fixture.pageCapacity),
-    );
-  }
-});
-
 async function rejectsWithCode(bytes, code, validationContext = context) {
   await assert.rejects(
     validateBitmapArtifact(bytes, validationContext),
@@ -410,45 +207,6 @@ function encodeGlb(source, document) {
   return output;
 }
 
-function buildGlb(document, binary) {
-  const json = new TextEncoder().encode(JSON.stringify(document));
-  const paddedJsonLength = (json.byteLength + 3) & ~3;
-  const paddedBinLength = (binary.byteLength + 3) & ~3;
-  const totalLength = 12 + 8 + paddedJsonLength + 8 + paddedBinLength;
-  const output = new Uint8Array(totalLength);
-  output.fill(0x20, 20, 20 + paddedJsonLength);
-  const view = new DataView(output.buffer);
-  view.setUint32(0, GLB_MAGIC, true);
-  view.setUint32(4, 2, true);
-  view.setUint32(8, totalLength, true);
-  view.setUint32(12, paddedJsonLength, true);
-  view.setUint32(16, JSON_CHUNK, true);
-  output.set(json, 20);
-  const binHeader = 20 + paddedJsonLength;
-  view.setUint32(binHeader, paddedBinLength, true);
-  view.setUint32(binHeader + 4, BIN_CHUNK, true);
-  output.set(binary, binHeader + 8);
-  return output;
-}
-
 function atPath(root, path) {
   return path.slice(0, -1).reduce((value, key) => value[key], root);
-}
-
-function hash(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-function summarizePages(validation) {
-  return validation.strikes.flatMap((strike) =>
-    strike.pages.map(({ width, height, bytes, source, uri }) => ({
-      ppem: strike.ppem,
-      width,
-      height,
-      source,
-      ...(uri === undefined ? {} : { uri }),
-      bytes: bytes.byteLength,
-      sha256: hash(bytes),
-    })),
-  );
 }

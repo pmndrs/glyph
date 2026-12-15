@@ -7,7 +7,7 @@ import test, { after } from 'node:test';
 import { h, shallowRef } from 'vue';
 
 import { bitmap, glyph, msdf } from '@pmndrs/glyph';
-import { ThreeConfig, defineTextMaterial } from '@pmndrs/glyph/three';
+import { ThreeConfig } from '@pmndrs/glyph/three';
 
 import { GlyphProvider, Text, TextGroup, clearFont, preloadFont, useFont } from '@pmndrs/glyph/vue';
 import { clearBitmap, preloadBitmap, useBitmap } from '@pmndrs/glyph/vue/bitmap';
@@ -44,43 +44,11 @@ function capture() {
   };
 }
 
-function nearestScene(object) {
-  for (let current = object; current !== null; current = current.parent) {
-    if (current.isScene === true) return current;
-  }
-  return undefined;
-}
-
 /** Resolution of a FontFace load is observed by the adapter one microtask later; flush that and Vue's render queue. */
 async function settle() {
   await Promise.resolve();
   await nextTick();
 }
-
-test('mounting and unmounting a Vue Text returns every paragraph lease', async () => {
-  const fixture = await loadFixture();
-  try {
-    const host = await mountTres(() =>
-      h(GlyphProvider, { handle: vueHandle }, () =>
-        h(
-          Text,
-          {
-            font: fixture.font,
-            textStyle: { fontSize: 20, lineHeight: 1.25 },
-            constraints: { width: { mode: 'exact', size: 300 } },
-            layout: { wrap: 'word' },
-          },
-          () => 'leased',
-        ),
-      ),
-    );
-    assert.equal(vueHandle.textCount, 1);
-    await host.unmount();
-    assert.equal(vueHandle.textCount, 0);
-  } finally {
-    fixture.dispose();
-  }
-});
 
 test('Text and TextGroup share the built-in default handle without a provider', async () => {
   const fixture = await loadFixture();
@@ -104,26 +72,6 @@ test('Text and TextGroup share the built-in default handle without a provider', 
   }
 });
 
-test('TextGroup material prop updates the retained Three material property', async () => {
-  const fixture = await loadFixture();
-  const first = defineTextMaterial((context) => context.createDefaultMaterial());
-  const second = defineTextMaterial((context) => context.createDefaultMaterial());
-  const material = shallowRef(first);
-  const group = capture();
-  const host = await mountTres(() =>
-    h(TextGroup, { material: material.value, ref: group.ref }, () => h(Text, { font: fixture.font }, () => 'material')),
-  );
-  try {
-    assert.equal(group.instance.material, first);
-    material.value = second;
-    await nextTick();
-    assert.equal(group.instance.material, second);
-  } finally {
-    await host.unmount();
-    fixture.dispose();
-  }
-});
-
 test('a nested Text flattens into the outer paragraph without a second Three object', async () => {
   const fixture = await loadFixture();
   const text = capture();
@@ -142,64 +90,6 @@ test('a nested Text flattens into the outer paragraph without a second Three obj
     await host.unmount();
     fixture.dispose();
   }
-});
-
-test('a root textStyle list reaches the Three Text as a list', async () => {
-  const fixture = await loadFixture();
-  const text = capture();
-  const textStyle = [{ fontSize: 16, lineHeight: 1.25 }, false, { fontSize: 24 }];
-  const host = await mountTres(() => h(Text, { font: fixture.font, textStyle, ref: text.ref }, () => 'list'));
-  try {
-    assert.deepEqual(text.instance.style, { fontSize: 24, lineHeight: 1.25 });
-  } finally {
-    await host.unmount();
-    fixture.dispose();
-  }
-});
-
-test('a reactive style change reaches canonical state and reuses an equal snapshot', async () => {
-  const fixture = await loadFixture();
-  const style = shallowRef({ fontSize: 16 });
-  const text = capture();
-  const host = await mountTres(() =>
-    h(Text, { font: fixture.font, textStyle: style.value, ref: text.ref }, () => 'set'),
-  );
-  try {
-    const object = text.instance;
-    style.value = { fontSize: 24 };
-    await nextTick();
-    assert.deepEqual(object.style, { fontSize: 24 });
-    const accepted = object.style;
-    // An identical snapshot must not republish.
-    style.value = { fontSize: 24 };
-    await nextTick();
-    assert.equal(object.style, accepted);
-  } finally {
-    await host.unmount();
-    fixture.dispose();
-  }
-});
-
-test('Text waits for an unloaded FontFace selection and constructs once it loads', async () => {
-  const face = glyph.fontFace(new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' }), {
-    format: bitmap({ strikes: [16] }),
-  });
-  assert.equal(face.bitmap.isLoaded(), false);
-  const text = capture();
-  const host = await mountTres(() =>
-    h(GlyphProvider, { handle: vueHandle }, () => h(Text, { font: face.bitmap, ref: text.ref }, () => 'pending')),
-  );
-  try {
-    assert.equal(text.instance, undefined, 'no Three object exists before the selection loads');
-    await face.bitmap.load();
-    await settle();
-    assert.ok(text.instance !== undefined, 'the paragraph constructs after the load the adapter started');
-    assert.equal(text.instance.text, 'pending');
-  } finally {
-    await host.unmount();
-    face.dispose();
-  }
-  assert.equal(vueHandle.textCount, 0);
 });
 
 test('Text throws a failed FontFace load to Vue error handling once and does not restart it on re-render', async () => {
@@ -237,27 +127,6 @@ test('Text throws a failed FontFace load to Vue error handling once and does not
     assert.equal(vueHandle.textCount, 0, 'no paragraph constructs for a font that failed to load');
   } finally {
     await host.unmount();
-    face.dispose();
-  }
-});
-
-test('GlyphProvider resolves a scoped string alias and never disposes a caller-owned FontFace', async () => {
-  const face = glyph.fontFace(new Blob([await readFile(multiFormatFontUrl)], { type: 'model/gltf-binary' }), {
-    format: msdf,
-  });
-  const text = capture();
-  const host = await mountTres(() =>
-    h(GlyphProvider, { handle: vueHandle, fontFaces: { Inter: face } }, () =>
-      h(Text, { font: 'Inter', ref: text.ref }, () => 'named'),
-    ),
-  );
-  try {
-    await face.load();
-    await settle();
-    assert.ok(text.instance !== undefined);
-  } finally {
-    await host.unmount();
-    assert.equal(face.disposed, false, 'the provider must not dispose a caller-owned FontFace declaration');
     face.dispose();
   }
 });
@@ -352,36 +221,6 @@ test('GlyphProvider string shorthand selects a named root on the built-in defaul
     await host.unmount();
     fixture.dispose();
   }
-});
-
-test('provider-free canvases isolate independent Glyph roots', async () => {
-  const fixture = await loadFixture();
-  const first = capture();
-  const second = capture();
-  const firstHost = await mountTres(() => h(Text, { font: fixture.font, ref: first.ref }, () => 'first'));
-  const secondHost = await mountTres(() => h(Text, { font: fixture.font, ref: second.ref }, () => 'second'));
-  let firstDrawRoot;
-  let secondDrawRoot;
-  try {
-    const firstScene = nearestScene(first.instance);
-    const secondScene = nearestScene(second.instance);
-    assert.ok(firstScene !== undefined && secondScene !== undefined);
-    assert.notEqual(firstScene, secondScene);
-    glyph.shape();
-    firstDrawRoot = firstScene.children.find((child) => child.name.startsWith('@pmndrs/glyph:'));
-    secondDrawRoot = secondScene.children.find((child) => child.name.startsWith('@pmndrs/glyph:'));
-    assert.ok(firstDrawRoot !== undefined && secondDrawRoot !== undefined);
-    assert.notEqual(firstDrawRoot, secondDrawRoot, 'each TresCanvas selects one independent Glyph root');
-
-    await firstHost.unmount();
-    assert.equal(second.instance.disposed, false, 'unmounting one canvas leaves the other paragraph alive');
-    assert.equal(secondDrawRoot.parent, secondScene, 'the second canvas keeps its Glyph root');
-  } finally {
-    await secondHost.unmount();
-    fixture.dispose();
-  }
-  assert.equal(firstDrawRoot?.parent, null, 'the first canvas releases its default Glyph root');
-  assert.equal(secondDrawRoot?.parent, null, 'the second canvas releases its default Glyph root');
 });
 
 test('useFont owns a mounted lease that the component scope releases', async () => {

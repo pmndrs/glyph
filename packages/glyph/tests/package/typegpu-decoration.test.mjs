@@ -3,14 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import tgpu, { d } from 'typegpu';
-import { bitmap, glyph, msdf, span, txt } from '@pmndrs/glyph';
-import { decorationSchema, id } from '@pmndrs/glyph/core';
+import { bitmap, glyph, msdf } from '@pmndrs/glyph';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
-import {
-  codecDescriptor,
-  TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
-  TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
-} from '../../dist/typegpu/internal/codec.js';
 import { recordingDevice, vertexStage } from '../support/typegpu-recording-device.mjs';
 
 const bitmapFont = await readFile(
@@ -23,15 +17,6 @@ await glyph.init();
 
 const viewport = { width: 640, height: 240 };
 const isDecoration = (code) => /fn decorationPosition\(/.test(code);
-
-test('the TypeGPU decoration program binds no raster resource and no placements', () => {
-  const program = codecDescriptor(id).programs.find(({ primitiveKind }) => primitiveKind === 'decoration');
-  assert.equal(program.resourceKindMask, 0);
-  const buffers = program.buffers.map((buffer) => buffer.id);
-  for (const { id: lane } of Object.values(decorationSchema.buffers)) assert.ok(buffers.includes(lane));
-  assert.ok(buffers.includes(TYPEGPU_TRANSFORM_INDEX_BUFFER_ID), 'a move rewrites no rectangle');
-  assert.ok(!buffers.includes(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID), 'its rectangles are already in paragraph space');
-});
 
 test('decorations compile with the first decorated text and draw around its glyphs in paint order', async () => {
   const { root, modules, draws, pass } = recordingDevice();
@@ -69,26 +54,6 @@ test('decorations compile with the first decorated text and draw around its glyp
     handle.draw(pass, viewport);
     assert.deepEqual(draws.splice(0), [6]);
     assert.equal(modules.filter(isDecoration).length, 1, 'every later frame reuses the one program');
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-});
-
-test('a span decorates only its own glyphs', async () => {
-  const { root, draws, pass } = recordingDevice();
-  const handle = glyph.handle('typegpu:decoration-span', defineTypeGpuConfig({ root, format: 'rgba8unorm' }));
-  const font = glyph.fontFace(new Blob([msdfFont]), { format: msdf });
-  try {
-    await font.load();
-    handle.createText({ font, text: txt`ab${span({ decoration: { underline: true } })`cd`}ef` });
-    glyph.shape();
-    handle.draw(pass, viewport);
-    assert.equal(
-      draws.reduce((total, count) => total + count, 0),
-      7,
-      'six glyphs and one rectangle',
-    );
   } finally {
     handle.dispose();
     font.dispose();

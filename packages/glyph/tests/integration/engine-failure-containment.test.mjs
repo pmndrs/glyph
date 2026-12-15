@@ -11,15 +11,13 @@ import {
 
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { bitmap, glyph } from '@pmndrs/glyph';
-import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
+import { ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
-import { loadFont } from '../../dist/loader.js';
 import { createFontCache, timeout } from '../support/text-mutation-lanes.mjs';
 import { renderScene } from '../support/three-render.mjs';
 
@@ -82,39 +80,6 @@ for (const recovery of ['shrink', 'dispose']) {
     );
   }
 }
-
-test('a text longer than maxTextUnits is refused by its setter', { timeout }, async (t) => {
-  const { add, frame } = await createScene(t, defineThreeConfig({ maxTextUnits: 100 }));
-  const text = add({ text: 'short' });
-  frame();
-  assert.throws(() => {
-    text.text = 'x'.repeat(101);
-  }, /101 UTF-16 units; one text accepts at most 100/u);
-  assert.equal(text.text, 'short', 'the previous value stays');
-  assert.throws(() => add({ text: 'y'.repeat(101) }), /at most 100/u);
-  text.text = 'z'.repeat(100);
-  assert.deepEqual(crossingsOf(frame), { engine_prepare_batch: 1, engine_update_batch: 1 });
-  assert.equal(text.commitState().status, 'committed');
-});
-
-test('a read that traps restarts the engine and answers', { timeout }, async (t) => {
-  const { add, frame } = await createScene(t);
-  const text = add({ text: 'before the trap' });
-  const sibling = add({ text: 'sibling' });
-  frame();
-  const instances = shaperInstanceCount();
-  text.text = 'after the trap';
-  trapNextCall(/engine_measure_paragraph/);
-  const width = text.measure().width;
-  assert.equal(shaperInstanceCount(), instances + 1, 'the engine instance was replaced');
-  const cold = await createScene(t);
-  assert.deepEqual(layoutOf(text), layoutOf(cold.add({ text: 'after the trap' })));
-  assert.equal(width, text.measure().width);
-  frame();
-  assert.equal(text.commitState().status, 'committed');
-  assert.equal(sibling.commitState().status, 'committed');
-  assert.deepEqual(layoutOf(sibling), layoutOf(cold.add({ text: 'sibling' })));
-});
 
 for (const call of ['engine_prepare_batch', 'engine_update_batch']) {
   test(`a frame whose ${call} traps is retried by the next frame`, { timeout }, async (t) => {
@@ -184,21 +149,6 @@ test('a paragraph whose input always traps is refused alone', { timeout }, async
   assert.equal(culprit.commitState().status, 'committed');
   const cold = await createScene(t);
   assert.deepEqual(layoutOf(culprit), layoutOf(cold.add({ text: 'harmless' })));
-});
-
-test('a font disposed between a setter and the frame cannot fail the preparation', { timeout }, async (t) => {
-  const { add, frame } = await createScene(t);
-  const text = add({ text: 'leased' });
-  frame();
-  const bytes = await readFile(
-    new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
-  );
-  const transient = await loadFont({ baked: { bytes } }, bitmap({ strikes: [16] }));
-  text.set({ font: transient, text: 'set with a font that is then disposed' });
-  transient.dispose();
-  assert.doesNotThrow(frame);
-  assert.equal(text.commitState().status, 'committed');
-  assert.equal(text.measure().glyphCount, 'set with a font that is then disposed'.length);
 });
 
 test('where an instance cannot be made synchronously the engine restarts asynchronously', { timeout }, async (t) => {

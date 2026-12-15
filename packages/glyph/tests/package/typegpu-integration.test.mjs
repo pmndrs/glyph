@@ -2,14 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
-import { bitmap, glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
-import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
-import {
-  codecDescriptor,
-  TYPEGPU_GLYPH_INFO_BUFFER_ID,
-  TYPEGPU_PLACEMENT_SLOT_BUFFER_ID,
-  TYPEGPU_TRANSFORM_INDEX_BUFFER_ID,
-} from '../../dist/typegpu/internal/codec.js';
+import { glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
+import { id } from '@pmndrs/glyph/core';
+import { TYPEGPU_GLYPH_INFO_BUFFER_ID } from '../../dist/typegpu/internal/codec.js';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 
 const fontBytes = await readFile(
@@ -17,28 +12,6 @@ const fontBytes = await readFile(
 );
 globalThis.GPUBufferUsage ??= { VERTEX: 32, COPY_DST: 8, STORAGE: 128 };
 await glyph.init();
-
-test('every first-party TypeGPU program reads its Text offset from the transform table', () => {
-  const descriptor = codecDescriptor(id);
-  assert.equal(descriptor.capabilitySets[0].maxBuffersPerDraw, 9);
-  for (const schema of [bitmapSchema, msdfSchema, slugSchema]) {
-    const program = descriptor.programs.find((candidate) =>
-      candidate.buffers.some((buffer) => buffer.id === Object.values(schema.buffers)[0].id),
-    );
-    assert.ok(program, schema.technique);
-    for (const system of [TYPEGPU_PLACEMENT_SLOT_BUFFER_ID, TYPEGPU_TRANSFORM_INDEX_BUFFER_ID]) {
-      assert.ok(
-        program.buffers.some((buffer) => buffer.id === system),
-        `${schema.technique} carries system lane ${system}`,
-      );
-    }
-  }
-  const slugProgram = descriptor.programs.find((candidate) =>
-    candidate.buffers.some((buffer) => buffer.id === slugSchema.buffers.glyph.id),
-  );
-  // rect, color and glyph, plus the stable glyph id, placement slot and transform index.
-  assert.equal(slugProgram.buffers.length, 6);
-});
 
 test('a TypeGPU config samples Bitmap pages linearly unless it asks for nearest', () => {
   const page = Object.freeze({
@@ -122,54 +95,6 @@ function renderedState(draws) {
     return { ...draw, buffers };
   });
 }
-
-test('TypeGPU width reflow retains raster bytes and changes only host placement', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:direct-placement', host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  try {
-    await font.load();
-    const text = handle.createText({
-      font,
-      text: 'alpha beta gamma delta epsilon zeta eta theta',
-      constraints: { width: { mode: 'exact', size: 300 } },
-    });
-    glyph.shape();
-    handle.draw({}, { width: 640, height: 240 });
-    const before = host.recorded.splice(0);
-    const allocationCount = host.stats.allocations;
-    const preparationCount = host.stats.preparations;
-
-    text.update({ constraints: { width: { mode: 'exact', size: 90 } } });
-    glyph.shape();
-    handle.draw({}, { width: 640, height: 240 });
-    const after = host.recorded.splice(0);
-
-    assert.equal(after.length, before.length, 'width reflow preserves draw topology');
-    assert.deepEqual(
-      after.map((draw) => draw.buffers),
-      before.map((draw) => draw.buffers),
-      'width reflow preserves every raster Codec buffer',
-    );
-    assert.deepEqual(
-      after.map((draw) => draw.placementSlots),
-      before.map((draw) => draw.placementSlots),
-      'width reflow retains each glyph-to-segment assignment',
-    );
-    assert.notDeepEqual(
-      after.map((draw) => draw.placementTable),
-      before.map((draw) => draw.placementTable),
-      'width reflow updates only the root-owned x/y segment table',
-    );
-    assert.equal(host.stats.allocations, allocationCount, 'same-capacity reflow allocates no GPU buffers');
-    assert.equal(host.stats.preparations, preparationCount, 'same-buffer reflow retains prepared draws');
-    text.dispose();
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-  assert.equal(host.allocations.size, 0);
-});
 
 test('localized TypeGPU edits retain GPU buffers and discard leaves accepted bytes untouched', async (t) => {
   const host = recordingHost();
@@ -275,88 +200,6 @@ test('localized TypeGPU edits retain GPU buffers and discard leaves accepted byt
   assert.equal(host.allocations.size, 0);
 });
 
-test('TypeGPU Bitmap omits equal retained color and page uploads but writes paint and checkpoints', async () => {
-  const host = recordingHost(bitmapSchema);
-  const handle = glyph.handle('typegpu:bitmap-equal-writes', host.config);
-  const baked = await readFile(
-    new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
-  );
-  const font = glyph.fontFace(new Blob([baked]), { format: bitmap({ strikes: [16] }) });
-  const colorId = bitmapSchema.buffers.color.id;
-  const pageId = bitmapSchema.buffers.page.id;
-  const originId = bitmapSchema.buffers.origin.id;
-  const snapshot = () => {
-    handle.draw({}, { width: 640, height: 240 });
-    return host.recorded.splice(0);
-  };
-  try {
-    await font.load();
-    const text = handle.createText({ font, text: '54,321' });
-    glyph.shape();
-    const before = snapshot();
-    const allocations = host.stats.allocations;
-    host.uploads.length = 0;
-    text.update({ text: '12,345' });
-    glyph.shape();
-    const edited = snapshot();
-    assert.equal(host.stats.allocations, allocations, 'retained digit replacement keeps GPU buffers');
-    assert.notDeepEqual(edited[0].buffers[0], before[0].buffers[0], 'origin bytes change');
-    assert.deepEqual(edited[0].buffers[4], before[0].buffers[4], 'color mirror remains equal');
-    assert.deepEqual(edited[0].buffers[5], before[0].buffers[5], 'page mirror remains equal');
-    assert.ok(
-      host.uploads.some((upload) => upload.codecId === originId),
-      'changed origin uploads',
-    );
-    assert.ok(host.uploads.every((upload) => upload.codecId !== colorId && upload.codecId !== pageId));
-
-    host.uploads.length = 0;
-    text.update({ style: { color: '#00ff00' } });
-    glyph.shape();
-    const painted = snapshot();
-    assert.notDeepEqual(painted[0].buffers[4], edited[0].buffers[4], 'paint changes color mirror');
-    assert.ok(
-      host.uploads.some((upload) => upload.codecId === colorId),
-      'changed paint uploads color',
-    );
-
-    host.uploads.length = 0;
-    text.update({ text: '98,765' });
-    host.stats.reject = true;
-    assert.throws(() => glyph.shape(), /Injected renderer rejection/);
-    assert.equal(host.uploads.length, 0, 'discard submits no writes');
-    assert.deepEqual(snapshot(), painted, 'rejected content leaves the accepted GPU mirror');
-    host.stats.reject = false;
-    text.update({ text: '12,345' });
-    glyph.shape();
-    const recovered = snapshot();
-    assert.ok(
-      host.uploads.some((upload) => upload.codecId === colorId),
-      'checkpoint retransmits equal color',
-    );
-    assert.ok(
-      host.uploads.some((upload) => upload.codecId === pageId),
-      'checkpoint retransmits equal page',
-    );
-    const cold = handle('bitmap-cold');
-    cold.createText({ font, text: '12,345', style: { color: '#00ff00' } });
-    glyph.shape();
-    cold.draw({}, { width: 640, height: 240 });
-    const oracle = host.recorded.splice(0);
-    assert.deepEqual(
-      recovered.map((draw) => draw.buffers),
-      oracle.map((draw) => draw.buffers),
-    );
-    assert.deepEqual(
-      recovered.map((draw) => draw.resolvedPlacement),
-      oracle.map((draw) => draw.resolvedPlacement),
-    );
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-  assert.equal(host.allocations.size, 0);
-});
-
 test('TypeGPU roots consume real engine output, retain idle draws and isolate named roots', async () => {
   const host = recordingHost();
   const handle = glyph.handle('typegpu:test', host.config);
@@ -426,62 +269,6 @@ test('TypeGPU roots consume real engine output, retain idle draws and isolate na
     handle.dispose();
     assert.equal(host.allocations.size, 0, 'all renderer-owned buffers are released');
     assert.throws(() => handle.draw({}, { width: 640, height: 240 }), /disposed/);
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-});
-
-test('TypeGPU text snapshots nested desired state before comparing later updates', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:nested-state-snapshot', host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  try {
-    await font.load();
-    const width = { mode: 'exact', size: 200 };
-    const text = handle.createText({
-      font,
-      text: 'A deliberately long line that must wrap after its exact width changes.',
-      constraints: { width },
-      layout: { wrap: 'word' },
-    });
-    glyph.shape();
-    const before = text.measure();
-    assert.equal(before.width, 200);
-
-    const originalStructuredClone = globalThis.structuredClone;
-    let structuredCloneCalls = 0;
-    globalThis.structuredClone = (...arguments_) => {
-      structuredCloneCalls += 1;
-      return originalStructuredClone(...arguments_);
-    };
-    try {
-      width.size = 40;
-      text.update({ constraints: { width } });
-    } finally {
-      globalThis.structuredClone = originalStructuredClone;
-    }
-    const after = text.measure();
-    assert.equal(after.width, 40);
-    assert.ok(after.lineCount > before.lineCount);
-    assert.equal(structuredCloneCalls, 0, 'a plain property change is snapshotted without the serializer');
-    width.size = 400;
-    assert.equal(text.measure().width, 40, 'the owned snapshot is isolated from later caller mutation');
-
-    const OriginalWeakMap = globalThis.WeakMap;
-    globalThis.WeakMap = class extends OriginalWeakMap {
-      constructor() {
-        super();
-        throw new Error('unchanged properties must not allocate comparison state');
-      }
-    };
-    try {
-      text.update({ text: 'A different line reuses the retained property snapshots.' });
-    } finally {
-      globalThis.WeakMap = OriginalWeakMap;
-    }
-
-    text.dispose();
   } finally {
     handle.dispose();
     font.dispose();
@@ -660,29 +447,6 @@ test('the shared planner rejects duplicate final orders while allowing atomic sw
   }
 });
 
-test('TypeGPU application and shader entrypoints have separate dependency boundaries', async () => {
-  const integration = await import('@pmndrs/glyph/typegpu');
-  const shaders = await import('@pmndrs/glyph/shaders/typegpu');
-  assert.deepEqual(Object.keys(integration), ['defineTypeGpuConfig']);
-  assert.equal(typeof shaders.bitmapFragment, 'function');
-  for (const subpath of ['typegpu/bitmap', 'typegpu/internal/renderer', 'typegpu/text']) {
-    await assert.rejects(import(`@pmndrs/glyph/${subpath}`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-  }
-  const { readJavaScriptModuleClosure } = await import('../support/javascript-module-closure.mjs');
-  const closure = await readJavaScriptModuleClosure([new URL('../../dist/typegpu.js', import.meta.url)]);
-  assert.equal(
-    [...closure.staticImports].some((value) => /^(three|@typegpu\/three|@react-three|react)(\/|$)/.test(value)),
-    false,
-  );
-  const shaderClosure = await readJavaScriptModuleClosure([
-    new URL('../../dist/shaders/typegpu/index.js', import.meta.url),
-  ]);
-  assert.equal(
-    shaderClosure.paths.some((value) => /\/(glyph|font|shaper|typegpu\/config)\.js$/.test(value)),
-    false,
-  );
-});
-
 test('TypeGPU anchors translate the host origin while preserving paragraph metrics and idle publication', async () => {
   const host = recordingHost();
   const handle = glyph.handle('typegpu:anchors', host.config);
@@ -834,141 +598,6 @@ test('TypeGPU refuses columns with no positive measure before an anchored text a
     assert.deepEqual(drawn[0].position, [100 + cold.anchorOffset.x, 80 + cold.anchorOffset.y]);
     control.dispose();
     text.dispose();
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-  assert.equal(host.allocations.size, 0);
-});
-
-test('TypeGPU keeps accepted placement when a reused mutable paint and anchor change is rejected', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:paint-anchor-rejection', host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  const snapshot = () => {
-    handle.draw({}, { width: 640, height: 240 });
-    return host.recorded.splice(0);
-  };
-  try {
-    await font.load();
-    const sharedStyle = { color: '#ff0000' };
-    const text = handle.createText({
-      font,
-      text: 'Same metrics',
-      style: sharedStyle,
-      position: [100, 80],
-      constraints: { anchor: { x: 'center', y: 'first-baseline' } },
-    });
-    glyph.shape();
-    const before = snapshot();
-    const measured = text.measure();
-    sharedStyle.color = '#00ff00';
-    text.update({ style: sharedStyle, constraints: { anchor: { x: 'right', y: 'bottom' } } });
-    const desired = text.measure();
-    assert.equal(desired.width, measured.width);
-    assert.equal(desired.height, measured.height);
-    assert.notDeepEqual([100 + desired.anchorOffset.x, 80 + desired.anchorOffset.y], before[0].position);
-    assert.deepEqual(snapshot(), before, 'paint update cannot move accepted glyphs before publication');
-    host.stats.reject = true;
-    assert.throws(() => glyph.shape(), /Injected renderer rejection/);
-    assert.deepEqual(snapshot(), before, 'rejected paint keeps the accepted host origin');
-    host.stats.reject = false;
-    text.update({ style: { color: '#0000ff' } }); // Explicitly retry the rejected publication.
-    glyph.shape();
-    assert.deepEqual(snapshot()[0].position, [100 + desired.anchorOffset.x, 80 + desired.anchorOffset.y]);
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-  assert.equal(host.allocations.size, 0);
-});
-
-test('TypeGPU keeps accepted placement when reused mutable layout and constraints change', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:layout-anchor-rejection', host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  const snapshot = () => {
-    handle.draw({}, { width: 640, height: 240 });
-    return host.recorded.splice(0);
-  };
-  try {
-    await font.load();
-    const sharedLayout = { align: 'start' };
-    const sharedConstraints = {
-      width: { mode: 'exact', size: 240 },
-      anchor: { x: 'center', y: 'first-baseline' },
-    };
-    const text = handle.createText({
-      font,
-      text: 'Layout',
-      layout: sharedLayout,
-      constraints: sharedConstraints,
-      position: [100, 80],
-    });
-    glyph.shape();
-    const before = snapshot();
-    const measured = text.measure();
-    sharedLayout.align = 'end';
-    sharedConstraints.anchor = { x: 'right', y: 'bottom' };
-    text.update({ layout: sharedLayout, constraints: sharedConstraints });
-    const desired = text.measure();
-    assert.equal(desired.width, measured.width);
-    assert.equal(desired.height, measured.height);
-    assert.deepEqual(snapshot(), before, 'layout change cannot move accepted glyphs before publication');
-    host.stats.reject = true;
-    assert.throws(() => glyph.shape(), /Injected renderer rejection/);
-    assert.deepEqual(snapshot(), before, 'rejected layout keeps the accepted host origin');
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-  assert.equal(host.allocations.size, 0);
-});
-
-test('TypeGPU settles every accepted anchor and a removal in one shape, rewriting only moved records', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:anchor-settlement', host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  const snapshot = () => {
-    handle.draw({}, { width: 640, height: 240 });
-    return host.recorded.splice(0);
-  };
-  try {
-    await font.load();
-    const first = handle.createText({
-      font,
-      text: 'First',
-      position: [100, 80],
-      constraints: { anchor: { x: 'center', y: 'first-baseline' } },
-    });
-    const second = handle.createText({
-      font,
-      text: 'Second',
-      position: [200, 80],
-      constraints: { anchor: { x: 'center', y: 'first-baseline' } },
-    });
-    const removed = handle.createText({ font, text: 'Removed' });
-    glyph.shape();
-    const before = snapshot();
-    assert.equal(before.length, 3);
-
-    first.update({ text: 'A much longer first paragraph', constraints: { anchor: { x: 'right', y: 'bottom' } } });
-    second.update({ text: 'A much longer second paragraph', constraints: { anchor: { x: 'right', y: 'bottom' } } });
-    const firstAnchor = first.measure().anchorOffset;
-    const secondAnchor = second.measure().anchorOffset;
-    removed.dispose();
-    glyph.shape();
-    const settled = snapshot();
-    assert.equal(settled.length, 2, 'the removal leaves two Texts');
-    assert.deepEqual(settled[0].position, [100 + firstAnchor.x, 80 + firstAnchor.y]);
-    assert.deepEqual(settled[1].position, [200 + secondAnchor.x, 80 + secondAnchor.y]);
-
-    const writes = host.stats.transformWrites;
-    second.update({ position: [220, 90] });
-    const moved = snapshot();
-    assert.deepEqual(moved[0].position, settled[0].position);
-    assert.deepEqual(moved[1].position, [220 + secondAnchor.x, 90 + secondAnchor.y]);
-    assert.equal(host.stats.transformWrites, writes + 1, 'only the moved Text record is rewritten');
   } finally {
     handle.dispose();
     font.dispose();

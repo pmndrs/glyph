@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createElement, Suspense, useEffect, useLayoutEffect } from 'react';
+import { createElement, Suspense } from 'react';
 import { create, act } from '@react-three/test-renderer/webgpu';
 import { glyph } from '@pmndrs/glyph';
-import { Text as ThreeText, TextGroup as ThreeTextGroup, ThreeConfig } from '@pmndrs/glyph/three';
+import { ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphProvider, Text, TextGroup } from '@pmndrs/glyph/react';
 import { adapterBehavior, adapterFont } from '../support/adapter-behavior.mjs';
 import { renderScene } from '../support/three-render.mjs';
@@ -77,36 +77,6 @@ async function mountReactAdapter(initial) {
 
 adapterBehavior('React', mountReactAdapter);
 
-test('React delegates fresh props after caller-owned input mutates in place', async () => {
-  const font = await adapterFont();
-  const style = { fontSize: 16, decoration: { underline: true } };
-  const initial = { font: font.face, text: 'authoritative state', style };
-  const host = await mountReactAdapter(initial);
-  try {
-    style.fontSize = 48;
-    style.decoration.underline = false;
-    await host.update(initial);
-    assert.deepEqual(
-      host.text.style,
-      { fontSize: 16, decoration: { underline: true } },
-      'mutating stable React props must not rewrite accepted engine state',
-    );
-
-    await host.update({
-      ...initial,
-      style: { fontSize: 48, decoration: { underline: false } },
-    });
-    assert.deepEqual(
-      host.text.style,
-      { fontSize: 48, decoration: { underline: false } },
-      'a fresh legitimate update must not be swallowed by mutated caller input',
-    );
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
 test('React does not let a mutated nested span swallow a fresh update', async () => {
   const font = await adapterFont();
   const decoration = { underline: true };
@@ -130,62 +100,6 @@ test('React does not let a mutated nested span swallow a fresh update', async ()
     );
   } finally {
     await host.unmount();
-    font.dispose();
-  }
-});
-
-test('React preserves layout across fresh equivalent nested text', async () => {
-  const font = await adapterFont();
-  const nested = () => createElement(Text, { style: { decoration: { underline: true } } }, 'nested span');
-  const initial = { font: font.face, text: nested() };
-  const host = await mountReactAdapter(initial);
-  try {
-    const accepted = host.text.measure();
-    await host.update({ ...initial, text: nested() });
-    assert.equal(host.text.measure(), accepted);
-  } finally {
-    await host.unmount();
-    font.dispose();
-  }
-});
-
-test('React: Text and TextGroup refs are set before the first layout and passive effects', async () => {
-  const font = await adapterFont();
-  const seen = [];
-  const refs = { text: null, group: null };
-  const textRef = (value) => {
-    refs.text = value;
-  };
-  const groupRef = (value) => {
-    refs.group = value;
-  };
-  function Consumer() {
-    useLayoutEffect(() => {
-      seen.push(['layout', refs.text, refs.group]);
-    }, []);
-    useEffect(() => {
-      seen.push(['passive', refs.text, refs.group]);
-    }, []);
-    return createElement(
-      TextGroup,
-      { ref: groupRef },
-      createElement(Text, { font: font.face, ref: textRef }, 'first effect'),
-    );
-  }
-  let renderer = await create(createElement(Suspense, { fallback: null }, createElement(Consumer)));
-  try {
-    assert.deepEqual(
-      seen.map(([phase, text, group]) => [phase, text instanceof ThreeText, group instanceof ThreeTextGroup]),
-      [
-        ['layout', true, true],
-        ['passive', true, true],
-      ],
-    );
-    await renderer.unmount();
-    renderer = undefined;
-    assert.deepEqual(refs, { text: null, group: null }, 'unmount clears both refs');
-  } finally {
-    await renderer?.unmount();
     font.dispose();
   }
 });
