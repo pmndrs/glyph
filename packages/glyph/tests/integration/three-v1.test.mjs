@@ -655,61 +655,6 @@ test('shadow flags never decide a draw: interleaved casters and receivers keep t
   }
 });
 
-test('castShadow and receiveShadow on a TextGroup add to the texts it encloses', async (t) => {
-  const three = await createThreeTestHandle(t);
-  const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
-  const scene = new THREE.Scene();
-  const outer = three.createTextGroup({ batching: 'shared' });
-  const inner = three.createTextGroup({ batching: 'shared' });
-  const labels = ['A', 'BC', 'DEF', 'GHIJ'].map((text) => three.createText({ font, text }));
-  inner.add(labels[3]);
-  outer.add(labels[2], inner);
-  scene.add(labels[0], labels[1], outer);
-  t.after(() => {
-    for (const label of labels) label.dispose();
-    inner.dispose();
-    outer.dispose();
-    font.dispose();
-  });
-  const plain = { cast: false, receive: false, records: 10, casting: 0 };
-  const states = () => {
-    scene.updateMatrixWorld(true);
-    return shadowStates(scene);
-  };
-
-  assert.deepEqual(states(), [plain], 'groups that share the root pool leave one draw');
-  labels[1].castShadow = true;
-  assert.deepEqual(states(), [{ ...plain, cast: true, casting: 2 }], 'a Text casts for its own records');
-  outer.castShadow = true;
-  assert.deepEqual(
-    states(),
-    [{ ...plain, cast: true, casting: 9 }],
-    'a TextGroup casts for every text beneath it, nested groups included',
-  );
-  inner.receiveShadow = true;
-  assert.deepEqual(
-    states(),
-    [{ cast: true, receive: true, records: 10, casting: 9 }],
-    'a nested TextGroup receives for the text it encloses',
-  );
-  outer.remove(inner);
-  scene.add(inner);
-  assert.deepEqual(
-    states(),
-    [{ cast: true, receive: true, records: 10, casting: 5 }],
-    'a text moved out of a casting group stops casting and keeps what its own group states',
-  );
-  outer.castShadow = false;
-  inner.receiveShadow = false;
-  assert.deepEqual(
-    states(),
-    [{ ...plain, cast: true, casting: 2 }],
-    'clearing the groups leaves only the Text that casts itself',
-  );
-  labels[1].castShadow = false;
-  assert.deepEqual(states(), [plain], 'clearing the flag stops the cast');
-});
-
 test('shadow flags ride in each transform row: 64 bytes a transform, and neither a move nor a toggle loses the other', async (t) => {
   const three = await createThreeTestHandle(t);
   const font = await loadFont({ baked: { bytes: await readFile(fontUrl) } }, bitmap({ strikes: [16] }));
@@ -908,7 +853,7 @@ test('direct transform draws and split copies carry the shadow flags of their on
   );
 });
 
-test("shadow flags set before a root's first frame are stated by that frame", async (t) => {
+test("shadow flags set before a root's first frame are stated by that frame, and a TextGroup's reach no text", async (t) => {
   for (const transformMode of ['indexed', 'direct']) {
     for (const flagged of ['text', 'group']) {
       const three = await createThreeTestHandle(t, defineThreeConfig({ transformMode }));
@@ -930,9 +875,11 @@ test("shadow flags set before a root's first frame are stated by that frame", as
       scene.updateMatrixWorld(true);
       const draws = rootDraws(scene);
       assert.equal(draws.length, 1);
+      // Three never hands an object's flags to its children, and neither does a TextGroup.
+      const stated = flagged === 'text';
       assert.deepEqual(
         [draws[0].castShadow, draws[0].receiveShadow],
-        [true, true],
+        [stated, stated],
         `${transformMode} draw of a flagged ${flagged}, first frame`,
       );
     }

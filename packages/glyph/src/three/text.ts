@@ -419,10 +419,8 @@ export class ThreeRootHost {
   #fullTransformSync = true;
   /** The publication object is not the last child of its Scene, so some Texts are traversed after it. */
   #publishesBeforeLateTexts = false;
-  /** A Text or TextGroup of this root has stated `castShadow` or `receiveShadow`; until then nothing reads them. */
+  /** A Text of this root has stated `castShadow` or `receiveShadow`; until then nothing reads them. */
   #shadowsStated = false;
-  /** Counts the changes of a TextGroup's shadow flags, which every Text it encloses resolves again. */
-  #groupShadowRevision = 0;
   /**
    * A Scene traversal has reached the publication object, so every member traversed before it has reported its
    * current world matrix and every member after it will; outside that window a publication recomputes each row.
@@ -488,7 +486,7 @@ export class ThreeRootHost {
         return implementation.#traversalPublishing;
       },
       get shadowFlags() {
-        return implementation.#shadowsStated ? resolveShadowFlags : undefined;
+        return implementation.#shadowsStated ? objectShadowFlags : undefined;
       },
     });
   }
@@ -764,19 +762,12 @@ export class ThreeRootHost {
     this.#reconcileDirty = true;
   }
 
-  /** @internal The TextGroup shadow-flag changes a traversed Text compares with the count it last resolved under. */
-  get groupShadowRevision(): number {
-    return this.#groupShadowRevision;
-  }
-
   /**
-   * @internal A traversed Text or TextGroup observed its `castShadow` or `receiveShadow` change. The flags are no
-   * input of a publication: a Text reports the change as it reports a move, and the Texts a group encloses, which
-   * the traversal visits after it, each do so on seeing the count advance.
+   * @internal A traversed Text observed its `castShadow` or `receiveShadow` change. The flags are no input of a
+   * publication: the Text reports the change as it reports a move.
    */
-  shadowsChanged(flags: number, group: boolean): void {
+  shadowsChanged(flags: number): void {
     if (flags !== 0) this.#shadowsStated = true;
-    if (group && this.#shadowsStated) this.#groupShadowRevision += 1;
   }
 
   /** @internal A Text or one of its ancestors was reparented without a registration change. */
@@ -1420,7 +1411,6 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #observedParent: THREE.Object3D | null = null;
   #observedRenderOrder = 0;
   #observedShadows = 0;
-  #observedGroupShadowRevision = 0;
   #observedFrustumCulled = true;
   #transformQueued = false;
   #onLayout: TextLayoutCallback | undefined;
@@ -1678,7 +1668,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     const source = this.#root.member(this);
     const glyphRenderOrderBase = binding.glyphRenderOrderBase(source, stableIds);
     // The copies leave the Text's draws, so they keep the flags it has now.
-    const shadows = resolveShadowFlags(this);
+    const shadows = objectShadowFlags(this);
     const glyphs = createGlyphs({
       text: this.text,
       source,
@@ -1800,13 +1790,10 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     // Before the host tree is observed: a Text's first visit may publish its root's first frame from there, and that
     // publication states the flags of the rows it writes only once the root knows a flag is stated.
     const shadows = objectShadowFlags(this);
-    const groupShadowRevision = root.groupShadowRevision;
-    let shadowsChanged = groupShadowRevision !== this.#observedGroupShadowRevision;
-    this.#observedGroupShadowRevision = groupShadowRevision;
-    if (shadows !== this.#observedShadows) {
+    const shadowsChanged = shadows !== this.#observedShadows;
+    if (shadowsChanged) {
       this.#observedShadows = shadows;
-      root.shadowsChanged(shadows, false);
-      shadowsChanged = true;
+      root.shadowsChanged(shadows);
     }
     if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
     const visible = this.visible;
@@ -1901,7 +1888,6 @@ export class TextGroup extends THREE.Object3D {
   readonly #texts: Text<RasterFormatMetadata>[] = [];
   #disposed = false;
   #observedFrustumCulled = true;
-  #observedShadows = 0;
 
   /** Ordinary applications construct TextGroup through `handle.createTextGroup()`. */
   constructor(token: typeof threeTextConstructionToken, options: TextGroupOptions, root: object) {
@@ -1988,12 +1974,6 @@ export class TextGroup extends THREE.Object3D {
   }
 
   override updateMatrixWorld(force?: boolean): void {
-    // Observed before the traversal descends, so that the Texts beneath resolve the group's flags on this visit.
-    const shadows = objectShadowFlags(this);
-    if (shadows !== this.#observedShadows && !this.#disposed) {
-      this.#observedShadows = shadows;
-      this.#root.shadowsChanged(shadows, true);
-    }
     super.updateMatrixWorld(force);
     if (this.#disposed) return;
     if (this.frustumCulled !== this.#observedFrustumCulled) {
@@ -3232,20 +3212,6 @@ function collectTextTree(object: THREE.Object3D, result: Text<RasterFormatMetada
 function paragraphOrderRank(text: Text<RasterFormatMetadata>): number {
   if (!Number.isFinite(text.renderOrder)) throw new RangeError('Text renderOrder must be finite');
   return text.renderOrder === 0 ? 0 : text.renderOrder;
-}
-
-/**
- * Three's `castShadow` and `receiveShadow` of the Text a transform places, each set when the Text or a TextGroup
- * enclosing it sets it: the flags are plain booleans with no unset state, so a group can only add to what its texts
- * state.
- */
-function resolveShadowFlags(object: THREE.Object3D): number {
-  if (!(object instanceof Text)) return 0;
-  let shadows = objectShadowFlags(object);
-  for (let parent = object.parent; parent !== null; parent = parent.parent) {
-    if (parent instanceof TextGroup && !parent.disposed) shadows |= objectShadowFlags(parent);
-  }
-  return shadows;
 }
 
 function resolveTextPresentation(text: Text<RasterFormatMetadata>): TextPresentation {
