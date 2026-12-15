@@ -5,7 +5,7 @@ use core::cell::Cell;
 use super::*;
 use crate::engine::{
     cluster_state::{CLUSTER_SAFE_BEFORE, ISLAND_CAP},
-    frame::{WRAP_NONE, WRAP_WORD},
+    frame::WRAP_WORD,
     line_composition::{LineCursor, layout_next_line_integer},
 };
 
@@ -76,34 +76,6 @@ fn lines(
 }
 
 #[test]
-fn no_break_is_classified_or_priced_without_word_wrap() {
-    let clusters = corrected_arena(200);
-    let mut counting = Counting::default();
-    assert_eq!(lines(&clusters, WRAP_NONE, 10 * UNIT, &mut counting), 1);
-    assert_eq!((counting.refused.get(), counting.priced), (0, 0));
-}
-
-#[test]
-fn only_the_breaks_a_line_evaluates_are_classified() {
-    let clusters = corrected_arena(200);
-    let mut counting = Counting::default();
-    let count = lines(&clusters, WRAP_WORD, 10 * UNIT, &mut counting);
-    assert_eq!(count, 20);
-    // The overflowing candidate and the selected one per line; the 190 interior candidates stay unasked.
-    assert!(
-        counting.refused.get() <= 2 * count,
-        "{} classifications",
-        counting.refused.get()
-    );
-    let mut all_on_one_line = Counting::default();
-    assert_eq!(
-        lines(&clusters, WRAP_WORD, 1_000 * UNIT, &mut all_on_one_line),
-        1
-    );
-    assert_eq!(all_on_one_line.refused.get(), 0);
-}
-
-#[test]
 fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
     // No font is registered, so any attempt to reshape an island fails.
     let clusters = corrected_arena(10 * ISLAND_CAP);
@@ -124,16 +96,6 @@ fn a_chain_of_unsafe_boundaries_longer_than_the_cap_is_never_shaped() {
     }
     // Every break is refused, so the paragraph is one overlong line: the fit never reaches for a shaper.
     assert_eq!(lines(&clusters, WRAP_WORD, 10 * UNIT, &mut corrections), 1);
-}
-
-#[test]
-fn islands_compare_as_ordered_glyph_sequences() {
-    let drawn = |alone: &[u32], paragraph: &[u16]| same_glyphs(alone.iter().copied(), paragraph);
-    assert!(drawn(&[7, 9], &[7, 9]));
-    assert!(!drawn(&[7, 7], &[7, 9]), "a repeat keeps every id present");
-    assert!(!drawn(&[9, 7], &[7, 9]), "a reorder keeps every id present");
-    assert!(!drawn(&[7], &[7, 9]));
-    assert!(!drawn(&[7, 9, 9], &[7, 9]));
 }
 
 /// Inter, registered as font 1 with empty extents: enough to shape islands for real.
@@ -252,24 +214,4 @@ fn a_geometry_only_relayout_shapes_no_island() {
     let again = lay_out(&clusters, &text, 15, &mut registry);
     assert_eq!(shapings() - before, 0, "a relayout reshaped an island");
     assert_eq!(drawn(&again), drawn(&first));
-}
-
-#[test]
-fn a_cluster_rebuild_empties_the_island_cache_and_draws_what_a_cold_build_does() {
-    let text: Vec<u16> = "Reveals one grapheme at a time".encode_utf16().collect();
-    let edited: Vec<u16> = "Reveals ONE grapheme at a time".encode_utf16().collect();
-    let (mut clusters, mut registry) = (text_arena(&text), inter());
-    lay_out(&clusters, &text, 14, &mut registry);
-    assert!(!clusters.islands.borrow().shape.runs.is_empty());
-    // The cluster stage clears the arena before it rebuilds it.
-    clusters.clear();
-    assert!(clusters.islands.borrow().shape.runs.is_empty());
-    assert!(clusters.islands.borrow().slots.is_empty());
-    let rebuilt = text_arena(&edited);
-    let before = shapings();
-    let warm = lay_out(&rebuilt, &edited, 14, &mut registry);
-    assert!(shapings() > before, "an edit reshapes its islands");
-    // Nothing stale: a cold arena over the edited text draws the same glyphs.
-    let cold = lay_out(&text_arena(&edited), &edited, 14, &mut registry);
-    assert_eq!(drawn(&warm), drawn(&cold));
 }

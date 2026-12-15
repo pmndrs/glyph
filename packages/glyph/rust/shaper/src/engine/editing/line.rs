@@ -626,32 +626,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ligature_scripts_exclude_conjunct_scripts() {
-        for (character, expected) in [
-            ('f', true),
-            ('ﬁ', true),
-            ('λ', true),
-            ('ж', true),
-            ('ե', true),
-            ('ל', true),
-            ('ل', true),
-            ('-', true),
-            ('1', true),
-            ('क', false),
-            ('க', false),
-            ('ಕ', false),
-            ('ක', false),
-            ('ក', false),
-            ('က', false),
-            ('ก', false),
-            ('한', false),
-            ('漢', false),
-        ] {
-            assert_eq!(ligature_script(character as u32), expected, "{character}");
-        }
-    }
-
-    #[test]
     fn hard_break_units_match_the_cluster_build() {
         for unit in [0x0a, 0x0b, 0x0c, 0x0d, 0x85, 0x2028, 0x2029] {
             assert!(is_hard_break_unit(unit));

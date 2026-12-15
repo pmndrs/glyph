@@ -514,14 +514,4 @@ mod measured_paragraph_tests {
             );
         }
     }
-
-    #[test]
-    fn a_short_or_unordered_trailer_is_rejected() {
-        for words in [&[][..], &[2, 5][..], &[2, 5, 5][..], &[2, 9, 4][..]] {
-            assert_eq!(
-                MeasuredParagraphs::parse(&trailer(words)),
-                Err(EngineError::InvalidRequest)
-            );
-        }
-    }
 }

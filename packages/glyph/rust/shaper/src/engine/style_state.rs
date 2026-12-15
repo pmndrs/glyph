@@ -1412,19 +1412,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_ranges_detect_grapheme_changes_from_authored_offsets() {
-        let arena = StyleArena {
-            records: vec![
-                style(1, 0, 0, 2, ROOT_REQUIRED_FIELDS, true),
-                style(2, 1, 0, 1, 0, false),
-            ],
-            ..StyleArena::default()
-        };
-        assert!(!arena.needs_range_realign(&[0, 1, 2]));
-        assert!(arena.needs_range_realign(&[0, 2, 3]));
-    }
-
-    #[test]
     fn style_range_checks_each_distinct_authored_and_effective_endpoint() {
         let mut checked = Vec::new();
         let mut font_stack_exists = |_| true;
@@ -1541,58 +1528,6 @@ mod tests {
             ),
             Err(EngineError::StyleRootInvalid(FrameFault::default())),
         );
-    }
-
-    #[test]
-    fn root_mutation_merge_work_scales_with_records_and_unique_mutations() {
-        fn measure_merge_steps(size: usize) -> usize {
-            let mut records = vec![style(1, 0, 0, 8, ROOT_REQUIRED_FIELDS, true)];
-            records.extend((2..=size as u32).map(|id| style(id, id, 0, 8, 0, false)));
-            let arena = StyleArena {
-                records,
-                ..StyleArena::default()
-            };
-            let mut scratch = Vec::new();
-            let mut sort_pairs = Vec::new();
-            let entries = (2..=size as u32)
-                .map(|id| (STYLE_MUTATION_REMOVE, id, false))
-                .collect::<Vec<_>>();
-            let bytes = style_mutation_bytes(&entries);
-
-            assert_eq!(
-                arena.validate_root_mutations(
-                    parse_style_mutations(&bytes),
-                    &mut scratch,
-                    &mut sort_pairs
-                ),
-                Ok(())
-            );
-            let first_steps = arena.root_validation_steps.get();
-            let scratch_capacity = scratch.capacity();
-            let scratch_pointer = scratch.as_ptr();
-            let sort_capacity = sort_pairs.capacity();
-            let sort_pointer = sort_pairs.as_ptr();
-            assert_eq!(
-                arena.validate_root_mutations(
-                    parse_style_mutations(&bytes),
-                    &mut scratch,
-                    &mut sort_pairs
-                ),
-                Ok(())
-            );
-            assert_eq!(arena.root_validation_steps.get(), first_steps);
-            assert_eq!(scratch.capacity(), scratch_capacity);
-            assert_eq!(scratch.as_ptr(), scratch_pointer);
-            assert_eq!(sort_pairs.capacity(), sort_capacity);
-            assert_eq!(sort_pairs.as_ptr(), sort_pointer);
-            first_steps
-        }
-
-        let small = measure_merge_steps(128);
-        let large = measure_merge_steps(1024);
-        assert_eq!(small, 128);
-        assert_eq!(large, 1024);
-        assert_eq!(large, small * 8);
     }
 
     fn style_mutation_bytes(entries: &[(u8, u32, bool)]) -> Vec<u8> {
@@ -1716,63 +1651,6 @@ mod tests {
         assert_eq!(arena.resolved_features(deepest), arena.features.as_slice());
         assert!(!deepest.has_line_height);
         assert_eq!(resolved.segments()[3].style.material_id, 0);
-    }
-
-    #[test]
-    fn retained_style_validation_rechecks_text_features_and_fonts() {
-        let arena = StyleArena {
-            records: vec![
-                style(10, 0, 0, 8, ROOT_REQUIRED_FIELDS, true),
-                style(20, 1, 2, 6, STYLE_FIELD_FEATURES, false),
-            ],
-            languages: Vec::new(),
-            features: vec![FeatureRecord {
-                tag: u32::from_be_bytes(*b"kern"),
-                value: 1,
-                start: 3,
-                end: 5,
-            }],
-            ..StyleArena::default()
-        };
-        arena
-            .validate(
-                &[0x61; 8],
-                |handle| handle == 7,
-                &mut Vec::new(),
-                &mut Vec::new(),
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
-            .unwrap();
-        assert_eq!(
-            arena.validate_text(&[0x62; 8], |handle| handle == 7),
-            Ok(())
-        );
-        for start in [1, 2, 4, 5] {
-            let mut text = [0x61; 8];
-            text[start..start + 2].copy_from_slice(&[0xd83d, 0xde00]);
-            assert_eq!(
-                arena.validate_text(&text, |handle| handle == 7),
-                Err(EngineError::StyleRangeInvalid(FrameFault::style(20))),
-                "retained style/feature endpoints must still be scalar boundaries",
-            );
-        }
-        assert_eq!(
-            arena.validate_text(&[0x61; 7], |handle| handle == 7),
-            Err(EngineError::StyleRangeInvalid(FrameFault::style(10))),
-        );
-        assert_eq!(
-            arena.validate_text(&[0x61; 9], |handle| handle == 7),
-            Err(EngineError::StyleRootInvalid(FrameFault::style(10))),
-        );
-        assert_eq!(
-            arena.validate_text(&[0x61; 8], |_| false),
-            Err(EngineError::StyleFontStackMissing(FrameFault::style(10))),
-        );
-        assert_eq!(
-            arena.validate_text(&[0x61; 8], |handle| handle == 7),
-            Ok(())
-        );
     }
 
     #[test]

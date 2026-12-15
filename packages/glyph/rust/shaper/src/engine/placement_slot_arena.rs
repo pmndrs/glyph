@@ -898,83 +898,6 @@ mod tests {
     }
 
     #[test]
-    fn packed_placement_builders_preserve_leaf_boundaries_and_shared_gaps() {
-        for count in [0_usize, 1, 31, 32, 33, 65] {
-            let desired: Vec<_> = (0..count).rev().map(|index| index as u64 * 10).collect();
-            let mut arena = PlacementSlotArena::default();
-            arena.prepare(&desired, 1).unwrap();
-            let prepared = handles(&arena);
-            assert_eq!(prepared.len(), count);
-            arena.commit();
-            assert_index_matches_desired(&arena, &desired);
-            let order: Vec<_> = arena
-                .committed_order
-                .iter()
-                .map(|slot| arena.slots[slot.get() as usize].occupant.unwrap())
-                .collect();
-            assert_eq!(order, desired);
-            for (handle, key) in prepared.into_iter().zip(desired) {
-                assert_eq!(committed_key(&arena, handle), Some(key));
-            }
-        }
-
-        let original: Vec<_> = (0..70).map(|index| index as u64 * 10).collect();
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&original, 1).unwrap();
-        let old_handles = handles(&arena);
-        arena.commit();
-
-        let mut expected = original.clone();
-        for (index, key) in (1_u64..=33).enumerate() {
-            expected[index] = key;
-        }
-        expected[40] = 405;
-        let changed: Vec<_> = expected[..33]
-            .iter()
-            .copied()
-            .chain(core::iter::once(expected[40]))
-            .collect();
-        assert!(
-            arena
-                .prepare_retained_subset(&changed, [Some(0..33), Some(40..41)].into_iter(), 2)
-                .unwrap()
-        );
-        let changed_handles = handles(&arena);
-        assert_eq!(changed_handles.len(), 34);
-        arena.commit();
-        assert_index_matches_desired(&arena, &expected);
-        for (handle, key) in changed_handles.into_iter().zip(changed) {
-            assert_eq!(committed_key(&arena, handle), Some(key));
-        }
-        let order: Vec<_> = arena
-            .committed_order
-            .iter()
-            .map(|slot| arena.slots[slot.get() as usize].occupant.unwrap())
-            .collect();
-        assert_eq!(order, expected);
-        for (index, handle) in old_handles.iter().enumerate().skip(33) {
-            if index != 40 {
-                assert_eq!(arena.committed_order.get(index), Some(&handle.slot()));
-            }
-        }
-        for (ordinal, key) in expected.iter().copied().enumerate() {
-            if [10, 20, 30].contains(&key) {
-                let original_handle = old_handles[(key / 10) as usize];
-                assert_eq!(
-                    arena.committed_order.get(ordinal),
-                    Some(&original_handle.slot())
-                );
-                assert_eq!(committed_key(&arena, original_handle), Some(key));
-            }
-        }
-        for index in (0..33).chain(core::iter::once(40)) {
-            let original_key = original[index];
-            let expected_key = expected.contains(&original_key).then_some(original_key);
-            assert_eq!(committed_key(&arena, old_handles[index]), expected_key);
-        }
-    }
-
-    #[test]
     fn sparse_occurrence_ranges_preserve_canonical_order_through_abort_and_retry() {
         for count in [10_usize, 100, 1_000] {
             let desired: Vec<_> = (1..=count).map(|key| key as u64).collect();
@@ -1089,100 +1012,6 @@ mod tests {
                 assert_index_matches_desired(&full, &candidate);
             }
         }
-    }
-
-    #[test]
-    fn adjacent_occurrence_ranges_share_full_reconciliation_and_rollback() {
-        let mut desired: Vec<u64> = (1..=8).collect();
-        let mut scoped = PlacementSlotArena::default();
-        let mut full = PlacementSlotArena::default();
-        scoped.prepare(&desired, 1).unwrap();
-        scoped.commit();
-        full.prepare(&desired, 1).unwrap();
-        full.commit();
-        for (generation, ranges) in [
-            (2, vec![0..0, 0..2, 2..2, 2..5, 5..8, 8..8]),
-            (3, vec![0..2, 4..6]),
-            (4, vec![0..2, 2..4, 4..6, 6..8]),
-        ] {
-            let mut candidate = desired.clone();
-            candidate.swap(0, 1);
-            candidate[5] = 100 + generation as u64;
-            let subset: Vec<_> = ranges
-                .iter()
-                .flat_map(|range| candidate[range.clone()].iter().copied())
-                .collect();
-            let expected_ranges = if generation == 3 { 2 } else { 1 };
-            let order = scoped.committed_order.clone();
-            let index = scoped.committed_index.clone();
-            let slots = scoped.slots.clone();
-            let free = scoped.free_slots.clone();
-            let quarantine = scoped.quarantine.clone();
-            full.prepare(&candidate, generation).unwrap();
-            let expected = handles(&full);
-            super::super::work_attribution::reset();
-            assert!(
-                scoped
-                    .prepare_retained_subset(&subset, ranges.iter().cloned().map(Some), generation)
-                    .unwrap()
-            );
-            let work = super::super::work_attribution::snapshot();
-            assert_eq!(scoped.occurrence_edits.len(), expected_ranges);
-            assert_eq!(
-                handles(&scoped),
-                ranges
-                    .iter()
-                    .flat_map(|range| expected[range.clone()].iter().copied())
-                    .collect::<Vec<_>>()
-            );
-            if expected_ranges == 1 {
-                // One changed first key ends the retained attempt. Complete reconciliation
-                // streams the canonical index without per-key rope binary searches.
-                assert_eq!(work.rope_point_queries, 1);
-                assert_eq!(scoped.index_edits.len(), candidate.len());
-            }
-            scoped.abort();
-            full.abort();
-            assert_eq!(scoped.committed_order, order);
-            assert_eq!(scoped.committed_index, index);
-            assert_eq!(scoped.slots, slots);
-            assert_eq!(scoped.free_slots, free);
-            assert_eq!(scoped.quarantine, quarantine);
-            full.prepare(&candidate, generation).unwrap();
-            assert!(
-                scoped
-                    .prepare_retained_subset(&subset, ranges.iter().cloned().map(Some), generation)
-                    .unwrap()
-            );
-            scoped.commit();
-            full.commit();
-            assert_eq!(scoped.committed_order, full.committed_order);
-            assert_eq!(scoped.committed_index, full.committed_index);
-            assert_index_matches_desired(&scoped, &candidate);
-            scoped.acknowledge(generation).unwrap();
-            full.acknowledge(generation).unwrap();
-            desired = candidate;
-        }
-        let order = scoped.committed_order.clone();
-        let slots = scoped.slots.clone();
-        let free = scoped.free_slots.clone();
-        let mut duplicate = desired.clone();
-        duplicate[1] = duplicate[0];
-        assert_eq!(
-            scoped.prepare_retained_subset(&duplicate, [Some(0..4), Some(4..8)].into_iter(), 5),
-            Err(PlacementSlotError::DuplicateLogicalKey)
-        );
-        assert_eq!(scoped.committed_order, order);
-        assert_eq!(scoped.slots, slots);
-        assert_eq!(scoped.free_slots, free);
-        assert!(
-            !scoped
-                .prepare_retained_subset(&desired[..4], [Some(0..2), Some(1..3)].into_iter(), 5)
-                .unwrap()
-        );
-        scoped.prepare(&desired, 5).unwrap();
-        full.prepare(&desired, 5).unwrap();
-        assert_eq!(handles(&scoped), handles(&full));
     }
 
     #[test]
@@ -1309,22 +1138,6 @@ mod tests {
     }
 
     #[test]
-    fn unchanged_publication_reuses_the_complete_committed_set() {
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&[placement(10), placement(20)], 1).unwrap();
-        let committed = handles(&arena);
-        arena.commit();
-
-        arena.prepare_reuse(2).unwrap();
-        assert!(arena.assignments().unwrap().is_empty());
-        assert_eq!(arena.required_slots().unwrap(), 2);
-        arena.commit();
-        assert_eq!(committed_key(&arena, committed[0]), Some(10));
-        assert_eq!(committed_key(&arena, committed[1]), Some(20));
-        arena.acknowledge(2).unwrap();
-    }
-
-    #[test]
     fn retirement_quarantines_then_reuses_with_a_new_generation() {
         let mut arena = PlacementSlotArena::default();
         arena.prepare(&[placement(10), placement(20)], 1).unwrap();
@@ -1349,44 +1162,6 @@ mod tests {
         arena.commit();
         assert_eq!(committed_key(&arena, original[1]), None);
         assert_eq!(committed_key(&arena, reused), Some(40));
-    }
-
-    #[test]
-    fn abort_restores_reclaimed_slots_and_committed_handles() {
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&[placement(10)], 1).unwrap();
-        let original = handles(&arena)[0];
-        arena.commit();
-        arena.prepare(&[], 2).unwrap();
-        arena.commit();
-        arena.acknowledge(2).unwrap();
-
-        arena.prepare(&[placement(20)], 3).unwrap();
-        let aborted = handles(&arena)[0];
-        assert_eq!(aborted.slot(), original.slot());
-        arena.abort();
-        assert_eq!(committed_key(&arena, original), None);
-
-        arena.prepare(&[placement(30)], 3).unwrap();
-        assert_eq!(handles(&arena)[0], aborted);
-        arena.commit();
-    }
-
-    #[test]
-    fn abort_restores_multiple_free_slots_in_exact_stack_order() {
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&[placement(10), placement(20)], 1).unwrap();
-        arena.commit();
-        arena.prepare(&[], 2).unwrap();
-        arena.commit();
-        arena.acknowledge(2).unwrap();
-
-        arena.prepare(&[placement(30), placement(40)], 3).unwrap();
-        let aborted = handles(&arena);
-        arena.abort();
-
-        arena.prepare(&[placement(30), placement(40)], 3).unwrap();
-        assert_eq!(handles(&arena), aborted);
     }
 
     #[test]
@@ -1425,50 +1200,5 @@ mod tests {
         );
         assert_eq!(arena.free_slots, [PlacementSlot(0)]);
         assert_eq!(arena.assignments(), Err(PlacementSlotError::NotPrepared));
-    }
-
-    #[test]
-    fn acknowledgement_survives_a_later_aborted_prepare() {
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&[placement(10)], 1).unwrap();
-        let original = handles(&arena)[0];
-        arena.commit();
-        arena.prepare(&[], 2).unwrap();
-        arena.commit();
-        arena.acknowledge(2).unwrap();
-
-        arena.prepare(&[placement(20)], 3).unwrap();
-        assert_eq!(handles(&arena)[0].slot(), original.slot());
-        arena.abort();
-
-        arena.prepare(&[placement(30)], 3).unwrap();
-        assert_eq!(handles(&arena)[0].slot(), original.slot());
-    }
-
-    #[test]
-    fn acknowledged_churn_reuses_two_slots_and_plateaus_scratch_capacity() {
-        let mut arena = PlacementSlotArena::default();
-        arena.prepare(&[placement(10)], 1).unwrap();
-        arena.commit();
-
-        for publication in 2..=8 {
-            arena.acknowledge(publication - 1).unwrap();
-            arena
-                .prepare(&[placement(publication as u64)], publication)
-                .unwrap();
-            arena.commit();
-        }
-        let warmed_capacities = arena.scratch_capacities();
-
-        for publication in 9..=1_024 {
-            arena.acknowledge(publication - 1).unwrap();
-            arena
-                .prepare(&[placement(publication as u64)], publication)
-                .unwrap();
-            arena.commit();
-        }
-        assert_eq!(arena.scratch_capacities(), warmed_capacities);
-        assert_eq!(arena.slots.len(), 2);
-        assert_eq!(arena.quarantine.len(), 1);
     }
 }

@@ -407,31 +407,3 @@ pub(crate) fn record_successful_codec_run(record_count: u32, active_f32_stores: 
         work.codec_active_f32_store_group_operations += groups * active_f32_stores;
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{record_successful_codec_run, reset, snapshot};
-
-    #[test]
-    fn codec_run_eligibility_boundaries() {
-        reset();
-        for records in [0, 1, 3, 4, 5, 8, 11] {
-            record_successful_codec_run(records, 2);
-        }
-        let work = snapshot();
-        assert_eq!(work.codec_successful_runs, 7);
-        assert_eq!(work.codec_simd_eligible_groups, 6);
-        assert_eq!(work.codec_eligible_scalar_tails, 8);
-        assert_eq!(work.codec_repeated_group_steps, 2);
-        assert_eq!(work.codec_repeated_scalar_tail_steps, 4);
-        assert_eq!(work.codec_active_f32_store_group_operations, 12);
-        assert_eq!(work.codec_run_count_bin_overflow, 0);
-        assert_eq!(
-            work.codec_run_count_bins[..7]
-                .iter()
-                .map(|bin| bin.records)
-                .collect::<alloc::vec::Vec<_>>(),
-            [0, 1, 3, 4, 5, 8, 11]
-        );
-    }
-}

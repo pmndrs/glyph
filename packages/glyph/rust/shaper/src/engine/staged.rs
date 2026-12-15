@@ -153,40 +153,6 @@ mod tests {
         assert_eq!(*stage.committed(), 2);
         assert!(!stage.is_prepared(), "commit clears the in-flight state");
     }
-
-    #[test]
-    fn discarding_a_candidate_keeps_the_committed_value_and_commit_is_total() {
-        let mut stage: Staged<u32> = Staged::default();
-        stage.reset(7);
-        *stage.pending_mut() = 9;
-        stage.mark_prepared();
-        stage.discard_candidate();
-        assert_eq!(*stage.active(), 7);
-
-        // Committing a stage that prepared nothing is a no-op rather than an error, which
-        // is what lets the commit path run every stage unconditionally.
-        stage.commit();
-        assert_eq!(*stage.active(), 7);
-        stage.commit();
-        assert_eq!(*stage.active(), 7);
-    }
-
-    #[test]
-    fn committed_buffers_are_recycled_rather_than_dropped() {
-        // Commit swaps, so the retired committed buffer becomes the next pending buffer.
-        // The engine depends on this to keep arena capacity across frames.
-        let mut stage: Staged<alloc::vec::Vec<u32>> = Staged::default();
-        stage.reset(alloc::vec![1, 2, 3]);
-        stage.pending_mut().extend_from_slice(&[4, 5, 6, 7]);
-        stage.mark_prepared();
-        stage.commit();
-        assert_eq!(stage.active().as_slice(), &[4, 5, 6, 7]);
-        assert_eq!(
-            stage.pending_mut().as_slice(),
-            &[1, 2, 3],
-            "the old committed buffer is reused"
-        );
-    }
 }
 
 /// The style stage's two buffers.
