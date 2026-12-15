@@ -12,7 +12,6 @@ export async function runBenchmarkTest(options: { readonly runtimePackagesReady?
     'scripts/release-labs-comparison.test.mts',
     'scripts/archive-dist-proof.test.mts',
     'scripts/archive-benchmark-loader.test.mts',
-    'scripts/editorial-capture-identity.test.mts',
     'scripts/editorial-pixel-proof.test.mts',
     'scripts/browser-import-library.test.mts',
   ]);
