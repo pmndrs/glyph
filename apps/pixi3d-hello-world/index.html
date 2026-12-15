@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Glyph / PixiJS 3D hello world</title>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="https://github.com/pmndrs/glyph">pmndrs / glyph</a>
+        <nav aria-label="Backend">
+          <a href="?backend=webgpu" data-backend="webgpu">WebGPU</a>
+          <a href="?backend=webgl" data-backend="webgl">WebGL2</a>
+        </nav>
+      </header>
+      <section class="intro">
+        <p>
+          This example places text in a PixiJS 3D scene. The text is a node like any other: the camera moves around it,
+          and the scene's lights shade it. <a href="https://github.com/pixijs/3d">Read more about PixiJS 3D ↗</a>
+        </p>
+      </section>
+      <section class="specimen" aria-label="Live text rendering">
+        <canvas aria-label="GPU-rendered text"></canvas>
+        <p id="status" role="status">Loading PixiJS…</p>
+      </section>
+      <form onsubmit="return false;">
+        <label class="message">Text<input id="message" value="Hello, PixiJS 3D" maxlength="240" /></label
+        ><label
+          >Size <output id="size-value">0.50</output
+          ><input id="size" type="range" min="0.2" max="1.2" step="0.05" value="0.5" /></label
+        ><label
+          >Raster<select id="raster">
+            <option value="msdf">MSDF</option>
+            <option value="bitmap">Bitmap</option>
+            <option value="slug">Slug</option>
+          </select></label
+        ><label>Color<input id="color" type="color" value="#ffffff" /></label>
+      </form>
+      <footer>Size is in world units. Bitmap uses a baked 32 px strike.</footer>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

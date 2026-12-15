@@ -1,4 +1,4 @@
-# TresJS playground
+# TresJS hello world
 
 This private Vite application renders Glyph text through the public `@pmndrs/glyph/vue` adapter inside a
 [TresJS](https://tresjs.org) `<TresCanvas>`. It reuses the checked Inter and Font Awesome GLBs from the Three.js and
@@ -16,14 +16,14 @@ The greeting and the labels share a `defineTextMaterial` that composes over each
 sweeps a band of the active accent color across the glyphs in screen space. Glyph text materials are unlit, so the lights affect only the shapes.
 
 ```sh
-mise exec -- pnpm --filter @pmndrs/glyph-tres-playground dev
-mise exec -- pnpm --filter @pmndrs/glyph-tres-playground check
+mise exec -- pnpm --filter @pmndrs/glyph-tres-hello-world dev
+mise exec -- pnpm --filter @pmndrs/glyph-tres-hello-world check
 ```
 
 The canvas uses Three's `WebGPURenderer` with its automatic WebGL2 fallback and TresJS `always` rendering, because the
 backdrop animates every frame; the adapter still invalidates a frame whenever a paragraph republishes, which matters
 under `on-demand`. The Vite `source` condition runs the adapter from `packages/glyph/src`, so editing the adapter
-reloads the playground without a package build.
+reloads the hello world without a package build.
 
 The check runs `vue-tsc`, lint, formatting, a production build, and one Vitexec browser probe. The probe clicks every
 format button and requires the greeting paragraph to commit with ten Latin glyphs and one icon across two

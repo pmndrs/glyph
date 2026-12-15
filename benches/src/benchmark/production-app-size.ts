@@ -25,13 +25,13 @@ export async function measureR3fHelloWorldProductionBundle(
   );
 }
 
-export async function measureTresPlaygroundProductionBundle(
+export async function measureTresHelloWorldProductionBundle(
   workspace = process.cwd(),
 ): Promise<ProductionJavaScriptMeasurement> {
   return measureProductionJavaScriptBundle(
     'tres-playground-production-js',
-    'Tres playground app JS',
-    join(workspace, 'apps/tres-playground/dist'),
+    'Tres hello-world app JS',
+    join(workspace, 'apps/tres-hello-world/dist'),
   );
 }
 

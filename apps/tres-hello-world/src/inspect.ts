@@ -12,14 +12,14 @@ export const COLORS: Readonly<Record<RasterFormatName, string>> = {
 /** Font Awesome "globe" (U+F0AC); the checked icon GLB bakes only a few globe variants. */
 export const WORLD_ICON = '\uf0ac';
 
-interface PlaygroundState {
+interface HelloWorldState {
   scene: Scene | undefined;
   hello: () => Text<import('@pmndrs/glyph').RasterFormatMetadata> | undefined;
   format: () => RasterFormatName;
 }
 
 /** Live state the browser probe reads. */
-export const playground: PlaygroundState = {
+export const helloWorld: HelloWorldState = {
   scene: undefined,
   hello: () => undefined,
   format: () => 'msdf',

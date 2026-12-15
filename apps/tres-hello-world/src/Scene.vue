@@ -13,13 +13,13 @@ import { computed, shallowRef, watch } from 'vue';
 import iconFontUrl from '../../r3f-hello-world/assets/font-awesome-world.font.glb?url';
 import latinFontUrl from '../../r3f-hello-world/assets/inter-latin.font.glb?url';
 import Backdrop from './Backdrop.vue';
-import { COLORS, RASTER_FORMATS, WORLD_ICON, playground, type RasterFormatName } from './inspect.js';
+import { COLORS, RASTER_FORMATS, WORLD_ICON, helloWorld, type RasterFormatName } from './inspect.js';
 
 const props = defineProps<{ format: RasterFormatName; message: string }>();
 const emit = defineEmits<{ error: [error: unknown] }>();
 
 const { sizes, scene } = useTres();
-playground.scene = scene.value;
+helloWorld.scene = scene.value;
 
 const bitmapOptions = { strikes: [32] } as const;
 const latin = {
@@ -49,7 +49,7 @@ const cameraPosition = computed(() => new Vector3(0, 0, cameraDistance.value));
 
 // `useTemplateRef` returns a deep-readonly proxy; Three objects carry private fields and must stay raw.
 const hello = shallowRef<VueTextInstance<RasterFormatMetadata> | null>(null);
-playground.hello = () => hello.value?.instance;
+helloWorld.hello = () => hello.value?.instance;
 
 const labelGap = 128;
 const labelWidth = 112;

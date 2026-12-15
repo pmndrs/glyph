@@ -4,12 +4,12 @@ import { NoToneMapping, WebGPURenderer } from 'three/webgpu';
 import { ref, toValue } from 'vue';
 
 import Scene from './Scene.vue';
-import { RASTER_FORMATS, playground, type RasterFormatName } from './inspect.js';
+import { RASTER_FORMATS, helloWorld, type RasterFormatName } from './inspect.js';
 
 const format = ref<RasterFormatName>('msdf');
 const message = ref('Hello world');
 const failure = ref<string | undefined>();
-playground.format = () => format.value;
+helloWorld.format = () => format.value;
 
 function createRenderer(context: TresRendererSetupContext): WebGPURenderer {
   const renderer = new WebGPURenderer({ antialias: true, canvas: toValue(context.canvas) });
