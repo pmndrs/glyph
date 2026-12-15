@@ -10,7 +10,7 @@ use crate::{
     engine::semantic_view::SemanticRecord,
 };
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 use crate::{
     STATUS_INVALID_REQUEST,
     engine::render_plan::{
@@ -204,7 +204,7 @@ pub(crate) fn publication_layout(
     plan: RenderPlanView<'_>,
     semantic_views: &[SemanticRecord],
 ) -> Result<EncodedPlanLayout, u32> {
-    #[cfg(any(test, feature = "debug-validation"))]
+    #[cfg(test)]
     validate_plan(plan, semantic_views)?;
     let mut cursor = ENGINE_RESULT_HEADER_SIZE;
     let payload_length = plan
@@ -282,7 +282,7 @@ pub(crate) fn publication_layout(
     })
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn validate_plan(plan: RenderPlanView<'_>, semantic_views: &[SemanticRecord]) -> Result<(), u32> {
     if plan.codec_handle == 0 {
         return Err(STATUS_INVALID_REQUEST);
@@ -448,7 +448,7 @@ fn validate_plan(plan: RenderPlanView<'_>, semantic_views: &[SemanticRecord]) ->
     Ok(())
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn validate_session_patches(records: &[PatchRecord], payload: &[u8]) -> Result<(), u32> {
     for record in records {
         if record.buffer_id != SESSION_PLACEMENT_BUFFER_ID
@@ -513,7 +513,7 @@ fn align(value: u32, alignment: u32) -> Result<u32, u32> {
         .ok_or(STATUS_RESULT_TOO_LARGE)
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn range_in(start: u32, count: u32, length: usize) -> bool {
     if count == 0 {
         return start == 0;
@@ -524,7 +524,7 @@ fn range_in(start: u32, count: u32, length: usize) -> bool {
         .is_some_and(|end| end <= length)
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn finite4(first: f32, second: f32, third: f32, fourth: f32) -> bool {
     first.is_finite() && second.is_finite() && third.is_finite() && fourth.is_finite()
 }

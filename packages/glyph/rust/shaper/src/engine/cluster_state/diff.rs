@@ -902,7 +902,7 @@ fn shaping_inputs_equal(
 
 /// What the per-cluster rule over canonical views gives for one comparison: each run's
 /// revision, the next revision, and the dirty proof.
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 pub(super) struct ViewRuleRevisions {
     revisions: Vec<Option<RunCanonicalRevision>>,
     next_revision: u32,
@@ -911,7 +911,7 @@ pub(super) struct ViewRuleRevisions {
 
 /// The lane comparisons above replace a rule stated cluster by cluster over canonical views,
 /// which inline leaves still use. Tests and validation builds run both on every comparison.
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 impl ClusterArena {
     pub(super) fn assert_glyph_ids_follow_the_view_rule(
         &self,

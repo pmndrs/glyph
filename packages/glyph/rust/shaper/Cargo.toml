@@ -61,7 +61,6 @@ required-features = ["std", "oracle"]
 default = ["std"]
 std = ["serde_json/std"]
 simd128 = []
-debug-validation = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
 oracle = []
