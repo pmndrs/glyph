@@ -309,13 +309,6 @@ steady-state edit or comparative timing run. The tag changes discovery only.
 The `@width-inspection-publication` tag similarly selects the existing width-set, `glyphs()`, scene-publication
 callback. Keep this distinct from the `width-reflow` diagnostic callback, which reads `measure()` instead.
 
-`benchmark:shaper-live-memory` authenticates a `glyph:shaper-memory-artifact` manifest and either an installed package
-or a frozen archive in a temporary consumer. The diagnostic feature wraps the same Talc allocator; feature-off bytes
-must match the shipping shaper. Dense, sparse, count-changing and independent-copy phases report successful allocator
-calls, requested live/peak bytes and Wasm pages separately, with semantic checks and input hashes before and after.
-These are memory observations, not timings. They exclude physical fragmentation, transient internal realloc peaks,
-JavaScript, GPU storage and separate font-decoder instances; the diagnostic feature is absent from normal builds. The artifact builder accepts an explicit `--one-caller-inline-max-function-size 0|default`, matching the named-profile builder: `0` remains the current default, while `default` omits that optimizer flag for historical archives. Both control and diagnostic use the selected policy, the manifest records it, and full feature-off byte equality remains mandatory.
-
 `benchmark:bitmap-native-replay-capture` authenticates the frozen28fd installed package's actual1,024-label Bitmap
 fixture without timing. It temporarily observes existing Wasm exports, copying registration bytes, root lifecycle,
 requests and results into a fresh explicit output directory. It captures initial publication plus forward/reverse
