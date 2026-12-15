@@ -1,3 +1,5 @@
+import { parseArgs } from 'node:util';
+
 import { isMainModule, runNativeCargo, runNode, runNodeTests } from './support/command.mts';
 import { runHarfrustForkTests } from './test-harfrust-fork.mts';
 
@@ -23,15 +25,32 @@ const libraryRustManifests = [
   'rust/wasm-abi/Cargo.toml',
 ] as const;
 
-export async function runGlyphTest(): Promise<void> {
+/**
+ * The package gates in three lanes. `rust` needs only the checkout and `node` needs the `dist` that `build` writes, so
+ * CI runs `rust` beside `build` and hands `dist` to `node`; a local run takes them in this order.
+ */
+export const glyphLanes = ['build', 'rust', 'node'] as const;
+export type GlyphLane = (typeof glyphLanes)[number];
+
+function isGlyphLane(value: string): value is GlyphLane {
+  return (glyphLanes as readonly string[]).includes(value);
+}
+
+/** Builds `dist` and runs the gates that read only the source and that build. */
+async function runGlyphBuildTests(): Promise<void> {
   await runNode('scripts/migrate-read-glyphs.mts', ['--test']);
   await runNode('scripts/migrate-split.mts', ['--test']);
   await runNode('scripts/unicode.mts', ['check-data']);
+  await runNode('scripts/sync-unicode-test-data.mjs', ['--check']);
   await runNode('scripts/build.mjs');
   // The PixiJS 3D entry ships TypeGPU shaders resolved to strings; prove they match the shader library just built.
   await runNode('scripts/generate-pixi3d-shaders.mjs', ['--check']);
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.types.json']);
   await runNode('scripts/bundle-registration-smoke.mjs');
+}
+
+/** The native Rust tests. Every crate builds into one shared target directory, so common dependencies build once. */
+async function runGlyphRustTests(): Promise<void> {
   for (const target of completeRustTargets) {
     await runNativeCargo([
       'test',
@@ -47,18 +66,56 @@ export async function runGlyphTest(): Promise<void> {
   await runHarfrustForkTests();
   await runNode('scripts/test-mtsdf-core-wasm.mjs');
   await runNode('scripts/generate-mtsdf-oracle-evidence.mjs', ['--check']);
+}
+
+/** The Node suites over the built `dist`. The font-baker end-to-end suite also runs a native Rust shaping oracle. */
+async function runGlyphNodeTests(): Promise<void> {
   await runNode('scripts/repin-font-manifests.mjs', ['--check']);
-  await runNode('scripts/sync-unicode-test-data.mjs', ['--check']);
-  await runNodeTests(['tests/package/*.test.mjs', 'tests/integration/*.test.mjs']);
-  await runNodeTests(['tests/fuzz/*.test.mjs']);
-  await runNodeTests(['tests/font-baker/integration/*.test.mjs']);
-  await runNodeTests(['tests/font-baker/fuzz/*.test.mjs']);
-  await runNodeTests(['tests/font-baker/e2e/*.test.mjs']);
+  // One run, so the short suites overlap the long package suite instead of queueing behind it. Every file is its own
+  // process either way.
+  await runNodeTests([
+    'tests/package/*.test.mjs',
+    'tests/integration/*.test.mjs',
+    'tests/fuzz/*.test.mjs',
+    'tests/font-baker/integration/*.test.mjs',
+    'tests/font-baker/fuzz/*.test.mjs',
+    'tests/font-baker/e2e/*.test.mjs',
+  ]);
+}
+
+export function runGlyphTestLane(lane: GlyphLane): Promise<void> {
+  switch (lane) {
+    case 'build':
+      return runGlyphBuildTests();
+    case 'rust':
+      return runGlyphRustTests();
+    case 'node':
+      return runGlyphNodeTests();
+  }
+}
+
+/** The lanes named by repeated `--lane <name>` options, in lane order, or every lane when none is named. */
+export function selectedGlyphLanes(arguments_: readonly string[]): readonly GlyphLane[] {
+  const { values } = parseArgs({
+    args: arguments_.filter((argument) => argument !== '--'),
+    options: { lane: { type: 'string', multiple: true } },
+  });
+  const named = values.lane ?? [];
+  for (const lane of named) {
+    if (!isGlyphLane(lane)) throw new Error(`Unknown lane ${lane}; choose ${glyphLanes.join(', ')}`);
+  }
+  return named.length === 0 ? glyphLanes : glyphLanes.filter((lane) => named.includes(lane));
+}
+
+export async function runGlyphTest(lanes: readonly GlyphLane[] = glyphLanes): Promise<void> {
+  for (const lane of lanes) await runGlyphTestLane(lane);
 }
 
 if (isMainModule(import.meta.url)) {
-  runGlyphTest().catch((error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exitCode = 2;
-  });
+  Promise.resolve()
+    .then(() => runGlyphTest(selectedGlyphLanes(process.argv.slice(2))))
+    .catch((error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 2;
+    });
 }
