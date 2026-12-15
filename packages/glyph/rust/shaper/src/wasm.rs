@@ -28,20 +28,16 @@ use crate::{
 
 type TextQueries<'a> = Editing<ParagraphSource<'a>>;
 
-#[cfg(feature = "diagnostic-live-memory")]
-#[path = "diagnostic_live_memory.rs"]
-mod diagnostic_live_memory;
-
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 #[global_allocator]
 static ALLOCATOR: OutOfLineTalc = OutOfLineTalc(talc::wasm::new_wasm_dynamic_allocator());
 
 /// Talc behind one out-of-line `alloc` and `dealloc`. Talc marks both `#[inline]`, so every drop
 /// of an owned buffer carried its own copy of the free path (about 690 sites).
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 struct OutOfLineTalc(talc::wasm::WasmDynamicTalc);
 
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 // SAFETY: every method forwards unchanged to Talc's own `GlobalAlloc` implementation.
 unsafe impl core::alloc::GlobalAlloc for OutOfLineTalc {
     #[inline(never)]
@@ -70,69 +66,6 @@ unsafe impl core::alloc::GlobalAlloc for OutOfLineTalc {
         // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract, which Talc requires.
         unsafe { self.0.realloc(pointer, layout, new_size) }
     }
-}
-
-#[cfg(feature = "diagnostic-live-memory")]
-#[global_allocator]
-static ALLOCATOR: diagnostic_live_memory::DiagnosticAllocator =
-    diagnostic_live_memory::DiagnosticAllocator::new();
-
-// The record is written into an exact caller-owned request allocation. No temporary allocation
-// or generated ABI contract enters the shipping feature-off module.
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_snapshot(pointer: u32, length: u32) -> u32 {
-    use diagnostic_live_memory::RECORD_BYTES;
-    if length != RECORD_BYTES as u32 {
-        return STATUS_INVALID_REQUEST;
-    }
-    with_state(|state| {
-        let Some(output) = state
-            .allocations
-            .iter_mut()
-            .find(|entry| entry.pointer == pointer && entry.requested_length == length)
-        else {
-            return STATUS_INVALID_REQUEST;
-        };
-        diagnostic_live_memory::snapshot(&mut output.bytes);
-        STATUS_OK
-    })
-}
-
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_reset_window() {
-    diagnostic_live_memory::reset_window();
-}
-
-// A real Talc-backed alloc/realloc/dealloc exercise with no caller-supplied pointer.
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_probe_sequence() -> u32 {
-    use core::alloc::{GlobalAlloc, Layout};
-    let small = match Layout::from_size_align(16, 8) {
-        Ok(layout) => layout,
-        Err(_) => return STATUS_INVALID_REQUEST,
-    };
-    let large = match Layout::from_size_align(32, 8) {
-        Ok(layout) => layout,
-        Err(_) => return STATUS_INVALID_REQUEST,
-    };
-    // SAFETY: each pointer is produced by this allocator with the matching layout. The old
-    // pointer remains owned on realloc failure; the replacement is released exactly once.
-    unsafe {
-        let pointer = ALLOCATOR.alloc(small);
-        if pointer.is_null() {
-            return STATUS_RESULT_TOO_LARGE;
-        }
-        let grown = ALLOCATOR.realloc(pointer, small, large.size());
-        if grown.is_null() {
-            ALLOCATOR.dealloc(pointer, small);
-            return STATUS_RESULT_TOO_LARGE;
-        }
-        ALLOCATOR.dealloc(grown, large);
-    }
-    STATUS_OK
 }
 
 const MAX_REQUEST_ALLOCATION_BYTES: u32 = 64 * 1024 * 1024;

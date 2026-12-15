@@ -67,12 +67,9 @@ pub(crate) struct IntrinsicWidths {
     pub max_content_width: f64,
 }
 
-/// Times one cluster-stage entry point for the stage bench; nothing without the feature.
-#[cfg(feature = "stage-bench")]
-use super::oracle::stage_bench::ClusterStageClock as StageClock;
-#[cfg(not(feature = "stage-bench"))]
+/// A no-op left from the retired stage bench's clocks. Removing it and its five calls changes the
+/// shipped shaper module's bytes (its inlining shifts), so it stays until a change accepts that.
 struct StageClock;
-#[cfg(not(feature = "stage-bench"))]
 impl StageClock {
     #[inline(always)]
     const fn start() -> Self {
@@ -657,7 +654,7 @@ impl ClusterArena {
         self.placement_cluster_at(run, direction, cluster)
     }
 
-    #[cfg(any(test, feature = "stage-bench"))]
+    #[cfg(test)]
     pub(crate) fn rebuild_run_local_geometry(
         &mut self,
         runs: &[ShapingRun],
