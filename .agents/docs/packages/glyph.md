@@ -492,9 +492,10 @@ package-size measurements externalize those peer graphs while retaining the pack
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.10,
 `@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), `pixi.js` 8.23.0, and `@pixi/react` 9.0.0. The workspace
-develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves; the 0.185.0
-floor and 0.186.1 run in `glyph:peer-check`, which includes `three-v1.test.mjs` because Three r185/r186 free storage only
-through the renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
+develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves. CI verifies
+only that release and the pinned Fiber prerelease; the 0.185.0 floor and 0.186.1 are not run. A manual
+`glyph:peer-check` at the floors includes `three-v1.test.mjs` because Three r185/r186 free storage only through the
+renderer's attribute manager and r187 frees it on the attribute's `dispose` event. Development dependencies remain pinned independently;
 `@pixi/3d`, `@pixi/react` and `pixi.js` come from the `pixi3d` catalog.
 Shared renderer development versions come from the `renderer` catalog in `pnpm-workspace.yaml`; public peer ranges remain
 explicit compatibility contracts. `@types/three` remains an independent exact pin because DefinitelyTyped patch releases
@@ -503,7 +504,7 @@ React's `use` establishes the React 19 floor; benchmark and example applications
 `Activity` and effect events. The React range is `>=19.0.0 <20`: Glyph's adapter uses only public React 19 APIs, so the ceiling
 is left to the renderer (Fiber 9.8.2 and 10.0.0-alpha.6 accept React below 19.4; Fiber 9.7.0 below 19.3). The workspace
 develops on React 19.2.8 because the Fiber 9.7.0 floor and the published 0.1.0 Labs baseline both require React below
-19.3; CI checks React 19.3.1 under Fiber 9.8.2 and 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.6 <11`: it allows any v9 from 9.7.0
+19.3; CI checks React 19.3.1 under Fiber 10.0.0-alpha.6. The R3F range is `>=9.7.0 <10 || >=10.0.0-alpha.6 <11`: it allows any v9 from 9.7.0
 and any v10 prerelease from alpha.6 (0.1.0 allowed alpha.4; the floor moved to the version CI tests). 9.7.0 is the stable v9 floor, and the workspace
 develops and tests against 10.0.0-alpha.6 (Fiber and `@react-three/test-renderer` pinned together in the `renderer`
 catalog). v10 is still a prerelease; npm's stable line is v9. The adapter imports the common R3F entry.
@@ -527,9 +528,11 @@ the one that requires 0.12.10, so the two floors move together. `@typegpu/three`
 copies that distribution, source, and focused tests into a temporary isolated consumer. It installs the declared minimum peers (including React 19.0 declarations),
 checks the example-raster package at the same Three and TypeGPU floors, and verifies the TSL regression, public
 source/declaration fixtures, shader generation, and React lifecycles, including the retryable-initialization tests. V10 checks exercise both the root and `/webgpu`
-entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Check`
-job runs the Node part with `--prebuilt` at the declared floors (Fiber 9.7.0, React 19.0.0), with
-`--fiber 10.0.0-alpha.6`, and with `--react 19.3.1` under Fiber 9.8.2 and 10.0.0-alpha.6; `--browser` stays manual. On 2026-12-01 it passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
+entries; the browser page hands its renderer factory to v9 through `gl` and to v10 through `renderer`. CI's `Peers` job runs
+the Node part with `--prebuilt --workspace-peers`, which installs the peers the workspace develops against
+(Three 0.187.0, Fiber 10.0.0-alpha.6) instead of the floors, alone and with `--react 19.3.1`; `--browser` stays manual.
+CI does not run the floors, Three 0.186.1 or Fiber 9.8.2, so the lower ends of the published Three, React, Fiber 9 and
+TypeGPU ranges are proven only by manual runs. On 2026-12-01 the floor run passed with Fiber 9.7.0 (React 19.0.0), 9.8.2 and 10.0.0-alpha.6, with
 `--browser` on WebGPU and WebGL2. Add `--browser` to verify custom WebGPURenderer setup, visible text and retained updates on WebGPU and WebGL2
 using Playwright Chromium, and `--software-gpu` to render it with SwiftShader. The existing lifecycle suite includes the cross-entry host registration regression.
 The temporary consumer is removed on exit. Exact `--three`,
@@ -2075,8 +2078,12 @@ against the same borrowed Rust command buffer.
 
 The `glyph:static-check` workflow runs the same static implementation used by the full package `check`: strict
 TypeScript and emitted declarations, TypeScript lint/format, and Rust format/Clippy for every maintained crate. It requires
-a current built distribution and does not rebuild or run tests. The full `check` still runs its complete build and test
-lane before invoking these shared static gates.[^glyph-static-check]
+a current built distribution and does not rebuild or run tests. The full `check` runs three lanes, each with its own
+static gates: `build` (source checks, the build, and the TypeScript and declaration gates), `rust` (native tests and
+the HarfRust parity sweep, then rustfmt and Clippy) and `node` (the Node suites over `dist`). `check -- --lane <name>`
+runs one; CI runs `build` and `rust` as parallel jobs and hands the built `dist` to `node`. Every crate's native test
+and Clippy build shares `rust/target` (or `<CARGO_TARGET_DIR>/pmndrs-glyph/native`), so a dependency common to several
+crates builds once; each crate keeps its own lockfile, and release Wasm builds keep their per-crate directories.[^glyph-static-check]
 
 ## Current correctness evidence
 
