@@ -26,9 +26,5 @@
       "file": "packages/glyph/src/three/typegpu/internal/{decoration-shader,slug-shader}.ts",
       "exports": ["decorationShader", "slugShader"],
     },
-    {
-      "file": "packages/glyph/src/three/typegpu/internal/slug/slug-dilate.ts",
-      "exports": ["slugDilate", "slugDilateMatrix"],
-    },
   ],
 }
