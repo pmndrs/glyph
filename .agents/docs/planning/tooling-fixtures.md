@@ -221,9 +221,9 @@ executes the discovered application module. These tests run through `pnpm --filt
 
 ### Oracle capture
 
-Runs pinned `hb-shape` and HarfRust over the same source bytes and cases. Stores glyph IDs, clusters, advances, offsets, flags, feature settings, segment properties, and engine versions.
+Runs HarfRust over the source bytes and cases and compares the result with the frozen HarfBuzz 13.0.0 output for the same cases. Stores glyph IDs, clusters, advances, offsets, flags, feature settings, segment properties, and engine versions.
 
-`packages/glyph/rust/font-baker` owns `generate-shaping-oracle`, the HarfRust 0.12.0 producer. The benchmark package owns `generate:harfbuzz-oracle`, which refuses any `hb-shape` version other than 13.0.0. Both normalize clusters to UTF-16 and emit deterministic JSON. The Inter differential records three explicit unsafe-to-concat flag deltas without weakening either independent oracle. Amiri is stricter: HarfRust and HarfBuzz agree on every glyph ID, UTF-16 cluster, advance, offset, and flag. The font-baker E2E then reruns the HarfRust producer over the reduced SFNT extracted from the validated Amiri GLB and requires the complete document to equal the source-font oracle.
+`packages/glyph/rust/font-baker` owns `generate-shaping-oracle`, the HarfRust 0.12.0 producer (`font-baker:shaping-oracle`). The committed `harfbuzz.json` files are frozen `hb-shape` 13.0.0 output: the repository no longer carries a HarfBuzz binary or a workflow that regenerates them ([decision](decisions/remove-harfbuzz-tools.md)), and `benches/src/benchmark/fixtures.test.ts` compares them with `harfrust.json` statically. Both documents normalize clusters to UTF-16 and are deterministic JSON. The Inter differential records three explicit unsafe-to-concat flag deltas without weakening either independent oracle. Amiri is stricter: HarfRust and HarfBuzz agree on every glyph ID, UTF-16 cluster, advance, offset, and flag. The font-baker E2E then reruns the HarfRust producer over the reduced SFNT extracted from the validated Amiri GLB and requires the complete document to equal the source-font oracle.
 
 The runtime conformance path must begin with the generated GLB, pass through the public validator and `FontRegistry`, and then register only those extracted views with the Wasm shaper. Item 4.2 compares every resulting runtime batch field against `harfrust.json` bit-for-bit; a test that gives the shaper the original TTF or baker-internal buffers does not prove the artifact contract.
 
@@ -264,7 +264,7 @@ Draws a fixed viewport/DPR/color/transform matrix through browser HTML/CSS, WebG
 
 ### Interactive benchmark lab and headless runner
 
-Provides the target-adapter/scenario architecture, capability gating, shareable browser configuration, live phase panels, raw result export, and independent bundle-size comparison defined by the [benchmark plan](benchmark-plan.md). The headless runner imports those same scenarios and validation rules for repeatable local and CI runs; it does not maintain a second benchmark corpus.
+Provides the target-adapter/scenario architecture, capability gating, shareable browser configuration, live phase panels, and independent bundle-size comparison defined by the [benchmark plan](benchmark-plan.md). Raw result export left the browser app with its report view ([decision](decisions/benchmark-app-is-one-live-playground.md)); headless runs write the results. The headless runner imports those same scenarios and validation rules for repeatable local and CI runs; it does not maintain a second benchmark corpus.
 
 Records:
 

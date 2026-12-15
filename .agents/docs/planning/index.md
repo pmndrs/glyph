@@ -2,7 +2,8 @@
 
 ## Product, API, and execution
 
-- [Publication frontier checklist](publication-frontier.md) — compact active task tracker and resume point for 0.2.0 publication performance.
+- [Publication frontier checklist](publication-frontier.md) — history of the held rope publication wave, merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
+- [Release 0.2.0 runbook](release-0.2.0-runbook.md) — the remaining steps to tag and publish 0.2.0.
 - [Project brief](project-brief.md) — product intent, merged v0, target v1, and later horizon.
 - [Three.js text API](three-api.md) — authoritative `glyph.fontFace()`, `ThreeConfig`, `TextGroup`, and `Text` surface, including roots, font leases, ordering, and render-loop synchronization.
 - [Planner-assisted detached glyph slices](detached-glyph-slice.md) — synchronous committed-record copies, independent Three.js `Glyphs` and decoration objects, matrix ownership, and first-frame upload invariants.
@@ -15,7 +16,6 @@
 - [Renderer integration guide](../guides/renderer-integration.md) — how to implement a custom engine through one inferred `GlyphConfig` using the same public contract as Three.
 - [TypeGPU-first shader authority](typegpu-first-shader-authority.md) — exploratory package shape and falsifiable proof ladder for sharing complete raster kernels with direct WebGPU hosts, Three.js, and gpucat without changing core.
 - [TypeGPU parity matrix](typegpu-parity.md) — what the TSL path supports, which TypeGPU surface matches it, each remaining gap with its size, and the ahead-of-time compilation state.
-- [Merged v0 raster and baker plugin guide](raster-baker-plugin.md) — build against the implemented combined runtime/renderer module before the target v1 extraction replaces it.
 - [Architecture](architecture.md) — system ownership, import boundaries, and runtime flow.
 - [External gpucat integration fitness plan](gpucat-integration.md) — public-surface mapping, external-package boundary, ordering/lifecycle plan, and remaining shader-reuse proof for gpucat.
 - [Canonical roadmap](../roadmap/roadmap.md) — authoritative implementation order and exit gates.
@@ -42,7 +42,8 @@
 
 ## Shaping research
 
-- [Retained text assignment and incremental invalidation](retained-text-assignment.md) — accepted assignment API direction, Xi/Rope Science and SWAR research, integrated refactor sequence, and Labs/cold-oracle gates.
+- [Retained text assignment and incremental invalidation](retained-text-assignment.md) — historical retained-assignment and rope plan, Xi/Rope Science and SWAR research, and Labs/cold-oracle gates; its held rope waves merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
+- [Dense stages and local edits](segment-indexed-layout.md) — the layout refactor merged in #325, with its [build log](segment-indexed-layout-build-log.md).
 
 - [Shaping compilation and execution research](shaping-compilation-research.md) — closed-corpus baking, semantic bytecode, per-font CPU/Wasm specialization, and WebGPU execution research.
 - [Language-aware font units and physical bitmap strikes](language-and-strike-bundles.md) — coverage-first language delivery, CJK units, DPR selection, and independent strike residency.

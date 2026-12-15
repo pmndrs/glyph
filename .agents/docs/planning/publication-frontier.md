@@ -1,7 +1,7 @@
 ---
 type: Engineering Plan
 title: Publication frontier checklist
-description: Retained publication frontier history and entry point for the held 0.3.0 work.
+description: History of the held rope publication frontier, merged with the dense-stage layout refactor in #325.
 status: draft
 sources:
   - resource: https://github.com/pmndrs/glyph/blob/8957be42dce88266b8e2753c1b89a6ff02b332d0/benches/reports/held-ropes-local-2026-10-19/README.md
@@ -23,8 +23,9 @@ generated:
 
 # Publication frontier checklist
 
-The held publication frontier is targeted at 0.3.0. The November 20 handoff records the current ASCII-anchor
-WIP, source and verification requirements. Complete-operation timings for that WIP remain open.
+This file is history. The held rope publication wave it tracked merged with the [dense-stage layout
+refactor](segment-indexed-layout.md), built from the November 20 handoff below, in the 0.2.0 integration #325
+(`c40f9c55f`); the ASCII-anchor WIP was dropped.
 [November 20 HELD rope handoff](https://github.com/pmndrs/glyph/blob/8176a24e0a3f4cc5b0fa9051b3789e63e5d14772/.agents/docs/reports/held-rope-performance-handoff-2026-11-20.md). [#247 publication frontier](https://github.com/pmndrs/glyph/issues/247).
 
 ## Historical execution checkpoint — 22 October 2026
