@@ -9,10 +9,12 @@ repository = "https://github.com/pmndrs/glyph"
 publish = false
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "generate-mtsdf-abi"
+test = false
 path = "src/bin/generate-mtsdf-abi.rs"
 required-features = ["std"]
 

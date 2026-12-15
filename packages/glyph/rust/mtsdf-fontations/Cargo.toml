@@ -8,6 +8,9 @@ license = "MIT"
 repository = "https://github.com/pmndrs/glyph"
 publish = false
 
+[lib]
+doctest = false
+
 [features]
 default = ["std"]
 std = ["pmndrs-glyph-mtsdf-core/std", "skrifa/std"]

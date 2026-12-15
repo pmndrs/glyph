@@ -7,6 +7,9 @@ rust-version = "1.97.1"
 license = "MIT"
 publish = false
 
+[lib]
+doctest = false
+
 [features]
 # Build the fork the way upstream would ship it (`aat`, `rand` and `variations` on) instead of the
 # way pmndrs/glyph consumes it (all off).

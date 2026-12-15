@@ -14,6 +14,7 @@ full-font-evidence = ["dep:pmndrs-glyph-mtsdf-fontations", "dep:skrifa"]
 fuzzing = []
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]

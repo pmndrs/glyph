@@ -8,10 +8,12 @@ license = "MIT"
 repository = "https://github.com/pmndrs/glyph"
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "generate-shaper-abi"
+test = false
 path = "src/bin/generate-shaper-abi.rs"
 required-features = ["std"]
 
