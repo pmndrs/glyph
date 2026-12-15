@@ -17,11 +17,6 @@ doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
-name = "measure-mtsdf-font"
-path = "src/bin/measure-mtsdf-font.rs"
-required-features = ["full-font-evidence"]
-
-[[bin]]
 name = "measure-mtsdf-quality"
 path = "src/bin/measure-mtsdf-quality.rs"
 required-features = ["full-font-evidence"]
@@ -29,11 +24,6 @@ required-features = ["full-font-evidence"]
 [[bin]]
 name = "measure-mtsdf-fill"
 path = "src/bin/measure-mtsdf-fill.rs"
-required-features = ["full-font-evidence"]
-
-[[bin]]
-name = "emit-mtsdf-font-requests"
-path = "src/bin/emit-mtsdf-font-requests.rs"
 required-features = ["full-font-evidence"]
 
 [dependencies]

@@ -8,9 +8,7 @@ use pmndrs_glyph_mtsdf_core::{AtlasRegion, Bounds, MtsdfGenerator, OutlineSink, 
 mod fontations;
 
 #[cfg(feature = "full-font-evidence")]
-pub use fontations::{
-    FontPassEvidence, FontationsOutlineSource, font_outline_source, glyph_count, measure_font_pass,
-};
+pub use fontations::{FontationsOutlineSource, font_outline_source, glyph_count};
 
 #[cfg(feature = "full-font-evidence")]
 mod quality;
