@@ -64,6 +64,7 @@
 - [Shaper and baker Wasm size reduction](wasm-size-reduction.md) — measured byte attribution for the distributed Wasm artifacts, the remaining levers, and the staged-table delivery model that keeps one runtime.
 - [GPU compression and Rust container ownership](gpu-compression.md) — transport/GPU compression constraints plus the GLB/KTX2 serializer decision.
 - [Slug audit](slug-audit.md) — prior-art findings and implementation disposition.
+- [Wire needs from the renderer lane](wire-needs.md) — proposed per-span effect mask and engine-owned atlas residency records that would replace commit-time scans in the MSDF renderer.
 
 ## Governance
 

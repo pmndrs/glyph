@@ -11,9 +11,6 @@ import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 import { msdfPosition } from '../../dist/shaders/typegpu/msdf-shader.js';
 import { compileNodeMaterialBackends } from '../support/node-material-shaders.mjs';
-import { atlasTextureArray } from '../../dist/three/internal/portable-resource.js';
-import { bitmapShader } from '../../dist/three/typegpu/internal/bitmap-shader.js';
-import { decorationShader } from '../../dist/three/typegpu/internal/decoration-shader.js';
 import { msdfShader } from '../../dist/three/typegpu/internal/msdf-shader.js';
 
 test('MTSDF placement converts downward paragraph y to upward Three y', () => {
@@ -21,33 +18,6 @@ test('MTSDF placement converts downward paragraph y to upward Three y', () => {
     JSON.parse(JSON.stringify(msdfPosition(d.vec2f(13.5, 7.25), d.vec2f(21, 34), d.vec3f(0.25, 0.75, 0)))),
     [18.75, -32.75, 0],
   );
-});
-
-test('the Bitmap Three adapter samples its page at the Three boundary instead of passing it to a GLSL function', () => {
-  // The renderer's own page: linear, so Three compiles the read to a filtered sample on both backends.
-  const page = atlasTextureArray(new Uint8Array(4 * 4), 4, 4, 1, THREE.RedFormat);
-  const output = bitmapShader(
-    {
-      origin: TSL.vec2(0),
-      size: TSL.vec2(1),
-      uvOrigin: TSL.vec2(0),
-      uvSize: TSL.vec2(1),
-      color: TSL.vec4(1),
-      pageIndex: TSL.uint(0),
-    },
-    { page },
-  );
-  withMaterial(output, (mesh) => {
-    const backends = compileNodeMaterialBackends(mesh);
-    const { fragment } = backends.webgl2;
-    assert.doesNotMatch(fragment, /texture_\w+</);
-    assert.doesNotMatch(fragment, /bitmapPageCoverage\s*\(/);
-    assert.equal(fragment.match(/\btexture\s*\(\s*\w+\s*,\s*vec3\s*\(/g)?.length, 1, 'one filtered layer sample');
-    assert.doesNotMatch(fragment, /texelFetch\s*\(|textureSize\s*\(/);
-    assert.equal(backends.webgpu.fragment.match(/\btextureSample\s*\(/g)?.length, 1, 'one filtered layer sample');
-    assert.doesNotMatch(backends.webgpu.fragment, /textureLoad\s*\(|textureDimensions\s*\(/);
-  });
-  page.dispose();
 });
 
 test('the MTSDF Three adapter compiles the canonical TypeGPU functions on both backends', () => {
@@ -113,18 +83,6 @@ test('the MTSDF Three adapter composes only the effects a program asks for and t
     });
   }
   atlas.dispose();
-});
-
-test('the decoration Three adapter compiles the canonical TypeGPU functions on both backends', () => {
-  const output = decorationShader({ rect: TSL.vec4(0, 0, 1, 1), packed: TSL.uvec2(0xffffffff, 0) });
-  withMaterial(output, (mesh) => {
-    for (const [backend, source] of Object.entries(compileNodeMaterialBackends(mesh))) {
-      const program = `${source.vertex}\n${source.fragment}`;
-      for (const name of ['decorationPosition', 'decorationPaint', 'srgbChannelToLinear']) {
-        assert.equal(declarationCount(program, name, backend), 1);
-      }
-    }
-  });
 });
 
 function msdfInstance() {

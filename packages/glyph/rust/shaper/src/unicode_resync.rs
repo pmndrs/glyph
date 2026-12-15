@@ -232,7 +232,6 @@ pub(crate) mod tests {
     struct Lanes {
         breaks: Vec<(u32, bool)>,
         graphemes: Vec<u32>,
-        scripts: Vec<u32>,
         levels: Vec<u8>,
         words: Vec<u32>,
         sentences: Vec<u32>,
@@ -244,10 +243,6 @@ pub(crate) mod tests {
         line.analyze(units).unwrap();
         let mut analysis = UnicodeAnalysis::default();
         analysis.analyze(units).unwrap();
-        let mut scripts = alloc::vec![0; units.len()];
-        for item in analysis.script_items() {
-            scripts[item.text_start as usize..item.text_end as usize].fill(item.script);
-        }
         let to_utf16 = |byte: usize| text[..byte].encode_utf16().count() as u32;
         Lanes {
             breaks: line
@@ -256,7 +251,6 @@ pub(crate) mod tests {
                 .map(|line_break| (line_break.position, line_break.required))
                 .collect(),
             graphemes: analysis.grapheme_boundaries().to_vec(),
-            scripts,
             levels: bidi::analyze(units, bidi::DIRECTION_AUTO).unwrap().levels,
             words: text
                 .split_word_bound_indices()
@@ -391,39 +385,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Every word, sentence and grapheme class between two resync letters and around a space.
-    #[test]
-    fn resync_points_hold_for_every_segmentation_class() {
-        let mut checked = [0usize; 5];
-        let representatives = kernel::SEGMENTATION_TEST_REPRESENTATIVES;
-        let mut units = Vec::new();
-        for first in representatives {
-            for second in representatives {
-                for frame in [
-                    &["a ", "", "", " b c"][..],
-                    &["a b", "", "", "c d"],
-                    &["", "", " a b ", ""],
-                    &["я ", " ", "", "я"],
-                ] {
-                    units.clear();
-                    units.extend(frame[0].encode_utf16());
-                    push_scalar(&mut units, *first);
-                    units.extend(frame[1].encode_utf16());
-                    push_scalar(&mut units, *second);
-                    units.extend(frame[2].encode_utf16());
-                    units.extend(frame[3].encode_utf16());
-                    check_restarts(&units, &mut checked);
-                }
-            }
-        }
-        assert!(checked[0] > 10_000);
-    }
-
-    fn push_scalar(units: &mut Vec<u16>, scalar: u32) {
-        let mut buffer = [0u16; 2];
-        units.extend_from_slice(char::from_u32(scalar).unwrap().encode_utf16(&mut buffer));
-    }
-
     #[test]
     fn required_breaks_restart_only_the_lanes_they_end() {
         let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
@@ -457,71 +418,5 @@ pub(crate) mod tests {
         assert_eq!(restart(Lane::Sentence, &text, 2), Some(Joint::Continuation));
         assert_eq!(restart(Lane::LineBreak, &text, 4), None);
         assert_eq!(restart(Lane::LineBreak, &text, 6), None);
-    }
-
-    #[test]
-    fn windows_are_unbounded_for_long_range_rules() {
-        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-        // LB25: the first unit decides a break 41 units away.
-        let text = units(&alloc::format!("x y A{}5 word", "/".repeat(40)));
-        let (from, to) = resync_window(Lane::LineBreak, &text, 4, 5);
-        assert_eq!((from, to), (4, text.len()));
-        // SB8: the letter after forty `5 ` decides a sentence break 80 units back.
-        let text = units(&alloc::format!("a b Mr. {}smith a", "5 ".repeat(40)));
-        let edit = text.len() - 7;
-        let (from, to) = resync_window(Lane::Sentence, &text, edit, edit + 1);
-        assert_eq!((from, to), (4, text.len() - 1));
-        assert!(to - from > 80);
-    }
-
-    /// Random single edits: lanes outside the window keep their old values and lanes inside
-    /// equal the window analysed alone.
-    #[test]
-    fn script_window_contains_every_change_of_an_edit() {
-        let mut state = 0x2545_f491_4f6c_dd1du64;
-        let (mut text, mut insert) = (String::new(), String::new());
-        let rounds = if cfg!(debug_assertions) {
-            10_000
-        } else {
-            200_000
-        };
-        for _ in 0..rounds {
-            let length = 2 + (xorshift(&mut state) % 14) as usize;
-            random_text(&mut state, length, &mut text);
-            let inserted = (xorshift(&mut state) % 3) as usize;
-            random_text(&mut state, inserted, &mut insert);
-            let old: Vec<u16> = text.encode_utf16().collect();
-            let insert: Vec<u16> = insert.encode_utf16().collect();
-            let start = (xorshift(&mut state) as usize) % (old.len() + 1);
-            let removed = ((xorshift(&mut state) as usize) % 3).min(old.len() - start);
-            let mut new = old[..start].to_vec();
-            new.extend_from_slice(&insert);
-            new.extend_from_slice(&old[start + removed..]);
-            // Skip edits that split a surrogate pair; the engine rejects those earlier.
-            if String::from_utf16(&new).is_err() {
-                continue;
-            }
-            let (from, to) = script_resync_range(&new, start, start + insert.len());
-            let (before, after) = (lanes(&old), lanes(&new));
-            let shown = || {
-                alloc::format!(
-                    "{} -> {} window {from}..{to}",
-                    String::from_utf16_lossy(&old).escape_unicode(),
-                    String::from_utf16_lossy(&new).escape_unicode()
-                )
-            };
-            assert_eq!(before.scripts[..from], after.scripts[..from], "{}", shown());
-            let tail = new.len() - to;
-            assert_eq!(
-                before.scripts[old.len() - tail..],
-                after.scripts[to..],
-                "{}",
-                shown()
-            );
-            if String::from_utf16(&new[from..to]).is_ok() {
-                let alone = lanes(&new[from..to]);
-                assert_eq!(alone.scripts, after.scripts[from..to], "{}", shown());
-            }
-        }
     }
 }

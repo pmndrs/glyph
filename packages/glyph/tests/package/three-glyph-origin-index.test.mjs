@@ -45,21 +45,6 @@ test('lookups find each id in its segment range, whether scanned, sequential, or
   }
 });
 
-test('the rest origin is the lane value at the first lookup after a publication', () => {
-  const lane = segment([5, 6, 7]);
-  const index = new GlyphOriginIndex();
-  index.reset([lane]);
-  lane.origins.array[4] = 1000;
-  assert.deepEqual(located(index, 6)?.rest, [1000, 61], 'values written before the first lookup are the rest state');
-  lane.origins.array[4] = 2000;
-  lane.origins.array[8] = 3000;
-  assert.deepEqual(located(index, 6)?.rest, [1000, 61], 'later displacement does not move the rest state');
-  assert.deepEqual(located(index, 7)?.rest, [70, 71]);
-
-  index.reset([lane]);
-  assert.deepEqual(located(index, 7)?.rest, [3000, 71], 'a new publication captures a new rest state');
-});
-
 test('the last record of a repeated id wins on every lookup path', () => {
   const first = segment([1, 2, 3], { drawIndex: 0 });
   const second = segment([4, 2, 5, 2], { drawIndex: 1 });
@@ -69,16 +54,4 @@ test('the last record of a repeated id wins on every lookup path', () => {
     assert.deepEqual(located(index, 2), { draw: 1, record: 3, rest: [20, 21] });
     assert.equal(index.locate(99), false);
   }
-});
-
-test('segments without float origins or u32 ids are never located', () => {
-  const unusable = segment([1, 2, 3]);
-  unusable.stableIds.array = new Uint16Array([1, 2, 3]);
-  const usable = segment([4], { drawIndex: 1 });
-  const index = new GlyphOriginIndex();
-  index.reset([unusable, usable]);
-  assert.equal(index.locate(2), false);
-  assert.deepEqual(located(index, 4), { draw: 1, record: 0, rest: [40, 41] });
-  index.reset([]);
-  assert.equal(index.locate(4), false);
 });

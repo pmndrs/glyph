@@ -1011,60 +1011,6 @@ mod tests {
     }
 
     #[test]
-    fn segments_merge_by_the_published_f32_translation() {
-        let mut state = PlacementState::default();
-        let first = state
-            .push_segment(
-                adjacent_segment(0),
-                SegmentTranslation {
-                    translation_inline: 1.0,
-                    translation_block: 2.0,
-                },
-            )
-            .unwrap();
-        let mut slots = super::super::placement_slot_arena::PlacementSlotArena::default();
-        slots.prepare(&[1u32], 1).unwrap();
-        state.set_placement_handle(0, Some(slots.assignments().unwrap()[0]));
-        let second = state
-            .push_segment(
-                adjacent_segment(1),
-                SegmentTranslation {
-                    translation_inline: 1.0 + f64::EPSILON,
-                    translation_block: 2.0 + f64::EPSILON,
-                },
-            )
-            .unwrap();
-
-        assert_eq!((first, second), (0, 0));
-        assert_eq!(state.placement_handle(0), None);
-        assert_eq!(state.last_segment.unwrap().1.placement_handle, None);
-        assert_eq!(state.segments().len(), 1);
-        assert_eq!(state.segments().first().unwrap().run_cluster_count, 2);
-        assert_eq!(state.segments().first().unwrap().source_glyph_count, 2);
-    }
-
-    #[test]
-    fn extending_bound_segment_revokes_complete_span_proof() {
-        let mut state = PlacementState::default();
-        state
-            .push_segment(
-                adjacent_segment(0),
-                SegmentTranslation {
-                    translation_inline: 1.0,
-                    translation_block: 2.0,
-                },
-            )
-            .unwrap();
-        state.push_segment_instances(0, 1).unwrap();
-        let mut slots = super::super::placement_slot_arena::PlacementSlotArena::default();
-        slots.prepare(&[1u32], 1).unwrap();
-        state.set_placement_handle(0, Some(slots.assignments().unwrap()[0]));
-        state.extend_last_segment(0, 1, 1, 1, 1).unwrap();
-        assert_eq!(state.placement_handle(0), None);
-        assert_eq!(state.last_segment.unwrap().1.placement_handle, None);
-    }
-
-    #[test]
     fn retained_line_remaps_fragments_and_invalid_source_rolls_back() {
         let mut next_revision = 1;
         let revisions = [

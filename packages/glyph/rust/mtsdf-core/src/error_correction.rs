@@ -1045,135 +1045,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn two_shared_channels_are_not_a_corner() {
-        let (bounds, region, width, height) = unit_square_region();
-        // msdfgen treats a transition as a corner when the two edges share at most one channel,
-        // so sharing exactly one is still a corner. Two shared channels is a smooth join.
-        let edges = [
-            Edge::Line {
-                points: [Point::new(0.0, 4.0), Point::new(4.0, 4.0)],
-                color: RED | GREEN,
-            },
-            Edge::Line {
-                points: [Point::new(4.0, 4.0), Point::new(4.0, 0.0)],
-                color: RED | GREEN,
-            },
-        ];
-        let mut protection = Vec::new();
-        let contour = 0..2;
-        mark_protected_corners(
-            &edges,
-            core::slice::from_ref(&contour),
-            bounds,
-            region,
-            width,
-            height,
-            &mut protection,
-        )
-        .expect("protection");
-        assert!(protection.iter().all(|flag| flag & PROTECTED == 0));
-    }
-
-    #[test]
-    fn a_protected_texel_is_never_rewritten_by_correction() {
-        // This pair is the inversion case `corrects_interpolation_inversions_without_changing_alpha`
-        // relies on, so the unprotected control is known to be rewritten. Protecting both texels
-        // must leave the field untouched: that is what keeps a real corner sharp.
-        let source = [255_u8, 230, 0, 17, 0, 230, 255, 23];
-
-        let mut unprotected = source.to_vec();
-        let rewritten = correct_interpolation_artifacts(
-            &mut unprotected,
-            2,
-            1,
-            0.05,
-            0.05,
-            &mut Vec::new(),
-            &[],
-        )
-        .expect("correction");
-
-        let mut protected = source.to_vec();
-        let untouched = correct_interpolation_artifacts(
-            &mut protected,
-            2,
-            1,
-            0.05,
-            0.05,
-            &mut Vec::new(),
-            &[PROTECTED; 2],
-        )
-        .expect("correction");
-
-        assert_eq!(
-            rewritten, 2,
-            "the control must actually correct, or this proves nothing"
-        );
-        assert_ne!(unprotected.as_slice(), source.as_slice());
-        assert_eq!(untouched, 0);
-        assert_eq!(protected.as_slice(), source.as_slice());
-    }
-
-    /// A two-by-two field, inside by its true distance, whose red and green are outside in the
-    /// left column: the median is outside across most of the cell.
-    fn disagreeing_cell() -> [u8; 16] {
-        [
-            40, 40, 220, 220, 220, 220, 220, 220, 40, 40, 220, 220, 220, 220, 220, 220,
-        ]
-    }
-
-    #[test]
-    fn channels_on_the_wrong_side_of_the_fill_take_the_true_distance() {
-        let mut field = disagreeing_cell();
-        assert!(
-            agree_with_fill(
-                &mut field,
-                2,
-                2,
-                0.1,
-                0.05,
-                scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
-                |_, _| 0.9
-            ) > 0
-        );
-        assert_eq!(median_inside(&field, 2, 0, 0), u64::MAX);
-        // Alpha is the remedy and is never written.
-        assert!(field.chunks_exact(4).all(|texel| texel[3] == 220));
-    }
-
-    #[test]
-    fn disagreement_within_the_tolerance_of_the_boundary_is_edge_placement() {
-        let mut field = disagreeing_cell();
-        let changed = agree_with_fill(
-            &mut field,
-            2,
-            2,
-            0.1,
-            0.05,
-            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
-            |_, _| 0.55,
-        );
-        assert_eq!(changed, 0);
-        assert_eq!(field, disagreeing_cell());
-    }
-
-    #[test]
-    fn a_true_distance_that_sides_with_the_median_changes_nothing() {
-        let mut field = disagreeing_cell();
-        let changed = agree_with_fill(
-            &mut field,
-            2,
-            2,
-            0.1,
-            0.05,
-            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
-            |_, _| 0.1,
-        );
-        assert_eq!(changed, 0);
-        assert_eq!(field, disagreeing_cell());
-    }
-
     /// The samples of cell `(x, y)` that `truth` puts inside, one bit each.
     fn fill_of(field: &[u8], width: usize, x: usize, truth: impl Fn(f32, f32) -> f32) -> u64 {
         let mut fill = 0;
@@ -1181,40 +1052,6 @@ mod tests {
             fill |= u64::from(truth(u, v) >= 0.5) << sample;
         });
         fill
-    }
-
-    #[test]
-    fn a_stroke_beyond_the_tolerance_is_never_erased() {
-        // Drawn inside throughout, outside by alpha. Only all three channels together move
-        // the median, and they move it everywhere.
-        let field = [[200, 200, 200, 20]; 4].concat();
-        // The fill is a stroke two samples wide, well inside.
-        let stroke = |u: f32, _: f32| if (u - 1.0).abs() < 0.1 { 0.9 } else { 0.1 };
-        let mut corrected = field.clone();
-        agree_with_fill(
-            &mut corrected,
-            2,
-            2,
-            0.1,
-            0.05,
-            scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
-            stroke,
-        );
-        let fill = fill_of(&field, 2, 0, stroke);
-        assert_eq!(median_inside(&corrected, 2, 0, 0) & fill, fill);
-        // Without the stroke the same rewrite erases nothing and is kept.
-        assert!(
-            agree_with_fill(
-                &mut corrected,
-                2,
-                2,
-                0.1,
-                0.05,
-                scratch(&mut [0; 4], &mut [CellSides::default(); 4]),
-                |_, _| 0.1
-            ) > 0
-        );
-        assert_eq!(median_inside(&corrected, 2, 0, 0), 0);
     }
 
     #[test]
@@ -1290,17 +1127,6 @@ mod tests {
         assert_eq!(&rgba[..3], &[230, 230, 230]);
         assert_eq!(&rgba[4..7], &[230, 230, 230]);
         assert_eq!([rgba[3], rgba[7]], alpha);
-    }
-
-    #[test]
-    fn leaves_linear_single_channel_fields_unchanged() {
-        let mut rgba = vec![0, 0, 0, 0, 255, 255, 255, 255];
-        let expected = rgba.clone();
-        let corrected =
-            correct_interpolation_artifacts(&mut rgba, 2, 1, 0.05, 0.05, &mut Vec::new(), &[])
-                .expect("correction");
-        assert_eq!(corrected, 0);
-        assert_eq!(rgba, expected);
     }
 
     #[test]

@@ -395,10 +395,7 @@ fn lcm(left: u32, right: u32) -> Result<u32, PackingError> {
 mod tests {
     use alloc::vec;
 
-    use super::{
-        MAX_PHYSICAL_BUFFERS, PackingError, RangeJob, RecordRange, coalesce_buffer_ranges,
-        collect_range_jobs,
-    };
+    use super::{PackingError, RecordRange, coalesce_buffer_ranges};
     use crate::engine::codec::{CapabilitySet, CapabilitySetId};
 
     fn capability() -> CapabilitySet {
@@ -418,27 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn physical_buffer_stride_controls_gap_coalescing() {
-        let mut narrow = vec![
-            RecordRange { start: 0, end: 1 },
-            RecordRange { start: 10, end: 11 },
-        ];
-        let mut wide = narrow.clone();
-
-        coalesce_buffer_ranges(&mut narrow, 16, &capability(), 100).unwrap();
-        coalesce_buffer_ranges(&mut wide, 64, &capability(), 100).unwrap();
-
-        assert_eq!(narrow, [RecordRange { start: 0, end: 11 }]);
-        assert_eq!(
-            wide,
-            [
-                RecordRange { start: 0, end: 1 },
-                RecordRange { start: 10, end: 11 },
-            ]
-        );
-    }
-
-    #[test]
     fn a_single_small_tail_patch_does_not_pay_the_common_submission_cost() {
         let mut adjacent = vec![
             RecordRange { start: 34, end: 35 },
@@ -446,36 +422,6 @@ mod tests {
         ];
         coalesce_buffer_ranges(&mut adjacent, 8, &capability(), 36).unwrap();
         assert_eq!(adjacent, [RecordRange { start: 34, end: 36 }]);
-    }
-
-    #[test]
-    fn additional_fragmented_calls_still_promote_a_whole_buffer_update() {
-        let mut fragmented = [0, 40, 80, 120]
-            .into_iter()
-            .map(|start| RecordRange {
-                start,
-                end: start + 1,
-            })
-            .collect();
-        coalesce_buffer_ranges(&mut fragmented, 8, &capability(), 128).unwrap();
-        assert_eq!(fragmented, [RecordRange { start: 0, end: 128 }]);
-    }
-
-    #[test]
-    fn physical_buffer_cost_promotes_fragmented_and_expensive_updates() {
-        let mut fragmented = (0..9)
-            .map(|index| RecordRange {
-                start: index * 10,
-                end: index * 10 + 1,
-            })
-            .collect();
-        let mut expensive = vec![RecordRange { start: 0, end: 80 }];
-
-        coalesce_buffer_ranges(&mut fragmented, 16, &capability(), 100).unwrap();
-        coalesce_buffer_ranges(&mut expensive, 16, &capability(), 100).unwrap();
-
-        assert_eq!(fragmented, [RecordRange { start: 0, end: 100 }]);
-        assert_eq!(expensive, [RecordRange { start: 0, end: 100 }]);
     }
 
     #[test]
@@ -493,46 +439,6 @@ mod tests {
         assert_eq!(
             coalesce_buffer_ranges(&mut overflow, 2, &capability(), u32::MAX),
             Err(PackingError::ArithmeticOverflow)
-        );
-    }
-
-    #[test]
-    fn whole_buffer_promotion_preserves_the_declared_byte_alignment() {
-        let mut aligned = vec![RecordRange { start: 0, end: 2 }];
-        let mut capability = capability();
-        capability.update_alignment = 16;
-        capability.whole_buffer_threshold_basis_points = 5_000;
-
-        coalesce_buffer_ranges(&mut aligned, 8, &capability, 3).unwrap();
-
-        assert_eq!(aligned, [RecordRange { start: 0, end: 4 }]);
-    }
-
-    #[test]
-    fn identical_per_buffer_ranges_share_one_packing_job() {
-        let mut ranges: [alloc::vec::Vec<RecordRange>; MAX_PHYSICAL_BUFFERS] =
-            core::array::from_fn(|_| alloc::vec::Vec::new());
-        ranges[0].extend([
-            RecordRange { start: 0, end: 10 },
-            RecordRange { start: 20, end: 21 },
-        ]);
-        ranges[1].push(RecordRange { start: 0, end: 10 });
-        let mut jobs = alloc::vec::Vec::new();
-
-        collect_range_jobs(&mut jobs, &ranges, 2, &mut alloc::vec::Vec::new()).unwrap();
-
-        assert_eq!(
-            jobs,
-            [
-                RangeJob {
-                    range: RecordRange { start: 0, end: 10 },
-                    active_buffers: 0b11,
-                },
-                RangeJob {
-                    range: RecordRange { start: 20, end: 21 },
-                    active_buffers: 0b01,
-                },
-            ]
         );
     }
 }

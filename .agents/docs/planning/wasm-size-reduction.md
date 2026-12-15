@@ -632,8 +632,8 @@ How we write generics in this crate so they collapse:
    that only the typed shell writes records.
 5. Erasing a small generic is not always a gzip win: replacing three ~450-byte `apply_pair_order` copies with a swap
    callback cut raw bytes and added gzip bytes, because the copies compressed well against each other. Measure gzip.
-6. Before adding a generic with more than one caller, check `twiggy monos` on the named build
-   (`glyph:shaper-profile-artifact`) for its duplicate bytes, and justify a second copy with an A/B.
+6. Before adding a generic with more than one caller, check `twiggy monos` on a build that keeps function names
+   (the `glyph:shaper-profile-artifact` workflow that produced one has been removed) for its duplicate bytes, and justify a second copy with an A/B.
 
 ### 2026-11-23 monomorphization pass
 
@@ -770,7 +770,7 @@ below.
 ### read-fonts and Skrifa in the core shaper (owner direction A)
 
 Skrifa was never in the shipped shaper: it was a test-only dependency (the outline oracle), and it moved with that test
-to the font baker. read-fonts, about `164` kB of the merged build's functions, splits by what reaches it:
+to the outline decoder the font baker links. That oracle test never ran in CI and has since been deleted. read-fonts, about `164` kB of the merged build's functions, splits by what reaches it:
 
 | Reached by                                                        | read-fonts bytes | Runtime need                                                                |
 | ----------------------------------------------------------------- | ---------------: | --------------------------------------------------------------------------- |

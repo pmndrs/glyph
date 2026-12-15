@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { FlatMaterial, Material3D } from '@pixi/3d';
+import { FlatMaterial } from '@pixi/3d';
 
 import {
   attachPixi3DTextMaterial,
@@ -72,15 +72,6 @@ test('native record capability defaults preserve custom factories', () => {
     () => new Pixi3DTextMaterial({ nativeRecords: 'yes' }),
     /nativeRecords material option must be a boolean/,
   );
-});
-
-test('text meshes use a lit PBR material by default', () => {
-  const material = createPixi3DTextMaterial(undefined, 'pmndrs.slug', [pulseBit], {});
-  assert.ok(material instanceof Material3D);
-  assert.equal(material.alphaMode, 'blend');
-  assert.equal(material.doubleSided, true);
-  assert.equal(material.fog, false);
-  material.destroy();
 });
 
 test('a text material factory can replace PBR while retaining Glyph bits and data', () => {

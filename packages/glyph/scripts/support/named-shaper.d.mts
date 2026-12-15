@@ -1,5 +1,3 @@
-import type { Buffer } from 'node:buffer';
-
 export interface NamedFunction {
   functionIndex: number;
   name: string;
@@ -19,19 +17,4 @@ export function wasmSections(bytes: Uint8Array): {
   payload: Uint8Array;
   bytes: Uint8Array;
 }[];
-export function cursor(bytes: Uint8Array): {
-  offset: number;
-  byte(): number;
-  u32(): number;
-  take(length: number): Uint8Array;
-  string(): string;
-};
 export function authenticateNamedShaper(release: Uint8Array, candidate: Uint8Array): NamedShaperProof;
-export function deriveNamedShaper(
-  release: Uint8Array,
-  candidate: Uint8Array,
-): {
-  bytes: Buffer;
-  proof: NamedShaperProof;
-};
-export function attachOptimizerFunctionNames(raw: Uint8Array, optimized: Uint8Array, symbolMap: string): Buffer;

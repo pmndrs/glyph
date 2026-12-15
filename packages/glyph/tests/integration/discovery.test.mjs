@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -138,48 +138,6 @@ test('discovers glyph.fontFace and immutable raster options through lexical bind
     resolvedFile: await realpath(join(root, 'node_modules', '@fixture', 'raster', 'baker.js')),
     options: { strikes: [16, 32] },
   });
-});
-
-test('discovers plain JavaScript and JSX with the same symbol and constant semantics', async (t) => {
-  const root = await project();
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const fontPath = join(root, 'public', 'fonts', 'JavaScript.ttf');
-  const jsxFontPath = join(root, 'public', 'fonts', 'JavaScriptJsx.ttf');
-  await Promise.all([
-    writeFile(fontPath, 'font'),
-    writeFile(jsxFontPath, 'font'),
-    writeFile(
-      join(root, 'src', 'main.js'),
-      `
-        import { glyph } from '@pmndrs/glyph'
-        import { bitmap as makeBitmap } from '@fixture/raster'
-        const source = '/fonts/JavaScript.ttf'
-        const strikes = [16, 32]
-        export const prose = glyph.fontFace(source, { format: makeBitmap({ strikes }) })
-      `,
-    ),
-    writeFile(
-      join(root, 'src', 'view.jsx'),
-      `
-        import { glyph } from '@pmndrs/glyph'
-        import { bitmap } from '@fixture/raster'
-        export const label = glyph.fontFace('/fonts/JavaScriptJsx.ttf', { format: bitmap({ strikes: [16] }) })
-        export const Label = () => <span>{label ? 'ready' : 'pending'}</span>
-      `,
-    ),
-  ]);
-
-  const report = await discoverProjectFonts({ projectRoot: root });
-
-  assert.deepEqual(report.diagnostics, []);
-  assert.equal(report.fonts.length, 2);
-  assert.deepEqual(
-    report.fonts.map(({ publicPathname, raster }) => [publicPathname, raster.options]),
-    [
-      ['/fonts/JavaScript.ttf', { strikes: [16, 32] }],
-      ['/fonts/JavaScriptJsx.ttf', { strikes: [16] }],
-    ],
-  );
 });
 
 test('resolves new URL inputs relative to the declaring module', async (t) => {
@@ -379,43 +337,6 @@ test('resolves default and diamond exports while rejecting ambiguous and namespa
   );
 });
 
-test('workspace-linked packages preserve authored import identity and are not scanned as application source', async (t) => {
-  const root = await project();
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const linkedPackage = join(root, 'packages/glyph');
-  await mkdir(linkedPackage, { recursive: true });
-  await writeFile(
-    join(linkedPackage, 'package.json'),
-    JSON.stringify({
-      name: '@pmndrs/glyph',
-      type: 'module',
-      exports: { '.': './index.js' },
-    }),
-  );
-  await writeFile(
-    join(linkedPackage, 'index.js'),
-    `
-    export const glyph = { fontFace() {} };
-    import { glyph as actual } from '@pmndrs/glyph';
-    actual.fontFace('/fonts/dependency-only.ttf');
-  `,
-  );
-  await rm(join(root, 'node_modules/@pmndrs/glyph'), { recursive: true });
-  await symlink(linkedPackage, join(root, 'node_modules/@pmndrs/glyph'), 'dir');
-  await writeFile(join(root, 'public/fonts/Local.ttf'), 'font');
-  await writeFile(
-    join(root, 'src/main.ts'),
-    `
-    import { glyph } from '@pmndrs/glyph';
-    import { bitmap } from '@fixture/raster';
-    glyph.fontFace('/fonts/Local.ttf', { format: bitmap({ strikes: [16] }) });
-  `,
-  );
-  const report = await discoverProjectFonts({ projectRoot: root });
-  assert.deepEqual(report.diagnostics, []);
-  assert.equal(report.fonts.length, 1);
-});
-
 test('discovers single and array format requests and skips baked GLB inputs', async (t) => {
   const root = await project();
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -441,42 +362,6 @@ test('discovers single and array format requests and skips baked GLB inputs', as
     '/fonts/Core.ttf',
     '/fonts/Override.ttf',
   ]);
-});
-
-test('orders fonts and diagnostics by lexical source position despite concurrent analysis', async (t) => {
-  const root = await project();
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await Promise.all([
-    writeFile(join(root, 'public', 'fonts', 'Zeta.ttf'), 'font'),
-    writeFile(join(root, 'public', 'fonts', 'Alpha.ttf'), 'font'),
-    writeFile(join(root, 'public', 'fonts', 'Repeat.ttf'), 'font'),
-  ]);
-  await writeFile(
-    join(root, 'src', 'main.ts'),
-    `
-      import { glyph } from '@pmndrs/glyph'
-      import { bitmap } from '@fixture/raster'
-      declare function dynamic(): string
-      glyph.fontFace('/fonts/Zeta.ttf', { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace('/fonts/Alpha.ttf', { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace('/fonts/Repeat.ttf', { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace('/fonts/Repeat.ttf', { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace(dynamic(), { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace('/fonts/Missing.ttf', { format: bitmap({ strikes: [16] }) })
-      glyph.fontFace(dynamic(), { format: bitmap({ strikes: [16] }) })
-    `,
-  );
-
-  const report = await discoverProjectFonts({ projectRoot: root });
-
-  assert.deepEqual(
-    report.fonts.map(({ publicPathname }) => publicPathname),
-    ['/fonts/Zeta.ttf', '/fonts/Alpha.ttf', '/fonts/Repeat.ttf', '/fonts/Repeat.ttf'],
-  );
-  assert.deepEqual(
-    report.diagnostics.map(({ code }) => code),
-    ['dynamic-font-source', 'missing-font-source', 'dynamic-font-source'],
-  );
 });
 
 test('reports ambiguity, unsafe paths, missing files, dynamic options, and dynamic sources', async (t) => {

@@ -27,10 +27,6 @@ const harnessPaths = [
   ':(top)pnpm-workspace.yaml',
   ':(top)patches/@pmndrs__labs@0.9.0.patch',
 ];
-const inspectorPaths = new Set([
-  'benches/labs/package/edit-sized-publication.profile.mts',
-  'benches/labs/package/adapter-publication.profile.mts',
-]);
 
 /** Fingerprints actual timing inputs, including uncommitted edits and hydrated LFS fixtures. */
 export function packageLabsHarnessDigest(): string {
@@ -43,7 +39,7 @@ export function packageLabsHarnessDigest(): string {
   const digest = createHash('sha256');
   const scratch = Buffer.allocUnsafe(64 * 1024);
   for (const path of [...new Set(names.split('\0'))].sort()) {
-    if (path === '' || inspectorPaths.has(path)) continue;
+    if (path === '') continue;
     digest.update(`${path}\0`);
     let descriptor: number;
     try {
@@ -137,9 +133,8 @@ export function validateSavedPackageLabs(
   assertPackageLabsHarnessUnchanged(changed);
 }
 
-/** Standalone inspector entry points are not discovered or imported by the Labs benchmark suite. */
 export function assertPackageLabsHarnessUnchanged(changed: string): void {
-  const inputs = changed.split('\n').filter((path) => path !== '' && !inspectorPaths.has(path));
+  const inputs = changed.split('\n').filter((path) => path !== '');
   if (inputs.length !== 0)
     throw new Error('Benchmark harness changed since the saved candidate; timings are not comparable');
 }

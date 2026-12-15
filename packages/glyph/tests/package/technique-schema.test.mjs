@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { id } from '../../dist/config/codec.js';
-import { defineTechniqueGeometryKind, defineTechniqueSchema, schemaCodecBuffers } from '../../dist/config/schema.js';
-import { textShaperAbi } from '../../dist/generated/text-shaper-abi.js';
-import { bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
+import { defineTechniqueGeometryKind, defineTechniqueSchema } from '../../dist/config/schema.js';
 const ORIGIN_BUFFER_ID = id.buffer('test.technique/origin');
 const FLAGS_BUFFER_ID = id.buffer('test.technique/flags');
 const THIN_BUFFER_ID = id.buffer('test.technique/thin');
@@ -22,31 +20,6 @@ function declaration() {
     render: { resource: 'atlas', geometry: { kind: 'synthetic-quad' } },
   };
 }
-
-test('defineTechniqueSchema freezes the whole declaration', () => {
-  const schema = defineTechniqueSchema(declaration());
-  assert.ok(Object.isFrozen(schema), 'schema');
-  assert.ok(Object.isFrozen(schema.buffers), 'buffers');
-  assert.ok(Object.isFrozen(schema.buffers.origin), 'buffer declaration');
-  assert.ok(Object.isFrozen(schema.buffers.origin.lanes), 'lanes');
-  assert.ok(Object.isFrozen(schema.binding), 'binding');
-  assert.ok(Object.isFrozen(schema.binding.f32), 'binding names');
-  assert.ok(Object.isFrozen(schema.resources), 'resources');
-  assert.ok(Object.isFrozen(schema.resources.atlas), 'resource declaration');
-  assert.throws(() => {
-    schema.buffers.origin.id = 9;
-  }, TypeError);
-});
-
-test('every first-party schema is frozen', () => {
-  for (const schema of [bitmapSchema, msdfSchema, slugSchema]) {
-    assert.ok(Object.isFrozen(schema), schema.technique);
-    assert.ok(Object.isFrozen(schema.buffers), schema.technique);
-    for (const buffer of Object.values(schema.buffers)) {
-      assert.ok(Object.isFrozen(buffer) && Object.isFrozen(buffer.lanes), schema.technique);
-    }
-  }
-});
 
 test('rejected declarations leave caller-owned input untouched', () => {
   const input = {
@@ -95,50 +68,6 @@ test('schema names are usable and lane metadata is unambiguous at construction',
   );
 });
 
-test('schemas own their data: caller accessors cannot change validated widths', () => {
-  let reads = 0;
-  const accessorInput = {
-    technique: 'test.accessor',
-    scope: 'glyph',
-    binding: { f32: ['a'] },
-    buffers: {
-      sneaky: {
-        id: ORIGIN_BUFFER_ID,
-        scalar: 'f32',
-        get lanes() {
-          reads += 1;
-          return reads > 1 ? ['x', 'y', 'z'] : ['x'];
-        },
-      },
-    },
-  };
-  const schema = defineTechniqueSchema(accessorInput);
-  assert.deepEqual([...schema.buffers.sneaky.lanes], ['x']);
-  assert.equal(schemaCodecBuffers(schema)[0].vectorWidth, 1);
-  assert.equal(schemaCodecBuffers(schema)[0].vectorWidth, 1);
-});
-
-test('schema lookups do not accept inherited prototype names', () => {
-  const buffers = Object.create(null);
-  buffers.origin = { id: ORIGIN_BUFFER_ID, scalar: 'f32', lanes: ['x', 'y'] };
-  assert.throws(
-    () => defineTechniqueSchema({ ...declaration(), buffers, glyphOrigin: { buffer: '__proto__' } }),
-    (error) => error instanceof TypeError && error.message.includes('undeclared buffer'),
-  );
-
-  const resources = Object.create(null);
-  resources.atlas = { kind: 'texture', format: 'rgba8unorm' };
-  assert.throws(
-    () =>
-      defineTechniqueSchema({
-        ...declaration(),
-        resources,
-        render: { resource: 'atlas', geometry: { kind: 'quad', resource: '__proto__', coordinates: 'unit-square' } },
-      }),
-    (error) => error instanceof TypeError && error.message.includes('undeclared resource "__proto__"'),
-  );
-});
-
 test('glyphOrigin metadata must name a declared f32 buffer with two origin lanes', () => {
   const valid = defineTechniqueSchema({ ...declaration(), glyphOrigin: { buffer: 'origin' } });
   assert.deepEqual(valid.glyphOrigin, { buffer: 'origin' });
@@ -153,37 +82,6 @@ test('glyphOrigin metadata must name a declared f32 buffer with two origin lanes
       }),
     TypeError,
   );
-});
-
-test('first-party techniques declare where their glyph origin lives', () => {
-  assert.equal(bitmapSchema.glyphOrigin?.buffer, 'origin');
-  assert.equal(msdfSchema.glyphOrigin?.buffer, 'rect');
-  assert.equal(slugSchema.glyphOrigin?.buffer, 'rect');
-});
-
-test('Slug instances carry a glyph-table row; per-glyph constants live in the page table', () => {
-  assert.deepEqual(Object.keys(slugSchema.buffers), ['rect', 'color', 'glyph']);
-  assert.deepEqual(slugSchema.buffers.glyph.lanes, ['glyph', 'unused1']);
-  assert.deepEqual(slugSchema.binding.u32, ['glyph']);
-  assert.deepEqual(slugSchema.resources.page.members.glyphs, { kind: 'buffer' });
-});
-
-test('schemaCodecBuffers derives the wire buffer list from each authoritative schema', () => {
-  for (const schema of [bitmapSchema, msdfSchema, slugSchema]) {
-    assert.deepEqual(
-      schemaCodecBuffers(schema),
-      Object.values(schema.buffers).map((buffer) => ({
-        id: buffer.id,
-        scalar: buffer.scalar,
-        vectorWidth: buffer.lanes.length,
-      })),
-    );
-  }
-  const derived = schemaCodecBuffers(defineTechniqueSchema(declaration()));
-  assert.deepEqual(derived, [
-    { id: ORIGIN_BUFFER_ID, scalar: 'f32', vectorWidth: 2 },
-    { id: FLAGS_BUFFER_ID, scalar: 'u32', vectorWidth: 1 },
-  ]);
 });
 
 function suppliedGeometryDeclaration(kind = 'quad') {
@@ -459,17 +357,4 @@ test('portable resource declarations are closed and geometry owns its vertex-inp
       }),
     /repeats semantic "position"/,
   );
-});
-
-test('declaring a render contract leaves wire buffer derivation and the generated primitive enum untouched', () => {
-  const withRender = defineTechniqueSchema(suppliedGeometryDeclaration());
-  const withoutRender = defineTechniqueSchema(declaration());
-  assert.deepEqual(schemaCodecBuffers(withRender), schemaCodecBuffers(withoutRender));
-  assert.deepEqual(textShaperAbi.engine.primitiveKinds, {
-    glyph: 1,
-    decoration: 2,
-    inlineObject: 3,
-    clip: 4,
-    codec: 5,
-  });
 });

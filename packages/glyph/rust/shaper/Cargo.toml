@@ -8,10 +8,12 @@ license = "MIT"
 repository = "https://github.com/pmndrs/glyph"
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "generate-shaper-abi"
+test = false
 path = "src/bin/generate-shaper-abi.rs"
 required-features = ["std"]
 
@@ -58,15 +60,10 @@ required-features = ["std", "oracle"]
 [features]
 default = ["std"]
 std = ["serde_json/std"]
-kernel-lab = []
 simd128 = []
-debug-validation = []
-diagnostic-live-memory = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
 oracle = []
-# Stage clocks for the oracle probe (`scripts/stage-bench.mjs`). Off in every shipped artifact.
-stage-bench = ["oracle"]
 
 [dependencies]
 harfrust = { version = "0.12.0", default-features = false, features = ["libm"] }
@@ -99,3 +96,8 @@ harfrust = { path = "../../../../vendor/harfrust" }
 # unicode-segmentation is vendored (vendor/unicode-segmentation, see GLYPH-FORK.md there) with its
 # category range tables re-encoded as one trie.
 unicode-segmentation = { path = "../../../../vendor/unicode-segmentation" }
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

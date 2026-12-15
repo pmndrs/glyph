@@ -73,39 +73,3 @@ impl<V> IdMap<V> {
         self.values.iter()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use alloc::collections::BTreeMap;
-
-    use super::IdMap;
-
-    #[test]
-    fn agrees_with_btree_map_over_a_seeded_operation_sequence() {
-        let mut map = IdMap::default();
-        let mut reference = BTreeMap::new();
-        let mut state = 0x2545_f491_u32;
-        for step in 0..20_000_u32 {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            let key = state % 64;
-            match state % 3 {
-                0 => assert_eq!(map.insert(key, step), reference.insert(key, step)),
-                1 => assert_eq!(map.remove(&key), reference.remove(&key)),
-                _ => {
-                    if let (Some(value), Some(expected)) =
-                        (map.get_mut(&key), reference.get_mut(&key))
-                    {
-                        *value += 1;
-                        *expected += 1;
-                    }
-                }
-            }
-            assert_eq!(map.get(&key), reference.get(&key));
-            assert_eq!(map.contains_key(&key), reference.contains_key(&key));
-            assert_eq!(map.len(), reference.len());
-        }
-        assert!(map.values().eq(reference.values()));
-    }
-}

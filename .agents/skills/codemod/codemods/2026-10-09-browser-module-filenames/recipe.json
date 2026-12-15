@@ -16,5 +16,7 @@
       "automatic": true
     }
   ],
-  "verification": ["mise exec -- pnpm scripts run glyph:node-tests -- tests/package/module-filenames-codemod.test.mjs"]
+  "verification": [
+    "mise exec -- node --test .agents/skills/codemod/codemods/2026-10-09-browser-module-filenames/test.mjs"
+  ]
 }

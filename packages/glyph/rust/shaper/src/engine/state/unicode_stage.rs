@@ -104,8 +104,6 @@ impl ParagraphState {
             .segments()
             .first()
             .map_or(DIRECTION_AUTO, |segment| segment.style.direction);
-        #[cfg(feature = "stage-bench")]
-        let _clock = oracle::stage_bench::clock::BIDI.guard();
         analyze_bidi_into(text, direction, self.bidi.pending_mut()).map_err(bidi_error)?;
         self.bidi.mark_prepared();
         Ok(())

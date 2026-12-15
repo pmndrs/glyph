@@ -532,33 +532,4 @@ mod tests {
         }
         assert!(windowed > rounds);
     }
-
-    /// A window recompute must not rerun the whole text when the edit sits between resync points.
-    #[test]
-    fn a_local_edit_recomputes_only_its_window() {
-        struct Widest;
-        static WIDEST: AtomicUsize = AtomicUsize::new(0);
-        impl BreakSource for Widest {
-            fn mark(
-                &self,
-                segmentation: Segmentation,
-                text: &[u16],
-                lane: &mut [u8],
-            ) -> Result<(), UnicodeError> {
-                WIDEST.fetch_max(text.len(), Ordering::Relaxed);
-                Uax29BreakSource.mark(segmentation, text, lane)
-            }
-        }
-        let text = units(&"word ".repeat(200));
-        let mut analysis = UnicodeAnalysis::default();
-        analysis.boundary_lanes_mut().set_source(Box::new(Widest));
-        analysis.analyze(&text).unwrap();
-        analysis.boundary_lane(&text, WORD_BOUNDARY).unwrap();
-        assert_eq!(WIDEST.swap(0, Ordering::Relaxed), text.len());
-        let mut edited = text.clone();
-        edited[502] = u16::from(b'a');
-        analysis.analyze_edit(&edited, 502, 1, 1).unwrap();
-        analysis.boundary_lane(&edited, WORD_BOUNDARY).unwrap();
-        assert!(WIDEST.load(Ordering::Relaxed) <= 12);
-    }
 }

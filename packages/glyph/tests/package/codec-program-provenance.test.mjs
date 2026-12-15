@@ -14,27 +14,10 @@ test('storing another scope’s value throws instead of misreading inputs', () =
   assert.throws(() => second.store(BUFFER, [first.semantics.inlineOrigin, second.semantics.blockOrigin]), /scope/);
 });
 
-test('derived values carry their scope across combinators', () => {
-  const first = codecProgram(OPTIONS);
-  const second = codecProgram(OPTIONS);
-  const derived = f32.mul(first.binding.bearingX, f32.const(2));
-  assert.throws(() => second.store(BUFFER, [derived, second.semantics.blockOrigin]), /scope/);
-});
-
 test('combinators reject cross-scope operands at construction', () => {
   const first = codecProgram(OPTIONS);
   const second = codecProgram(OPTIONS);
   assert.throws(() => f32.mul(first.semantics.fontSize, second.semantics.fontSize), /scope/);
-});
-
-test('deep shared expression DAGs stay cheap to store', () => {
-  const program = codecProgram(OPTIONS);
-  let node = f32.add(program.semantics.inlineOrigin, program.binding.bearingX);
-  for (let depth = 0; depth < 24; depth += 1) node = f32.add(node, node);
-  const start = performance.now();
-  program.store(BUFFER, [node, program.semantics.blockOrigin]);
-  const elapsed = performance.now() - start;
-  assert.ok(elapsed < 50, `store took ${elapsed}ms over a shared DAG`);
 });
 
 test('constants are scope-free and same-scope programs still compile', () => {

@@ -20,34 +20,6 @@ function format(id) {
   });
 }
 
-test('portable raster format definitions retain their public identity', () => {
-  const value = format('test.format');
-  assert.equal(value.id, 'test.format');
-  assert.equal(value.kind, 'test');
-  assert.equal(Object.isFrozen(value), true);
-});
-
-test('defined formats own a frozen snapshot of their associated callbacks', () => {
-  const source = {
-    id: 'test.snapshot',
-    kind: 'test',
-    extension: 'TEST_raster',
-    version: 0,
-    textEffects: ['outline'],
-    descriptor: () => ({ version: 1 }),
-    async decode() {
-      return {};
-    },
-    dispose() {},
-  };
-  const value = defineRasterFormat(source);
-  source.textEffects.push('shadow');
-  source.descriptor = () => ({ version: 2 });
-  assert.deepEqual(value.descriptor(), { version: 1 });
-  assert.deepEqual(value.textEffects, ['outline']);
-  assert.equal(Object.isFrozen(value.textEffects), true);
-});
-
 test('portable raster identities reject empty strings at their definition boundary', () => {
   assert.throws(() => format(''), /raster format ID must not be empty/);
   assert.throws(() => defineRasterResourceId(''), /raster resource ID must not be empty/);

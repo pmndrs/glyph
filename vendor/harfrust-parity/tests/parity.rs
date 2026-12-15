@@ -1,18 +1,15 @@
 //! The fork must shape exactly like the release it was cut from.
 //!
-//! Run in release mode: `cargo test --release --manifest-path vendor/harfrust-parity/Cargo.toml`,
-//! and again with `--features fork-default-features` for the configuration upstream would ship.
+//! Run in release mode: `cargo test --release --manifest-path vendor/harfrust-parity/Cargo.toml`.
 //!
-//! Two differences are intended when the fork is built without its `aat` and `rand` features, and
-//! the tests state them instead of hiding them:
+//! The fork is built as pmndrs/glyph ships it, without its `aat` and `rand` features. Two differences
+//! follow, and the tests state them instead of hiding them:
 //!
 //! - a font carrying a GSUB `rand` feature shapes as upstream does with `rand=0`;
 //! - a font carrying `morx`, `kerx` or `trak` is not comparable (pmndrs/glyph's baker rejects
 //!   those fonts before they reach the shaper), so none may be in the fixture set.
 
-use harfrust_fork_parity::{
-    FORK_HAS_AAT_AND_RAND, Glyph, Request, Segment, fork_engine, upstream_engine,
-};
+use harfrust_fork_parity::{Glyph, Request, Segment, fork_engine, upstream_engine};
 use read_fonts::{FontRef, TableProvider, types::Tag};
 use serde_json::Value;
 use std::{env, fs, path::PathBuf};
@@ -355,7 +352,8 @@ fn sweep(name: &str, bytes: &[u8], exhaustive_pairs: bool, corpus: Option<&str>)
     let upstream = upstream_engine::Font::new(bytes);
     let fork = fork_engine::Font::new(bytes);
     let has_rand = has_gsub_rand_feature(&font);
-    let upstream_disables_rand = !FORK_HAS_AAT_AND_RAND && has_rand;
+    // The fork is built without `rand`, as pmndrs/glyph ships it; upstream must switch it off to compare.
+    let upstream_disables_rand = has_rand;
     let mut tally = Tally {
         requests: 0,
         glyphs: 0,
@@ -383,8 +381,8 @@ fn fork_shapes_every_fixture_like_upstream() {
         let bytes = fs::read(manifest_path(fixture.path)).expect("fixture font");
         let font = FontRef::new(&bytes).expect("fixture is a readable font");
         assert!(
-            FORK_HAS_AAT_AND_RAND || !has_aat_shaping_table(&font),
-            "{}: AAT fonts are not comparable without the fork's `aat` feature",
+            !has_aat_shaping_table(&font),
+            "{}: AAT fonts are not comparable: the fork is built without `aat`",
             fixture.name
         );
         let tally = sweep(
@@ -460,7 +458,7 @@ fn fork_shapes_extra_fonts_like_upstream() {
             println!("{name}: skipped, not a single-face font");
             continue;
         };
-        if !FORK_HAS_AAT_AND_RAND && has_aat_shaping_table(&font) {
+        if has_aat_shaping_table(&font) {
             println!("{name}: skipped, AAT shaping tables");
             continue;
         }

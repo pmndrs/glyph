@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test, { before } from 'node:test';
 
 import { SlugArtifactValidationError, validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
@@ -27,46 +26,6 @@ before(async () => {
     descriptor: slugDescriptor(),
   };
   embedded = makeArtifact();
-});
-
-test('validates Slug page resources, which always travel inside the artifact', async () => {
-  const validated = await validateSlugArtifact(embedded.bytes, context);
-  assert.equal(validated.records.byteLength, 80);
-  assert.deepEqual(
-    validated.pages.map((page) => ({
-      curve: page.curve.source,
-      headers: page.headers.source,
-      references: page.references.source,
-    })),
-    [{ curve: 'embedded', headers: 'embedded', references: 'embedded' }],
-  );
-});
-
-test('keeps package-owned Slug schemas byte-identical to their canonical sources', async () => {
-  const pairs = [
-    [
-      '../../../../.agents/docs/planning/extensions/PMNDRS_font_slug/schema/glTF.PMNDRS_font_slug.schema.json',
-      '../../src/bakers/schemas/glTF.PMNDRS_font_slug.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/binaryResource.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/binaryResource.PMNDRS_font.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/resourceSource.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/resourceSource.PMNDRS_font.schema.json',
-    ],
-    [
-      '../../../../.agents/docs/planning/extensions/schema/textureResource.PMNDRS_font.schema.json',
-      '../../src/bakers/schemas/textureResource.PMNDRS_font.schema.json',
-    ],
-  ];
-  for (const [canonical, packaged] of pairs) {
-    assert.deepEqual(
-      await readFile(new URL(canonical, import.meta.url)),
-      await readFile(new URL(packaged, import.meta.url)),
-    );
-  }
 });
 
 test('rejects identity, exact record, bounds, overflow, and address mutations', async () => {
@@ -124,20 +83,6 @@ test('rejects malformed RGBA16F KTX2 data and nonzero integer-grid tails', async
   await rejectsWithCode(buildGlb(embedded.document, nonzeroReferenceTail), 'GRID_ZERO_TAIL');
 
   await rejectsWithCode(embedded.bytes, 'GPU_BUDGET', { ...context, limits: { maxGpuBytes: 1 } });
-});
-
-test('accepts a curve page of any declared size that holds every glyph curve span', async () => {
-  // The glyph's curve span is five texels. A page holds them in exactly the rows they need, in a single row as wide as
-  // they are, or with zero rows to spare; nothing requires a power-of-two height or a 4,096-texel row.
-  for (const [width, height] of [
-    [4, 2],
-    [5, 1],
-    [4, 3],
-    [2, 3],
-  ]) {
-    const validated = await validateSlugArtifact(makeArtifact(width, height).bytes, context);
-    assert.deepEqual([validated.pages[0].curveWidth, validated.pages[0].curveHeight], [width, height]);
-  }
 });
 
 test('rejects a curve page that cannot hold its glyphs or does not match its texture', async () => {

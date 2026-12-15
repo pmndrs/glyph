@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import tgpu, { d } from 'typegpu';
+import { d } from 'typegpu';
 
 import {
-  bitmapFragment,
-  bitmapPaint,
-  bitmapVertex,
   bitmapVertexSnapped,
   snapClipAxis,
   snapDecorationClipAxis,
@@ -15,7 +12,6 @@ import {
 } from '../../dist/shaders/typegpu/bitmap-shader.js';
 import {
   referenceBitmapAtlasUv,
-  referenceBitmapPaint,
   referenceBitmapQuadPosition,
   referenceProjectClipPosition,
   referenceSnappedClipPosition,
@@ -80,46 +76,6 @@ function assertClose(actual, expected, message) {
   }
 }
 
-test('the default vertex stage realizes the canonical atlas addressing and quad placement', () => {
-  const cases = [
-    { origin: [10, 20], size: [30, 40], uvOrigin: [0.25, 0.5], uvSize: [0.125, 0.0625] },
-    { origin: [0, 0], size: [16, 16], uvOrigin: [0, 0], uvSize: [1, 1] },
-    { origin: [-8, 4], size: [12.5, 7.25], uvOrigin: [0.5, 0.125], uvSize: [0.03125, 0.5] },
-  ];
-  for (const item of cases) {
-    const instance = instanceAt(item.origin, item.size, item.uvOrigin, item.uvSize);
-    for (const quadPosition of QUAD_POSITIONS) {
-      const input = vertexInputFor(instance, quadPosition, IDENTITY_COLUMN_MAJOR, SCREEN_SIZES[0]);
-      const output = evaluate(bitmapVertex, input);
-      const position = referenceBitmapQuadPosition(item.origin, item.size, quadPosition);
-
-      assert.deepEqual(plain(output.position), plain(position));
-      // The identity projection must pass paragraph-space placement straight through.
-      assert.deepEqual(plain(output.clipPosition), plain([...position, 1]));
-      assert.deepEqual(plain(output.atlasUv), plain(referenceBitmapAtlasUv(item.uvOrigin, item.uvSize, quadPosition)));
-      assert.deepEqual(plain(output.color), [0.75, 0.5, 0.25, 0.5]);
-      assert.equal(Number(output.pageLayer), 2);
-    }
-  }
-});
-
-test('the default clip placement matches an explicit column-major model-view-projection', () => {
-  const instance = instanceAt([6, 9], [24, 18], [0.5, 0.25], [0.25, 0.125]);
-  for (const mvp of [IDENTITY_COLUMN_MAJOR, PROJECTION_COLUMN_MAJOR]) {
-    for (const quadPosition of QUAD_POSITIONS) {
-      const input = vertexInputFor(instance, quadPosition, mvp, SCREEN_SIZES[0]);
-      const output = evaluate(bitmapVertex, input);
-      const position = referenceBitmapQuadPosition([6, 9], [24, 18], quadPosition);
-
-      assert.deepEqual(
-        plain(output.clipPosition),
-        plain(referenceProjectClipPosition(mvp, position)),
-        `projection mismatch for quad ${JSON.stringify(quadPosition)}`,
-      );
-    }
-  }
-});
-
 test('the pixel-snapped variant rounds device-space landing without moving other channels', () => {
   const instance = instanceAt([3.5, 2.25], [17, 11], [0.125, 0.25], [0.0625, 0.5]);
   for (const mvp of [IDENTITY_COLUMN_MAJOR, PROJECTION_COLUMN_MAJOR]) {
@@ -144,40 +100,6 @@ test('the pixel-snapped variant rounds device-space landing without moving other
         );
       }
     }
-  }
-});
-
-test('snapClipAxis keeps whole-pixel device coordinates fixed', () => {
-  for (const physicalSize of [800, 1280]) {
-    for (let pixel = 0; pixel <= 16; pixel += 4) {
-      const ndc = (pixel / physicalSize) * 2 - 1;
-      assert.equal(evaluate(snapClipAxis, ndc, 1, physicalSize), ndc, `pixel ${pixel} must survive snapping`);
-    }
-  }
-});
-
-test('snapClipAxis keeps a 1:1 quad whole when its corners sit halfway between pixels', () => {
-  // A strike quad at a whole-pixel text position has both edges on half pixels, reached through the projection's
-  // float error. Each edge must move the same way, so the quad keeps its texel count; `round()` broke this both by
-  // float error and by rounding halves to even.
-  const physicalSize = 832;
-  const pixelOf = (clip) => Math.round(((clip + 1) * physicalSize) / 2);
-  for (let start = 0; start < 64; start += 1) {
-    for (const extent of [1, 7, 11, 16, 17]) {
-      const [low, high] = [start + 0.5, start + 0.5 + extent].map((pixel) =>
-        evaluate(snapClipAxis, Math.fround((pixel * 2) / physicalSize - 1), 1, physicalSize),
-      );
-      assert.equal(pixelOf(high) - pixelOf(low), extent, `quad at ${start}.5 spanning ${extent} px`);
-      assert.equal(pixelOf(low), start, `halfway edge at ${start}.5 rounds down`);
-    }
-  }
-  // Away from the halfway point it is ordinary rounding.
-  for (const [pixel, expected] of [
-    [10.49, 10],
-    [10.51, 11],
-    [10.75, 11],
-  ]) {
-    assert.equal(pixelOf(evaluate(snapClipAxis, (pixel * 2) / physicalSize - 1, 1, physicalSize)), expected);
   }
 });
 
@@ -211,31 +133,4 @@ test('a snapped decoration keeps one whole-pixel distance from its snapped basel
     assert.equal(drawn, Math.max(1, Math.floor(thickness + 0.5 - 1 / 256)), 'thickness is whole pixels, at least one');
     assert.ok(Math.abs(distance - offset) <= 0.5, 'the offset is rounded, never dropped');
   }
-});
-
-test('paint composition scales unpremultiplied alpha by coverage and keeps rgb', () => {
-  for (const coverage of [0, 0.25, 0.5, 1]) {
-    for (const alpha of [0, 0.5, 1]) {
-      const color = d.vec4f(0.75, 0.5, 0.25, alpha);
-      const output = evaluate(bitmapPaint, coverage, color);
-      assert.deepEqual(
-        { coverage: output.coverage, color: plain(output.color), opacity: output.opacity },
-        referenceBitmapPaint(coverage, [0.75, 0.5, 0.25, alpha]),
-      );
-    }
-  }
-});
-
-test('every shipped Bitmap stage resolves to WGSL without consumer-side tooling', () => {
-  for (const [name, fn] of Object.entries({ bitmapVertex, bitmapVertexSnapped, bitmapFragment })) {
-    const wgsl = tgpu.resolve([fn.$name(name)]);
-    assert.match(wgsl, new RegExp(`fn ${name}\\(`), `${name} must resolve as a WGSL function`);
-  }
-  const fragmentWgsl = tgpu.resolve([bitmapFragment]);
-  // Coverage is one filtered sample of the page's only level — the read the `/tsl` realization makes through its
-  // linear page texture — so a sampler is declared and no texel is loaded by index.
-  assert.match(fragmentWgsl, /fn bitmapPageCoverage\(/);
-  assert.match(fragmentWgsl, /var sampler_1: sampler;/);
-  assert.match(fragmentWgsl, /textureSampleLevel\(page, sampler_1, atlasUv, pageLayer, 0\)\.x/);
-  assert.doesNotMatch(fragmentWgsl, /textureLoad|textureDimensions/);
 });

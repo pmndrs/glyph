@@ -58,7 +58,6 @@ version = "0.0.0"
 dependencies = [
  "pmndrs-glyph-slug-core",
  "read-fonts",
- "skrifa",
 ]
 
 [[package]]
@@ -96,17 +95,6 @@ dependencies = [
  "core_maths",
  "font-types",
  "once_cell",
-]
-
-[[package]]
-name = "skrifa"
-version = "0.45.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd5b090b1690f1c63a8659574ea987c557f1cc571e24dedcba89458f32d0ccb5"
-dependencies = [
- "bytemuck",
- "core_maths",
- "read-fonts",
 ]
 
 [[package]]

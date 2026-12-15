@@ -27,6 +27,4 @@ mod regions;
 pub mod rng;
 pub mod run;
 pub mod session;
-#[cfg(feature = "stage-bench")]
-pub mod stage_bench;
 pub mod tier;

@@ -8,15 +8,19 @@ license = "MIT"
 repository = "https://github.com/pmndrs/glyph"
 publish = false
 
+[lib]
+doctest = false
+
 [dependencies]
 read-fonts = { version = "0.42.1", default-features = false, features = ["libm"] }
 pmndrs-glyph-slug-core = { path = "../slug-core", default-features = false }
-
-[dev-dependencies]
-read-fonts = { version = "0.42.1", default-features = false, features = ["libm", "std"] }
-skrifa = { version = "0.45.1", default-features = false, features = ["libm", "std"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

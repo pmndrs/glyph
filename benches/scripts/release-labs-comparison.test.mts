@@ -65,10 +65,8 @@ function savedFixture() {
   return { expected, manifest, result };
 }
 
-test('retains the timing guard for benchmark inputs while allowing standalone inspector edits', () => {
-  const inspectors =
-    'benches/labs/package/edit-sized-publication.profile.mts\nbenches/labs/package/adapter-publication.profile.mts\n';
-  assert.doesNotThrow(() => assertPackageLabsHarnessUnchanged(inspectors));
+test('retains the timing guard for every benchmark input', () => {
+  assert.doesNotThrow(() => assertPackageLabsHarnessUnchanged(''));
   for (const input of [
     'benches/labs/package/edit-sized.bench.ts',
     'benches/labs/package/fixture.ts',
@@ -83,7 +81,7 @@ test('retains the timing guard for benchmark inputs while allowing standalone in
     'patches/@pmndrs__labs@0.9.0.patch',
     'benches/labs/package/other.profile.mts',
   ]) {
-    assert.throws(() => assertPackageLabsHarnessUnchanged(`${inspectors}${input}\n`), /harness changed/u);
+    assert.throws(() => assertPackageLabsHarnessUnchanged(`${input}\n`), /harness changed/u);
   }
 });
 
@@ -283,14 +281,12 @@ test('saved timing digests track actual edited, added, removed and fixture bytes
     mkdirSync('benches/fixtures', { recursive: true });
     mkdirSync('patches', { recursive: true });
     const benchmark = 'benches/labs/package/example.bench.ts';
-    const inspector = 'benches/labs/package/edit-sized-publication.profile.mts';
     const fixture = 'benches/fixtures/font with spaces.glb';
     const patch = 'patches/@pmndrs__labs@0.9.0.patch';
     writeFileSync(benchmark, 'original benchmark');
-    writeFileSync(inspector, 'standalone inspector');
     writeFileSync(fixture, Buffer.from([0, 1, 255]));
     writeFileSync(patch, 'original dependency patch');
-    execFileSync('git', ['add', '-f', benchmark, inspector, fixture, patch]);
+    execFileSync('git', ['add', '-f', benchmark, fixture, patch]);
     const harnessDigest = packageLabsHarnessDigest();
     process.chdir('benches');
     assert.equal(
@@ -301,8 +297,6 @@ test('saved timing digests track actual edited, added, removed and fixture bytes
     process.chdir(directory);
     const saved = { ...manifest, harnessDigest };
     assert.doesNotThrow(() => validateSavedPackageLabs(saved, result, expected));
-    writeFileSync(inspector, 'changed standalone inspector');
-    assert.equal(packageLabsHarnessDigest(), harnessDigest);
     for (const [path, original, changed] of [
       [benchmark, 'original benchmark', 'edited benchmark'],
       [fixture, Buffer.from([0, 1, 255]), Buffer.from([0, 2, 255])],

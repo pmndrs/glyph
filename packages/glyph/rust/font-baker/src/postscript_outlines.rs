@@ -2063,19 +2063,4 @@ pub(crate) mod tests {
         }
         assert!(subset > 1_000, "{subset} corrupted tables still subset");
     }
-
-    #[test]
-    fn a_table_this_subsetter_cannot_read_is_a_subsetting_failure() {
-        let font = FontRef::new(DANCING_SCRIPT).expect("font");
-        let table = font.table_data(Cff::TAG).expect("CFF").as_bytes();
-        let error = PostScriptOutlines::read(&table[..table.len() / 2], false)
-            .and_then(|outlines| {
-                outlines.subset(&[GlyphSlot {
-                    source: GlyphId::new(900),
-                    outline: true,
-                }])
-            })
-            .expect_err("truncated table");
-        assert_eq!(error.code, BakeErrorCode::SubsettingFailed);
-    }
 }

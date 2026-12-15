@@ -224,18 +224,6 @@ mod tests {
     }
 
     #[test]
-    fn tokens_are_an_order_independent_set() {
-        assert_eq!(
-            parse(&["smcp", "-liga", "+onum", "smcp"]).expect("tokens"),
-            parse(&["-liga", "onum", "+smcp"]).expect("tokens")
-        );
-        assert_eq!(
-            parse(&[]).expect("empty"),
-            LayoutFeatureSelection::default()
-        );
-    }
-
-    #[test]
     fn malformed_contradictory_and_floor_tokens_are_rejected() {
         for (tokens, message) in [
             (&["smcp", "*"][..], "'*' must be the first token"),

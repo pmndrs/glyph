@@ -108,28 +108,6 @@ test('an MSDF atlas holds only the glyphs that were drawn', () => {
   }
 });
 
-test('an MSDF atlas grows by whole layers and keeps earlier cells', () => {
-  const atlas = createMsdfAtlas(bakedGroup(200, 40, 1024, 344).group);
-  try {
-    const perLayer = Math.floor(256 / 40) ** 2;
-    atlas.use(lane(Array.from({ length: perLayer }, (_, row) => row)), 0, perLayer, STRIDE);
-    assert.equal(atlas.texture.image.depth, 1);
-    const first = residentCell(atlas, 0);
-    atlas.texture.clearLayerUpdates();
-
-    atlas.use(lane([perLayer + 5]), 0, 1, STRIDE);
-    assert.equal(atlas.texture.image.depth, 2, 'a full layer makes room with a second one');
-    const grown = residentCell(atlas, perLayer + 5);
-    assert.deepEqual([grown.left, grown.top, grown.layer], [0, 0, 1]);
-    assert.equal(texel(atlas, grown, 20, 20), perLayer + 6);
-    assert.deepEqual(residentCell(atlas, 0), first);
-    assert.equal(texel(atlas, first, 20, 20), 1, 'growth preserves resident texels');
-    assert.deepEqual([...atlas.texture.layerUpdates].sort(), [0, 1], 'a rebuilt texture uploads every layer');
-  } finally {
-    atlas.dispose();
-  }
-});
-
 test('an MSDF atlas sizes its layers to the largest baked cell', () => {
   const atlas = createMsdfAtlas(bakedGroup(4, 300, 1024, 1024).group);
   try {

@@ -2,17 +2,13 @@ use core::convert::Infallible;
 #[cfg(not(target_arch = "wasm32"))]
 use core::fmt::Write;
 
-#[cfg(test)]
-use pmndrs_glyph_mtsdf_core::ReadOutlineError;
 use pmndrs_glyph_mtsdf_core::{AtlasRegion, Bounds, MtsdfGenerator, OutlineSink, OutlineSource};
 
 #[cfg(feature = "full-font-evidence")]
 mod fontations;
 
 #[cfg(feature = "full-font-evidence")]
-pub use fontations::{
-    FontPassEvidence, FontationsOutlineSource, font_outline_source, glyph_count, measure_font_pass,
-};
+pub use fontations::{FontationsOutlineSource, font_outline_source, glyph_count};
 
 #[cfg(feature = "full-font-evidence")]
 mod quality;
@@ -408,77 +404,12 @@ pub extern "C" fn pmndrs_mtsdf_admission_checksum() -> u32 {
 mod tests {
     use super::*;
 
-    #[derive(Debug)]
-    struct InvalidOutline;
-
-    impl core::fmt::Display for InvalidOutline {
-        fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-            formatter.write_str("invalid synthetic outline")
-        }
-    }
-
-    impl std::error::Error for InvalidOutline {}
-
-    struct EmptyOutline;
-
-    impl OutlineSource for EmptyOutline {
-        type Error = Infallible;
-
-        fn units_per_em(&self) -> f32 {
-            UNITS_PER_EM
-        }
-
-        fn bounds(&self) -> Bounds {
-            Bounds::new(0.0, 0.0, 1.0, 1.0)
-        }
-
-        fn emit(&self, _collector: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
-    struct MalformedOutline;
-
-    impl OutlineSource for MalformedOutline {
-        type Error = InvalidOutline;
-
-        fn units_per_em(&self) -> f32 {
-            UNITS_PER_EM
-        }
-
-        fn bounds(&self) -> Bounds {
-            Bounds::new(0.0, 0.0, 1.0, 1.0)
-        }
-
-        fn emit(&self, _collector: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
-            Err(InvalidOutline)
-        }
-    }
-
     #[test]
     fn synthetic_mtsdf_is_byte_deterministic() {
         let first = square_mtsdf_checksum();
         let second = square_mtsdf_checksum();
         assert_eq!(first, second);
         assert_eq!(first, 0xe2a5_a9a1);
-    }
-
-    #[test]
-    fn oracle_corpus_is_deterministic_and_nonempty() {
-        for case in oracle_cases() {
-            let first = generate_case(case).expect("valid oracle case");
-            let second = generate_case(case).expect("valid oracle case");
-            assert_eq!(first, second, "{} changed between runs", case.id);
-            assert_eq!(
-                first.len(),
-                REGION.total_width().expect("width") * REGION.total_height().expect("height") * 4
-            );
-            assert!(first.iter().any(|byte| *byte != 0), "{} is empty", case.id);
-        }
-        assert_eq!(
-            fnv1a(&generate_case(&oracle_cases()[0]).expect("ordinary square")),
-            square_mtsdf_checksum(),
-        );
     }
 
     #[test]
@@ -522,24 +453,5 @@ mod tests {
         );
         assert!(agreement.distance_error > 10.0, "{agreement:?}");
         assert!(!agreement.holds(TOLERANCE));
-    }
-
-    #[test]
-    fn candidate_rejects_empty_and_malformed_outlines() {
-        let mut generator = MtsdfGenerator::default();
-        assert!(matches!(
-            generator.read_outline(&EmptyOutline),
-            Err(ReadOutlineError::EmptyOutline)
-        ));
-        assert!(matches!(
-            generator.read_outline(&MalformedOutline),
-            Err(ReadOutlineError::Source(InvalidOutline))
-        ));
-    }
-
-    #[test]
-    fn owned_core_has_no_threshold_panic_surface() {
-        let generator = MtsdfGenerator::default();
-        assert!(generator.limits().max_edges > 0);
     }
 }

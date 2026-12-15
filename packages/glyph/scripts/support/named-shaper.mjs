@@ -45,60 +45,6 @@ export function authenticateNamedShaper(release, candidate) {
   return { executableSha256: sha256(original), functions, importedFunctionCount, nameSection: names[0].bytes };
 }
 
-export function deriveNamedShaper(release, candidate) {
-  const proof = authenticateNamedShaper(release, candidate);
-  const sections = wasmSections(release).filter((section) => section.name !== 'name');
-  return { bytes: Buffer.concat([header, ...sections.map((section) => section.bytes), proof.nameSection]), proof };
-}
-
-// Binaryen optimizes numeric internal identities exactly as in the stripped production input.
-// Its final index map carries surviving identities; generated/merged functions remain explicitly labeled.
-export function attachOptimizerFunctionNames(raw, optimized, symbolMap) {
-  const nameSections = wasmSections(raw).filter((section) => section.name === 'name');
-  if (nameSections.length !== 1) throw new Error('Raw shaper requires exactly one name section');
-  const originalNames = new Map(
-    functionNames(nameSections[0].payload).map((entry) => [entry.functionIndex, entry.name]),
-  );
-  const importCount = WebAssembly.Module.imports(new WebAssembly.Module(raw)).filter(
-    (entry) => entry.kind === 'function',
-  ).length;
-  const entries = [];
-  const seen = new Set();
-  for (const line of symbolMap.trim().split('\n')) {
-    const match = /^(\d+):(.+)$/.exec(line);
-    if (!match) throw new Error('Invalid optimizer function map');
-    const index = Number(match[1]);
-    if (!Number.isSafeInteger(index) || index > 0xffffffff || seen.has(index))
-      throw new Error('Invalid optimizer function index');
-    seen.add(index);
-    const identity = match[2];
-    const name = /^\d+$/.test(identity) ? originalNames.get(Number(identity) + importCount) : `binaryen:${identity}`;
-    if (!name) throw new Error('Optimizer function identity has no raw name');
-    const encoded = Buffer.from(name);
-    entries.push(Buffer.concat([u32(index), u32(encoded.length), encoded]));
-  }
-  const functionMap = Buffer.concat([u32(entries.length), ...entries]);
-  const optimizedModule = new WebAssembly.Module(optimized);
-  const defined = wasmSections(optimized).find((section) => section.id === 3);
-  const count =
-    WebAssembly.Module.imports(optimizedModule).filter((entry) => entry.kind === 'function').length +
-    (defined === undefined ? 0 : cursor(defined.payload).u32());
-  if (entries.length !== count || [...seen].some((index) => index >= count))
-    throw new Error('Incomplete optimizer function map');
-  const payload = Buffer.concat([Buffer.from([4, 110, 97, 109, 101, 1]), u32(functionMap.length), functionMap]);
-  return Buffer.concat([optimized, Buffer.from([0]), u32(payload.length), payload]);
-}
-
-function u32(value) {
-  const bytes = [];
-  do {
-    const low = value % 128;
-    value = Math.floor(value / 128);
-    bytes.push(low | (value > 0 ? 128 : 0));
-  } while (value > 0);
-  return Buffer.from(bytes);
-}
-
 function functionNames(payload) {
   const reader = cursor(payload);
   reader.string();
@@ -125,7 +71,7 @@ function functionNames(payload) {
   return functions;
 }
 
-export function cursor(bytes) {
+function cursor(bytes) {
   return {
     offset: 0,
     byte() {

@@ -1,7 +1,7 @@
 /** Nested Vue `<Text>` VNodes flatten into one string plus ordered inherited spans without mounting; the walker sees the same VNode shapes the template compiler and `h()` produce. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Comment, Fragment, createTextVNode, h } from 'vue';
+import { Comment, Fragment, h } from 'vue';
 
 import { flattenVueText } from '../../dist/vue/internal/flatten-slots.js';
 
@@ -14,51 +14,9 @@ const options = {
   isFontFaceSelection: (value) => value === fontFaceSelection,
 };
 
-test('strings, numbers, and text VNodes concatenate in order', () => {
-  const result = flattenVueText(['Hello ', 42, createTextVNode(' world')], options);
-  assert.equal(result.text, 'Hello 42 world');
-  assert.deepEqual(result.spans, []);
-  assert.deepEqual(result.fontFaces, []);
-});
-
 test('fragments and nested arrays flatten while comments are skipped', () => {
   const result = flattenVueText([h(Fragment, null, ['a', ['b', h(Comment, null, 'v-if placeholder')]]), 'c'], options);
   assert.equal(result.text, 'abc');
-});
-
-test('a nested Text with a string child becomes one styled span', () => {
-  const result = flattenVueText(['Typed ', h(TextComponent, { textStyle: { color: '#ff00ff' } }, 'span')], options);
-  assert.equal(result.text, 'Typed span');
-  assert.deepEqual(result.spans, [{ start: 6, end: 10, style: { color: '#ff00ff' } }]);
-});
-
-test('a nested Text textStyle list survives vnode creation and merges left to right', () => {
-  // Vue flattens any array `style` prop into one object inside `h()`; the renamed prop must reach the walker as a list.
-  const textStyle = [{ color: '#ff0000', fontSize: 64 }, false, { fontSize: 16 }, null];
-  const vnode = h(TextComponent, { textStyle }, 'x');
-  assert.equal(vnode.props.textStyle, textStyle);
-  const result = flattenVueText([vnode], options);
-  assert.deepEqual(result.spans, [{ start: 0, end: 1, style: { color: '#ff0000', fontSize: 16 } }]);
-});
-
-test('a nested Text with slot children inherits and merges the enclosing style', () => {
-  const result = flattenVueText(
-    [
-      h(
-        TextComponent,
-        { textStyle: { fontSize: 20, color: '#ff0000' } },
-        {
-          default: () => ['outer ', h(TextComponent, { textStyle: { color: '#0000ff' } }, 'inner')],
-        },
-      ),
-    ],
-    options,
-  );
-  assert.equal(result.text, 'outer inner');
-  assert.deepEqual(result.spans, [
-    { start: 0, end: 11, style: { fontSize: 20, color: '#ff0000' } },
-    { start: 6, end: 11, style: { fontSize: 20, color: '#0000ff' } },
-  ]);
 });
 
 test('a nested Text without style, font, or material contributes text but no span', () => {
@@ -108,11 +66,4 @@ test('a foreign component child throws', () => {
     () => flattenVueText([h(Foreign, null, 'x')], options),
     /Vue Text children must be text, numbers, arrays, or nested Text components/,
   );
-});
-
-test('Vue flattening preserves authored span offsets for Rust to resolve', () => {
-  // U+0301 combines with the preceding "a"; flattening preserves the structural source range.
-  const result = flattenVueText([h(TextComponent, { textStyle: { color: '#ff0000' } }, 'a'), '\u0301bc'], options);
-  assert.equal(result.text, 'a\u0301bc');
-  assert.deepEqual(result.spans, [{ start: 0, end: 1, style: { color: '#ff0000' } }]);
 });

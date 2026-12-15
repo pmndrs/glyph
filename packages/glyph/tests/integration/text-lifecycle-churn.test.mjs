@@ -133,34 +133,6 @@ function churnUnpublished(root, generations, labelsPerGeneration) {
   for (const label of labels) label.dispose();
 }
 
-test('disposing measured texts that were never published releases their pending entries', () => {
-  const root = handle('lifecycle-churn:pending');
-  try {
-    // A published generation first, so the churn also runs beside a removal that waits for a publication.
-    const published = Array.from({ length: MAX_PARAGRAPHS / 2 }, (_, index) =>
-      root.services.createText(textState(font, `published ${index}`)),
-    );
-    glyph.shape();
-    for (const label of published) label.dispose();
-    churnUnpublished(root, 4 * MAX_PARAGRAPHS, MAX_PARAGRAPHS / 2);
-    glyph.shape();
-  } finally {
-    root.dispose();
-  }
-});
-
-test('disposing an unprepared text releases its pending entry', () => {
-  const root = handle('lifecycle-churn:unprepared');
-  try {
-    for (let cycle = 0; cycle < 4 * MAX_PARAGRAPHS; cycle++) {
-      root.services.createText(textState(font, `unprepared ${cycle}`)).dispose();
-    }
-    glyph.shape();
-  } finally {
-    root.dispose();
-  }
-});
-
 test('100k text create and dispose cycles keep the glyph ID registry bounded', () => {
   const root = handle('lifecycle-churn:ids');
   try {

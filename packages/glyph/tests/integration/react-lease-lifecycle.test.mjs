@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Fragment, StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
+import { StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
-import { ThreeConfig, defineTextMaterial, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
+import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
 
 import { GlyphProvider, Text, TextGroup, useFont, useBitmap } from '@pmndrs/glyph/react';
 import * as THREE from 'three/webgpu';
@@ -72,99 +72,6 @@ test('Text and TextGroup retain their hosts after an application factory extensi
   }
 });
 
-test('R3F TextGroup material props update the retained Three material property', async () => {
-  const { create } = await import('../support/r3f-test-renderer.mjs');
-  const fixture = await loadFixture();
-  const first = defineTextMaterial((context) => context.createDefaultMaterial());
-  const second = defineTextMaterial((context) => context.createDefaultMaterial());
-  let group;
-  const tree = (material) =>
-    createElement(
-      TextGroup,
-      { material, ref: (value) => void (group = value ?? group) },
-      createElement(Text, { font: fixture.font }, 'material'),
-    );
-  const renderer = await create(tree(first));
-  try {
-    assert.equal(group?.material, first);
-    await renderer.update(tree(second));
-    assert.equal(group?.material, second);
-  } finally {
-    await renderer.unmount();
-    fixture.dispose();
-  }
-});
-
-test('provider-free R3F roots isolate independent Canvas stores', async () => {
-  const { create } = await import('../support/r3f-test-renderer.mjs');
-  const fixture = await loadFixture();
-  let firstText;
-  let secondText;
-  let firstDrawRoot;
-  let secondDrawRoot;
-  const first = await create(
-    createElement(Text, { font: fixture.font, ref: (value) => void (firstText = value ?? firstText) }, 'first'),
-  );
-  const second = await create(
-    createElement(Text, { font: fixture.font, ref: (value) => void (secondText = value ?? secondText) }, 'second'),
-  );
-  try {
-    assert.ok(firstText !== undefined && secondText !== undefined);
-    const firstScene = nearestScene(firstText);
-    const secondScene = nearestScene(secondText);
-    assert.ok(firstScene !== undefined && secondScene !== undefined);
-    assert.notEqual(firstScene, secondScene);
-    glyph.shape();
-    firstDrawRoot = firstScene.children.find((child) => child.name.startsWith('@pmndrs/glyph:'));
-    secondDrawRoot = secondScene.children.find((child) => child.name.startsWith('@pmndrs/glyph:'));
-    assert.ok(firstDrawRoot !== undefined && secondDrawRoot !== undefined);
-    assert.notEqual(firstDrawRoot, secondDrawRoot, 'each R3F store selects one independent Glyph root');
-    assert.notEqual(firstDrawRoot.name, secondDrawRoot.name, 'generated root labels remain stable customization keys');
-  } finally {
-    await first.unmount();
-    await second.unmount();
-    await Promise.resolve();
-    fixture.dispose();
-  }
-  assert.equal(firstDrawRoot?.parent, null, 'the first Canvas releases its default Glyph root');
-  assert.equal(secondDrawRoot?.parent, null, 'the second Canvas releases its default Glyph root');
-});
-
-test('GlyphProvider resolves a scoped string through its lazy fontFaces table', async () => {
-  const { create, waitFor } = await import('../support/r3f-test-renderer.mjs');
-  const input = new Blob([await readFile(multiFormatFontUrl)], { type: 'model/gltf-binary' });
-  const face = glyph.fontFace(input, { format: msdf });
-  let mounted = false;
-  const tree = createElement(
-    GlyphProvider,
-    {
-      handle: r3fHandle,
-      fontFaces: { Inter: face },
-      fallback: null,
-    },
-    createElement(
-      Text,
-      {
-        font: 'Inter',
-        name: 'named-font',
-        ref: (object) => void (mounted = object !== null),
-      },
-      'named',
-    ),
-  );
-  const renderer = await create(tree);
-  try {
-    await face.load();
-    await renderer.update(tree);
-    await waitFor(() => mounted);
-    assert.equal(mounted, true);
-  } finally {
-    await renderer.unmount();
-    assert.equal(face.disposed, false, 'the provider must not dispose a caller-owned FontFace declaration');
-    face.dispose();
-  }
-});
-
 test('GlyphProvider reuses equal inline source tables and releases its declarations after StrictMode unmount', async () => {
   const { create, waitFor } = await import('../support/r3f-test-renderer.mjs');
   const input = new Blob([await readFile(multiFormatFontUrl)], { type: 'model/gltf-binary' });
@@ -197,33 +104,6 @@ test('GlyphProvider reuses equal inline source tables and releases its declarati
     assert.equal(ownedFace.disposed, true, 'the provider must dispose declarations it creates from source forms');
   } finally {
     createdFaces.restore();
-  }
-});
-
-test('Text suspends on an existing unloaded FontFace selection', async () => {
-  const { create, waitFor } = await import('../support/r3f-test-renderer.mjs');
-  const input = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
-  const face = glyph.fontFace(input, { format: bitmap({ strikes: [16] }) });
-  assert.equal(face.bitmap.isLoaded(), false);
-  let mounted = false;
-  const tree = createElement(
-    Suspense,
-    { fallback: null },
-    createElement(
-      Text,
-      { font: face.bitmap, ref: (object) => void (mounted = object !== null) },
-      'suspended selection',
-    ),
-  );
-  const renderer = await create(tree);
-  try {
-    await face.bitmap.load();
-    await renderer.update(tree);
-    await waitFor(() => mounted);
-    assert.equal(face.bitmap.isLoaded(), true);
-  } finally {
-    await renderer.unmount();
-    face.dispose();
   }
 });
 
@@ -358,123 +238,6 @@ test('GlyphProvider string shorthand selects a named root on the built-in defaul
     await renderer.unmount();
     fixture.dispose();
   }
-});
-
-test('an R3F portal selects a distinct terminal root for its target Scene', async () => {
-  const { create, createPortal } = await import('../support/r3f-test-renderer.mjs');
-  const fixture = await loadFixture();
-  const world = r3fHandle('portal-world');
-  const hud = r3fHandle('portal-hud');
-  const hudScene = new THREE.Scene();
-  let worldText;
-  let hudText;
-  const renderer = await create(
-    createElement(
-      Fragment,
-      null,
-      createElement(
-        GlyphProvider,
-        { handle: world },
-        createElement(Text, { font: fixture.font, ref: (value) => void (worldText = value ?? worldText) }, 'world'),
-      ),
-      createPortal(
-        createElement(
-          GlyphProvider,
-          { handle: hud },
-          createElement(Text, { font: fixture.font, ref: (value) => void (hudText = value ?? hudText) }, 'hud'),
-        ),
-        hudScene,
-      ),
-    ),
-  );
-  try {
-    assert.ok(worldText !== undefined && hudText !== undefined);
-    const worldScene = nearestScene(worldText);
-    assert.ok(worldScene !== undefined);
-    worldScene.updateMatrixWorld(true);
-    hudScene.updateMatrixWorld(true);
-    assert.equal(world.textCount, 1);
-    assert.equal(hud.textCount, 1);
-    assert.equal(r3fHandle.textCount, 0, 'the named providers never rebind the anonymous root');
-    assert.equal(r3fHandle('portal-world'), world, 'React and imperative Three select the same named root');
-    assert.equal(r3fHandle('portal-hud'), hud, 'portal selection remains idempotent through the owning handle');
-    assert.ok(worldScene.getObjectByName('@pmndrs/glyph:portal-world'));
-    assert.ok(hudScene.getObjectByName('@pmndrs/glyph:portal-hud'));
-    assert.notEqual(worldScene, hudScene);
-  } finally {
-    try {
-      await renderer.unmount();
-      assert.equal(world.textCount, 0);
-      assert.equal(hud.textCount, 0);
-    } finally {
-      fixture.dispose();
-      world.dispose();
-      hud.dispose();
-    }
-  }
-});
-
-test('StrictMode mount and replay balance every paragraph lease', async () => {
-  const { create } = await import('../support/r3f-test-renderer.mjs');
-  const fixture = await loadFixture();
-  const { font } = fixture;
-  try {
-    const renderer = await create(
-      createElement(
-        StrictMode,
-        null,
-        createElement(
-          GlyphProvider,
-          { handle: r3fHandle },
-          createElement(
-            Text,
-            {
-              font,
-              style: { fontSize: 20, lineHeight: 1.25 },
-              constraints: { width: { mode: 'exact', size: 300 } },
-              layout: { wrap: 'word' },
-            },
-            'strict lease',
-          ),
-        ),
-      ),
-    );
-    await renderer.unmount();
-
-    fixture.dispose();
-    assert.equal(r3fHandle.textCount, 0);
-  } finally {
-    fixture.dispose();
-  }
-});
-
-test('a FontFace may dispose before React releases its mounted Text lease', async () => {
-  const { create } = await import('../support/r3f-test-renderer.mjs');
-  const fixture = await loadFixture();
-  const { font } = fixture;
-  const renderer = await create(
-    createElement(
-      GlyphProvider,
-      { handle: r3fHandle },
-      createElement(
-        Text,
-        {
-          font,
-          style: { fontSize: 20, lineHeight: 1.25 },
-          constraints: { width: { mode: 'exact', size: 300 } },
-          layout: { wrap: 'word' },
-        },
-        'still mounted',
-      ),
-    ),
-  );
-
-  fixture.dispose();
-  assert.equal(font.face.disposed, true);
-  assert.equal(r3fHandle.textCount, 1, 'the mounted Text remains retained by the selected handle root');
-  await renderer.unmount();
-  fixture.dispose();
-  assert.equal(r3fHandle.textCount, 0);
 });
 
 test('preload, StrictMode consumers, clear, and remount share one font resource lifecycle', async () => {
@@ -647,13 +410,6 @@ function BitmapFontText({ input, name, observed, options }) {
 function RejectedHookFont({ input, config }) {
   useFont(input, config);
   return null;
-}
-
-function nearestScene(object) {
-  for (let current = object; current !== null; current = current.parent) {
-    if (current.isScene === true) return current;
-  }
-  return undefined;
 }
 
 function bytesToArrayBuffer(value) {

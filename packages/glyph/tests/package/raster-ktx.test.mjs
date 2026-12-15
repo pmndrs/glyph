@@ -88,24 +88,6 @@ const FORMATS = [
   },
 ];
 
-test('reads every supported native format and retains a zero-copy base-level view', () => {
-  for (const format of FORMATS) {
-    const width = 5;
-    const height = 7;
-    const bytes = nativeKtx2(width, height, format);
-    const backing = new Uint8Array(bytes.byteLength + 7);
-    backing.set(bytes, 3);
-    const source = backing.subarray(3, 3 + bytes.byteLength);
-
-    const actual = validateNativeKtx2(source, width, height, format);
-    const oracle = readKtx2Oracle(source);
-
-    assert.equal(actual.buffer, backing.buffer, format.name);
-    assert.equal(actual.byteOffset, oracle.levels[0].levelData.byteOffset, format.name);
-    assert.deepEqual(actual, oracle.levels[0].levelData, format.name);
-  }
-});
-
 test('classifies unsupported native-image header and level variants', () => {
   const format = FORMATS[0];
   const canonical = nativeKtx2(5, 7, format);

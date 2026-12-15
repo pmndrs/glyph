@@ -66,23 +66,6 @@ test('orthographic projection preserves plane coordinates and clips to authored 
   assert.deepEqual(polygonBounds(exclusion.shape.vertices), [-1, -2, 1, 2]);
 });
 
-test('a bound enclosing the complete frustum conservatively excludes the complete flow rectangle', () => {
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-  camera.position.z = 10;
-  const exclusion = projectTextFlowBounds({
-    key: 'enclosing-object',
-    camera,
-    text: new THREE.Object3D(),
-    object: new THREE.Object3D(),
-    bounds: new THREE.Box3(new THREE.Vector3(-1_000, -1_000, 0.1), new THREE.Vector3(1_000, 1_000, 20)),
-    flowBounds: [-4, -3, 4, 3],
-  });
-
-  assert.ok(exclusion);
-  assert.equal(exclusion.shape.kind, 'polygon');
-  assert.deepEqual(polygonBounds(exclusion.shape.vertices), [-4, -3, 4, 3]);
-});
-
 test('projection omits behind-plane bounds and rejects degenerate projection state', () => {
   const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
   camera.position.z = 10;

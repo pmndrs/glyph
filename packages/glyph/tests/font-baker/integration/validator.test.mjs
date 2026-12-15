@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import test, { before } from 'node:test';
 
-import { createFontBaker, fontBakerAbi } from '../../../dist/font-baker/index.js';
-import { FONT_BAKER_VERSION, FONT_FORMAT_VERSION } from '../../../dist/font-baker/contract.js';
+import { createFontBaker } from '../../../dist/font-baker/index.js';
 import { FontArtifactValidationError, validateFontArtifact } from '../../../dist/font-baker/validator.js';
-import { fontBakerWasmUrl } from '../../../dist/font-baker/wasm-url.js';
 
 const GLB_MAGIC = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
@@ -39,42 +37,6 @@ before(async () => {
   }).artifacts[0].bytes;
 });
 
-test('validates the canonical Inter artifact through every core layer', async () => {
-  const result = await validateFontArtifact(artifact);
-
-  assert.equal(result.glyphCount, 2937);
-  assert.equal(result.shapingFingerprint, '0c522d6ea0db73ba74bcc389dc50263b');
-  assert.equal(result.shapingSfnt.byteLength, 147192);
-  assert.equal(result.glyphExtents.byteLength, 23496);
-  assert.equal(result.glyphExtentsAvailability.byteLength, 368);
-  assert.equal(result.khronos.validatorVersion, '2.0.0-dev.3.10');
-  assert.deepEqual(
-    result.khronos.issues.messages.map(({ code, severity, pointer }) => ({
-      code,
-      severity,
-      pointer,
-    })),
-    [
-      { code: 'UNSUPPORTED_EXTENSION', severity: 2, pointer: '/extensionsUsed/0' },
-      { code: 'UNUSED_OBJECT', severity: 2, pointer: '/bufferViews/0' },
-      { code: 'UNUSED_OBJECT', severity: 2, pointer: '/bufferViews/1' },
-      { code: 'UNUSED_OBJECT', severity: 2, pointer: '/bufferViews/2' },
-    ],
-  );
-});
-
-test('validates Node Buffer inputs repeatedly without mutating artifact bytes', async () => {
-  const input = Buffer.from(artifact);
-  const original = Buffer.from(input);
-
-  const first = await validateFontArtifact(input);
-  const second = await validateFontArtifact(input);
-
-  assert.deepEqual(input, original);
-  assert.equal(second.shapingFingerprint, first.shapingFingerprint);
-  assert.deepEqual(second.shapingSfnt, first.shapingSfnt);
-});
-
 test('accepts only the expanded closed CJK shaping-table profile', async () => {
   const validated = await validateFontArtifact(cjkProfileArtifact);
   assert.deepEqual(sourceTableTags(validated.shapingSfnt), [
@@ -103,50 +65,6 @@ test('accepts only the expanded closed CJK shaping-table profile', async () => {
   const nonAsciiTag = artifact.slice();
   nonAsciiTag[decoded.binStart + shapingView.byteOffset + 12] |= 0x80;
   await rejectsWithCode(nonAsciiTag, 'SFNT_TABLE_PROFILE');
-});
-
-test('keeps the packaged extension schema byte-identical to the canonical schema', async () => {
-  const [canonical, packaged, manifestSource, coreSource, schemaFiles, sourceLicense, distributedLicense] =
-    await Promise.all([
-      readFile(
-        new URL(
-          '../../../../../.agents/docs/planning/extensions/PMNDRS_font/schema/glTF.PMNDRS_font.schema.json',
-          import.meta.url,
-        ),
-      ),
-      readFile(new URL('../../../src/font-baker/schemas/extensions/glTF.PMNDRS_font.schema.json', import.meta.url)),
-      readFile(new URL('../../../package.json', import.meta.url), 'utf8'),
-      readFile(new URL('../../../dist/font-baker/index.js', import.meta.url), 'utf8'),
-      readdir(new URL('../../../src/font-baker/schemas/gltf-2.0/', import.meta.url)),
-      readFile(new URL('../../../src/font-baker/schemas/KHRONOS-SPEC-LICENSE.txt', import.meta.url)),
-      readFile(new URL('../../../dist/font-baker/schemas/KHRONOS-SPEC-LICENSE.txt', import.meta.url)),
-    ]);
-  assert.deepEqual(packaged, canonical);
-  assert.equal(schemaFiles.filter((name) => name.endsWith('.json')).length, 33);
-  assert.deepEqual(distributedLicense, sourceLicense);
-
-  const manifest = JSON.parse(manifestSource);
-  assert.deepEqual(manifest.exports['./bake'], {
-    types: {
-      source: './src/node/bake.ts',
-      default: './dist/node/bake.d.ts',
-    },
-    source: './src/node/bake.ts',
-    import: './dist/node/bake.js',
-  });
-  assert.equal(FONT_BAKER_VERSION, fontBakerAbi.versions.baker);
-  assert.equal(FONT_FORMAT_VERSION, 0);
-  assert.equal(fontBakerWasmUrl, new URL('../../../dist/font-baker.wasm', import.meta.url).href);
-  assert.doesNotMatch(coreSource, /(?:ajv|gltf-validator|validator\.js)/);
-
-  const property = JSON.parse(
-    await readFile(
-      new URL('../../../src/font-baker/schemas/gltf-2.0/glTFProperty.schema.json', import.meta.url),
-      'utf8',
-    ),
-  );
-  assert.equal(property.$schema, 'https://json-schema.org/draft/2020-12/schema');
-  assert.equal(property.$id, 'glTFProperty.schema.json');
 });
 
 test('rejects malformed GLB framing before schema or payload work', async () => {

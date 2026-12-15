@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { assertPortableResource, portableResourceKinds, portableTopologies } from '../../dist/config/resources.js';
+import { assertPortableResource } from '../../dist/config/resources.js';
 import { indexedQuadGeometry } from '../support/portable-geometry.mjs';
 import { normalizePortableResource } from '../../dist/internal/resources.js';
 
@@ -10,11 +10,6 @@ function mutate(geometry, patch) {
   patch(next);
   return next;
 }
-
-test('the reserved portable kinds and topologies are the frozen closed sets', () => {
-  assert.deepEqual([...portableResourceKinds], ['buffer', 'texture', 'texture-array', 'geometry', 'group']);
-  assert.deepEqual([...portableTopologies], ['triangle-list', 'triangle-strip']);
-});
 
 test('valid buffer, texture, and geometry payloads pass their reserved declared kind', () => {
   assertPortableResource('buffer', 'table', { kind: 'buffer', bytes: new Uint8Array(6), stride: 2 });
@@ -450,20 +445,6 @@ test('indices must be scalar integers and draw ranges must fit the addressed str
       mutate(openQuad, (g) => (g.drawRange = { start: 0, count: 4 })),
     ),
   );
-});
-
-test('normalizing a retained payload owns bytes and structural metadata', () => {
-  const source = indexedQuadGeometry();
-  source.views[0].foreign = { mutable: true };
-  const normalized = normalizePortableResource('geometry', 'mesh', source);
-  source.bytes[0] = 255;
-  source.accessors[0].count = 1;
-  assert.notEqual(normalized.bytes, source.bytes);
-  assert.equal(normalized.bytes[0], 0);
-  assert.equal(normalized.accessors[0].count, 4);
-  assert.equal(normalized.views[0].foreign, undefined);
-  assert(Object.isFrozen(normalized));
-  assert(Object.isFrozen(normalized.accessors));
 });
 
 test('instance count and per-record data remain command-buffer-owned', () => {

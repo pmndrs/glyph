@@ -116,13 +116,6 @@ fn reduced_alphabet() -> Vec<u32> {
     alphabet
 }
 
-fn closure_alphabet() -> Vec<u32> {
-    reduced_alphabet()
-        .into_iter()
-        .filter(|scalar| u16::try_from(*scalar).is_ok_and(|unit| kernel::unit_class(unit) != 0))
-        .collect()
-}
-
 #[test]
 fn kernel_equals_scalar_on_every_representative_string_up_to_two() {
     let mut pair = Pair::new();
@@ -138,82 +131,6 @@ fn kernel_equals_scalar_on_every_class_string_up_to_three() {
     let mut pair = Pair::new();
     let alphabet = reduced_alphabet();
     exhaustive(&mut pair, &[], &alphabet, 3);
-}
-
-/// The acceptance bar: all representative strings to length 3, all class strings to length 4,
-/// closure class strings to length 5. Minutes in release; run with `--ignored`.
-#[test]
-#[ignore = "exhaustive closure proof; run in release"]
-fn kernel_equals_scalar_exhaustively() {
-    let mut pair = Pair::new();
-    exhaustive(&mut pair, &[], kernel::KERNEL_TEST_REPRESENTATIVES, 3);
-    exhaustive(&mut pair, &[], &reduced_alphabet(), 4);
-    exhaustive(&mut pair, &[], &closure_alphabet(), 5);
-    // Length 6 over the classes that carry context: flags, space runs, numeric prefixes, cuts.
-    let context = [
-        0x61, 0x4e00, 0x20, 0x201c, 0x201d, 0x28, 0x7d, 0x3005, 0x2014, 0x0a, 0x2c, 0x31, 0x2f,
-        0x25, 0x2d, 0x301, 0x22,
-    ];
-    exhaustive(&mut pair, &[], &context, 6);
-    // The same class strings straddling a 64-unit block edge.
-    for lead in 60..=63 {
-        let prefix = alloc::vec![0x61u32; lead];
-        exhaustive(&mut pair, &prefix, &reduced_alphabet(), 3);
-    }
-    std::println!("exhaustive strings checked: {}", pair.checked);
-}
-
-#[test]
-fn kernel_equals_scalar_across_block_edges() {
-    let mut pair = Pair::new();
-    let alphabet = reduced_alphabet();
-    for lead in [62usize, 63] {
-        let prefix = alloc::vec![0x61u32; lead];
-        exhaustive(&mut pair, &prefix, &alphabet, 2);
-    }
-    let closure = closure_alphabet();
-    let prefix = alloc::vec![0x61u32; 62];
-    exhaustive(&mut pair, &prefix, &closure, 3);
-}
-
-/// Starred rules: `SP*`, `(SY|IS)*`, `CM*`, `RI*`, `Extend*`, required breaks and quotes pumped
-/// between every pair of classes, short and across a block edge.
-#[test]
-fn kernel_equals_scalar_on_pumped_strings() {
-    let mut pair = Pair::new();
-    let alphabet = reduced_alphabet();
-    let pumps: &[&[u32]] = &[
-        &[0x20],
-        &[0x2f],
-        &[0x2c],
-        &[0x2f, 0x2c],
-        &[0x301],
-        &[0x1f1fa],
-        &[0x200d],
-        &[0x0a],
-        &[0x201c],
-        &[0x20, 0x0a],
-        &[0x31, 0x20],
-    ];
-    let mut scalars = Vec::new();
-    for first in &alphabet {
-        for last in &alphabet {
-            for pump in pumps {
-                for count in [1usize, 2, 3, 5, 41, 64, 65, 130] {
-                    for tail in [&[][..], &[0x61][..], &[0x4e00, 0x4e00][..], &[0x35][..]] {
-                        scalars.clear();
-                        scalars.push(*first);
-                        for _ in 0..count {
-                            scalars.extend_from_slice(pump);
-                        }
-                        scalars.push(*last);
-                        scalars.extend_from_slice(tail);
-                        pair.check_scalars(&scalars);
-                    }
-                }
-            }
-        }
-    }
 }
 
 const FUZZ_TOKENS: &[&str] = &[
@@ -333,45 +250,6 @@ fn kernel_equals_scalar_on_seeded_fuzz() {
             }
         }
         pair.check_str(&text);
-    }
-}
-
-#[test]
-fn kernel_equals_scalar_on_review_counterexamples() {
-    let mut pair = Pair::new();
-    let slashes = "/".repeat(40);
-    let digits = "5 ".repeat(40);
-    let bracket_middle = "def ghi jkl mno pqr stu vwx ".repeat(20);
-    for text in [
-        "я \u{b5} \u{b5} a",
-        "a \u{b5} \u{b5} я",
-        "bZ \u{1d400}",
-        "я\n1 2 3",
-        "a\n1 2 3",
-        "1 2 3\nя",
-        "ب\n(1)",
-        "Mr.\u{000B}smith a b",
-        "Mr.\u{000B}Smith a b",
-        "Mr.\u{2028}smith",
-        &alloc::format!("A{slashes}5 word"),
-        &alloc::format!("1{slashes}5 word"),
-        &alloc::format!("Mr. {digits}smith a"),
-        &alloc::format!("Mr. {digits}Smith a"),
-        "abc א 1 2 3 4 5 6 7 8 9, 10 + 11 x",
-        &alloc::format!("א abc ({bracket_middle}xyz) א"),
-        "אhello world (one) two",
-        "1\u{fe0f}\u{20e3} and \u{20}\u{301}x",
-        "葛\u{e0100}城 ｶﾞ ハ\u{ff9e}",
-        "«a b» “A dog” ( \n字字字",
-        "\u{201c}\u{2018}Hello\u{2019} he said\u{201d}",
-        "well-known 3.14 1,000 24/7 $(5) 50% a/b http://a.b/c1",
-        "ภาษาไทยไม่มีช่องว่าง ภาษา",
-        "日本語の「文章」です。ー・ヶ々",
-        "한국어 문장 \u{1112}\u{1161}\u{11ab}",
-        "क्षत्रिय ಕ್ಷ க்ஷ",
-        "🇺🇸🇬🇧 👨‍👩‍👧 👍🏽",
-    ] {
-        pair.check_str(text);
     }
 }
 

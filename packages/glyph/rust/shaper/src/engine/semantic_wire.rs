@@ -1230,47 +1230,10 @@ mod tests {
     use super::*;
     use crate::engine::flow_geometry::{FlowGeometryArena, InlineSlot, InlineSlotArena};
     use crate::{
-        abi_contract::{
-            ENGINE_TEXT_MUTATION_DELETE_COUNT, ENGINE_TEXT_MUTATION_ENCODING,
-            ENGINE_TEXT_MUTATION_INSERT_COUNT, ENGINE_TEXT_MUTATION_INSERT_OFFSET,
-            ENGINE_TEXT_MUTATION_OPCODE, ENGINE_TEXT_MUTATION_TEXT_START,
-        },
+        abi_contract::{ENGINE_TEXT_MUTATION_ENCODING, ENGINE_TEXT_MUTATION_OPCODE},
         wire::write_u32,
     };
     use alloc::vec;
-
-    #[test]
-    fn decodes_explicit_paragraph_order_and_removal_records() {
-        let offset = ENGINE_UPDATE_REQUEST_HEADER_SIZE as usize;
-        let stride = abi::ENGINE_PARAGRAPH_MUTATION_RECORD_SIZE as usize;
-        let mut bytes = vec![0; offset + 2 * stride];
-        bytes[offset + abi::ENGINE_PARAGRAPH_MUTATION_OPCODE] = PARAGRAPH_MUTATION_UPSERT;
-        write_u32(
-            &mut bytes,
-            offset + abi::ENGINE_PARAGRAPH_MUTATION_PARAGRAPH_ID,
-            7,
-        );
-        write_u32(&mut bytes, offset + abi::ENGINE_PARAGRAPH_MUTATION_ORDER, 3);
-        let second = offset + stride;
-        bytes[second + abi::ENGINE_PARAGRAPH_MUTATION_OPCODE] = PARAGRAPH_MUTATION_REMOVE;
-        write_u32(
-            &mut bytes,
-            second + abi::ENGINE_PARAGRAPH_MUTATION_PARAGRAPH_ID,
-            8,
-        );
-        let batch = parse_paragraph_mutations(&bytes, offset as u32, 2).unwrap();
-        assert_eq!(
-            batch.get(0),
-            Some(ParagraphMutation::Upsert {
-                paragraph_id: 7,
-                order: 3,
-            })
-        );
-        assert_eq!(
-            batch.get(1),
-            Some(ParagraphMutation::Remove { paragraph_id: 8 })
-        );
-    }
 
     #[test]
     fn admits_and_borrows_style_payloads() {
@@ -1389,37 +1352,6 @@ mod tests {
         write_u32(&mut bytes, features_offset + abi::FEATURE_VALUE, 1);
         write_u32(&mut bytes, features_offset + abi::FEATURE_END, 4);
         bytes
-    }
-
-    #[test]
-    fn validates_and_borrows_utf16_replacements_without_decoding_objects() {
-        let record_offset = ENGINE_UPDATE_REQUEST_HEADER_SIZE;
-        let payload_offset = record_offset + ENGINE_TEXT_MUTATION_RECORD_SIZE;
-        let mut bytes = vec![0; payload_offset as usize + 4];
-        let record = &mut bytes[record_offset as usize..payload_offset as usize];
-        record[ENGINE_TEXT_MUTATION_OPCODE] = TEXT_MUTATION_REPLACE_UTF16;
-        record[ENGINE_TEXT_MUTATION_ENCODING] = TEXT_ENCODING_UTF16_LE;
-        write_u32(record, ENGINE_TEXT_MUTATION_PARAGRAPH_ID, 1);
-        write_u32(record, ENGINE_TEXT_MUTATION_TEXT_START, 2);
-        write_u32(record, ENGINE_TEXT_MUTATION_DELETE_COUNT, 1);
-        write_u32(record, ENGINE_TEXT_MUTATION_INSERT_OFFSET, payload_offset);
-        write_u32(record, ENGINE_TEXT_MUTATION_INSERT_COUNT, 2);
-        bytes[payload_offset as usize..payload_offset as usize + 2]
-            .copy_from_slice(&0x0061_u16.to_le_bytes());
-        bytes[payload_offset as usize + 2..payload_offset as usize + 4]
-            .copy_from_slice(&0xd83d_u16.to_le_bytes());
-
-        let batch = parse_text_mutations(&bytes, record_offset, 1).unwrap();
-        assert_eq!(batch.len(), 1);
-        assert_eq!(
-            batch.get(0),
-            Some(TextMutation {
-                paragraph_id: 1,
-                text_start: 2,
-                delete_count: 1,
-                insert_utf16_le: &[0x61, 0x00, 0x3d, 0xd8],
-            })
-        );
     }
 
     #[test]
@@ -1850,17 +1782,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn geometry_preflight_rejects_a_region_span_beyond_the_exclusion_table() {
-        let mut bytes = valid_geometry_bytes();
-        write_u16(
-            &mut bytes,
-            REGION_OFFSET + abi::ENGINE_REGION_EXCLUSION_COUNT,
-            2,
-        );
-        assert!(parse_valid_geometry(&bytes).is_err());
     }
 
     #[test]

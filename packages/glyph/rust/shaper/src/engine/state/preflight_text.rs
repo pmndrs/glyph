@@ -187,8 +187,6 @@ impl PreflightTextSources<'_> {
         reconciliation: Option<TextReconciliation>,
         text_mutations: crate::engine::semantic_wire::TextMutationBatch<'_>,
     ) -> Result<(), EngineError> {
-        #[cfg(feature = "stage-bench")]
-        let _clock = oracle::stage_bench::clock::UNICODE.guard();
         if self.reuses_committed_unicode(candidate, candidate_edits)? {
             candidate.unicode_state = CandidateUnicode::ReuseCommitted;
             return Ok(());

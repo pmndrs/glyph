@@ -47,7 +47,7 @@ generated:
 
 # MTSDF generation research
 
-Status: 🟢 the repository owns the production Rust generator; external implementations remain literature, design references, and independent test oracles.
+Status: 🟢 the repository owns the production Rust generator; external implementations remain literature and design references; correctness is judged against the outline's own fill (`mtsdf-admission/src/ground_truth.rs`), not a native oracle.
 
 ## Literature and executable specification
 
@@ -65,7 +65,7 @@ The repository implementation follows this generation path without adopting the 
 4. Exact or bounded-error curve distance evaluation finds channel pseudo-distances and the true signed distance at pixel centers.
 5. Contour winding and overlap composition determine the sign without deleting valid geometry.
 6. The four distances map through the declared field range and quantize once to linear RGBA8.
-7. Error correction detects channel clashes that would create false median edges; every correction policy is independently tested against native `msdfgen`.
+7. Error correction detects channel clashes that would create false median edges; every correction policy was tested against native `msdfgen` during admission and is now gated by the fill-based ground truth.
 
 ## Open implementation survey
 
@@ -118,15 +118,15 @@ Item 8.6 now measures the complete artifact pipeline rather than extrapolating f
 
 Texel generation accounts for 98.8%, 99.6%, and 99.7% of measured native pipeline time. Packing, texture encoding, serialization, Wasm response copying, and Worker delivery are not plausible dominant-phase optimizations. Direct Wasm and Worker artifacts are byte-identical in every case. Small and medium native artifacts also match; complete native arm64 and Wasm artifact hashes are retained separately because target floating-point output diverges at full-face scale. The shipped Wasm identity remains authoritative. This evidence admits the adjacent-texel experiment described below and rejects packaging or transfer tuning as the next optimization.
 
-Item 8.6 admitted one second SIMD experiment after phase instrumentation identified texel generation as dominant. The challenger evaluates a fixed adjacent-texel tile through one shared edge traversal, keeps per-lane contour and winding state, reuses precomputed curve coefficients, and writes the same row-major RGBA8 bytes. It compares against an equivalent scalar tile kernel rather than the older scalar loop so tiling and SIMD are measured separately. Exact quality holds, but no candidate produces a universal product win: adjacent SIMD improves bounded Node/Chromium by 2.4%/0.9%, remains flat on complete Inter warm, and adds 20.7% optimized plus 11.4% Brotli bytes; scalar tile improves bounded Node by 10.1% but regresses Chromium/complete Inter by 1.5%/1.4% and adds 20.0%/10.9% bytes. The production baker therefore exposes no SIMD toggle and retains scalar as its sole kernel. Conservative edge bins or bounds remain a separate measured optimization because avoiding distance evaluations may matter more than vectorizing them.
+Item 8.6 admitted one second SIMD experiment after phase instrumentation identified texel generation as dominant. The challenger evaluates a fixed adjacent-texel tile through one shared edge traversal, keeps per-lane contour and winding state, reuses precomputed curve coefficients, and writes the same row-major RGBA8 bytes. It compares against an equivalent scalar tile kernel rather than the older scalar loop so tiling and SIMD are measured separately. Exact quality holds, but no candidate produces a universal product win: adjacent SIMD improves bounded Node/Chromium by 2.4%/0.9%, remains flat on complete Inter warm, and adds 20.7% optimized plus 11.4% Brotli bytes; scalar tile improves bounded Node by 10.1% but regresses Chromium/complete Inter by 1.5%/1.4% and adds 20.0%/10.9% bytes. The production baker therefore exposes no SIMD toggle and retains scalar as its sole kernel. The rejected tile, adjacent SIMD, and one-texel `simd128-experiment` features were retired from the tree and archived in the closed pull request [pmndrs/glyph#389](https://github.com/pmndrs/glyph/pull/389) (branch `archive/mtsdf-kernel-experiments`); `mtsdf-admission/evidence/simd-v0.json` keeps the measurements. Conservative edge bins or bounds remain a separate measured optimization because avoiding distance evaluations may matter more than vectorizing them.
 
 ## Verification and optimization gates
 
 - Unit tests cover geometry, degenerate curves, edge coloring, winding, quantization, typed limits, and allocation reuse.
-- Differential integration tests compare reconstructed coverage and channel errors with pinned native `msdfgen`, including acute, overlapping, self-intersecting, counter, quadratic, cubic, and malformed cases.
+- Integration tests compare reconstructed coverage with the outline's non-zero winding fill (`mtsdf-admission` ground truth and `glyph:mtsdf-quality:check`) across acute, overlapping, self-intersecting, counter, quadratic, cubic, and malformed cases. The admission-time differential against pinned native `msdfgen` has been removed.
 - Deterministic cargo-fuzz targets exercise outline ingestion, bounded subdivision, distance evaluation, and error correction; minimized failures become stable regressions.
 - Full Inter plus representative Arabic, Devanagari, and CJK outlines must generate without panic or missing non-empty glyphs.
-- Scalar, auto-vectorized, and explicit-SIMD experiments report native/Wasm time, allocation counts, raw/optimized/gzip/Brotli bytes, and exact or bounded-error equivalence; exactly one winning Wasm kernel ships.
+- Scalar, auto-vectorized, and explicit-SIMD experiments reported native/Wasm time, allocation counts, raw/optimized/gzip/Brotli bytes, and exact or bounded-error equivalence; exactly one winning Wasm kernel ships. The allocation-evidence build that counted allocations was removed after the decision, and the rejected experiment features were retired and archived in [pmndrs/glyph#389](https://github.com/pmndrs/glyph/pull/389).
 - The final baker uses the repository's generated C ABI/JSON contract and direct Wasm memory access. It adds no WASI, Embind, wasm-bindgen, or per-call marshalling allocations.
 
 The scalar production boundary satisfies that final ABI gate: the package build emits one optimized Wasm and its Rust-generated contract, while the TypeScript host validates the complete contract and writes fixed command records directly into one owned request allocation. The full artifact baker declares one generated progress callback import so long-running Worker bakes are observable; the smaller admission kernel remains zero-import. All seven native-oracle hashes survive the host boundary. The original production policy expands outline bounds onto one global 64-unit-per-em plane grid, encodes one full eight-pixel distance range, and surrounds each glyph with four padding texels. That policy remains the compatibility default and preserves its established fieldless descriptor and raster key.

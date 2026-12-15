@@ -4,8 +4,8 @@
   "requirements": "Repository-pinned stable Rust and authenticated font fixtures.",
   "writes": "Ignored Rust build outputs only."
 } */
-import { runCargo } from './support/command.mts';
+import { runNativeCargo } from './support/command.mts';
 
 const arguments_ = process.argv.slice(2);
 const filter = arguments_[0] === '--' ? arguments_.slice(1) : arguments_;
-await runCargo(['test', '--manifest-path', 'rust/shaper/Cargo.toml', '--locked', ...filter]);
+await runNativeCargo(['test', '--manifest-path', 'rust/shaper/Cargo.toml', '--locked', ...filter]);

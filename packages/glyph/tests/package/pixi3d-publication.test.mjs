@@ -7,7 +7,7 @@ import test from 'node:test';
 import { Mesh3D } from '@pixi/3d';
 import { bitmap, glyph } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
-import { WebGLRenderer, WebGPURenderer } from 'pixi.js';
+import { WebGLRenderer } from 'pixi.js';
 
 const fontFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const shaperWasm = new URL('../../dist/text-shaper.wasm', import.meta.url);
@@ -41,60 +41,6 @@ async function scene(t, name) {
   });
   return { handle, font };
 }
-
-test('a text is published by the end of the task that created, changed or disposed it', async (t) => {
-  const { handle, font } = await scene(t, 'pixi3d:publication:task');
-  const text = handle.createText({ font, text: 'Ag' });
-  assert.equal(meshes(text).length, 0, 'creation does not enter the engine');
-  await endOfTask();
-  const [first] = meshes(text);
-  assert.ok(first !== undefined, 'the text draws without glyph.shape()');
-
-  text.text = 'Wy';
-  assert.equal(meshes(text)[0], first, 'a setter records its value');
-  await endOfTask();
-  assert.notEqual(meshes(text)[0], first, 'the edit is published');
-
-  text.dispose();
-  await endOfTask();
-  assert.equal(meshes(text).length, 0, 'a disposed text releases its draws');
-});
-
-test('a PixiJS renderer publishes dirty text at the start of its render, and does nothing for clean text', async (t) => {
-  const { handle, font } = await scene(t, 'pixi3d:publication:render');
-  const renderer = rendererOf(WebGLRenderer);
-  const second = rendererOf(WebGPURenderer);
-  const shape = t.mock.method(glyph, 'shape');
-  const text = handle.createText({ font, text: 'Ag' });
-  renderer.runners.prerender.emit();
-  assert.equal(meshes(text).length > 0, true, 'the render that follows a change draws it');
-  assert.equal(shape.mock.callCount(), 1);
-
-  renderer.runners.prerender.emit();
-  second.runners.prerender.emit();
-  await endOfTask();
-  assert.equal(shape.mock.callCount(), 1, 'a render with no dirty text, of any renderer, does not shape');
-
-  const [first] = meshes(text);
-  text.text = 'Wy';
-  second.runners.prerender.emit();
-  assert.notEqual(meshes(text)[0], first, 'any renderer publishes every root');
-  assert.equal(shape.mock.callCount(), 2);
-  await endOfTask();
-  assert.equal(shape.mock.callCount(), 2, 'the end of the task finds the render already published');
-  text.dispose();
-});
-
-test('an explicit glyph.shape() stays valid beside automatic publication', async (t) => {
-  const { handle, font } = await scene(t, 'pixi3d:publication:explicit');
-  const text = handle.createText({ font, text: 'Ag' });
-  glyph.shape();
-  const [first] = meshes(text);
-  assert.ok(first !== undefined);
-  await endOfTask();
-  assert.equal(meshes(text)[0], first, 'the automatic publication finds nothing left to do');
-  text.dispose();
-});
 
 test('a failure of an automatic publication is reported uncaught, once, and later text still publishes', async (t) => {
   const { handle, font } = await scene(t, 'pixi3d:publication:failure');

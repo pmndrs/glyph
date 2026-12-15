@@ -18,6 +18,19 @@ export function rustTargetDirectory(crate, subdirectory = '', environment = proc
 }
 
 /**
+ * Where the native test and lint builds of every crate write: `rust/target`, or `<CARGO_TARGET_DIR>/pmndrs-glyph/native`.
+ * Each crate keeps its own lockfile, so this is not a Cargo workspace; sharing the directory lets Cargo reuse every
+ * dependency unit whose version, features and profile agree across crates instead of compiling it once per crate.
+ * Release Wasm builds stay in `rustTargetDirectory` so their outputs do not depend on what else was built.
+ */
+export function nativeRustTargetDirectory(environment = process.env) {
+  const shared = environment.CARGO_TARGET_DIR;
+  return shared === undefined || shared === ''
+    ? join(packageRoot, 'rust', 'target')
+    : join(isAbsolute(shared) ? shared : resolve(shared), 'pmndrs-glyph', 'native');
+}
+
+/**
  * `environment` building into `targetDirectory`. A directory outside the workspace is remapped like the workspace
  * itself, so generated sources under it leave no machine path in an artifact.
  */

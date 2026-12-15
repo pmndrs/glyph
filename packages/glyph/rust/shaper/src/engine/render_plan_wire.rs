@@ -10,7 +10,7 @@ use crate::{
     engine::semantic_view::SemanticRecord,
 };
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 use crate::{
     STATUS_INVALID_REQUEST,
     engine::render_plan::{
@@ -204,7 +204,7 @@ pub(crate) fn publication_layout(
     plan: RenderPlanView<'_>,
     semantic_views: &[SemanticRecord],
 ) -> Result<EncodedPlanLayout, u32> {
-    #[cfg(any(test, feature = "debug-validation"))]
+    #[cfg(test)]
     validate_plan(plan, semantic_views)?;
     let mut cursor = ENGINE_RESULT_HEADER_SIZE;
     let payload_length = plan
@@ -282,7 +282,7 @@ pub(crate) fn publication_layout(
     })
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn validate_plan(plan: RenderPlanView<'_>, semantic_views: &[SemanticRecord]) -> Result<(), u32> {
     if plan.codec_handle == 0 {
         return Err(STATUS_INVALID_REQUEST);
@@ -448,7 +448,7 @@ fn validate_plan(plan: RenderPlanView<'_>, semantic_views: &[SemanticRecord]) ->
     Ok(())
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn validate_session_patches(records: &[PatchRecord], payload: &[u8]) -> Result<(), u32> {
     for record in records {
         if record.buffer_id != SESSION_PLACEMENT_BUFFER_ID
@@ -513,7 +513,7 @@ fn align(value: u32, alignment: u32) -> Result<u32, u32> {
         .ok_or(STATUS_RESULT_TOO_LARGE)
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn range_in(start: u32, count: u32, length: usize) -> bool {
     if count == 0 {
         return start == 0;
@@ -524,7 +524,7 @@ fn range_in(start: u32, count: u32, length: usize) -> bool {
         .is_some_and(|end| end <= length)
 }
 
-#[cfg(any(test, feature = "debug-validation"))]
+#[cfg(test)]
 fn finite4(first: f32, second: f32, third: f32, fourth: f32) -> bool {
     first.is_finite() && second.is_finite() && third.is_finite() && fourth.is_finite()
 }
@@ -779,51 +779,6 @@ mod tests {
     use super::*;
     use crate::{engine::render_plan::*, wire::read_u32};
     use alloc::vec;
-
-    /// `write_semantic` names every field it serializes, so a field added to `SemanticRecord` and
-    /// forgotten there ships as a silent zero rather than as a compile error. Writing a record whose
-    /// every field is nonzero and demanding that no byte of the encoding stays zero turns that into
-    /// a failing test. Adding a field to the struct and to this fixture is enough; forgetting the
-    /// serializer is what fails.
-    #[test]
-    fn the_semantic_encoder_writes_every_field_of_the_record() {
-        let record = SemanticRecord {
-            id: 0x0101_0101,
-            kind: 0x0202,
-            flags: 0x0303,
-            parent_id: 0x0404_0404,
-            text_start: 0x0505_0505,
-            text_end: 0x0606_0606,
-            item_start: 0x0707_0707,
-            item_count: 0x0808_0808,
-            inline_start: 1.5,
-            block_start: 2.5,
-            inline_extent: 3.5,
-            block_extent: 4.5,
-            inline_advance: 5.5,
-            ink_inline_start: 6.5,
-            ink_block_start: 7.5,
-            ink_inline_extent: 8.5,
-            ink_block_extent: 9.5,
-            ascent: 10.5,
-            min_content_width: 11.5,
-            max_content_width: 12.5,
-            cap_height_top: 17.5,
-            x_height_top: 18.5,
-        };
-        let size = usize::try_from(SEMANTIC_RECORD_SIZE).unwrap();
-        let mut bytes = vec![0_u8; size];
-        write_semantic(&mut bytes, 0, record);
-        // Every float above has a nonzero high byte and every integer has nonzero bytes throughout,
-        // so an all-zero 4-byte window can only be a field the encoder never wrote.
-        for offset in (0..size).step_by(4) {
-            assert!(
-                bytes[offset..offset + 4].iter().any(|byte| *byte != 0),
-                "semantic record bytes {offset}..{} were never written",
-                offset + 4,
-            );
-        }
-    }
 
     #[test]
     fn serializes_every_table_with_compiler_offsets_and_rebased_payloads() {

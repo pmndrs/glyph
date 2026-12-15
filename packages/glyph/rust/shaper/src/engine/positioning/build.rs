@@ -78,8 +78,6 @@ impl PositionedGlyphArena {
         metrics_for: impl Fn(u32) -> Option<FontMetrics> + Copy,
         extents_for: impl Fn(u32, u32) -> Option<FontGlyphExtents> + Copy,
     ) -> Result<(), EngineError> {
-        #[cfg(feature = "stage-bench")]
-        let _clock = crate::engine::state::oracle::stage_bench::clock::POSITIONING.guard();
         // The callbacks are read per line, per decoration and per island glyph, never per
         // body glyph, so every caller shares one copy of the build behind trait objects.
         let typography_for: &dyn Fn(u32) -> ThreadTypography = &typography_for;

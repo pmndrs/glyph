@@ -4,9 +4,9 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{
     STATUS_CODEC_CONFLICT, STATUS_CODEC_MISSING, STATUS_FONT_IN_USE, STATUS_FONT_STACK_MISSING,
-    STATUS_INVALID_FONT, STATUS_INVALID_HANDLE, STATUS_INVALID_REQUEST, STATUS_OK,
-    STATUS_REGISTRATION_IN_USE, STATUS_RESULT_TOO_LARGE, STATUS_REVISION_CONFLICT,
-    STATUS_ROOT_CONFLICT, STATUS_ROOT_MISSING, ShaperRegistry,
+    STATUS_INVALID_HANDLE, STATUS_INVALID_REQUEST, STATUS_OK, STATUS_REGISTRATION_IN_USE,
+    STATUS_RESULT_TOO_LARGE, STATUS_REVISION_CONFLICT, STATUS_ROOT_CONFLICT, STATUS_ROOT_MISSING,
+    ShaperRegistry,
     engine::{
         EngineError, FrameFault, MeasuredParagraphs, ParagraphSource, PreparationTarget,
         TextEngine,
@@ -28,20 +28,16 @@ use crate::{
 
 type TextQueries<'a> = Editing<ParagraphSource<'a>>;
 
-#[cfg(feature = "diagnostic-live-memory")]
-#[path = "diagnostic_live_memory.rs"]
-mod diagnostic_live_memory;
-
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 #[global_allocator]
 static ALLOCATOR: OutOfLineTalc = OutOfLineTalc(talc::wasm::new_wasm_dynamic_allocator());
 
 /// Talc behind one out-of-line `alloc` and `dealloc`. Talc marks both `#[inline]`, so every drop
 /// of an owned buffer carried its own copy of the free path (about 690 sites).
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 struct OutOfLineTalc(talc::wasm::WasmDynamicTalc);
 
-#[cfg(all(target_arch = "wasm32", not(feature = "diagnostic-live-memory")))]
+#[cfg(target_arch = "wasm32")]
 // SAFETY: every method forwards unchanged to Talc's own `GlobalAlloc` implementation.
 unsafe impl core::alloc::GlobalAlloc for OutOfLineTalc {
     #[inline(never)]
@@ -70,69 +66,6 @@ unsafe impl core::alloc::GlobalAlloc for OutOfLineTalc {
         // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract, which Talc requires.
         unsafe { self.0.realloc(pointer, layout, new_size) }
     }
-}
-
-#[cfg(feature = "diagnostic-live-memory")]
-#[global_allocator]
-static ALLOCATOR: diagnostic_live_memory::DiagnosticAllocator =
-    diagnostic_live_memory::DiagnosticAllocator::new();
-
-// The record is written into an exact caller-owned request allocation. No temporary allocation
-// or generated ABI contract enters the shipping feature-off module.
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_snapshot(pointer: u32, length: u32) -> u32 {
-    use diagnostic_live_memory::RECORD_BYTES;
-    if length != RECORD_BYTES as u32 {
-        return STATUS_INVALID_REQUEST;
-    }
-    with_state(|state| {
-        let Some(output) = state
-            .allocations
-            .iter_mut()
-            .find(|entry| entry.pointer == pointer && entry.requested_length == length)
-        else {
-            return STATUS_INVALID_REQUEST;
-        };
-        diagnostic_live_memory::snapshot(&mut output.bytes);
-        STATUS_OK
-    })
-}
-
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_reset_window() {
-    diagnostic_live_memory::reset_window();
-}
-
-// A real Talc-backed alloc/realloc/dealloc exercise with no caller-supplied pointer.
-#[cfg(feature = "diagnostic-live-memory")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_shaper_diagnostic_memory_probe_sequence() -> u32 {
-    use core::alloc::{GlobalAlloc, Layout};
-    let small = match Layout::from_size_align(16, 8) {
-        Ok(layout) => layout,
-        Err(_) => return STATUS_INVALID_REQUEST,
-    };
-    let large = match Layout::from_size_align(32, 8) {
-        Ok(layout) => layout,
-        Err(_) => return STATUS_INVALID_REQUEST,
-    };
-    // SAFETY: each pointer is produced by this allocator with the matching layout. The old
-    // pointer remains owned on realloc failure; the replacement is released exactly once.
-    unsafe {
-        let pointer = ALLOCATOR.alloc(small);
-        if pointer.is_null() {
-            return STATUS_RESULT_TOO_LARGE;
-        }
-        let grown = ALLOCATOR.realloc(pointer, small, large.size());
-        if grown.is_null() {
-            ALLOCATOR.dealloc(pointer, small);
-            return STATUS_RESULT_TOO_LARGE;
-        }
-        ALLOCATOR.dealloc(grown, large);
-    }
-    STATUS_OK
 }
 
 const MAX_REQUEST_ALLOCATION_BYTES: u32 = 64 * 1024 * 1024;
@@ -499,243 +432,6 @@ pub extern "C" fn pmndrs_glyph_engine_update_batch_ptr() -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_engine_update_batch_capacity() -> u32 {
     with_state(|state| state.update_batch.capacity())
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_kernel_lab_backend() -> u32 {
-    crate::engine::kernel_lab::BACKEND
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_pack(
-    count: u32,
-    x_pointer: u32,
-    y_pointer: u32,
-    font_size_pointer: u32,
-    plane_left_pointer: u32,
-    plane_bottom_pointer: u32,
-    plane_right_pointer: u32,
-    plane_top_pointer: u32,
-    inverse_units_per_em: f32,
-    origins_pointer: u32,
-    sizes_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_pack(
-            count,
-            x_pointer,
-            y_pointer,
-            font_size_pointer,
-            plane_left_pointer,
-            plane_bottom_pointer,
-            plane_right_pointer,
-            plane_top_pointer,
-            inverse_units_per_em,
-            origins_pointer,
-            sizes_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_break_masks(
-    count: u32,
-    group_count: u32,
-    flags_pointer: u32,
-    output_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_break_masks(
-            count,
-            group_count,
-            flags_pointer,
-            output_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_bidi_masks(
-    count: u32,
-    group_count: u32,
-    levels_pointer: u32,
-    output_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_bidi_masks(
-            count,
-            group_count,
-            levels_pointer,
-            output_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_flagged_scan(
-    count: u32,
-    group_count: u32,
-    flags_pointer: u32,
-    checksum_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_flagged_scan(
-            count,
-            group_count,
-            flags_pointer,
-            checksum_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_transition_scan(
-    count: u32,
-    group_count: u32,
-    levels_pointer: u32,
-    checksum_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_transition_scan(
-            count,
-            group_count,
-            levels_pointer,
-            checksum_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_chunk_summaries(
-    count: u32,
-    chunk_size: u32,
-    advances_pointer: u32,
-    flags_pointer: u32,
-    advance_sums_pointer: u32,
-    space_sums_pointer: u32,
-    flags_or_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_chunk_summaries(
-            count,
-            chunk_size,
-            advances_pointer,
-            flags_pointer,
-            advance_sums_pointer,
-            space_sums_pointer,
-            flags_or_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_chunk_summaries_i64(
-    count: u32,
-    chunk_size: u32,
-    accumulator_count: u32,
-    advances_pointer: u32,
-    flags_pointer: u32,
-    advance_sums_pointer: u32,
-    space_sums_pointer: u32,
-    flags_or_pointer: u32,
-) -> u32 {
-    // SAFETY: the test-only kernel validates every direct-memory region before creating slices.
-    unsafe {
-        crate::engine::kernel_lab::exported_chunk_summaries_i64(
-            count,
-            chunk_size,
-            accumulator_count,
-            advances_pointer,
-            flags_pointer,
-            advance_sums_pointer,
-            space_sums_pointer,
-            flags_or_pointer,
-        )
-    }
-}
-
-#[cfg(feature = "kernel-lab")]
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn pmndrs_glyph_kernel_lab_codec(
-    codec_handle: u32,
-    technique: u32,
-    variant: u32,
-    count: u32,
-    f32_input0_pointer: u32,
-    f32_input1_pointer: u32,
-    f32_input2_pointer: u32,
-    f32_input3_pointer: u32,
-    u32_input0_pointer: u32,
-    f32_output_pointer: u32,
-    u32_output_pointer: u32,
-    u16_output_pointer: u32,
-) -> u32 {
-    let Some(f32_bytes) = count.checked_mul(core::mem::size_of::<f32>() as u32) else {
-        return STATUS_INVALID_REQUEST;
-    };
-    let Some(f32_output_bytes) = f32_bytes.checked_mul(4) else {
-        return STATUS_INVALID_REQUEST;
-    };
-    let Some(u16_bytes) = count.checked_mul(core::mem::size_of::<u16>() as u32) else {
-        return STATUS_INVALID_REQUEST;
-    };
-    with_state(|state| {
-        let regions = [
-            (f32_input0_pointer, f32_bytes),
-            (f32_input1_pointer, f32_bytes),
-            (f32_input2_pointer, f32_bytes),
-            (f32_input3_pointer, f32_bytes),
-            (u32_input0_pointer, f32_bytes),
-            (f32_output_pointer, f32_output_bytes),
-            (u32_output_pointer, f32_bytes),
-            (u16_output_pointer, u16_bytes),
-        ];
-        if !regions
-            .iter()
-            .all(|&(pointer, length)| owns_region(&state.allocations, pointer, length))
-        {
-            return STATUS_INVALID_REQUEST;
-        }
-        let codec = match state.engine.codec(codec_handle) {
-            Ok(codec) => codec,
-            Err(_) => return STATUS_CODEC_MISSING,
-        };
-        // SAFETY: every direct-memory region belongs to a live caller allocation, so it cannot
-        // alias engine-owned state. The kernel validates alignment, bounds, and pairwise
-        // disjointness before creating slices, and this state borrow remains synchronous.
-        unsafe {
-            crate::engine::kernel_lab::exported_codec(
-                codec,
-                technique,
-                variant,
-                count,
-                f32_input0_pointer,
-                f32_input1_pointer,
-                f32_input2_pointer,
-                f32_input3_pointer,
-                u32_input0_pointer,
-                f32_output_pointer,
-                u32_output_pointer,
-                u16_output_pointer,
-            )
-        }
-    })
 }
 
 #[unsafe(no_mangle)]
@@ -1568,20 +1264,6 @@ fn owned_bytes(allocations: &[Allocation], pointer: u32, length: u32) -> Option<
         .iter()
         .find(|entry| entry.pointer == pointer && entry.requested_length == length)
         .map(|entry| entry.bytes.as_slice())
-}
-
-#[cfg(feature = "kernel-lab")]
-fn owns_region(allocations: &[Allocation], pointer: u32, length: u32) -> bool {
-    let Some(end) = pointer.checked_add(length) else {
-        return false;
-    };
-    length != 0
-        && allocations.iter().any(|entry| {
-            entry
-                .pointer
-                .checked_add(entry.requested_length)
-                .is_some_and(|allocation_end| pointer >= entry.pointer && end <= allocation_end)
-        })
 }
 
 fn engine_status(error: EngineError) -> u32 {

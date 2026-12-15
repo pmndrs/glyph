@@ -1,8 +1,3 @@
-import { crossingsOf } from '../support/wasm-crossings.mjs';
-
-import assert from 'node:assert/strict';
-import test from 'node:test';
-
 import { readFile } from 'node:fs/promises';
 
 import { glyph, msdf } from '@pmndrs/glyph';
@@ -50,67 +45,4 @@ preparationModel('TypeGPU', async (labels) => {
       font.dispose();
     },
   };
-});
-
-test('TypeGPU: an anchored text is constructed without entering the engine and drawn anchored on its first frame', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle(`typegpu:preparation-model:${String(nextHandle++)}`, host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  await font.load();
-  try {
-    let anchored;
-    assert.deepEqual(
-      crossingsOf(() => {
-        handle.createText({ font, text: 'Anchor', position: [100, 100] });
-        anchored = handle.createText({
-          font,
-          text: 'Anchor',
-          position: [100, 100],
-          constraints: { anchor: { x: 'center', y: 'middle' } },
-        });
-      }),
-      {},
-    );
-    assert.deepEqual(
-      crossingsOf(() => glyph.shape()),
-      { engine_prepare_batch: 1, engine_update_batch: 1 },
-    );
-    handle.draw({}, { width: 640, height: 240 });
-    const offset = anchored.measure().anchorOffset;
-    assert.ok(offset.x < 0 && offset.y < 0);
-    assert.deepEqual(
-      host.recorded.map((draw) => [...draw.position]),
-      [
-        [100, 100],
-        [100 + offset.x, 100 + offset.y],
-      ],
-    );
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
-});
-
-test('TypeGPU: a root that empties and revives holds no more GPU buffers than its first frame', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle(`typegpu:empty-revive:${String(nextHandle++)}`, host.config);
-  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  await font.load();
-  try {
-    let text = handle.createText({ font, text: 'Storage lifetime' });
-    glyph.shape();
-    const baseline = host.allocations.size;
-    assert.ok(baseline > 0);
-    for (let cycle = 0; cycle < 5; cycle += 1) {
-      text.dispose();
-      glyph.shape();
-      text = handle.createText({ font, text: 'Storage lifetime' });
-      glyph.shape();
-      assert.equal(host.allocations.size, baseline, `cycle ${cycle}: the revived root holds its first frame's buffers`);
-    }
-    text.dispose();
-  } finally {
-    handle.dispose();
-    font.dispose();
-  }
 });

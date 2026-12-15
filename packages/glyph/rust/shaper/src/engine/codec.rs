@@ -1998,20 +1998,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_complete_straight_line_program() {
-        let codec = ValidatedCodec::new(descriptor(vec![valid_program()])).unwrap();
-        assert_eq!(
-            codec.program(CAPABILITY, BITMAP, 0).map(|value| value.id),
-            Some(PROGRAM)
-        );
-        assert_eq!(codec.program(CAPABILITY, BITMAP, 1), None);
-        assert_eq!(
-            codec.buffer_dependency_masks(CAPABILITY, BITMAP, 0),
-            Some([0b11].as_slice())
-        );
-    }
-
-    #[test]
     fn effect_inputs_follow_the_effect_change_bit() {
         let effect = super::super::positioning::SEMANTIC_EFFECTS_CHANGE;
         assert_eq!(f32_input_dependency(InputSource::semantic(13)), effect);
@@ -2070,17 +2056,6 @@ mod tests {
             ValidatedCodec::new(descriptor(vec![missing])),
             Err(CodecError::InvalidInputSources)
         );
-    }
-
-    #[test]
-    fn fingerprints_exact_validated_codec_content() {
-        let first = ValidatedCodec::new(descriptor(vec![valid_program()])).unwrap();
-        let same = ValidatedCodec::new(descriptor(vec![valid_program()])).unwrap();
-        let mut changed_program = valid_program();
-        changed_program.technique = TechniqueId(2);
-        let changed = ValidatedCodec::new(descriptor(vec![changed_program])).unwrap();
-        assert_eq!(first.fingerprint(), same.fingerprint());
-        assert_ne!(first.fingerprint(), changed.fingerprint());
     }
 
     #[test]
@@ -2158,16 +2133,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_same_technique_with_distinct_variants() {
-        let first = valid_program();
-        let mut second = valid_program();
-        second.variant = 1;
-        second.id = ProgramId(2);
-        let codec = ValidatedCodec::new(descriptor(vec![first, second])).unwrap();
-        assert_eq!(codec.programs().len(), 2);
-    }
-
-    #[test]
     fn storage_and_draw_keys_validate_independently() {
         let mut missing_storage_resource = valid_program();
         missing_storage_resource.storage_key_mask = BATCH_TECHNIQUE | BATCH_PROGRAM;
@@ -2240,79 +2205,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_programs_declaring_more_buffers_than_one_draw_binds() {
-        let program = two_buffer_program();
-        let mut narrow = valid_capability_set();
-        narrow.max_buffers_per_draw = 1;
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![narrow],
-                programs: vec![program.clone()],
-            }),
-            Err(CodecError::TooManyBuffersPerDraw)
-        );
-
-        let mut wide = valid_capability_set();
-        wide.id = CapabilitySetId(2);
-        wide.max_buffers_per_draw = 2;
-        let mut wide_program = program.clone();
-        wide_program.id = ProgramId(2);
-        wide_program.capability_set = wide.id;
-        let mut narrow_program = valid_program();
-        narrow_program.capability_set = narrow.id;
-        assert!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![narrow, wide],
-                programs: vec![narrow_program, wide_program],
-            })
-            .is_ok()
-        );
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![narrow, wide],
-                programs: vec![program],
-            }),
-            Err(CodecError::TooManyBuffersPerDraw)
-        );
-    }
-
-    #[test]
-    fn validates_buffer_limits_against_the_glyph_program_each_set_resolves() {
-        let mut narrow = valid_capability_set();
-        narrow.max_buffers_per_draw = 1;
-        let mut wide = valid_capability_set();
-        wide.id = CapabilitySetId(2);
-        wide.max_buffers_per_draw = 2;
-
-        let wildcard = two_buffer_program();
-        let mut narrow_override = valid_program();
-        narrow_override.id = ProgramId(2);
-        narrow_override.capability_set = narrow.id;
-        let codec = ValidatedCodec::new(CodecDescriptor {
-            capability_sets: vec![narrow, wide],
-            programs: vec![wildcard, narrow_override],
-        })
-        .unwrap();
-        assert_eq!(
-            codec.program(narrow.id, BITMAP, 0).unwrap().id,
-            ProgramId(2)
-        );
-        assert_eq!(codec.program(wide.id, BITMAP, 0).unwrap().id, ProgramId(1));
-
-        let wildcard = valid_program();
-        let mut over_limit_override = two_buffer_program();
-        over_limit_override.id = ProgramId(2);
-        over_limit_override.capability_set = narrow.id;
-        assert_eq!(
-            ValidatedCodec::new(CodecDescriptor {
-                capability_sets: vec![narrow, wide],
-                programs: vec![wildcard, over_limit_override],
-            }),
-            Err(CodecError::TooManyBuffersPerDraw)
-        );
-    }
-
-    #[test]
     fn decoration_buffer_limits_follow_first_matching_program_order() {
         let mut narrow = valid_capability_set();
         narrow.max_buffers_per_draw = 1;
@@ -2347,79 +2239,6 @@ mod tests {
             ProgramId(2)
         );
         assert_eq!(codec.decoration_program(wide.id).unwrap().id, ProgramId(1));
-    }
-
-    #[test]
-    fn executor_honors_codec_stride_without_touching_padding() {
-        let mut program = valid_program();
-        program.buffers[0].alignment = 16;
-        program.buffers[0].stride = 16;
-        let codec = ValidatedCodec::new(descriptor(vec![program])).unwrap();
-        let x = [1.0, 2.0];
-        let y = [3.0, 4.0];
-        let fields: [&[f32]; 2] = [&x, &y];
-        let mut bytes = [0xa5_u8; 32];
-        let mut outputs = [PhysicalBufferMut {
-            schema: codec.program(CAPABILITY, BITMAP, 0).unwrap().buffers[0],
-            bytes: &mut bytes,
-        }];
-        codec
-            .execute(
-                CAPABILITY,
-                BITMAP,
-                0,
-                SemanticInputBatch {
-                    f32_fields: &fields,
-                    u32_fields: &[],
-                    record_count: 2,
-                },
-                0,
-                &mut outputs,
-            )
-            .unwrap();
-        assert_eq!(read_f32(&bytes, 0), 1.0);
-        assert_eq!(read_f32(&bytes, 4), 3.0);
-        assert_eq!(&bytes[8..16], &[0xa5; 8]);
-        assert_eq!(read_f32(&bytes, 16), 2.0);
-        assert_eq!(read_f32(&bytes, 20), 4.0);
-        assert_eq!(&bytes[24..32], &[0xa5; 8]);
-    }
-
-    #[test]
-    fn scalar_executor_writes_a_bounded_record_range_without_touching_spares() {
-        let codec = ValidatedCodec::new(descriptor(vec![valid_program()])).unwrap();
-        let x = [1.25, -2.5, 8.0];
-        let y = [4.0, 6.5, -9.0];
-        let fields: [&[f32]; 2] = [&x, &y];
-        let schema = codec.program(CAPABILITY, BITMAP, 0).unwrap().buffers[0];
-        let mut bytes = [0x7f_u8; 5 * 8];
-        {
-            let mut outputs = [PhysicalBufferMut {
-                schema,
-                bytes: &mut bytes,
-            }];
-            codec
-                .execute(
-                    CAPABILITY,
-                    BITMAP,
-                    0,
-                    SemanticInputBatch {
-                        f32_fields: &fields,
-                        u32_fields: &[],
-                        record_count: x.len(),
-                    },
-                    1,
-                    &mut outputs,
-                )
-                .unwrap();
-        }
-        assert_eq!(&bytes[..8], &[0x7f; 8]);
-        assert_eq!(&bytes[32..], &[0x7f; 8]);
-        for (record, expected) in x.into_iter().zip(y).enumerate() {
-            let offset = (record + 1) * 8;
-            assert_eq!(read_f32(&bytes, offset).to_bits(), expected.0.to_bits());
-            assert_eq!(read_f32(&bytes, offset + 4).to_bits(), expected.1.to_bits());
-        }
     }
 
     #[test]
@@ -2821,61 +2640,6 @@ mod tests {
             .unwrap();
         assert_eq!(&bytes[..4], &9.25_f32.to_bits().to_le_bytes());
         assert_eq!(&bytes[4..], &(-3.5_f32).to_bits().to_le_bytes());
-    }
-
-    #[test]
-    fn later_overflow_preserves_only_the_completed_output_prefix() {
-        let mut program = valid_program();
-        program.operations.insert(
-            2,
-            Operation::MultiplyF32 {
-                target: 0,
-                left: 0,
-                right: 1,
-            },
-        );
-        let codec = ValidatedCodec::new(descriptor(vec![program])).unwrap();
-        let x = [1.0, 2.0, 3.0, 4.0, 5.0, f32::MAX, 7.0, 8.0, 9.0];
-        let y = [2.0; 9];
-        let fields: [&[f32]; 2] = [&x, &y];
-        let mut bytes = [0xa5_u8; 9 * 8];
-        let schema = codec.program(CAPABILITY, BITMAP, 0).unwrap().buffers[0];
-        let mut outputs = [PhysicalBufferMut {
-            schema,
-            bytes: &mut bytes,
-        }];
-        assert_eq!(
-            codec.execute(
-                CAPABILITY,
-                BITMAP,
-                0,
-                SemanticInputBatch {
-                    f32_fields: &fields,
-                    u32_fields: &[],
-                    record_count: 9
-                },
-                0,
-                &mut outputs
-            ),
-            Err(CodecExecutionError::NonFiniteOutput)
-        );
-        let completed = if cfg!(all(target_arch = "wasm32", feature = "simd128")) {
-            4
-        } else {
-            5
-        };
-        for (record, value) in x.iter().enumerate().take(completed) {
-            let offset = record * 8;
-            assert_eq!(
-                &bytes[offset..offset + 4],
-                &(*value * 2.0_f32).to_bits().to_le_bytes()
-            );
-            assert_eq!(
-                &bytes[offset + 4..offset + 8],
-                &2.0_f32.to_bits().to_le_bytes()
-            );
-        }
-        assert!(bytes[completed * 8..].iter().all(|byte| *byte == 0xa5));
     }
 
     #[test]

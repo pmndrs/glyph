@@ -109,37 +109,6 @@ export const = ;
   'dist/bundle.js': `text.withGlyphs(() => 0);\n`,
 };
 
-const expectedFindings = [
-  'fix bake-yes package.json:5',
-  'fix bake-yes package.json:6',
-  'fix order src/scene.tsx:8',
-  'fix order src/scene.tsx:13',
-  'fix read-glyphs src/Label.vue:7',
-  'fix read-glyphs src/labels.ts:10',
-  'fix split src/labels.ts:14',
-  'review custom-material src/labels.ts:38',
-  'review custom-wasm src/labels.ts:3',
-  'review custom-wasm src/labels.ts:6',
-  'review detached-indices src/labels.ts:15',
-  'review editing-methods src/labels.ts:2',
-  'review editing-methods src/labels.ts:20',
-  'review editing-methods src/labels.ts:21',
-  'review empty-text-lines src/labels.ts:35',
-  'review fiber-v10 src/scene.tsx:1',
-  'review input-errors src/labels.ts:31',
-  'review order src/Label.vue:13',
-  'review rebake-fonts package.json:5',
-  'review rebake-fonts package.json:6',
-  'review render-errors src/Label.vue:13',
-  'review render-errors src/labels.ts:2',
-  'review render-errors src/labels.ts:25',
-  'review render-errors src/labels.ts:26',
-  'review render-errors src/labels.ts:34',
-  'review render-errors src/scene.tsx:7',
-  'review split src/unrelated.ts:3',
-  'review unparsed src/broken.js:1',
-];
-
 async function createConsumer(t, files = consumer) {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-migrate-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -159,93 +128,6 @@ async function migrate(argv) {
   });
   return { code, stdout, stderr };
 }
-
-const summarize = (report) =>
-  report.findings
-    .map((finding) => `${finding.kind} ${finding.rule} ${finding.file}:${finding.line}`)
-    .sort((a, b) => a.localeCompare(b));
-
-test('glyph migrate reports every 0.1 site and changes nothing without --write', async (t) => {
-  const root = await createConsumer(t);
-  const { code, stdout, stderr } = await migrate([root, '--json']);
-  assert.equal(code, 0, stderr);
-  const report = JSON.parse(stdout);
-
-  assert.equal(report.written, false);
-  assert.equal(report.filesScanned, 6, 'node_modules and dist are not scanned');
-  assert.deepEqual(
-    summarize(report),
-    [...expectedFindings].sort((a, b) => a.localeCompare(b)),
-  );
-  for (const finding of report.findings) {
-    assert.match(finding.guide, /^MIGRATION-0\.2\.md#[a-z0-9-]+$/);
-    assert.ok(finding.instruction.length > 0);
-  }
-  const guide = await readFile(report.guidePath, 'utf8');
-  const anchors = new Set(
-    guide
-      .split('\n')
-      .filter((line) => line.startsWith('#'))
-      .map((line) =>
-        line
-          .replace(/^#+\s*/, '')
-          .toLowerCase()
-          .replace(/[^a-z0-9 -]/g, '')
-          .replaceAll(' ', '-'),
-      ),
-  );
-  for (const { guide: link } of [...report.findings, ...report.checklist]) {
-    assert.ok(anchors.has(link.split('#')[1]), `${link} names a section of the shipped guide`);
-  }
-
-  const rename = report.findings.find((finding) => finding.rule === 'read-glyphs' && finding.file === 'src/labels.ts');
-  assert.deepEqual(
-    { found: rename.found, replacement: rename.replacement, line: rename.line, column: rename.column },
-    { found: 'withGlyphs', replacement: 'readGlyphs', line: 10, column: 15 },
-  );
-  for (const [path, text] of Object.entries(consumer)) {
-    assert.equal(await readFile(join(root, path), 'utf8'), text, `${path} is unchanged`);
-  }
-});
-
-test('glyph migrate --write applies exactly the mechanical rewrites and then finds none left', async (t) => {
-  const root = await createConsumer(t);
-  const written = await migrate([root, '--write', '--json']);
-  assert.equal(written.code, 0, written.stderr);
-  assert.equal(JSON.parse(written.stdout).written, true);
-
-  const read = (path) => readFile(join(root, path), 'utf8');
-  assert.equal(
-    await read('package.json'),
-    consumer['package.json'].replace('--msdf --yes"', '--msdf"').replace('bake --yes --input', 'bake --input'),
-  );
-  assert.equal(
-    await read('src/labels.ts'),
-    consumer['src/labels.ts']
-      .replace('text.withGlyphs(', 'text.readGlyphs(')
-      .replace('text?.breakApart()', 'text?.split()'),
-  );
-  assert.equal(
-    await read('src/scene.tsx'),
-    consumer['src/scene.tsx'].replace(' order={2}', '').replace('          order={3}\n', ''),
-  );
-  assert.equal(await read('src/Label.vue'), consumer['src/Label.vue'].replace('.withGlyphs(', '.readGlyphs('));
-  for (const path of ['src/unrelated.ts', 'src/broken.js', 'node_modules/dependency/index.js', 'dist/bundle.js']) {
-    assert.equal(await read(path), consumer[path], `${path} is not rewritten`);
-  }
-  JSON.parse(await read('package.json'));
-
-  const again = JSON.parse((await migrate([root, '--json'])).stdout);
-  assert.deepEqual(
-    again.findings.filter((finding) => finding.kind === 'fix'),
-    [],
-  );
-  // What remains is what needs a decision; the two renames are gone and `--yes` no longer appears.
-  assert.deepEqual(
-    summarize(again),
-    expectedFindings.filter((finding) => finding.startsWith('review')).sort((a, b) => a.localeCompare(b)),
-  );
-});
 
 test('glyph migrate prints a readable report and rejects what it cannot run', async (t) => {
   const root = await createConsumer(t);

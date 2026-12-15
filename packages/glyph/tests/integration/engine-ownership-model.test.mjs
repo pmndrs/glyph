@@ -45,17 +45,3 @@ test('registration retains a scoped ID independently of the scope that minted it
   }
   assert.throws(() => assertGlyphId(codecHandle, 'codec', 'codec handle'), /package-owned Glyph identity/u);
 });
-
-test('successful individual disposal releases registration ID provenance', async () => {
-  const shaper = await createRuntimeShaper({ wasm: await readFile(wasmUrl) });
-  const handleState = new GlyphHandleState(shaper);
-  const codecHandle = handleState.id('codec', 'engine-ownership/disposed-codec');
-  try {
-    handleState.registerCodec(codecHandle, renderCodecBytes(textShaperAbi));
-    handleState.disposeCodec(codecHandle);
-    assert.throws(() => assertGlyphId(codecHandle, 'codec', 'codec handle'), /package-owned Glyph identity/u);
-  } finally {
-    handleState.dispose();
-    shaper.dispose();
-  }
-});

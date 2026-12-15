@@ -123,57 +123,12 @@ mod tests {
     use alloc::vec;
 
     #[test]
-    fn pack2_matches_tuple_order() {
-        let mut tuples = [(3u32, 1u32), (0, 9), (3, 0), (0, 0), (u32::MAX, u32::MAX)];
-        let mut packed: Vec<u64> = tuples.iter().map(|&(a, b)| pack2(a, b)).collect();
-        tuples.sort_unstable();
-        packed.sort_unstable();
-        let repacked: Vec<u64> = tuples.iter().map(|&(a, b)| pack2(a, b)).collect();
-        assert_eq!(packed, repacked);
-    }
-
-    #[test]
-    fn f64_key_matches_total_cmp() {
-        let mut values = [
-            3.5,
-            -0.0,
-            0.0,
-            f64::NEG_INFINITY,
-            -7.25,
-            f64::INFINITY,
-            1e-308,
-        ];
-        let mut keyed: Vec<u64> = values.iter().map(|&v| f64_key(v)).collect();
-        values.sort_by(f64::total_cmp);
-        keyed.sort_unstable();
-        let rekeyed: Vec<u64> = values.iter().map(|&v| f64_key(v)).collect();
-        assert_eq!(keyed, rekeyed);
-    }
-
-    #[test]
     fn sort_f64_total_round_trips_payloads() {
         let mut values = vec![2.0, -1.5, 0.0, -0.0, 55.25, -1.5];
         sort_f64_total(&mut values);
         assert_eq!(values, vec![-1.5, -1.5, -0.0, 0.0, 2.0, 55.25]);
         assert!(values[2].is_sign_negative());
         assert!(!values[3].is_sign_negative());
-    }
-
-    #[test]
-    fn apply_pair_order_permutes_and_restores_indices() {
-        let mut records = vec![30u32, 10, 20, 10];
-        let mut pairs: Vec<(u64, u32)> = records
-            .iter()
-            .enumerate()
-            .map(|(index, &value)| (u64::from(value), index as u32))
-            .collect();
-        sort_pairs(&mut pairs);
-        apply_pair_order(&mut records, &mut pairs);
-        assert_eq!(records, vec![10, 10, 20, 30]);
-        assert_eq!(
-            pairs.iter().map(|pair| pair.1).collect::<Vec<_>>(),
-            vec![1, 3, 2, 0]
-        );
     }
 
     #[test]

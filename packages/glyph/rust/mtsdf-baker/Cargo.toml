@@ -9,10 +9,12 @@ repository = "https://github.com/pmndrs/glyph"
 publish = false
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "generate-mtsdf-abi"
+test = false
 path = "src/bin/generate-mtsdf-abi.rs"
 required-features = ["std"]
 
@@ -40,10 +42,6 @@ artifact-baker = [
   "dep:skrifa",
   "dep:thiserror",
 ]
-simd128-experiment = ["pmndrs-glyph-mtsdf-core/simd128-experiment"]
-adjacent-texel-tile-experiment = ["pmndrs-glyph-mtsdf-core/adjacent-texel-tile-experiment"]
-adjacent-texel-simd-experiment = ["pmndrs-glyph-mtsdf-core/adjacent-texel-simd-experiment"]
-allocation-evidence = []
 profiling = ["std", "artifact-baker", "pmndrs-glyph-mtsdf-core/profiling"]
 
 [dependencies]
@@ -68,3 +66,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

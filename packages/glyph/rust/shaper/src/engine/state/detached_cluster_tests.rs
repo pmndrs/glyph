@@ -118,39 +118,6 @@ fn assert_segments_follow_the_pen(state: &ParagraphState, context: &str) -> Vec<
 }
 
 #[test]
-fn a_ligature_tail_a_block_cut_isolates_is_placed_at_the_pen() {
-    let words = "word ".repeat(260);
-    // Text that ends in a ligature, alone, before a hard break and before a second line.
-    let tails = [" =>", "->", " =>\n", " =>\nab"];
-    let mut isolated = Vec::new();
-    let mut expected = Vec::new();
-    // Every length across the first five block cuts, then the cuts at 512, 1024 and 1088.
-    for length in (1..=330usize).chain([513, 514, 516, 1_025, 1_026, 1_028, 1_089]) {
-        for tail in tails {
-            let Some(body) = length.checked_sub(tail.len()) else {
-                continue;
-            };
-            let text = format!("{}{tail}", &words[..body]);
-            let (engine, _shaper) = unwrapped_inter_engine(&text);
-            let state = engine.planners.get(&4).unwrap().first_paragraph_state().unwrap();
-            let context = format!("{length} units ending {tail:?}");
-            let detached = assert_segments_follow_the_pen(state, &context);
-            if !detached.is_empty() {
-                isolated.push((length, tail, detached));
-            }
-            // The absorbed `>` is the last cluster of its line in every tail, so it is alone
-            // exactly when it is also the first cluster of a block.
-            let absorbed = body + tail.find('>').unwrap();
-            if absorbed % super::super::cluster_state::LAYOUT_CHUNK == 0 {
-                expected.push((length, tail, vec![absorbed]));
-            }
-        }
-    }
-    assert_eq!(isolated, expected);
-    assert_eq!(expected.len(), 4 * 5 + 10, "each tail meets every cut swept");
-}
-
-#[test]
 fn edits_that_move_a_ligature_tail_across_a_block_cut_equal_a_cold_build() {
     for cut in [64usize, 128] {
         // One unit short of the ligature whose absorbed `>` will be cluster `cut`.

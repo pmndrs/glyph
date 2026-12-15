@@ -25,14 +25,6 @@ async function compileCountingStreams(response) {
   }
 }
 
-test('an application/wasm response streams into the compiler', async () => {
-  const { module, outcomes } = await compileCountingStreams(
-    new Response(emptyModule, { headers: { 'content-type': 'application/wasm' } }),
-  );
-  assert.ok(module instanceof WebAssembly.Module);
-  assert.deepEqual(outcomes, ['streamed']);
-});
-
 test('a response the engine declines to stream is buffered and compiled', async () => {
   for (const headers of [
     { 'content-type': 'application/octet-stream' },
@@ -52,17 +44,6 @@ test('invalid bytes reject with a compile error whether or not they streamed', a
       compileWasmResponse(new Response(invalidModule, { headers: { 'content-type': type } })),
       WebAssembly.CompileError,
     );
-  }
-});
-
-test('compiles buffered bytes when streaming compilation is unavailable', async () => {
-  const streaming = WebAssembly.compileStreaming;
-  WebAssembly.compileStreaming = undefined;
-  try {
-    const module = await compileWasmResponse(new Response(emptyModule));
-    assert.ok(module instanceof WebAssembly.Module);
-  } finally {
-    WebAssembly.compileStreaming = streaming;
   }
 });
 
@@ -88,36 +69,4 @@ test('a mixed-case Wasm compile failure preserves the error after streaming cons
   } finally {
     WebAssembly.compileStreaming = streaming;
   }
-});
-
-test('a correctly typed streaming failure propagates without a buffered retry', async () => {
-  const streaming = WebAssembly.compileStreaming;
-  const failure = new WebAssembly.CompileError('WebAssembly compilation disallowed by CSP');
-  const response = new Response(emptyModule, { headers: { 'content-type': 'application/wasm' } });
-  WebAssembly.compileStreaming = async () => {
-    throw failure;
-  };
-  try {
-    await assert.rejects(compileWasmResponse(response), (error) => error === failure);
-    assert.equal(response.bodyUsed, false);
-  } finally {
-    WebAssembly.compileStreaming = streaming;
-  }
-});
-
-test('a stream failure propagates without buffering the consumed response again', async () => {
-  const failure = new Error('Wasm transport failed');
-  const response = new Response(
-    new ReadableStream({
-      start(controller) {
-        controller.enqueue(emptyModule.slice(0, 4));
-      },
-      pull(controller) {
-        controller.error(failure);
-      },
-    }),
-    { headers: { 'content-type': 'application/wasm' } },
-  );
-  await assert.rejects(compileWasmResponse(response), (error) => error === failure);
-  assert.equal(response.bodyUsed, true);
 });

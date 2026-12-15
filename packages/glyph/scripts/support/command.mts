@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process';
 import { globSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { nativeRustTargetDirectory } from './rust-target.mjs';
+
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 export function isMainModule(metaUrl: string): boolean {
@@ -21,9 +23,13 @@ export function commandArguments(
   return { command, rest: arguments_.slice(1) };
 }
 
-export async function run(command: string, arguments_: readonly string[]): Promise<void> {
+export async function run(
+  command: string,
+  arguments_: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   await new Promise<void>((resolveRun, reject) => {
-    const child = spawn(command, arguments_, { cwd: packageRoot, stdio: 'inherit' });
+    const child = spawn(command, arguments_, { cwd: packageRoot, env: environment, stdio: 'inherit' });
     child.once('error', reject);
     child.once('close', (code) => {
       if (code === 0) resolveRun();
@@ -46,6 +52,11 @@ export function runPnpm(arguments_: readonly string[]): Promise<void> {
   return run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', arguments_);
 }
 
-export function runCargo(arguments_: readonly string[]): Promise<void> {
-  return run(process.platform === 'win32' ? 'cargo.exe' : 'cargo', arguments_);
+export function runCargo(arguments_: readonly string[], environment?: NodeJS.ProcessEnv): Promise<void> {
+  return run(process.platform === 'win32' ? 'cargo.exe' : 'cargo', arguments_, environment);
+}
+
+/** Cargo building natively into the target directory every crate's tests and lints share. */
+export function runNativeCargo(arguments_: readonly string[]): Promise<void> {
+  return runCargo(arguments_, { ...process.env, CARGO_TARGET_DIR: nativeRustTargetDirectory() });
 }

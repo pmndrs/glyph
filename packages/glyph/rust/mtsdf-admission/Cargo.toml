@@ -9,22 +9,12 @@ repository = "https://github.com/pmndrs/glyph"
 publish = false
 
 [features]
-oracle = []
 full-font-evidence = ["dep:pmndrs-glyph-mtsdf-fontations", "dep:skrifa"]
 fuzzing = []
 
 [lib]
+doctest = false
 crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "emit-oracle-corpus"
-path = "src/bin/emit-oracle-corpus.rs"
-required-features = ["oracle"]
-
-[[bin]]
-name = "measure-mtsdf-font"
-path = "src/bin/measure-mtsdf-font.rs"
-required-features = ["full-font-evidence"]
 
 [[bin]]
 name = "measure-mtsdf-quality"
@@ -34,11 +24,6 @@ required-features = ["full-font-evidence"]
 [[bin]]
 name = "measure-mtsdf-fill"
 path = "src/bin/measure-mtsdf-fill.rs"
-required-features = ["full-font-evidence"]
-
-[[bin]]
-name = "emit-mtsdf-font-requests"
-path = "src/bin/emit-mtsdf-font-requests.rs"
 required-features = ["full-font-evidence"]
 
 [dependencies]
@@ -51,3 +36,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

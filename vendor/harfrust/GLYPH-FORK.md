@@ -238,7 +238,7 @@ never set and every other flag is as upstream sets it.
 ## Checks
 
 ```sh
-# the fork against the crates.io release, as glyph consumes it and as upstream would ship it
+# the fork against the crates.io release, as glyph consumes it
 mise exec -- pnpm scripts run glyph:harfrust-fork-tests
 
 # every feature combination builds with no warning

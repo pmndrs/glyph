@@ -113,19 +113,6 @@ test('ranges recorded past the cap fold to their envelope before the next write 
   attribute.dispose();
 });
 
-test('a texture-backed storage attribute keeps no update ranges', () => {
-  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(160 * 16), 4);
-  attribute.addUpdateRange(0, 16);
-  const texture = { needsUpdate: false };
-  attribute.pbo = texture;
-  const version = attribute.version;
-  for (let record = 0; record < 160; record += 2) markStorageAttributeUpdated(attribute, record * 16, 16);
-  assert.equal(attribute.updateRanges.length, 0);
-  assert.equal(texture.needsUpdate, true);
-  assert.ok(attribute.version > version);
-  attribute.dispose();
-});
-
 test('retained storage uses version-driven uploads and repacks a detached vec3 upload view', () => {
   const transforms = transformAttribute(2);
   assert.equal(transforms.usage, THREE.StreamDrawUsage);

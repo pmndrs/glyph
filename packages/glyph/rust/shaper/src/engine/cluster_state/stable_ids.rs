@@ -149,10 +149,10 @@ impl ClusterArena {
         reserve(&mut self.glyph_stable_ids, self.glyph_ids.len())?;
         self.glyph_stable_ids.resize(self.glyph_ids.len(), 0);
         if let Some(previous) = previous.cluster_arena() {
-            #[cfg(any(test, feature = "debug-validation"))]
+            #[cfg(test)]
             let first_id = *next_id;
             let result = self.assign_stable_glyph_ids_from_arena(previous, index, next_id);
-            #[cfg(any(test, feature = "debug-validation"))]
+            #[cfg(test)]
             if result.is_ok() {
                 self.assert_glyph_ids_follow_the_view_rule(previous, first_id, *next_id);
             }
@@ -195,7 +195,7 @@ impl ClusterArena {
                 && current.text.len() == committed.text.len();
         }
         if let Some(previous) = previous.cluster_arena() {
-            #[cfg(any(test, feature = "debug-validation"))]
+            #[cfg(test)]
             let expected = self.revisions_by_the_view_rule(
                 previous,
                 current,
@@ -215,7 +215,7 @@ impl ClusterArena {
                     .as_deref_mut()
                     .map(|dirty| (dirty, styles_unchanged)),
             );
-            #[cfg(any(test, feature = "debug-validation"))]
+            #[cfg(test)]
             if result.is_ok() {
                 self.assert_revisions_follow_the_view_rule(
                     previous,

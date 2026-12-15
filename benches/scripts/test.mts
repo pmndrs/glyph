@@ -1,4 +1,5 @@
 import { buildRuntimePackages, isMainModule, run, runNodeScript } from './support/command-cli.mts';
+import { benchmarkScriptTests } from './test-scripts.mts';
 
 export async function runBenchmarkTest(options: { readonly runtimePackagesReady?: boolean } = {}): Promise<void> {
   if (!options.runtimePackagesReady) await buildRuntimePackages();
@@ -10,11 +11,7 @@ export async function runBenchmarkTest(options: { readonly runtimePackagesReady?
     '--test',
     'scripts/workflows.test.mts',
     'scripts/release-labs-comparison.test.mts',
-    'scripts/archive-dist-proof.test.mts',
-    'scripts/archive-benchmark-loader.test.mts',
-    'scripts/editorial-capture-identity.test.mts',
-    'scripts/editorial-pixel-proof.test.mts',
-    'scripts/browser-import-library.test.mts',
+    ...benchmarkScriptTests,
   ]);
   await runNodeScript('scripts/run-headless.mts', [
     '--suite',

@@ -1,5 +1,5 @@
-import { isMainModule, runCargo, runNode, runPnpm } from './support/command.mts';
-import { runGlyphTest } from './test.mts';
+import { isMainModule, runNativeCargo, runNode, runPnpm } from './support/command.mts';
+import { type GlyphLane, glyphLanes, runGlyphTestLane, selectedGlyphLanes } from './test.mts';
 
 const rustCrates = [
   'bitmap-baker',
@@ -24,12 +24,26 @@ const rustManifests = [
   '../../vendor/harfrust-parity/Cargo.toml',
 ];
 
-export async function runGlyphCheck(): Promise<void> {
-  await runGlyphTest();
-  await runGlyphStaticCheck();
+/**
+ * Each lane's tests, then its static gates: `build` owns the TypeScript and declaration gates, which read the emitted
+ * `dist`, and `rust` owns rustfmt and Clippy. `node` has no static gate of its own.
+ */
+export async function runGlyphCheckLane(lane: GlyphLane): Promise<void> {
+  await runGlyphTestLane(lane);
+  if (lane === 'build') await runGlyphTypeScriptStaticCheck();
+  if (lane === 'rust') await runGlyphRustStaticCheck();
+}
+
+export async function runGlyphCheck(lanes: readonly GlyphLane[] = glyphLanes): Promise<void> {
+  for (const lane of lanes) await runGlyphCheckLane(lane);
 }
 
 export async function runGlyphStaticCheck(): Promise<void> {
+  await runGlyphTypeScriptStaticCheck();
+  await runGlyphRustStaticCheck();
+}
+
+async function runGlyphTypeScriptStaticCheck(): Promise<void> {
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.json', '--noEmit']);
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.slug-shaders.json', '--noEmit']);
   // Emitted public declarations must survive strict consumers: stripInternal can orphan a
@@ -40,18 +54,26 @@ export async function runGlyphStaticCheck(): Promise<void> {
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.dist-peer-declarations.json']);
   await runPnpm(['exec', 'oxlint', '--deny-warnings', '.']);
   await runPnpm(['exec', 'oxfmt', '--check', '.']);
+}
+
+async function runGlyphRustStaticCheck(): Promise<void> {
   // The Rust crates carried 42 rustfmt diffs and 18 Clippy findings before this gate
   // existed, because nothing ran either. The fuzz crate is excluded: it is pinned to its
   // own dated nightly for cargo-fuzz and does not share this toolchain.
   for (const manifest of rustManifests) {
-    await runCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
-    await runCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);
+    await runNativeCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
+  }
+  // Clippy shares the tests' target directory, so each dependency is checked once for all crates.
+  for (const manifest of rustManifests) {
+    await runNativeCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);
   }
 }
 
 if (isMainModule(import.meta.url)) {
-  runGlyphCheck().catch((error: unknown) => {
-    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exitCode = 2;
-  });
+  Promise.resolve()
+    .then(() => runGlyphCheck(selectedGlyphLanes(process.argv.slice(2))))
+    .catch((error: unknown) => {
+      process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 2;
+    });
 }

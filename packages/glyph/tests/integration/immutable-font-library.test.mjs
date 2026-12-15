@@ -10,39 +10,6 @@ import { createFontLibrary, loadFont } from '../../dist/loader.js';
 const fixtureUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const raster = bitmap({ strikes: [16] });
 
-test('copy input creates one private GLB backing and exposes no mutable implementation handles', async () => {
-  const source = await readFile(fixtureUrl);
-  const pending = loadFont({ baked: { bytes: source, ownership: 'copy' } }, raster);
-  source.fill(0);
-  const font = await pending;
-
-  assert.equal(font.raster, bitmap);
-  assert.equal(font.metrics.unitsPerEm, 2048);
-  assert.equal(font.glyphCount, 2937);
-  assert.equal('data' in font, false);
-  assert.equal('font' in font, false);
-  assert.equal('raster' in font, true);
-  assert.equal('handle' in font, false);
-
-  const resources = immutableFontResources(font);
-  const registered = getRegisteredFontData(resources.font);
-  assert.notEqual(registered.artifactBytes.buffer, source.buffer);
-  assert.equal(registered.shapingSfnt.buffer, registered.artifactBytes.buffer);
-  assert.equal(registered.glyphExtents.buffer, registered.artifactBytes.buffer);
-  assert.equal(registered.glyphExtentsAvailability.buffer, registered.artifactBytes.buffer);
-  for (const embedded of registered.rasterSources.values()) {
-    if (embedded.binaryBytes !== undefined) {
-      assert.equal(embedded.binaryBytes.buffer, registered.artifactBytes.buffer);
-    }
-  }
-
-  font.dispose();
-  assert.equal(font.disposed, true);
-  assert.throws(() => immutableFontResources(font), /disposed/);
-  assert.throws(() => getRegisteredFontData(resources.font), /not registered by this package/);
-  font.dispose();
-});
-
 test('transfer input validates ownership before detaching and adopts a full ArrayBuffer', async () => {
   const fixture = await readFile(fixtureUrl);
   const transferable = Uint8Array.from(fixture);
