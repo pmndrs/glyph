@@ -58,6 +58,19 @@ impl Distance4 {
         shape.resolve(full_distance_range)
     }
 
+    #[cfg(feature = "adjacent-texel-tile-experiment")]
+    pub(crate) fn evaluate_tile(
+        points: [Point; 4],
+        edges: &EdgeSoa,
+        full_distance_range: f32,
+    ) -> [Self; 4] {
+        let mut shapes = [ShapeDistance::default(); 4];
+        visit_lines_tile(points, &edges.lines, &mut shapes);
+        visit_quadratics_tile(points, &edges.quadratics, &mut shapes);
+        visit_cubics_tile(points, &edges.cubics, &mut shapes);
+        shapes.map(|shape| shape.resolve(full_distance_range))
+    }
+
     pub(crate) fn lanes(self) -> [f32; 4] {
         self.lanes
     }
@@ -303,6 +316,84 @@ fn visit_cubics(point: Point, edges: &CubicSoa, reach: &Reach, shape: &mut Shape
     }
 }
 
+#[cfg(feature = "adjacent-texel-tile-experiment")]
+fn visit_lines_tile(points: [Point; 4], edges: &LineSoa, shapes: &mut [ShapeDistance; 4]) {
+    for index in 0..edges.x0.len() {
+        let a = Point::new(edges.x0[index], edges.y0[index]);
+        let b = Point::new(edges.x1[index], edges.y1[index]);
+        #[cfg(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment"))]
+        let candidates = line_distance_tile_simd(points, a, b);
+        #[cfg(not(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment")))]
+        let candidates = points.map(|point| line_distance(point, a, b));
+        for lane in 0..4 {
+            let shape = &mut shapes[lane];
+            update_lanes(
+                shape,
+                edges.color[index],
+                candidates[lane],
+                points[lane],
+                a,
+                b,
+                edges.context[index],
+            );
+            shape.point_winding += line_winding(points[lane], a, b);
+        }
+    }
+}
+
+#[cfg(feature = "adjacent-texel-tile-experiment")]
+fn visit_quadratics_tile(
+    points: [Point; 4],
+    edges: &QuadraticSoa,
+    shapes: &mut [ShapeDistance; 4],
+) {
+    for index in 0..edges.x0.len() {
+        let edge_points = [
+            Point::new(edges.x0[index], edges.y0[index]),
+            Point::new(edges.cx[index], edges.cy[index]),
+            Point::new(edges.x1[index], edges.y1[index]),
+        ];
+        for lane in 0..4 {
+            let shape = &mut shapes[lane];
+            update_lanes(
+                shape,
+                edges.color[index],
+                quadratic_distance(points[lane], edge_points),
+                points[lane],
+                edge_points[0],
+                edge_points[2],
+                edges.context[index],
+            );
+            shape.point_winding += quadratic_winding(points[lane], edge_points);
+        }
+    }
+}
+
+#[cfg(feature = "adjacent-texel-tile-experiment")]
+fn visit_cubics_tile(points: [Point; 4], edges: &CubicSoa, shapes: &mut [ShapeDistance; 4]) {
+    for index in 0..edges.x0.len() {
+        let edge_points = [
+            Point::new(edges.x0[index], edges.y0[index]),
+            Point::new(edges.cx0[index], edges.cy0[index]),
+            Point::new(edges.cx1[index], edges.cy1[index]),
+            Point::new(edges.x1[index], edges.y1[index]),
+        ];
+        for lane in 0..4 {
+            let shape = &mut shapes[lane];
+            update_lanes(
+                shape,
+                edges.color[index],
+                cubic_distance(points[lane], edge_points),
+                points[lane],
+                edge_points[0],
+                edge_points[3],
+                edges.context[index],
+            );
+            shape.point_winding += cubic_winding(points[lane], edge_points);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DistanceCandidate {
     value: f32,
@@ -449,6 +540,122 @@ fn line_distance(point: Point, a: Point, b: Point) -> DistanceCandidate {
         },
         parameter: raw_t,
     }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment"))]
+fn line_distance_tile_simd(points: [Point; 4], a: Point, b: Point) -> [DistanceCandidate; 4] {
+    use core::arch::wasm32::{
+        f32x4, f32x4_abs, f32x4_add, f32x4_div, f32x4_ge, f32x4_gt, f32x4_le, f32x4_lt, f32x4_mul,
+        f32x4_neg, f32x4_splat, f32x4_sqrt, f32x4_sub, v128_and, v128_bitselect,
+    };
+
+    let direction = b - a;
+    let length_squared = direction.length_squared();
+    let point_x = f32x4(points[0].x, points[1].x, points[2].x, points[3].x);
+    let point_y = f32x4(points[0].y, points[1].y, points[2].y, points[3].y);
+    let from_x = f32x4_sub(point_x, f32x4_splat(a.x));
+    let from_y = f32x4_sub(point_y, f32x4_splat(a.y));
+    if length_squared <= f32::EPSILON {
+        let distance = f32x4_sqrt(f32x4_add(
+            f32x4_mul(from_x, from_x),
+            f32x4_mul(from_y, from_y),
+        ));
+        let values = extract_f32x4(distance);
+        return values.map(|value| DistanceCandidate {
+            value,
+            alignment: 1.0,
+            parameter: 0.0,
+        });
+    }
+
+    let direction_x = f32x4_splat(direction.x);
+    let direction_y = f32x4_splat(direction.y);
+    let raw_t = f32x4_div(
+        f32x4_add(
+            f32x4_mul(from_x, direction_x),
+            f32x4_mul(from_y, direction_y),
+        ),
+        f32x4_splat(length_squared),
+    );
+    // The endpoints themselves, as in `line_distance`, so that a vertex measures the same from
+    // both of its edges.
+    let before_start = f32x4_le(raw_t, f32x4_splat(0.0));
+    let past_end = f32x4_ge(raw_t, f32x4_splat(1.0));
+    let closest = |start: f32, end: f32, direction: core::arch::wasm32::v128| {
+        v128_bitselect(
+            f32x4_splat(start),
+            v128_bitselect(
+                f32x4_splat(end),
+                f32x4_add(f32x4_splat(start), f32x4_mul(direction, raw_t)),
+                past_end,
+            ),
+            before_start,
+        )
+    };
+    let closest_x = closest(a.x, b.x, direction_x);
+    let closest_y = closest(a.y, b.y, direction_y);
+    let delta_x = f32x4_sub(point_x, closest_x);
+    let delta_y = f32x4_sub(point_y, closest_y);
+    let unsigned_distance = f32x4_sqrt(f32x4_add(
+        f32x4_mul(delta_x, delta_x),
+        f32x4_mul(delta_y, delta_y),
+    ));
+    let cross = f32x4_sub(
+        f32x4_mul(from_x, direction_y),
+        f32x4_mul(from_y, direction_x),
+    );
+    let values = v128_bitselect(
+        f32x4_neg(unsigned_distance),
+        unsigned_distance,
+        f32x4_lt(cross, f32x4_splat(0.0)),
+    );
+
+    let closest_to_point_x = f32x4_sub(closest_x, point_x);
+    let closest_to_point_y = f32x4_sub(closest_y, point_y);
+    let closest_length_squared = f32x4_add(
+        f32x4_mul(closest_to_point_x, closest_to_point_x),
+        f32x4_mul(closest_to_point_y, closest_to_point_y),
+    );
+    let length_product = f32x4_sqrt(f32x4_mul(
+        f32x4_splat(length_squared),
+        closest_length_squared,
+    ));
+    let normalized_dot = f32x4_abs(f32x4_div(
+        f32x4_add(
+            f32x4_mul(direction_x, closest_to_point_x),
+            f32x4_mul(direction_y, closest_to_point_y),
+        ),
+        length_product,
+    ));
+    let endpoint_alignment = v128_bitselect(
+        f32x4_splat(0.0),
+        normalized_dot,
+        f32x4_le(length_product, f32x4_splat(f32::EPSILON)),
+    );
+    let interior = v128_and(
+        f32x4_gt(raw_t, f32x4_splat(0.0)),
+        f32x4_lt(raw_t, f32x4_splat(1.0)),
+    );
+    let alignments = v128_bitselect(f32x4_splat(0.0), endpoint_alignment, interior);
+    let values = extract_f32x4(values);
+    let alignments = extract_f32x4(alignments);
+    let parameters = extract_f32x4(raw_t);
+    core::array::from_fn(|index| DistanceCandidate {
+        value: values[index],
+        alignment: alignments[index],
+        parameter: parameters[index],
+    })
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "adjacent-texel-simd-experiment"))]
+fn extract_f32x4(value: core::arch::wasm32::v128) -> [f32; 4] {
+    use core::arch::wasm32::f32x4_extract_lane;
+    [
+        f32x4_extract_lane::<0>(value),
+        f32x4_extract_lane::<1>(value),
+        f32x4_extract_lane::<2>(value),
+        f32x4_extract_lane::<3>(value),
+    ]
 }
 
 fn normalized_abs_dot(a: Point, b: Point) -> f32 {
@@ -1008,5 +1215,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(feature = "adjacent-texel-tile-experiment")]
+    #[test]
+    fn adjacent_tile_matches_four_scalar_evaluations() {
+        let outline = [
+            Edge::Line {
+                points: [Point::new(0.0, 0.0), Point::new(1.0, 0.0)],
+                color: RED,
+            },
+            Edge::Quadratic {
+                points: [
+                    Point::new(1.0, 0.0),
+                    Point::new(1.25, 0.5),
+                    Point::new(1.0, 1.0),
+                ],
+                color: GREEN,
+            },
+            Edge::Cubic {
+                points: [
+                    Point::new(1.0, 1.0),
+                    Point::new(0.75, 1.25),
+                    Point::new(0.25, 1.25),
+                    Point::new(0.0, 1.0),
+                ],
+                color: BLUE,
+            },
+            Edge::Line {
+                points: [Point::new(0.0, 1.0), Point::new(0.0, 0.0)],
+                color: WHITE,
+            },
+        ];
+        let mut edges = EdgeSoa::default();
+        let contour = 0..outline.len();
+        edges
+            .populate(&outline, core::slice::from_ref(&contour))
+            .unwrap();
+        let points = [
+            Point::new(-0.25, 0.5),
+            Point::new(0.25, 0.5),
+            Point::new(0.75, 0.5),
+            Point::new(1.25, 0.5),
+        ];
+        let scalar = points
+            .map(|point| Distance4::evaluate(point, &edges, 0.25, &mut [ShapeDistance::default()]));
+
+        let tiled = Distance4::evaluate_tile(points, &edges, 0.25);
+
+        assert_eq!(tiled, scalar);
     }
 }
