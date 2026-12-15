@@ -142,9 +142,6 @@ sources:
   - id: detached-glyph-slice
     resource: ../planning/detached-glyph-slice.md
     title: Planner-assisted detached glyph slice
-  - id: mtsdf-quality-inspection
-    resource: ../../../packages/glyph/scripts/inspect-mtsdf-quality.mjs
-    title: Reproducible MTSDF coverage and native variant inspection
   - id: mtsdf-reference-shape
     resource: ../../../packages/glyph/rust/mtsdf-admission/src/quality.rs
     title: Outline serialization and independent reconstruction reference
@@ -2115,7 +2112,7 @@ no-scanline experiments. These corrections supersede the earlier native counts a
 
 With corrected input, both Simple-coloring implementations reconstruct Inter `8` with 63 samples whose absolute
 coverage error exceeds 0.25, at 64 px/em, range 8, and 8× magnification. Their reconstruction images are byte-identical.
-Its waist artifact is shared by native Simple coloring. The corrected comparison gives:[^mtsdf-quality-inspection]
+Its waist artifact is shared by native Simple coloring. The corrected comparison gave:
 
 | Sample             | Glyph | Native Simple | Native Distance | Native InkTrap |
 | ------------------ | ----: | ------------: | --------------: | -------------: |
@@ -2138,12 +2135,6 @@ samples to 27. Allowing inversion correction on protected texels changed Dancing
 combined with denser winding, Source Serif `g` reached 23. These outputs matched native reconstruction.
 These are investigation findings for future fixes; the temporary instrumentation is not retained, and 1,024
 subdivisions are not an accepted production implementation.
-
-Run `mise exec cmake@4.4.3 -- pnpm scripts run glyph:mtsdf-quality:inspect -- --all` for the complete corpus,
-or omit `--all` for the reported Inter/Dancing Script samples. Optional `--font <fixture-relative path> --chars <text>`
-selects another sample. The workflow writes measurements, PPM comparisons, and a self-contained HTML report under
-ignored `packages/glyph/.cache/mtsdf-quality-inspect`. Chrome screenshots display CPU reconstructions, not GPU-renderer
-verification. Once the native oracle is provisioned, ordinary `mise exec -- pnpm scripts run ...` suffices.
 
 `mise exec -- pnpm scripts run glyph:mtsdf-quality:check` runs the closure regression tests and existing production
 quality checks. This change fixes the reference comparison; production kernels, shaders, goldens, and baked assets
@@ -2402,8 +2393,6 @@ was 233,446 gzip bytes. Measuring the eleven fonts takes 154 to 164 s on three t
 for a font without `gvar`, reports the stored box; the cell was framed around the stored box and clipped the outline
 when the two differ. A synthetic font stored at xMin 100 with a bearing of 0 lost 247 tx² over 9 glyphs and Times New
 Roman Italic 2,862 tx² over 22 glyphs; both now lose none.
-
-[^mtsdf-quality-inspection]: Package-owned native variant inspection workflow and generated measurements.
 
 [^mtsdf-reference-shape]: The reference outline serializer, its closure regressions, and the independent CPU reconstruction.
 
