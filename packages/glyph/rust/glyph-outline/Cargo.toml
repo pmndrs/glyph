@@ -15,10 +15,6 @@ doctest = false
 read-fonts = { version = "0.42.1", default-features = false, features = ["libm"] }
 pmndrs-glyph-slug-core = { path = "../slug-core", default-features = false }
 
-[dev-dependencies]
-read-fonts = { version = "0.42.1", default-features = false, features = ["libm", "std"] }
-skrifa = { version = "0.45.1", default-features = false, features = ["libm", "std"] }
-
 [profile.release]
 lto = true
 codegen-units = 1
