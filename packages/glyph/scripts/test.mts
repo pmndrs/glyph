@@ -1,4 +1,4 @@
-import { isMainModule, runCargo, runNode, runNodeTests } from './support/command.mts';
+import { isMainModule, runNativeCargo, runNode, runNodeTests } from './support/command.mts';
 import { runHarfrustForkTests } from './test-harfrust-fork.mts';
 
 const completeRustTargets = [
@@ -33,7 +33,7 @@ export async function runGlyphTest(): Promise<void> {
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.types.json']);
   await runNode('scripts/bundle-registration-smoke.mjs');
   for (const target of completeRustTargets) {
-    await runCargo([
+    await runNativeCargo([
       'test',
       '--manifest-path',
       target.manifest,
@@ -42,7 +42,7 @@ export async function runGlyphTest(): Promise<void> {
     ]);
   }
   for (const manifest of libraryRustManifests) {
-    await runCargo(['test', '--manifest-path', manifest, '--lib', '--locked']);
+    await runNativeCargo(['test', '--manifest-path', manifest, '--lib', '--locked']);
   }
   await runHarfrustForkTests();
   await runNode('scripts/test-mtsdf-core-wasm.mjs');

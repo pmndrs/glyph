@@ -1,4 +1,4 @@
-import { isMainModule, runCargo, runNode, runPnpm } from './support/command.mts';
+import { isMainModule, runNativeCargo, runNode, runPnpm } from './support/command.mts';
 import { runGlyphTest } from './test.mts';
 
 const rustCrates = [
@@ -44,8 +44,8 @@ export async function runGlyphStaticCheck(): Promise<void> {
   // existed, because nothing ran either. The fuzz crate is excluded: it is pinned to its
   // own dated nightly for cargo-fuzz and does not share this toolchain.
   for (const manifest of rustManifests) {
-    await runCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
-    await runCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);
+    await runNativeCargo(['fmt', '--manifest-path', manifest, '--', '--check']);
+    await runNativeCargo(['clippy', '--manifest-path', manifest, '--locked', '--all-targets', '--', '-D', 'warnings']);
   }
 }
 

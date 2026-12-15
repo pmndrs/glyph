@@ -4,7 +4,7 @@
   "requirements": "Repository-pinned stable Rust, the font fixtures, and the harfrust 0.12.0 crate from crates.io or the Cargo cache.",
   "writes": "Ignored Rust build outputs only."
 } */
-import { isMainModule, runCargo } from './support/command.mts';
+import { isMainModule, runNativeCargo } from './support/command.mts';
 
 const parityManifest = '../../vendor/harfrust-parity/Cargo.toml';
 const forkManifest = '../../vendor/harfrust/Cargo.toml';
@@ -12,10 +12,10 @@ const forkManifest = '../../vendor/harfrust/Cargo.toml';
 export async function runHarfrustForkTests(filter: readonly string[] = []): Promise<void> {
   // Release mode: the sweep shapes every ordered character pair of the kern-only fonts.
   const test = ['test', '--release', '--manifest-path', parityManifest, '--locked'];
-  await runCargo([...test, ...filter]);
-  await runCargo([...test, '--features', 'fork-default-features', ...filter]);
+  await runNativeCargo([...test, ...filter]);
+  await runNativeCargo([...test, '--features', 'fork-default-features', ...filter]);
   // The fork's own unit tests, including the split Unicode table against upstream's at every code point.
-  await runCargo(['test', '--release', '--manifest-path', forkManifest, '--locked', '--lib', ...filter]);
+  await runNativeCargo(['test', '--release', '--manifest-path', forkManifest, '--locked', '--lib', ...filter]);
 }
 
 if (isMainModule(import.meta.url)) {
