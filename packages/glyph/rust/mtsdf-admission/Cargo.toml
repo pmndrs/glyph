@@ -9,18 +9,12 @@ repository = "https://github.com/pmndrs/glyph"
 publish = false
 
 [features]
-oracle = []
 full-font-evidence = ["dep:pmndrs-glyph-mtsdf-fontations", "dep:skrifa"]
 fuzzing = []
 
 [lib]
 doctest = false
 crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "emit-oracle-corpus"
-path = "src/bin/emit-oracle-corpus.rs"
-required-features = ["oracle"]
 
 [[bin]]
 name = "measure-mtsdf-font"
