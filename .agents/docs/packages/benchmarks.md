@@ -1113,9 +1113,8 @@ candidate-only helpers are required before timing begins.
 | Focused/full installed-package signal | add `--suite layout`, `measure`, `glyphs`, `publication`, `spans`, `batch`, `style`, `reflow`, `stress`, `cold`, `edit`, `edit-sized`, `multi-owner`, or `full` |
 | Edit-sized stage profile              | `pnpm scripts run benchmark:edit-sized-publication-profile -- --artifact <tgz> [--wasm <named-wasm>] --case <case>`                                             |
 | Raw retained-engine signal            | `pnpm scripts run benchmark:labs-internal -- --suite <engine-case>`                                                                                             |
-| Kernel signal                         | build with `glyph:kernel-lab-build`, then select `kernel`, `pack`, `break`, or `bidi`                                                                           |
 | Generator signal                      | `pnpm scripts run benchmark:labs-internal -- --suite mtsdf-generator`                                                                                           |
-| Browser/GPU/frame signal              | select the maintained `benchmark:*` or `glyph:kernel-lab-browser` workflow from the index                                                                       |
+| Browser/GPU/frame signal              | select the maintained `benchmark:*` workflow from the index                                                                                                     |
 
 Both Labs runners inspect the saved result and fail on an empty selection or any recorded benchmark-body error; Labs
 0.9.0 can otherwise print such an error and still exit zero. Generator fixture scripts may print elapsed progress while
@@ -1185,17 +1184,9 @@ The presentation workload probe can use an authenticated installed archive throu
 
 `benchmark:labs-spike-diagnostic -- --artifact ABS --expected-sha256 HEX --output ABS-directory` traces the exact archived-package rewrite-512 callback through a hash-pinned copy of Labs 0.9.0. It leaves installed Labs untouched and alternates eight fresh-process blocks per arm: the stock untimed call and 20 additional untimed calls. Every block replays the saved 20-sample single-call plan, including the first block; it does not reproduce the original pilot or time-budget stop. Chronological untrimmed sample and callback ledgers record elapsed time, process CPU, context switches and observed GC events, then prove that the existing Labs trim reproduces the retained samples. CPU counters include the entire child process and may include runtime background threads; the added trace records no memory. Legacy Labs heap fields are preserved only as excluded raw runner output. The output preserves original and instrumented source, exact diffs, identities and failures. Trace overhead makes all timings diagnostic only. If the high regime does not recur, the cause remains unresolved; the diagnostic never replaces the original matrix.
 
-The `glyph:kernel-lab-browser` workflow runs the package-owned scalar, compiler-vectorized, and selected hybrid shaper
-artifacts in the project-pinned Chromium from a trustworthy loopback origin. It consumes the same captured 25,515- and
-100,602-glyph typed arrays as the Node workflow and fails before timing unless every artifact reproduces the scalar
-horizontal, vertical, partial-tail, and unaligned hashes. The current Chromium 149 run executed the SIMD artifact,
-observed no warm memory growth, and supports the 64-cluster choice: at 100,602 glyphs its selected-hybrid p95 was 0.01875
-ms versus 0.0625 ms scalar for chunk summaries, 0.009375 versus 0.053125 ms for break masks, and 0.0125 versus 0.04375
-ms for bidi masks. The same run executes the production validated-policy interpreter over a representative 17-operation
-program and includes its F32×4, U32, and U16 buffers in the scalar/auto/SIMD byte-identity gate. At 25,515 glyphs,
-explicit SIMD measures 0.438 ms p95 versus 1.113 ms scalar; at 100,602 it measures 1.750 versus 4.350 ms. Browser timer
-quantization is visible in those figures, so the internal Labs kernel suite supplies finer fresh-process candidate
-ranking while Chromium supplies the independent engine-admission check.
+The kernel lab (`glyph:kernel-lab-build`, `glyph:kernel-lab-browser` and the internal Labs `kernel` suite) was retired
+after D-245 admitted the production SIMD kernels; its recorded evidence stays in `rust/shaper/evidence/kernel-lab-v0.json`
+and `kernel-layout-v0.json`.
 
 The bidi transition-scan lane records three named inputs. `transitionScanX*` uses the captured resolved levels, but the
 current captured corpus is pure LTR Latin and therefore resolves to the same all-zero levels as the explicit

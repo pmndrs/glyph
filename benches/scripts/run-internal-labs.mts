@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "benchmark:labs-internal",
-  "summary": "Run fresh-process Labs comparisons for workspace-only engine and kernel internals.",
-  "requirements": "Built @pmndrs/glyph. Kernel cases additionally require glyph:kernel-lab-build artifacts. Accepts --suite, --blocks, --name, --technique, --corpus, --glyphs, and --wasm.",
+  "summary": "Run fresh-process Labs comparisons for workspace-only engine and MTSDF generator internals.",
+  "requirements": "Built @pmndrs/glyph. Accepts --suite, --blocks, --name, --technique, --corpus, --glyphs, and --wasm.",
   "writes": "Ignored Labs records under benches/.cache/labs-internal."
 } */
 import { spawn } from 'node:child_process';
@@ -47,7 +47,7 @@ function parseArguments(argv: readonly string[]) {
     }
     values.set(name.slice(2), value);
   }
-  const suite = values.get('suite') ?? 'kernel';
+  const suite = values.get('suite') ?? 'engine';
   const blocks = Number(values.get('blocks') ?? '8');
   if (!/^[a-z][a-z0-9-]*$/u.test(suite)) throw new RangeError('--suite must be a tag name');
   if (!Number.isSafeInteger(blocks) || blocks < 2) throw new RangeError('--blocks must be an integer of at least 2');

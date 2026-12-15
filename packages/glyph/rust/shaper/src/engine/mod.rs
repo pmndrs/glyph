@@ -23,9 +23,6 @@ pub(crate) mod id_map;
 mod identity_index;
 #[cfg_attr(not(test), allow(dead_code))]
 mod inline_leaf;
-#[cfg(feature = "kernel-lab")]
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub(crate) mod kernel_lab;
 pub(crate) mod layout_borrow;
 pub(crate) mod layout_query;
 #[cfg_attr(not(test), allow(dead_code))]
