@@ -3,8 +3,6 @@ use alloc::string::ToString;
 #[cfg(feature = "artifact-baker")]
 use alloc::vec::Vec;
 
-#[cfg(feature = "allocation-evidence")]
-use pmndrs_glyph_wasm_abi::CountingAllocator;
 #[cfg(feature = "artifact-baker")]
 use pmndrs_glyph_wasm_abi::write_u32_le as write_u32;
 use pmndrs_glyph_wasm_abi::{AllocationTable, WasmSingleton};
@@ -20,14 +18,8 @@ use crate::abi_layout::{
 #[cfg(feature = "artifact-baker")]
 use crate::{SlugBakeArtifactV0, SlugBakeRequestV0, SlugBakeResultV0, bake_slug};
 
-#[cfg(not(feature = "allocation-evidence"))]
 #[global_allocator]
 static ALLOCATOR: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
-
-#[cfg(feature = "allocation-evidence")]
-#[global_allocator]
-static ALLOCATOR: CountingAllocator<talc::wasm::WasmDynamicTalc> =
-    CountingAllocator::new(talc::wasm::new_wasm_dynamic_allocator());
 
 const MAX_REQUEST_BYTES: u32 = 64 * 1024 * 1024;
 #[cfg(feature = "artifact-baker")]
@@ -194,30 +186,6 @@ pub extern "C" fn pmndrs_glyph_slug_segmented_release() {
     with_state(|state| {
         state.segmented_response = None;
     });
-}
-
-#[cfg(feature = "allocation-evidence")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_slug_reset_allocation_counts() {
-    ALLOCATOR.reset();
-}
-
-#[cfg(feature = "allocation-evidence")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_slug_allocation_calls() -> u32 {
-    u32::try_from(ALLOCATOR.allocations()).unwrap_or(u32::MAX)
-}
-
-#[cfg(feature = "allocation-evidence")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_slug_reallocation_calls() -> u32 {
-    u32::try_from(ALLOCATOR.reallocations()).unwrap_or(u32::MAX)
-}
-
-#[cfg(feature = "allocation-evidence")]
-#[unsafe(no_mangle)]
-pub extern "C" fn pmndrs_glyph_slug_deallocation_calls() -> u32 {
-    u32::try_from(ALLOCATOR.deallocations()).unwrap_or(u32::MAX)
 }
 
 #[derive(Default)]

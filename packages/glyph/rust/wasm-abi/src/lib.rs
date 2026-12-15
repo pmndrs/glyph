@@ -9,9 +9,9 @@
 
 extern crate alloc;
 
-use alloc::{boxed::Box, vec::Vec};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::{
-    alloc::{GlobalAlloc, Layout},
     marker::PhantomData,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -191,64 +191,6 @@ pub fn response_total_length(
 ) -> Option<usize> {
     let total = header.checked_add(metadata)?.checked_add(artifact)?;
     (total <= max && u32::try_from(total).is_ok()).then_some(total)
-}
-
-/// A global allocator that counts the calls it forwards, for allocation-evidence builds.
-pub struct CountingAllocator<A> {
-    backing: A,
-    allocations: AtomicUsize,
-    reallocations: AtomicUsize,
-    deallocations: AtomicUsize,
-}
-
-impl<A> CountingAllocator<A> {
-    pub const fn new(backing: A) -> Self {
-        Self {
-            backing,
-            allocations: AtomicUsize::new(0),
-            reallocations: AtomicUsize::new(0),
-            deallocations: AtomicUsize::new(0),
-        }
-    }
-
-    pub fn reset(&self) {
-        self.allocations.store(0, Ordering::Relaxed);
-        self.reallocations.store(0, Ordering::Relaxed);
-        self.deallocations.store(0, Ordering::Relaxed);
-    }
-
-    pub fn allocations(&self) -> usize {
-        self.allocations.load(Ordering::Relaxed)
-    }
-
-    pub fn reallocations(&self) -> usize {
-        self.reallocations.load(Ordering::Relaxed)
-    }
-
-    pub fn deallocations(&self) -> usize {
-        self.deallocations.load(Ordering::Relaxed)
-    }
-}
-
-// SAFETY: every method forwards the allocator contract and exact arguments to `backing`.
-unsafe impl<A: GlobalAlloc> GlobalAlloc for CountingAllocator<A> {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        self.allocations.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract for `layout`.
-        unsafe { self.backing.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        self.deallocations.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the pointer and layout came from this allocator, so from `backing`.
-        unsafe { self.backing.dealloc(pointer, layout) };
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        self.reallocations.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the pointer and layout came from `backing`; new_size is forwarded unchanged.
-        unsafe { self.backing.realloc(pointer, layout, new_size) }
-    }
 }
 
 // Lending needs 32-bit addresses, so the round trips are covered by each baker's Wasm ABI tests;
