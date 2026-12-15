@@ -47,7 +47,7 @@ generated:
 
 # MTSDF generation research
 
-Status: 🟢 the repository owns the production Rust generator; external implementations remain literature, design references, and independent test oracles.
+Status: 🟢 the repository owns the production Rust generator; external implementations remain literature and design references; correctness is judged against the outline's own fill (`mtsdf-admission/src/ground_truth.rs`), not a native oracle.
 
 ## Literature and executable specification
 
@@ -65,7 +65,7 @@ The repository implementation follows this generation path without adopting the 
 4. Exact or bounded-error curve distance evaluation finds channel pseudo-distances and the true signed distance at pixel centers.
 5. Contour winding and overlap composition determine the sign without deleting valid geometry.
 6. The four distances map through the declared field range and quantize once to linear RGBA8.
-7. Error correction detects channel clashes that would create false median edges; every correction policy is independently tested against native `msdfgen`.
+7. Error correction detects channel clashes that would create false median edges; every correction policy was tested against native `msdfgen` during admission and is now gated by the fill-based ground truth.
 
 ## Open implementation survey
 
@@ -123,10 +123,10 @@ Item 8.6 admitted one second SIMD experiment after phase instrumentation identif
 ## Verification and optimization gates
 
 - Unit tests cover geometry, degenerate curves, edge coloring, winding, quantization, typed limits, and allocation reuse.
-- Differential integration tests compare reconstructed coverage and channel errors with pinned native `msdfgen`, including acute, overlapping, self-intersecting, counter, quadratic, cubic, and malformed cases.
+- Integration tests compare reconstructed coverage with the outline's non-zero winding fill (`mtsdf-admission` ground truth and `glyph:mtsdf-quality:check`) across acute, overlapping, self-intersecting, counter, quadratic, cubic, and malformed cases. The admission-time differential against pinned native `msdfgen` has been removed.
 - Deterministic cargo-fuzz targets exercise outline ingestion, bounded subdivision, distance evaluation, and error correction; minimized failures become stable regressions.
 - Full Inter plus representative Arabic, Devanagari, and CJK outlines must generate without panic or missing non-empty glyphs.
-- Scalar, auto-vectorized, and explicit-SIMD experiments report native/Wasm time, allocation counts, raw/optimized/gzip/Brotli bytes, and exact or bounded-error equivalence; exactly one winning Wasm kernel ships.
+- Scalar, auto-vectorized, and explicit-SIMD experiments reported native/Wasm time, allocation counts, raw/optimized/gzip/Brotli bytes, and exact or bounded-error equivalence; exactly one winning Wasm kernel ships. The allocation-evidence build that counted allocations was removed after the decision; the experiment features remain non-shipping.
 - The final baker uses the repository's generated C ABI/JSON contract and direct Wasm memory access. It adds no WASI, Embind, wasm-bindgen, or per-call marshalling allocations.
 
 The scalar production boundary satisfies that final ABI gate: the package build emits one optimized Wasm and its Rust-generated contract, while the TypeScript host validates the complete contract and writes fixed command records directly into one owned request allocation. The full artifact baker declares one generated progress callback import so long-running Worker bakes are observable; the smaller admission kernel remains zero-import. All seven native-oracle hashes survive the host boundary. The original production policy expands outline bounds onto one global 64-unit-per-em plane grid, encodes one full eight-pixel distance range, and surrounds each glyph with four padding texels. That policy remains the compatibility default and preserves its established fieldless descriptor and raster key.

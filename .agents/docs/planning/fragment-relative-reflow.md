@@ -148,7 +148,7 @@ production SIMD. Its `text-shaper.wasm` is 1,205,265 bytes with SHA-256
 `1.493 / 3.743 ms`. The paired measurement-only lane measured `0.192 / 0.226 ms`. These are an attribution checkpoint,
 not the required three-round baseline or a merge claim.
 
-The first M1 proof kept `LayoutRun` and both consumers behind test/kernel-lab compilation. Maximal adjacent
+The first M1 proof kept `LayoutRun` and both consumers behind test/kernel-lab compilation (the `kernel-lab` feature has since been removed). Maximal adjacent
 `(source_run, font_handle)` topology preserves gapless cluster ownership and contiguous glyph spans; 4,096 homogeneous
 CJK clusters remain one run even across legal breaks, paint bindings, and negative advances. The extent walker is
 `O(log R + overlapping R)` and samples font metrics once per intersecting non-hard-break run. Ordinary base-LTR,

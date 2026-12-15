@@ -284,8 +284,6 @@ entry, dated when its stable tag is pushed, and excludes CI or commit-history na
 [`MIGRATION-0.2.md`](../../../packages/glyph/MIGRATION-0.2.md) is the task-oriented path from 0.1 to 0.2; it links the
 archived rename commands and keeps deferred API work out of shipped claims.
 
-The `glyph:shaper-profile-artifact` diagnostic workflow builds with the same release shaper settings and Binaryen pass list, retaining function names in an isolated Cargo target. It requires a frozen package archive and refuses any difference in the ordered non-custom Wasm sections. Optional `--source-root <worktree>` selects the source checkout independently of the diagnostic tooling checkout, so main-based artifacts can be profiled without incorporating draft runtime changes. Its output must remain outside both checkouts' `dist` directories. The final diagnostic artifact consists of the original release sections plus the optimized candidate's name section; it never replaces `dist`. Its manifest records archive, release, diagnostic and executable-section hashes, tool versions, source root/revision/dirty state and final function-index names. Names identify optimized functions; merged and inlined work may not map to a single Rust source function.
-
 Style-boundary preflight carries the final text length already validated over its immutable committed text and mutation batch; each boundary check no longer replays mutation range/length validation. Interior boundaries still resolve mutation correspondence and classify the actual UTF-16 pair. Authored and effective style coordinates each retain numeric range checks; an effective coordinate reuses its authored counterpart’s boundary result only when equal. Distinct coordinates, features, fonts, root-style requirements and error faults retain their checks. This is private scalar evidence reuse, with no retained cache, Unicode parser, API/ABI or preparation/publication lifetime change.
 
 Paragraph preparation creates a borrowed `PlanPublication` only when its caller supplies a synchronous semantic consumer. Ordinary preparation requesting no semantic view still executes Rust preparation, validate result status/extent and adopt capacities, but retain no publication bytes or lease. Demanded summaries use the full decoder synchronously; its bytes expire at the next Wasm call and the summary reader copies owned values. Actual renderer publication and independent copies keep the same full decoder and epoch lifetime checks. The transport owns this distinction through one shared extent/capacity step; the planner controls demand from its existing measurement state.
@@ -2148,8 +2146,8 @@ so msdfgen is not the judge of correctness for the kernel. The judge is the outl
 `mtsdf-admission/src/ground_truth.rs` flattens the outline independently of the kernel, takes its non-zero winding
 fill, and compares the bilinearly filtered field with it. A glyph is defective when the median of the colour channels
 (what a shader draws) or the alpha channel is on the wrong side of 0.5 more than half a texel from the boundary of the
-fill, or when the stored true distance differs from the exact distance by more than 0.05 texel. The msdfgen comparison
-remains as a similarity report and gates nothing.
+fill, or when the stored true distance differs from the exact distance by more than 0.05 texel. The msdfgen
+similarity report has been removed; the fill comparison is the only judge.
 
 `mtsdf-core` reduces every outline to the boundary of its fill before colouring it:
 
@@ -2377,7 +2375,7 @@ Eight showcase fonts baked by `fixture:mtsdf-render:check` on one machine, one r
 | All eight              |                     881.4 |   989.1 |                  677.8 |
 
 The first column ran while two browser audits used the machine, so it is if anything too high. DotGothic16 does not
-move, and why has not been looked at. `measure-mtsdf-font`, which generates every glyph of one font natively, takes
+move, and why has not been looked at. The since-removed `measure-mtsdf-font` bin, which generated every glyph of one font natively, took
 3.84 s for Inter against 11.56 s, with the same checksum.
 
 Cost. The feature-minimal generator module is 47,855 gzip bytes (45,650 before the two bake-time changes; budget
@@ -2465,9 +2463,8 @@ checked size arithmetic and destination bounds.
 The TypeScript request compiler likewise owns one checked, monotonic allocation stream for fixed tables and variable
 payloads. Its product test pins every table, text, language, feature, and polygon range as disjoint and in bounds. Rust
 therefore borrows each individual slice with checked offset, count, alignment, and work limits, but does not compare those
-immutable slices pairwise or quadratically after the package has constructed them. Maintainers can build a deliberately
-instrumented shaper with Cargo feature `debug-validation`; tests enable the publication oracle automatically, while the
-shipping `--release --no-default-features` Wasm build does not contain it.
+immutable slices pairwise or quadratically after the package has constructed them. The publication oracle compiles
+only into tests (`cfg(test)`); the shipping `--release --no-default-features` Wasm build does not contain it.
 
 Global shaping snapshots dirty roots from the engine-owned participant set and writes every root descriptor exactly once.
 The public multi-handle product test captures those real Wasm descriptors and pins unique, stable root identities across
@@ -2616,7 +2613,7 @@ output byte-identical under `-Cpanic=immediate-abort`. Explicit `#[inline(never)
 size-neutral (+241 raw) and were rejected — the large export body is stage aggregation, not duplication.
 
 SIMD expansion follows recorded kernel-lab admission (D-245). The complete scalar/auto-vectorized/explicit comparison
-over real paragraph arrays is checked in as shaper evidence: explicit break-opportunity masks run 7.6×, bidi transition
+over real paragraph arrays is checked in as shaper evidence (`rust/shaper/evidence/kernel-lab-v0.json`, linked from D-245): explicit break-opportunity masks run 7.6×, bidi transition
 masks 4.8×, and chunk-64 advance summaries 2.2× faster than auto-vectorization, while the pack loop and the production
 policy interpreter confirm their earlier scalar and explicit choices. The mask and chunk kernels have no production
 consumer yet; they adopt alongside the 11.14 line-planner work behind `cfg(simd128)` with exact scalar-parity tests. The `<4 ms` warm-path target and stable p95 closure remain open.
@@ -2657,11 +2654,9 @@ MTSDF, and Slug records all use one byte-identical optimized shaper Wasm and the
 raster-format-specific Rust command-buffer publication. The base reports 25,515 positioned glyphs; the current publication reports 21,805
 renderable instances from the unchanged 22,000-glyph target because it omits non-rendering glyphs from GPU records.
 
-The exact [TypeScript baseline](../../../benches/fixtures/results/typescript-layout-baseline-90964be0-darwin-arm64.json)
-and current [Bitmap](../../../benches/fixtures/results/rust-layout-bitmap-0bdb9e93-darwin-arm64.json),
-[MTSDF](../../../benches/fixtures/results/rust-layout-mtsdf-0bdb9e93-darwin-arm64.json), and
-[Slug](../../../benches/fixtures/results/rust-layout-slug-0bdb9e93-darwin-arm64.json) records are authenticated by
-the benchmark fixture gate. Every comparable median is faster through Rust: Bitmap is 3.67× faster cold, 2.00× on font
+The exact TypeScript baseline (`typescript-layout-baseline-90964be0`) and Bitmap, MTSDF, and Slug records
+(`rust-layout-*-0bdb9e93`) were kept under `benches/fixtures/results/` until no code read them; they remain in git
+history. Every comparable median is faster through Rust: Bitmap is 3.67× faster cold, 2.00× on font
 size, 3.29× on width, and 2.94× on suffix edit; even the slowest technique for each case remains 3.49×, 1.82×, 3.09×,
 and 2.76× faster. This proves the migration comparison on this machine; it does not close the stricter p95-under-4-ms
 objective. Local-edit p95 remains about 6 ms and high-variance, while width p95 ranges from 4.29 to 4.75 ms across
@@ -2672,7 +2667,7 @@ Historical paragraph-scoped synchronous measure work (11.17) closed that objecti
 `column-resize` lane through `pmndrs_glyph_engine_measure_paragraph`: 1.815 ms median / 1.930 ms p95 / 3.0% RSD with
 zero patches and zero publication bytes, beside the full update's 2.996 ms median / 4.483 ms p95 / 21.7% RSD in the
 same run — the first width-change lane under the 4 ms p95 objective, recorded in the
-[measure-query record](../../../benches/fixtures/results/rust-layout-bitmap-measure-a42c976-darwin-arm64.json).
+measure-query record `rust-layout-bitmap-measure-a42c976` (removed from `benches/fixtures/results/`; in git history).
 The variance collapse followed from what that query skipped: gather, plan compile, publication packing, and renderer
 revision burn. The retained setter cutover no longer presents this cached number as end-to-end assignment performance;
 fresh Labs must include normalization, full-input encoding, and durable Rust preparation before publication.
@@ -2787,8 +2782,7 @@ advance lanes from that stream in one sequential pass, bit-identical to a cold b
 Justification distributes euclideanly in layout units — per-site quotient plus a remainder spread one unit over leading
 sites — so the fragment advance and the applied cursor adjustments agree exactly, and the compression capacity
 quantizes through the same `ratio_q16` expression the fit used to admit the line. The
-[integer-units checkpoint record](../../../benches/fixtures/results/rust-layout-bitmap-integer-units-c2e895e-darwin-arm64.json)
-pins the slice-4 artifact end-state (measure-query 1.890/2.054 ms median/p95 on a visibly hot host session; the
+integer-units checkpoint record `rust-layout-bitmap-integer-units-c2e895e` (removed; in git history) pinned the slice-4 artifact end-state (measure-query 1.890/2.054 ms median/p95 on a visibly hot host session; the
 interleaved deltas above are the comparative evidence).
 
 Corpus re-derivation statement: the packaged fixtures held byte-identical through every slice except the deliberate
@@ -3036,16 +3030,16 @@ source. E3 is preserved in full at734dae75 and `experiments/held-shared-layout-h
 source-choice state. Fresh independent Sol High owns the comparative reset and next ownership plan. No second
 executor, cache, Unicode parser or storage model is selected; parity remains open.
 
-A test-only transport child can replay the exact requests and registration bytes captured from the actual Bitmap
-package fixture through the same native engine and wire owners. It reproduces initialization, root/frame capacity,
-query receipt and publication-generation lifetimes before byte-comparing encoded results. The trace-requiring test
-is explicitly ignored in ordinary suites and executed by the named benchmark authentication workflow. It adds no
+A test-only transport child replayed the exact requests and registration bytes captured from the actual Bitmap
+package fixture through the same native engine and wire owners. It reproduced initialization, root/frame capacity,
+query receipt and publication-generation lifetimes before byte-comparing encoded results. The replay module and its
+benchmark capture and work-replay workflows have since been removed. It added no
 shipping entry, Wasm export, parser, semantic executor or storage. One-root direct entry replay excludes native
 batch processing, host buffer contents, allocation and latency claims. The
 [authentication log](../log/2026-10-20-bitmap-native-replay-authentication.md) records the fixed-source evidence and
 review corrections; product performance parity remains unresolved.
 
-The same test-only transport replay now supports a field/physical-work ledger at existing native owners. Counters include accumulated semantic masks, accepted positioned source counts, actual gather dependency reads/writes (including attempted position-only reads before fallback), prepared modes, Codec work and ordered comparison/suppression/emitted bytes. Reuse paths report count availability explicitly. No production executor or ABI is added. The [work ledger log](../log/2026-10-20-bitmap-native-work-ledger.md) owns the exact-source gates and independent corrections; native counts do not establish latency or seven-family parity.
+The same test-only transport replay supported a field/physical-work ledger at existing native owners. Counters include accumulated semantic masks, accepted positioned source counts, actual gather dependency reads/writes (including attempted position-only reads before fallback), prepared modes, Codec work and ordered comparison/suppression/emitted bytes. Reuse paths report count availability explicitly. No production executor or ABI is added. The [work ledger log](../log/2026-10-20-bitmap-native-work-ledger.md) owns the exact-source gates and independent corrections; native counts do not establish latency or seven-family parity.
 
 The frame request header uses direct checked writes rather than constructing 35 field/value tuples per setter;
 validation labels, field order and little-endian encoding are preserved. The saved bulk profile attributes 20.960 ms

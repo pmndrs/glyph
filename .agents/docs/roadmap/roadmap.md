@@ -658,7 +658,7 @@ Milestone 7 authorizes implementation of the remaining v0 rasters; it does not a
 - [x] Execute the CLI and runtime fallback from packed-package consumers, including a real browser module Worker with canonical artifact bytes.
 - [x] Record accepted architecture decisions in linked ADRs without duplicating status ownership from the decision register.
 - [x] Compile every canonical extension draft with shared references; validate complete core/bitmap artifacts and positive plus field-level MTSDF/Slug contract specimens.
-- [x] Capture a freshness-checked autoresearch baseline with campaigns explicitly disabled and guarded from accidental execution.
+- [x] Capture a freshness-checked autoresearch baseline with campaigns explicitly disabled and guarded from accidental execution. (The baseline, its schema and the band experiment fixtures were later removed as unused; the slug-baker band features remain.)
 
 ### 7.2 closure checklist
 
@@ -699,7 +699,7 @@ Exit only when MSDF is credible as the general-purpose recommendation across the
 - [x] Measure the generator host and Wasm independently under reviewed size ceilings, and provide a host-labeled cold/warm seven-case benchmark command whose hashes must pass before timings publish.
 - [x] Compare scalar, auto-vectorized, and explicit `simd128` kernels over exact quality hashes, the complete Inter pass, representative browser calls, allocation counts, and raw/optimized/gzip/Brotli size; retain one default implementation and no public toggle. Scalar remains the sole bounded-runtime kernel because it is fastest on the current Node and Chromium seven-case corpus. Explicit SIMD's 5.7% complete-Inter stress win remains checked item 8.6 evidence rather than a second packaged artifact.
 
-The [MTSDF generator admission](../planning/mtsdf-generator-admission.md) records why no published candidate is accepted unchanged. The implementation is repository-owned; native Chlumsky `msdfgen` is the independent quality oracle and does not ship in browser packages. Item 8.1 is closed with the scalar production boundary as the single default. The internal `simd128-experiment` Cargo feature remains non-shipping evidence and is not a JavaScript option, alternate package artifact, or runtime branch.
+The [MTSDF generator admission](../planning/mtsdf-generator-admission.md) records why no published candidate is accepted unchanged. The implementation is repository-owned; native Chlumsky `msdfgen` was the independent quality oracle during admission and never shipped in browser packages; it is no longer provisioned or run, and `glyph:mtsdf-quality:check` judges output against the outline's own fill. Item 8.1 is closed with the scalar production boundary as the single default. The internal `simd128-experiment` Cargo feature remains non-shipping evidence and is not a JavaScript option, alternate package artifact, or runtime branch.
 
 ### 8.2 fixed-baker checklist
 

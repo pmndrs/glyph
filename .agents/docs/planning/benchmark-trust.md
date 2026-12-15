@@ -73,13 +73,13 @@ So `rsdPercent` reads low, the median looks precise to four decimals, and the nu
 
 The rest of the surface is weaker still:
 
-| Path                                                           | Samples                   | Dispersion reported        | Gate                                                |
-| -------------------------------------------------------------- | ------------------------- | -------------------------- | --------------------------------------------------- |
-| [`runner.ts`](../../../benches/src/benchmark/runner.ts) via CI | 3, warmup 1               | median, p95                | none                                                |
-| `runtime-fallback-parity`, `source-outline-fidelity` probes    | 1, warmup 0               | none possible              | none                                                |
+| Path                                                           | Samples                                         | Dispersion reported      | Gate |
+| -------------------------------------------------------------- | ----------------------------------------------- | ------------------------ | ---- |
+| [`runner.ts`](../../../benches/src/benchmark/runner.ts) via CI | 3, warmup 1                                     | median, p95              | none |
+| `runtime-fallback-parity`, `source-outline-fidelity` probes    | 1, warmup 0                                     | none possible            | none |
 | `benchmark:presentation-performance`                           | 30 warmup + 120 measured rAF intervals per cell | mean, p50, p95, max, FPS | none |
-| retired `glyph:layout-benchmark`                               | 31, warmup 8              | median, p95, RSD           | none                                                |
-| `glyph:kernel-lab*`                                            | 101, warmup 40            | median                     | none                                                |
+| retired `glyph:layout-benchmark`                               | 31, warmup 8                                    | median, p95, RSD         | none |
+| retired `glyph:kernel-lab*`                                    | 101, warmup 40                                  | median                   | none |
 
 Three facts follow, and all three are load-bearing:
 
@@ -294,7 +294,7 @@ The failure mode is specific and worth naming: **re-run until the number you wan
 3. **Re-running to change a verdict is prohibited.** If a result is disputed, the response is more blocks, not another roll. Raising `blocks` is a legitimate, pre-declared response to insufficient resolution; re-running the same configuration until the sign flips is not.
 4. **Every committed record carries its block medians, its labs configuration, and the hardware block.** A record without the raw units cannot be re-judged later and is not evidence. This also lets `minDelta` be revisited after the fact, because resolution is derived from the stored medians rather than frozen at save time.
 
-Records are pruned when superseded. The current `fixtures/results/` directory holds `rust-layout-bitmap-*` at three different commits with no manifest saying which is current; that ambiguity is itself a way for a regression to hide.
+Records are pruned when superseded. `fixtures/results/` once held `rust-layout-bitmap-*` at three different commits with no manifest saying which was current; that ambiguity is itself a way for a regression to hide. Every record no code read has since been removed; only the Slug external render parity capture, which its capture workflow writes, remains.
 
 ## CI
 
@@ -359,7 +359,7 @@ The fixture and corpus helpers are reused where their ownership still fits. Work
 | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The package-size lane in full                                                                          | genuinely deterministic — no timer, fixed compression levels, SHA-256 identity, production defines — and already gated on-host by identity and off-host by budget. It is the one thing in the repository that already works, and labs has nothing to offer it. |
 | `benchmark:presentation-performance`, `benchmark:paragraph-stress-timing`, `probe:live-update-latency` | GPU, vsync, and frame pacing. Labs is Node-only; these cannot move and must not be deleted for failing to be statistical.                                                                                                                                      |
-| `glyph:kernel-lab-browser`                                                                             | measures Wasm SIMD under the browser's engine, which the Node sibling cannot substitute for                                                                                                                                                                    |
+| retired `glyph:kernel-lab-browser`                                                                     | retired with the kernel lab after D-245 admitted the production SIMD kernels; D-245 links its recorded evidence                                                                                                                                                |
 | Every conformance probe and scenario                                                                   | they assert correctness — hashes, pixel envelopes, exact byte equality — and are unaffected                                                                                                                                                                    |
 | The interactive lab                                                                                    | it is a human control plane, not a regression gate                                                                                                                                                                                                             |
 
