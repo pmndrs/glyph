@@ -23,12 +23,6 @@ import { PresentationControlDock } from './presentation-control-dock';
 
 type LiveTextStats = BitmapTextLiveStats | MtsdfTextLiveStats | SlugTextLiveStats;
 
-export interface ConformanceView {
-  readonly zoom: number;
-  readonly panXPercent: number;
-  readonly panYPercent: number;
-}
-
 export interface ControlsProps {
   readonly animationEnabled: boolean;
   readonly animationSpeed: number;
