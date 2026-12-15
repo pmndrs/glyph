@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import binaryen from 'binaryen';
@@ -7,21 +6,21 @@ import { bitmap, glyph } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import { loadFont } from '../../dist/loader.js';
 
-const legacyUrl = new URL('../fixtures/wasm/text-shaper-v0.wasm', import.meta.url);
-
 test('public initialization rejects incompatible modules before use and matched modules support semantic queries', async (t) => {
-  const legacy = await readFile(legacyUrl);
-  const provenance = JSON.parse(await readFile(new URL('text-shaper-v0.json', legacyUrl), 'utf8'));
-  assert.equal(createHash('sha256').update(legacy).digest('hex'), provenance.sha256);
-  assert.equal(provenance.revision, 'd7ffcbbdc5a38635604570f76395005e2d195d9a');
-  assert.equal(provenance.semanticRecordBytes, 76);
+  // An ABI 0 module: the version export is the only part a matched runtime may read before rejecting it.
+  const legacyModule = binaryen.parseText(`(module
+    (memory (export "memory") 1)
+    (func (export "pmndrs_glyph_shaper_abi_version") (result i32) (i32.const 0))
+    (func (export "pmndrs_glyph_shaper_initialize") (result i32) unreachable))`);
+  const legacy = legacyModule.emitBinary();
+  legacyModule.dispose();
   const matched = await readFile(new URL('../../dist/text-shaper.wasm', import.meta.url));
   let runtimeId = 0;
   for (const wasm of [legacy, await WebAssembly.compile(legacy)]) {
     const { glyph: isolatedGlyph } = await import(`../../dist/glyph.js?legacy-${runtimeId++}`);
     const initializing = isolatedGlyph.init({ wasm });
     assert.equal(isolatedGlyph.init({ wasm: matched }), initializing, 'callers during an attempt share it');
-    await assert.rejects(initializing, /incompatible text shaper Wasm ABI: expected 2/);
+    await assert.rejects(initializing, /incompatible text shaper Wasm ABI: expected 2, received 0/);
     assert.equal(isolatedGlyph.initialized, false);
     const retried = isolatedGlyph.init({ wasm: matched });
     assert.notEqual(retried, initializing, 'a rejected attempt is forgotten; the next call starts a new one');
