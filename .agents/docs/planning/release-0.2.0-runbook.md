@@ -15,6 +15,9 @@ run, and how to tell that it worked. Nothing here is automated beyond what `.git
 
 ## Where it starts (2026-12-02)
 
+Since then step 1 is done: the release-prep pull request merged as #330 (`0ea9451e1`), so `main` says `"version":
+"0.2.0"` and the changelog entry is still undated. Resume at step 2. The list below is the 2026-12-02 starting state.
+
 - The integration branch is merged into `main` as #325 (merge commit `c40f9c55f`). `main`'s tree equals `sil-green-90`.
 - `main` still says `"version": "0.1.0"`, so the canary published for that merge is
   `0.1.0-canary-c40f9c55-20261202` (`npm view @pmndrs/glyph dist-tags`: `latest` `0.1.0`, `canary` that version). It is

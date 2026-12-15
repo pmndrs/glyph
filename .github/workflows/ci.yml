@@ -181,7 +181,7 @@ jobs:
       - name: Build measured delivery surfaces
         run: |
           pnpm --filter @pmndrs/glyph-examples build
-          pnpm --filter @pmndrs/glyph-tres-playground build
+          pnpm --filter @pmndrs/glyph-tres-hello-world build
 
       - name: Measure package delivery sizes
         env:
@@ -262,7 +262,7 @@ jobs:
           pnpm --dir package-size-base install --frozen-lockfile
           pnpm --dir package-size-base --filter @pmndrs/glyph build
           pnpm --dir package-size-base --filter @pmndrs/glyph-examples build
-          pnpm --dir package-size-base --filter @pmndrs/glyph-tres-playground build
+          pnpm --dir package-size-base --filter @pmndrs/glyph-tres-hello-world build
           pnpm --dir package-size-base --silent --filter @pmndrs/glyph-benchmarks size > "$SIZE_REPORT_BASE_PATH"
 
       - name: Publish compact package-size report

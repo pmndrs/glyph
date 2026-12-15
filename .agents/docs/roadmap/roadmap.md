@@ -44,10 +44,11 @@ generated:
 
 ## Current held implementation wave
 
-The [retained preparation/publication decision](../planning/decisions/retained-prepare-publish.md) and
-[compact tracker](../planning/publication-frontier.md) define the current work: finish one Rust preparation pipeline,
-reuse it for synchronous queries and independent copies, then publish dirty renderer data without relayout.
-Validate each slice and the integrated candidate. Ropes remain unmerged and no release/tag/demo merge is authorized.
+The held rope wave tracked in the [publication frontier](../planning/publication-frontier.md) merged into `main`
+together with the [dense-stage layout refactor](../planning/segment-indexed-layout.md) and
+[deferred, never-stale preparation](../planning/decisions/deferred-never-stale-preparation.md) as
+#325 (`c40f9c55f`, 2 December 2026) and is the 0.2.0 integration. The current work is publishing 0.2.0 through the
+[release runbook](../planning/release-0.2.0-runbook.md); work deferred from it is targeted at 0.3.0.
 
 This is the only active execution order.
 
@@ -84,7 +85,9 @@ review, all five CI jobs and eight-block glyph Labs passed (2 faster, 0 slower, 
 - [x] Pass full CI for merged runtime checkpoint `8122d97e`, including browser/packed-consumer checks and full Labs (run 37997996053).
 - [ ] Reconcile release-wide performance against published 0.1.0 at merged main `4e25a96a`. The completed historical four-block `9022bb40` run had 53 faster, 4 slower, 47 neutral and 2 clock-confounded workloads. Current-main correctness, visual and comparison evidence remains open in the release audit. [Historical Labs report](https://github.com/pmndrs/glyph/issues/253#issuecomment-6103523441). [Release tracker](https://github.com/pmndrs/glyph/issues/253).
 - [x] Land complete merged-feature release notes (#288, main `653d7969`).
-- [ ] Prepare and validate the 0.2.0 manifest and release package after the performance cut is accepted.
+- [ ] Prepare and validate the 0.2.0 manifest and release package after the performance cut is accepted. The manifest,
+      changelog, migration guide and [release runbook](../planning/release-0.2.0-runbook.md) were prepared in #330; the
+      changelog entry is still undated.
 - [ ] Obtain explicit authorization and publish only after the release gates pass. Pushing a stable `v0.2.0` tag invokes npm publication; do not push that tag as a preparation step.
 
 Keep generated release reports in ignored output directories. Use the release tracker to record exact-head CI/Labs
@@ -305,7 +308,8 @@ Deliver:
 - headless local/CI runner importing the same scenario registry and policies;
 - Vitest scenario assertions plus a Vitexec local live-probe lane for visible, stateful, and hardware-GPU behavior, reusable through headed or remote Playwright where representative;
 - committed erasable-TypeScript probes satisfying the [no-timer, no-retry determinism and admission contract](../planning/conformance-plan.md#live-probe-determinism-contract);
-- independent package-size lane and raw result export;
+- independent package-size lane and raw result export (the browser export view was later removed in #199; headless
+  runs write the results);
 - a dedicated package-size entry for the version-pinned JS Unicode property tables used by bidi, script itemization, line breaking, and grapheme segmentation;
 - authorized Inter Regular fixture with exact URL, license, version, and SHA-256;
 - UTF-16 text corpus and HarfBuzz/HarfRust expected outputs;
@@ -988,8 +992,9 @@ Windfoil, browser-time JIT, MLIR, GPU shaping, runtime variation axes, and autom
 
 Closes the class of defect behind the displaced-record-slot corruption, in dependency order. Each step is verifiable against the gate the previous step establishes; none may regress the incremental fast path, and each carries its own A/B evidence per D-060.
 
-The publication frontier is targeted at 0.3.0. The November ASCII-anchor WIP remains held pending complete-operation
-comparisons across the seven fixed families. The 0.2.0 release has a separate parity gate against published 0.1.0.
+The held publication frontier merged with the dense-stage layout refactor in #325 (the retained rope remains in
+`engine/retained_rope.rs`); the November ASCII-anchor WIP was dropped and its path deleted. The 0.2.0 release has a separate parity gate against
+published 0.1.0.
 [#247 publication frontier](https://github.com/pmndrs/glyph/issues/247). [Publication frontier history](../planning/publication-frontier.md).
 [Retained assignment design](../planning/retained-text-assignment.md).
 

@@ -58,7 +58,7 @@ describe('independent package-size report', () => {
       'React adapter JS',
       'Vue adapter JS',
       'R3F hello-world app JS',
-      'Tres playground app JS',
+      'Tres hello-world app JS',
       'Inter font · Bitmap',
       'Inter font · MTSDF',
       'Inter font · Slug',

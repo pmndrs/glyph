@@ -13,7 +13,7 @@ import {
 } from '../src/benchmark/vite-size-bundle.ts';
 import {
   measureR3fHelloWorldProductionBundle,
-  measureTresPlaygroundProductionBundle,
+  measureTresHelloWorldProductionBundle,
 } from '../src/benchmark/production-app-size.ts';
 import {
   measurePeerExternalizedReactAdapter,
@@ -415,7 +415,7 @@ const entries: SizeEntry[] = [
   vueRuntime,
   threeTypeGpuRuntime,
   await measureR3fHelloWorldProductionBundle(fileURLToPath(new URL('../../', import.meta.url))),
-  await measureTresPlaygroundProductionBundle(fileURLToPath(new URL('../../', import.meta.url))),
+  await measureTresHelloWorldProductionBundle(fileURLToPath(new URL('../../', import.meta.url))),
   interBitmap,
   interMsdf,
   interSlug,
