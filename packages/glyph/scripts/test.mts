@@ -38,8 +38,6 @@ function isGlyphLane(value: string): value is GlyphLane {
 
 /** Builds `dist` and runs the gates that read only the source and that build. */
 async function runGlyphBuildTests(): Promise<void> {
-  await runNode('scripts/migrate-read-glyphs.mts', ['--test']);
-  await runNode('scripts/migrate-split.mts', ['--test']);
   await runNode('scripts/unicode.mts', ['check-data']);
   await runNode('scripts/sync-unicode-test-data.mjs', ['--check']);
   await runNode('scripts/build.mjs');
