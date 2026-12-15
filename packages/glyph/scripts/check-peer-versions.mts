@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "glyph:peer-check",
-  "summary": "Check published declarations, shaders and React lifecycles against minimum peers in an isolated install.",
-  "requirements": "Workspace dependencies and network access. Optional --three, --fiber, --react and --typegpu exact versions override the declared floors. --browser also requires Playwright Chromium and verifies custom WebGPURenderer rendering; add --software-gpu to render it with SwiftShader. --prebuilt reuses an existing packages/glyph/dist from this checkout instead of building it.",
+  "summary": "Check published declarations, shaders and React lifecycles against minimum peers, or the workspace's own peers, in an isolated install.",
+  "requirements": "Workspace dependencies and network access. --workspace-peers installs the peer versions this workspace develops against instead of the declared floors. Optional --three, --fiber, --react and --typegpu exact versions override either. --browser also requires Playwright Chromium and verifies custom WebGPURenderer rendering; add --software-gpu to render it with SwiftShader. --prebuilt reuses an existing packages/glyph/dist from this checkout instead of building it.",
   "writes": "Builds Glyph unless --prebuilt and creates an ignored .cache/peer-versions consumer, which is removed on exit; never changes workspace dependencies or lockfile."
 } */
 import { spawn } from 'node:child_process';
@@ -24,6 +24,7 @@ const { values } = parseArgs({
     typegpu: { type: 'string' },
     browser: { type: 'boolean', default: false },
     prebuilt: { type: 'boolean', default: false },
+    'workspace-peers': { type: 'boolean', default: false },
     'software-gpu': { type: 'boolean', default: false },
   },
 });
@@ -33,6 +34,19 @@ const versions = Object.fromEntries(
     range.split(' ')[0]?.replace(/^>=/, ''),
   ]),
 );
+// The workspace's installed peers are the versions it develops and tests against: the newest Three and the pinned
+// React Three Fiber prerelease. A peer the workspace does not install keeps its floor.
+if (values['workspace-peers']) {
+  for (const name of Object.keys(versions)) {
+    const installed = await readFile(join(source, 'node_modules', name, 'package.json'), 'utf8').catch(
+      (error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
+        throw error;
+      },
+    );
+    if (installed !== null) versions[name] = JSON.parse(installed).version;
+  }
+}
 for (const [option, name] of Object.entries({
   three: 'three',
   fiber: '@react-three/fiber',

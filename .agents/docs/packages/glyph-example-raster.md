@@ -66,7 +66,8 @@ Renderer-neutral format, schema, and Codec construction uses the public `/core` 
 
 Its optional renderer peers follow Glyph's supported floors: Three.js >=0.185.0 and TypeGPU >=0.12.10 <0.13.
 Development pins remain independent of those consumer ranges.
-Glyph's `glyph:peer-check` workflow type-checks this package in the same isolated minimum-peer consumer.
+Glyph's `glyph:peer-check` workflow type-checks this package in the same isolated consumer as Glyph, at the minimum
+peers or, with `--workspace-peers` as CI runs it, at the workspace's own.
 
 The raster format makes the proof observable by assigning each source-local glyph ID a deterministic color and drawing a framed
 em-relative diagnostic cell at the position produced by core shaping and paragraph layout. Its visual output is deliberately
