@@ -29,6 +29,8 @@ export const zeroAnchor: LayoutPoint = Object.freeze({ x: 0, y: 0 });
 interface PreparedDraw {
   offset: LayoutPoint;
   readonly span: Span;
+  /** The text's presentation revision these meshes were built at. */
+  readonly revision: number;
   readonly meshes: readonly Mesh3D[];
 }
 
@@ -37,6 +39,8 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
   #spans: readonly Span[] = [];
   #draws: readonly PreparedDraw[] = [];
   readonly #pool = new Pixi3DMeshPool();
+  /** A text changed how its records are drawn (material, pixel snapping, culling, shadows): the next frame rebuilds its draws. */
+  #presentationDirty = false;
   #disposed = false;
   constructor(
     private readonly destination?: Container3D,
@@ -48,7 +52,9 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
     const buffers = stageBuffers(this.#buffers, frame.updates);
     const placementTable = sessionPlacementTable(buffers);
     const spans = decodeSpans(frame.displayList) ?? this.#spans;
+    const presentationDirty = this.#presentationDirty;
     const changed =
+      presentationDirty ||
       spans !== this.#spans ||
       frame.updates.buffers.length !== 0 ||
       frame.updates.patches.length !== 0 ||
@@ -66,6 +72,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
         this.#assertActive();
         this.#buffers = buffers;
         this.#spans = spans;
+        if (presentationDirty) this.#presentationDirty = false;
         if (changed) this.#commitDraws(prepared);
       },
       discard: () => {
@@ -93,10 +100,13 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
     try {
       for (const span of spans) {
         const list = candidates.get(span.transform);
-        const index = list?.findIndex((draw) => reusable(draw.span, span, this.#buffers, buffers)) ?? -1;
+        const revision = span.transform.presentationRevision;
+        const index =
+          list?.findIndex((draw) => draw.revision === revision && reusable(draw.span, span, this.#buffers, buffers)) ??
+          -1;
         if (index >= 0) {
           const previous = list!.splice(index, 1)[0]!;
-          prepared.push({ span, meshes: previous.meshes, offset: previous.offset });
+          prepared.push({ span, meshes: previous.meshes, offset: previous.offset, revision });
           continue;
         }
         const meshes =
@@ -107,6 +117,7 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
                 span.start,
                 span.count,
                 span.transform.pixelSnapping,
+                span.transform.cullable,
                 this.#pool,
               )
             : createRasterMeshes(
@@ -118,10 +129,12 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
                 span.count,
                 span.transform.material,
                 span.transform.pixelSnapping,
+                span.transform.cullable,
+                span.transform.receiveShadow,
                 this.#pool,
               );
         created.push(...meshes);
-        prepared.push({ span, meshes, offset: zeroAnchor });
+        prepared.push({ span, meshes, offset: zeroAnchor, revision });
       }
     } catch (error) {
       destroyBitmapMeshes(created);
@@ -140,6 +153,11 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
           (this.destination ?? draw.span.transform).addChild(mesh);
     this.#draws = prepared;
     if (this.destination !== undefined) this.syncTransforms();
+  }
+
+  /** A text of this renderer's root changed what its draws are built from besides their records. */
+  invalidatePresentation(): void {
+    this.#presentationDirty = true;
   }
 
   syncTransforms(): void {

@@ -1,7 +1,7 @@
 /**
  * Node host for `@pixi/react` lifecycle tests. happy-dom supplies the canvas a root is keyed by. The root's
- * Application is marked initialised without a renderer, which node cannot create, and gets a stopped Ticker that a
- * test steps by hand. Tests assert lifecycle accounting, never frames.
+ * Application is marked initialised without a renderer, which node cannot create, and gets a stopped Ticker whose
+ * listeners a test counts. Tests assert lifecycle accounting, never frames.
  */
 import './pixi-react-resolve.mjs';
 
@@ -25,8 +25,7 @@ await import('@pixi/react/3d');
 extend({ View3D });
 
 /**
- * Mounts `children` under one `View3D` of a fresh root. `render` replaces them, `tick` runs one frame of the
- * Application's ticker, `settle` waits for a promise the tree suspended on, and `unmount` empties the root. With `initialised: false` the Application reports itself
+ * Mounts `children` under one `View3D` of a fresh root. `render` replaces them, `settle` waits for a promise the tree suspended on, and `unmount` empties the root. With `initialised: false` the Application reports itself
  * initialising until `initialise`, which also renders `next`.
  */
 export async function mountPixi(children, { initialised = true } = {}) {
@@ -50,7 +49,6 @@ export async function mountPixi(children, { initialised = true } = {}) {
       root.applicationState.isInitialised = true;
       return render(next);
     },
-    tick: () => act(() => ticker.update()),
     // `act` returns once React is idle, which a suspended tree is: wait for what it suspended on, inside `act`.
     settle: (pending) =>
       act(async () => {

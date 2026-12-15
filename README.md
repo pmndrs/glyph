@@ -148,15 +148,25 @@ await font.load();
 
 const text = handle.createText({ font, text: 'Hello, PixiJS 3D', style: { fontSize: 0.5, color: '#ffffff' } });
 view.root.addChild(text);
-app.ticker.add(() => glyph.shape());
 ```
 
-A text is a `Container3D`: position, rotate and parent it like any other node. Text uses PixiJS 3D's lit `Material3D` by
-default; `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an unlit
-`FlatMaterial`. Shader math is Glyph's TypeGPU library resolved at build time to WGSL and GLSL, so this entry has no
-TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps every baked atlas page resident and
-draws untrimmed quads, decorations do not take the text material's shader bits, and overlapping texts follow PixiJS
-3D's own sort.
+A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
+next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker or
+your own loop calls it. (A change made while a render is under way, as from an `onRender` callback, is drawn by the one
+after it, and so is a ticker callback's change under a renderer initialised before this entry was imported.) Text uses
+PixiJS 3D's lit `Material3D` by default, so scene lights light it and other meshes shadow it (`receiveShadow: false`
+opts a text out); `Pixi3DTextMaterial` appends shader bits and may supply a factory for another material, such as an
+unlit `FlatMaterial`. `text.material` and `text.pixelSnapping` can change after creation. PixiJS 3D culls text outside
+the camera's view: a material whose vertex code moves glyphs states how far with `boundsPadding` (without it that text
+is never culled), and `cullable: false` opts a text out. Shader math is Glyph's TypeGPU library resolved at build time
+to WGSL and GLSL, so this entry has no TypeGPU runtime dependency. Known differences from the Three renderer: MSDF keeps
+every baked atlas page resident and draws untrimmed quads, decorations do not take the text material's shader bits, and
+overlapping texts follow PixiJS 3D's own sort.
+
+This entry is experimental. It does not yet have, from the Three renderer:
+
+- shadows cast by text: PixiJS 3D 0.1 leaves blended meshes out of its shadow pass;
+- `TextGroup` and batched draws: each text draws on its own, because PixiJS 3D orders transparent draws by distance alone.
 
 The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
 scripts, editing and a per-glyph shader bit on both backends.
@@ -179,8 +189,8 @@ extend({ View3D });
 </pixiView3D>;
 ```
 
-`Text` suspends until its font has loaded and shapes on the Application's ticker ahead of each render. Text options are
-props; every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
+`Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
+every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
 through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
 failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
 
@@ -298,6 +308,7 @@ Glyph is pre-release and its features may change with time. **✅ Stable** is th
 | CJK                                  | 🟡 Partial      | Horizontal shaping and layout. Large-coverage paging and vertical writing are future work.                          |
 | Direct TypeGPU rendering and shaders | 🧪 Experimental | Bitmap, MSDF, and Slug in caller-owned WebGPU render passes, plus standalone shader exports.                        |
 | TypeGPU shaders in Three.js          | 🧪 Experimental | WebGPU and WebGL2 adapters. Full visual parity with the native TSL path is not yet established.                     |
+| PixiJS 3D                            | 🧪 Experimental | Bitmap, MSDF, and Slug on WebGPU and WebGL2 for `@pixi/3d` 0.1. No shadow casting or `TextGroup` batching.          |
 
 ## Roadmap
 

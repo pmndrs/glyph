@@ -85,7 +85,9 @@ undo stay with your application.
 
 - Invalid input throws `GlyphInputError` from the call that gave it. The previous value stays.
 - A failure found while rendering is thrown from the render: `renderer.render()` in Three, React and Vue, `draw()` in
-  TypeGPU, `glyph.shape()` in PixiJS 3D. The failed text draws nothing until its input changes.
+  TypeGPU. PixiJS 3D reports it as an uncaught error (the window's `error` event) and keeps rendering, because a throw
+  would end PixiJS's ticker; an explicit `glyph.shape()` throws it to its caller. The failed text draws nothing until
+  its input changes.
 - In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react`. In Vue, use `onErrorCaptured`.
 
 ```ts
@@ -140,7 +142,8 @@ WebGPU and WebGL2.
 
 - `@pmndrs/glyph/typegpu` draws text in a render pass that you own. It is experimental.
 - `@pmndrs/glyph/three/typegpu` is a `ThreeConfig` whose shaders are TypeGPU, not TSL. It is experimental.
-- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d).
+- `@pmndrs/glyph/pixi3d` draws text as `Container3D` nodes in [PixiJS 3D](https://github.com/pixijs/3d). It is
+  experimental: text receives shadows but casts none, and each text draws on its own.
 
 The [repository README](https://github.com/pmndrs/glyph#readme) has a full example for each renderer.
 The [TypeGPU feature tour](https://github.com/pmndrs/glyph/blob/main/apps/typegpu-feature-tour/README.md) and the

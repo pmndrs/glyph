@@ -1,6 +1,6 @@
 // Real-device proof for `@pmndrs/glyph/pixi3d`: the same scenes through PixiJS 3D (WebGPU or WebGL2, from `?backend=`)
 // and through Glyph's Three renderer on WebGPU, at the same camera, read back as pixels.
-import { Container3D, FlatMaterial, View3D } from '@pixi/3d';
+import { Container3D, CubeGeometry, DirectionalLight, FlatMaterial, Material3D, Mesh3D, View3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, slug, type FontFace } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
@@ -15,7 +15,7 @@ import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
 import msdfManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
-import type { Pixi3DBackend, Pixi3DParityProof } from './pixi3d-parity-contract';
+import type { Pixi3DBackend, Pixi3DParityCheck, Pixi3DParityCost, Pixi3DParityProof } from './pixi3d-parity-contract';
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
 import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
@@ -55,7 +55,71 @@ interface Scene {
 }
 
 const backend: Pixi3DBackend = new URLSearchParams(location.search).get('backend') === 'webgl' ? 'webgl' : 'webgpu';
+const drawCalls = countDrawCalls();
 window.pixi3dParity = start();
+
+/**
+ * Counts GPU draw calls from here on. A WebGPU render bundle's draws are counted each time the bundle is executed,
+ * and a WebGL multi-draw is one call.
+ */
+function countDrawCalls(): { count: number } {
+  const calls = { count: 0 };
+  const counted = <Target extends object>(
+    target: Target | undefined,
+    names: readonly string[],
+    add: (owner: object) => void,
+  ) => {
+    if (target === undefined) return;
+    for (const name of names) {
+      const original = (target as Record<string, unknown>)[name];
+      if (typeof original !== 'function') continue;
+      (target as Record<string, unknown>)[name] = function (this: object, ...values: unknown[]): unknown {
+        add(this);
+        return (original as (...values: unknown[]) => unknown).apply(this, values);
+      };
+    }
+  };
+  const gpuDraws = ['draw', 'drawIndexed', 'drawIndirect', 'drawIndexedIndirect'];
+  if (typeof GPURenderPassEncoder !== 'undefined') {
+    counted(GPURenderPassEncoder.prototype, gpuDraws, () => void (calls.count += 1));
+    const recorded = new WeakMap<object, number>();
+    counted(GPURenderBundleEncoder.prototype, gpuDraws, (encoder) =>
+      recorded.set(encoder, (recorded.get(encoder) ?? 0) + 1),
+    );
+    const finish = GPURenderBundleEncoder.prototype.finish;
+    GPURenderBundleEncoder.prototype.finish = function (this: GPURenderBundleEncoder, descriptor) {
+      const bundle = finish.call(this, descriptor);
+      recorded.set(bundle, recorded.get(this) ?? 0);
+      return bundle;
+    };
+    const execute = GPURenderPassEncoder.prototype.executeBundles;
+    GPURenderPassEncoder.prototype.executeBundles = function (this: GPURenderPassEncoder, bundles) {
+      for (const bundle of bundles) calls.count += recorded.get(bundle) ?? 0;
+      execute.call(this, bundles);
+    };
+  }
+  const glDraws = ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements'];
+  counted(WebGL2RenderingContext.prototype, glDraws, () => void (calls.count += 1));
+  const getExtension = WebGL2RenderingContext.prototype.getExtension;
+  const wrapped = new WeakSet<object>();
+  WebGL2RenderingContext.prototype.getExtension = function (this: WebGL2RenderingContext, name: string): unknown {
+    const extension = (getExtension as (this: WebGL2RenderingContext, name: string) => unknown).call(this, name) as
+      | object
+      | null;
+    if (extension !== null && name === 'WEBGL_multi_draw' && !wrapped.has(extension)) {
+      wrapped.add(extension);
+      const multiDraws = [
+        'multiDrawArraysWEBGL',
+        'multiDrawElementsWEBGL',
+        'multiDrawArraysInstancedWEBGL',
+        'multiDrawElementsInstancedWEBGL',
+      ];
+      counted(Object.getPrototypeOf(extension) as object, multiDraws, () => void (calls.count += 1));
+    }
+    return extension;
+  } as typeof getExtension;
+  return calls;
+}
 
 const SAMPLE = 'Glyph Ag fj Wy @%';
 const DEVANAGARI = 'नमस्ते दुनिया, हिन्दी क्षत्रिय';
@@ -392,7 +456,10 @@ async function start(): Promise<Pixi3DParityProof> {
     return { root, sheet };
   }
 
-  /** Draws one frame and reads the canvas back in the same task, before the swap chain can present it. */
+  /**
+   * Draws one frame and reads the canvas back in the same task, before the swap chain can present it. No scene calls
+   * `glyph.shape()` for PixiJS 3D: the render publishes what the task changed.
+   */
   function pixiFrame(): Uint8Array {
     app.render();
     const surface = new OffscreenCanvas(WIDTH, HEIGHT);
@@ -425,12 +492,10 @@ async function start(): Promise<Pixi3DParityProof> {
     };
     try {
       mount(scene.items.slice(0, scene.grownFrom));
-      glyph.shape();
       pixiFrame();
       if (scene.grownFrom !== undefined) {
         for (let from = scene.grownFrom; from < scene.items.length; from += 16) {
           mount(scene.items.slice(from, from + 16));
-          glyph.shape();
           pixiFrame();
         }
       }
@@ -439,32 +504,307 @@ async function start(): Promise<Pixi3DParityProof> {
           for (const [index, item] of scene.items.entries()) {
             texts[index]!.text = item.text.slice(0, Math.ceil((item.text.length * step) / 6));
           }
-          glyph.shape();
           pixiFrame();
         }
       }
       if (scene.edited === true) {
         for (const [index, item] of scene.items.entries()) texts[index]!.text = item.text;
-        glyph.shape();
       }
       if (scene.widenedFrom !== undefined) {
         for (const [index, item] of scene.items.entries()) {
           texts[index]!.constraints = { width: { mode: 'at-most', size: item.width! } };
         }
-        glyph.shape();
       }
+      const pixels = pixiFrame();
       const meshes = texts.reduce((count, text) => count + text.children.length, 0);
-      return { pixels: pixiFrame(), meshes };
+      return { pixels, meshes };
     } finally {
       for (const text of texts) text.dispose();
       root.destroy({ children: true });
-      glyph.shape();
+      // The next scene's first frame publishes the disposal with its own texts.
     }
   }
+
+  /** Resolves once the GPU has finished everything submitted so far. */
+  async function gpuDone(): Promise<void> {
+    const pixi = app.renderer as unknown as {
+      gpu?: { device: GPUDevice };
+      gl?: WebGL2RenderingContext;
+    };
+    if (pixi.gpu !== undefined) await pixi.gpu.device.queue.onSubmittedWorkDone();
+    else pixi.gl?.finish();
+  }
+
+  async function costPixi(scene: Scene, frames: number, offscreen: boolean): Promise<Pixi3DParityCost> {
+    const { root, sheet } = pixiPage(scene);
+    const texts: Pixi3DText[] = [];
+    try {
+      for (const item of scene.items) {
+        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const text = handle.createText({ ...textOptions(scene, item), material: unlit } as Parameters<
+          typeof handle.createText
+        >[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        texts.push(text);
+      }
+      if (offscreen) view.camera.position.x += WIDTH * 4;
+      // Warm: publication, pipelines and uploads belong to the first frames, not to a steady one.
+      for (let frame = 0; frame < 8; frame += 1) app.render();
+      await gpuDone();
+      const before = drawCalls.count;
+      app.render();
+      const draws = drawCalls.count - before;
+      const times: number[] = [];
+      for (let frame = 0; frame < frames; frame += 1) {
+        const started = performance.now();
+        app.render();
+        await gpuDone();
+        times.push(performance.now() - started);
+      }
+      times.sort((left, right) => left - right);
+      const meshes = texts.reduce((count, text) => count + text.children.length, 0);
+      return { texts: texts.length, meshes, draws, frameMs: times[times.length >> 1]! };
+    } finally {
+      for (const text of texts) text.dispose();
+      root.destroy({ children: true });
+      app.render();
+    }
+  }
+
+  const litPixels = (pixels: Uint8Array): number => {
+    let lit = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      if (Math.max(pixels[offset]!, pixels[offset + 1]!, pixels[offset + 2]!) > 0) lit += 1;
+    }
+    return lit;
+  };
+  const differingPixels = (left: Uint8Array, right: Uint8Array): number => {
+    let differing = 0;
+    for (let offset = 0; offset < left.length; offset += 4) {
+      if (
+        left[offset] !== right[offset] ||
+        left[offset + 1] !== right[offset + 1] ||
+        left[offset + 2] !== right[offset + 2]
+      )
+        differing += 1;
+    }
+    return differing;
+  };
+
+  /**
+   * PixiJS 3D culls a text's draws by the bounds Glyph states. With the camera moved so texts cross every edge of the
+   * view, a culled frame must equal the frame of the same view with culling off, pixel for pixel: culling may only
+   * ever drop a draw that lights nothing.
+   */
+  function cullingCheck(): Pixi3DParityCheck {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const judge = (label: string, mount: (sheet: Container3D) => Pixi3DText[], scene: Scene): void => {
+      const { root, sheet } = pixiPage(scene);
+      const texts = mount(sheet);
+      const home = view.camera.position.clone();
+      // What is judged is culling, so the frame that first draws the scene is not one of the judged frames: on WebGPU,
+      // PixiJS 3D 0.1.0 shows the previous frame again in the frame that first grows a view past its largest mesh count.
+      pixiFrame();
+      try {
+        let lit = 0;
+        let differing = 0;
+        const shifts = [
+          [0, 0],
+          [0.47, 0],
+          [-0.47, 0],
+          [0, 0.47],
+          [0, -0.47],
+          [0.83, 0.83],
+          [-0.83, -0.83],
+        ] as const;
+        for (const [x, y] of shifts) {
+          view.camera.position.set(home.x + x * WIDTH, home.y + y * HEIGHT, home.z);
+          view.cull = 'gpu';
+          const culled = pixiFrame();
+          view.cull = 'off';
+          const unculled = pixiFrame();
+          lit += litPixels(unculled);
+          differing += differingPixels(culled, unculled);
+        }
+        facts.push(
+          `${label}: ${String(lit)} lit pixels over ${String(shifts.length)} cameras, ${String(differing)} differ when culled`,
+        );
+        if (lit < 1000) failures.push(`${label}: only ${String(lit)} pixels lit, so the check saw no text`);
+        if (differing !== 0) failures.push(`${label}: culling changed ${String(differing)} pixels`);
+      } finally {
+        view.cull = 'gpu';
+        view.camera.position.copyFrom(home);
+        for (const text of texts) text.dispose();
+        root.destroy({ children: true });
+      }
+    };
+    const mountScene = (scene: Scene, options: { material?: Pixi3DTextMaterial }) => (sheet: Container3D) =>
+      scene.items.map((item) => {
+        const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+        const text = handle.createText({
+          ...textOptions(scene, item),
+          material: options.material ?? unlit,
+        } as Parameters<typeof handle.createText>[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        return text;
+      });
+    for (const name of [
+      'bitmap-labels',
+      'snapped-bitmap',
+      'msdf-labels',
+      'msdf-effects',
+      'msdf-persp',
+      'slug-labels',
+      'slug-sizes',
+      'slug-persp',
+    ]) {
+      judge(name, mountScene(scenes[name]!, {}), scenes[name]!);
+    }
+    // A caller's vertex code carries every glyph 300 px from the quad Glyph placed: half the labels start outside the
+    // view and are drawn inside it. Undeclared, the draws are never culled; declared, they are culled by the padded box.
+    const carry = 300;
+    const carried = (boundsPadding?: number): Pixi3DTextMaterial =>
+      new Pixi3DTextMaterial({
+        shared: true,
+        extraBits: [
+          {
+            name: 'pixi3d-parity:carry',
+            gpu: { vertex: { beforeTransform: `position.x += ${String(carry)}.0;` } },
+            gl: { vertex: { beforeTransform: `position.x += ${String(carry)}.0;` } },
+          },
+        ],
+        ...(boundsPadding === undefined ? {} : { boundsPadding }),
+        create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
+      });
+    const shifted = (scene: Scene): Scene => ({
+      ...scene,
+      items: scene.items.map((item) => ({ ...item, x: item.x - carry })),
+    });
+    for (const technique of ['bitmap', 'msdf', 'slug'] as const) {
+      const scene = shifted(scenes[`${technique}-labels`]!);
+      judge(`${technique}-labels carried by a caller bit`, mountScene(scene, { material: carried() }), scene);
+      judge(
+        `${technique}-labels carried, boundsPadding ${String(carry)}`,
+        mountScene(scene, { material: carried(carry) }),
+        scene,
+      );
+    }
+    return { facts, failures };
+  }
+
+  /** Mean of the brightest channel over the pixels a frame lights, and how many it lights. */
+  const brightness = (pixels: Uint8Array): { lit: number; mean: number } => {
+    let lit = 0;
+    let sum = 0;
+    for (let offset = 0; offset < pixels.length; offset += 4) {
+      const value = Math.max(pixels[offset]!, pixels[offset + 1]!, pixels[offset + 2]!);
+      if (value === 0) continue;
+      lit += 1;
+      sum += value;
+    }
+    return { lit, mean: lit === 0 ? 0 : sum / lit };
+  };
+
+  /**
+   * The package's default material is PixiJS 3D's lit PBR one. A light that shines onto the face of a text lights it
+   * and one behind it does not, and a mesh between the light and the text shadows it unless the text opts out.
+   */
+  function lightingCheck(): Pixi3DParityCheck {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    for (const technique of ['bitmap', 'msdf', 'slug'] as const) {
+      const scene = scenes[`${technique}-paragraph`]!;
+      const { root, sheet } = pixiPage(scene);
+      // A directional light shines along its local -Z: unrotated, straight onto the page the camera reads.
+      const light = new DirectionalLight({ intensity: 3, castShadow: true });
+      root.addChild(light);
+      const texts = scene.items.map((item) => {
+        const text = pixiHandle.createText(textOptions(scene, item) as Parameters<typeof pixiHandle.createText>[0]);
+        text.position.set(item.x, -item.y, 0);
+        sheet.addChild(text);
+        return text;
+      });
+      // Behind the camera, on the path of the oblique light below to every text of the page.
+      const slab = new Mesh3D({
+        geometry: new CubeGeometry({ width: WIDTH * 2, height: HEIGHT * 2, depth: 10 }),
+        material: new Material3D(),
+      });
+      slab.position.set(WIDTH / 2 + 600, -HEIGHT / 2, 600);
+      try {
+        pixiFrame();
+        const towards = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI, 0);
+        const behind = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI / 4, 0);
+        const oblique = brightness(pixiFrame());
+        root.addChild(slab);
+        pixiFrame();
+        const shadowed = brightness(pixiFrame());
+        for (const text of texts) text.receiveShadow = false;
+        pixiFrame();
+        const exempt = brightness(pixiFrame());
+        const total = ({ lit, mean }: { lit: number; mean: number }): number => Math.round(lit * mean);
+        facts.push(
+          `${technique}: lit from the front ${towards.mean.toFixed(1)} over ${String(towards.lit)} px, from behind ${behind.mean.toFixed(1)} over ${String(behind.lit)} px, obliquely ${oblique.mean.toFixed(1)} over ${String(oblique.lit)} px; under a shadow ${shadowed.mean.toFixed(1)} over ${String(shadowed.lit)} px, with receiveShadow off ${exempt.mean.toFixed(1)} over ${String(exempt.lit)} px`,
+        );
+        if (towards.lit < 1000 || towards.mean < 64)
+          failures.push(`${technique}: a light on the face of the text does not light it`);
+        if (total(behind) * 4 > total(towards)) failures.push(`${technique}: a light behind the text lights its face`);
+        if (total(oblique) * 4 < total(towards))
+          failures.push(`${technique}: an oblique light does not light the text`);
+        if (total(shadowed) * 4 > total(oblique))
+          failures.push(`${technique}: a mesh in the light's path does not shadow the text`);
+        if (total(exempt) * 2 < total(oblique))
+          failures.push(`${technique}: receiveShadow: false still shadows the text`);
+        // A lone character draws from a native material row on the shared quad, not from the paragraph's vertices.
+        for (const text of texts) text.visible = false;
+        root.removeChild(slab);
+        const lone = pixiHandle.createText({
+          font: fontOf(scene, scene.items[0]!),
+          text: 'W',
+          style: { fontSize: 96 },
+        });
+        lone.position.set(WIDTH / 2, -HEIGHT / 2, 0);
+        sheet.addChild(lone);
+        texts.push(lone);
+        light.rotation.set(0, 0, 0);
+        pixiFrame();
+        const loneFront = brightness(pixiFrame());
+        light.rotation.set(0, Math.PI, 0);
+        const loneBehind = brightness(pixiFrame());
+        facts.push(
+          `${technique}: a lone character lit from the front ${loneFront.mean.toFixed(1)} over ${String(loneFront.lit)} px, from behind ${loneBehind.mean.toFixed(1)} over ${String(loneBehind.lit)} px`,
+        );
+        if (loneFront.lit < 200 || loneFront.mean < 64 || total(loneBehind) * 4 > total(loneFront))
+          failures.push(`${technique}: a lone character is not lit from its front alone`);
+      } finally {
+        for (const text of texts) text.dispose();
+        slab.destroy();
+        root.destroy({ children: true });
+      }
+    }
+    return { facts, failures };
+  }
+
+  const checks: Readonly<Record<string, () => Pixi3DParityCheck>> = { culling: cullingCheck, lighting: lightingCheck };
 
   return {
     backend,
     scenes: Object.keys(scenes),
+    checks: Object.keys(checks),
+    async check(name) {
+      const check = checks[name];
+      if (check === undefined) throw new Error(`unknown check ${name}`);
+      return check();
+    },
+    async cost(name, frames, offscreen) {
+      const scene = scenes[name];
+      if (scene === undefined) throw new Error(`unknown scene ${name}`);
+      return costPixi(scene, frames, offscreen);
+    },
     async capture(name) {
       const scene = scenes[name];
       if (scene === undefined) throw new Error(`unknown scene ${name}`);

@@ -6,6 +6,7 @@ import { slug } from '../raster/slug.js';
 
 import { Pixi3DSchema, type Pixi3DRootBoundary } from './internal/bindings.js';
 import { pixi3dCodecDescriptor } from './internal/codec.js';
+import { requestPublication } from './internal/publication.js';
 import { Pixi3DRenderer } from './internal/renderer.js';
 import { resolveRasterResource } from './internal/resource.js';
 import { RenderFailures } from '../render-failures.js';
@@ -81,9 +82,15 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
         const services = context.services;
         const extension: Pixi3DRootExtension = {
           createText<Selection extends Pixi3DFontSelection>(options: Pixi3DTextOptions<Selection>) {
-            const text: Pixi3DText<Selection> = new Pixi3DText(fonts, services, options, () => {
-              texts.delete(text);
-            });
+            const text: Pixi3DText<Selection> = new Pixi3DText(
+              fonts,
+              services,
+              options,
+              () => {
+                texts.delete(text);
+              },
+              () => renderer.invalidatePresentation(),
+            );
             texts.add(text);
             return text;
           },
@@ -102,8 +109,11 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
               for (const text of texts) text.preparePublication(failures);
             },
             unchanged: accept,
-            // `glyph.shape()` is this integration's render entry: after the root accepted, it throws a refusal once.
-            // An unchanged root defers it to its next accepted publication, as a throw there would reject the root.
+            // A setter, a new text or a disposal left this root dirty: publish it without the caller's `glyph.shape()`.
+            invalidated: requestPublication,
+            // After the root accepted, the publication throws a refusal once: to the caller of an explicit
+            // `glyph.shape()`, or uncaught from the automatic one. An unchanged root defers it to its next accepted
+            // publication, as a throw there would reject the root.
             accepted: () => {
               accept();
               failures.throwFound();

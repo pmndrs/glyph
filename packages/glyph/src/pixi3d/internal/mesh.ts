@@ -74,6 +74,12 @@ interface PageDraw {
   /** The ordered bits for a recipe's extension bits, raster bits around them. */
   bits(extraBits: readonly ShaderBit[]): ShaderBit[];
   configure?(material: BaseMaterial3D): void;
+  /**
+   * Slug widens each quad on screen by its antialiasing fringe, a margin of screen pixels no object-space bound holds
+   * for every camera. As in the Three renderer, each quad's bound is padded by its own larger extent, which covers the
+   * fringe whenever the glyph spans at least one screen pixel.
+   */
+  readonly screenFringe?: boolean;
 }
 
 export function createRasterMeshes(
@@ -85,6 +91,8 @@ export function createRasterMeshes(
   recordCount: number,
   material: Pixi3DTextMaterial | undefined,
   pixelSnapping: boolean,
+  cullable: boolean,
+  receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D[] {
   if (placementTable.scalarType !== 'f32' || placementTable.vectorWidth !== 2) {
@@ -107,7 +115,8 @@ export function createRasterMeshes(
   }
   const meshes: Mesh3D[] = [];
   try {
-    for (const [draw, records] of pages) meshes.push(realizePage(draw, records, material, pool));
+    for (const [draw, records] of pages)
+      meshes.push(realizePage(draw, records, material, cullable, receiveShadow, pool));
     return meshes;
   } catch (error) {
     destroyBitmapMeshes(meshes);
@@ -319,6 +328,7 @@ function slugPage(page: Pixi3DSlugResource): PageDraw {
     draw = {
       format: 'pmndrs.slug',
       scope: page,
+      screenFringe: true,
       textures: { glyphSlugHeaders: page.headers, glyphSlugBandCurves: page.bandCurves },
       bits: (extraBits) => {
         const { setup, coverage } = createGlyphSlugBits(page);
@@ -330,6 +340,41 @@ function slugPage(page: Pixi3DSlugResource): PageDraw {
   return draw;
 }
 
+/** Whether a bit runs vertex code, and so may move a vertex off the quad its record places. */
+function placesVertices(bit: ShaderBit): boolean {
+  const stages = [bit.gpu?.vertex, bit.gl?.vertex];
+  return stages.some((stage) => stage !== undefined && Object.values(stage).some((code) => code !== undefined));
+}
+
+/**
+ * How far past its records' quads a draw may put ink, or `undefined` for a draw PixiJS 3D must never cull: a text
+ * created with `cullable: false`, or a material with vertex code Glyph did not write and no declared `boundsPadding`.
+ * Bitmap and MSDF ink never leaves its quad (pixel snapping rounds a projected corner to the nearest pixel edge, which
+ * never brings a quad lying outside a frustum plane inside it), so their own bits need no padding.
+ */
+function cullPadding(
+  material: BaseMaterial3D,
+  glyphBits: readonly ShaderBit[],
+  extension: Pixi3DTextMaterial | undefined,
+  cullable: boolean,
+): number | undefined {
+  if (!cullable) return undefined;
+  if (extension?.boundsPadding !== undefined) return extension.boundsPadding;
+  return material.extraBits.some((bit) => !glyphBits.includes(bit) && placesVertices(bit)) ? undefined : 0;
+}
+
+/** The box PixiJS 3D culls a draw by: every quad, each grown by its screen fringe, then by the material's padding. */
+function cullBounds(records: readonly GlyphRecord[], screenFringe: boolean, padding: number): Box {
+  const box = new Box();
+  for (const { quad } of records) {
+    const fringe = screenFringe ? Math.max(quad[2], quad[3]) : 0;
+    expandQuad(box, [quad[0] - fringe, quad[1] - fringe, quad[2] + 2 * fringe, quad[3] + 2 * fringe]);
+  }
+  box.min.set(box.min.x - padding, box.min.y - padding, -padding);
+  box.max.set(box.max.x + padding, box.max.y + padding, padding);
+  return box;
+}
+
 /**
  * One mesh for the records of one page. A lone first record of its span becomes a native material row on the shared
  * canonical quad when the recipe allows it; anything else gets expanded per-vertex attributes.
@@ -338,6 +383,8 @@ function realizePage(
   draw: PageDraw,
   records: readonly GlyphRecord[],
   extension: Pixi3DTextMaterial | undefined,
+  cullable: boolean,
+  receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D {
   const extraBits = extension?.extraBits ?? [];
@@ -358,15 +405,47 @@ function realizePage(
       records[0]!.fields,
       bounds,
       () => material(draw.bits(extraBits).map(nativeGlyphBit)),
+      receiveShadow,
       pool,
     );
   }
-  const geometry = expandedGeometry(records, bounds);
-  return createMesh(
-    geometry,
-    () => pool.material(draw.scope, extension, draw.format, () => material(draw.bits(extraBits))),
-    pool,
-  );
+  const bits = draw.bits(extraBits);
+  const leased = pool.material(draw.scope, extension, draw.format, () => material(bits));
+  try {
+    const padding = cullPadding(
+      leased,
+      bits.filter((bit) => !extraBits.includes(bit)),
+      extension,
+      cullable,
+    );
+    const exact = padding === 0 && draw.screenFringe !== true;
+    const culled = exact
+      ? bounds
+      : padding === undefined
+        ? new Box()
+        : cullBounds(records, draw.screenFringe === true, padding);
+    const mesh = new Mesh3D({
+      geometry: pool.geometry(expandedGeometry(records, culled)),
+      material: leased,
+      castShadow: false,
+      receiveShadow,
+    });
+    if (!exact) measureBy(mesh, bounds);
+    pool.own(mesh);
+    return mesh;
+  } catch (error) {
+    pool.releaseMaterial(leased);
+    throw error;
+  }
+}
+
+/**
+ * Keeps a mesh's measured bounds and picking on the quads it draws when its geometry's bounds, which PixiJS 3D culls
+ * by, are padded or left empty.
+ */
+function measureBy(mesh: Mesh3D, bounds: Box): void {
+  mesh.boundsVolume = bounds;
+  mesh.hitVolume = bounds;
 }
 
 const CORNERS = [
@@ -375,6 +454,14 @@ const CORNERS = [
   [1, 1],
   [0, 1],
 ] as const;
+
+/**
+ * The two triangles of a quad whose four vertices follow `CORNERS`. Every format negates y, so the corners run
+ * clockwise seen from +z, and the triangles are wound against them: counter-clockwise, which PixiJS 3D takes as the
+ * front face. A lit material's normal (+z with no normal attribute, flipped for a back face) then faces the reader,
+ * and a single-sided material shows the text from its front.
+ */
+export const quadIndices = (base: number): readonly number[] => [base, base + 2, base + 1, base, base + 3, base + 2];
 
 /** Four vertices per record, each repeating the record's fields, plus the unit corner, its UV and the effect seed. */
 function expandedGeometry(records: readonly GlyphRecord[], bounds3D: Box): Geometry3D {
@@ -398,7 +485,7 @@ function expandedGeometry(records: readonly GlyphRecord[], bounds3D: Box): Geome
       for (const [field, column] of columns.entries())
         column.data.set(record.fields[field]!.value, vertex * column.width);
     }
-    indices.set([base, base + 1, base + 2, base, base + 2, base + 3], glyph * 6);
+    indices.set(quadIndices(base), glyph * 6);
   }
   const attributes: Record<string, ReturnType<typeof attribute>> = {
     aPosition: attribute(positions, 'float32x3', 'position'),
@@ -532,6 +619,7 @@ export function createDecorationMeshes(
   recordIndex: number,
   recordCount: number,
   pixelSnapping: boolean,
+  cullable: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D[] {
   const rect = codecBuffer(bindings, retained, decorationSchema.buffers.rect.id, 'f32', 4, 'decoration rect');
@@ -559,11 +647,12 @@ export function createDecorationMeshes(
       }
     }
     const base = i * 4;
-    indices.set([base, base + 1, base + 2, base, base + 2, base + 3], i * 6);
+    indices.set(quadIndices(base), i * 6);
     expandQuad(bounds3D, box);
   }
   const geometry = new Geometry3D({
-    bounds3D,
+    // A decoration is drawn exactly on its rectangle, snapped or not.
+    bounds3D: cullable ? bounds3D : new Box(),
     indices,
     attributes: {
       aPosition: attribute(positions, 'float32x3', 'decoration-position'),
@@ -571,28 +660,28 @@ export function createDecorationMeshes(
       ...(snaps === undefined ? {} : { aGlyphDecorationSnap: attribute(snaps, 'float32x4', 'decoration-snap') }),
     },
   });
-  return [
-    createMesh(
-      geometry,
-      () =>
-        pool.material(
-          pixelSnapping ? snappedDecorationMaterialScope : decorationMaterialScope,
-          undefined,
-          'pmndrs.bitmap',
-          () => {
-            const material = new FlatMaterial({
-              alphaMode: 'blend',
-              doubleSided: true,
-              fog: false,
-              extraBits: pixelSnapping ? [glyphDecorationBit, glyphDecorationPixelSnapBit] : [glyphDecorationBit],
-            });
-            // Decoration paint is linear like glyph paint, and the default text material encodes linear light for
-            // display; FlatMaterial's own default (`'display'`) would write the linear value unencoded, too dark.
-            material.colorSpace = 'linear';
-            return material;
-          },
-        ),
-      pool,
-    ),
-  ];
+  const mesh = createMesh(
+    geometry,
+    () =>
+      pool.material(
+        pixelSnapping ? snappedDecorationMaterialScope : decorationMaterialScope,
+        undefined,
+        'pmndrs.bitmap',
+        () => {
+          const material = new FlatMaterial({
+            alphaMode: 'blend',
+            doubleSided: true,
+            fog: false,
+            extraBits: pixelSnapping ? [glyphDecorationBit, glyphDecorationPixelSnapBit] : [glyphDecorationBit],
+          });
+          // Decoration paint is linear like glyph paint, and the default text material encodes linear light for
+          // display; FlatMaterial's own default (`'display'`) would write the linear value unencoded, too dark.
+          material.colorSpace = 'linear';
+          return material;
+        },
+      ),
+    pool,
+  );
+  if (!cullable) measureBy(mesh, bounds3D);
+  return [mesh];
 }

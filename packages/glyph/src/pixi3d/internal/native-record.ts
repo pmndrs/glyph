@@ -124,6 +124,7 @@ export function createNativeGlyphMesh(
   fields: readonly NativeGlyphField[],
   bounds: Box,
   create: () => BaseMaterial3D,
+  receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D {
   // PixiJS 3D 0.1.0 sizes the material row to its fields, so a record always fits beside a recipe's own fields.
@@ -167,10 +168,11 @@ export function createNativeGlyphMesh(
             offset: 0,
           },
         },
-        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        // Counter-clockwise from +z once the format's bit has negated y: see `quadIndices` in mesh.ts.
+        indices: new Uint32Array([0, 2, 1, 0, 3, 2]),
       }),
   );
-  const mesh = new Mesh3D({ geometry, material, castShadow: false, receiveShadow: false });
+  const mesh = new Mesh3D({ geometry, material, castShadow: false, receiveShadow });
   mesh.boundsVolume = bounds;
   mesh.hitVolume = bounds;
   pool.own(mesh);

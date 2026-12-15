@@ -1919,7 +1919,7 @@ ordinary model-view-projection position so shared-root or camera animation prese
 a pixel-art presentation can opt in without changing shaping, layout, or render-plan records. It has one name,
 one default (`false`) and one rule in every renderer: Three, `/three/typegpu`, R3F and Vue (`Text` and `TextGroup`; an
 enclosing group's stated value wins), direct TypeGPU (`createText({ pixelSnapping })`, construction-fixed) and PixiJS 3D
-(`createText({ pixelSnapping })`, construction-fixed); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
+(`createText({ pixelSnapping })`, also writable afterwards through `text.pixelSnapping` and `update()`); a `/shaders/typegpu` host binds `bitmapVertexSnapped`. Each
 corner of a Bitmap glyph quad is rounded onto the physical pixel grid after projection by `snapClipAxis` (TypeGPU
 canonical, mirrored in TSL, generated for PixiJS 3D): to the nearest boundary, except that a corner within 1/256 px
 above a halfway point rounds down. Strike quads at whole-pixel text positions sit exactly halfway (baselines on half
@@ -3443,34 +3443,85 @@ glyph draws as the unplaced unit quad. With the levels, a `'shape'` pass (outlin
 and a `'cutout'` pass over an `alphaMode: 'mask'` material draws its ink. Text meshes are created with
 `castShadow: false`, so the shadow pass does not draw them. 0.1.0 has no levels and ignores the field.
 
+Publication needs no call from the application (`src/pixi3d/internal/publication.ts`). The root's `invalidated` hook,
+and a text's own anchor write, mark the entry pending; importing the entry registers one PixiJS system
+(`glyphText`, WebGL and WebGPU) whose `prerender` runs `glyph.shape()` when something is pending, at the start of every
+`renderer.render()` and so ahead of each view's scene update, whether a ticker or the application's own loop renders.
+PixiJS adds registered systems in `renderer.init()`, so a renderer initialised before the entry was imported has none:
+every request also queues one microtask that publishes at the end of the task, which draws a change made in a ticker
+callback one frame late there and is a boolean check everywhere else. A render with nothing pending does not call
+`glyph.shape()`; any renderer's render publishes every root; an explicit `glyph.shape()` stays valid and leaves the
+automatic one a call that finds no dirty root. A failure of an automatic publication is reported uncaught through
+`reportError`, once, because a throw from a render inside PixiJS's ticker ends its frame loop; an explicit
+`glyph.shape()` still throws to its caller.
+
 Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` accept
-placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by `glyph.shape()`
-and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted `glyph.shape()` (an unchanged root defers it, since a
+placement and sync transforms; a rejected publication keeps the accepted meshes, is thrown once by the publication
+that found it and is not retried until an edit. A refused paragraph draws nothing until its input changes, and is thrown once by the root's next accepted publication (an unchanged root defers it, since a
 throw from that hook would reject the root); it was silent before the render-time throw decision. Text provides desired measurements, ink, glyph columns,
 the editing queries (`caret`, `hitTest`, `move`, `boundary`, `rangeRects`, `replace`) and native bounds; `split()` returns independently disposable glyph and decoration snapshots.
 `Pixi3DTextMaterial` appends shader bits, updates material data without reshaping, and may supply a factory for another
-`BaseMaterial3D`.
+`BaseMaterial3D`. A text's `material` and `pixelSnapping` are desired state like its other options: `text.material`,
+`text.pixelSnapping` and `update()` take them after creation, with `material: undefined` restoring the default as on a
+Three text. Neither is engine state, so the write bumps the text's presentation revision, marks the root's renderer
+and forces a publication; the renderer then rebuilds only the draws built at another revision, from the retained
+lanes, without shaping or laying the text out again, and keeps every sibling's meshes.
+
+Every quad is wound counter-clockwise seen from +z (`quadIndices` in `src/pixi3d/internal/mesh.ts`, and the native
+rows' canonical quad). PixiJS 3D takes that as the front face and gives a mesh with no normal attribute the normal +z,
+turned around on a back face of a double-sided material, so the default lit material is lit by a light that shines
+on the page and a single-sided material shows the text from its front. The quads were wound clockwise before, which
+left default text black under any light on its face. Glyph meshes are created with the text's `receiveShadow`
+(default `true`, PixiJS 3D's own default and name), which PixiJS 3D compiles into a lit material only in a view with a
+shadow-casting light; `text.receiveShadow` and `update()` change it through the presentation revision. Decorations
+draw unlit and take no shadow. Text casts none: 0.1.0 leaves blended materials out of the shadow pass and its shadow
+pass runs no material bits.
+
+PixiJS 3D culls a mesh by its geometry's `bounds3D` (a sphere around it, tested on the CPU for blended meshes) and
+never culls a geometry whose bounds are empty, so each draw states a box that holds everything it can light
+(`cullBounds` and `cullPadding` in `src/pixi3d/internal/mesh.ts`, the rule of `src/three/internal/draw-bounds.ts`).
+Bitmap, MSDF and decoration draws state exactly their quads: their ink never leaves them, and pixel snapping rounds a
+projected corner to the nearest pixel edge, which cannot bring a quad from outside a frustum plane inside it. Slug
+widens each quad on screen by its antialiasing fringe, so each quad is padded by its own larger extent. A
+`Pixi3DTextMaterial` states `boundsPadding`, the distance its vertex code moves a vertex, and the box grows by it on
+every axis; without one, a realized material holding a bit Glyph did not write that has vertex code gets empty bounds
+and is never culled, because nothing bounds where it draws. `cullable: false` on a text (PixiJS's own name for the
+2D opt-out) empties the bounds of all its draws; `View3D`'s `cull: 'off'` stays the per-view switch. A mesh whose
+cull box is not its quads keeps them as `boundsVolume` and `hitVolume`, so measured bounds and picking do not change.
+A lone character drawn from a native material row shares one canonical quad with every other, so it has empty bounds
+and is never culled, as before. The geometry pool compares bounds as well as bytes, since the same records can be
+culled by different boxes.
 
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
-decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, so there is no
-ordered `TextGroup` and CSS under/over decoration order is not enforced where a decoration crosses ink.
+decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, and CSS
+under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow; there is no `TextGroup`.
+
+A `TextGroup` with Three's contract, ordered spans in few draws, cannot be built on `@pixi/3d` 0.1.0 (nor on
+`0.1.0-dev.21ba11e`, whose sort is the same). Its transparent pass orders meshes only by the squared distance of each
+node's origin (`dist/core/render-passes/transparent/transparentSortUtils.mjs:22`), no mesh or material option states an
+order, and equal distances fall back to add order, which the removal of any other mesh scrambles by moving the last entry
+into the hole (`dist/core/batcher/SortedMesh3DView.mjs:80-86`). Spans that cannot share one mesh therefore have no
+dependable order, and they cannot share one where they differ in material or atlas page: a material slot is a plain
+`texture_2d` (`dist/core/shader/bits/materialBindingsBit.mjs:17`). One mesh per group is the part that does work; the
+[log entry](../log/2026-12-14-pixi3d-no-text-group.md) holds the design and what the next PixiJS 3D build changes.
+
+On WebGPU, 0.1.0 loses geometry in a second `Application` on the page, with plain `Mesh3D` nodes as much as with text;
+on WebGL2 several Applications draw text correctly.
 
 `@pmndrs/glyph/pixi3d/react` (`src/pixi3d/react.ts`) is the `@pixi/react` binding, with `@pixi/react` `>=9.0.0 <10` as
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
 renders a `pixiContainer3D` holder, which takes every prop that is not a text option, and a layout effect calls
 `createText()` and parents the text under it. Later commits write changed `font`, `text`, `style`, `layout`,
-`constraints`, `flow` and `rasterPixelRatio` through `update()`. `material` and `pixelSnapping` are fixed at
-construction, so a change to either, or to the root, mounts a new holder and text. The text ends with the component's
+`constraints`, `flow`, `rasterPixelRatio`, `material` and `pixelSnapping` through `update()`. A text belongs to one
+root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
 caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use`; a failed load stays failed for
 that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own.
 
-Mounted texts share one `glyph.shape()` listener per Application ticker at `UPDATE_PRIORITY.LOW + 1`: after `useTick`
-callbacks, ahead of the render. A throw from a Ticker listener ends PixiJS's frame loop, so the listener catches a
-refusal `glyph.shape()` throws and reports it uncaught through `reportError`, once, while the rest of the scene keeps
-rendering. A destroyed text releases its meshes at the next shape, so the commit that destroys one queues a shape of
-its own for the Application whose last text took the listener with it. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
+The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
+the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
+Glyph system. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
 `Pixi3DConfig` after `glyph.init()` and lives as long as the page. The entry is one text per component: named font
 tables, nested spans, font hooks and an ordered group stay with `/react`.
 
@@ -3480,10 +3531,18 @@ the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `
 the core consumer can import nothing from `/pixi3d` without its peers, nor the PixiJS-only consumer from
 `/pixi3d/react` without React. `tests/integration/pixi3d-react-lifecycle.test.mjs` mounts the binding on a
 `@pixi/react` root in node, with a stubbed Application, and covers mounting, prop writes, replacement, suspense on the
-font and by a sibling, the caller's ref, StrictMode, the error boundary, the ticker listener and its order, a refusal
-thrown by `glyph.shape()`, and disposal; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
-through this renderer on WebGPU and WebGL2 and through Three on WebGPU and compares pixels at 8/255, with budgets for
-the intended differences above; the [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
+font and by a sibling, the caller's ref, StrictMode, the error boundary, publication with no ticker listener, a refusal
+thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
+publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
+shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
+through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
+the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
+`culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex
+bit carries 300 px, and requires the culled frame to equal the frame of the same view with `cull: 'off'` in every
+pixel; `lighting` draws the default lit material under one directional light and requires text lit from its face
+and not from behind (paragraphs and a lone character, all three formats), dark under the shadow of a mesh in the
+light's path, and lit again with `receiveShadow: false`. `--cost` reports draw calls and whole-frame time instead. The [release log entry](../log/2026-11-21-pixi3d-official-release.md) records the
 measured numbers.
 
 ## Retained host topology publication

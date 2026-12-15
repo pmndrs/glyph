@@ -101,7 +101,12 @@ export class Pixi3DMeshPool {
       }
       geometry.geometry.destroy(true);
     }
-    const material = this.#materialEntries.get(lease.material)!;
+    this.releaseMaterial(lease.material);
+    mesh.destroy({ geometry: false, material: false });
+  }
+  /** Returns one lease of a material: a mesh's on release, or one taken for a mesh that was never built. */
+  releaseMaterial(leased: BaseMaterial3D): void {
+    const material = this.#materialEntries.get(leased)!;
     if (--material.references === 0) {
       this.#materialEntries.delete(material.material);
       for (const [scope, variants] of this.#materials) {
@@ -114,7 +119,6 @@ export class Pixi3DMeshPool {
       detachPixi3DTextMaterial(material.material);
       material.material.destroy();
     }
-    mesh.destroy({ geometry: false, material: false });
   }
 }
 export function releasePooledMesh(mesh: Mesh3D): boolean {
@@ -138,6 +142,8 @@ function geometryHash(geometry: Geometry3D): number {
     for (const value of bytes(attribute.buffer)) add(value);
   }
   if (geometry.indexBuffer !== undefined) for (const value of bytes(geometry.indexBuffer)) add(value);
+  // Two draws of the same records can be culled by different bounds: one padded, one never culled.
+  for (const corner of [geometry.bounds3D.min, geometry.bounds3D.max]) add(Math.fround(corner.x + corner.y + corner.z));
   return hash;
 }
 function equalBytes(left: Buffer, right: Buffer): boolean {
@@ -146,6 +152,7 @@ function equalBytes(left: Buffer, right: Buffer): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 function equalGeometry(left: Geometry3D, right: Geometry3D): boolean {
+  if (!left.bounds3D.min.equals(right.bounds3D.min) || !left.bounds3D.max.equals(right.bounds3D.max)) return false;
   const a = Object.entries(left.attributes),
     b = Object.entries(right.attributes);
   if (a.length !== b.length) return false;

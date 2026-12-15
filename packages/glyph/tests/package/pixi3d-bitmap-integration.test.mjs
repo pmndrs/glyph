@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 
-import { Container3D, Material3D, Mesh3D } from '@pixi/3d';
+import { Container3D, FlatMaterial, Material3D, Mesh3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, slug, txt, span } from '@pmndrs/glyph';
 
 import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
@@ -290,6 +290,56 @@ test('formatted spans retain styles, font leases and cluster-aware placement', a
     assert.equal(copiedMaterial.destroyed, true);
     text.dispose();
     glyph.shape();
+  } finally {
+    font.dispose();
+    handle.dispose();
+  }
+});
+
+test('a text takes another material after creation, as a Three text does, and its siblings keep their draws', async () => {
+  await glyph.init({ wasm: await readFile(shaperWasm) });
+  const handle = glyph.handle('pixi3d:material-change', definePixi3DConfig());
+  const font = glyph.fontFace(new Blob([await readFile(fontFixture)], { type: 'model/gltf-binary' }), {
+    format: bitmap({ strikes: [16] }),
+  });
+  await font.load();
+  try {
+    const unlit = new Pixi3DTextMaterial({
+      create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
+    });
+    const text = handle.createText({ font, text: 'Material', style: { decoration: { underline: true } } });
+    const sibling = handle.createText({ font, text: 'Sibling' });
+    glyph.shape();
+    const glyphMesh = (owner) =>
+      owner.children.find((child) => child instanceof Mesh3D && child.geometry.getAttribute('aGlyphOrigin'));
+    const lit = glyphMesh(text);
+    const untouched = glyphMesh(sibling);
+    assert.ok(lit.material instanceof Material3D);
+    const measured = text.measure();
+
+    text.material = unlit;
+    assert.equal(text.material, unlit);
+    assert.equal(glyphMesh(text), lit, 'the write is drawn by the next publication');
+    glyph.shape();
+    assert.ok(glyphMesh(text).material instanceof FlatMaterial);
+    assert.equal(lit.destroyed, true, 'the replaced draw is released');
+    assert.equal(glyphMesh(sibling), untouched, 'a sibling keeps its draw');
+    assert.deepEqual(text.measure(), measured, 'the text is not laid out again');
+
+    const flat = glyphMesh(text);
+    text.update({ material: unlit });
+    glyph.shape();
+    assert.equal(glyphMesh(text), flat, 'writing the material it has rebuilds nothing');
+
+    text.update({ material: undefined, text: 'Default' });
+    glyph.shape();
+    assert.equal(text.material, undefined, '`undefined` restores the default material');
+    assert.ok(glyphMesh(text).material instanceof Material3D);
+    assert.throws(
+      () => text.update({ material: {} }),
+      (error) => error.name === 'GlyphInputError' && error.path.join('.') === 'material',
+    );
+    assert.equal(text.material, undefined, 'a refused write keeps the previous value');
   } finally {
     font.dispose();
     handle.dispose();
