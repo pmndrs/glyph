@@ -6,7 +6,9 @@ import { runHarfrustForkTests } from './test-harfrust-fork.mts';
 const completeRustTargets = [
   { manifest: 'rust/bitmap-baker/Cargo.toml' },
   { manifest: 'rust/font-baker/Cargo.toml', features: 'subsetting' },
-  { manifest: 'rust/shaper/Cargo.toml' },
+  // The oracle feature enables the integration tests that hold incremental layout, caret and hit testing, font
+  // fallback and ellipsis width against a cold layout.
+  { manifest: 'rust/shaper/Cargo.toml', features: 'std,oracle' },
   { manifest: 'rust/slug-baker/Cargo.toml' },
 ] as const;
 
