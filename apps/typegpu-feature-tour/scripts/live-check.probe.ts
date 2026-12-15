@@ -63,7 +63,13 @@ async function capture(seconds: number): Promise<Uint8Array> {
 }
 
 try {
-  const report = await verifyTour({ layout, editor: tour.editor, text: tour.text, capture });
+  const report = await verifyTour({
+    layout,
+    editor: tour.editor,
+    richText: tour.richText,
+    text: tour.text,
+    capture,
+  });
   if (errors.length !== 0) throw new Error(errors.join('\n'));
   console.log('typegpu-feature-tour-live-ok', JSON.stringify(report));
 } finally {

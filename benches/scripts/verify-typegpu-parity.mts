@@ -7,6 +7,7 @@ import { createServer, type ViteDevServer } from 'vite';
 
 import type { ParityCapture, ParityPerf } from '../src/typegpu-parity-contract.ts';
 import { oppositeCoverage, ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
+import { comparePixels, type PixelDifference } from './support/pixel-difference.mts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -20,50 +21,6 @@ const selected = option('scenes')?.split(',');
 const withPerf = process.argv.includes('--perf');
 /** Prints a digest of every WGSL module the scenes compile, instead of running the glyph-info read-back. */
 const shaderHash = process.argv.includes('--shader-hash');
-
-interface Difference {
-  readonly differing: number;
-  readonly over: number;
-  readonly max: number;
-  readonly lost: number;
-  readonly lit: number;
-  /** The first pixels over the tolerance as `x,y candidate/reference`, for --where. */
-  readonly where: readonly string[];
-}
-
-function compare(candidate: Uint8Array, reference: Uint8Array, width: number): Difference {
-  let differing = 0;
-  let over = 0;
-  let max = 0;
-  let lost = 0;
-  let lit = 0;
-  const where: string[] = [];
-  for (let offset = 0; offset < candidate.length; offset += 4) {
-    let delta = 0;
-    let candidateLit = 0;
-    let referenceLit = 0;
-    for (let channel = 0; channel < 3; channel += 1) {
-      delta = Math.max(delta, Math.abs(candidate[offset + channel]! - reference[offset + channel]!));
-      candidateLit = Math.max(candidateLit, candidate[offset + channel]!);
-      referenceLit = Math.max(referenceLit, reference[offset + channel]!);
-    }
-    if (candidateLit > 0) lit += 1;
-    if (delta > 0) differing += 1;
-    if (delta > tolerance) {
-      over += 1;
-      if (where.length < 12) {
-        const pixel = offset / 4;
-        const rgb = (bytes: Uint8Array): string => Array.from(bytes.subarray(offset, offset + 3)).join(' ');
-        where.push(
-          `${String(pixel % width)},${String(Math.floor(pixel / width))} ${rgb(candidate)} / ${rgb(reference)}`,
-        );
-      }
-    }
-    if (referenceLit > tolerance && candidateLit === 0) lost += 1;
-    max = Math.max(max, delta);
-  }
-  return { differing, over, max, lost, lit, where };
-}
 
 /**
  * Pixels that moved away from the saved capture by more than the tolerance without landing within it of Three.
@@ -125,7 +82,8 @@ try {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${String(address.port)}/typegpu-parity.html`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`http://127.0.0.1:${String(address.port)}/typegpu-parity.html`, { waitUntil: 'commit' });
+  // Vite transforms the library from source on first load, so loading counts against the one limit below.
   await page.waitForFunction(() => window.typegpuParity !== undefined, undefined, { timeout: 120_000 });
   const scenes = await page.evaluate(async () => (await window.typegpuParity).scenes);
   const toPng = async (rgba: string, width: number, height: number): Promise<Buffer> =>
@@ -160,8 +118,10 @@ try {
     if (errors.length !== 0) throw new Error(`${scene}: browser errors: ${errors.join(' | ')}`);
     const candidate = decode(capture.typegpu);
     const threeDifference =
-      capture.three === undefined ? undefined : compare(candidate, decode(capture.three), capture.width);
-    let baselineDifference: Difference | undefined;
+      capture.three === undefined
+        ? undefined
+        : comparePixels(candidate, decode(capture.three), capture.width, tolerance);
+    let baselineDifference: PixelDifference | undefined;
     let drift: number | undefined;
     const baselinePng = await readFile(resolve(baselineDirectory, `${scene}.png`)).catch(() => undefined);
     if (baselinePng !== undefined) {
@@ -169,7 +129,7 @@ try {
         async (png) => (await window.typegpuParity).fromPng(png),
         baselinePng.toString('base64'),
       );
-      baselineDifference = compare(candidate, decode(baseline), capture.width);
+      baselineDifference = comparePixels(candidate, decode(baseline), capture.width, tolerance);
       drift =
         capture.three === undefined
           ? baselineDifference.over
@@ -186,11 +146,11 @@ try {
         );
       }
     }
-    const cells = (difference: Difference | undefined): (string | number)[] =>
+    const cells = (difference: PixelDifference | undefined): (string | number)[] =>
       difference === undefined
         ? ['-', '-', '-', '-']
         : [difference.differing, difference.over, difference.max, difference.lost];
-    const lit = compare(candidate, candidate, capture.width).lit;
+    const lit = comparePixels(candidate, candidate, capture.width, tolerance).lit;
     const gpu = capture.gpuMs === undefined ? 'n/a' : capture.gpuMs.toFixed(4);
     process.stdout.write(`${row([scene, lit, gpu, ...cells(threeDifference), ...cells(baselineDifference)])}\n`);
     if (process.argv.includes('--where')) {
@@ -234,10 +194,10 @@ try {
       `\nglyph info: ${String(info.glyphs)} glyphs read back through TypeGPU's callbacks and a Three MSDF material in indexed mode, ${String(info.failures.length)} disagree with glyphs()\n`,
     );
     process.stdout.write(
-      `decoration info: ${String(info.decorationPixels)} underline pixels of the Three text carry the interpolated index and the origin of their line's first glyph\n`,
+      `decoration info: ${String(info.decorationPixels)} underline pixels of the Three and the TypeGPU text carry the interpolated index and the origin of their line's first glyph\n`,
     );
     if (info.glyphs < 55) failures.push(`glyph info: only ${String(info.glyphs)} glyphs were drawn`);
-    if (info.decorationPixels < 300) {
+    if (info.decorationPixels < 600) {
       failures.push(`decoration info: only ${String(info.decorationPixels)} underline pixels were read`);
     }
     failures.push(...info.failures.map((failure) => `glyph info: ${failure}`));

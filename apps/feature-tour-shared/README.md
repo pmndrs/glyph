@@ -28,7 +28,7 @@ how a rectangle is filled, and how a frame is drawn. The package's main entry im
   Sans Devanagari are Slug subsets of the characters the tour shows.
 
 A panel that needs a capability an integration lacks is left out of that integration's grid: `layoutTour(['spans',
-'decorations', 'flow'])` is the React Three Fiber, TresJS and PixiJS 3D tours, `layoutTour([])` the TypeGPU one.
+'decorations', 'flow'])` is every tour today.
 
 Regenerate the fonts with `mise exec -- pnpm --filter @pmndrs/glyph-feature-tour-shared bake`; the package check verifies
 the committed bytes without rewriting them.

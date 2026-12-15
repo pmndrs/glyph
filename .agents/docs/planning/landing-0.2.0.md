@@ -63,7 +63,7 @@ in issue #253, which was written against the older `6668f9b7` snapshot.
 
 - CI's software GPU cannot see an MSDF trimming error below 23 of 255 levels; a hardware run can.
 - `init()` retry is tested in Node, not in a real browser.
-- TypeGPU draws no decorations; PixiJS 3D decorations ignore the text material.
+- PixiJS 3D decorations ignore the text material.
 - GitHub has not started pull-request CI on #325 since its first run (merge state "unknown"); branch runs are manual.
 
 ## Known risks

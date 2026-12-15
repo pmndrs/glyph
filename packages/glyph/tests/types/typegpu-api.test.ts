@@ -51,7 +51,7 @@ msdfFragment
   .with(msdfAtlasSizeAccessor, d.vec2f(1024, 1024))
   .with(msdfPixelRangeAccessor, d.f32(4));
 
-import { glyph, type BorrowedGlyph } from '@pmndrs/glyph';
+import { glyph, span, txt, type BorrowedGlyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuHandle } from '@pmndrs/glyph/typegpu';
 import type { TgpuRoot, TgpuRenderPass } from 'typegpu';
 declare const root: TgpuRoot;
@@ -60,6 +60,13 @@ const handle: TypeGpuHandle = glyph.handle('typegpu:typed', defineTypeGpuConfig(
 const font = glyph.fontFace('/inter.font.glb');
 const text = handle.createText({ font, text: 'Hello', style: { fontSize: 32 }, position: [12, 24] });
 text.update({ constraints: { width: { mode: 'at-most', size: 640 } } });
+text.update({
+  flow: { regions: [{ key: 'body', shape: { kind: 'rectangle', bounds: [0, 0, 320, 200] } }] },
+});
+text.update({ flow: undefined });
+text.update({ text: txt`plain ${span({ color: '#ff0000' })`red`}` });
+// @ts-expect-error Text content is a string or formatted text.
+text.update({ text: 12 });
 text.measure();
 text.glyphs();
 const borrowedCluster: number = text.readGlyphs((layout) => {
@@ -76,7 +83,6 @@ void text.onError;
 // @ts-expect-error Nor a construction option for one.
 handle.createText({ font, text: 'Hello', onError: () => undefined });
 handle('overlay').draw(pass, { width: 640, height: 320 });
-// @ts-expect-error Decoration lines are not part of the TypeGPU integration yet.
 text.update({ style: { decoration: { underline: true } } });
 // @ts-expect-error A shader function cannot be imported from the application integration.
 import { bitmapVertex as applicationShader } from '@pmndrs/glyph/typegpu';

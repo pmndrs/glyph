@@ -53,21 +53,7 @@ test('the Bitmap Three adapter samples its page at the Three boundary instead of
 test('the MTSDF Three adapter compiles the canonical TypeGPU functions on both backends', () => {
   const atlas = new THREE.DataArrayTexture(new Uint8Array(4 * 4 * 4), 4, 4, 1);
   atlas.format = THREE.RGBAFormat;
-  const output = msdfShader(
-    {
-      origin: TSL.vec2(0),
-      size: TSL.vec2(1),
-      uvOrigin: TSL.vec2(0),
-      uvSize: TSL.vec2(1),
-      uvBounds: TSL.vec4(0, 0, 1, 1),
-      fillColor: TSL.vec4(1),
-      effectColor: TSL.uvec2(0xffffffff, 0),
-      shadowOffset: TSL.vec2(0),
-      outlineWidth: TSL.float(0),
-      pageIndex: TSL.float(0),
-    },
-    { atlas, atlasWidth: 4, atlasHeight: 4, pixelRange: 4 },
-  );
+  const output = msdfShader(msdfInstance(), { atlas, atlasWidth: 4, atlasHeight: 4, pixelRange: 4 });
   withMaterial(output, (mesh) => {
     const canonical = compileNodeMaterialBackends(mesh);
     mesh.material.colorNode = TSL.vec3(output.fillDistance, output.trueDistance, output.pixelRange);
@@ -83,7 +69,9 @@ test('the MTSDF Three adapter compiles the canonical TypeGPU functions on both b
         'msdfAtlasCoordinate',
         'msdfClampedCoordinates',
         'msdfDistances',
-        'msdfCoverageFromDistances',
+        'msdfFillCoverage',
+        'msdfOutlineCoverage',
+        'msdfShadowCoverage',
         'msdfComposite',
       ]) {
         assert.equal(declarationCount(`${source.vertex}\n${source.fragment}`, name, backend), 1);
@@ -101,6 +89,32 @@ test('the MTSDF Three adapter compiles the canonical TypeGPU functions on both b
   atlas.dispose();
 });
 
+test('the MTSDF Three adapter composes only the effects a program asks for and trims with the library', () => {
+  const atlas = new THREE.DataArrayTexture(new Uint8Array(4 * 4 * 4), 4, 4, 1);
+  atlas.format = THREE.RGBAFormat;
+  const trim = { project: (position) => TSL.modelViewProjection.mul(0).add(TSL.vec4(position, 1)) };
+  for (const effects of [
+    { outline: false, shadow: false },
+    { outline: true, shadow: false },
+    { outline: false, shadow: true },
+  ]) {
+    const label = JSON.stringify(effects);
+    const output = msdfShader(msdfInstance(), { atlas, atlasWidth: 4, atlasHeight: 4, pixelRange: 4, effects, trim });
+    withMaterial(output, (mesh) => {
+      for (const [backend, source] of Object.entries(compileNodeMaterialBackends(mesh))) {
+        const program = `${source.vertex}\n${source.fragment}`;
+        const declared = (name) => declarationCount(program, name, backend);
+        assert.equal(declared('msdfFillCoverage'), 1, `${backend} ${label}`);
+        assert.equal(declared('msdfTrimmedCell'), 1, `${backend} ${label}`);
+        assert.equal(declared('msdfOutlineCoverage'), effects.outline ? 1 : 0, `${backend} ${label}`);
+        assert.equal(declared('msdfShadowCoverage'), effects.shadow ? 1 : 0, `${backend} ${label}`);
+        assert.equal(declared('msdfComposite'), effects.outline || effects.shadow ? 1 : 0, `${backend} ${label}`);
+      }
+    });
+  }
+  atlas.dispose();
+});
+
 test('the decoration Three adapter compiles the canonical TypeGPU functions on both backends', () => {
   const output = decorationShader({ rect: TSL.vec4(0, 0, 1, 1), packed: TSL.uvec2(0xffffffff, 0) });
   withMaterial(output, (mesh) => {
@@ -112,6 +126,21 @@ test('the decoration Three adapter compiles the canonical TypeGPU functions on b
     }
   });
 });
+
+function msdfInstance() {
+  return {
+    origin: TSL.vec2(0),
+    size: TSL.vec2(1),
+    uvOrigin: TSL.vec2(0),
+    uvSize: TSL.vec2(1),
+    uvBounds: TSL.vec4(0, 0, 1, 1),
+    fillColor: TSL.vec4(1),
+    effectColor: TSL.uvec2(0xffffffff, 0),
+    shadowOffset: TSL.vec2(0),
+    outlineWidth: TSL.float(0),
+    pageIndex: TSL.float(0),
+  };
+}
 
 function withMaterial(output, body) {
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true });

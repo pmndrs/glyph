@@ -77,8 +77,17 @@ export function bitmapShader(
   };
 }
 
+/**
+ * A TypeGPU function Three can use as a whole stage output (`material.vertexNode`). Three asks the output node for its
+ * type before it opens the stage's flow, and `@typegpu/three` answers by building the function's inputs, so their
+ * declarations would land outside the stage. A `Fn` that names its type answers without building anything.
+ */
+function stageOutput(output: () => d.v4f): Node<'vec4'> {
+  return TSL.Fn(() => t3.toTSL(output) as Node<'vec4'>, 'vec4')();
+}
+
 function pixelSnappedClipPosition(): Node<'vec4'> {
-  const snapped = t3.toTSL(() => {
+  return stageOutput(() => {
     'use gpu';
     const clip = t3.modelViewProjection.$;
     return d.vec4f(
@@ -88,7 +97,6 @@ function pixelSnappedClipPosition(): Node<'vec4'> {
       clip.w,
     );
   });
-  return snapped as Node<'vec4'>;
 }
 
 /** A pixel-snapped text's decoration corner through the canonical `snapDecorationClipAxis`. */
@@ -98,7 +106,7 @@ export function pixelSnappedDecorationClipPosition(points: SnappedDecorationPoin
   const top = project(points.top);
   const bottom = project(points.bottom);
   const baseline = project(points.baseline);
-  const snapped = t3.toTSL(() => {
+  return stageOutput(() => {
     'use gpu';
     const clip = t3.modelViewProjection.$;
     const topClip = t3.fromTSL(top, d.vec4f).$;
@@ -118,5 +126,4 @@ export function pixelSnappedDecorationClipPosition(points: SnappedDecorationPoin
       clip.w,
     );
   });
-  return snapped as Node<'vec4'>;
 }

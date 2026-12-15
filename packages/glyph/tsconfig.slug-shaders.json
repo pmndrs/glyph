@@ -17,7 +17,6 @@
     "src/shaders/typegpu/slug/slug-render.ts",
     "src/shaders/typegpu/slug/slug-texture.ts",
     "tests/types/tsl-scalar-operations.test.ts",
-    "src/three/typegpu/internal/slug-shader.ts",
-    "src/three/typegpu/internal/slug/slug-dilate.ts"
+    "src/three/typegpu/internal/slug-shader.ts"
   ]
 }

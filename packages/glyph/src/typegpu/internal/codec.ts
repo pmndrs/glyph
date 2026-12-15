@@ -1,6 +1,7 @@
 import type { CodecBufferId, CodecCapabilitySet, CodecDescriptor, CodecIdFactory } from '../../index.js';
 import { id } from '../../config/codec.js';
 import { defineCodecBuffers } from '../../config/schema.js';
+import { createDecorationCodecProgram, decorationSchema } from '../../config/decoration.js';
 import { createHostRasterCodecProgram } from '../../config/raster-host.js';
 import { bitmapCodec } from '../../raster/bitmap.js';
 import { msdfCodec } from '../../raster/msdf.js';
@@ -21,7 +22,7 @@ const glyphInfo = defineCodecBuffers({
 });
 export const TYPEGPU_GLYPH_INFO_BUFFER_ID: CodecBufferId = glyphInfo.glyphInfo.id;
 export const TYPEGPU_PLACEMENT_SLOT_BUFFER_ID: CodecBufferId = system.placementSlot.id;
-/** Per-instance record in the renderer's transform table; every first-party program is indexed. */
+/** Per-instance record in the renderer's transform table; every program is indexed. */
 export const TYPEGPU_TRANSFORM_INDEX_BUFFER_ID: CodecBufferId = system.transformIndex.id;
 const capabilities = {
   capabilities: ['storage-buffers', 'alias-vec2', 'alias-vec4', 'ordered-direct'],
@@ -46,10 +47,13 @@ export function codecDescriptor(ids: CodecIdFactory, glyphInfoLanes = false): Co
     maxBuffersPerDraw: glyphInfoLanes ? 10 : 9,
   };
   // Batched programs read each Text's offset from the transform table, so many Texts share one draw.
+  const lanes = glyphInfoLanes ? { ...system, ...glyphInfo } : system;
+  // A decoration rectangle is written in its paragraph's space, so its rows have no placement to look up.
+  const { placementSlot: _placementSlot, ...decorationLanes } = lanes;
   const options = {
     ids,
     namespace: 'typegpu',
-    system: glyphInfoLanes ? { ...system, ...glyphInfo } : system,
+    system: lanes,
     capabilitySet,
     transformMode: 'indexed',
   } as const;
@@ -59,6 +63,12 @@ export function codecDescriptor(ids: CodecIdFactory, glyphInfoLanes = false): Co
       createHostRasterCodecProgram(bitmapCodec, options),
       createHostRasterCodecProgram(msdfCodec, options),
       createHostRasterCodecProgram(slugCodec, options),
+      createDecorationCodecProgram({
+        techniqueId: ids.technique(decorationSchema.technique),
+        programId: ids.program(decorationSchema.technique, 'typegpu'),
+        transformMode: 'indexed',
+        system: decorationLanes,
+      }),
     ],
   };
 }

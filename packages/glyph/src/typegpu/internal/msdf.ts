@@ -2,7 +2,13 @@ import tgpu, { d, std, type TgpuBindGroup, type TgpuRenderPipeline, type TgpuSam
 import type { CodecBufferId, PortableLeafResource } from '../../index.js';
 import { MSDF_GLYPH_TABLE_LAYER_STEP, msdfSchema } from '../../raster/msdf.js';
 import { MsdfCompositeInput, msdfComposite, msdfPosition } from '../../shaders/typegpu/msdf-shader.js';
-import { msdfDistances } from '../../shaders/typegpu/msdf/distance.js';
+import {
+  msdfDistances,
+  msdfFillCoverage,
+  msdfOutlineCoverage,
+  msdfShadowCoverage,
+} from '../../shaders/typegpu/msdf/distance.js';
+import { msdfTrimmedCell } from '../../shaders/typegpu/msdf/trim.js';
 import { decorationPaint } from '../../shaders/typegpu/decoration-shader.js';
 import { ResidentMsdfAtlas } from './msdf-atlas.js';
 import {
@@ -107,62 +113,9 @@ const MsdfGlyph = d.struct({
   shadow: d.vec4f,
 });
 
-/** Screen pixels a trimmed quad keeps around the ink for antialiasing; the coverage ramp never reaches further. */
-const TRIM_ANTIALIAS_PIXELS = 1;
-/**
- * Atlas texels kept besides. The median of three filtered channels is not exactly the distance to the ink box, so a
- * faint edge (under 2% coverage) can sit slightly past the antialiasing margin.
- */
-const TRIM_FIELD_TEXELS = 0.5;
-
 function projectCell(origin: d.v2f, size: d.v2f, cell: d.v2f, offset: d.v2f): d.v4f {
   'use gpu';
   return scene.projectText(msdfPosition(origin, size, d.vec3f(cell, 0)), offset);
-}
-
-/**
- * The quad corner `unit` moved inward from the cell edge, in cell-normalized coordinates; the rule the Three path
- * uses.
- *
- * The baker pads every ink box by half the distance range (rounded up) on each side. Coverage can be nonzero outside
- * the ink box only as far as the antialiasing ramp (one screen pixel plus half a texel), the outline width, and the
- * shadow displacement on the side the shadow falls toward. Each side keeps exactly that much padding and never grows
- * past the cell, so a trimmed quad discards only fragments whose coverage was already zero. The screen pixel comes
- * from the configured projection, evaluated at the cell corners: exact for any matrix (projective) transform, a local
- * estimate for a nonlinear one. Minified text, whose ramp spans the whole range, keeps the full cell.
- *
- * `outlineTexels` and `shadowTexels` are what the program's effects can draw outside the ink; an effect the program
- * does not compose passes zero.
- */
-function trimmedCell(
-  origin: d.v2f,
-  size: d.v2f,
-  cellTexels: d.v2f,
-  unit: d.v2f,
-  outlineTexels: number,
-  shadowTexels: d.v2f,
-  offset: d.v2f,
-): d.v2f {
-  'use gpu';
-  const padding = std.ceil(fieldRange() * 0.5);
-  // The projection is linear in the cell coordinate before the perspective divide: clip(u, v) = a + u b + v c.
-  const a = projectCell(origin, size, d.vec2f(0, 0), offset);
-  const b = projectCell(origin, size, d.vec2f(1, 0), offset).sub(a);
-  const c = projectCell(origin, size, d.vec2f(0, 1), offset).sub(a);
-  const clip = a.add(b.mul(unit.x)).add(c.mul(unit.y));
-  // Screen-pixel Jacobian of the cell coordinate at this corner, scaled by w squared to avoid the divide.
-  const halfViewport = scene.viewportSize().mul(0.5);
-  const alongU = b.xy.mul(clip.w).sub(clip.xy.mul(b.w)).mul(halfViewport);
-  const alongV = c.xy.mul(clip.w).sub(clip.xy.mul(c.w)).mul(halfViewport);
-  const area = std.abs(alongU.x * alongV.y - alongU.y * alongV.x);
-  // Cell-coordinate distance that moves an edge one screen pixel along its normal.
-  const pixel = d.vec2f(std.length(alongV), std.length(alongU)).mul((clip.w * clip.w) / std.max(area, 1e-30));
-  const antialias = pixel.mul(cellTexels).mul(TRIM_ANTIALIAS_PIXELS).add(TRIM_FIELD_TEXELS);
-  const low = antialias.add(std.max(d.vec2f(outlineTexels), shadowTexels.mul(-1)));
-  const high = antialias.add(std.max(d.vec2f(outlineTexels), shadowTexels));
-  const insetLow = std.clamp(d.vec2f(padding).sub(low), d.vec2f(0), d.vec2f(padding)).div(cellTexels);
-  const insetHigh = std.clamp(d.vec2f(padding).sub(high), d.vec2f(0), d.vec2f(padding)).div(cellTexels);
-  return insetLow.add(d.vec2f(1).sub(insetHigh).sub(insetLow).mul(unit));
 }
 
 /**
@@ -191,14 +144,16 @@ function msdfGlyph(
   const width = effect.z * font.$.metrics.atlas.w;
   // Em to atlas UV: outline units per em times the field range is texels per em.
   const shadowOffset = effect.xy.mul(font.$.metrics.atlas.w * fieldRange()).div(atlas);
-  const cell = trimmedCell(
-    origin,
-    rect.zw,
-    cellTexels,
+  const cell = msdfTrimmedCell(
+    projectCell(origin, rect.zw, d.vec2f(0, 0), offset),
+    projectCell(origin, rect.zw, d.vec2f(1, 0), offset),
+    projectCell(origin, rect.zw, d.vec2f(0, 1), offset),
     corner(index),
+    scene.viewportSize(),
+    cellTexels,
+    fieldRange(),
     outlineReach * std.max(width, 0) * fieldRange(),
     shadowOffset.mul(atlas).mul(shadowReach),
-    offset,
   );
   const uv = uvOrigin.add(cell.mul(uvSize));
   return MsdfGlyph({
@@ -233,15 +188,6 @@ function fillField(uv: d.v2f, bounds: d.v4f, layer: number): d.v3f {
   const sample = sampleAtlas(std.clamp(uv, bounds.xy.add(halfTexel), bounds.zw.sub(halfTexel)), layer);
   return msdfDistances(sample, uv, atlas, fieldRange());
 }
-function distanceCoverage(distance: number, pixelsPerDistanceUnit: number): number {
-  'use gpu';
-  return std.clamp(distance * pixelsPerDistanceUnit + 0.5, 0, 1);
-}
-/** The outline ring with the fill subtracted, so the two never double-count a fragment. */
-function outlineCoverage(field: d.v3f, width: number): number {
-  'use gpu';
-  return std.max(distanceCoverage(field.y + width, field.z) - distanceCoverage(field.x, field.z), 0);
-}
 /**
  * Coverage of the fill displaced by the shadow offset, inside the glyph's own cell. Only an instance whose shadow is
  * visible takes the second atlas sample; the others read zero coverage.
@@ -252,8 +198,7 @@ function shadowCoverage(shadowUv: d.v2f, bounds: d.v4f, layer: number, alpha: nu
   if (alpha > 0) {
     const halfTexel = d.vec2f(0.5).div(atlasSize());
     const sample = sampleAtlas(std.clamp(shadowUv, bounds.xy.add(halfTexel), bounds.zw.sub(halfTexel)), layer);
-    const inside = std.step(bounds.xy, shadowUv).mul(std.step(shadowUv, bounds.zw));
-    coverage = distanceCoverage(sample.a - 0.5, field.z) * inside.x * inside.y;
+    coverage = msdfShadowCoverage(sample, shadowUv, bounds, field.z);
   }
   return coverage;
 }
@@ -270,7 +215,7 @@ function composeEffects(
   'use gpu';
   const composite = msdfComposite(
     MsdfCompositeInput({
-      coverage: d.vec3f(distanceCoverage(field.x, field.z), outlineCoverage(field, width), shadowFill),
+      coverage: d.vec3f(msdfFillCoverage(field), msdfOutlineCoverage(field, width), shadowFill),
       fillColor: fill,
       outlineColor: outline,
       shadowColor: shadow,
@@ -289,7 +234,7 @@ const plainFragment = tgpu.fragmentFn({ in: { position: d.builtin.position, ...f
 ) => {
   'use gpu';
   const field = fillField(input.uv, input.bounds, input.layer);
-  return colorTransform.$(d.vec4f(input.color.rgb, input.color.a * distanceCoverage(field.x, field.z)), input.position);
+  return colorTransform.$(d.vec4f(input.color.rgb, input.color.a * msdfFillCoverage(field)), input.position);
 });
 const outlineVertex = tgpu.vertexFn({
   in: vertexIn,
@@ -404,7 +349,7 @@ const plainGlyphFragment = tgpu.fragmentFn({
   'use gpu';
   drawGlyph(input.glyphIndex, input.glyphOrigin);
   const field = fillField(input.uv, input.bounds, input.layer);
-  return colorTransform.$(d.vec4f(input.color.rgb, input.color.a * distanceCoverage(field.x, field.z)), input.position);
+  return colorTransform.$(d.vec4f(input.color.rgb, input.color.a * msdfFillCoverage(field)), input.position);
 });
 const outlineGlyphVertex = tgpu.vertexFn({
   in: glyphVertexIn,

@@ -1,3 +1,4 @@
+import type { TextInput } from '../formatted-text.js';
 import {
   replaceInText,
   type TextCaret,
@@ -21,6 +22,7 @@ import type {
   TextStyle,
   ParagraphLayout,
   Constraints,
+  TextFlow,
 } from '../index.js';
 import type { LayoutBox, LayoutPoint } from '../layout.js';
 import type { bitmap } from '../raster/bitmap.js';
@@ -29,6 +31,7 @@ import type { slug } from '../raster/slug.js';
 import { pixelSnappedMaterial, type Bindings } from './internal/bindings.js';
 import type { TypeGpuTransform } from './internal/renderer.js';
 import { reuseOrCreateTextPropertySnapshot, reuseOrCreateTextStyleSnapshot } from '../config/text-property.js';
+import { normalizeTextFlow } from '../text-properties.js';
 import { GlyphInputError, glyphInputError, PostCommitError, validatingInput } from '../glyph-error.js';
 import { sameConstraintSizes } from '../text-anchor.js';
 import { layoutCallbackFailure, type RenderFailures } from '../render-failures.js';
@@ -44,13 +47,16 @@ export type TypeGpuFontSelection = FontFaceSelection<
 >;
 export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
   readonly font: Selection;
-  readonly text: string;
-  readonly style?: Omit<TextStyle, 'decoration'> & { readonly decoration?: never };
+  /** A string, or `txt` with `span`s that change the style or font of part of it. */
+  readonly text: TextInput<FontFaceRasterOf<Selection>>;
+  readonly style?: TextStyle;
   readonly layout?: ParagraphLayout;
   readonly constraints?: Constraints;
+  /** Paragraph-local regions the lines flow through in order, and shapes they wrap around; `undefined` removes them. */
+  readonly flow?: TextFlow | undefined;
   readonly rasterPixelRatio?: number;
   /**
-   * Rounds each Bitmap glyph quad's corners onto whole pixels of the viewport `draw()` is given, after
+   * Rounds the corners of each Bitmap glyph quad, and of the text's decoration lines, onto whole pixels of the viewport `draw()` is given, after
    * `transformPosition`: sharp at rest, but animated motion moves in whole-pixel steps. MSDF and Slug glyphs ignore it.
    * The viewport is the pixel grid, so draw with the target's size in device pixels for the quads to land on them.
    * Off by default and fixed at construction; a config whose texts never set it compiles no snapped program.
@@ -72,8 +78,8 @@ export type TypeGpuTextUpdate<Selection extends TypeGpuFontSelection = TypeGpuFo
 >;
 type TypeGpuSemanticTextOptions<Selection extends TypeGpuFontSelection> = Omit<
   TypeGpuTextOptions<Selection>,
-  'position' | 'style' | 'onLayout' | 'pixelSnapping'
-> & { readonly style?: TextStyle };
+  'position' | 'onLayout' | 'pixelSnapping'
+>;
 type TypeGpuSemanticTextKey = Exclude<keyof TypeGpuTextOptions, 'position' | 'onLayout' | 'pixelSnapping'>;
 const semanticUpdateKeys = {
   font: 'font',
@@ -81,6 +87,7 @@ const semanticUpdateKeys = {
   style: 'style',
   layout: 'layout',
   constraints: 'constraints',
+  flow: 'flow',
   rasterPixelRatio: 'rasterPixelRatio',
 } as const satisfies { readonly [Key in TypeGpuSemanticTextKey]: Key };
 
@@ -88,6 +95,7 @@ function ownedSemanticState<Selection extends TypeGpuFontSelection>(
   previous: TypeGpuSemanticTextOptions<Selection> | undefined,
   next: TypeGpuSemanticTextOptions<Selection>,
 ): TypeGpuSemanticTextOptions<Selection> {
+  assertTextContent(next.text);
   return Object.freeze({
     ...next,
     ...(next.style === undefined
@@ -111,7 +119,16 @@ function ownedSemanticState<Selection extends TypeGpuFontSelection>(
             reuseOrCreateTextPropertySnapshot(previous?.constraints, next.constraints!, 'TypeGPU text constraints'),
           ),
         }),
+    ...(next.flow === undefined ? {} : { flow: ownedFlow(previous?.flow, next.flow) }),
   });
+}
+
+/** A flow that states the regions the text already has keeps the retained one, so it lays nothing out again. */
+function ownedFlow(previous: TextFlow | undefined, next: TextFlow): TextFlow {
+  if (next === previous) return next;
+  return validatingInput(['flow'], () =>
+    reuseOrCreateTextPropertySnapshot(previous, normalizeTextFlow(next, 'TypeGPU text flow'), 'TypeGPU text flow'),
+  );
 }
 
 /** Retained text. Create with a configured TypeGPU handle's createText(). */
@@ -139,7 +156,10 @@ export interface TypeGpuText<Selection extends TypeGpuFontSelection = TypeGpuFon
   boundary(position: TextPosition, unit: TextUnit): TextRange;
   /** The rectangles covering `[start, end)`: one per run of the range that is contiguous on its line. */
   rangeRects(start: number, end: number): readonly LayoutBox[];
-  /** Replaces UTF-16 code units `[start, end)` with `insert`; both offsets must be grapheme boundaries of the current text. */
+  /**
+   * Replaces UTF-16 code units `[start, end)` with `insert`; both offsets must be grapheme boundaries of the current
+   * text. Spans follow the edit: inserted text takes the style of the grapheme before it.
+   */
   replace(start: number, end: number, insert: string): void;
   dispose(): void;
 }
@@ -163,7 +183,6 @@ export function createText<Selection extends TypeGpuFontSelection>(
   failures: RenderFailures,
   onDispose: () => void,
 ): TypeGpuTextPublication<Selection> {
-  assertNoDecoration(options.style);
   const {
     position: _initialPosition,
     onLayout: initialOnLayout,
@@ -229,7 +248,6 @@ export function createText<Selection extends TypeGpuFontSelection>(
     const { position: _position, ...semanticUpdate } = update;
     const previousState = state;
     const nextInput = { ...previousState, ...semanticUpdate };
-    assertNoDecoration(nextInput.style);
     const next = ownedSemanticState(previousState, nextInput);
     const wasPendingSemantic = pendingSemantic;
     // Only a re-anchoring of published text is placed at once; both reads answer from the prepared layout.
@@ -345,8 +363,14 @@ export function createText<Selection extends TypeGpuFontSelection>(
       assertActive();
       if (typeof insert !== 'string') throw new GlyphInputError(['insert'], 'replace() insert must be a string');
       const range = controller.editing.beginReplace(start, end, insert);
-      // TypeGPU text is plain: there are no spans to rebase.
-      applyUpdate({ text: replaceInText(state.text, [], range, insert).text } as TypeGpuTextUpdate<Selection>);
+      const current = state.text;
+      const next =
+        typeof current === 'string'
+          ? replaceInText(current, [], range, insert)
+          : replaceInText(current.text, current.spans, range, insert);
+      applyUpdate({
+        text: next.spans.length === 0 ? next.text : next,
+      } as TypeGpuTextUpdate<Selection>);
     },
     dispose() {
       if (disposed) return;
@@ -370,7 +394,7 @@ export function createText<Selection extends TypeGpuFontSelection>(
       try {
         onLayout(text, layout);
       } catch (error) {
-        failures.defer(layoutCallbackFailure(state.text, error));
+        failures.defer(layoutCallbackFailure(plainText(state.text), error));
       }
     },
     prepare() {
@@ -442,6 +466,7 @@ function coreTextState<Selection extends TypeGpuFontSelection>(
     ...(next.style === undefined ? {} : { style: next.style }),
     ...(next.layout === undefined ? {} : { layout: next.layout }),
     ...(next.constraints === undefined ? {} : { constraints: next.constraints }),
+    ...(next.flow === undefined ? {} : { flow: next.flow }),
     ...(next.rasterPixelRatio === undefined ? {} : { rasterPixelRatio: next.rasterPixelRatio }),
   };
 }
@@ -453,10 +478,17 @@ function pixelSnappingMaterial(value: unknown): object | undefined {
   throw new GlyphInputError(['pixelSnapping'], 'TypeGPU text pixelSnapping must be a boolean');
 }
 
-function assertNoDecoration(style: Pick<TextStyle, 'decoration'> | undefined): void {
-  if (style?.decoration !== undefined) {
-    throw new GlyphInputError(['style', 'decoration'], 'TypeGPU text decoration lines are not supported');
+/** Refuses content that is neither a string nor formatted text, with the path Three reports for the same input. */
+function assertTextContent(text: unknown): void {
+  if (typeof text === 'string') return;
+  const formatted = text as Partial<Exclude<TextInput<never>, string>> | null | undefined;
+  if (typeof formatted?.text !== 'string' || !Array.isArray(formatted.spans)) {
+    throw new GlyphInputError(['text'], 'TypeGPU text content must be a string or formatted text');
   }
+}
+
+function plainText(input: string | { readonly text: string }): string {
+  return typeof input === 'string' ? input : input.text;
 }
 
 /** The position an update asks for: its own when it names `position` (absent means the origin), else the current one. */
@@ -481,6 +513,7 @@ function isAnchorOnlyChange<Selection extends TypeGpuFontSelection>(
     previous.text === next.text &&
     previous.style === next.style &&
     previous.layout === next.layout &&
+    previous.flow === next.flow &&
     Object.is(previous.rasterPixelRatio, next.rasterPixelRatio) &&
     sameConstraintSizes(previous.constraints, next.constraints)
   );
@@ -531,6 +564,7 @@ function hasSemanticUpdate<Selection extends TypeGpuFontSelection>(update: TypeG
     Object.hasOwn(update, semanticUpdateKeys.style) ||
     Object.hasOwn(update, semanticUpdateKeys.layout) ||
     Object.hasOwn(update, semanticUpdateKeys.constraints) ||
+    Object.hasOwn(update, semanticUpdateKeys.flow) ||
     Object.hasOwn(update, semanticUpdateKeys.rasterPixelRatio)
   );
 }

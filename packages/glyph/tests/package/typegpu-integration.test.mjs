@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
-import { bitmap, glyph, msdf } from '@pmndrs/glyph';
+import { bitmap, glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
 import { id, bitmapSchema, msdfSchema, slugSchema } from '@pmndrs/glyph/core';
 import {
   codecDescriptor,
@@ -97,10 +97,10 @@ test('a TypeGPU config publishes glyph info lanes only when it is created with g
   };
   const twoParameters = (position, viewport) => [position, viewport];
   const glyphParameters = (position, viewport, glyphIndex, glyphOrigin) => [glyphIndex, glyphOrigin];
-  assert.deepEqual(lanes({}), { perDraw: 9, info: [0, 0, 0] });
-  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, info: [0, 0, 0] });
-  assert.deepEqual(lanes({ glyphInfo: true }), { perDraw: 10, info: [1, 1, 1] });
-  assert.deepEqual(lanes({ glyphInfo: true, transformColor: glyphParameters }), { perDraw: 10, info: [1, 1, 1] });
+  assert.deepEqual(lanes({}), { perDraw: 9, info: [0, 0, 0, 0] });
+  assert.deepEqual(lanes({ transformPosition: twoParameters }), { perDraw: 9, info: [0, 0, 0, 0] });
+  assert.deepEqual(lanes({ glyphInfo: true }), { perDraw: 10, info: [1, 1, 1, 1] });
+  assert.deepEqual(lanes({ glyphInfo: true, transformColor: glyphParameters }), { perDraw: 10, info: [1, 1, 1, 1] });
   // A callback that asks for a glyph on a config that publishes none would compile against missing arguments.
   for (const name of ['transformPosition', 'transformColor']) {
     assert.throws(
@@ -482,6 +482,109 @@ test('TypeGPU text snapshots nested desired state before comparing later updates
     }
 
     text.dispose();
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
+});
+
+/** One rectangular region with a rectangle cut out of its inline start, beside which the first lines are shorter. */
+function notchedFlow(width, notch) {
+  return {
+    regions: [
+      {
+        key: 'body',
+        shape: { kind: 'rectangle', bounds: [0, 0, width, 400] },
+        exclusions: [{ key: 'notch', shape: { kind: 'rectangle', bounds: [0, 0, notch, 30] } }],
+      },
+    ],
+  };
+}
+
+test('TypeGPU text flows around exclusions, snapshots its flow and drops it when told', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:flow', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  try {
+    await font.load();
+    const flow = notchedFlow(200, 80);
+    const text = handle.createText({
+      font,
+      text: 'The first lines run beside the shape and the later lines take the whole width of the region again.',
+      style: { fontSize: 16 },
+      constraints: { width: { mode: 'exact', size: 200 } },
+      flow,
+    });
+    const lineStarts = () => {
+      const { lineCount, lineGlyphStarts, x } = text.glyphs();
+      return Array.from(lineGlyphStarts.subarray(0, lineCount), (first) => x[first]);
+    };
+    const flowed = lineStarts();
+    assert.ok(flowed[0] >= 80, 'the first line starts after the exclusion');
+    assert.ok(flowed.at(-1) < 5, 'a line under the exclusion starts at the region edge');
+
+    // Equal regions are the regions the text has; a caller mutating its own object later changes nothing.
+    glyph.shape();
+    host.uploads.length = 0;
+    text.update({ flow: notchedFlow(200, 80) });
+    flow.regions[0].exclusions[0].shape.bounds[2] = 10;
+    glyph.shape();
+    assert.deepEqual(lineStarts(), flowed);
+    assert.deepEqual(host.uploads, [], 'an equal flow uploads nothing');
+
+    text.update({ flow: notchedFlow(200, 120) });
+    assert.ok(lineStarts()[0] >= 120, 'a changed exclusion reflows the text');
+    text.update({ flow: undefined });
+    assert.ok(lineStarts()[0] < 5, 'without a flow the text is an ordinary paragraph');
+
+    assert.throws(
+      () => text.update({ flow: { regions: [] } }),
+      (error) => error instanceof GlyphInputError && error.path.join('.') === 'flow',
+    );
+    assert.ok(lineStarts()[0] < 5, 'a refused flow leaves the text as it was');
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
+});
+
+test('TypeGPU spans change the style and font of part of a text and follow its edits', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:spans', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  try {
+    await font.load();
+    const text = handle.createText({
+      font,
+      text: txt`small ${span({ fontSize: 40, color: '#ff0000' })`LARGE`} small`,
+      style: { fontSize: 10, color: '#ffffff' },
+    });
+    const sizes = () => {
+      const { glyphCount, glyphFontSizes } = text.glyphs();
+      return Array.from(glyphFontSizes.subarray(0, glyphCount)).join(' ');
+    };
+    const run = (size, count) => Array(count).fill(size).join(' ');
+    assert.equal(sizes(), [run(10, 6), run(40, 5), run(10, 6)].join(' '));
+
+    // Text typed after a span's last letter joins it; the spans after an edit still cover their own letters.
+    text.replace(11, 11, 'ER');
+    assert.equal(sizes(), [run(10, 6), run(40, 7), run(10, 6)].join(' '));
+    text.replace(0, 5, 'a');
+    assert.equal(sizes(), [run(10, 2), run(40, 7), run(10, 6)].join(' '));
+
+    // The last span goes with the text it covered, which leaves ordinary plain text.
+    text.replace(2, 9, '');
+    assert.equal(sizes(), run(10, 8));
+    glyph.shape();
+    handle.draw({}, { width: 640, height: 240 });
+
+    for (const content of [12, undefined, { text: 'no spans' }]) {
+      assert.throws(
+        () => text.update({ text: content }),
+        (error) => error instanceof GlyphInputError && error.path.join('.') === 'text',
+      );
+    }
+    assert.equal(sizes(), run(10, 8));
   } finally {
     handle.dispose();
     font.dispose();

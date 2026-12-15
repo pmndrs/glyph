@@ -21,8 +21,8 @@ import type {
   TslSlugShaderOutput,
   TslSlugShaderResources,
 } from '../../../shaders/tsl/slug/shader.js';
-import { slugVertexPosition } from '../../../shaders/shared/slug-vertex-tsl.js';
-import { slugDilate, slugDilateMatrix } from './slug/slug-dilate.js';
+import { slugDilate, slugDilateMatrix } from '../../../shaders/typegpu/slug/core/dilate.js';
+import { slugCornerEm, slugCornerNormal, slugCornerPosition } from '../../../shaders/typegpu/slug/core/quad.js';
 
 /**
  * Builds the canonical Slug node graph. This is the exact graph the command-buffer executor renders, so a program that composes
@@ -36,9 +36,11 @@ import { slugDilate, slugDilateMatrix } from './slug/slug-dilate.js';
  */
 export function slugShader(instance: TslSlugInstanceNodes, resources: TslSlugShaderResources): TslSlugShaderOutput {
   const renderCoordinate = TSL.varyingProperty('vec2', 'pmndrsSlugRenderCoordinate');
-  const position = TSL.Fn(() =>
-    slugVertexPosition(instance, resources, renderCoordinate, { slugDilate, slugDilateMatrix }),
-  )();
+  const position = TSL.Fn(() => {
+    const dilated = dilatedCorner(instance, resources).toVar();
+    renderCoordinate.assign(dilated.zw);
+    return TSL.vec3(dilated.xy, 0);
+  })();
   const page = shaderPage(resources.page);
   const specializedSlugRender = tgpu
     .fn(slugRenderWithOptions)
@@ -77,6 +79,58 @@ export function slugShader(instance: TslSlugInstanceNodes, resources: TslSlugSha
     color: instance.color.rgb,
     opacity: instance.color.a.mul(coverage),
   };
+}
+
+/**
+ * The unit quad's corner on the glyph, dilated past the antialiasing fringe: `xy` is the plane position, `zw` the
+ * em-space coordinate the fragment stage integrates coverage at.
+ */
+function dilatedCorner(instance: TslSlugInstanceNodes, resources: TslSlugShaderResources): Node<'vec4'> {
+  const corner = t3.toTSL(() => {
+    'use gpu';
+    const unit = t3.positionLocal.$.xy;
+    const position = slugCornerPosition(
+      t3.fromTSL(instance.origin, d.vec2f).$,
+      t3.fromTSL(instance.size, d.vec2f).$,
+      unit,
+    );
+    return d.vec4f(position, slugCornerNormal(t3.fromTSL(instance.size, d.vec2f).$, unit));
+  }) as Node<'vec4'>;
+  const em = t3.toTSL(() => {
+    'use gpu';
+    return slugCornerEm(
+      t3.fromTSL(instance.emOrigin, d.vec2f).$,
+      t3.fromTSL(instance.emSize, d.vec2f).$,
+      t3.positionLocal.$.xy,
+    );
+  }) as Node<'vec2'>;
+  const matrix = resources.modelViewProjection;
+  if (matrix !== undefined) {
+    return t3.toTSL(() => {
+      'use gpu';
+      return slugDilateMatrix(
+        t3.fromTSL(corner, d.vec4f).$.xy,
+        t3.fromTSL(corner, d.vec4f).$.zw,
+        t3.fromTSL(em, d.vec2f).$,
+        t3.fromTSL(instance.inverseScale, d.f32).$,
+        t3.fromTSL(matrix, d.mat4x4f).$,
+        t3.fromTSL(resources.viewport, d.vec2f).$,
+      );
+    }) as Node<'vec4'>;
+  }
+  return t3.toTSL(() => {
+    'use gpu';
+    return slugDilate(
+      t3.fromTSL(corner, d.vec4f).$.xy,
+      t3.fromTSL(corner, d.vec4f).$.zw,
+      t3.fromTSL(em, d.vec2f).$,
+      t3.fromTSL(instance.inverseScale, d.f32).$,
+      t3.fromTSL(resources.modelViewProjectionRow0, d.vec4f).$,
+      t3.fromTSL(resources.modelViewProjectionRow1, d.vec4f).$,
+      t3.fromTSL(resources.modelViewProjectionRow3, d.vec4f).$,
+      t3.fromTSL(resources.viewport, d.vec2f).$,
+    );
+  }) as Node<'vec4'>;
 }
 
 function renderOptions(rule: TslSlugFillRule | undefined): Required<TslSlugFillRule> {

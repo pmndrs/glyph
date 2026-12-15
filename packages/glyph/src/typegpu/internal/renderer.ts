@@ -4,7 +4,8 @@ import { d } from 'typegpu';
 import type { CodecBufferId, CommandBufferView, GlyphRenderer, PreparedRendererCommit } from '../../index.js';
 import type { DisplayList } from '../../config/glyph.js';
 import { pixelSnappedMaterial, type Bindings, type BufferBinding } from './bindings.js';
-import type { BatchDrawBinding, TypeGpuResource } from './pipeline.js';
+import { decorationResource } from './decoration.js';
+import type { BatchDrawBinding, PipelineOptions, TextLanes, TypeGpuResource } from './pipeline.js';
 import { TYPEGPU_PLACEMENT_SLOT_BUFFER_ID, TYPEGPU_TRANSFORM_INDEX_BUFFER_ID } from './codec.js';
 
 /**
@@ -66,7 +67,8 @@ interface StagedBuffers {
 }
 /** One instance span of the display list, in paint order. */
 interface Span {
-  readonly resource: TypeGpuResource;
+  /** The raster resource of a glyph span; a decoration span has none. */
+  readonly resource: TypeGpuResource | undefined;
   readonly buffers: readonly BufferBinding[];
   readonly start: number;
   readonly count: number;
@@ -82,10 +84,12 @@ interface Range {
   count: number;
 }
 interface BindingEntry {
-  /** Everything the bindings captured: lane buffers in order, then the placement and transform tables. */
+  /** Everything the bindings captured: lane buffers in order, then the tables. A decoration has no placement table. */
   readonly key: readonly GPUBuffer[];
   readonly binding: BatchDrawBinding;
 }
+/** What a span draws through, as the key of its shared bindings. */
+type DrawOwner = TypeGpuResource | TypeGpuResource<TextLanes>;
 interface TransformTable {
   readonly gpu: GPUBuffer;
   readonly capacity: number;
@@ -96,6 +100,7 @@ const TRANSFORM_RECORD_BYTES = 8;
 /** Retains only owned bytes and host objects; borrowed command sequences never escape decode(). */
 export class Renderer implements GlyphRenderer<Bindings, void> {
   readonly #root: TgpuRoot;
+  readonly #decorations: TypeGpuResource<TextLanes>;
   readonly #viewport: TgpuUniform<d.Vec2f>;
   #buffers = new Map<BufferBinding, RetainedBuffer>();
   #placementTable: RetainedBuffer | undefined;
@@ -105,14 +110,16 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   /** Program variant of each span, read from committed lane bytes; undefined until read. */
   #variants: (number | undefined)[] = [];
   #ranges: readonly Range[] = [];
-  #bindings = new Map<TypeGpuResource, readonly BindingEntry[]>();
+  #bindings = new Map<DrawOwner, readonly BindingEntry[]>();
   #table: TransformTable;
   #records = new Map<TypeGpuTransform, number>();
   /** Transforms written since the last draw, each listed once. */
   #changed: TypeGpuTransform[] = [];
   #disposed = false;
-  constructor(root: TgpuRoot) {
+  constructor(options: PipelineOptions) {
+    const { root } = options;
     this.#root = root;
+    this.#decorations = decorationResource(options);
     this.#viewport = root.createUniform(d.vec2f, [1, 1]);
     this.#table = this.#createTable(16);
   }
@@ -166,11 +173,11 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
         allocated.length === 0 &&
         placementTable === this.#placementTable &&
         table === this.#table;
-      const bindings = unchanged ? this.#bindings : new Map<TypeGpuResource, readonly BindingEntry[]>();
+      const bindings = unchanged ? this.#bindings : new Map<DrawOwner, readonly BindingEntry[]>();
       const targets = unchanged
         ? this.#targets
         : spans.map((span): BatchDrawBinding => {
-            if (placementTable === undefined)
+            if (span.resource !== undefined && placementTable === undefined)
               throw new Error('TypeGPU glyph draw is missing its session placement table');
             const named = new Map<CodecBufferId, RetainedBuffer>();
             for (const binding of span.buffers) {
@@ -254,29 +261,35 @@ export class Renderer implements GlyphRenderer<Bindings, void> {
   }
   /** Shared bindings for one resource over one buffer set and the session tables, reused while all of them live. */
   #binding(
-    bindings: Map<TypeGpuResource, readonly BindingEntry[]>,
+    bindings: Map<DrawOwner, readonly BindingEntry[]>,
     span: Span,
     named: ReadonlyMap<CodecBufferId, RetainedBuffer>,
-    placementTable: RetainedBuffer,
+    placementTable: RetainedBuffer | undefined,
     table: TransformTable,
   ): BatchDrawBinding {
-    const key = [...Array.from(named.values(), (retained) => retained.gpu), placementTable.gpu, table.gpu];
+    const { resource } = span;
+    const owner: DrawOwner = resource ?? this.#decorations;
+    const placements = resource === undefined ? [] : [placementTable!.gpu];
+    const key = [...Array.from(named.values(), (retained) => retained.gpu), ...placements, table.gpu];
     const matches = (entry: BindingEntry): boolean =>
       entry.key.length === key.length && entry.key.every((gpu, index) => gpu === key[index]);
-    const current = bindings.get(span.resource) ?? [];
-    const found = current.find(matches) ?? this.#bindings.get(span.resource)?.find(matches);
+    const current = bindings.get(owner) ?? [];
+    const found = current.find(matches) ?? this.#bindings.get(owner)?.find(matches);
     if (found !== undefined) {
-      if (!current.includes(found)) bindings.set(span.resource, [...current, found]);
+      if (!current.includes(found)) bindings.set(owner, [...current, found]);
       return found.binding;
     }
-    const binding = span.resource.bind({
+    const lanes: TextLanes = {
       buffers: new Map(Array.from(named, ([id, retained]) => [id, retained.gpu])),
       bytes: new Map(Array.from(named, ([id, retained]) => [id, retained.bytes])),
-      placementTable: placementTable.gpu,
       transformTable: table.gpu,
       viewport: this.#viewport,
-    });
-    bindings.set(span.resource, [...current, { key, binding }]);
+    };
+    const binding =
+      resource === undefined
+        ? this.#decorations.bind(lanes)
+        : resource.bind({ ...lanes, placementTable: placementTable!.gpu });
+    bindings.set(owner, [...current, { key, binding }]);
     return binding;
   }
   /**
@@ -374,7 +387,7 @@ function readSpans(children: DisplayList<Bindings>['children']): Span[] {
       const primitive = input.instance.value.input;
       if (primitive.recordCount === 0) continue;
       spans.push({
-        resource: primitive.resource!,
+        resource: primitive.resource,
         buffers: Array.from(input.buffers),
         start: primitive.recordIndex,
         count: primitive.recordCount,
@@ -388,7 +401,7 @@ function readSpans(children: DisplayList<Bindings>['children']): Span[] {
       const primitive = instance.value.input;
       if (primitive.recordCount === 0) continue;
       spans.push({
-        resource: primitive.resource!,
+        resource: primitive.resource,
         buffers,
         start: primitive.recordIndex,
         count: primitive.recordCount,

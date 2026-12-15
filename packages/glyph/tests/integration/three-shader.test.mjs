@@ -413,9 +413,22 @@ for (const [shaders, defineConfig] of Object.entries(shaderConfigs)) {
       assert.match(stages.vertex, /0\.49609375/, `${backend} snapped decoration uses the glyphs' halfway rule`);
       assert.match(stages.vertex, /sign\(/, `${backend} snapped decoration places its thickness from its snapped edge`);
       assert.match(snapped.glyphs[backend].vertex, /0\.49609375/, `${backend} snapped glyphs use the same rule`);
+      assertDeclaresItsValues(stages.vertex, `${backend} snapped decoration`);
+      assertDeclaresItsValues(snapped.glyphs[backend].vertex, `${backend} snapped glyphs`);
     }
     font.dispose();
   });
+}
+
+/** Three names its intermediate values `nodeConstN` and `nodeVarN`; a program that reads one must declare it. */
+function assertDeclaresItsValues(source, label) {
+  for (const [name] of source.matchAll(/\bnode(?:Const|Var)\d+\b/g)) {
+    assert.match(
+      source,
+      new RegExp(`(?:let|const|var(?:<private>)?|float|vec[234]|mat[34]|u?int|uvec[234]) ${name}\\b`),
+      `${label} reads ${name} without declaring it`,
+    );
+  }
 }
 
 function rootDraws(scene) {
