@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 // No `--gpu`: it exposes `navigator.gpu` where no adapter backs it and WebGPURenderer then skips its WebGL2 fallback.
 // `vitexec` exits 0 even after a browser exception, so the probe prints a marker as its last statement.
 const applicationRoot = fileURLToPath(new URL('..', import.meta.url));
-const probe = { file: './scripts/live-check.probe.ts', marker: 'tres-playground-live-ok', path: '/' } as const;
+const probe = { file: './scripts/live-check.probe.ts', marker: 'tres-hello-world-live-ok', path: '/' } as const;
 
 const child = spawn(
   process.platform === 'win32' ? 'npx.cmd' : 'npx',
