@@ -25,3 +25,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

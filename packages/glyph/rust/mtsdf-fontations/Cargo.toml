@@ -15,3 +15,8 @@ std = ["pmndrs-glyph-mtsdf-core/std", "skrifa/std"]
 [dependencies]
 pmndrs-glyph-mtsdf-core = { path = "../mtsdf-core", default-features = false }
 skrifa = { version = "=0.45.1", default-features = false, features = ["libm"] }
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1

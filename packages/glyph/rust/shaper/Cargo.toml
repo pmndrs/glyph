@@ -99,3 +99,8 @@ harfrust = { path = "../../../../vendor/harfrust" }
 # unicode-segmentation is vendored (vendor/unicode-segmentation, see GLYPH-FORK.md there) with its
 # category range tables re-encoded as one trie.
 unicode-segmentation = { path = "../../../../vendor/unicode-segmentation" }
+
+# Tests build at opt-level 1, which keeps debug assertions and overflow checks. Every crate sets it so their test
+# builds share dependency units in rust/target; the shaper unit suite ran ~25x faster than unoptimized.
+[profile.test]
+opt-level = 1
