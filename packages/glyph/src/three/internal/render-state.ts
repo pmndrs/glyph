@@ -71,10 +71,15 @@ export interface PreparedTransformUpdate {
   readonly mesh: THREE.Mesh;
   readonly matrix: THREE.Matrix4;
   readonly visible: boolean;
+  /** The shadow flags of the one text this direct draw places. */
+  readonly shadows: number;
 }
 
 export interface PreparedTransforms {
-  /** Transform identities whose table rows are replaced, parallel to sixteen `values` each. */
+  /**
+   * Transform identities whose table rows are replaced, parallel to sixteen `values` each: the matrix, with the
+   * shadow flags of the row's text in the component the table keeps them in.
+   */
   readonly rows: readonly number[];
   readonly values: Float32Array;
   readonly direct: readonly PreparedTransformUpdate[];
@@ -91,6 +96,14 @@ export interface PreparedDrawReplacement {
   readonly activeTransformIndices: ReadonlySet<number>;
   readonly directDrawsByTransform: ReadonlyMap<number, THREE.Mesh[]>;
   readonly batchDrawsByScope: WeakMap<THREE.Object3D, THREE.Mesh[]>;
+  /** Draws whose records name their transforms by index, each with the lane that holds those indices. */
+  readonly indexedDraws: readonly IndexedDraw[];
+}
+
+/** One draw shared by every text whose records it holds: each record names its text's transform identity. */
+export interface IndexedDraw {
+  readonly mesh: THREE.Mesh;
+  readonly transformIndices: Uint32Array;
 }
 
 export interface PreparationContext {

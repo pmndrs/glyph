@@ -1069,6 +1069,55 @@ oracle must see the dropped glyphs. Its R3F lane drives the same oracle through 
 `@pmndrs/glyph/react`: off-screen mount, entry, an off-screen edit and re-entry, a `TextGroup` unmounted beside its
 siblings, and a canvas unmount (Fiber disposes the renderer it created) followed by a remount of the same Glyph root
 on a fresh renderer, in both transform modes.
+Text casts into and is lit through Three's shadow maps by Three's own `castShadow` and `receiveShadow`, both off by
+default as on any `Object3D`. Each text has its own flags; a `TextGroup`'s flags reach no text, as no Three object's
+flags reach its children ([decision](../planning/decisions/three-text-shadow-flags.md)). The flags are no part of a material binding or of any
+other batching identity, so they never decide a draw: the main pass draws a scene in the draws it has with every flag
+clear, whichever texts cast or receive. They were part of the binding's identity at first, and since the ordered plan
+emits one draw per run of adjacent records with one binding (material is a draw key, not a storage key,
+`config/codec.ts`), 200 labels of which every other one cast took 139 draws instead of 9.
+Each text's pair is instead data inside its transform. In indexed transform mode a row of the transform table is the
+four `vec4` columns of an affine matrix, and the pair takes the fourth component of the first column, which the
+matrix has as zero: the shader reads the pair there and builds the matrix with the zero put back, and every other
+reader of a row (the CPU bound, the hidden-row test) skips that component. The row stays 64 bytes, and with no flag
+stated it is bit for bit the matrix alone. It is an existing row because an MSDF draw with a caller's material already
+binds the eight storage buffers a WebGPU vertex stage is guaranteed, so the pair cannot have a table of its own. The
+zero is exact: a row is `inverse(root.matrixWorld) * text.matrixWorld`, optionally times an anchor translation,
+Three composes every `Object3D.matrix` with a last row of `0, 0, 0, 1`, and the product of such matrices has a
+positive zero there (`tests/integration/three-v1.test.mjs` asserts it under rotation, non-uniform and negative scale
+and a transformed parent). A matrix written by hand with a projective last row was never honoured: every position is
+placed by the first three rows only. A draw mesh
+states the union of the pairs of the texts whose records it draws, since Three reads both flags from the mesh it
+submits and compiles a lit material's shadow sampling only for a mesh that receives. Casting is selected per glyph:
+the material's `maskShadowNode` also requires that the glyph's text casts. Receiving is the mesh's: every text of a
+draw that holds a receiver is shaded. A direct-mode draw places one text and states exactly that text's pair. The shadow passes therefore add
+one draw per light face for each draw mesh that holds a caster, and non-casting glyphs of such a mesh are rasterized
+there and discarded. Changing a flag is a transform synchronization, not a publication: that text's row is uploaded
+as one range, as when it moves, and the transform indices of the indexed draws are scanned. A `Text` compares the
+pair in its per-frame matrix visit, as it does `renderOrder`; until a text of a root first states a flag, the renderer scans nothing, and the table costs no byte more than it does without shadows.
+Three's shadow pass draws a caster with the caster's `positionNode` and no blending, so every built-in Bitmap, MSDF,
+Slug and decoration material carries a `maskShadowNode`, compiled only by a shadow pass that draws the material. A
+shadow map holds one depth per texel, so a fragment casts or does not, by two separate tests: a layer of ink covers
+at least half of the fragment, and that layer's paint alpha (style opacity included) is at least 0.5. Opacity
+therefore never changes the outline of the shadow: a text at 0.5 casts the shadow it casts at 1, and at 0.49 none.
+The layers are the fill and the MSDF outline; the 2D drop shadow of `style.shadow` does not cast. A caller material
+that sets neither `maskShadowNode` nor `maskNode` gets the same shape, moved by its `positionNode`, and casts while
+the `opacityNode` it draws with is at least half of that coverage, so a material that fades `shader.opacity` stops
+casting below half; one without an `opacityNode` casts the technique's ink. Shadows proportional to opacity are not
+implemented. External raster programs own their material and get no coverage mask: in a shared draw only the
+per-text selection is added, so their casting texts cast whole quads.
+Three copies `transparent` from a caster to its shadow material and draws a transparent double-sided material twice,
+so each draw mesh raises `forceSinglePass` on the shadow material in `onBeforeShadow` and clears it in
+`onAfterShadow` (Three creates that material with the flag clear and never sets it; the hooks and the check exist in
+three 0.185.0 to 0.187.0): a shadow pass draws each casting mesh once per light face that sees it, with culling off,
+and text lit from behind still casts.
+Built-in text materials are unlit, so `receiveShadow` changes nothing for them; a lit caller material on a receiving
+text is darkened by other objects' shadows. Under a variance shadow map Three also draws receivers into the map: a
+direct draw that only receives casts there, as any Three mesh does, while a shared draw's mask keeps only casters.
+`split()` copies keep the flags their `Text` had when split; `castShadow` and `receiveShadow` on a `Glyphs` or
+`Decorations` are not observed. React and Vue pass both properties through to the `Text` object.
+`benchmark:text-shadow` proves the shape, the draw count, the receive in direct and indexed draws, and that texts
+sharing a draw keep it while only the casting ones cast, on both backends.
 When a rank-only permutation keeps the committed Codec, capability, one-batch single-aggregate-draw storage topology,
 and renderable stable-ID set, Rust copies the committed physical records into their new order and publishes write patches only. It transactionally
 updates its internal aggregate primitive/draw spans but does not republish unchanged buffers, resources, primitives,

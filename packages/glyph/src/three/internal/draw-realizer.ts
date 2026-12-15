@@ -11,13 +11,19 @@ import type {
 import { threeSystemBuffers } from '../codec.js';
 import { attachSharedStorage, createGeometrySource, realizeGeometry, resolveDrawGeometry } from './geometry.js';
 import { trackStorageRenderer } from './attribute-disposal.js';
-import { transformAttribute, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
+import {
+  transformAttribute,
+  transformCapacity,
+  type RetainedBuffer,
+  type ThreeBufferBindingId,
+} from './host-buffer.js';
 import { glyphOriginBuffer, glyphStorageKey, ThreeMaterialRealizer, transformProgramKey } from './material-realizer.js';
 import { threeBatchScope } from './batch-scope.js';
 import { attachMsdfDrawState } from './msdf-draws.js';
 import { attachSlugDrawState } from './slug-residency.js';
 import { drawBoundsSource, GlyphDraw } from './draw-bounds.js';
 import type {
+  IndexedDraw,
   OriginSegment,
   PreparationContext,
   PreparedDrawReplacement,
@@ -86,6 +92,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
   const activeTransformIndices = new Set<number>();
   const directDrawsByTransform = new Map<number, THREE.Mesh[]>();
   const batchDrawsByScope = new WeakMap<THREE.Object3D, THREE.Mesh[]>();
+  const indexedDraws: IndexedDraw[] = [];
   let indexedTransformsPrepared = false;
   const reused = new Set<THREE.Mesh>();
   let drawIndex = 0;
@@ -218,6 +225,9 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
         }
         next.push(mesh);
         nextKeys.push(key);
+        if (transform.kind === 'indexed') {
+          indexedDraws.push({ mesh, transformIndices: transform.indices.array as Uint32Array });
+        }
         if (transformId !== 0) appendIndexedDraw(directDrawsByTransform, transformId, mesh);
         else if (batchScope !== undefined) appendIndexedDraw(batchDrawsByScope, batchScope, mesh);
         drawIndex += 1;
@@ -246,6 +256,7 @@ export function prepareDrawReplacement(options: PrepareDrawReplacementOptions): 
     activeTransformIndices,
     directDrawsByTransform,
     batchDrawsByScope,
+    indexedDraws,
   };
 }
 
@@ -318,11 +329,11 @@ function transformRealization(
 function ensureTransformCapacity(context: PreparationContext, indices: ReadonlySet<number>): boolean {
   let maximum = 0;
   for (const index of indices) maximum = Math.max(maximum, index);
-  const requiredRecords = (maximum + 1) * 4;
-  if (context.transformAttribute.count >= requiredRecords) return false;
-  let capacity = Math.max(4, context.transformAttribute.count);
-  while (capacity < requiredRecords) capacity *= 2;
-  context.transformAttribute = transformAttribute(capacity / 4);
+  let capacity = transformCapacity(context.transformAttribute);
+  if (capacity > maximum) return false;
+  capacity = Math.max(1, capacity);
+  while (capacity <= maximum) capacity *= 2;
+  context.transformAttribute = transformAttribute(capacity);
   context.transformGeneration += 1;
   return true;
 }

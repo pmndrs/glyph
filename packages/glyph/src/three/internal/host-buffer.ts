@@ -108,13 +108,29 @@ export function threeCodecAttributeName(id: ThreeBufferBindingId): ThreeCodecAtt
   return `_pmndrsGlyph_${id}` as ThreeCodecAttributeName;
 }
 
-export function transformAttribute(transformCapacity: number): THREE.StorageInstancedBufferAttribute {
-  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(transformCapacity * 16), 4);
+/**
+ * The table every indexed draw reads by each record's transform identity: one row of four `vec4` records per
+ * transform, the columns of its matrix. The matrix is an affine map, whose first column ends in a zero, so that
+ * component holds the shadow flags of the transform's text instead, and a reader that needs the whole matrix puts
+ * the zero back. The flags are zero, the bits the matrix has there, until a text states one. They sit in a row the
+ * draws already read because a material's vertex stage has no storage binding to spare for a table of their own: an
+ * MSDF draw with a caller's material already binds the eight WebGPU guarantees.
+ */
+export function transformAttribute(capacity: number): THREE.StorageInstancedBufferAttribute {
+  const attribute = new THREE.StorageInstancedBufferAttribute(new Float32Array(capacity * 16), 4);
   // Three's common attribute manager uploads DynamicDrawUsage on every render call, regardless of version.
   // Retained storage uses explicit dirty/version markers so shared draws upload each change once on either backend.
   attribute.setUsage(THREE.StreamDrawUsage);
   return attribute;
 }
+
+/** How many transform identities a transform table has rows for. */
+export function transformCapacity(table: THREE.StorageInstancedBufferAttribute): number {
+  return table.count / 4;
+}
+
+/** The component of a transform's row that holds its text's shadow flags: the fourth of the first column. */
+export const SHADOW_FLAGS_COMPONENT = 3;
 
 export function includeMutationRange(upload: StagedBufferUpload, byteOffset: number, byteLength: number): void {
   if (byteLength === 0) return;

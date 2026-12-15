@@ -57,6 +57,7 @@ import { ThreeCommandBufferRenderer } from './command-buffer-renderer.js';
 import type { ThreeRootContext, ThreeTextMaterial } from './material.js';
 import type { ThreeBindings, ThreeMaterialBinding } from './schema.js';
 import { setThreeBatchScope } from './internal/batch-scope.js';
+import { objectShadowFlags } from './internal/shadow-flags.js';
 import { cullingScopeChanged, cullingTreeChanged, registerCullingScope } from './internal/culling-scope.js';
 import { trackDrawRenderer } from './internal/draw-realizer.js';
 import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
@@ -418,6 +419,8 @@ export class ThreeRootHost {
   #fullTransformSync = true;
   /** The publication object is not the last child of its Scene, so some Texts are traversed after it. */
   #publishesBeforeLateTexts = false;
+  /** A Text of this root has stated `castShadow` or `receiveShadow`; until then nothing reads them. */
+  #shadowsStated = false;
   /**
    * A Scene traversal has reached the publication object, so every member traversed before it has reported its
    * current world matrix and every member after it will; outside that window a publication recomputes each row.
@@ -481,6 +484,9 @@ export class ThreeRootHost {
       anchorOffset: (object, preparing) => this.#binding?.anchorOffset(object, preparing),
       get retainsSynchronizedTransforms(): boolean {
         return implementation.#traversalPublishing;
+      },
+      get shadowFlags() {
+        return implementation.#shadowsStated ? objectShadowFlags : undefined;
       },
     });
   }
@@ -754,6 +760,14 @@ export class ThreeRootHost {
   /** @internal A reconciliation input that Three exposes only as a plain property changed. */
   markReconcileDirty(): void {
     this.#reconcileDirty = true;
+  }
+
+  /**
+   * @internal A traversed Text observed its `castShadow` or `receiveShadow` change. The flags are no input of a
+   * publication: the Text reports the change as it reports a move.
+   */
+  shadowsChanged(flags: number): void {
+    if (flags !== 0) this.#shadowsStated = true;
   }
 
   /** @internal A Text or one of its ancestors was reparented without a registration change. */
@@ -1396,6 +1410,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #observedVisible = true;
   #observedParent: THREE.Object3D | null = null;
   #observedRenderOrder = 0;
+  #observedShadows = 0;
   #observedFrustumCulled = true;
   #transformQueued = false;
   #onLayout: TextLayoutCallback | undefined;
@@ -1652,6 +1667,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     if (stableIds.length === 0) throw new Error('cannot split text with no drawable glyphs');
     const source = this.#root.member(this);
     const glyphRenderOrderBase = binding.glyphRenderOrderBase(source, stableIds);
+    // The copies leave the Text's draws, so they keep the flags it has now.
+    const shadows = objectShadowFlags(this);
     const glyphs = createGlyphs({
       text: this.text,
       source,
@@ -1659,6 +1676,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       layout: copyGlyphLayoutInspection(placements.layout, placements.layout.outlineAt),
       resources: this.#root.rendererResources,
       renderOrderBase: glyphRenderOrderBase,
+      shadows,
       copy: (renderer, boundary) => binding.copyGlyphs(source, stableIds, renderer, boundary),
     });
     let decorations: Decorations | undefined;
@@ -1668,6 +1686,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
         anchorOffset: placements.layout.anchorOffset,
         resources: this.#root.rendererResources,
         renderOrderBase: glyphRenderOrderBase,
+        shadows,
         copy: (renderer, boundary) => binding.copyDecorations(source, renderer, boundary),
       });
       if (decorations === undefined) {
@@ -1768,9 +1787,22 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
     }
+    // Before the host tree is observed: a Text's first visit may publish its root's first frame from there, and that
+    // publication states the flags of the rows it writes only once the root knows a flag is stated.
+    const shadows = objectShadowFlags(this);
+    const shadowsChanged = shadows !== this.#observedShadows;
+    if (shadowsChanged) {
+      this.#observedShadows = shadows;
+      root.shadowsChanged(shadows);
+    }
     if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
     const visible = this.visible;
-    if (observeMatrix(this.matrixWorld.elements, this.#observedWorld) || visible !== this.#observedVisible) {
+    // The renderer keeps a Text's shadow flags beside its transform, so a change of either synchronizes that row.
+    if (
+      observeMatrix(this.matrixWorld.elements, this.#observedWorld) ||
+      visible !== this.#observedVisible ||
+      shadowsChanged
+    ) {
       this.#observedVisible = visible;
       if (this.#transformQueued) return;
       this.#transformQueued = true;

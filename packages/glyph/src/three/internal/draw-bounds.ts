@@ -6,7 +6,12 @@ import { slug, slugSchema } from '../../raster/slug.js';
 import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeResolvedMaterialBinding } from '../schema.js';
 import type { DrawGeometry } from './geometry.js';
-import { unwrittenSince, type RetainedBuffer, type ThreeBufferBindingId } from './host-buffer.js';
+import {
+  SHADOW_FLAGS_COMPONENT,
+  unwrittenSince,
+  type RetainedBuffer,
+  type ThreeBufferBindingId,
+} from './host-buffer.js';
 import type { ThreeHostResource, TransformRealization } from './render-state.js';
 import { cullingGeneration, cullingOptOutObserved, optsOutOfCulling } from './culling-scope.js';
 
@@ -151,6 +156,35 @@ export class GlyphDraw extends THREE.Mesh {
   /** Draw-local bound of every quad this draw currently places; read by Three's frustum test. */
   get boundingSphere(): THREE.Sphere | undefined {
     return this.#bounds?.sphere(this);
+  }
+
+  /**
+   * Three copies `transparent` from a caster to its shadow material and then draws a transparent double-sided
+   * material twice, back faces and then front faces. Text quads are coplanar, so one pass with culling off writes
+   * the same depths in half the draws and still casts when lit from behind. The flag is read from the shadow
+   * material Three hands every caster, so it is raised for this draw alone.
+   */
+  override onBeforeShadow(
+    _renderer: unknown,
+    _scene: unknown,
+    _camera: unknown,
+    _shadowCamera: unknown,
+    _geometry: unknown,
+    depthMaterial: THREE.Material,
+  ): void {
+    depthMaterial.forceSinglePass = true;
+  }
+
+  /** Three creates its shadow materials with the flag clear and never sets it, so clearing it restores them. */
+  override onAfterShadow(
+    _renderer: unknown,
+    _scene: unknown,
+    _camera: unknown,
+    _shadowCamera: unknown,
+    _geometry: unknown,
+    depthMaterial: THREE.Material,
+  ): void {
+    depthMaterial.forceSinglePass = false;
   }
 
   /** A clone draws the same records from the same geometry, so it keeps the bound or stays unculled with it. */
@@ -583,9 +617,10 @@ function observeLinearPart(elements: readonly number[], observed: Float64Array):
   return changed;
 }
 
+/** Whether a row is the hidden encoding: zero apart from the component that holds its text's shadow flags. */
 function zeroRow(table: Float32Array, offset: number): boolean {
   for (let index = 0; index < 16; index += 1) {
-    if (table[offset + index] !== 0) return false;
+    if (index !== SHADOW_FLAGS_COMPONENT && table[offset + index] !== 0) return false;
   }
   return true;
 }

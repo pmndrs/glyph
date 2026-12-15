@@ -15,6 +15,7 @@ import { createSlugPage, registerSlugPageUse } from './slug-residency.js';
 import { registerMsdfAtlasUse, registerMsdfEffectVariants } from './msdf-draws.js';
 import type { TslMsdfEffects } from '../../shaders/tsl/index.js';
 import type { SnappedDecorationPoints } from '../../shaders/tsl/bitmap-shader.js';
+import { perGlyph } from '../../shaders/shared/msdf-quad-tsl.js';
 import { atlasTextureArray } from './portable-resource.js';
 import type { ThreeRootContext, ThreeTextMaterialContextMap } from '../material.js';
 import type { ThreeRasterProgramBuffer } from '../raster-program.js';
@@ -22,6 +23,7 @@ import { decorationSchema, threeSystemBuffers } from '../codec.js';
 import type { ThreeBufferBinding, ThreeResolvedMaterialBinding, ThreeResolvedResourceBinding } from '../schema.js';
 import type { RetainedBuffer, ThreeBufferBindingId } from './host-buffer.js';
 import { resourceGroup, textureArrayResource } from './portable-resource.js';
+import { CAST_SHADOW } from './shadow-flags.js';
 import type {
   MaterialRealization,
   MaterialStorageNode,
@@ -51,6 +53,15 @@ interface RawMaterialNodes {
     | Readonly<{ index: THREE.Node<'uint'>; origin: THREE.Node<'vec2'> }>
     | Readonly<{ span: THREE.Node<'float'>; origin: THREE.Node<'vec2'> }>
     | undefined;
+  /** The layers of the draw that cast a shadow: fill and outline, never the 2D drop shadow. */
+  readonly ink: readonly InkLayer[];
+  /** The shadow flags of each glyph's text, in a draw that texts share; a direct draw's mesh states its one text's. */
+  readonly shadows: THREE.Node<'uint'> | undefined;
+}
+/** One layer of ink: how much of the fragment it covers, and the alpha it is painted with, each without the other. */
+interface InkLayer {
+  readonly coverage: THREE.Node<'float'>;
+  readonly alpha: THREE.Node<'float'>;
 }
 /**
  * The lane behind a caller material's `glyphIndex` and `glyphOrigin`: origin x and y, then the index. A decoration
@@ -144,7 +155,7 @@ export class ThreeMaterialRealizer {
       rect: storageVec4(rect, instance),
       packed: storageUvec2(packed, instance),
     });
-    const placeDraw = this.#positionTransform(instance, buffers, transform);
+    const { place: placeDraw, shadows } = this.#drawTransform(instance, buffers, transform);
     const position = placeDraw(shader.position);
     const snappedPosition =
       baseline === undefined ? undefined : snappedDecorationPoints(rect, baseline, instance, placeDraw);
@@ -161,7 +172,14 @@ export class ThreeMaterialRealizer {
           return created;
         },
       },
-      { paragraph: shader.position, draw: position, glyph: decorationInfo(info, instance) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: decorationInfo(info, instance),
+        // A decoration rectangle is solid: its opacity is its paint alpha.
+        ink: [{ coverage: TSL.float(1), alpha: shader.opacity }],
+        shadows,
+      },
     );
     this.#retain(key, material, undefined, lanes, transform.kind, shape);
     return material;
@@ -207,19 +225,21 @@ export class ThreeMaterialRealizer {
     const instance = runInstance();
     const placementOffset = this.#placementOffset(instance, placement);
     const texture = this.#bitmapPages(resource.binding, atlas);
+    const color = storageVec4(part.color, instance);
     const shader = this.#coordinator.shaders.bitmapShader(
       {
         origin: storageVec2(part.origin, instance).add(placementOffset),
         size: storageVec2(part.size, instance),
         uvOrigin: storageVec2(part.uvOrigin, instance),
         uvSize: storageVec2(part.uvSize, instance),
-        color: storageVec4(part.color, instance),
+        color,
         pageIndex: storageUint(part.page, instance),
       },
       { page: texture },
       { pixelSnapping: this.#owner.pixelSnapping ?? selection?.pixelSnapping ?? false },
     );
-    const position = this.#position(shader.position, instance, buffers, transform);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
+    const position = place(shader.position);
     const material = this.#createMaterial(
       selection,
       {
@@ -229,7 +249,13 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => bitmapMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: glyphInfo(info, instance, placementOffset),
+        ink: [{ coverage: shader.coverage, alpha: color.a }],
+        shadows,
+      },
     );
     this.#retain(key, material, resource, lanes, transform.kind, shape);
     return material;
@@ -268,7 +294,7 @@ export class ThreeMaterialRealizer {
     const layer = TSL.floor(cell.w.div(MSDF_GLYPH_TABLE_LAYER_STEP));
     const uvOrigin = cell.xy.div(atlasSize);
     const uvSize = TSL.vec2(cell.z, cell.w.sub(layer.mul(MSDF_GLYPH_TABLE_LAYER_STEP))).div(atlasSize);
-    const place = this.#positionTransform(instance, buffers, transform);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const modelViewProjection = TSL.cameraProjectionMatrix.mul(TSL.modelViewMatrix);
     const instanceNodes = {
       origin: rect.xy.add(placementOffset),
@@ -300,9 +326,16 @@ export class ThreeMaterialRealizer {
         effects,
         singleChannel: atlas.singleChannel,
       });
-      return { shader, position: place(shader.position) };
+      const ink: InkLayer[] = [{ coverage: shader.fillCoverage, alpha: instanceNodes.fillColor.a }];
+      if (effects.outline) {
+        // The outline's alpha is the top byte of its packed color, as the technique's `effectColor` lane packs it.
+        // Read here, not through a shader library's decoder: this module serves both shader sets.
+        const outlineAlpha = TSL.float(instanceNodes.effectColor.x.shiftRight(TSL.uint(24))).mul(1 / 255);
+        ink.push({ coverage: shader.outlineCoverage, alpha: perGlyph(outlineAlpha) });
+      }
+      return { shader, position: place(shader.position), ink };
     };
-    const { shader, position } = graph({ outline: true, shadow: true });
+    const { shader, position, ink } = graph({ outline: true, shadow: true });
     const material = this.#createMaterial(
       selection,
       {
@@ -312,14 +345,14 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset), ink, shadows },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
     if (selection?.material === undefined) {
       registerMsdfEffectVariants(material, (effects) => {
         const variant = graph(effects);
-        return coverageMaterial(variant.shader, variant.position);
+        return castByText(castInk(coverageMaterial(variant.shader, variant.position), variant.ink), shadows);
       });
     }
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -367,6 +400,7 @@ export class ThreeMaterialRealizer {
     const viewport = TSL.uniform(new THREE.Vector2(1, 1)).onRenderUpdate(({ renderer }, self) =>
       renderer?.getDrawingBufferSize(self.value),
     );
+    const color = TSL.varying(storageVec4(part.color, instance));
     const shader = this.#coordinator.shaders.slugShader(
       {
         origin: rect.xy.add(placementOffset),
@@ -374,7 +408,7 @@ export class ThreeMaterialRealizer {
         emOrigin: row.quad.xy,
         emSize,
         bandTransform: TSL.varying(row.band),
-        color: TSL.varying(storageVec4(part.color, instance)),
+        color,
         inverseScale,
         curveBaseTexel: starts.x,
         horizontalHeaderBase: starts.y,
@@ -396,7 +430,13 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset) },
+      {
+        paragraph: shader.position,
+        draw: position,
+        glyph: glyphInfo(info, instance, placementOffset),
+        ink: [{ coverage: shader.coverage, alpha: color.a }],
+        shadows: indexed?.shadows,
+      },
     );
     registerSlugPageUse(material, page);
     this.#retain(key, material, resource, lanes, transform.kind, shape);
@@ -417,6 +457,7 @@ export class ThreeMaterialRealizer {
     if (cached !== undefined) return cached.material;
     const instance = runInstance();
     const placementOffset = this.#placementOffset(instance, placement);
+    const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const namedBuffers = new Map<string, ThreeRasterProgramBuffer>();
     for (const [name, declaration] of Object.entries(resolved.program.schema.buffers)) {
       const source = buffers.get(declaration.id);
@@ -440,10 +481,10 @@ export class ThreeMaterialRealizer {
         instance,
         material: selection?.material,
         root: this.#root(selection),
-        transformPosition: (position) =>
-          this.#position(position.add(TSL.vec3(placementOffset, 0)), instance, buffers, transform),
+        transformPosition: (position) => place(position.add(TSL.vec3(placementOffset, 0))),
       }),
     );
+    castByText(material, shadows);
     this.#retain(key, material, resource, materialBuffers(required, transform), transform.kind);
     return material;
   }
@@ -522,29 +563,29 @@ export class ThreeMaterialRealizer {
     return undefined;
   }
 
-  #position(
-    position: THREE.Node<'vec3'>,
+  /**
+   * The glyph-local to object-local map of one draw and, for a draw texts share, each glyph's shadow flags. Every use
+   * shares the same storage reads: a storage node is a binding of its own, and a vertex stage has few.
+   */
+  #drawTransform(
     instance: THREE.Node<'uint'>,
     buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
     transform: TransformRealization,
-  ): THREE.Node<'vec3'> {
-    return this.#positionTransform(instance, buffers, transform)(position);
-  }
-
-  /** The glyph-local to object-local map of one draw; every use shares the same storage reads. */
-  #positionTransform(
-    instance: THREE.Node<'uint'>,
-    buffers: ReadonlyMap<ThreeBufferBindingId, RetainedBuffer>,
-    transform: TransformRealization,
-  ): (position: THREE.Node<'vec3'>) => THREE.Node<'vec3'> {
+  ): Readonly<{
+    place: (position: THREE.Node<'vec3'>) => THREE.Node<'vec3'>;
+    shadows: THREE.Node<'uint'> | undefined;
+  }> {
     const glyph = this.#glyphTransform(instance, buffers);
     const indexed =
       transform.kind === 'indexed'
         ? indexedTransformNodes(transform.indices, this.#context.transformAttribute, instance)
         : undefined;
-    return (position) => {
-      const placed = glyph === undefined ? position : glyph(position);
-      return indexed === undefined ? placed : indexed.position(placed);
+    return {
+      place: (position) => {
+        const placed = glyph === undefined ? position : glyph(position);
+        return indexed === undefined ? placed : indexed.position(placed);
+      },
+      shadows: indexed?.shadows,
     };
   }
 
@@ -601,7 +642,7 @@ export class ThreeMaterialRealizer {
     const stableIds = buffers.get(threeSystemBuffers.stableGlyphId.id);
     const retained = stableIds === undefined ? undefined : this.#owner.glyphStorage?.(glyphStorageKey(stableIds));
     if (retained === undefined) return undefined;
-    return affineColumns(retained.transforms, instance.mul(4)).position;
+    return affinePosition(...tableColumns(transformStorage(retained.transforms), instance.mul(4)));
   }
 
   #bitmapPages(binding: ThreeResolvedResourceBinding, data: PortableTextureArrayPayload): THREE.DataArrayTexture {
@@ -652,7 +693,9 @@ export class ThreeMaterialRealizer {
     nodes: RawMaterialNodes,
   ): THREE.NodeMaterial {
     const factory = selection?.material;
-    if (factory === undefined) return this.#own(context.createDefaultMaterial());
+    if (factory === undefined) {
+      return this.#own(castByText(castInk(context.createDefaultMaterial(), nodes.ink), nodes.shadows));
+    }
     const positions = {
       paragraphPosition: stageNode(nodes.paragraph, 'vec3'),
       position: stageNode(nodes.draw, 'vec3'),
@@ -676,7 +719,15 @@ export class ThreeMaterialRealizer {
           : { ...placed, glyphIndex: stageNode(glyph.index, 'uint'), glyphOrigin },
       );
     }
-    return this.#own(created ?? context.createDefaultMaterial());
+    const material = this.#own(created ?? context.createDefaultMaterial());
+    // A caller's material that states no shadow mask of its own casts its technique's ink from wherever it places it,
+    // while the opacity it draws that ink with is at least half.
+    if (material.maskShadowNode === null && material.maskNode === null) {
+      // Upstream types `opacityNode` as an unparameterized `Node`; Three multiplies the drawn alpha by it as a float.
+      const drawn = material.opacityNode as THREE.Node<'float'> | null;
+      castInk(material, nodes.ink, drawn ?? undefined);
+    }
+    return castByText(material, nodes.shadows);
   }
 
   #root(selection: MaterialSelection): ThreeRootContext {
@@ -819,23 +870,40 @@ function indexedTransformNodes(
   transforms: THREE.StorageInstancedBufferAttribute,
   instance: THREE.Node<'uint'>,
 ) {
-  const transformIndex = storageUint(indices, instance);
-  return affineColumns(transforms, transformIndex.mul(4));
+  const table = transformStorage(transforms);
+  const [column0, column1, column2, column3] = tableColumns(table, storageUint(indices, instance).mul(4));
+  return {
+    // The first column of the affine map ends in a zero, which the table replaces with the text's shadow flags.
+    matrix: TSL.mat4(TSL.vec4(column0.xyz, 0), column1, column2, column3),
+    position: affinePosition(column0, column1, column2, column3),
+    shadows: TSL.uint(column0.w),
+  };
 }
 
+function transformStorage(transforms: THREE.StorageInstancedBufferAttribute) {
+  return TSL.storage(transforms, 'vec4', transforms.count).setPBO(true);
+}
+
+type Column = THREE.Node<'vec4'>;
+
 /** One column-major 4x4 stored as four consecutive vec4 records. */
-function affineColumns(transforms: THREE.StorageInstancedBufferAttribute, firstColumn: THREE.Node<'uint'>) {
-  const table = TSL.storage(transforms, 'vec4', transforms.count).setPBO(true);
-  const column0 = table.element(firstColumn);
-  const column1 = table.element(firstColumn.add(1));
-  const column2 = table.element(firstColumn.add(2));
-  const column3 = table.element(firstColumn.add(3));
-  return {
-    matrix: TSL.mat4(column0, column1, column2, column3),
-    position(position: THREE.Node<'vec3'>): THREE.Node<'vec3'> {
-      const local = TSL.vec4(position, 1);
-      return column0.mul(local.x).add(column1.mul(local.y)).add(column2.mul(local.z)).add(column3.mul(local.w)).xyz;
-    },
+function tableColumns(
+  table: ReturnType<typeof transformStorage>,
+  firstColumn: THREE.Node<'uint'>,
+): readonly [Column, Column, Column, Column] {
+  return [
+    table.element(firstColumn),
+    table.element(firstColumn.add(1)),
+    table.element(firstColumn.add(2)),
+    table.element(firstColumn.add(3)),
+  ];
+}
+
+/** Places a position by the first three rows of a matrix: the fourth is never read, whatever its columns end in. */
+function affinePosition(column0: Column, column1: Column, column2: Column, column3: Column) {
+  return (position: THREE.Node<'vec3'>): THREE.Node<'vec3'> => {
+    const local = TSL.vec4(position, 1);
+    return column0.mul(local.x).add(column1.mul(local.y)).add(column2.mul(local.z)).add(column3.mul(local.w)).xyz;
   };
 }
 
@@ -946,6 +1014,58 @@ function snappedDecorationPoints(
     baseline: placeDraw(TSL.vec3(inline, storageFloat(baseline, instance).negate(), 0)),
     bottomCorner: unit.y,
   };
+}
+
+/**
+ * Sets what a text draw writes into a shadow map. Three's shadow pass draws a caster's quads with the caster's
+ * position node and no blending, so without a mask every glyph casts its whole quad. A shadow map holds depth, not
+ * opacity, so each fragment either casts or does not, by two separate tests:
+ *
+ * - shape: a layer covers at least half of the fragment, whatever it is painted with, so opacity never thins or
+ *   fattens the outline of the shadow;
+ * - alpha: that layer's paint alpha is at least 0.5, so a layer casts whole or not at all.
+ *
+ * `drawn` is the opacity a caller's material draws with. It is compared with half of the covering layers'
+ * coverage, which is the same alpha test on what that material shows: `shader.opacity` scaled to a tenth casts
+ * nothing, and coverage cancels out of the comparison. The node is compiled only by a shadow pass that draws the
+ * material.
+ */
+function castInk<Material extends THREE.NodeMaterial>(
+  material: Material,
+  ink: readonly InkLayer[],
+  drawn?: THREE.Node<'float'>,
+): Material {
+  let mask: THREE.Node<'bool'> | undefined;
+  let coverage: THREE.Node<'float'> | undefined;
+  for (const layer of ink) {
+    const casts = layer.coverage.greaterThanEqual(0.5).and(layer.alpha.greaterThanEqual(0.5));
+    mask = mask === undefined ? casts : mask.or(casts);
+    coverage = coverage === undefined ? layer.coverage : coverage.add(layer.coverage);
+  }
+  if (mask !== undefined && coverage !== undefined) {
+    material.maskShadowNode = drawn === undefined ? mask : mask.and(drawn.greaterThanEqual(coverage.mul(0.5)));
+  }
+  return material;
+}
+
+/**
+ * Limits what a draw shared by several texts casts to the glyphs of the texts that cast. Three draws a mesh into a
+ * shadow map by the mesh's own flags, and the mesh carries the union of its texts' flags, so the shadow mask keeps a
+ * glyph only when its own text casts. Receiving stays the mesh's: every glyph of a draw that holds a receiving text is
+ * shaded. The node is compiled only by a shadow pass, so a scene without shadows compiles the programs it did before.
+ */
+function castByText<Material extends THREE.NodeMaterial>(
+  material: Material,
+  shadows: THREE.Node<'uint'> | undefined,
+): Material {
+  if (shadows === undefined) return material;
+  const casts = perGlyph(TSL.select(shadows.bitAnd(TSL.uint(CAST_SHADOW)).notEqual(TSL.uint(0)), 1, 0)).greaterThan(
+    0.5,
+  );
+  // Upstream types both masks as unparameterized nodes; Three discards on their negation, as booleans.
+  const mask = (material.maskShadowNode ?? material.maskNode) as THREE.Node<'bool'> | null;
+  material.maskShadowNode = mask === null ? casts : mask.and(casts);
+  return material;
 }
 
 function bitmapMaterial(

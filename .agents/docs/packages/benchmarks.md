@@ -565,6 +565,42 @@ paragraph and draw-local positions in the fragment stage, with and without a ver
 target is compared with an independent `glyphs().inkBounds` and inverse-world-transform oracle. Page and console errors
 fail the run, and `--case=<name>` selects one case. It measures coordinate correctness, not performance.
 
+`benchmark:text-shadow` is a browser conformance proof that Three text with `castShadow` casts its ink and with
+`receiveShadow` is shaded. A text stands in front of a lit wall parallel to it under an orthographic camera at one
+unit per pixel. Under the directional light, at 45 degrees, the shadow of the ink is the ink moved down by the wall's
+distance; under a spot or point light it is the ink scaled about the light. The expected shape is the text's own
+coverage, read from a frame without the wall, never a stored reference: the darkened wall pixels must overlap it by
+at least 0.85 (intersection over union under the directional light; the share of both shapes' pixels within one
+pixel of the other under a scaled one) and fill at most 0.75 of the ink's box, every wall pixel must be lit before
+the flag is set, none may be dark after it is cleared, and setting it again must darken the same pixels. A second
+text that never casts stands beside the caster. Every frame's draw calls are compared with the scene's visible
+meshes: the shadow passes must draw each casting mesh once per light face whose frustum meets it. It runs Bitmap,
+MSDF and Slug with the TSL and TypeGPU shaders on asserted WebGPU and WebGL2 backends:
+
+- the flag on a `Text` in direct and indexed transform modes, and a caller material with no shadow mask that
+  displaces every vertex;
+- style opacity 0.6 and 0.5, which must darken exactly the pixels the opaque text darkens, and 0.49, which must
+  darken none;
+- a caller material that draws the technique's opacity scaled by a uniform: the ink at 1, nothing at 0.1;
+- MSDF only: a transparent fill inside an opaque outline, whose shadow is the ring, and a 2D drop shadow, which must
+  not cast;
+- an underline, which is a draw of its own and casts with its text;
+- the text turned to show the light its back, a spot light, a point light and a variance shadow map;
+- a lit caller material on a text under another object's shadow, in direct and indexed transform modes: the
+  shadowed ink goes dark only while the text has `receiveShadow`, and the ink outside the shadow never does;
+- five texts in a row that share one draw, of which every other one casts, then one alone, then every other one
+  again: the row stays one draw mesh in every frame, the shadow passes draw it once, the frame's draw calls return
+  when nothing casts, and no wall pixel goes dark in the column of a text that does not cast, which stands between
+  two that do;
+- the same row over two raster formats in alternation: two draw meshes throughout, both in the shadow pass while
+  each holds a caster and only one while a single text casts.
+
+The negative control is a material whose `maskShadowNode` keeps every fragment, which is what a shadow pass draws
+without glyph coverage; the same judgement must reject it. Each frame is rendered from Three's animation loop,
+because Three redraws a shadow map once per camera per frame of that loop. Page errors, console errors and console
+warnings fail the run; `--technique`, `--backend`, `--shaders` and `--case` select a subset and
+`--output=<directory>` saves the frames.
+
 The public paragraph-contract target now passes its complete exact matrix through the retained Rust path: two bidi
 layouts, nine line-policy layouts, twelve CJK layouts, and one UIKit-shaped measurement/layout seam. The UIKit fixture
 models the frame ABI's f32 style input rather than the deleted TypeScript engine's JavaScript-double input. Its final-line
