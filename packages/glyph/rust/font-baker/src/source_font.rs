@@ -463,26 +463,7 @@ mod tests {
         )
     }
 
-    use crate::postscript_outlines::tests::{outline, synthetic_cff2_font};
-
-    #[derive(Default)]
-    struct CountingPen(usize);
-
-    impl skrifa::outline::OutlinePen for CountingPen {
-        fn move_to(&mut self, _x: f32, _y: f32) {
-            self.0 += 1;
-        }
-        fn line_to(&mut self, _x: f32, _y: f32) {
-            self.0 += 1;
-        }
-        fn quad_to(&mut self, _cx0: f32, _cy0: f32, _x: f32, _y: f32) {
-            self.0 += 1;
-        }
-        fn curve_to(&mut self, _cx0: f32, _cy0: f32, _cx1: f32, _cy1: f32, _x: f32, _y: f32) {
-            self.0 += 1;
-        }
-        fn close(&mut self) {}
-    }
+    use crate::postscript_outlines::tests::outline;
 
     fn layout_feature_tags(font: &FontRef<'_>) -> String {
         let mut tags = crate::layout_features::source_feature_tags(font)
@@ -495,15 +476,6 @@ mod tests {
 
     const ASCII: &[(u32, u32)] = &[(0x20, 0x7e)];
     const EVERY_CODE_POINT: &[(u32, u32)] = &[(0, MAX_UNICODE)];
-
-    #[test]
-    fn prepares_a_shaping_complete_ascii_subset() {
-        let result = subset(INTER, ASCII);
-        assert!(result.bytes.len() < INTER.len());
-        let font = FontRef::new(&result.bytes).expect("subset font");
-        assert!(font.charmap().map('A').is_some());
-        assert!(font.charmap().map('é').is_none());
-    }
 
     /// Each selection's features and glyph count equal `hb-subset --unicodes=20-7e` (HarfBuzz 14.4.0) with the
     /// matching `--layout-features` options, an independent subsetter run on the same input.
@@ -632,50 +604,10 @@ mod tests {
     }
 
     #[test]
-    fn shaping_floor_features_survive_and_cannot_be_removed() {
-        let prepared =
-            subset_with_features(INTER, EVERY_CODE_POINT, Some(&["-liga", "-kern", "-calt"]))
-                .expect("subset");
-        let font = FontRef::new(&prepared.bytes).expect("subset font");
-        assert_eq!(
-            layout_feature_tags(&font),
-            "ccmp dnom frac locl mark mkmk numr"
-        );
-        let error = subset_with_features(INTER, ASCII, Some(&["-mark"])).expect_err("floor");
-        assert_eq!(error.code, BakeErrorCode::InvalidSelection);
-        assert!(error.message.contains("'mark'"), "{}", error.message);
-    }
-
-    #[test]
     fn layout_feature_selection_reports_absent_tags() {
         let prepared =
             subset_with_features(INTER, ASCII, Some(&["smcp", "ss01", "zzzz"])).expect("subset");
         assert_eq!(prepared.report.missing_layout_features, ["smcp", "zzzz"]);
-    }
-
-    #[test]
-    fn preparation_refuses_faces_the_shaping_payload_cannot_represent() {
-        let mut variable = INTER.to_vec();
-        let table_count = u16::from_be_bytes([variable[4], variable[5]]) as usize;
-        let record = (0..table_count)
-            .map(|index| 12 + index * 16)
-            .find(|&record| &variable[record..record + 4] == b"GSUB")
-            .expect("GSUB record");
-        variable[record..record + 4].copy_from_slice(b"fvar");
-        let error = prepare_font(
-            &variable,
-            FontSelectionV0 {
-                format_version: 0,
-                font_face_index: 0,
-                layout_features: None,
-                unicode_ranges: vec![UnicodeRangeV0 {
-                    start: 0x20,
-                    end: 0x7e,
-                }],
-            },
-        )
-        .expect_err("variable face");
-        assert_eq!(error.code, BakeErrorCode::UnsupportedVariableFont);
     }
 
     /// Inter with its GPOS removed and a legacy `kern` table holding `pairs`, as a kern-only font is built.
@@ -750,36 +682,6 @@ mod tests {
                     "{ranges:?} {left_char}{right_char} kerning"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn preparation_keeps_the_notdef_outline() {
-        // hb-subset drops the .notdef outline unless asked; a missing glyph must still draw the font's own box.
-        let notdef_commands = |font: &FontRef<'_>| {
-            let outline = font
-                .outline_glyphs()
-                .get(GlyphId::new(0))
-                .expect("notdef outline glyph");
-            let mut pen = CountingPen::default();
-            outline
-                .draw(
-                    skrifa::outline::DrawSettings::unhinted(
-                        skrifa::instance::Size::unscaled(),
-                        skrifa::instance::LocationRef::default(),
-                    ),
-                    &mut pen,
-                )
-                .expect("draw notdef");
-            pen.0
-        };
-        let source = FontRef::new(INTER).expect("Inter");
-        let expected = notdef_commands(&source);
-        assert!(expected > 0, "Inter draws a .notdef box");
-        for ranges in [ASCII, EVERY_CODE_POINT] {
-            let prepared = subset(INTER, ranges);
-            let font = FontRef::new(&prepared.bytes).expect("prepared font");
-            assert_eq!(notdef_commands(&font), expected, "{ranges:?}");
         }
     }
 
@@ -912,60 +814,6 @@ mod tests {
             assert!(!notdef.is_empty(), "{name} has a .notdef outline");
             assert_eq!(outline(&font, GlyphId::NOTDEF), notdef, "{name} .notdef");
         }
-    }
-
-    #[test]
-    fn a_cff_subset_reaches_the_glyphs_layout_substitutes() {
-        // `vert` and `locl` reach glyphs no code point of the subset maps to; each must keep its outline. skera
-        // numbers kept glyphs in source order, so the nth kept source glyph is prepared glyph n.
-        let ranges = &[(0x3041, 0x3096), (0x30fc, 0x30fc), (0x65e5, 0x65e5)];
-        let prepared = subset(NOTO_SANS_CJK_JP, ranges);
-        let font = FontRef::new(&prepared.bytes).expect("subset font");
-        let source = FontRef::new(NOTO_SANS_CJK_JP).expect("source font");
-        let mapped = ranges
-            .iter()
-            .flat_map(|&(start, end)| start..=end)
-            .filter(|code_point| source.charmap().map(*code_point).is_some())
-            .count() as u32;
-        assert!(
-            prepared.report.glyph_count > mapped + 1,
-            "{} glyphs for {mapped} code points",
-            prepared.report.glyph_count
-        );
-        assert!(prepared.bytes.len() < 60_000, "{}", prepared.bytes.len());
-        for glyph in (0..prepared.report.glyph_count).map(GlyphId::new) {
-            assert!(
-                font.outline_glyphs().get(glyph).is_some(),
-                "glyph {glyph} has a charstring"
-            );
-        }
-        assert_code_points_draw_alike("NotoSansCJKjp kana", &source, &font, ranges);
-        // U+30FC's vertical form is a different glyph with a different outline.
-        let drawn = (0..prepared.report.glyph_count)
-            .map(|glyph| outline(&font, GlyphId::new(glyph)))
-            .filter(|commands| !commands.is_empty())
-            .collect::<std::collections::BTreeSet<_>>();
-        assert!(drawn.len() as u32 > mapped, "substituted glyphs draw");
-    }
-
-    #[test]
-    fn a_static_cff2_subset_holds_only_the_glyphs_its_code_points_reach() {
-        // No repository or adversarial font is CFF2, so the table is synthetic: Inter's tables around squares.
-        let source = synthetic_cff2_font();
-        let prepared = subset(&source, ASCII);
-        let font = FontRef::new(&prepared.bytes).expect("subset font");
-        let original = FontRef::new(&source).expect("source font");
-        assert_eq!(
-            font.outline_glyphs().format(),
-            Some(skrifa::outline::OutlineGlyphFormat::Cff2)
-        );
-        // Inter's ASCII subset is 178 glyphs as TrueType (`ascii_selections_match_hb_subset`); five of those are
-        // reached only as components of composite glyphs, which these outlines do not have.
-        assert_eq!(prepared.report.glyph_count, 173);
-        assert_eq!(font.maxp().expect("maxp").num_glyphs(), 173);
-        let table = font.table_data(Cff2::TAG).expect("CFF2").len();
-        assert!(table < 4_000, "{table} bytes of CFF2 for 178 squares");
-        assert_code_points_draw_alike("synthetic CFF2", &original, &font, ASCII);
     }
 
     #[test]

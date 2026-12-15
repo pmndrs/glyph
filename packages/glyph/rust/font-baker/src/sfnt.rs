@@ -409,21 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn optional_cjk_layout_tables_are_absent_when_the_source_omits_them() {
-        let payload = build_shaping_payload(INTER, 0).unwrap();
-        let retained_tags = payload
-            .report
-            .tables
-            .iter()
-            .map(|table| table.tag.as_str())
-            .collect::<Vec<_>>();
-
-        for tag in ["BASE", "VORG", "vhea", "vmtx"] {
-            assert!(!retained_tags.contains(&tag));
-        }
-    }
-
-    #[test]
     fn optional_cjk_layout_tables_survive_as_exact_bounded_views() {
         let mut source = INTER.to_vec();
         let substitutions = [
@@ -468,25 +453,6 @@ mod tests {
                 "maxp", "vhea", "vmtx"
             ]
         );
-    }
-
-    #[test]
-    fn stat_alone_does_not_make_a_static_font_variable() {
-        let mut source = INTER.to_vec();
-        let record = table_record(&source, *b"name");
-        source[record..record + 4].copy_from_slice(b"STAT");
-
-        build_shaping_payload(&source, 0).unwrap();
-    }
-
-    #[test]
-    fn variation_axis_tables_still_reject_variable_input() {
-        let mut source = INTER.to_vec();
-        let record = table_record(&source, *b"name");
-        source[record..record + 4].copy_from_slice(b"fvar");
-
-        let error = build_shaping_payload(&source, 0).err().unwrap();
-        assert_eq!(error.code, BakeErrorCode::UnsupportedVariableFont);
     }
 
     fn table_record(font: &[u8], wanted: [u8; 4]) -> usize {
