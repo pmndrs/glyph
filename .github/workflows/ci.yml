@@ -150,6 +150,8 @@ jobs:
 
   size:
     name: Package size report
+    # Measures the distribution the Build job made rather than building its own.
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -167,38 +169,17 @@ jobs:
           version: 2026.7.13
           cache: true
 
-      - name: Restore Rust dependency cache
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: glyph-rust
-          key: build-scripts-${{ hashFiles('packages/glyph/scripts/build.mjs', 'packages/glyph/scripts/support/reproducible-rust-env.mjs') }}
-          add-job-id-key: false
-          env-vars: CARGO CC CFLAGS CXX CMAKE RUST PMNDRS_GLYPH
-          workspaces: |
-            packages/glyph/rust/bitmap-baker -> target
-            packages/glyph/rust/font-baker -> target
-            packages/glyph/rust/glyph-outline -> target
-            packages/glyph/rust/mtsdf-admission -> target
-            packages/glyph/rust/mtsdf-baker -> target
-            packages/glyph/rust/mtsdf-core -> target
-            packages/glyph/rust/mtsdf-fontations -> target
-            packages/glyph/rust/raster-artifact -> target
-            packages/glyph/rust/shaper -> target
-            packages/glyph/rust/slug-baker -> target
-            packages/glyph/rust/slug-core -> target
-            packages/glyph/rust/slug-fontations -> target
-            packages/glyph/rust/wasm-abi -> target
-          cache-bin: false
-          cache-workspace-crates: false
-          cache-on-failure: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Download core package distribution
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: glyph-dist
+          path: packages/glyph/dist
+
       - name: Build measured delivery surfaces
         run: |
-          pnpm --filter @pmndrs/glyph build
           pnpm --filter @pmndrs/glyph-examples build
           pnpm --filter @pmndrs/glyph-tres-playground build
 
