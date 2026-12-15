@@ -289,10 +289,8 @@ class DrawBounds {
   }
 
   /**
-   * Acknowledges each version. Unless an indexed run matches exactly, remeasure when it moved or resized
-   * (`changed`), or when since the last test a publication wrote inside the run's bytes or changed a placement
-   * entry its records name, or a detached `Glyphs` wrote a matrix (it writes them itself, one record at a time,
-   * with no log of which).
+   * Record the current versions even when the run moved. A rewritten run can keep its bounds if its inputs
+   * match the last measurement. Never skip a measurement deferred while culling was disabled.
    */
   #observeRecords(start: number, count: number, changed: boolean): void {
     const attributes = this.#attributes;
@@ -322,11 +320,8 @@ class DrawBounds {
       changed = true;
     }
     if (!changed) return;
-    if (!this.#unmeasured && count === this.#recordCount && this.#matches(start, count)) {
-      this.#recordStart = start;
-      return;
-    }
     this.#recordStart = start;
+    if (!this.#unmeasured && count === this.#recordCount && this.#matches(start, count)) return;
     this.#recordCount = count;
     this.#unmeasured = true;
     this.#membersCurrent = false;
@@ -520,11 +515,10 @@ class DrawBounds {
         saved[i + 2] = y;
         saved[i + 3] = width;
         saved[i + 4] = height;
-        const slot = slotArray?.[record * slotStride + slotLane] ?? 0;
-        saved[i + 5] = slot <= 16_777_216 ? slot : Number.NaN;
       }
       if (slotArray !== undefined && tableArray !== undefined) {
         const slot = slotArray[record * slotStride + slotLane]!;
+        if (saved !== undefined) saved[(record - start) * 6 + 5] = slot <= 16_777_216 ? slot : Number.NaN;
         const offsetX = tableArray[slot * 2]!;
         const offsetY = tableArray[slot * 2 + 1]!;
         // Neighbouring records mostly share a slot, so remembering each change of slot remembers every entry read.
