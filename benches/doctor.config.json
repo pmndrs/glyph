@@ -4,12 +4,7 @@
     "enabled": false
   },
   "ignore": {
-    "files": [
-      "vitexec/**",
-      "src/benchmark/bake-host-baseline.ts",
-      "src/benchmark/worker-queue-evidence.ts",
-      "src/benchmark/probes/comparison-workload-preview.ts"
-    ],
+    "files": ["vitexec/**"],
     "overrides": [
       {
         "files": ["src/benchmark/paragraph-layout-digest.ts"],

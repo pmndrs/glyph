@@ -213,9 +213,6 @@ sources:
   - id: comparison-workload
     resource: ../../../benches/src/surfaces/benchmark/scenes/comparison-workload.ts
     title: Retained multi-technique workload scene
-  - id: comparison-measurement-preview
-    resource: ../../../benches/src/benchmark/probes/comparison-workload-preview.ts
-    title: Isolated-canvas adapter for Slug performance measurements
   - id: tsl-conformance-target
     resource: ../../../benches/src/benchmark/targets/conformance/tsl-baseline.ts
     title: Deterministic TSL renderer conformance target
@@ -234,12 +231,6 @@ sources:
   - id: workflow-output
     resource: ../../../benches/scripts/workflow-output.mts
     title: Vitexec failure-output classifier
-  - id: ktx-runtime-size-workflow
-    resource: ../../../benches/scripts/measure-ktx-runtime-size.mts
-    title: Reproducible baseline-to-candidate KTX runtime bundle comparison
-  - id: ktx-runtime-performance-workflow
-    resource: ../../../packages/glyph/scripts/benchmark-ktx-runtime.mts
-    title: Reproducible KTX validation CPU and allocation comparison
   - id: labs-config
     resource: ../../../benches/labs.config.ts
     title: Packaged public API benchmark configuration
@@ -833,26 +824,6 @@ GitHub CI uses the Ubuntu runner's rolling system Chromium as a deliberate compa
 
 The canonical package-size lane measures the initial public JavaScript graph, lazy font validator, runtime Worker boundary, baker and shaper JavaScript/Wasm, and representative font artifacts without zero-byte placeholders. Static entry closures and dynamic chunks are separated from Rollup metadata rather than conflated; Core, Three, and React adapter measurements externalize the package's declared Three.js, React, and R3F peers, and package-owned Wasm URLs are externalized from JavaScript measurements regardless of their owning package. The production R3F hello-world row separately sums every JavaScript chunk emitted by the existing application build, including its consumer-owned React, R3F, and Three graph; each independently delivered chunk is compressed independently. This catches package changes that duplicate a peer entry graph while keeping adapter-only attribution honest. The graph gate also requires runtime baking and explicit FontFace transfer reconstruction to remain dynamically reachable while excluding both implementations from the initial Core, Three, and React closures. The detailed record retains its measurement platform, architecture, SHA-256 payload identities, and raw/minified/gzip/Brotli measurements. Package size is pull-request review evidence rather than a gate: no byte budget or committed-report freshness check fails a change, `pnpm size` prints without writing, and the committed `src/generated/package-sizes.json` is the harness's display snapshot, refreshed only by `release:size:generate` during release preparation ([package-size review evidence](../planning/decisions/package-size-review-evidence.md)). The human summary is deliberately smaller: the benchmark UI and Size Limit pull-request comment use one fail-closed projection containing only gzip for Core JS, Shaper Wasm, Three.js adapter JS, React adapter JS, the production R3F hello-world application, Inter plus Font Awesome across Bitmap, MTSDF, and Slug, and each optional validator, runtime-bake, font-baker, and raster-baker JS/Wasm payload. It publishes neither arithmetic runtime/delivery totals nor alternate compression columns. This keeps each displayed number attributable to one emitted payload and avoids presenting external peers or a chosen font combination as a universal application total. The pinned Size Limit action still owns checkout, same-runner base/head execution, and its machine-readable two-column input; no size limit is configured, so it reports and never fails on growth. Its fixed renderer cannot author the desired compact layout, so a staged formatter records those same two result arrays and replaces the action's comment with one balanced `Surface | gzip | Surface | gzip` table; every summary surface appears exactly once. The inspector's runtime and resource cards remain separate workload telemetry rather than inputs to the pull-request size summary.
 
-`glyph:ktx-runtime-size` is the focused source-revision comparison for changes to the lazy KTX reader. It extracts only
-the two revisions' Glyph TypeScript sources and build configurations, requires those configurations to be identical,
-compiles both with the installed pinned TypeScript and tsdown versions, and feeds generated entries into the same
-production Vite/Rolldown helper as the canonical package-size lane. The default root and per-format Three entries report
-initial static and complete dynamic graphs; a private entry reports the KTX-reader closure. Optional peers and every Wasm
-URL remain external in both revisions. The workflow rejects `ktx-parse` in every candidate graph, runs the compiled KTX
-oracle/corruption tests, uses a stable ignored build path so chunk identities and compression are reproducible, removes
-that path on exit, and writes evidence only to stdout. Baseline and candidate compile and bundle sequentially at that
-same path, so source-location differences cannot enter the byte comparison.
-
-`glyph:ktx-runtime-performance` owns the matching runtime-cost evidence. It authenticates three real Inter raster GLBs,
-extracts and preloads all twelve KTX2 pages before timing, and requires the baseline and candidate to return identical
-zero-copy payload views. One suite represents the six admitted GPU formats; the real-page suite covers the complete R8,
-RGBA8, and RGBA16F production fixture set. Each cold sample uses a fresh process but starts timing only before the
-implementation import, so process launch, fixture construction and I/O, GLB parsing, and gzip are explicitly excluded.
-Warm samples alternate implementation order over preconstructed inputs. Separate fresh processes use V8 statistical
-heap-allocation sampling and observe automatic GC without counting the explicit pre-run collection. The whole workflow
-runs under the shared nonblocking `/private/tmp/glyph-perf-measurement.lock`, removes its ignored fixture pack on exit,
-and writes versioned JSON evidence to stdout.
-
 The current Darwin arm64 record reports a 318,898 minified / 80,416 gzip / 67,065 Brotli peer-externalized browser graph. The validator, runtime-bake host, runtime-bake Worker, font-baker host, font-baker Wasm, and shaper Wasm report 584,223 minified, 13,994 minified, 47,571 minified, 8,274 minified, 1,073,628 raw, and 1,195,483 raw bytes respectively. Their gzip sizes are 137,957, 6,089, 13,242, 2,610, 386,250, and 465,801 bytes. A fresh same-host exact-main comparison puts the candidate browser core at +0.60% raw/+0.87% gzip, shaper Wasm at +0.93% raw/+1.18% gzip, and Three adapter at +0.51% raw/+0.72% gzip. Those three release-facing payloads remain inside their reviewed ceilings, but the positive deltas are reported rather than called free. Several small optional host graphs move by larger percentages: the runtime-bake Worker is +6.71% raw/+7.61% gzip and the Slug baker host is +5.34%/+6.32%; their absolute deltas and ceilings remain independently visible in the generated record. Bitmap, MTSDF, and Slug baker hosts measure 4,876, 5,597, and 4,411 gzip bytes; their Wasm modules measure 231,072, 215,539, and 183,643 gzip bytes. Static Node project discovery is excluded from the direct font-baker host graph, and dynamic raster modules are excluded from the initial Worker graph because each has its own independently visible row. Bitmap-only and MTSDF-only size entries inspect their initial module closures and fail if Slug runtime, shader, baker, or runtime-baker modules enter either graph. Paragraph layout hashes and the Codec composite hash share one implementation over the actual normalized layouts; the generator, benchmark target, unit tests, and Vitexec probes no longer maintain parallel digest logic.
 
 The local Worker-queue Vitexec probe authenticates every output and reports observations rather than asserting machine-sensitive timing. Two Chromium runs measured a three-font queued burst at 30.8–32.0 ms and three separately initialized sequential Workers at 68.3–88.6 ms. The correctness suite separately proves one active post, FIFO completion, queued cancellation, and active-cancellation recovery without timers. The combined live lane runs its performance observation before interaction and conformance probes so accumulated renderer work cannot contaminate cold/steady telemetry.
@@ -962,7 +933,7 @@ Canonical font loading is owned exclusively by `workloads/font-assets`. Bitmap a
 
 Each runnable example owns one `workloads/<id>/` directory. Its `definition.ts` declares route metadata, controls, font policy, interaction, and Main/Presentation defaults; `scene.ts` is the framework-neutral public `@pmndrs/glyph` and Three.js example. Consumers import the exact file they need rather than routing through workload barrels, and the root catalog only preserves order and lookup. Shared structural contracts live under `workloads/shared`, while comparison-only contracts and registry wiring live under `workloads/comparison`.
 
-The multi-technique retained implementation lives under `surfaces/benchmark/scenes/comparison-workload` and consumes those authored scene factories. It can use only an allowlisted set of generic host, canvas, telemetry, and activation primitives from `renderer`; it cannot create a renderer, animation loop, or GPU timer. Slug performance observations that require an isolated canvas enter through `benchmark/probes/comparison-workload-preview`, which owns one `PersistentRenderHost`, activates the same workload scene, and guarantees host disposal after release. The app and workload rail preserve the literal lazy scene chunk boundary. Keeping this 1,300-line host scene outside `workloads` leaves each workload directory as readable authored content and policy rather than mixing renderer borrowing, telemetry, font transactions, and route activation into the examples.
+The multi-technique retained implementation lives under `surfaces/benchmark/scenes/comparison-workload` and consumes those authored scene factories. It can use only an allowlisted set of generic host, canvas, telemetry, and activation primitives from `renderer`; it cannot create a renderer, animation loop, or GPU timer. The app and workload rail preserve the literal lazy scene chunk boundary. Keeping this 1,300-line host scene outside `workloads` leaves each workload directory as readable authored content and policy rather than mixing renderer borrowing, telemetry, font transactions, and route activation into the examples.
 
 True product, conformance, and measurement targets remain under `benchmark/targets`. Reusable finite scenes, CPU references, and readback primitives remain under `benchmark/low-level`. The realtime raster comparison is a route-owned retained scene under `surfaces/conformance/scenes`, not a benchmark target.
 
