@@ -148,6 +148,3 @@ macro_rules! engine {
 
 engine!(upstream_engine, upstream);
 engine!(fork_engine, fork);
-
-/// Whether the fork under test was built with its upstream-default `aat` and `rand` features.
-pub const FORK_HAS_AAT_AND_RAND: bool = cfg!(feature = "fork-default-features");
