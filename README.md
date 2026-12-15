@@ -89,7 +89,7 @@ useSlug.preload('/fonts/Inter.font.glb');
 
 A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere under the provider. The provider also acts as an optional Suspense and Error boundary to handle glyph errors or suspend while loading fonts.
 
-Check out the [React Three Fiber playground](apps/r3f-hello-world/README.md) example for more details, and the [React Three Fiber feature tour](apps/r3f-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
+Check out the [React Three Fiber hello world](apps/r3f-hello-world/README.md) example for more details, and the [React Three Fiber feature tour](apps/r3f-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 
 ## TypeGPU
 
@@ -168,8 +168,9 @@ This entry is experimental. It does not yet have, from the Three renderer:
 - shadows cast by text: PixiJS 3D 0.1 leaves blended meshes out of its shadow pass;
 - `TextGroup` and batched draws: each text draws on its own, because PixiJS 3D orders transparent draws by distance alone.
 
-The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
-scripts, editing and a per-glyph shader bit on both backends.
+See the [PixiJS 3D hello world](apps/pixi3d-hello-world/README.md) example for more details, and the
+[PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts,
+editing and a per-glyph shader bit on both backends.
 
 With [`@pixi/react`](https://react.pixijs.io) 9, `@pmndrs/glyph/pixi3d/react` is the same text as a component:
 
@@ -224,7 +225,7 @@ const createRenderer = (context: TresRendererSetupContext) => new WebGPURenderer
 
 A `Text` renders once its fonts load, and load failures arrive through `onErrorCaptured`. To load a font inside a component, use `useSlug`, `useMsdf`, or `useBitmap` from `@pmndrs/glyph/vue/*`. Each returns a `ready` promise you can await under `<Suspense>`.
 
-See the [TresJS playground](apps/tres-playground/README.md) example for more details, and the [TresJS feature tour](apps/tres-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
+See the [TresJS hello world](apps/tres-hello-world/README.md) example for more details, and the [TresJS feature tour](apps/tres-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts, editing and a per-glyph material on both backends.
 
 ## Integrate with a custom renderer
 

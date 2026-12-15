@@ -1,33 +1,33 @@
 ---
 type: Workspace Package
-title: '@pmndrs/glyph-tres-playground'
+title: '@pmndrs/glyph-tres-hello-world'
 description: Demonstrates the public Vue adapter rendering Bitmap, MSDF, and Slug text inside a TresJS canvas.
-resource: ../../../apps/tres-playground
-workspace_package: '@pmndrs/glyph-tres-playground'
+resource: ../../../apps/tres-hello-world
+workspace_package: '@pmndrs/glyph-tres-hello-world'
 documentation_type: reference
 tags: [package, example, vue, tresjs, vite]
 sources:
   - id: manifest
-    resource: ../../../apps/tres-playground/package.json
-    title: Playground manifest
+    resource: ../../../apps/tres-hello-world/package.json
+    title: Hello-world manifest
   - id: app
-    resource: ../../../apps/tres-playground/src/App.vue
+    resource: ../../../apps/tres-hello-world/src/App.vue
     title: TresCanvas with a WebGPU renderer and HTML controls
   - id: scene
-    resource: ../../../apps/tres-playground/src/Scene.vue
+    resource: ../../../apps/tres-hello-world/src/Scene.vue
     title: Public Vue Text, nested span, TextGroup, format composables, and shimmer text material
   - id: backdrop
-    resource: ../../../apps/tres-playground/src/Backdrop.vue
+    resource: ../../../apps/tres-hello-world/src/Backdrop.vue
     title: TSL sky plane, lit icosahedrons, and orbiting point lights behind the text
   - id: probe
-    resource: ../../../apps/tres-playground/scripts/live-check.probe.ts
+    resource: ../../../apps/tres-hello-world/scripts/live-check.probe.ts
     title: Browser probe over committed draws
 generated:
   by: anthropic/claude-fable-5-1
   at: '2026-09-10T00:00:00Z'
 ---
 
-# Package reference: `@pmndrs/glyph-tres-playground`
+# Package reference: `@pmndrs/glyph-tres-hello-world`
 
 This private Vite application proves the public `@pmndrs/glyph/vue` adapter inside a TresJS `<TresCanvas>`. It reuses
 the checked Inter and Font Awesome GLBs owned by `@pmndrs/glyph-examples` rather than baking its own assets.
@@ -49,15 +49,15 @@ its depth. Five `MeshStandardNodeMaterial` icosahedrons are lit by an ambient li
 Glyph text materials are unlit, so the lights affect only the shapes. Node materials are constructed in script and
 passed through `material` props because the Tres catalogue types only the classes exported by `three`.
 
-The Vite `source` condition resolves the adapter from `packages/glyph/src`, so adapter edits reload the playground
+The Vite `source` condition resolves the adapter from `packages/glyph/src`, so adapter edits reload the hello world
 without a package build.
 The production build emits `font-notices.txt` from the Inter and Font Awesome licenses under the root `benches/fixtures/fonts` directory.
 
 ## Commands
 
 ```sh
-mise exec -- pnpm --filter @pmndrs/glyph-tres-playground dev
-mise exec -- pnpm --filter @pmndrs/glyph-tres-playground check
+mise exec -- pnpm --filter @pmndrs/glyph-tres-hello-world dev
+mise exec -- pnpm --filter @pmndrs/glyph-tres-hello-world check
 ```
 
 The check runs `vue-tsgo` template type checking against the repository TypeScript 7 compiler, lint, formatting, a

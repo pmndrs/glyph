@@ -19,7 +19,7 @@ const FONT_LICENSES = [
 ] as const;
 
 export default defineConfig({
-  // The `source` condition runs the adapter from `packages/glyph/src`, so a source edit reloads the playground.
+  // The `source` condition runs the adapter from `packages/glyph/src`, so a source edit reloads the hello world.
   resolve: { conditions: ['source', ...defaultClientConditions] },
   plugins: [
     // Tres tags are custom elements for the SFC compiler; otherwise Vue tries to resolve them as components.

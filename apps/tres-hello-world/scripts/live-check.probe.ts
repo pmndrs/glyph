@@ -1,6 +1,6 @@
 export {};
 
-const { playground } = await import('/src/inspect.ts');
+const { helloWorld } = await import('/src/inspect.ts');
 const { Text, TextGroup } = await import('@pmndrs/glyph/three');
 
 // The greeting draws ten Latin glyphs plus one icon from a second font, and the label group adds fourteen Slug
@@ -16,15 +16,15 @@ for (const format of ['msdf', 'bitmap', 'slug'] as const) {
 }
 
 // The backdrop is plain Three geometry without glyph run metadata, so it never counts toward the draws above.
-await waitFor(() => playground.scene?.getObjectByName('backdrop'), 'the backdrop group never mounted');
+await waitFor(() => helloWorld.scene?.getObjectByName('backdrop'), 'the backdrop group never mounted');
 
-console.log('tres-playground-live-ok');
+console.log('tres-hello-world-live-ok');
 
 async function waitForFormat(format: string): Promise<{ readonly draws: number; readonly records: number }> {
   let last = '';
   for (let frame = 0; frame < 900; frame += 1) {
-    const scene = playground.scene;
-    const hello = playground.hello();
+    const scene = helloWorld.scene;
+    const hello = helloWorld.hello();
     const labels = scene?.getObjectByName('format-labels');
     const drawRoot = scene?.children.find((child) => child.name.startsWith('@pmndrs/glyph:'));
     const counts = drawCounts(drawRoot);
@@ -33,13 +33,13 @@ async function waitForFormat(format: string): Promise<{ readonly draws: number; 
       labels instanceof TextGroup &&
       labels.children.every((child) => child instanceof Text && child.commitState().status === 'committed');
     last =
-      `format=${playground.format()} scene=${String(scene !== undefined)} hello=${hello?.name ?? 'none'} ` +
+      `format=${helloWorld.format()} scene=${String(scene !== undefined)} hello=${hello?.name ?? 'none'} ` +
       `commit=${JSON.stringify(commit)} drawRoot=${String(drawRoot !== undefined)} ` +
       `labels=${String(labels instanceof TextGroup)} labelCount=${String(labels instanceof TextGroup ? labels.textCount : 0)} ` +
       `labelCommits=${String(labelCommits)} draws=${String(counts.draws)} records=${String(counts.records)} ` +
       `partitions=${counts.partitions.join(',')}`;
     if (
-      playground.format() === format &&
+      helloWorld.format() === format &&
       hello?.name === `font-${format}` &&
       commit?.status === 'committed' &&
       labels instanceof TextGroup &&
@@ -53,7 +53,7 @@ async function waitForFormat(format: string): Promise<{ readonly draws: number; 
     }
     await nextFrame();
   }
-  throw new Error(`Tres playground did not settle the ${format} raster format (${last})`);
+  throw new Error(`Tres helloWorld did not settle the ${format} raster format (${last})`);
 }
 
 async function waitFor<Value>(read: () => Value | undefined, message: string): Promise<Value> {

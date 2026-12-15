@@ -21,7 +21,7 @@ const summaryDefinitions = [
   { id: 'react-runtime-js', label: 'React adapter JS' },
   { id: 'vue-runtime-js', label: 'Vue adapter JS' },
   { id: 'r3f-hello-world-production-js', label: 'R3F hello-world app JS' },
-  { id: 'tres-playground-production-js', label: 'Tres playground app JS' },
+  { id: 'tres-playground-production-js', label: 'Tres hello-world app JS' },
   { id: 'font-inter-bitmap-16-32', label: 'Inter font · Bitmap' },
   { id: 'font-inter-mtsdf', label: 'Inter font · MTSDF' },
   { id: 'font-inter-slug', label: 'Inter font · Slug' },
