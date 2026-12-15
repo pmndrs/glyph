@@ -22,7 +22,8 @@ generated:
 
 # Dense stages and local edits (v4)
 
-Status: **proposed for implementation.** Three earlier drafts (segment index, content-addressed chunks, v3 with
+Status: **implemented**; merged into `main` with the 0.2.0 integration as #325 (`c40f9c55f`, 2 December 2026). The
+[build log](segment-indexed-layout-build-log.md) records what was built, held, or deferred. Three earlier drafts (segment index, content-addressed chunks, v3 with
 resize intervals and parametric placement) were reviewed against source by seventeen reviewers; this is what
 survived. Tags: **[measured]** on this machine (Apple M4; native arm64 and wasm32+simd128 under Node/V8, ≥3 runs);
 **[verified]** read in source by a reviewer; **[estimate]**; **[not verified]**. The file keeps its name so links

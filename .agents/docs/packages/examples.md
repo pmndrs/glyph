@@ -32,11 +32,14 @@ Font Awesome GLBs rather than maintaining separate fixture or loading paths.
 
 The imperative route uses the complete ordinary contract: `await glyph.init()`, `glyph.handle(name, ThreeConfig)`,
 `glyph.fontFace(source)`, `await face.load()`, `handle.createText()`, `scene.add(text)`, `glyph.shape()`, and finally
-`renderer.render(scene, camera)`. The global `shape()` call commits the dirty roots' planned Three `Mesh` objects before
-`WebGPURenderer.init()` is awaited. The renderer, its canvas, and the camera are therefore application-owned host state,
+`renderer.render(scene, camera)`. The global `shape()` call commits the dirty roots' planned Three `Mesh` batches and
+attaches them under the handle root's scene-level draw object (named `@pmndrs/glyph:…`) before `WebGPURenderer.init()`
+is awaited; the `Text` stays the semantic and transform node and owns no draw. The renderer, its canvas, and the camera are therefore application-owned host state,
 not inputs to Glyph resource resolution.
 
-The R3F route imports components and format hooks from `@pmndrs/glyph/react`, and portable formats from `@pmndrs/glyph`. It uses the module-owned default Three handle unless a `GlyphProvider` selects another immutable handle.
+The R3F route renders through the root entry of `@react-three/fiber` 10.0.0-alpha.6, which uses `WebGPURenderer` by
+default; the app's lint forbids the deprecated `/webgpu` entry and the WebGL-only `/legacy` entry. It imports
+components and format hooks from `@pmndrs/glyph/react`, and portable formats from `@pmndrs/glyph`. It uses the module-owned default Three handle unless a `GlyphProvider` selects another immutable handle.
 Module-scoped `useBitmap.preload()`, `useMsdf.preload()`, and `useSlug.preload()` calls start the three format loads;
 the matching hooks consume those stable operations, suspend only while unresolved, and own their mounted immutable Font
 leases. Each hook declares through `glyph.fontFace()` rather than introducing another loader. Three React `Activity`
@@ -60,8 +63,10 @@ mise exec -- pnpm --filter @pmndrs/glyph-examples check
 
 The complete check runs typechecking, lint, formatting, deterministic asset verification, a production build, and three
 Vitexec browser probes. The R3F probe clicks all three raster-format controls and inspects their committed draws. The Three
-probe verifies that the canvas is connected, the named `Text` belongs to the scene, the `Text` owns its planned mesh, and
-the mesh contains ten visible instances for `Hello world`; the space participates in shaping but emits no draw instance.
+probe verifies that the canvas is connected, the named `Text` belongs to the scene and reports a committed
+`commitState()`, the publication root is attached to the scene, and it holds one draw of ten instances for `Hello
+world`; the space participates in shaping but emits no draw instance. Neither probe reads a `Text.error`: render
+failures throw from the render call.
 The layout-frame probe (`scripts/layout-frame.probe.ts`) proves the R3F scheduler job on a real canvas: a layout callback
 runs before the renderer traverses the scene, frame 1 draws the text where that callback placed it, and an imperative
 setter draws on `frameloop="demand"`.

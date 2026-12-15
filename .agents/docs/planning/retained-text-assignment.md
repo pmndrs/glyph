@@ -78,6 +78,12 @@ generated:
 
 # Retained Rust preparation for text assignment
 
+> [!NOTE]
+> Historical. The setter rule below was superseded by
+> [deferred, never-stale preparation](decisions/deferred-never-stale-preparation.md) on 2026-11-21, and the later held
+> rope waves merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325, which is the current
+> layout design.
+
 ## Authoritative preparation/publication contract — 12 October 2026
 
 The accepted [retained preparation/publication decision](decisions/retained-prepare-publish.md) governs this plan.

@@ -10,7 +10,8 @@ generated:
 
 # Landing 0.2.0
 
-Written 2026-12-01; current at `sil-green-83`. The release candidate is draft PR #325 (`experiments/segment-indexed-layout`), the top of
+Complete through step 5: #325 merged on 2026-12-02 (`c40f9c55f`), and the [release runbook](release-0.2.0-runbook.md)
+owns the rest. Written 2026-12-01; current at `sil-green-83`. The release candidate is draft PR #325 (`experiments/segment-indexed-layout`), the top of
 stack #292 → #301 → #302 → #310 → #325. It contains every lower layer and `main` at #317. This file replaces the sequence
 in issue #253, which was written against the older `6668f9b7` snapshot.
 

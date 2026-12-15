@@ -19,7 +19,6 @@ okf_version: '0.2'
   schema, Codec, resource resolver, renderer decoder, and root recipe through the same public API used by Three.
 - [Portable raster-format implementation report](guides/technique-implementation-report.md) — worked raster format,
   Codec, raster program, shader, baker, and renderer examples with ownership maps and the end-to-end draw flow.
-- [Merged v0 raster and baker plugin guide](planning/raster-baker-plugin.md) — build against the implemented combined runtime/renderer module before the target v1 extraction replaces it.
 - [External gpucat integration fitness plan](planning/gpucat-integration.md) — source-validated proof plan for consuming the target v1 core without private imports or core changes.
 
 ## Architecture and data contracts

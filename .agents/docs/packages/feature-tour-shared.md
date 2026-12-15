@@ -42,8 +42,9 @@ and the static `specs`; `fieldSpec`, `liveSpecs(seconds)`, `motionSpec(index, se
 editing, live, motion and per-glyph texts; `richSpecs` carries runs (`segments`, turned into `txt`/`span` by
 `formatSegments` or into nested components by a framework tour) and `flowSpec` carries flow regions. `specOrigin`,
 `specLayout` and `pickFont` turn a spec into what a text call or component takes, and `textCount(layout)` is how many
-texts a tour of that layout creates. The animated specs are pure functions of seconds, so a tour draws the same frame
-for the same time.
+texts a tour of that layout creates. The animated specs, and the `reflowWidth`, `counterText` and `motionPose` values a
+tour writes each frame, are pure functions of seconds, so a tour draws the same frame for the same time. Every tour
+shows all twelve panels.
 
 `createEditor(text)` keeps a focus and an anchor and uses only `caret`, `hitTest`, `move`, `boundary`, `rangeRects` and
 `replace`. `controlledText(mounted, replace)` is that text when a framework's state owns the string; `editorMarks`
@@ -52,7 +53,7 @@ any canvas to the editor. `createRegistry()` holds a tour's texts by key and res
 are registered.
 
 The glue helpers are numbers and DOM only: `pageFrustum`, `planeOver`, `pagePosition`, `labelRotation` and `DEPTH`
-place the page in a Y-up scene; `canvasReader` copies a canvas of one pixel per layout unit; `verifyMountedTour` holds
+place the page in a Y-up scene; `requestedBackend()` reads the backend the page URL asks for; `canvasReader` copies a canvas of one pixel per layout unit; `verifyMountedTour` holds
 a framework-mounted tour, requires the backend the page asked for, and runs `verifyTour` over its canvas.
 `./three` exports `PAGE_OUTPUT`, `displayColor`, `pageTextMaterial` and `createWaveMaterial`: Three blends in linear
 light under its default sRGB output, and the page, like the PixiJS 3D and TypeGPU tours, blends in display space, so
