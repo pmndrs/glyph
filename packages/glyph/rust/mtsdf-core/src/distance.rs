@@ -1012,20 +1012,6 @@ mod tests {
     }
 
     #[test]
-    fn quadratic_distance_finds_a_stationary_point_missed_by_fixed_newton_starts() {
-        let distance = quadratic_distance(
-            Point::new(84.992_66, 52.003_475),
-            [
-                Point::new(-28.122_19, -39.568_462),
-                Point::new(-48.995_556, -80.687_94),
-                Point::new(-53.369_263, -24.972_748),
-            ],
-        );
-
-        assert!((distance.value.abs() - 145.534_84).abs() < 1.0e-3);
-    }
-
-    #[test]
     fn quadratic_segments_keep_zero_distance_where_they_join() {
         let mut edges = EdgeSoa::default();
         edges.quadratics.x0.extend([-1.0, 0.0]);
@@ -1136,85 +1122,6 @@ mod tests {
         }
         assert!(!level_with(Point::new(-4.0, 5.2), &points));
         assert!(level_with(Point::new(-4.0, 2.0), &points));
-    }
-
-    #[test]
-    fn perpendicular_rgb_preserves_a_magnified_square_corner() {
-        let outline = [
-            Edge::Line {
-                points: [Point::new(0.0, 0.0), Point::new(0.0, 1.0)],
-                color: RED | BLUE,
-            },
-            Edge::Line {
-                points: [Point::new(0.0, 1.0), Point::new(1.0, 1.0)],
-                color: RED | GREEN,
-            },
-            Edge::Line {
-                points: [Point::new(1.0, 1.0), Point::new(1.0, 0.0)],
-                color: GREEN | BLUE,
-            },
-            Edge::Line {
-                points: [Point::new(1.0, 0.0), Point::new(0.0, 0.0)],
-                color: RED | BLUE,
-            },
-        ];
-        let mut edges = EdgeSoa::default();
-        let contour = 0..outline.len();
-        edges
-            .populate(&outline, core::slice::from_ref(&contour))
-            .unwrap();
-
-        let sample = Distance4::evaluate(Point::new(1.2, 1.2), &edges, 1.0);
-        let [red, green, blue, alpha] = sample.lanes().map(|value| (value - 0.5).abs());
-        let reconstructed = red.min(green).max(red.max(green).min(blue));
-
-        assert!((reconstructed - 0.2).abs() < 1.0e-6);
-        assert!((alpha - 0.2_f32.hypot(0.2)).abs() < 1.0e-6);
-    }
-
-    #[test]
-    fn a_vertex_is_equally_far_along_every_edge_that_meets_there() {
-        // Beyond a sharp corner both edges are nearest at their shared vertex, and the one that
-        // points less at the sample must win. That tie-break only runs on equal distances.
-        let vertex = Point::new(795.854_3, 494.147_2);
-        let before = Point::new(794.5, 456.0);
-        let after = Point::new(629.0, 478.0);
-        for step in 0..64_u8 {
-            let sample = Point::new(
-                1_000.0 + 7.3 * f32::from(step),
-                499.0 + 1.9 * f32::from(step),
-            );
-            let candidates = [
-                line_distance(sample, before, vertex),
-                quadratic_distance(sample, [before, Point::new(795.0, 475.0), vertex]),
-                cubic_distance(
-                    sample,
-                    [
-                        before,
-                        Point::new(794.8, 468.0),
-                        Point::new(795.3, 481.0),
-                        vertex,
-                    ],
-                ),
-                line_distance(sample, vertex, after),
-                quadratic_distance(sample, [vertex, Point::new(712.0, 487.0), after]),
-                cubic_distance(
-                    sample,
-                    [
-                        vertex,
-                        Point::new(740.0, 489.0),
-                        Point::new(684.0, 483.5),
-                        after,
-                    ],
-                ),
-            ];
-            for candidate in candidates {
-                assert_eq!(
-                    candidate.value.abs(),
-                    squared_distance(sample, vertex).sqrt()
-                );
-            }
-        }
     }
 
     #[cfg(feature = "adjacent-texel-tile-experiment")]

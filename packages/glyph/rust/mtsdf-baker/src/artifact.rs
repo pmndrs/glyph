@@ -658,16 +658,11 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_key_is_stable() {
-        let descriptor = descriptor(None, None);
+    fn custom_descriptor_keys_match_the_typescript_contract() {
         assert_eq!(
-            descriptor_raster_key(&descriptor),
+            descriptor_raster_key(&descriptor(None, None)),
             "6495c0ce2942e07c99a2d0246a561525"
         );
-    }
-
-    #[test]
-    fn custom_descriptor_keys_match_the_typescript_contract() {
         assert_eq!(
             descriptor_raster_key(&descriptor(Some(32), Some(4))),
             "f1adad67550839cb0de7b74e0c12064e"

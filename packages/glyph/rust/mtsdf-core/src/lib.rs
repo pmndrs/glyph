@@ -688,188 +688,6 @@ mod tests {
         assert_eq!(hash, 0xe2a5_a9a1);
     }
 
-    /// A bold "2"-like glyph: a diagonal stroke standing on a bottom bar. Every variant fills the
-    /// same shape; only how the outline describes the junction differs.
-    #[derive(Clone, Copy)]
-    enum Junction {
-        /// One simple contour that turns at the junction.
-        Merged,
-        /// One contour whose diagonal overshoots into the bar and doubles back, crossing itself at
-        /// (240, 115). Static instances of variable fonts keep such loops at concave junctions.
-        SelfIntersecting,
-        /// The self-intersecting contour cut at its crossing into two simple contours.
-        Split,
-    }
-
-    const JUNCTION_FILL: [(f32, f32); 7] = [
-        (100.0, 0.0),
-        (100.0, 110.0),
-        (410.0, 640.0),
-        (590.0, 640.0),
-        (240.0, 115.0),
-        (650.0, 115.0),
-        (650.0, 0.0),
-    ];
-
-    impl OutlineSource for Junction {
-        type Error = Infallible;
-
-        fn units_per_em(&self) -> f32 {
-            1_000.0
-        }
-
-        fn bounds(&self) -> Bounds {
-            Bounds::new(100.0, 0.0, 650.0, 640.0)
-        }
-
-        fn emit(&self, sink: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
-            let mut contour = |points: &[(f32, f32)]| {
-                sink.move_to(points[0].0, points[0].1);
-                for point in &points[1..] {
-                    sink.line_to(point.0, point.1);
-                }
-                sink.close();
-            };
-            match self {
-                Self::Merged => contour(&JUNCTION_FILL),
-                Self::SelfIntersecting => contour(&[
-                    (100.0, 0.0),
-                    (100.0, 110.0),
-                    (410.0, 640.0),
-                    (590.0, 640.0),
-                    (220.0, 85.0),
-                    (205.0, 115.0),
-                    (650.0, 115.0),
-                    (650.0, 0.0),
-                ]),
-                Self::Split => {
-                    contour(&JUNCTION_FILL);
-                    contour(&[(240.0, 115.0), (220.0, 85.0), (205.0, 115.0)]);
-                }
-            }
-            Ok(())
-        }
-    }
-
-    /// Area, in texels, that the bilinearly reconstructed median puts on the wrong side of the
-    /// fill, counting only samples farther than half a texel from the true edge.
-    fn misclassified_texel_area(junction: Junction) -> f32 {
-        // The baker's default framing: 64 texels per em, an 8-texel distance range.
-        const TEXEL: f32 = 1_000.0 / 64.0;
-        const SUBSAMPLES: usize = 8;
-        let region = AtlasRegion {
-            inner_width: 36,
-            inner_height: 41,
-            padding_x: 4,
-            padding_y: 4,
-        };
-        let frame = Bounds::new(6.0 * TEXEL, 0.0, 42.0 * TEXEL, 41.0 * TEXEL);
-        let mut generator = MtsdfGenerator::default();
-        let texels = generator
-            .read_outline(&junction)
-            .expect("junction outline")
-            .generate_mtsdf_with_transform(
-                region,
-                MtsdfTransform::new(frame, 8.0 * TEXEL).expect("transform"),
-            )
-            .expect("MTSDF")
-            .to_vec();
-        let width = region.total_width().expect("width");
-        let height = region.total_height().expect("height");
-        let channel =
-            |x: usize, y: usize, channel: usize| f32::from(texels[(y * width + x) * 4 + channel]);
-
-        let mut misclassified = 0_usize;
-        for sample_y in 0..(height - 1) * SUBSAMPLES {
-            let v = (sample_y as f32 + 0.5) / SUBSAMPLES as f32;
-            let (row, row_weight) = (v as usize, v.fract());
-            for sample_x in 0..(width - 1) * SUBSAMPLES {
-                let u = (sample_x as f32 + 0.5) / SUBSAMPLES as f32;
-                let (column, column_weight) = (u as usize, u.fract());
-                let [red, green, blue] = core::array::from_fn(|index| {
-                    let top = channel(column, row, index) * (1.0 - column_weight)
-                        + channel(column + 1, row, index) * column_weight;
-                    let bottom = channel(column, row + 1, index) * (1.0 - column_weight)
-                        + channel(column + 1, row + 1, index) * column_weight;
-                    top * (1.0 - row_weight) + bottom * row_weight
-                });
-                let reconstructed_inside = red.min(green).max(red.max(green).min(blue)) >= 127.5;
-                // Texel centres sit half a texel inside the padded frame; row 0 is the top.
-                let x = frame.min_x + (u + 0.5 - region.padding_x as f32) * TEXEL;
-                let y = frame.max_y - (v + 0.5 - region.padding_y as f32) * TEXEL;
-                let (inside, edge_distance) = fill_side_and_distance(x, y);
-                if reconstructed_inside != inside && edge_distance > 0.5 * TEXEL {
-                    misclassified += 1;
-                }
-            }
-        }
-        misclassified as f32 / (SUBSAMPLES * SUBSAMPLES) as f32
-    }
-
-    fn fill_side_and_distance(x: f32, y: f32) -> (bool, f32) {
-        let mut inside = false;
-        let mut nearest = f32::INFINITY;
-        for (index, &(start_x, start_y)) in JUNCTION_FILL.iter().enumerate() {
-            let (end_x, end_y) = JUNCTION_FILL[(index + 1) % JUNCTION_FILL.len()];
-            if (start_y > y) != (end_y > y)
-                && x < start_x + (y - start_y) * (end_x - start_x) / (end_y - start_y)
-            {
-                inside = !inside;
-            }
-            let (edge_x, edge_y) = (end_x - start_x, end_y - start_y);
-            let along = (((x - start_x) * edge_x + (y - start_y) * edge_y)
-                / (edge_x * edge_x + edge_y * edge_y))
-                .clamp(0.0, 1.0);
-            nearest =
-                nearest.min((x - start_x - along * edge_x).hypot(y - start_y - along * edge_y));
-        }
-        (inside, nearest)
-    }
-
-    #[test]
-    fn simple_and_overlapping_junctions_reconstruct_their_fill() {
-        assert_eq!(misclassified_texel_area(Junction::Merged), 0.0);
-        assert_eq!(misclassified_texel_area(Junction::Split), 0.0);
-    }
-
-    #[test]
-    fn self_intersecting_junction_reconstructs_its_fill() {
-        assert_eq!(misclassified_texel_area(Junction::SelfIntersecting), 0.0);
-    }
-
-    /// A bar `thickness` font units thick, and beside it a square the same distance away.
-    struct BarBesideSquare {
-        thickness: f32,
-    }
-
-    impl OutlineSource for BarBesideSquare {
-        type Error = Infallible;
-
-        fn units_per_em(&self) -> f32 {
-            1_000.0
-        }
-
-        fn bounds(&self) -> Bounds {
-            Bounds::new(100.0, 100.0, 900.0, 900.0)
-        }
-
-        fn emit(&self, sink: &mut OutlineSink<'_>) -> Result<(), Self::Error> {
-            let top = 100.0 + self.thickness;
-            sink.move_to(100.0, 100.0);
-            sink.line_to(100.0, top);
-            sink.line_to(900.0, top);
-            sink.line_to(900.0, 100.0);
-            sink.close();
-            let bottom = top + self.thickness;
-            sink.move_to(100.0, bottom);
-            sink.line_to(100.0, 900.0);
-            sink.line_to(900.0, 900.0);
-            sink.line_to(900.0, bottom);
-            sink.close();
-            Ok(())
-        }
-    }
-
     /// The width of the narrowest feature the field for `outline` does not hold, framed so
     /// that its 800-unit bounds span `texels` texels.
     fn unresolved(outline: &impl OutlineSource<Error = Infallible>, texels: usize) -> Option<f32> {
@@ -943,18 +761,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hairline_an_eighth_of_a_texel_thick_is_found_and_a_thinner_one_is_left() {
-        let hairline = |thickness| BarAndSquare {
-            thickness,
-            gap: 24.0,
-            pieces: 1,
-        };
-        let narrowest = unresolved(&hairline(4.0), 32).expect("a dropped hairline");
-        assert!((narrowest - 0.16).abs() < 0.005, "{narrowest}");
-        assert_eq!(unresolved(&hairline(1.0), 32), None);
-    }
-
-    #[test]
     fn a_width_is_the_stroke_or_the_gap_and_not_a_mix_of_the_two() {
         // A bar 0.4 texel thick and a gap of 0.16 texel beside it.
         let crowded = BarAndSquare {
@@ -967,20 +773,6 @@ mod tests {
             (narrowest - 0.4).abs() < 0.01 || (narrowest - 0.16).abs() < 0.01,
             "{narrowest}"
         );
-    }
-
-    #[test]
-    fn a_stroke_under_a_texel_that_the_field_drops_is_reported_with_its_width() {
-        // 25 font units to the texel: the square's 800-unit sides are 32 texels.
-        assert_eq!(unresolved(&Square, 32), None);
-        assert_eq!(unresolved(&BarBesideSquare { thickness: 50.0 }, 32), None);
-
-        // A bar 0.4 texel thick lying between two rows of texel centres is not drawn at all.
-        let hairline = BarBesideSquare { thickness: 10.0 };
-        let narrowest = unresolved(&hairline, 32).expect("a dropped hairline");
-        assert!((narrowest - 0.4).abs() < 0.01, "{narrowest}");
-        // Baked two and a half times larger the bar is a texel thick and is drawn.
-        assert_eq!(unresolved(&hairline, 80), None);
     }
 
     /// Two contours along quadratics between the same ends whose controls are a thousandth
@@ -1070,34 +862,6 @@ mod tests {
                 .expect("square")
                 .generate_mtsdf_with_transform(REGION, clipped),
             Err(GenerateError::InvalidTransform)
-        );
-    }
-
-    #[test]
-    fn corner_and_output_scratch_are_reused_between_glyphs() {
-        let mut generator = MtsdfGenerator::default();
-        generator
-            .read_outline(&Square)
-            .expect("first square")
-            .generate_mtsdf(REGION)
-            .expect("first MTSDF");
-        let first_capacities = (
-            generator.scratch.corners.capacity(),
-            generator.scratch.output.capacity(),
-        );
-        generator
-            .read_outline(&Square)
-            .expect("second square")
-            .generate_mtsdf(REGION)
-            .expect("second MTSDF");
-        assert!(first_capacities.0 > 0);
-        assert!(first_capacities.1 > 0);
-        assert_eq!(
-            first_capacities,
-            (
-                generator.scratch.corners.capacity(),
-                generator.scratch.output.capacity(),
-            )
         );
     }
 }

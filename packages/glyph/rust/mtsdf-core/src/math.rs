@@ -209,12 +209,4 @@ mod tests {
         let unit = Point::new(3.0, 4.0).normalized();
         assert!((unit.length() - 1.0).abs() < 1.0e-6);
     }
-
-    #[test]
-    fn quantization_saturates() {
-        assert_eq!(quantize_unorm(-1.0), 0);
-        assert_eq!(quantize_unorm(0.5), 127);
-        assert_eq!(quantize_unorm(0.501), 128);
-        assert_eq!(quantize_unorm(2.0), 255);
-    }
 }

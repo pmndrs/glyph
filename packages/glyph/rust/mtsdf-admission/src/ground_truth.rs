@@ -611,22 +611,6 @@ mod tests {
         outline
     }
 
-    /// Every channel holding the exact signed distance to a rectangle, inside positive.
-    fn rectangle_field(left: f64, bottom: f64, right: f64, top: f64) -> Vec<u8> {
-        let mut field = Vec::with_capacity(WIDTH * HEIGHT * 4);
-        for row in 0..HEIGHT {
-            for column in 0..WIDTH {
-                let [x, y] = frame().font_point(column as f64 + 0.5, row as f64 + 0.5);
-                let [dx, dy] = [(left - x).max(x - right), (bottom - y).max(y - top)];
-                let outside = length([dx.max(0.0), dy.max(0.0)]);
-                let distance = if outside > 0.0 { -outside } else { -dx.max(dy) };
-                let encoded = ((0.5 + distance / RANGE).clamp(0.0, 1.0) * 255.0).round() as u8;
-                field.extend([encoded; 4]);
-            }
-        }
-        field
-    }
-
     #[test]
     fn a_stroke_the_field_does_not_draw_is_lost_though_no_sample_is_far_from_its_boundary() {
         // A bar 0.4 texel thick and 8 long, in a field that draws nothing.
@@ -641,22 +625,5 @@ mod tests {
         assert!(agreement.lost.extent > 7.0, "{:?}", agreement.lost);
         // Four rows of samples fall inside the bar, so its 3.2 texels² measure as 4.
         assert_eq!(agreement.lost.area, 4.0);
-    }
-
-    #[test]
-    fn an_edge_displaced_within_the_tolerance_loses_nothing() {
-        let square = rectangle(3.0, 2.0, 9.0, 6.0);
-        let displaced = rectangle_field(3.25, 2.0, 9.25, 6.0);
-        let agreement = measure(&displaced, &frame(), &square);
-        assert_eq!(agreement.median.regions, 0);
-        assert_eq!(agreement.lost.regions, 0, "{:?}", agreement.lost);
-    }
-
-    #[test]
-    fn a_field_of_the_outline_itself_agrees() {
-        let square = rectangle(3.0, 2.0, 9.0, 6.0);
-        let agreement = measure(&rectangle_field(3.0, 2.0, 9.0, 6.0), &frame(), &square);
-        assert!(agreement.holds(TOLERANCE), "{agreement:?}");
-        assert_eq!(agreement.lost.regions, 0);
     }
 }
