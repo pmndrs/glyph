@@ -1,7 +1,6 @@
 //! The fork must shape exactly like the release it was cut from.
 //!
-//! Run in release mode: `cargo test --release --manifest-path vendor/harfrust-parity/Cargo.toml`,
-//! and again with `--features fork-default-features` for the configuration upstream would ship.
+//! Run in release mode: `cargo test --release --manifest-path vendor/harfrust-parity/Cargo.toml`.
 //!
 //! Two differences are intended when the fork is built without its `aat` and `rand` features, and
 //! the tests state them instead of hiding them:
