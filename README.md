@@ -50,6 +50,8 @@ as typed-array views. After `text.split()`, blank glyphs are excluded and `glyph
 drawable index as `glyphs.measurements[index]` and `setMatrixAt(index)`. `glyphs.glyphAt(index)` provides the
 `fontHandle` and `glyphId`; equal pairs share one outline, so build a shape once per pair.
 
+See [Extrude a shaped label in Three.js](examples/extrude-shaped-label.md) for a solid mesh example using `outlineAt()`.
+
 ## Measure text
 
 You can measure text bounds and font metrics with `Text.measure()`.  
