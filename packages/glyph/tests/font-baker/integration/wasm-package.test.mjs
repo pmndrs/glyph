@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import test from 'node:test';
 
 import {
@@ -10,23 +9,9 @@ import {
   fontBakerAbi,
 } from '../../../dist/font-baker/index.js';
 import { fingerprint128 } from '../../../dist/internal/content-digest.js';
-import { rustTargetDirectory } from '../../../scripts/support/rust-target.mjs';
 
-const [wasm, rustReleaseWasm] = await Promise.all([
-  readFile(new URL('../../../dist/font-baker.wasm', import.meta.url)),
-  readFile(join(rustTargetDirectory('font-baker'), 'wasm32-unknown-unknown/release/pmndrs_glyph_font_baker.wasm')),
-]);
+const wasm = await readFile(new URL('../../../dist/font-baker.wasm', import.meta.url));
 const publishedAbi = fontBakerAbi;
-
-test('the distributed module is the pinned size-optimized zero-import release module', async () => {
-  assert(wasm.byteLength < rustReleaseWasm.byteLength);
-  const [distributed, rustRelease] = await Promise.all([
-    WebAssembly.compile(wasm),
-    WebAssembly.compile(rustReleaseWasm),
-  ]);
-  assert.deepEqual(WebAssembly.Module.imports(distributed), []);
-  assert.deepEqual(WebAssembly.Module.imports(rustRelease), []);
-});
 
 test('the published and generated TypeScript ABI contracts are identical', async () => {
   const module = await WebAssembly.compile(wasm);

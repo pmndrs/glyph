@@ -46,6 +46,8 @@ async function runGlyphBuildTests(): Promise<void> {
   await runNode('scripts/generate-pixi3d-shaders.mjs', ['--check']);
   await runNode('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.types.json']);
   await runNode('scripts/bundle-registration-smoke.mjs');
+  // Tests that compare `dist` with raw Rust build output, which only this lane has.
+  await runNodeTests(['tests/font-baker/build/*.test.mjs']);
 }
 
 /** The native Rust tests. Every crate builds into one shared target directory, so common dependencies build once. */
@@ -63,12 +65,16 @@ async function runGlyphRustTests(): Promise<void> {
     await runNativeCargo(['test', '--manifest-path', manifest, '--lib', '--locked']);
   }
   await runHarfrustForkTests();
-  await runNode('scripts/test-mtsdf-core-wasm.mjs');
 }
 
-/** The Node suites over the built `dist`. The font-baker end-to-end suite also runs a native Rust shaping oracle. */
+/**
+ * The Node suites over the built `dist`. The font-baker end-to-end suite also runs a native Rust shaping oracle, and
+ * the MTSDF kernel check builds its own Wasm.
+ */
 async function runGlyphNodeTests(): Promise<void> {
   await runNode('scripts/repin-font-manifests.mjs', ['--check']);
+  // Builds the kernel-only MTSDF module and compares it with the generator in `dist`.
+  await runNode('scripts/test-mtsdf-core-wasm.mjs');
   // One run, so the short suites overlap the long package suite instead of queueing behind it. Every file is its own
   // process either way.
   await runNodeTests([
