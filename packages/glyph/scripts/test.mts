@@ -65,7 +65,7 @@ async function runGlyphRustTests(): Promise<void> {
   await runNode('scripts/test-mtsdf-core-wasm.mjs');
 }
 
-/** The Node suites over the built `dist`. */
+/** The Node suites over the built `dist`. The font-baker end-to-end suite also runs a native Rust shaping oracle. */
 async function runGlyphNodeTests(): Promise<void> {
   await runNode('scripts/repin-font-manifests.mjs', ['--check']);
   // One run, so the short suites overlap the long package suite instead of queueing behind it. Every file is its own
