@@ -45,6 +45,11 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     [],
   );
   assert.ok(packedFiles.includes('dist/internal/content-digest.js'));
+  // The native grapheme spike is built for its own test and workflow, and published nowhere.
+  assert.deepEqual(
+    packedFiles.filter((path) => path.includes('native-graphemes')),
+    [],
+  );
   assert.equal(packedFiles.includes('dist/internal/raster-baker-profile.d.ts'), false);
   assert.equal(packedFiles.includes('dist/internal/raster-baker-profile.js'), false);
   assert.equal(packedFiles.includes('dist/internal/raster-baker-profile.js.map'), false);
