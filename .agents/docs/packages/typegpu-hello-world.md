@@ -27,7 +27,9 @@ generated:
 # Package reference: `@pmndrs/glyph-typegpu-hello-world`
 
 This Vite application uses `defineTypeGpuConfig`, `handle.createText()`, `glyph.shape()`, and `handle.draw()` from public
-Glyph exports. It owns its TypeGPU root, canvas context, command encoder, pass attachments, and queue submission.
+Glyph exports. It owns its TypeGPU root, canvas context, command encoder (the stable `root.createCommandEncoder()`, not
+the deprecated `~unstable` alias), pass attachments, and queue submission. It imports `tgpu`, `d` and `std` as named
+exports of `typegpu`.
 The built-in `bitmap`, `msdf`, and `slug` format values are imported alongside `glyph` from the package root.
 Reusable shader functions come from the explicit `@pmndrs/glyph/shaders/typegpu` sibling; native Three.js Shading
 Language functions remain isolated at `@pmndrs/glyph/shaders/tsl`.
