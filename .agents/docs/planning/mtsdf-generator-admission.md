@@ -125,5 +125,7 @@ The retained final SIMD decision additionally replayed a Fontations-emitted comp
 auto-vectorized, and explicit-four-lane Wasm modules. All three yielded 2,915 generated glyphs, 22 rejected non-rendering
 slots, checksum `a5a6aa6e`, and composite SHA-256 `f6381c2f…eef6`. Scalar remained fastest for the bounded seven-case
 corpus: 46.462 milliseconds in Node and 47.6 milliseconds in Chromium, versus 47.079/48.1 milliseconds for explicit
-SIMD. Scalar therefore remains the single production kernel; the rejected experiment variants and their closed runner
-are historical decision evidence rather than maintained alternate distributions.
+SIMD. Scalar therefore remains the single production kernel. The rejected `simd128-experiment`,
+`adjacent-texel-tile-experiment`, and `adjacent-texel-simd-experiment` Cargo features were retired from the tree; their
+code is archived in the closed, unmerged pull request [pmndrs/glyph#389](https://github.com/pmndrs/glyph/pull/389) (branch
+`archive/mtsdf-kernel-experiments`), and `mtsdf-admission/evidence/simd-v0.json` remains the decision record.

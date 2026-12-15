@@ -2574,7 +2574,10 @@ Bitmap, MTSDF, and Slug workload visible on WebGPU and forced WebGL2; this is th
 not another renderer-side layout or packing path.
 The corrected complete MTSDF baker is 556,619 raw / 218,279 gzip / 171,376 Brotli bytes. A fresh isolated build of the
 zero-import feature-minimal admission module is 69,736 optimized / 30,418 gzip / 25,717 Brotli bytes; release evidence
-reads that fresh-build record rather than the superseded SIMD-experiment snapshot.
+reads that fresh-build record rather than the superseded SIMD-experiment snapshot. The rejected `simd128-experiment`,
+`adjacent-texel-tile-experiment`, and `adjacent-texel-simd-experiment` kernels are no longer in `mtsdf-core` or
+`mtsdf-baker`; they are archived in the closed pull request [pmndrs/glyph#389](https://github.com/pmndrs/glyph/pull/389) (branch
+`archive/mtsdf-kernel-experiments`), with `mtsdf-admission/evidence/simd-v0.json` as the record.
 Correcting channel selection changes pixel identities without changing atlas dimensions or GPU residency, but the new
 channel data is less compressible: canonical Inter moves from 6,798,458 to 8,007,071 gzip bytes and Font Awesome from
 7,227,921 to 8,705,885. These are baked-asset transfer costs, not default package or per-frame renderer costs.
