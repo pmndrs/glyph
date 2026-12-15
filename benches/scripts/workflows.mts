@@ -30,6 +30,7 @@ const roots = [
   'packages/glyph/scripts',
   'apps/typegpu-hello-world/scripts',
   'apps/typegpu-feature-tour/scripts',
+  'apps/pixi3d-hello-world/scripts',
   'apps/pixi3d-feature-tour/scripts',
   'apps/r3f-feature-tour/scripts',
   'apps/tres-feature-tour/scripts',

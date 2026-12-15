@@ -135,6 +135,34 @@ importers:
         specifier: 0.1.17
         version: 0.1.17(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
 
+  apps/pixi3d-hello-world:
+    dependencies:
+      '@pixi/3d':
+        specifier: catalog:pixi3d
+        version: 0.1.0(pixi.js@8.23.0)
+      '@pmndrs/glyph':
+        specifier: workspace:*
+        version: link:../../packages/glyph
+      pixi.js:
+        specifier: catalog:pixi3d
+        version: 8.23.0
+    devDependencies:
+      '@types/node':
+        specifier: 24.13.3
+        version: 24.13.3
+      oxfmt:
+        specifier: 0.35.0
+        version: 0.35.0
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)
+      vitexec:
+        specifier: 0.1.17
+        version: 0.1.17(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
+
   apps/r3f-feature-tour:
     dependencies:
       '@pmndrs/glyph':

@@ -168,8 +168,9 @@ This entry is experimental. It does not yet have, from the Three renderer:
 - shadows cast by text: PixiJS 3D 0.1 leaves blended meshes out of its shadow pass;
 - `TextGroup` and batched draws: each text draws on its own, because PixiJS 3D orders transparent draws by distance alone.
 
-The [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) draws rich spans, columns, flow regions, effects,
-scripts, editing and a per-glyph shader bit on both backends.
+See the [PixiJS 3D hello world](apps/pixi3d-hello-world/README.md) example for more details, and the
+[PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts,
+editing and a per-glyph shader bit on both backends.
 
 With [`@pixi/react`](https://react.pixijs.io) 9, `@pmndrs/glyph/pixi3d/react` is the same text as a component:
 
