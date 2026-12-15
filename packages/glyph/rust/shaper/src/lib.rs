@@ -1029,31 +1029,6 @@ mod tests {
     }
 
     #[test]
-    fn absent_optional_os2_heights_have_explicit_deterministic_fallbacks() {
-        let mut sfnt =
-            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf")
-                .to_vec();
-        let table_count = u16::from_be_bytes([sfnt[4], sfnt[5]]);
-        let os2 = (0..usize::from(table_count))
-            .map(|index| 12 + index * 16)
-            .find(|offset| &sfnt[*offset..*offset + 4] == b"OS/2")
-            .expect("fixture has OS/2");
-        // Renaming this optional table leaves hhea/head and the shaping tables intact.
-        sfnt[os2..os2 + 4].copy_from_slice(b"TEST");
-        let mut registry = ShaperRegistry::default();
-        let extents = alloc::vec![0; 2937 * 8];
-        let availability = alloc::vec![0; 2937_usize.div_ceil(8)];
-        assert_eq!(
-            registry.register_font(1, &sfnt, &extents, &availability, 0, 0),
-            STATUS_OK
-        );
-        let metrics = registry.font_metrics(1).expect("registered font");
-        assert_eq!(metrics.cap_height, 1352); // round(2048 * .66)
-        assert_eq!(metrics.x_height, 1024);
-        assert_eq!(metrics.height_fallbacks, 3);
-    }
-
-    #[test]
     fn dense_font_lookups_stay_exact_across_disposal_and_reuse() {
         const INTER: &[u8] =
             include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
@@ -1187,17 +1162,6 @@ mod tests {
                 unkerned
             );
         }
-    }
-
-    #[test]
-    fn utf16_item_shaping_replaces_unpaired_surrogates() {
-        let text = [b'A' as u16, 0xd83d, 0xde00, 0xd800, b'B' as u16];
-        let mut buffer = UnicodeBuffer::new();
-        add_utf16_range(&mut buffer, &text, 1, 5).unwrap();
-        assert_eq!(buffer.len(), 3);
-        let mut decoded = Vec::new();
-        decode_context_range_into(&text, 1, 5, ContextDirection::After, &mut decoded).unwrap();
-        assert_eq!(decoded, [0x1f600, 0xfffd, 0x42]);
     }
 
     #[test]

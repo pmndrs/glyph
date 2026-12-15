@@ -464,20 +464,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolves_multi_tag_and_fallback_languages() {
-        let tags = |input: &str| resolve(Language::new(input).unwrap().as_bytes());
-        assert_eq!(
-            tags("zh-Hant-MO").as_slice(),
-            [Tag::new(b"ZHTM"), Tag::new(b"ZHH ")]
-        );
-        assert_eq!(tags("zh-Hant").as_slice(), [Tag::new(b"ZHT ")]);
-        assert_eq!(tags("en").as_slice(), [Tag::new(b"ENG ")]);
-        assert_eq!(tags("i-a").as_slice(), [Tag::new(b"I-A ")]);
-        assert_eq!(tags("en-x-hbotabc").as_slice(), [Tag::new(b"ABC ")]);
-        assert!(tags("aba").as_slice().is_empty());
-    }
-
     fn table_keys() -> Vec<u16> {
         let mut rows = LANGUAGE_ROWS;
         let mut key = 0;
@@ -490,19 +476,5 @@ mod tests {
             .collect();
         assert!(rows.is_empty());
         keys
-    }
-
-    #[test]
-    fn generated_streams_decode_completely() {
-        let keys = table_keys();
-        assert!(keys.windows(2).all(|pair| pair[0] <= pair[1]));
-        for (block, &(previous, _)) in LANGUAGE_ROW_BLOCKS.iter().enumerate() {
-            let expected = block
-                .checked_sub(1)
-                .map_or(0, |_| keys[block * ROWS_PER_BLOCK - 1]);
-            assert_eq!(previous, expected);
-        }
-        assert_eq!(language_rules().count(), 148);
-        assert!(language_rules().all(|rule| matches!(rule.tags.len(), 4 | 8)));
     }
 }

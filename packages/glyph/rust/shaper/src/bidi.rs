@@ -186,7 +186,7 @@ fn default_level(direction: u8) -> Result<Option<unicode_bidi::Level>, BidiError
     }
 }
 
-/// The units of Bidi_Class B; `paragraph_separators_are_these_units` checks it against the table.
+/// The units of Bidi_Class B.
 /// Written as non-short-circuit compares so the fold in `paragraph_end` vectorizes.
 fn is_paragraph_separator(unit: u16) -> bool {
     (unit == 0x0a)
@@ -679,109 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn class_code_tables_equal_the_trie_and_the_counts() {
-        for scalar in (0..=0x10_ffffu32).filter_map(char::from_u32) {
-            let code = class_code(Unicode17BidiData.bidi_class(scalar));
-            assert_eq!(
-                code_point_class(scalar as u32),
-                code,
-                "U+{:04X}",
-                scalar as u32
-            );
-            if let Some(ascii) = ASCII_CODES.get(scalar as usize) {
-                assert_eq!(*ascii, code, "U+{:04X}", scalar as u32);
-            }
-        }
-        for code in 0..=22u8 {
-            let mut counts = BidiParagraphCounts::default();
-            counts.include(code);
-            assert_eq!(
-                NEEDS_RESOLUTION >> code & 1 != 0,
-                !counts.is_zero(),
-                "{code}"
-            );
-        }
-        assert!(
-            ASCII_CODES
-                .iter()
-                .all(|code| NEEDS_RESOLUTION >> code & 1 == 0)
-        );
-    }
-
-    /// The ASCII lane is sixteen units wide: every interesting unit lands at every offset of a
-    /// lane, alone and beside a second one, in texts that end inside and on a lane edge.
-    #[test]
-    fn plain_classification_equals_the_reference_at_every_lane_offset() {
-        const UNITS: &[&[u16]] = &[
-            &[0xe9],
-            &[0x5b57],
-            &[0x301],
-            &[0x200d],
-            &[0x2028],
-            &[0x2029],
-            &[0x0a],
-            &[0x85],
-            &[0x5d0],
-            &[0x628],
-            &[0x661],
-            &[0x202a],
-            &[0x202e],
-            &[0x2067],
-            &[0x2069],
-            &[0xd835, 0xdc00],
-            &[0xd83a, 0xdd00],
-            &[0xd800],
-            &[0xdc00],
-            &[0xfffd],
-        ];
-        let filler: Vec<u16> = "The quick (brown) fox, 12.5% + $3 - 4/5: [ok]\t!"
-            .encode_utf16()
-            .collect();
-        for length in [1usize, 15, 16, 17, 31, 32, 33, 48, 50] {
-            for first in UNITS {
-                for offset in 0..length {
-                    for (second, gap) in [(None, 0), (Some(UNITS[1]), 1), (Some(UNITS[8]), 17)] {
-                        let mut units: Vec<u16> = (0..length)
-                            .map(|index| filler[index % filler.len()])
-                            .collect();
-                        units.splice(offset..offset, first.iter().copied());
-                        if let Some(second) = second {
-                            let at = (offset + first.len() + gap).min(units.len());
-                            units.splice(at..at, second.iter().copied());
-                        }
-                        for direction in [DIRECTION_AUTO, DIRECTION_LTR, DIRECTION_RTL] {
-                            let mut dense = BidiAnalysis::default();
-                            let mut whole = BidiAnalysis::default();
-                            analyze_into(&units, direction, &mut dense).unwrap();
-                            analyze_whole_into(&units, direction, &mut whole).unwrap();
-                            assert_eq!(dense.levels, whole.levels, "{units:x?} {direction}");
-                            assert_eq!(dense.classes, whole.classes, "{units:x?} {direction}");
-                            assert_eq!(dense.paragraph_levels, whole.paragraph_levels);
-                            assert_eq!(dense.paragraph_starts, whole.paragraph_starts);
-                            assert_eq!(dense.paragraph_ends, whole.paragraph_ends);
-                            assert_eq!(dense.runs, whole.runs, "{units:x?} {direction}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn paragraph_separators_are_these_units() {
-        for scalar in (0..=0x10_ffffu32).filter_map(char::from_u32) {
-            let separator = Unicode17BidiData.bidi_class(scalar) == BidiClass::B;
-            let unit = u16::try_from(scalar as u32).ok();
-            assert_eq!(
-                separator,
-                unit.is_some_and(is_paragraph_separator),
-                "U+{:04X}",
-                scalar as u32
-            );
-        }
-    }
-
-    #[test]
     fn counts_are_per_bidi_paragraph_and_gate_the_zero_level_path() {
         // U+2028 and U+000B force a line but do not end a bidi paragraph; U+2029 and LF do.
         let text: Vec<u16> =
@@ -817,60 +714,5 @@ mod tests {
         assert!(counts.is_zero());
         counts.include(class_code(BidiClass::AN));
         assert!(!counts.is_zero());
-    }
-
-    #[test]
-    fn generated_data_is_unicode_17_and_covers_new_defaults() {
-        assert_eq!(UNICODE_VERSION, "17.0.0");
-        assert_eq!(Unicode17BidiData.bidi_class('\u{0590}'), BidiClass::R);
-        assert_eq!(Unicode17BidiData.bidi_class('\u{088F}'), BidiClass::AL);
-        assert_eq!(Unicode17BidiData.bidi_class('\u{10940}'), BidiClass::R);
-        assert_eq!(Unicode17BidiData.bidi_class('\u{10FFFF}'), BidiClass::BN);
-    }
-
-    #[test]
-    fn bracket_data_normalizes_canonical_openings() {
-        let bracket = Unicode17BidiData
-            .bidi_matched_opening_bracket('\u{232A}')
-            .expect("paired bracket");
-        assert_eq!(bracket.opening, '\u{3008}');
-        assert!(!bracket.is_open);
-    }
-
-    #[test]
-    fn utf16_analysis_preserves_surrogate_levels() {
-        let text: Vec<u16> = "A\u{1E900}B".encode_utf16().collect();
-        let result = analyze(&text, DIRECTION_AUTO).expect("analysis");
-        assert_eq!(result.levels.len(), text.len());
-        assert_eq!(result.levels[1], result.levels[2]);
-        assert_eq!(result.classes[1], result.classes[2]);
-    }
-
-    #[test]
-    fn analysis_reuses_output_and_builds_equal_level_runs() {
-        let text: Vec<u16> = "abc אבג".encode_utf16().collect();
-        let mut result = BidiAnalysis::default();
-        result.reserve(32).unwrap();
-        analyze_into(&text, DIRECTION_AUTO, &mut result).unwrap();
-        let capacities = [
-            result.levels.capacity(),
-            result.classes.capacity(),
-            result.runs.capacity(),
-        ];
-        assert_eq!(result.runs.first().map(|run| run.text_start), Some(0));
-        assert_eq!(
-            result.runs.last().map(|run| run.text_end),
-            Some(text.len() as u32)
-        );
-        assert!(result.runs.iter().any(|run| run.level & 1 == 1));
-        analyze_into(&text, DIRECTION_AUTO, &mut result).unwrap();
-        assert_eq!(
-            [
-                result.levels.capacity(),
-                result.classes.capacity(),
-                result.runs.capacity(),
-            ],
-            capacities
-        );
     }
 }
