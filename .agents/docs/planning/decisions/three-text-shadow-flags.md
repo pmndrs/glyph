@@ -1,7 +1,7 @@
 ---
 type: Decision
-title: 'Three text shadow flags: a TextGroup adds, alpha casts at one half, flags never decide a draw'
-description: 'castShadow and receiveShadow on a TextGroup add to what its Texts state; a layer casts where its paint alpha is at least 0.5; the flags are per-text data beside the transform, outside every batching identity, and the material selects per glyph.'
+title: 'Three text shadow flags: each Text its own, alpha casts at one half, flags never decide a draw'
+description: 'castShadow and receiveShadow are read from each Text alone, as Three reads them from each object; a layer casts where its paint alpha is at least 0.5; the flags are per-text data beside the transform, outside every batching identity; the material casts per glyph and a draw receives as a whole.'
 decision_status: Proposed
 decided: '2026-12-13'
 generated:
@@ -9,15 +9,14 @@ generated:
   at: '2026-12-13T15:39:26Z'
 ---
 
-# Three text shadow flags: a TextGroup adds, alpha casts at one half, flags never decide a draw
+# Three text shadow flags: each Text its own, alpha casts at one half, flags never decide a draw
 
 ## Decision
 
 Three text takes its shadow behaviour from Three's own `castShadow` and `receiveShadow`, and adds no API.
 
-- **A TextGroup adds; a Text cannot opt out.** A text casts when it, or any `TextGroup` enclosing it, has
-  `castShadow` set, and receives by the same rule for `receiveShadow`. To keep one text out of the shadow of a
-  casting group, set the flag on the group's other texts instead of the group, or move that text out of the group.
+- **Each Text states its own flags.** A text casts when it has `castShadow` set and receives when it has
+  `receiveShadow` set. A `TextGroup`'s own flags reach no text, as no Three object's flags reach its children.
 - **A layer casts whole or not at all.** A fragment is written to the shadow map where a layer of ink (fill or
   outline) covers at least half of it and that layer's paint alpha, style opacity included, is at least 0.5. The
   two tests are separate, so opacity never changes the outline of the shadow. The 2D drop shadow of `style.shadow`
@@ -26,18 +25,18 @@ Three text takes its shadow behaviour from Three's own `castShadow` and `receive
 - **The flags are not public types.** `ThreeMaterialBinding` has no shadow field.
 - **The flags never decide a draw.** They are no part of a material binding or of any other batching identity. Each
   text's pair is data inside its transform (in indexed mode, the fourth component of the first column of its row of
-  the transform table, where an affine matrix has a zero; the row stays 64 bytes). A draw mesh states the union of the pairs of the texts it draws, and its material selects per
-  glyph: the shadow mask also requires that the glyph's text casts (or receives, under a variance map), and the
-  received shadow is applied only to a text that receives. The main pass draws what it draws with every flag clear;
-  the shadow passes add one draw per light face for each draw mesh that holds a caster.
+  the transform table, where an affine matrix has a zero; the row stays 64 bytes). A draw mesh states the union of
+  the pairs of the texts it draws. Casting is per glyph: the shadow mask also requires that the glyph's text casts.
+  Receiving is per draw: every glyph of a draw that holds a receiving text is shaded. The main pass draws what it
+  draws with every flag clear; the shadow passes add one draw per light face for each draw mesh that holds a caster.
 
 ## Why
 
-Three's flags are plain booleans that default to `false`, with no unset state. "The text's own value wins" would
-need to tell a text that says `false` from one that says nothing, which takes a third state and so new API; with the
-booleans as they are, it would also make a group's flag do nothing, since every text states `false`. OR is the only
-rule the existing surface can express in which a group's flag means something, and it is what `<TextGroup
-castShadow>` reads as in React and Vue.
+Three reads `castShadow` and `receiveShadow` from each mesh it submits and never from a parent, so a `Group` with
+`castShadow` set casts nothing through its children. A `TextGroup` follows the same rule. The first version OR-ed a
+group's flags into the texts it encloses; that took a revision counter on the root, an observer on every group and
+an ancestor walk for every flagged row, for a behaviour no other Three object has. The owner removed it before
+release.
 
 A shadow map stores one depth per texel, so a caster is in it or not. Testing alpha times coverage against one
 half, as the first version did, moved the edge with opacity: at 0.6 the shadow was thinner than the ink, and 0.49
@@ -68,11 +67,15 @@ out were weighed:
   draw ranges fragmented exactly as before (casters are not contiguous), or a second copy of the casters' records,
   and it does nothing for `receiveShadow`, which Three compiles per mesh.
 - _Keep the draws and select per glyph in the material_ (chosen). The fewest draws of the three: the main pass is
-  the scene without shadows, and a shadow pass adds at most one draw per draw mesh and light face. It holds for
-  `receiveShadow` through `receivedShadowNode`, toggling a flag is a transform synchronization instead of a
-  publication, and no record moves, so no ordering guarantee changes. Its costs are a shadow-pass rasterization of
-  the non-casting glyphs of a mesh that holds a caster, which the mask discards, and a lit caller material compiled
-  with shadow sampling for every text of a mesh in which one receives.
+  the scene without shadows, and a shadow pass adds at most one draw per draw mesh and light face. Toggling a flag
+  is a transform synchronization instead of a publication, and no record moves, so no ordering guarantee changes.
+  Its cost is a shadow-pass rasterization of the non-casting glyphs of a mesh that holds a caster, which the mask
+  discards.
+
+The first version also received per glyph, through `receivedShadowNode`, with a uniform that let receivers into the
+mask under a variance map. It was removed before release with the group rule, to cut bytes: built-in text materials
+are unlit, so receiving only matters for a lit caller material, and a caller who needs one text lit apart from its
+neighbours can give it a material of its own, which is a draw of its own.
 
 The pair shares the transform table's buffer instead of a table of its own because a storage buffer is a binding,
 WebGPU guarantees eight per shader stage, and an MSDF draw with a caller's material already binds eight in its
@@ -97,11 +100,13 @@ component and the unused components of the other columns were not needed.
 - The transform table is the size it is without shadows, 64 bytes per transform. The matrix it holds is affine by
   contract: the fourth component of a row's first column is the pair, not part of the matrix, so a `Text` or ancestor
   matrix written by hand with a projective last row loses that component, which no position ever used.
-- `maskShadowNode` and `receivedShadowNode` of a caller's material are wrapped, not replaced: the caller's own mask
-  or received-shadow hook still runs, for the texts that cast or receive.
+- `maskShadowNode` of a caller's material is wrapped, not replaced: the caller's own mask still runs, for the texts
+  that cast. `receivedShadowNode` is the caller's own.
+- A text without `receiveShadow` that shares a draw with one that has it is shaded with it, under a lit caller
+  material. A `TextGroup`'s flags do nothing; set them on its texts.
 - Built-in text materials are unlit, so `receiveShadow` changes nothing for them; it takes effect with a lit caller
   material. A built-in lit material is not part of 0.2.0.
-- Under a variance shadow map Three also draws receivers into the map, so a text that only receives casts there, as
-  any Three mesh does.
-- Open for 0.3.0: opacity-proportional shadows, a built-in lit material, and an opt-out inside a casting group if a
+- Under a variance shadow map Three also draws receivers into the map. A direct draw that only receives casts there,
+  as any Three mesh does; in a shared draw the mask keeps only the glyphs of texts that cast.
+- Open for 0.3.0: opacity-proportional shadows, a built-in lit material, and per-text receiving in a shared draw if a
   use for it appears.

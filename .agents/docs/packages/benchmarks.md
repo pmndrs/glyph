@@ -577,8 +577,8 @@ text that never casts stands beside the caster. Every frame's draw calls are com
 meshes: the shadow passes must draw each casting mesh once per light face whose frustum meets it. It runs Bitmap,
 MSDF and Slug with the TSL and TypeGPU shaders on asserted WebGPU and WebGL2 backends:
 
-- the flag on a `Text` in direct and indexed transform modes, on its `TextGroup`, and a caller material with no
-  shadow mask that displaces every vertex;
+- the flag on a `Text` in direct and indexed transform modes, and a caller material with no shadow mask that
+  displaces every vertex;
 - style opacity 0.6 and 0.5, which must darken exactly the pixels the opaque text darkens, and 0.49, which must
   darken none;
 - a caller material that draws the technique's opacity scaled by a uniform: the ink at 1, nothing at 0.1;
@@ -586,16 +586,14 @@ MSDF and Slug with the TSL and TypeGPU shaders on asserted WebGPU and WebGL2 bac
   not cast;
 - an underline, which is a draw of its own and casts with its text;
 - the text turned to show the light its back, a spot light, a point light and a variance shadow map;
-- a lit caller material on a text under another object's shadow: the shadowed ink goes dark only while the text has
-  `receiveShadow`, and the ink outside the shadow never does;
+- a lit caller material on a text under another object's shadow, in direct and indexed transform modes: the
+  shadowed ink goes dark only while the text has `receiveShadow`, and the ink outside the shadow never does;
 - five texts in a row that share one draw, of which every other one casts, then one alone, then every other one
   again: the row stays one draw mesh in every frame, the shadow passes draw it once, the frame's draw calls return
   when nothing casts, and no wall pixel goes dark in the column of a text that does not cast, which stands between
   two that do;
 - the same row over two raster formats in alternation: two draw meshes throughout, both in the shadow pass while
-  each holds a caster and only one while a single text casts;
-- the same row under one lit caller material and another object's shadow, of which every other text receives, then
-  one alone: one draw mesh throughout, and only the receivers' ink goes dark.
+  each holds a caster and only one while a single text casts.
 
 The negative control is a material whose `maskShadowNode` keeps every fragment, which is what a shadow pass draws
 without glyph coverage; the same judgement must reject it. Each frame is rendered from Three's animation loop,

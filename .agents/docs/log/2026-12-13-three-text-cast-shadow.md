@@ -12,14 +12,14 @@ never reached the meshes that draw it, and forcing `castShadow` onto those meshe
 Three's shadow pass draws a caster with its `positionNode` and no blending, and nothing discarded the fragments
 outside the glyph.
 
-Change: `castShadow` and `receiveShadow` on a `Text`, or on a `TextGroup` enclosing it, are per-text data beside the
-text's transform and no part of any batching identity, so they never decide a draw; no exported type changed
-([decision](../planning/decisions/three-text-shadow-flags.md), which also records that a group adds to what its
-texts state). In indexed transform mode the pair takes the fourth component of the first column of the text's row of
+Change: `castShadow` and `receiveShadow` on a `Text` are per-text data beside the text's transform and no part of
+any batching identity, so they never decide a draw; no exported type changed
+([decision](../planning/decisions/three-text-shadow-flags.md)). A `TextGroup`'s flags reach no text, as no Three
+object's flags reach its children. In indexed transform mode the pair takes the fourth component of the first column of the text's row of
 the transform table, which the affine matrix there has as zero, so a row stays 64 bytes and is the bits of its
-matrix alone until a flag is stated; each draw mesh states the union of the pairs of the texts it draws, and the material selects per glyph: the
-shadow mask also requires that the glyph's text casts (or receives, under a variance map), and
-`receivedShadowNode` shades only a text that receives. A direct-mode draw is one text and states its pair. Every built-in Bitmap, MSDF, Slug and decoration material sets `maskShadowNode`: a fragment casts where
+matrix alone until a flag is stated; each draw mesh states the union of the pairs of the texts it draws. The
+material casts per glyph: the shadow mask also requires that the glyph's text casts. Receiving is the mesh's: every
+text of a draw that holds a receiver is shaded. A direct-mode draw is one text and states its pair. Every built-in Bitmap, MSDF, Slug and decoration material sets `maskShadowNode`: a fragment casts where
 fill or outline covers at least half of it and that layer's paint alpha is at least 0.5, tested separately, so
 opacity never changes the outline of the shadow, and the 2D drop shadow does not cast. A caller material that sets
 neither `maskShadowNode` nor `maskNode` gets the same shape and casts while its `opacityNode` is at least half of
@@ -40,9 +40,12 @@ builds). The 90th percentile is not comparable: it is 0.6 to 0.8 ms in every pat
 139-draw one, 0.42 to 0.48 ms. Measured in one page after other patterns, both builds render the same 5 draws in
 0.5 ms instead of 0.1 ms; that was not investigated.
 
-Cost when nothing casts: one comparison of two flags per `Text` and `TextGroup` in the per-frame matrix visit and
-mask nodes per material that no pass compiles; the transform table is the 64 bytes per transform it is on main. The
-concatenated `dist/three` modules grow from 46,550 to 47,983 gzip bytes (`gzip -9`).
+Cost when nothing casts: one comparison of two flags per `Text` in the per-frame matrix visit and mask nodes per
+material that no pass compiles; the transform table is the 64 bytes per transform it is on main. The concatenated
+`dist/three` modules grow from 46,550 to 47,795 gzip bytes (`gzip -9`). The branch first also received per glyph
+(a `receivedShadowNode` per material and a variance-map uniform letting receivers into the mask) and OR-ed a
+`TextGroup`'s flags into its texts (a revision counter on the root, an observer per group, an ancestor walk per
+flagged row); at 47,983 bytes with both, the owner had them removed, which saved 188 bytes.
 
 The pair was at first a fifth `vec4` record per transform, 80 bytes a row for every root, and `dist/three` was 48,113
 gzip bytes. Moving it into the row changed no pixel: the 400 frames `benchmark:text-shadow` saves (idle and casting,
@@ -63,13 +66,13 @@ WebGPU, 1280 by 720, median of 200 `renderer.render()` calls): 401 draws and 1.4
 measured 1.5, 2.2 and 3.1 ms. The same texts in indexed mode are one draw: 2, 3 and 4 draws at 0.3 ms each. These
 were measured with the flags in the binding identity and not repeated.
 
-Checked on Chromium 149 with three 0.187.0: [`benchmark:text-shadow`](../packages/benchmarks.md) passes 188 cases
-(Bitmap, MSDF, Slug; TSL and TypeGPU shaders; WebGPU and WebGL2): the 152 of the first version, each indexed caster
-now one draw call cheaper, and 36 for texts that share a draw. In a row of five texts in one draw, every other one
+Checked on Chromium 149 with three 0.187.0: [`benchmark:text-shadow`](../packages/benchmarks.md) passes 176 cases
+(Bitmap, MSDF, Slug; TSL and TypeGPU shaders; WebGPU and WebGL2), with no `TextGroup` case and receiving checked on
+one text in direct and indexed draws. Before the removal it passed 188, with a `TextGroup` case and a row of texts
+of which only the receivers' ink went dark. In a row of five texts in one draw, every other one
 casting darkens no wall pixel in the columns of the two between them, one casting alone darkens only its column,
 the row is one draw mesh in every frame and the frame's draw calls return when the flags clear; the same row over
-two formats is two draw meshes, of which only the one holding a single caster reaches the shadow pass; and under a
-lit caller material only the receivers' ink goes dark. The darkened wall pixels overlap the text's own
+two formats is two draw meshes, of which only the one holding a single caster reaches the shadow pass. The darkened wall pixels overlap the text's own
 coverage, moved to where the light projects it, by 0.93 to 0.99 under the directional light, variance map included,
 and agree within a pixel under the spot and point lights. Opacity 0.6 and 0.5 darken exactly the pixels the opaque
 text darkens and 0.49 none; a material at a tenth of its opacity darkens none; the outline casts a ring, an underline casts with its text and the drop shadow casts nothing; the shadow passes draw each casting mesh once per light face (one or two faces of the point light's cube, by where the text stands);
@@ -80,18 +83,19 @@ two shadow draws per face in every case, 76 and 105 changed pixels at opacity 0.
 faded material, an overlap of 0.57 with the drop shadow, and no darkening on receive.
 `tests/integration/three-v1.test.mjs` holds that the draws of 20 interleaved Bitmap and Slug texts are the same
 objects with the same ranges through interleaved, single and full casters and receivers, mixed pairs and three
-toggle rounds, that each record reads its own text's pair, that a `TextGroup` adds to the texts it encloses, and
-that direct draws and `split()` copies carry their one text's pair. It also holds that the table is 64 bytes per
+toggle rounds, that each record reads its own text's cast flag and each draw states the union of its texts', that a
+`TextGroup`'s flags reach no draw, and that direct draws and `split()` copies carry their one text's pair. It also holds that the table is 64 bytes per
 transform, that each row is its text's root-relative matrix with an exact `0, 0, 0, 1` last row and the pair in the
 first column's fourth component (rotation, non-uniform and negative scale, a transformed parent), that moving a
 caster keeps its pair and a flag set under a still matrix uploads that row as one range, through four frames of
 moving and toggling at once, and that a hidden caster's row is the zero matrix plus its pair and adds nothing to the
-draw's bound. `<Text castShadow
+draw's bound. Before the removal, `<Text castShadow
 receiveShadow>` and `<TextGroup castShadow>` were mounted once through `@pmndrs/glyph/react` (R3F) and
-`@pmndrs/glyph/vue` (Tres) in Chromium, and the flags reached the draw meshes in both.
+`@pmndrs/glyph/vue` (Tres) in Chromium, and the flags reached the draw meshes in both; that was not repeated.
 
 Not covered: `castShadow` or `receiveShadow` set on a `Glyphs` or `Decorations` after `split()` is not observed (the
-copies keep their `Text`'s flags); a text that both casts and receives and browsers other than Chromium were not run; three 0.185.0 and 0.186.0 were read, not run; shadows proportional to opacity and a
+copies keep their `Text`'s flags); a text without `receiveShadow` in a draw shared with one that has it is shaded
+with it; a text that both casts and receives and browsers other than Chromium were not run; three 0.185.0 and 0.186.0 were read, not run; shadows proportional to opacity and a
 built-in lit material are not implemented; external raster programs get no coverage mask, and their per-text
 selection in a shared draw was not run on a GPU; the non-casting glyphs of a draw that holds a caster are rasterized
 in the shadow pass and discarded there, which was not timed for a large draw with one caster. PixiJS 3D text still does not cast:
