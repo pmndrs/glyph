@@ -4,7 +4,8 @@ import '@pixi/react/3d';
 import { Container3D } from '@pixi/3d';
 import { extend, type PixiReactElementProps } from '@pixi/react';
 import {
-  createContext,
+  Component,
+  Suspense,
   createElement,
   forwardRef,
   use,
@@ -12,20 +13,46 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useState,
   type ReactElement,
   type ReactNode,
   type Ref,
 } from 'react';
 
-import type { RasterFormatMetadata } from '../config/raster-format.js';
-import type { FontFaceSelection } from '../font-face.js';
 import { namedFontFaces } from '../config/font-face-leases.js';
-import type { FontSelectionInputRaster } from '../loaded-font.js';
+import type { RasterFormatMetadata } from '../config/raster-format.js';
+import {
+  resolveFontFace,
+  type FontFace,
+  type FontFaceConfig,
+  type FontFaceSelection,
+  type FontFaceSource,
+} from '../font-face.js';
 import type { FormattedText, TextInput } from '../formatted-text.js';
-import { glyph } from '../glyph.js';
+import { declareProviderFontFaces, sameProviderFontFaceTable } from '../internal/provider-font-faces.js';
+import { GlyphFontError } from '../loader.js';
 
-import { Pixi3DConfig, type Pixi3DHandle, type Pixi3DRoot } from './config.js';
-import type { Pixi3DFontSelection, Pixi3DText, Pixi3DTextOptions, Pixi3DTextUpdate } from './text.js';
+import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
+import { GlyphContext, defaultHandle, emptyFontFaces, type GlyphReactContext } from './react/context.js';
+import type {
+  Pixi3DFontInput,
+  Pixi3DFontRasterOf,
+  Pixi3DFontSelection,
+  Pixi3DText,
+  Pixi3DTextOptions,
+  Pixi3DTextUpdate,
+} from './text.js';
+
+export {
+  useBitmap,
+  useFont,
+  useMsdf,
+  useSlug,
+  type UseBitmap,
+  type UseFont,
+  type UseMsdf,
+  type UseSlug,
+} from './react/fonts.js';
 
 extend({ Container3D });
 
@@ -34,12 +61,12 @@ type Container3DProps = Omit<PixiReactElementProps<typeof Container3D>, 'childre
 type PlainChild = string | number | null | false | undefined | readonly PlainChild[];
 
 /** Plain content, or one formatted text from `txt`. Strings and numbers of one JSX body are joined. */
-export type Pixi3DReactTextChild<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> =
+export type Pixi3DReactTextChild<Selection extends Pixi3DFontInput = Pixi3DFontInput> =
   | PlainChild
-  | FormattedText<FontSelectionInputRaster<Selection>>;
+  | FormattedText<Pixi3DFontRasterOf<Selection>>;
 
 /** The text options as props: `undefined` reads as the prop left out. */
-type TextOptionProps<Selection extends Pixi3DFontSelection> = {
+type TextOptionProps<Selection extends Pixi3DFontInput> = {
   readonly [Key in Exclude<keyof Pixi3DTextOptions<Selection>, 'font' | 'text'>]?:
     | Pixi3DTextOptions<Selection>[Key]
     | undefined;
@@ -49,15 +76,17 @@ type TextOptionProps<Selection extends Pixi3DFontSelection> = {
  * Props of {@link Text}. Every other prop is a `Container3D` prop of the node that holds the text: `position`,
  * `rotation`, `visible`, pointer handlers.
  */
-export type Pixi3DReactTextProps<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> = Omit<
+export type Pixi3DReactTextProps<Selection extends Pixi3DFontInput = Pixi3DFontInput> = Omit<
   Container3DProps,
   keyof TextOptionProps<Selection> | 'font'
 > &
   TextOptionProps<Selection> & {
     /**
-     * A font face in the format to draw, or a font stack naming faces. The component suspends until every face it
-     * names, here or in a span of its formatted text, has loaded. A failed load stays failed until the application's
-     * own `font.load()` succeeds.
+     * What `root.createText()` takes: a loaded `Font` or `FontStack` (from `useFont`, say), which stays the caller's;
+     * a FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest
+     * {@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a
+     * `GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has
+     * loaded. A failed load stays failed until the application's own `font.load()` succeeds.
      */
     readonly font: Selection;
     readonly children?: Pixi3DReactTextChild<Selection>;
@@ -65,72 +94,158 @@ export type Pixi3DReactTextProps<Selection extends Pixi3DFontSelection = Pixi3DF
     readonly ref?: Ref<Pixi3DText<Selection>>;
   };
 
+/** One entry of {@link GlyphProviderProps.fontFaces}: a source, a source with its format, or a FontFace to borrow. */
+export type GlyphProviderFontFace =
+  | FontFaceSource
+  | FontFace
+  | Readonly<{ src: FontFaceSource; format?: FontFaceConfig['format'] }>;
+
 export interface GlyphProviderProps {
-  /** The handle or root descendant texts draw through, or the name of a root of this entry's default handle. */
-  readonly handle: Pixi3DHandle | Pixi3DRoot | string;
+  /**
+   * The handle or root descendant texts draw through, or the name of a root of this entry's default handle. Left out,
+   * they draw through the default handle, as texts with no provider do.
+   */
+  readonly handle?: Pixi3DHandle | Pixi3DRoot | string;
+  /**
+   * Family aliases a descendant `Text` names as its `font`. A source or `{ src, format }` declares a FontFace the
+   * provider disposes when it unmounts; a FontFace is borrowed. An alias shadows a global family of the same name.
+   */
+  readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;
+  /** Shown while descendants suspend on a font. Given, or with `fontFaces`, the provider is a Suspense boundary. */
+  readonly fallback?: ReactNode;
+  /** Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure. */
+  readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
   readonly children?: ReactNode;
 }
 
-const RootContext = createContext<Pixi3DRoot | undefined>(undefined);
-const defaultHandleName = '@pmndrs/glyph/pixi3d/react:default';
-let defaultHandleValue: Pixi3DHandle | undefined;
-let defaultHandlePromise: Promise<Pixi3DHandle> | undefined;
-let defaultHandleReady:
-  | (Promise<Pixi3DHandle> & { readonly status: 'fulfilled'; readonly value: Pixi3DHandle })
-  | undefined;
-
-function initializedDefaultHandle(): Pixi3DHandle | undefined {
-  if (defaultHandleValue?.disposed === true) {
-    defaultHandleValue = undefined;
-    defaultHandlePromise = undefined;
-  }
-  if (defaultHandleValue !== undefined) return defaultHandleValue;
-  if (!glyph.initialized) return undefined;
-  defaultHandleValue = glyph.handle(defaultHandleName, Pixi3DConfig);
-  return defaultHandleValue;
-}
-
 /**
- * The default handle, after `glyph.init()`. A failed initialization keeps its promise, so every render rethrows it
- * until the application's own `glyph.init()` succeeds.
+ * Selects the handle or root that descendant {@link Text} components draw through, and the font names they may use.
+ * Without a provider, or without `handle`, texts draw through a default handle with `Pixi3DConfig`, and suspend while
+ * `glyph.init()` runs. The default handle and its named roots live as long as the page. `handle` and `fontFaces` are
+ * immutable: remount the provider to replace them. A nested provider replaces the outer one's handle and aliases.
  */
-function defaultHandle(): Promise<Pixi3DHandle> {
-  const ready = initializedDefaultHandle();
-  if (ready !== undefined) {
-    // React's `use` reads a thenable already marked fulfilled synchronously, so a ready handle never suspends.
-    if (defaultHandleReady?.value !== ready) {
-      defaultHandleReady = Object.assign(Promise.resolve(ready), { status: 'fulfilled', value: ready } as const);
-    }
-    return defaultHandleReady;
+export function GlyphProvider({
+  handle,
+  fontFaces,
+  fallback,
+  errorFallback,
+  children,
+}: GlyphProviderProps): ReactElement {
+  const [initial] = useState(() => ({ handle, fontFaces }));
+  if (handle !== initial.handle || !sameProviderFontFaceTable(fontFaces, initial.fontFaces)) {
+    throw new Error('GlyphProvider handle and fontFaces are immutable; remount the provider to replace them');
   }
-  if (defaultHandlePromise !== undefined) return defaultHandlePromise;
-  const pending = glyph.init().then(() => {
-    const initialized = initializedDefaultHandle();
-    if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
-    return initialized;
-  });
-  defaultHandlePromise = pending;
-  // The replay of a render that suspended on this promise reads the same one, now fulfilled: `use` expects the
-  // thenable it suspended on. Registered first, so it runs ahead of React's own reaction.
-  void pending.then(
-    (value) => {
-      if (defaultHandlePromise === pending)
-        defaultHandleReady = Object.assign(pending, { status: 'fulfilled', value } as const);
-    },
-    () => undefined,
-  );
-  return pending;
-}
-
-/**
- * Selects the handle or root that descendant {@link Text} components draw through. Without a provider, texts draw
- * through a default handle with `Pixi3DConfig`, and suspend while `glyph.init()` runs. The default handle and its
- * named roots live as long as the page.
- */
-export function GlyphProvider({ handle, children }: GlyphProviderProps): ReactElement {
-  const root = typeof handle === 'string' ? use(defaultHandle())(handle) : handle;
+  const root =
+    handle === undefined ? use(defaultHandle()) : typeof handle === 'string' ? use(defaultHandle())(handle) : handle;
   if (root.disposed) throw new Error('GlyphProvider cannot draw through a disposed PixiJS 3D handle or root');
-  return createElement(RootContext, { value: root }, children);
+  const [faces] = useState(() => providerFontFaces(fontFaces));
+  const context = useMemo<GlyphReactContext>(() => Object.freeze({ root, fontFaces: faces.byName }), [faces, root]);
+  // Passive, as a `Text` is: a Suspense boundary that hides the provider keeps the faces its texts draw.
+  useEffect(() => faces.retain(), [faces]);
+
+  let content: ReactNode = createElement(GlyphContext, { value: context }, children);
+  if (fontFaces !== undefined || fallback !== undefined) {
+    content = createElement(Suspense, { fallback: fallback ?? null }, content);
+  }
+  if (errorFallback !== undefined) {
+    content = createElement(GlyphFontErrorBoundary, { fallback: errorFallback }, content);
+  }
+  return content as ReactElement;
+}
+
+interface ProviderFontFaces {
+  readonly byName: ReadonlyMap<string, FontFace>;
+  readonly disposed: boolean;
+  retain(): () => void;
+}
+
+const noProviderFontFaces: ProviderFontFaces = {
+  byName: emptyFontFaces,
+  disposed: false,
+  retain: () => () => undefined,
+};
+const providerFontFaceCache = new WeakMap<Readonly<Record<string, GlyphProviderFontFace>>, ProviderFontFaces>();
+// A render React abandons before it commits never retains its faces; the table's collection disposes them.
+const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>((owned) => {
+  for (const face of owned) face.dispose();
+});
+
+/** One declaration per table object, so StrictMode's second render and a remount reuse the faces. */
+function providerFontFaces(table: GlyphProviderProps['fontFaces']): ProviderFontFaces {
+  if (table === undefined) return noProviderFontFaces;
+  const existing = providerFontFaceCache.get(table);
+  if (existing !== undefined && !existing.disposed) return existing;
+  const { byName, owned } = declareProviderFontFaces(table);
+  let references = 0;
+  let releaseRevision = 0;
+  let disposed = false;
+  providerFontFaceFinalizer.register(table, owned, byName);
+  const resource: ProviderFontFaces = Object.freeze({
+    byName,
+    get disposed(): boolean {
+      return disposed;
+    },
+    retain(): () => void {
+      if (disposed) throw new Error('GlyphProvider cannot retain disposed fontFaces');
+      references += 1;
+      releaseRevision += 1;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        references -= 1;
+        const revision = ++releaseRevision;
+        // StrictMode's effect replay retains again before this runs.
+        queueMicrotask(() => {
+          if (references !== 0 || releaseRevision !== revision || disposed) return;
+          disposed = true;
+          providerFontFaceFinalizer.unregister(byName);
+          for (const face of owned) face.dispose();
+        });
+      };
+    },
+  });
+  providerFontFaceCache.set(table, resource);
+  return resource;
+}
+
+interface GlyphFontErrorBoundaryProps {
+  readonly fallback: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
+  readonly children?: ReactNode;
+}
+
+/** Renders `fallback` for a `GlyphFontError` below it and passes every other error on. */
+class GlyphFontErrorBoundary extends Component<GlyphFontErrorBoundaryProps, { readonly error: unknown }> {
+  override state: { readonly error: unknown } = { error: undefined };
+
+  readonly #dismiss = (): void => {
+    this.setState({ error: undefined });
+  };
+
+  static getDerivedStateFromError(error: unknown): { readonly error: unknown } {
+    return { error };
+  }
+
+  override render(): ReactNode {
+    const { error } = this.state;
+    if (error === undefined) return this.props.children;
+    if (!(error instanceof GlyphFontError)) throw error;
+    return typeof this.props.fallback === 'function' ? this.props.fallback(error, this.#dismiss) : this.props.fallback;
+  }
+}
+
+/** The face a `font` prop names: a provider alias, else a live FontFace family. */
+function selectedFont(
+  font: Pixi3DFontInput,
+  fontFaces: ReadonlyMap<string, FontFace>,
+): Exclude<Pixi3DFontInput, string> {
+  if (typeof font !== 'string') return font;
+  const face = fontFaces.get(font) ?? resolveFontFace(font);
+  if (face === undefined) {
+    throw new GlyphFontError('FONT_FACE_NOT_FOUND', `FontFace ${JSON.stringify(font)} is not defined`);
+  }
+  // A face of a format the handle does not draw is refused by `createText()`, naming the font.
+  return face as Pixi3DFontSelection;
 }
 
 const fontLoads = new WeakMap<FontFaceSelection, Promise<unknown>>();
@@ -158,14 +273,14 @@ const optionKeys = [
   'cullable',
   'receiveShadow',
 ] as const;
-function textOf(children: Pixi3DReactTextChild): TextInput<FontSelectionInputRaster<Pixi3DFontSelection>> {
+function textOf(children: Pixi3DReactTextChild): TextInput<Pixi3DFontRasterOf<Pixi3DFontInput>> {
   if (isPlain(children)) return joined(children);
   return children;
 }
 
 /** The faces a text names in its font and in its spans' fonts. */
 function textFontFaces<Format extends RasterFormatMetadata>(
-  font: Pixi3DFontSelection,
+  font: Pixi3DFontInput,
   text: TextInput<Format>,
 ): readonly FontFaceSelection[] {
   const faces = namedFontFaces(font);
@@ -188,7 +303,7 @@ function joined(child: PlainChild): string {
 }
 
 interface TextComponent {
-  <const Selection extends Pixi3DFontSelection>(props: Pixi3DReactTextProps<Selection>): ReactElement | null;
+  <const Selection extends Pixi3DFontInput>(props: Pixi3DReactTextProps<Selection>): ReactElement | null;
 }
 
 /** One text for one root, with the options it last received. Effects drive it; a render reads only `key`. */
@@ -252,7 +367,7 @@ export const Text: TextComponent = forwardRef(function Text(
   forwardedRef: Ref<Pixi3DText>,
 ): ReactElement | null {
   const {
-    font,
+    font: named,
     children,
     style,
     layout,
@@ -265,8 +380,9 @@ export const Text: TextComponent = forwardRef(function Text(
     receiveShadow,
     ...container
   } = properties;
-  const provided = use(RootContext);
-  const root = provided ?? use(defaultHandle());
+  const provided = use(GlyphContext);
+  const root = provided?.root ?? use(defaultHandle());
+  const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces);
   const text = textOf(children);
   for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face));
   const desired = useMemo<Pixi3DTextOptions>(
@@ -300,7 +416,7 @@ function TextNode({
 }: {
   readonly owner: TextOwner;
   readonly desired: Pixi3DTextOptions;
-  readonly container: Omit<Container3DProps, keyof TextOptionProps<Pixi3DFontSelection> | 'font'>;
+  readonly container: Omit<Container3DProps, keyof TextOptionProps<Pixi3DFontInput> | 'font'>;
 }): ReactElement {
   // Layout effects stop while a Suspense boundary hides the holder and run again when it shows: the text is kept
   // across that, with its edits and listeners, and receives the options of the render that showed it.

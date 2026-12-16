@@ -4,6 +4,7 @@ import type {
   BorrowedGlyphLayout,
   Constraints,
   Font,
+  FontFace,
   FontFaceSelection,
   FontSelection,
   FontStack,
@@ -17,6 +18,7 @@ import type {
   GlyphTextController,
   ParagraphLayout,
   ParagraphLayoutSummary,
+  RasterFormatMetadata,
   RasterFormatRequest,
   TextCaret,
   TextDirection,
@@ -27,13 +29,20 @@ import type {
   TextInput,
   TextUnit,
 } from '../index.js';
-import type { FontSelectionInputRaster } from '../loaded-font.js';
 import { TextFontFaceLeases, type FontFaceResolvedText } from '../config/font-face-leases.js';
+import { resolveFontFace } from '../font-face.js';
+import {
+  immutableFontSelectionFonts,
+  type FontFaceSelectionInput,
+  type FontSelectionInputRaster,
+} from '../loaded-font.js';
+import { GlyphFontError } from '../loader.js';
 import { bitmap } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';
 import { Box, Container3D, type Destroy3DOptions, Mesh3D } from '@pixi/3d';
 import { createGlyphPlacements } from '../glyph-placement.js';
+import { assertTextEffectsSupported } from '../engine-encoding.js';
 import { GlyphInputError, glyphInputError, validatingInput } from '../glyph-error.js';
 import type { RenderFailures } from '../render-failures.js';
 import { replaceInText } from '../text-editing.js';
@@ -51,9 +60,21 @@ export type Pixi3DFontSelection =
   | Pixi3DFontFace
   | FontStack<Pixi3DRasterFormat, Font<Pixi3DRasterFormat> | Pixi3DFontFace>;
 
-export interface Pixi3DTextOptions<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> {
+/**
+ * Every value a text's `font` takes, as `ThreeRoot.createText` takes them: a loaded `Font` or `FontStack`, which the
+ * caller keeps owning; a FontFace selection, whose lease the text acquires and releases; or a FontFace family name.
+ */
+export type Pixi3DFontInput = FontSelection<RasterFormatMetadata> | Pixi3DFontSelection | string;
+
+/** The raster format a font value draws with: a `Font`'s own, a stack's members', or a FontFace selection's. */
+export type Pixi3DFontRasterOf<Selection> = FontSelectionInputRaster<Selection>;
+
+/** What {@link Pixi3DText.font} reads back: the value given, with a family name read as the FontFace it named. */
+export type Pixi3DTextFont<Selection> = Selection extends string ? FontFace : Selection;
+
+export interface Pixi3DTextOptions<Selection extends Pixi3DFontInput = Pixi3DFontInput> {
   readonly font: Selection;
-  readonly text: TextInput<FontSelectionInputRaster<Selection>>;
+  readonly text: TextInput<Pixi3DFontRasterOf<Selection>>;
   /**
    * Pixi3D shader bits and their independently mutable material data. Assigning another material, or `undefined` for
    * the default lit one, rebuilds this text's draws at the next publication without shaping it again.
@@ -87,7 +108,7 @@ export interface Pixi3DTextOptions<Selection extends Pixi3DFontSelection = Pixi3
 }
 
 /** Partial desired-state replacement accepted by {@link Pixi3DText.update}; an explicit `undefined` material restores the default. */
-export type Pixi3DTextUpdate<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> = Partial<
+export type Pixi3DTextUpdate<Selection extends Pixi3DFontInput = Pixi3DFontInput> = Partial<
   Omit<Pixi3DTextOptions<Selection>, 'material'>
 > & { readonly material?: Pixi3DTextMaterial | undefined };
 
@@ -104,13 +125,13 @@ export interface Pixi3DGlyphMeasurement {
   readonly bounds: LayoutBox;
 }
 
-export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> extends Container3D {
+export class Pixi3DText<Selection extends Pixi3DFontInput = Pixi3DFontInput> extends Container3D {
   /** Fonts leased from the handle for the FontFace selections this text names. */
   readonly #faces: TextFontFaceLeases;
   readonly #services: GlyphRootServices<Pixi3DBindings, void, Pixi3DRootBoundary>;
-  #controller: GlyphTextController<FontSelectionInputRaster<Selection>, Pixi3DBindings['materialInput'], Pixi3DText>;
-  #font: FontSelection<FontSelectionInputRaster<Selection>>;
-  #content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>;
+  #controller: GlyphTextController<Pixi3DFontRasterOf<Selection>, Pixi3DBindings['materialInput'], Pixi3DText>;
+  #font: FontSelection<Pixi3DFontRasterOf<Selection>>;
+  #content: FontFaceResolvedText<Pixi3DFontRasterOf<Selection>>;
   /** Counts changes to what this text's draws are built from besides its records: material, snapping, culling, shadows. */
   #presentationRevision = 0;
   #state: Pixi3DTextOptions<Selection>;
@@ -131,13 +152,18 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     assertTextOptions(options);
     this.#faces = new TextFontFaceLeases(fonts);
     this.#services = services;
-    this.#state = options;
+    // A family name is resolved before validation, so a name nothing defines throws its own `GlyphFontError`.
+    const selected = selectedFont(options.font);
+    this.#state = selected === options.font ? options : { ...options, font: selected as Selection };
     try {
-      this.#font = this.#faces.font(options.font);
-      this.#content = this.#faces.text(options.text);
+      this.#font = this.#faces.font(selected as FontFaceSelectionInput<RasterFormatMetadata>) as FontSelection<
+        Pixi3DFontRasterOf<Selection>
+      >;
+      this.#content = this.#faces.text(this.#state.text);
       // The core validates style, layout, constraints, flow and text units together; a refusal names no one input.
+      assertFormatEffects(this.#state.style, this.#font, this.#content);
       this.#controller = validatingInput([], () =>
-        services.createText(this.#coreState(options, this.#font, this.#content)),
+        services.createText(this.#coreState(this.#state, this.#font, this.#content)),
       );
     } catch (error) {
       this.#faces.dispose();
@@ -204,14 +230,15 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     return this.#presentationRevision;
   }
 
-  get text(): TextInput<FontSelectionInputRaster<Selection>> {
+  get text(): TextInput<Pixi3DFontRasterOf<Selection>> {
     return this.#state.text;
   }
-  set text(value: TextInput<FontSelectionInputRaster<Selection>>) {
+  set text(value: TextInput<Pixi3DFontRasterOf<Selection>>) {
     this.update({ text: value });
   }
-  get font(): Selection {
-    return this.#state.font;
+  /** The font as given: a `Font`, a `FontStack` or a FontFace selection. A family name reads as its FontFace. */
+  get font(): Pixi3DTextFont<Selection> {
+    return this.#state.font as Pixi3DTextFont<Selection>;
   }
   set font(value: Selection) {
     this.update({ font: value });
@@ -274,11 +301,19 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     }
     // An explicit `undefined` material restores the default, which the options spell as the property left out.
     const { material, ...rest } = { ...this.#state, ...update };
-    const next: Pixi3DTextOptions<Selection> = material === undefined ? rest : { ...rest, material };
-    assertTextOptions(next);
+    const stated: Pixi3DTextOptions<Selection> = material === undefined ? rest : { ...rest, material };
+    assertTextOptions(stated);
+    const selected = selectedFont(stated.font);
+    const next = selected === stated.font ? stated : { ...stated, font: selected as Selection };
     try {
-      const nextFont = next.font === this.#state.font ? this.#font : this.#faces.font(next.font);
+      const nextFont =
+        next.font === this.#state.font
+          ? this.#font
+          : (this.#faces.font(next.font as FontFaceSelectionInput<RasterFormatMetadata>) as FontSelection<
+              Pixi3DFontRasterOf<Selection>
+            >);
       const nextContent = next.text === this.#state.text ? this.#content : this.#faces.text(next.text);
+      assertFormatEffects(next.style, nextFont, nextContent);
       this.#controller.update(this.#coreState(next, nextFont, nextContent));
       this.#font = nextFont;
       this.#content = nextContent;
@@ -387,7 +422,7 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
         ? replaceInText(current, [], range, insert)
         : replaceInText(current.text, current.spans, range, insert);
     this.update({
-      text: (next.spans.length === 0 ? next.text : next) as TextInput<FontSelectionInputRaster<Selection>>,
+      text: (next.spans.length === 0 ? next.text : next) as TextInput<Pixi3DFontRasterOf<Selection>>,
     });
   }
   #placements() {
@@ -487,8 +522,8 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
 
   #coreState(
     state: Pixi3DTextOptions<Selection>,
-    font: FontSelection<FontSelectionInputRaster<Selection>>,
-    content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>,
+    font: FontSelection<Pixi3DFontRasterOf<Selection>>,
+    content: FontFaceResolvedText<Pixi3DFontRasterOf<Selection>>,
   ) {
     return {
       font,
@@ -508,7 +543,7 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
 }
 
 /** Refuses options with the `GlyphInputError` path Three reports for the same input. */
-function assertTextOptions<Selection extends Pixi3DFontSelection>(options: Pixi3DTextOptions<Selection>): void {
+function assertTextOptions<Selection extends Pixi3DFontInput>(options: Pixi3DTextOptions<Selection>): void {
   validatingInput([], () => {
     if (typeof options !== 'object' || options === null || Array.isArray(options)) {
       throw new TypeError('Pixi3D text options must be an object');
@@ -545,6 +580,42 @@ function assertTextOptions<Selection extends Pixi3DFontSelection>(options: Pixi3
       throw new TypeError('Pixi3D text cullable must be a boolean');
     }
   });
+}
+
+/** A family name as the FontFace it names, as `ThreeRoot.createText` resolves one; every other value as given. */
+function selectedFont(font: Pixi3DFontInput): FontSelection<RasterFormatMetadata> | Pixi3DFontSelection {
+  if (typeof font !== 'string') return font;
+  const face = resolveFontFace(font);
+  if (face === undefined) {
+    throw new GlyphFontError('FONT_FACE_NOT_FOUND', `FontFace ${JSON.stringify(font)} is not defined`);
+  }
+  // A face of a format the handle does not draw is refused by the handle, naming the font.
+  return face as Pixi3DFontSelection;
+}
+
+/**
+ * Three's rule for a text's formats, with its errors: an outline or shadow in the text's style, or a span's, needs
+ * every format of the fonts that style applies to, a stack's fallbacks included, to draw it.
+ */
+function assertFormatEffects(
+  style: Pixi3DTextOptions['style'],
+  font: FontSelection<RasterFormatMetadata>,
+  content: FontFaceResolvedText<RasterFormatMetadata>,
+): void {
+  // A disposed Font is the caller's `font`, refused as Three refuses it.
+  const rootFormats = validatingInput(['font'], () => immutableFontSelectionFonts(font)).map((member) => member.raster);
+  const spans = typeof content === 'string' ? [] : content.spans;
+  const formatsOf = (spanFont: FontSelection<RasterFormatMetadata> | undefined) =>
+    spanFont === undefined ? rootFormats : immutableFontSelectionFonts(spanFont).map((member) => member.raster);
+  const inherited = [...rootFormats, ...spans.flatMap((span) => (span.font === undefined ? [] : formatsOf(span.font)))];
+  if (style !== undefined) validatingInput(['style'], () => assertTextEffectsSupported(style, inherited, 'Text style'));
+  for (const [index, span] of spans.entries()) {
+    const spanStyle = span.style;
+    if (spanStyle === undefined) continue;
+    validatingInput(['text', 'spans', index, 'style'], () =>
+      assertTextEffectsSupported(spanStyle, formatsOf(span.font), `Text span ${index} style`),
+    );
+  }
 }
 
 function plainText(input: string | { readonly text: string }): string {

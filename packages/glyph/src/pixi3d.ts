@@ -22,7 +22,10 @@ export {
 } from './pixi3d/config.js';
 export {
   Pixi3DText,
+  type Pixi3DFontInput,
+  type Pixi3DFontRasterOf,
   type Pixi3DFontSelection,
+  type Pixi3DTextFont,
   type Pixi3DGlyphMeasurement,
   type Pixi3DTextOptions,
   type Pixi3DTextUpdate,

@@ -6,6 +6,7 @@ import {
   type Pixi3DFontSelection,
   type Pixi3DHandle,
   type Pixi3DText,
+  type Pixi3DTextOptions,
 } from '@pmndrs/glyph/pixi3d';
 import {
   MOTION_LABELS,
@@ -180,8 +181,8 @@ async function start(signal: AbortSignal) {
   const nodes = new Set<Pixi3DText>();
   interface Placement {
     /** The formatted text or the string drawn, when it is not the spec's own. */
-    readonly text?: Parameters<Pixi3DHandle['createText']>[0]['text'];
-    readonly flow?: Parameters<Pixi3DHandle['createText']>[0]['flow'];
+    readonly text?: Pixi3DTextOptions<Pixi3DFontSelection>['text'];
+    readonly flow?: Pixi3DTextOptions<Pixi3DFontSelection>['flow'];
     readonly handle?: Pixi3DHandle;
     readonly material?: Pixi3DTextMaterial;
     /** The node the text is added to: the page, unless the text lives in another view. */

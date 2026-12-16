@@ -406,7 +406,7 @@ TypeGPU entries still need a bundler or a `process` shim for that peer.
 | `@pmndrs/glyph/typegpu`         | Direct TypeGPU configuration, retained text, and drawing into caller-owned passes.                               |
 | `@pmndrs/glyph/three/typegpu`   | Experimental Three integration using TypeGPU-backed shader adapters.                                             |
 | `@pmndrs/glyph/pixi3d`          | PixiJS 3D configuration, retained `Container3D` text, materials, and shader bits for WebGPU and WebGL2.          |
-| `@pmndrs/glyph/pixi3d/react`    | `@pixi/react` provider and text component over the PixiJS 3D integration.                                        |
+| `@pmndrs/glyph/pixi3d/react`    | `@pixi/react` provider, text component and font hooks over the PixiJS 3D integration.                            |
 | `@pmndrs/glyph/shaders/tsl`     | Standalone native TSL raster shaders.                                                                            |
 | `@pmndrs/glyph/shaders/typegpu` | Standalone TypeGPU stages, schemas, slots, accessors, and composition helpers.                                   |
 | `@pmndrs/glyph/bake`            | Node file/project baking, inspection, and freshness operations used by the CLI.                                  |
@@ -3584,6 +3584,15 @@ A lone character drawn from a native material row shares one canonical quad with
 and is never culled, as before. The geometry pool compares bounds as well as bytes, since the same records can be
 culled by different boxes.
 
+A `Pixi3DText`'s `font` is any `Pixi3DFontInput`, the values Three's `createText` takes: a `Font`, a `FontStack`, a
+FontFace selection or a family name, with Three's overloads (`Pixi3DFontRasterOf` reads the format). Only a FontFace
+selection is leased from the handle's font store, and only that lease is released by `update`, the setter or
+`dispose()`; a `Font` or a stack stays the caller's. A disposed `Font` and an unknown name are refused with Three's
+errors, and Three's per-format effect rule (`assertTextEffectsSupported`) runs on the root and span styles before the
+engine sees them. A stack whose members differ in format or resource draws one mesh per format and resource, as Three's
+plan partitions it. Unlike Three, the getter returns the value given (a name reads as its FontFace), and an `update` may
+change a FontFace selection, re-acquiring the lease.
+
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
 decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, and CSS
 under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow; there is no `TextGroup`.
@@ -3604,18 +3613,30 @@ on WebGL2 several Applications draw text correctly.
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`
 renders a `pixiContainer3D` holder, which takes every prop that is not a text option, and a layout effect calls
 `createText()` and parents the text under it. Later commits write changed `font`, `text`, `style`, `layout`,
-`constraints`, `flow`, `rasterPixelRatio`, `material` and `pixelSnapping` through `update()`. A text belongs to one
+`constraints`, `flow`, `rasterPixelRatio`, `material` and `pixelSnapping` through `update()`. `font` takes every value
+`/react`'s does, as `Pixi3DText` does. A text belongs to one
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use`; a failed load stays failed for
-that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
+load stays failed for that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own.
 
 The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
 the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
 Glyph system. `GlyphProvider` selects a handle, a root or a named root of the entry's default handle, which is created with
-`Pixi3DConfig` after `glyph.init()` and lives as long as the page. The entry is one text per component: named font
-tables, nested spans, font hooks and an ordered group stay with `/react`.
+`Pixi3DConfig` after `glyph.init()` and lives as long as the page; without `handle` it selects that default handle.
+It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` table (a change throws), string `font`
+names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
+`GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
+`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
+and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
+texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug` (`src/pixi3d/react/fonts.ts`), each with
+`preload` and `clear`, are a copy of `/react`'s: one `suspend-react` resource per handle font store, source and format,
+loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
+lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload
+retries, and `clear` leaving mounted consumers their lease. Preloads go through the default handle. The hooks reach
+the root's font store through a private symbol on the root extension (`pixi3dRootFonts`, not exported). The entry is one text per component: nested spans and an
+ordered group stay with `/react`.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and
@@ -3624,7 +3645,10 @@ the core consumer can import nothing from `/pixi3d` without its peers, nor the P
 `/pixi3d/react` without React. `tests/integration/pixi3d-react-lifecycle.test.mjs` mounts the binding on a
 `@pixi/react` root in node, with a stubbed Application, and covers mounting, prop writes, replacement, suspense on the
 font and by a sibling, the caller's ref, StrictMode, the error boundary, publication with no ticker listener, a refusal
-thrown by a commit's publication, and disposal; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
+thrown by a commit's publication, and disposal; `pixi3d-react-provider.test.mjs` covers provider font tables and string
+fonts, `fallback`, `errorFallback` with `dismiss`, nested providers and the immutable props; `pixi3d-react-fonts.test.mjs` every font hook's
+lease lifecycle with `preload` and `clear`, and `Text` with each font kind; `tests/package/pixi3d-font-kinds.test.mjs`
+each kind on `createText` and `update` beside a Three root, a mixed-format stack's fallback draw, and the errors; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
 `boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes

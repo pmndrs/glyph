@@ -142,13 +142,24 @@ const view = new View3D({ autoResize: true });
 app.stage.addChild(view);
 
 await glyph.init();
-const handle = glyph.handle('scene', Pixi3DConfig);
-const font = glyph.fontFace('/fonts/inter.font.glb', { format: slug });
-await font.load();
+const pixi3d = glyph.handle('main', Pixi3DConfig);
 
-const text = handle.createText({ font, text: 'Hello, PixiJS 3D', style: { fontSize: 0.5, color: '#ffffff' } });
-view.root.addChild(text);
+const Inter = await glyph.fontFace('/fonts/Inter.font.glb', { format: slug }).load();
+
+const label = pixi3d.createText({
+  font: Inter,
+  text: 'Hello, PixiJS 3D',
+  style: { fontSize: 0.5, color: '#ffffff' },
+  layout: { align: 'center' },
+});
+
+view.root.addChild(label);
 ```
+
+`font` takes everything a Three text's `font` takes: a FontFace, a family name (`font: 'Inter'` once a FontFace with
+that `family` exists), a loaded `Font`, or a stack from `createFontStack(...)` whose later fonts draw the characters the
+first lacks. A stack's fonts may differ in format; each format draws as its own mesh. The text holds and releases its
+own lease on a FontFace, and never disposes a `Font` or stack you pass.
 
 A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
 next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker or
@@ -172,28 +183,52 @@ See the [PixiJS 3D hello world](apps/pixi3d-hello-world/README.md) example for m
 [PixiJS 3D feature tour](apps/pixi3d-feature-tour/README.md) for rich spans, columns, flow regions, effects, scripts,
 editing and a per-glyph shader bit on both backends.
 
-With [`@pixi/react`](https://react.pixijs.io) 9, `@pmndrs/glyph/pixi3d/react` is the same text as a component:
+### PixiJS 3D with React
+
+Use `@pmndrs/glyph/pixi3d/react` with [`@pixi/react`](https://react.pixijs.io) 9. Its `Text`, `GlyphProvider` and
+font hooks are the ones `@pmndrs/glyph/react` has, drawn by PixiJS 3D:
 
 ```tsx
-import { View3D } from '@pixi/3d';
-import { extend } from '@pixi/react';
-import { Text } from '@pmndrs/glyph/pixi3d/react';
+import { GlyphProvider, Text, useSlug } from '@pmndrs/glyph/pixi3d/react';
 
-extend({ View3D });
+useSlug.preload('/fonts/Inter.font.glb');
 
-<pixiView3D autoResize>
-  <Suspense fallback={null}>
-    <Text font={font} style={{ fontSize: 0.5, color: '#ffffff' }} position={{ x: 0, y: 1, z: 0 }}>
-      Hello, PixiJS 3D
+<GlyphProvider handle="hud" fontFaces={{ Inter: '/fonts/Inter.font.glb' }}>
+  <Text font="Inter">Hello, HUD</Text>
+</GlyphProvider>;
+```
+
+A `GlyphProvider` can be used to load and map fonts to a string name allowing you to refer to the font by name anywhere
+under the provider. The provider also acts as an optional Suspense and Error boundary (`fallback`, and `errorFallback`
+for a `GlyphFontError`, with `dismiss` to retry) to handle glyph errors or suspend while loading fonts. Without a
+provider, texts draw through a default handle with `Pixi3DConfig`.
+
+`useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with `preload` and `clear`, return a `Font` the component holds
+until it unmounts. `Text` takes it, a stack of them, a FontFace or a name:
+
+```tsx
+import { createFontStack } from '@pmndrs/glyph';
+import { Text, useBitmap, useSlug } from '@pmndrs/glyph/pixi3d/react';
+import { useMemo } from 'react';
+
+function Greeting() {
+  const latin = useSlug('/fonts/Inter.font.glb');
+  const icons = useBitmap('/fonts/Icons.font.glb', { strikes: [32] });
+  // The icon font draws what Inter lacks; a stack's fonts may differ in format.
+  const font = useMemo(() => createFontStack(latin, icons), [latin, icons]);
+  return (
+    <Text font={font} position={{ x: 0, y: 1, z: 0 }}>
+      Hello world {'\uf0ac'}
     </Text>
-  </Suspense>
-</pixiView3D>;
+  );
+}
 ```
 
 `Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
-every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
-through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
-failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
+every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. A failed font load
+or invalid prop reaches an error boundary placed inside `<Application>`.
+
+`TextGroup` is not part of this entry: each PixiJS 3D text draws on its own.
 
 ## TresJS (Vue)
 
