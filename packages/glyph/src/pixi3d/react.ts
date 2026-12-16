@@ -38,6 +38,17 @@ import { GlyphFontError } from '../loader.js';
 import { Pixi3DConfig, type Pixi3DHandle, type Pixi3DRoot } from './config.js';
 import type { Pixi3DFontSelection, Pixi3DText, Pixi3DTextOptions, Pixi3DTextUpdate } from './text.js';
 
+export {
+  useBitmap,
+  useFont,
+  useMsdf,
+  useSlug,
+  type UseBitmap,
+  type UseFont,
+  type UseMsdf,
+  type UseSlug,
+} from './react/fonts.js';
+
 extend({ Container3D });
 
 type Container3DProps = Omit<PixiReactElementProps<typeof Container3D>, 'children' | 'ref'>;

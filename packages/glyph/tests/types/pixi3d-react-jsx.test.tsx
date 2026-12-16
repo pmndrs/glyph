@@ -1,6 +1,14 @@
-import { glyph, msdf, slug, span, txt, type GlyphFontError } from '@pmndrs/glyph';
+import { bitmap, glyph, msdf, slug, span, txt, type FontFace, type GlyphFontError } from '@pmndrs/glyph';
 import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DFontSelection, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
-import { GlyphProvider, Text, type Pixi3DReactTextProps } from '@pmndrs/glyph/pixi3d/react';
+import {
+  GlyphProvider,
+  Text,
+  useBitmap,
+  useFont,
+  useMsdf,
+  useSlug,
+  type Pixi3DReactTextProps,
+} from '@pmndrs/glyph/pixi3d/react';
 import { useRef } from 'react';
 
 const handle = glyph.handle('pixi3d:react-typed', Pixi3DConfig);
@@ -92,9 +100,42 @@ function ProviderTypeAssertions() {
 
 declare function retainedTitle(): React.Ref<Pixi3DText<typeof title>>;
 
+function HookTypeAssertions() {
+  const generic = useFont('/fonts/Inter.font.glb');
+  generic satisfies FontFace;
+  const typed = useFont('/fonts/Inter.font.glb', { format: msdf });
+  typed satisfies FontFace<typeof msdf>;
+  const msdfFace = useMsdf('/fonts/Inter.font.glb');
+  const slugFace = useSlug('/fonts/Inter.font.glb', { cubicSubdivisions: 2 });
+  const bitmapFace = useBitmap('/fonts/Inter.font.glb', { strikes: [16] });
+  // @ts-expect-error A Bitmap load names its strikes.
+  useBitmap('/fonts/Inter.font.glb');
+  return (
+    <>
+      {/* A hook's face is a Text font, and keeps its format in the ref. */}
+      <Text font={typed} ref={(value) => void (value satisfies Pixi3DText<typeof typed> | null)}>
+        Typed
+      </Text>
+      <Text font={generic}>Generic</Text>
+      <Text font={msdfFace}>MSDF</Text>
+      <Text font={slugFace}>Slug</Text>
+      <Text font={bitmapFace}>Bitmap</Text>
+    </>
+  );
+}
+
+// Preloads and clears are module-level calls, outside any component.
+useFont.preload('/fonts/Inter.font.glb', { format: bitmap({ strikes: [16] }) }) satisfies Promise<void>;
+useMsdf.preload('/fonts/Inter.font.glb') satisfies Promise<void>;
+useSlug.clear('/fonts/Inter.font.glb') satisfies void;
+useBitmap.clear('/fonts/Inter.font.glb', { strikes: [16] }) satisfies void;
+// @ts-expect-error A Bitmap preload names its strikes.
+void useBitmap.preload('/fonts/Inter.font.glb');
+
 const properties: Pixi3DReactTextProps<typeof title> = { font: title, children: 'Typed' };
 // @ts-expect-error The font and its content are props of the component, set once.
 properties.font = title;
 
 void JsxTypeAssertions;
 void ProviderTypeAssertions;
+void HookTypeAssertions;

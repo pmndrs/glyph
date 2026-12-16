@@ -1,18 +1,20 @@
-/** `@pmndrs/glyph/pixi3d/react` provider font tables, string fonts, and Suspense and error fallbacks. */
+/** `@pmndrs/glyph/pixi3d/react` provider font tables, string fonts, Suspense and error fallbacks, and the font hooks. */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Component, StrictMode, act, createElement } from 'react';
+import { Component, StrictMode, Suspense, act, createElement, useLayoutEffect } from 'react';
 
-import { bitmap, glyph, GlyphFontError } from '@pmndrs/glyph';
+import { bitmap, glyph, GlyphFontError, msdf, slug } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DText } from '@pmndrs/glyph/pixi3d';
 
 import { mountPixi } from '../support/pixi-react-host.mjs';
 
-const { GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
+const { GlyphProvider, Text, useBitmap, useFont, useMsdf, useSlug } = await import('@pmndrs/glyph/pixi3d/react');
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
+const multiFormatFixture = new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url);
 const bitmapBytes = await readFile(bitmapFixture);
+const multiFormatBytes = await readFile(multiFormatFixture);
 const strikes = { strikes: [16] };
 
 await glyph.init({ wasm: await readFile(new URL('../../dist/text-shaper.wasm', import.meta.url)) });
@@ -280,5 +282,184 @@ test('a provider refuses a new handle or font table, and keeps an equal table', 
     assert.match(replaced[0]?.message, /GlyphProvider handle and fontFaces are immutable/u);
   } finally {
     await second.unmount();
+  }
+});
+
+/** A Text drawing the face `useBitmap` loads, recorded under `name` while it is mounted. */
+function BitmapFontText({ input, name, observed }) {
+  const font = useBitmap(input, strikes);
+  useLayoutEffect(() => {
+    observed.set(name, font);
+    return () => {
+      if (observed.get(name) === font) observed.delete(name);
+    };
+  }, [font, name, observed]);
+  return createElement(Text, { font }, name);
+}
+
+const bitmapFontTree = (input, observed, names) =>
+  createElement(
+    StrictMode,
+    null,
+    createElement(
+      GlyphProvider,
+      { handle, fallback: null },
+      names.map((name) => createElement(BitmapFontText, { input, key: name, name, observed })),
+    ),
+  );
+
+test('preload, StrictMode consumers, clear and remount share one hook font resource', async () => {
+  const input = bitmapBlob();
+  const observed = new Map();
+  const created = captureCreatedFontFaces();
+  let host;
+  try {
+    const preload = useBitmap.preload(input, strikes);
+    assert.equal(
+      useFont.preload(input, { format: bitmap(strikes) }),
+      preload,
+      'the convenience and generic hooks share one pending load',
+    );
+    await preload;
+    assert.equal(useBitmap.preload(input, strikes), preload, 'the fulfilled preload stays stable');
+
+    host = await mountPixi(bitmapFontTree(input, observed, ['first', 'second']));
+    const [face] = created.faces;
+    assert.equal(created.faces.length, 1, 'preload, renders and StrictMode share one declaration');
+    assert.equal(observed.get('first'), face);
+    assert.equal(observed.get('second'), face);
+    assert.equal(face.isLoaded(), true);
+
+    await host.render(bitmapFontTree(input, observed, ['second']));
+    await Promise.resolve();
+    assert.equal(face.disposed, false, 'removing one consumer leaves the face of its sibling');
+
+    useBitmap.clear(input, strikes);
+    await Promise.resolve();
+    assert.equal(face.disposed, false, 'clear releases the shared load, not a mounted face');
+
+    await host.unmount();
+    host = undefined;
+    await Promise.resolve();
+    assert.equal(observed.size, 0);
+    assert.equal(face.disposed, true, 'the last consumer to unmount disposes the cleared face');
+
+    const retry = useBitmap.preload(input, strikes);
+    assert.notEqual(retry, preload, 'clear evicts the fulfilled load');
+    await retry;
+    host = await mountPixi(bitmapFontTree(input, observed, ['retry']));
+    assert.equal(created.faces.length, 2, 'the retry declares exactly one new face');
+    assert.equal(observed.get('retry'), created.faces[1]);
+    await host.unmount();
+    host = undefined;
+    useFont.clear(input, { format: bitmap(strikes) });
+    await Promise.resolve();
+    assert.equal(created.faces[1].disposed, true);
+  } finally {
+    created.restore();
+    await host?.unmount();
+    useBitmap.clear(input, strikes);
+  }
+});
+
+test('a hook suspends its component until the face loads, without a preload', async () => {
+  const read = Promise.withResolvers();
+  class DeferredBlob extends Blob {
+    arrayBuffer() {
+      return read.promise;
+    }
+  }
+  const input = new DeferredBlob([]);
+  const observed = new Map();
+  const loading = fallbackNode();
+  const created = captureCreatedFontFaces();
+  const host = await mountPixi(
+    createElement(
+      Suspense,
+      { fallback: loading.element },
+      createElement(BitmapFontText, { input, name: 'cold', observed }),
+    ),
+  );
+  try {
+    assert.notEqual(loading.state.node, null);
+    read.resolve(arrayBufferOf(bitmapBytes));
+    await host.settle(created.faces[0].load());
+    assert.equal(loading.state.node, null);
+    assert.equal(observed.get('cold'), created.faces[0]);
+  } finally {
+    created.restore();
+    await host.unmount();
+    useBitmap.clear(input, strikes);
+  }
+});
+
+test('useMsdf and useSlug load their format of one source through the shared resource', async () => {
+  const input = new Blob([multiFormatBytes]);
+  const texts = collector();
+  function Formats() {
+    return [
+      createElement(Text, { key: 'msdf', font: useMsdf(input), ref: texts.ref }, 'msdf'),
+      createElement(Text, { key: 'slug', font: useSlug(input), ref: texts.ref }, 'slug'),
+    ];
+  }
+  const faces = () => ({ msdf: texts.seen[0].font, slug: texts.seen[1].font });
+  let host;
+  try {
+    const msdfLoad = useMsdf.preload(input);
+    assert.equal(useFont.preload(input, { format: msdf }), msdfLoad);
+    const slugLoad = useSlug.preload(input);
+    assert.notEqual(slugLoad, msdfLoad, 'each format is its own resource');
+    await Promise.all([msdfLoad, slugLoad]);
+    host = await mountPixi(createElement(GlyphProvider, { handle }, createElement(Formats)));
+    assert.equal(texts.seen.length, 2, 'a text draws each face');
+    assert.equal(faces().msdf.format, msdf);
+    assert.equal(faces().slug.format, slug);
+    assert.equal(faces().msdf.isLoaded(), true);
+    assert.equal(faces().slug.isLoaded(), true);
+  } finally {
+    await host?.unmount();
+    useMsdf.clear(input);
+    useSlug.clear(input);
+  }
+  await Promise.resolve();
+  assert.equal(faces().msdf.disposed, true, 'the last consumer and clear release each face');
+  assert.equal(faces().slug.disposed, true);
+});
+
+test('a rejected hook load stays for the error fallback until a preload retries it', async (context) => {
+  context.mock.method(console, 'error', () => undefined);
+  const input = new Blob([new Uint8Array([0])]);
+  const config = { format: bitmap(strikes) };
+  const created = captureCreatedFontFaces();
+  function RejectedHookFont() {
+    useFont(input, config);
+    return null;
+  }
+  try {
+    const failed = useFont.preload(input, config);
+    assert.equal(useFont.preload(input, config), failed, 'concurrent callers share the failing load');
+    const rejection = await failed.then(
+      () => assert.fail('the invalid font must not load'),
+      (error) => error,
+    );
+    assert.equal(created.faces[0].disposed, true, 'a rejected load keeps no face');
+    let boundaryError;
+    const host = await mountPixi(
+      createElement(
+        GlyphProvider,
+        { handle, errorFallback: (error) => void (boundaryError = error) },
+        createElement(RejectedHookFont),
+      ),
+    );
+    await host.unmount();
+    assert.equal(boundaryError, rejection, 'the render meets the same rejection without loading again');
+    assert.equal(created.faces.length, 1);
+    const retry = useFont.preload(input, config);
+    assert.notEqual(retry, failed, 'a later preload replaces the rejected load');
+    await assert.rejects(retry);
+    assert.equal(created.faces.length, 2, 'and declares exactly one new face');
+    useFont.clear(input, config);
+  } finally {
+    created.restore();
   }
 });
