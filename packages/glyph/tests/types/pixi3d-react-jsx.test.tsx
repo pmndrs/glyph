@@ -1,5 +1,5 @@
-import { glyph, msdf, slug, span, txt } from '@pmndrs/glyph';
-import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
+import { glyph, msdf, slug, span, txt, type GlyphFontError } from '@pmndrs/glyph';
+import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DFontSelection, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { GlyphProvider, Text, type Pixi3DReactTextProps } from '@pmndrs/glyph/pixi3d/react';
 import { useRef } from 'react';
 
@@ -56,8 +56,45 @@ function JsxTypeAssertions() {
   );
 }
 
+function ProviderTypeAssertions() {
+  const named = useRef<Pixi3DText<Pixi3DFontSelection>>(null);
+  return (
+    <>
+      {/* Every provider prop is optional; `fontFaces` takes sources, source configs and FontFaces. */}
+      <GlyphProvider
+        fontFaces={{
+          Inter: '/fonts/Inter.font.glb',
+          Title: { src: '/fonts/Inter.font.glb', format: msdf },
+          Body: body,
+        }}
+        fallback={null}
+        errorFallback={(error, dismiss) => {
+          error satisfies GlyphFontError;
+          dismiss satisfies () => void;
+          return null;
+        }}
+      >
+        {/* A family name draws a face of a format only known when it renders. */}
+        <Text font="Inter" ref={named}>
+          Named
+        </Text>
+        {/* @ts-expect-error A named face is not known to be the title's format. */}
+        <Text font="Title" ref={retainedTitle()} />
+      </GlyphProvider>
+      <GlyphProvider errorFallback={null}>
+        <Text font={title}>Default handle</Text>
+      </GlyphProvider>
+      {/* @ts-expect-error A table entry is a source, a source config or a FontFace. */}
+      <GlyphProvider fontFaces={{ Inter: 12 }} />
+    </>
+  );
+}
+
+declare function retainedTitle(): React.Ref<Pixi3DText<typeof title>>;
+
 const properties: Pixi3DReactTextProps<typeof title> = { font: title, children: 'Typed' };
 // @ts-expect-error The font and its content are props of the component, set once.
 properties.font = title;
 
 void JsxTypeAssertions;
+void ProviderTypeAssertions;
