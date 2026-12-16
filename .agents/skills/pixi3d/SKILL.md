@@ -41,6 +41,11 @@ guess from Three.js, from the unrelated `pixi3d` npm package, or from the closed
   tests run on `tests/support/pixi-react-host.mjs`, which stubs the Application; `@pixi/react` 9.0.0 imports
   `react-reconciler/constants` without an extension, so node needs `tests/support/pixi-react-resolve.mjs`. Check drawing
   in a browser under a real `<Application>`.
+- Fonts match Three: `createText`, `update` and the setter take a `Font`, a `FontStack`, a FontFace selection or a
+  family name (`Pixi3DFontInput`). Only a FontFace is leased (`leaseFont` in `src/pixi3d/text.ts`); a caller's `Font`
+  is never disposed. A mixed-format stack draws one mesh per format. The React hooks (`src/pixi3d/react/fonts.ts`) are
+  a copy of `/react`'s and return a `Font` lease; they reach a root's font store through `pixi3dRootFonts`. Samples use
+  the font forms Three's samples use for the same job.
 
 ## Verify
 

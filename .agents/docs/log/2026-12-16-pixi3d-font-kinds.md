@@ -21,3 +21,11 @@ the root extension. This replaces the FontFace-returning hooks of the
 
 Two differences from Three stay. The getter returns the value given, so a family name reads as its FontFace, and
 `update` may still swap a FontFace selection, re-acquiring its lease, as PixiJS 3D text did before.
+
+The samples follow. The root README's PixiJS 3D example now reads as its Three example does, a loaded FontFace bound to
+`Inter`, and its React part mirrors the React Three Fiber section: `GlyphProvider` with a named handle and
+`fontFaces`, `useSlug.preload`, and a hook `Font` stack drawing icons from a second format. The two apps keep their
+FontFaces, because a loaded `Font` reaches imperative code only through the React hooks, as in Three's imperative
+examples. The feature tour typed its placement text as `Parameters<Pixi3DHandle['createText']>[0]['text']`; with the
+generic now constrained by every font kind, that resolves to the widest text input, as the same expression does for a
+Three handle, so the tour names `Pixi3DTextOptions<Pixi3DFontSelection>['text']` instead.
