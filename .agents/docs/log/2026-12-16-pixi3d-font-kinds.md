@@ -9,7 +9,9 @@ generated:
 A `Pixi3DText` took only a FontFace selection, so the [`/pixi3d/react`](../packages/glyph.md) font hooks returned a
 `FontFace` where `/react`'s return a `Font` lease. The text now takes the four values Three's `createText` takes, a
 `Font`, a `FontStack`, a FontFace selection or a family name, with the same overloads, errors and ownership: only a
-FontFace selection is leased from the handle's font store and released, and a caller's `Font` survives the text.
+FontFace, alone, in a stack or in a span, is leased from the handle's font store and released, and a caller's `Font`
+survives the text. The leases go through `TextFontFaceLeases`, the helper Three's text uses since
+[FontFace stack members](2026-12-16-font-face-stacks.md), so the two renderers resolve faces by one rule.
 Three's per-format effect rule runs before the engine sees the styles, so an outline on a stack with a Bitmap member is
 refused with Three's message and path. A stack whose members differ in format draws one mesh per format and resource,
 matching how Three's plan partitions it; no shared module changed.
@@ -25,7 +27,6 @@ Two differences from Three stay. The getter returns the value given, so a family
 The samples follow. The root README's PixiJS 3D example now reads as its Three example does, a loaded FontFace bound to
 `Inter`, and its React part mirrors the React Three Fiber section: `GlyphProvider` with a named handle and
 `fontFaces`, `useSlug.preload`, and a hook `Font` stack drawing icons from a second format. The two apps keep their
-FontFaces, because a loaded `Font` reaches imperative code only through the React hooks, as in Three's imperative
-examples. The feature tour typed its placement text as `Parameters<Pixi3DHandle['createText']>[0]['text']`; with the
+FontFaces, as Three's imperative examples do; a stack of faces now composes without a hook. The feature tour typed its placement text as `Parameters<Pixi3DHandle['createText']>[0]['text']`; with the
 generic now constrained by every font kind, that resolves to the widest text input, as the same expression does for a
 Three handle, so the tour names `Pixi3DTextOptions<Pixi3DFontSelection>['text']` instead.
