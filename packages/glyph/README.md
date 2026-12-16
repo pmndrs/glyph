@@ -48,6 +48,27 @@ Upgrading from 0.1? Run `npx glyph migrate`, then follow the
    renderer.render(scene, camera);
    ```
 
+## Fallback fonts and inline runs
+
+`createFontStack` and `span` take a font face as they take a `Font`. Each text leases the face's `Font` from its own
+handle when it binds, and releases the lease when its font changes or it is disposed. Load each face first.
+
+```ts
+import { createFontStack, glyph, msdf, slug, span, txt } from '@pmndrs/glyph';
+
+const latin = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
+const icons = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });
+await Promise.all([latin.load(), icons.load()]);
+
+const label = three.createText({
+  font: createFontStack(latin, icons),
+  text: txt`Hello ${span(icons, { color: '#ffd166' })`★`}`,
+});
+```
+
+A face not loaded on the handle throws `GlyphFontError`. A stack that names one font twice, including a face and a
+`Font` leased from it, throws `GlyphInputError`. React and Vue `Text` take the same stack as `font` and load its faces.
+
 ## Bake fonts
 
 `glyph bake` writes one `.font.glb` file that holds the shaping data and the raster formats you ask for.

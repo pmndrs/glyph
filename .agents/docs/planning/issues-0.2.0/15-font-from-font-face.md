@@ -21,7 +21,7 @@ generated:
 # Issue 15: no public way to get a `Font` from a `FontFace` outside the hooks
 
 - **Severity:** later (design; public API addition needs Justin's approval)
-- **Status:** planned — not implemented
+- **Status:** implemented with option 2 ([decision](../decisions/font-face-members-in-font-stacks.md))
 
 ## What happens
 

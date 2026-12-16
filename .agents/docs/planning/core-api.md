@@ -313,7 +313,8 @@ coordinates.
 
 Immutable `Font<RasterFormat>` values remain the renderer-neutral ownership model. `glyph.fontFace()` is the only
 application loading declaration; a configured Text internally acquires an independent immutable Font lease from its
-loaded selection. `createFontStack()` creates an ordered immutable fallback selection from loaded Fonts.
+loaded selection. `createFontStack()` creates an ordered immutable fallback selection from loaded Fonts, FontFace
+selections, or both; a text leases each face's Font from its own handle when it binds the stack.
 
 When `GlyphConfig.fonts` is present, the handle selects and binds a loaded FontFace raster format for Text. Loading remains
 owned by the declaration itself:
