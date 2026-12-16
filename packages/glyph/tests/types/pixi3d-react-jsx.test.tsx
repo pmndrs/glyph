@@ -1,5 +1,17 @@
-import { bitmap, glyph, msdf, slug, span, txt, type FontFace, type GlyphFontError } from '@pmndrs/glyph';
-import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DFontSelection, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
+import {
+  bitmap,
+  createFontStack,
+  glyph,
+  msdf,
+  slug,
+  span,
+  txt,
+  type Font,
+  type FontFace,
+  type GlyphFontError,
+  type RasterFormatMetadata,
+} from '@pmndrs/glyph';
+import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import {
   GlyphProvider,
   Text,
@@ -65,7 +77,7 @@ function JsxTypeAssertions() {
 }
 
 function ProviderTypeAssertions() {
-  const named = useRef<Pixi3DText<Pixi3DFontSelection>>(null);
+  const named = useRef<Pixi3DText<string>>(null);
   return (
     <>
       {/* Every provider prop is optional; `fontFaces` takes sources, source configs and FontFaces. */}
@@ -102,17 +114,23 @@ declare function retainedTitle(): React.Ref<Pixi3DText<typeof title>>;
 
 function HookTypeAssertions() {
   const generic = useFont('/fonts/Inter.font.glb');
-  generic satisfies FontFace;
+  generic satisfies Font<RasterFormatMetadata>;
   const typed = useFont('/fonts/Inter.font.glb', { format: msdf });
-  typed satisfies FontFace<typeof msdf>;
+  typed satisfies Font<typeof msdf>;
   const msdfFace = useMsdf('/fonts/Inter.font.glb');
+  msdfFace satisfies Font<typeof msdf>;
   const slugFace = useSlug('/fonts/Inter.font.glb', { cubicSubdivisions: 2 });
+  slugFace satisfies Font<typeof slug>;
   const bitmapFace = useBitmap('/fonts/Inter.font.glb', { strikes: [16] });
+  bitmapFace satisfies Font<typeof bitmap>;
+  // @ts-expect-error A hook returns a Font lease, not a FontFace.
+  msdfFace satisfies FontFace;
+  const stack = createFontStack(bitmapFace, slugFace);
   // @ts-expect-error A Bitmap load names its strikes.
   useBitmap('/fonts/Inter.font.glb');
   return (
     <>
-      {/* A hook's face is a Text font, and keeps its format in the ref. */}
+      {/* A hook's Font is a Text font, and keeps its format in the ref. */}
       <Text font={typed} ref={(value) => void (value satisfies Pixi3DText<typeof typed> | null)}>
         Typed
       </Text>
@@ -120,6 +138,10 @@ function HookTypeAssertions() {
       <Text font={msdfFace}>MSDF</Text>
       <Text font={slugFace}>Slug</Text>
       <Text font={bitmapFace}>Bitmap</Text>
+      {/* A stack's members may differ in format; the ref reads every member's. */}
+      <Text font={stack} ref={(value) => void (value satisfies Pixi3DText<typeof stack> | null)}>
+        Stacked
+      </Text>
     </>
   );
 }
