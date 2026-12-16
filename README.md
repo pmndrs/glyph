@@ -192,8 +192,31 @@ extend({ View3D });
 
 `Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
 every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. Texts draw
-through a default handle with `Pixi3DConfig`; wrap them in `GlyphProvider` to draw through your own handle or root. A
-failed font load or invalid prop reaches an error boundary placed inside `<Application>`.
+through a default handle with `Pixi3DConfig`. A failed font load or invalid prop reaches an error boundary placed
+inside `<Application>`.
+
+`GlyphProvider` and the font hooks match `@pmndrs/glyph/react`: `handle` draws through your own handle or root,
+`fontFaces` names faces for `font="…"`, `fallback` shows while they load, and `errorFallback` renders a `GlyphFontError`
+until you call `dismiss`. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with `preload` and `clear`, return the
+loaded `FontFace` that `Text` draws:
+
+```tsx
+import { msdf } from '@pmndrs/glyph';
+import { GlyphProvider, Text, useMsdf } from '@pmndrs/glyph/pixi3d/react';
+
+useMsdf.preload('/fonts/Inter.font.glb');
+
+function Title() {
+  return <Text font={useMsdf('/fonts/Inter.font.glb')}>Hello</Text>;
+}
+
+<GlyphProvider fontFaces={{ Body: { src: '/fonts/Inter.font.glb', format: msdf } }} fallback={null}>
+  <Title />
+  <Text font="Body">Named</Text>
+</GlyphProvider>;
+```
+
+`TextGroup` is not part of this entry: each PixiJS 3D text draws on its own.
 
 ## TresJS (Vue)
 
