@@ -1,4 +1,4 @@
-import type { Codec, GlyphConfigFor, GlyphHandle, GlyphRoot } from '../index.js';
+import type { Codec, GlyphConfigFor, GlyphHandle, GlyphHandleFonts, GlyphRoot } from '../index.js';
 import { defineGlyphConfig, resourceLease } from '../config/glyph.js';
 import { bitmap, normalizeBitmapFilter } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
@@ -10,7 +10,7 @@ import { requestPublication } from './internal/publication.js';
 import { Pixi3DRenderer } from './internal/renderer.js';
 import { resolveRasterResource } from './internal/resource.js';
 import { RenderFailures } from '../render-failures.js';
-import { Pixi3DText, type Pixi3DFontSelection, type Pixi3DTextOptions } from './text.js';
+import { Pixi3DText, type Pixi3DFontInput, type Pixi3DTextOptions } from './text.js';
 
 export interface Pixi3DFontFormats {
   readonly bitmap: typeof bitmap;
@@ -19,7 +19,11 @@ export interface Pixi3DFontFormats {
 }
 
 export interface Pixi3DRootExtension {
-  createText<Selection extends Pixi3DFontSelection>(options: Pixi3DTextOptions<Selection>): Pixi3DText<Selection>;
+  /**
+   * A text drawing `options.font`: a loaded `Font` or `FontStack` the caller keeps owning, a FontFace selection whose
+   * lease the text holds until it is destroyed, or a FontFace family name.
+   */
+  createText<const Selection extends Pixi3DFontInput>(options: Pixi3DTextOptions<Selection>): Pixi3DText<Selection>;
 }
 
 export type Pixi3DRoot = GlyphRoot & Pixi3DRootExtension;
@@ -45,6 +49,17 @@ export interface Pixi3DConfigOptions {
    * for a size is the same under both. Only the page textures' `scaleMode` differs; shader bits do not.
    */
   readonly bitmapFilter?: 'linear' | 'nearest';
+}
+
+/** Reaches a root's font store through the root and handle proxies, which forward every other key to the extension. */
+const rootFonts = Symbol('pmndrs.glyph.pixi3d.rootFonts');
+
+/**
+ * @internal The handle font store a root's texts acquire FontFace leases from. Only the React binding reads it, to
+ * load and lease hook fonts the way `/react` does through a Three handle.
+ */
+export function pixi3dRootFonts(root: Pixi3DRoot): GlyphHandleFonts {
+  return (root as Pixi3DRoot & { readonly [rootFonts]: GlyphHandleFonts })[rootFonts];
 }
 
 export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyphConfig {
@@ -81,7 +96,7 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
         const fonts = context.fonts;
         const services = context.services;
         const extension: Pixi3DRootExtension = {
-          createText<Selection extends Pixi3DFontSelection>(options: Pixi3DTextOptions<Selection>) {
+          createText<const Selection extends Pixi3DFontInput>(options: Pixi3DTextOptions<Selection>) {
             const text: Pixi3DText<Selection> = new Pixi3DText(
               fonts,
               services,
@@ -95,6 +110,7 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
             return text;
           },
         };
+        Object.defineProperty(extension, rootFonts, { value: fonts });
         const boundary: Pixi3DRootBoundary = Object.freeze({ name: context.name });
         const accept = (): void => {
           for (const text of texts) text.acceptPublication();

@@ -436,7 +436,7 @@ export const Text: TextComponent = forwardRef(function Text(
   const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces);
   const text = textOf(children);
   for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face));
-  const desired = useMemo<Pixi3DTextOptions>(
+  const desired = useMemo<Pixi3DTextOptions<Pixi3DFontSelection>>(
     () => ({
       font,
       text,

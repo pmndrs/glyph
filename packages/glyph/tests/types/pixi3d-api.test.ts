@@ -1,11 +1,12 @@
 import type { Container3D } from '@pixi/3d';
-import { createFontStack, glyph, msdf, slug, span, txt } from '@pmndrs/glyph';
+import { createFontStack, glyph, msdf, slug, span, txt, type Font, type FontFace, type FontStack } from '@pmndrs/glyph';
 import {
   createGlyphSlugBits,
   definePixi3DConfig,
   Pixi3DConfig,
   Pixi3DTextMaterial,
   type GlyphSlugBits,
+  type Pixi3DFontInput,
   type Pixi3DHandle,
   type Pixi3DText,
   type TextCaret,
@@ -56,3 +57,30 @@ stacked.font satisfies typeof faceStack;
 stacked.font = createFontStack(font, latinFace);
 // @ts-expect-error A stack member is a Font or a FontFace selection.
 handle.createText({ font: createFontStack(latinFace, 'Inter'), text: 'Hello' });
+
+// Every `font` a Three root takes: a Font, a FontStack of any formats, a FontFace selection, a family name.
+declare const msdfFont: Font<typeof msdf>;
+declare const slugFont: Font<typeof slug>;
+const fromFont = handle.createText({ font: msdfFont, text: 'Font' });
+fromFont satisfies Pixi3DText<Font<typeof msdf>>;
+fromFont.font satisfies Font<typeof msdf>;
+const stack = createFontStack(msdfFont, slugFont);
+const fromStack = handle.createText({ font: stack, text: 'Stack' });
+fromStack.font satisfies FontStack<typeof msdf | typeof slug>;
+const fromName = handle.createText({ font: 'Inter', text: 'Named' });
+// A family name reads back as the FontFace it named.
+fromName.font satisfies FontFace;
+fromFont.update({ font: msdfFont });
+// The setter takes the kind the text was created with.
+text.font = font;
+const anyText: Pixi3DText = fromStack;
+anyText.font = 'Inter';
+anyText.update({ font: stack });
+anyText.update({ font: msdfFont });
+void anyText;
+// @ts-expect-error A font is a Font, a FontStack, a FontFace selection or a family name.
+handle.createText({ font: 12, text: 'Number' });
+// @ts-expect-error A FontStack is made by createFontStack, which keeps its members ordered and live.
+handle.createText({ font: { fonts: [msdfFont] as const }, text: 'Forged' }).font satisfies never;
+const input: Pixi3DFontInput = 'Inter';
+void input;
