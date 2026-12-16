@@ -150,6 +150,10 @@ const text = handle.createText({ font, text: 'Hello, PixiJS 3D', style: { fontSi
 view.root.addChild(text);
 ```
 
+`font` takes what a Three text takes: a FontFace, a family name, or a loaded `Font` or `createFontStack(...)` stack,
+whose members may differ in format (each format draws as its own mesh). The text releases only the FontFace lease it
+acquired and never disposes a `Font` you pass.
+
 A text is a `Container3D`: position, rotate and parent it like any other node. A new or changed text is drawn by the
 next render, with no call to make per frame: Glyph publishes it at the start of `renderer.render()`, whether a ticker or
 your own loop calls it. (A change made while a render is under way, as from an `onRender` callback, is drawn by the one
@@ -197,8 +201,8 @@ inside `<Application>`.
 
 `GlyphProvider` and the font hooks match `@pmndrs/glyph/react`: `handle` draws through your own handle or root,
 `fontFaces` names faces for `font="…"`, `fallback` shows while they load, and `errorFallback` renders a `GlyphFontError`
-until you call `dismiss`. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with `preload` and `clear`, return the
-loaded `FontFace` that `Text` draws:
+until you call `dismiss`. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with `preload` and `clear`, return a
+`Font` lease the component holds until it unmounts, and `Text` also takes a `Font` or a font stack:
 
 ```tsx
 import { msdf } from '@pmndrs/glyph';
