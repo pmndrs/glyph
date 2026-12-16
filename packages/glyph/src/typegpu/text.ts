@@ -10,8 +10,9 @@ import {
 } from '../text-editing.js';
 import type {
   Font,
-  FontFaceRasterOf,
   FontFaceSelection,
+  FontSelection,
+  FontStack,
   GlyphHandleFonts,
   GlyphRootServices,
   GlyphTextController,
@@ -25,6 +26,8 @@ import type {
   TextFlow,
 } from '../index.js';
 import type { LayoutBox, LayoutPoint } from '../layout.js';
+import type { FontSelectionInputRaster } from '../loaded-font.js';
+import { TextFontFaceLeases, type FontFaceResolvedText } from '../config/font-face-leases.js';
 import type { bitmap } from '../raster/bitmap.js';
 import type { msdf } from '../raster/msdf.js';
 import type { slug } from '../raster/slug.js';
@@ -36,7 +39,7 @@ import { GlyphInputError, glyphInputError, PostCommitError, validatingInput } fr
 import { sameConstraintSizes } from '../text-anchor.js';
 import { layoutCallbackFailure, type RenderFailures } from '../render-failures.js';
 
-export type TypeGpuFontSelection = FontFaceSelection<
+type TypeGpuFontFace = FontFaceSelection<
   | typeof bitmap
   | typeof msdf
   | typeof slug
@@ -45,10 +48,15 @@ export type TypeGpuFontSelection = FontFaceSelection<
   | RasterFormatRequest<typeof slug>
   | undefined
 >;
+type TypeGpuRasterFormat = typeof bitmap | typeof msdf | typeof slug;
+/** A FontFace selection, or a font stack mixing them with Fonts; each face resolves to a Font from the handle. */
+export type TypeGpuFontSelection =
+  | TypeGpuFontFace
+  | FontStack<TypeGpuRasterFormat, Font<TypeGpuRasterFormat> | TypeGpuFontFace>;
 export interface TypeGpuTextOptions<Selection extends TypeGpuFontSelection = TypeGpuFontSelection> {
   readonly font: Selection;
   /** A string, or `txt` with `span`s that change the style or font of part of it. */
-  readonly text: TextInput<FontFaceRasterOf<Selection>>;
+  readonly text: TextInput<FontSelectionInputRaster<Selection>>;
   readonly style?: TextStyle;
   readonly layout?: ParagraphLayout;
   readonly constraints?: Constraints;
@@ -198,7 +206,9 @@ export function createText<Selection extends TypeGpuFontSelection>(
   let positionX = options.position?.[0] ?? 0;
   let positionY = options.position?.[1] ?? 0;
   const positionValue: [number, number] = [positionX, positionY];
-  let font = fonts.acquire(options.font);
+  const faces = new TextFontFaceLeases(fonts);
+  let font: FontSelection<FontSelectionInputRaster<Selection>>;
+  let content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>;
   let anchorX = 0;
   let anchorY = 0;
   let pendingAnchorX = 0;
@@ -210,12 +220,14 @@ export function createText<Selection extends TypeGpuFontSelection>(
   let preparedRevision = -1;
   let preparedAnchorX = 0;
   let preparedAnchorY = 0;
-  let controller: GlyphTextController<FontFaceRasterOf<Selection>, object, TypeGpuTransform>;
+  let controller: GlyphTextController<FontSelectionInputRaster<Selection>, object, TypeGpuTransform>;
   let disposed = false;
   let acquiredController: typeof controller | undefined;
   try {
+    font = faces.font(options.font);
+    content = faces.text(state.text);
     writePosition(transform, positionValue, positionX, positionY);
-    controller = services.createText(coreTextState(state, font, transform, material));
+    controller = services.createText(coreTextState(state, font, content, transform, material));
     acquiredController = controller;
     controller.keepMeasured = onLayout !== undefined;
     // An anchor is resolved from the batch preparation, so constructing a text never enters the engine.
@@ -224,7 +236,7 @@ export function createText<Selection extends TypeGpuFontSelection>(
     try {
       acquiredController?.dispose();
     } finally {
-      font.dispose();
+      faces.dispose();
     }
     throw error;
   }
@@ -253,48 +265,46 @@ export function createText<Selection extends TypeGpuFontSelection>(
     // Only a re-anchoring of published text is placed at once; both reads answer from the prepared layout.
     const placesNow = isAnchorOnlyChange(previousState, next) && !wasPendingSemantic;
     const previousMeasurement = placesNow ? controller.measure() : undefined;
-    const nextFont = next.font === previousState.font ? font : fonts.acquire(next.font);
     let failure: PostCommitError | undefined;
     try {
-      controller.update(coreTextState(next, nextFont, transform, material));
-    } catch (error) {
-      if (error instanceof PostCommitError) failure = error;
-      else {
-        if (nextFont !== font) nextFont.dispose();
-        throw error;
+      const nextFont = next.font === previousState.font ? font : faces.font(next.font);
+      const nextContent = next.text === previousState.text ? content : faces.text(next.text);
+      try {
+        controller.update(coreTextState(next, nextFont, nextContent, transform, material));
+      } catch (error) {
+        if (error instanceof PostCommitError) failure = error;
+        else throw error;
       }
+      // The controller has adopted this update, including a PostCommitError from its dirt callback.
+      // Transfer the font leases and desired state before any requested query or host write can fail.
+      font = nextFont;
+      content = nextContent;
+    } finally {
+      faces.retain(font, typeof content === 'string' ? [] : content.spans);
     }
-    // The controller has adopted this update, including a PostCommitError from its dirt callback.
-    // Transfer the font lease and desired state before any requested query or host write can fail.
-    const previousFont = font;
-    font = nextFont;
     state = next;
     hasAuthoredAnchor = next.constraints?.anchor !== undefined;
     semanticRevision += 1;
     pendingSemantic = true;
     pendingAnchorNeedsMeasure = hasAuthoredAnchor;
-    try {
-      const nextMeasurement: ParagraphLayoutSummary | undefined = placesNow ? controller.measure() : undefined;
-      if (nextMeasurement !== undefined || !hasAuthoredAnchor) {
-        pendingAnchorX = nextMeasurement?.anchorOffset.x ?? 0;
-        pendingAnchorY = nextMeasurement?.anchorOffset.y ?? 0;
-        pendingAnchorNeedsMeasure = false;
-      }
-      const placementOnly = failure === undefined && keepsLayoutExtent(previousMeasurement, nextMeasurement);
-      const appliedAnchorX = placementOnly ? pendingAnchorX : anchorX;
-      const appliedAnchorY = placementOnly ? pendingAnchorY : anchorY;
-      if (nextPositionX !== positionX || nextPositionY !== positionY || placementOnly) {
-        writePosition(transform, positionValue, nextPositionX + appliedAnchorX, nextPositionY + appliedAnchorY);
-        positionX = nextPositionX;
-        positionY = nextPositionY;
-      }
-      if (placementOnly) {
-        anchorX = pendingAnchorX;
-        anchorY = pendingAnchorY;
-        pendingSemantic = false;
-      }
-    } finally {
-      if (nextFont !== previousFont) previousFont.dispose();
+    const nextMeasurement: ParagraphLayoutSummary | undefined = placesNow ? controller.measure() : undefined;
+    if (nextMeasurement !== undefined || !hasAuthoredAnchor) {
+      pendingAnchorX = nextMeasurement?.anchorOffset.x ?? 0;
+      pendingAnchorY = nextMeasurement?.anchorOffset.y ?? 0;
+      pendingAnchorNeedsMeasure = false;
+    }
+    const placementOnly = failure === undefined && keepsLayoutExtent(previousMeasurement, nextMeasurement);
+    const appliedAnchorX = placementOnly ? pendingAnchorX : anchorX;
+    const appliedAnchorY = placementOnly ? pendingAnchorY : anchorY;
+    if (nextPositionX !== positionX || nextPositionY !== positionY || placementOnly) {
+      writePosition(transform, positionValue, nextPositionX + appliedAnchorX, nextPositionY + appliedAnchorY);
+      positionX = nextPositionX;
+      positionY = nextPositionY;
+    }
+    if (placementOnly) {
+      anchorX = pendingAnchorX;
+      anchorY = pendingAnchorY;
+      pendingSemantic = false;
     }
     if (failure !== undefined) throw failure;
   }
@@ -378,7 +388,7 @@ export function createText<Selection extends TypeGpuFontSelection>(
       try {
         controller.dispose();
       } finally {
-        font.dispose();
+        faces.dispose();
         // Accepted draws may still reference this transform until the next shape().
         onDispose();
       }
@@ -454,13 +464,14 @@ function assertLayoutCallback(value: unknown): void {
 
 function coreTextState<Selection extends TypeGpuFontSelection>(
   next: TypeGpuSemanticTextOptions<Selection>,
-  selected: Font<FontFaceRasterOf<Selection>>,
+  selected: FontSelection<FontSelectionInputRaster<Selection>>,
+  content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>,
   transform: TypeGpuTransform,
   material: object | undefined,
 ) {
   return {
     font: selected,
-    text: next.text,
+    text: content,
     transform,
     ...(material === undefined ? {} : { material }),
     ...(next.style === undefined ? {} : { style: next.style }),

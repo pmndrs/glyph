@@ -1,11 +1,13 @@
 import {
   Constraints,
+  createFontStack,
   glyph,
   ParagraphLayout,
   span,
   TextStyle,
   txt,
   type Font,
+  type FontStack,
   type FontFaceTransfer,
   type BorrowedGlyph,
   type GlyphOutlineContour,
@@ -178,6 +180,39 @@ three.createText({ font: inter.slug, text: 'Loaded before construction' }) satis
   typeof slug
 >;
 three.createText({ font: 'Inter', text: 'Root family lookup' });
+// Issue 15: plain Three builds a fallback stack from FontFace selections, typed like a stack of their Fonts.
+const latinFace = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
+const iconFace = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });
+const faceStack = createFontStack(latinFace, iconFace);
+faceStack satisfies FontStack<typeof msdf | typeof slug, typeof latinFace | typeof iconFace>;
+const faceStackText = three.createText({ font: faceStack, text: 'Hello' });
+faceStackText satisfies import('../../src/three.js').Text<typeof msdf | typeof slug>;
+// @ts-expect-error The stack's raster union is exact: a Bitmap text is not one of its formats.
+faceStackText satisfies import('../../src/three.js').Text<typeof bitmap>;
+faceStackText.font satisfies import('../../src/index.js').FontSelection<typeof msdf | typeof slug>;
+faceStackText.font = createFontStack(iconFace, latinFace);
+faceStackText.set({ font: latinFace });
+const mixedStack = createFontStack(latinFace, bitmapFont);
+mixedStack satisfies FontStack<typeof msdf | typeof bitmap, typeof latinFace | typeof bitmapFont>;
+three.createText({ font: mixedStack, text: 'A face and a Font' }) satisfies import('../../src/three.js').Text<
+  typeof msdf | typeof bitmap
+>;
+// Font-only stacks keep their exact member type.
+createFontStack(bitmapFont, mtsdfFont) satisfies FontStack<
+  typeof bitmap | typeof msdf,
+  Font<typeof bitmap | typeof msdf>
+>;
+createFontStack(bitmapFont) satisfies FontStack<typeof bitmap, typeof bitmapFont>;
+const iconSpan = span(iconFace, { color: '#ffcc00' });
+three.createText({ font: iconFace, text: txt`Icons ${iconSpan`here`}` }) satisfies import('../../src/three.js').Text<
+  typeof slug
+>;
+three.createText({ font: faceStack, text: txt`Hello ${span(faceStack)`there`}` });
+threeSpan(latinFace, warningMaterial);
+// @ts-expect-error A stack member is a Font or a FontFace selection.
+createFontStack(latinFace, '/fonts/Inter.font.glb');
+// @ts-expect-error A span names a Font, a FontFace selection, or a stack of them.
+void span({ family: 'Forged', format: msdf });
 const label = three.createText({
   font: bitmapFont,
   pixelSnapping: true,

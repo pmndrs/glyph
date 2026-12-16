@@ -17,7 +17,10 @@ import {
   type Ref,
 } from 'react';
 
-import type { FontFaceRasterOf } from '../font-face.js';
+import type { RasterFormatMetadata } from '../config/raster-format.js';
+import type { FontFaceSelection } from '../font-face.js';
+import { namedFontFaces } from '../config/font-face-leases.js';
+import type { FontSelectionInputRaster } from '../loaded-font.js';
 import type { FormattedText, TextInput } from '../formatted-text.js';
 import { glyph } from '../glyph.js';
 
@@ -33,7 +36,7 @@ type PlainChild = string | number | null | false | undefined | readonly PlainChi
 /** Plain content, or one formatted text from `txt`. Strings and numbers of one JSX body are joined. */
 export type Pixi3DReactTextChild<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> =
   | PlainChild
-  | FormattedText<FontFaceRasterOf<Selection>>;
+  | FormattedText<FontSelectionInputRaster<Selection>>;
 
 /** The text options as props: `undefined` reads as the prop left out. */
 type TextOptionProps<Selection extends Pixi3DFontSelection> = {
@@ -52,8 +55,9 @@ export type Pixi3DReactTextProps<Selection extends Pixi3DFontSelection = Pixi3DF
 > &
   TextOptionProps<Selection> & {
     /**
-     * A font face in the format to draw. The component suspends until it has loaded. A failed load stays failed
-     * until the application's own `font.load()` succeeds.
+     * A font face in the format to draw, or a font stack naming faces. The component suspends until every face it
+     * names, here or in a span of its formatted text, has loaded. A failed load stays failed until the application's
+     * own `font.load()` succeeds.
      */
     readonly font: Selection;
     readonly children?: Pixi3DReactTextChild<Selection>;
@@ -129,10 +133,10 @@ export function GlyphProvider({ handle, children }: GlyphProviderProps): ReactEl
   return createElement(RootContext, { value: root }, children);
 }
 
-const fontLoads = new WeakMap<Pixi3DFontSelection, Promise<unknown>>();
+const fontLoads = new WeakMap<FontFaceSelection, Promise<unknown>>();
 
 /** One promise per font face: `use` needs the same thenable on every render of a suspended component. */
-function fontLoad(font: Pixi3DFontSelection): Promise<unknown> {
+function fontLoad(font: FontFaceSelection): Promise<unknown> {
   let load = fontLoads.get(font);
   if (load === undefined) {
     load = font.load();
@@ -154,9 +158,19 @@ const optionKeys = [
   'cullable',
   'receiveShadow',
 ] as const;
-function textOf(children: Pixi3DReactTextChild): TextInput<FontFaceRasterOf<Pixi3DFontSelection>> {
+function textOf(children: Pixi3DReactTextChild): TextInput<FontSelectionInputRaster<Pixi3DFontSelection>> {
   if (isPlain(children)) return joined(children);
   return children;
+}
+
+/** The faces a text names in its font and in its spans' fonts. */
+function textFontFaces<Format extends RasterFormatMetadata>(
+  font: Pixi3DFontSelection,
+  text: TextInput<Format>,
+): readonly FontFaceSelection[] {
+  const faces = namedFontFaces(font);
+  if (typeof text === 'string' || text.spans.every((span) => span.font === undefined)) return faces;
+  return [...faces, ...text.spans.flatMap((span) => namedFontFaces(span.font))];
 }
 
 function isPlain(children: Pixi3DReactTextChild): children is PlainChild {
@@ -253,8 +267,8 @@ export const Text: TextComponent = forwardRef(function Text(
   } = properties;
   const provided = use(RootContext);
   const root = provided ?? use(defaultHandle());
-  if (!font.isLoaded()) use(fontLoad(font));
   const text = textOf(children);
+  for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face));
   const desired = useMemo<Pixi3DTextOptions>(
     () => ({
       font,

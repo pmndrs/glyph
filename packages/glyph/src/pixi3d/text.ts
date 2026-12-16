@@ -4,8 +4,9 @@ import type {
   BorrowedGlyphLayout,
   Constraints,
   Font,
-  FontFaceRasterOf,
   FontFaceSelection,
+  FontSelection,
+  FontStack,
   GlyphHandleFonts,
   GlyphKey,
   LayoutBox,
@@ -26,6 +27,8 @@ import type {
   TextInput,
   TextUnit,
 } from '../index.js';
+import type { FontSelectionInputRaster } from '../loaded-font.js';
+import { TextFontFaceLeases, type FontFaceResolvedText } from '../config/font-face-leases.js';
 import { bitmap } from '../raster/bitmap.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';
@@ -39,13 +42,18 @@ import type { Pixi3DBindings, Pixi3DRootBoundary } from './internal/bindings.js'
 import { requestPublication } from './internal/publication.js';
 import { isPixi3DTextMaterial, type Pixi3DTextMaterial } from './material.js';
 
-export type Pixi3DFontSelection = FontFaceSelection<
+type Pixi3DFontFace = FontFaceSelection<
   typeof bitmap | typeof msdf | typeof slug | RasterFormatRequest<typeof bitmap | typeof msdf | typeof slug> | undefined
 >;
+type Pixi3DRasterFormat = typeof bitmap | typeof msdf | typeof slug;
+/** A FontFace selection, or a font stack mixing them with Fonts; each face resolves to a Font from the handle. */
+export type Pixi3DFontSelection =
+  | Pixi3DFontFace
+  | FontStack<Pixi3DRasterFormat, Font<Pixi3DRasterFormat> | Pixi3DFontFace>;
 
 export interface Pixi3DTextOptions<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> {
   readonly font: Selection;
-  readonly text: TextInput<FontFaceRasterOf<Selection>>;
+  readonly text: TextInput<FontSelectionInputRaster<Selection>>;
   /**
    * Pixi3D shader bits and their independently mutable material data. Assigning another material, or `undefined` for
    * the default lit one, rebuilds this text's draws at the next publication without shaping it again.
@@ -97,10 +105,12 @@ export interface Pixi3DGlyphMeasurement {
 }
 
 export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelection> extends Container3D {
-  readonly #fonts: GlyphHandleFonts;
+  /** Fonts leased from the handle for the FontFace selections this text names. */
+  readonly #faces: TextFontFaceLeases;
   readonly #services: GlyphRootServices<Pixi3DBindings, void, Pixi3DRootBoundary>;
-  #controller: GlyphTextController<FontFaceRasterOf<Selection>, Pixi3DBindings['materialInput'], Pixi3DText>;
-  #font: Font<FontFaceRasterOf<Selection>>;
+  #controller: GlyphTextController<FontSelectionInputRaster<Selection>, Pixi3DBindings['materialInput'], Pixi3DText>;
+  #font: FontSelection<FontSelectionInputRaster<Selection>>;
+  #content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>;
   /** Counts changes to what this text's draws are built from besides its records: material, snapping, culling, shadows. */
   #presentationRevision = 0;
   #state: Pixi3DTextOptions<Selection>;
@@ -119,15 +129,18 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
   ) {
     super({ label: 'Glyph Pixi3D Text', hitVolume: 'box' });
     assertTextOptions(options);
-    this.#fonts = fonts;
+    this.#faces = new TextFontFaceLeases(fonts);
     this.#services = services;
     this.#state = options;
-    this.#font = validatingInput(['font'], () => fonts.acquire(options.font));
     try {
+      this.#font = this.#faces.font(options.font);
+      this.#content = this.#faces.text(options.text);
       // The core validates style, layout, constraints, flow and text units together; a refusal names no one input.
-      this.#controller = validatingInput([], () => services.createText(this.#coreState(options, this.#font)));
+      this.#controller = validatingInput([], () =>
+        services.createText(this.#coreState(options, this.#font, this.#content)),
+      );
     } catch (error) {
-      this.#font.dispose();
+      this.#faces.dispose();
       throw error;
     }
   }
@@ -191,10 +204,10 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     return this.#presentationRevision;
   }
 
-  get text(): TextInput<FontFaceRasterOf<Selection>> {
+  get text(): TextInput<FontSelectionInputRaster<Selection>> {
     return this.#state.text;
   }
-  set text(value: TextInput<FontFaceRasterOf<Selection>>) {
+  set text(value: TextInput<FontSelectionInputRaster<Selection>>) {
     this.update({ text: value });
   }
   get font(): Selection {
@@ -263,15 +276,16 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     const { material, ...rest } = { ...this.#state, ...update };
     const next: Pixi3DTextOptions<Selection> = material === undefined ? rest : { ...rest, material };
     assertTextOptions(next);
-    const nextFont = next.font === this.#state.font ? this.#font : this.#fonts.acquire(next.font);
     try {
-      this.#controller.update(this.#coreState(next, nextFont));
-    } catch (error) {
-      if (nextFont !== this.#font) nextFont.dispose();
-      throw error;
+      const nextFont = next.font === this.#state.font ? this.#font : this.#faces.font(next.font);
+      const nextContent = next.text === this.#state.text ? this.#content : this.#faces.text(next.text);
+      this.#controller.update(this.#coreState(next, nextFont, nextContent));
+      this.#font = nextFont;
+      this.#content = nextContent;
+    } finally {
+      // A lease outlives the update only while the text still names its Font, whether the update applied or not.
+      this.#faces.retain(this.#font, typeof this.#content === 'string' ? [] : this.#content.spans);
     }
-    if (nextFont !== this.#font) this.#font.dispose();
-    this.#font = nextFont;
     const anchorChanged = next.constraints?.anchor !== this.#state.constraints?.anchor;
     const presentationChanged =
       next.material !== this.#state.material ||
@@ -373,7 +387,7 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
         ? replaceInText(current, [], range, insert)
         : replaceInText(current.text, current.spans, range, insert);
     this.update({
-      text: (next.spans.length === 0 ? next.text : next) as TextInput<FontFaceRasterOf<Selection>>,
+      text: (next.spans.length === 0 ? next.text : next) as TextInput<FontSelectionInputRaster<Selection>>,
     });
   }
   #placements() {
@@ -463,7 +477,7 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     this.#controller.dispose();
     this.#disposed = true;
     this.releaseMembership?.();
-    this.#font.dispose();
+    this.#faces.dispose();
   }
 
   override destroy(options?: Destroy3DOptions): void {
@@ -471,10 +485,14 @@ export class Pixi3DText<Selection extends Pixi3DFontSelection = Pixi3DFontSelect
     super.destroy(options);
   }
 
-  #coreState(state: Pixi3DTextOptions<Selection>, font: Font<FontFaceRasterOf<Selection>>) {
+  #coreState(
+    state: Pixi3DTextOptions<Selection>,
+    font: FontSelection<FontSelectionInputRaster<Selection>>,
+    content: FontFaceResolvedText<FontSelectionInputRaster<Selection>>,
+  ) {
     return {
       font,
-      text: state.text,
+      text: content,
       transform: this,
       ...(state.style === undefined ? {} : { style: state.style }),
       ...(state.layout === undefined ? {} : { layout: state.layout }),

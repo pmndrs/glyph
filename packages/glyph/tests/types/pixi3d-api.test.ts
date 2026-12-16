@@ -1,5 +1,5 @@
 import type { Container3D } from '@pixi/3d';
-import { glyph, slug } from '@pmndrs/glyph';
+import { createFontStack, glyph, msdf, slug, span, txt } from '@pmndrs/glyph';
 import {
   createGlyphSlugBits,
   definePixi3DConfig,
@@ -47,3 +47,12 @@ const caret: TextCaret = text.caret({ offset: 0, affinity: 'downstream' } satisf
 void caret;
 const threeError: typeof ThreeTextOffsetError = TextOffsetError;
 void threeError;
+
+// Issue 15: a font stack of FontFace selections, typed by its raster union; spans name faces too.
+const latinFace = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
+const faceStack = createFontStack(latinFace, font);
+const stacked = handle.createText({ font: faceStack, text: txt`Hello ${span(faceStack)`icons`}` });
+stacked.font satisfies typeof faceStack;
+stacked.font = createFontStack(font, latinFace);
+// @ts-expect-error A stack member is a Font or a FontFace selection.
+handle.createText({ font: createFontStack(latinFace, 'Inter'), text: 'Hello' });

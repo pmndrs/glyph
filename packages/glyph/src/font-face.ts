@@ -320,6 +320,13 @@ export function isFontFaceSelection(selection: unknown): selection is FontFaceSe
   return state !== undefined && !state.face.owner.disposed;
 }
 
+/** @internal Throw for a FontFace declaration or selection that has been disposed; ignore any other value. */
+export function assertFontFaceLive(value: unknown): void {
+  if ((typeof value === 'object' || typeof value === 'function') && value !== null && faceStates.has(value)) {
+    fontFaceSelectionState(value);
+  }
+}
+
 interface LoadedFaceRecord {
   promise: Promise<Font<RasterFormatMetadata>>;
   font: Font<RasterFormatMetadata> | undefined;

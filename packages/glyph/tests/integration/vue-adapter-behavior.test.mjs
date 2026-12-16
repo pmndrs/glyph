@@ -9,67 +9,71 @@ import { adapterBehavior, adapterFont } from '../support/adapter-behavior.mjs';
 
 await glyph.init();
 
-adapterBehavior('Vue', async (initial) => {
-  const current = shallowRef(initial);
-  let component;
-  let groupComponent;
-  let requests = 0;
-  const ref = (value) => {
-    if (value !== null) component = value;
-  };
-  const Probe = {
-    setup() {
-      const { renderer } = useTresContext();
-      const invalidate = renderer.invalidate;
-      renderer.invalidate = (...args) => {
-        requests += 1;
-        invalidate(...args);
-      };
-      return () => {
-        const { text, style, group, ...props } = current.value;
-        const paragraph = () => h(Text, { ...props, textStyle: style, ref }, () => text);
-        return group === undefined
-          ? paragraph()
-          : h(
-              TextGroup,
-              {
-                ...group,
-                ref: (value) => {
-                  groupComponent = value;
+adapterBehavior(
+  'Vue',
+  async (initial) => {
+    const current = shallowRef(initial);
+    let component;
+    let groupComponent;
+    let requests = 0;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const Probe = {
+      setup() {
+        const { renderer } = useTresContext();
+        const invalidate = renderer.invalidate;
+        renderer.invalidate = (...args) => {
+          requests += 1;
+          invalidate(...args);
+        };
+        return () => {
+          const { text, style, group, ...props } = current.value;
+          const paragraph = () => h(Text, { ...props, textStyle: style, ref }, () => text);
+          return group === undefined
+            ? paragraph()
+            : h(
+                TextGroup,
+                {
+                  ...group,
+                  ref: (value) => {
+                    groupComponent = value;
+                  },
                 },
-              },
-              paragraph,
-            );
-      };
-    },
-  };
-  const host = await mountTres(() => h(Probe));
-  return {
-    get text() {
-      return component?.instance;
-    },
-    get group() {
-      return groupComponent?.instance;
-    },
-    get frameRequests() {
-      return requests;
-    },
-    resetFrameRequests() {
-      requests = 0;
-    },
-    async update(props) {
-      current.value = props;
-      await nextTick();
-      assert.deepEqual(host.errors, []);
-    },
-    async settle(promise) {
-      await promise;
-      await nextTick();
-      assert.deepEqual(host.errors, []);
-    },
-    unmount: () => host.unmount(),
-  };
-});
+                paragraph,
+              );
+        };
+      },
+    };
+    const host = await mountTres(() => h(Probe));
+    return {
+      get text() {
+        return component?.instance;
+      },
+      get group() {
+        return groupComponent?.instance;
+      },
+      get frameRequests() {
+        return requests;
+      },
+      resetFrameRequests() {
+        requests = 0;
+      },
+      async update(props) {
+        current.value = props;
+        await nextTick();
+        assert.deepEqual(host.errors, []);
+      },
+      async settle(promise) {
+        await promise;
+        await nextTick();
+        assert.deepEqual(host.errors, []);
+      },
+      unmount: () => host.unmount(),
+    };
+  },
+  (props, children) => h(Text, props, () => children),
+);
 
 test('Vue tracks in-place root and nested reactive property changes', async () => {
   const font = await adapterFont();

@@ -36,7 +36,8 @@ import { inheritTextSpans, type FormattedText } from './formatted-text.js';
 import type { Font } from './font.js';
 import { glyph } from './glyph.js';
 import { GlyphFontError } from './loader.js';
-import type { FontSelection, FontStack } from './loaded-font.js';
+import type { FontSelectionInput, FontStack } from './loaded-font.js';
+import { namedFontFaces } from './config/font-face-leases.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
@@ -63,7 +64,6 @@ import {
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
-  type TextSpan as ThreeTextSpanRecord,
   type ThreeRootHost,
 } from './three/text.js';
 import {
@@ -96,7 +96,7 @@ type FontSelectionTechnique<Selection> = Selection extends string
   ? RasterFormatMetadata
   : Selection extends Font<infer Technique>
     ? Technique
-    : Selection extends FontStack<infer Technique>
+    : Selection extends FontStack<infer Technique, Font<RasterFormatMetadata> | FontFaceSelection>
       ? Technique
       : Selection extends FontFaceSelection
         ? FontFaceRasterOf<Selection>
@@ -107,7 +107,7 @@ type InferredTextTechnique<Selection> = [Selection] extends [undefined]
   : FontSelectionTechnique<Selection>;
 
 type VueFontSelection<Technique extends RasterFormatMetadata> =
-  | FontSelection<Technique>
+  | FontSelectionInput<Technique>
   | FontFaceSelection<FontFaceFormat<Technique> | undefined>
   | (RasterFormatMetadata extends Technique ? string : never);
 
@@ -494,7 +494,7 @@ export const GlyphProvider: GlyphProviderComponent = defineComponent({
 function resolveVueTextFont(
   selection: VueFontSelectionInput,
   context: GlyphVueContext,
-): FontSelection<RasterFormatMetadata> | FontFaceSelection {
+): FontSelectionInput<RasterFormatMetadata> | FontFaceSelection {
   if (typeof selection !== 'string') return selection;
   const face = context.fontFaces.get(selection) ?? resolveFontFace(selection);
   if (face === undefined) {
@@ -589,7 +589,7 @@ type DesiredVueText = Omit<
   Partial<StandaloneTextProperties<RasterFormatMetadata>>,
   'constraints' | 'layout' | 'style'
 > & {
-  readonly font: FontSelection<RasterFormatMetadata>;
+  readonly font: FontSelectionInput<RasterFormatMetadata>;
   readonly text: FormattedText<RasterFormatMetadata>;
   readonly constraints: Constraints;
   readonly layout: ParagraphLayout;
@@ -599,7 +599,6 @@ type DesiredVueText = Omit<
 type TextConstructorArguments = readonly [
   typeof threeTextConstructionToken,
   StandaloneTextProperties<RasterFormatMetadata>,
-  readonly [],
   ThreeRootHost,
 ];
 
@@ -720,7 +719,7 @@ export const Text: TextComponent = defineComponent({
       const flattened = flattenVueText(slots.default?.() as VNodeArrayChildren | undefined, {
         isText: (type) => type === Text,
         resolveFont: (selection) => resolveVueTextFont(selection, selected),
-        isFontFaceSelection,
+        namedFontFaces,
       });
       const selections = collectFontFaceSelections(outerFont, flattened.fontFaces);
       if (loads.ensureLoaded(handle, selections)) {
@@ -734,7 +733,7 @@ export const Text: TextComponent = defineComponent({
           // Keep args stable while mounted. Pending fonts retain this publication and its host object.
           publication = {
             key,
-            args: [threeTextConstructionToken, desired, [], threeRootHost(root)],
+            args: [threeTextConstructionToken, desired, threeRootHost(root)],
           };
         }
       }
@@ -753,17 +752,19 @@ export const Text: TextComponent = defineComponent({
 }) as unknown as TextComponent;
 
 function collectFontFaceSelections(
-  outer: FontSelection<RasterFormatMetadata> | FontFaceSelection,
+  outer: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection,
   nested: readonly FontFaceSelection[],
 ): readonly FontFaceSelection[] {
-  if (!isFontFaceSelection(outer) || nested.includes(outer)) return nested;
-  return Object.freeze([outer, ...nested]);
+  // A face in a stack is loaded here like any other; the Three Text leases its Font when it binds the stack.
+  const faces = namedFontFaces(outer).filter((face) => !nested.includes(face));
+  if (faces.length === 0) return nested;
+  return Object.freeze([...faces, ...nested]);
 }
 
 function loadedFont(
-  selection: FontSelection<RasterFormatMetadata> | FontFaceSelection,
+  selection: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection,
   loaded: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>,
-): FontSelection<RasterFormatMetadata> {
+): FontSelectionInput<RasterFormatMetadata> {
   return isFontFaceSelection(selection) ? loaded.get(selection)! : selection;
 }
 
@@ -777,12 +778,13 @@ function desiredText(
     material?: ThreeTextMaterial | undefined;
     pixelSnapping?: boolean | undefined;
   }>,
-  outerFont: FontSelection<RasterFormatMetadata> | FontFaceSelection,
+  outerFont: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection,
   flattened: PendingFlattenedVueText,
   loaded: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>,
   previous?: DesiredVueText,
 ): DesiredVueText {
-  const spans = flattened.spans.map((span): ThreeTextSpanRecord<RasterFormatMetadata> => {
+  // A stack naming FontFaces stays one here; the Three Text leases their Fonts when it binds the stack.
+  const spans = flattened.spans.map((span) => {
     const { font, ...properties } = span;
     return Object.freeze({ ...properties, ...(font === undefined ? {} : { font: loadedFont(font, loaded) }) });
   });
