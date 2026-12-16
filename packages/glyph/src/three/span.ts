@@ -6,7 +6,9 @@ import {
   type SpanTag,
   type UnboundSpanTag,
 } from '../formatted-text.js';
-import type { FontSelection } from '../loaded-font.js';
+import type { Font } from '../font.js';
+import type { FontFaceSelection } from '../font-face.js';
+import type { FontFaceSelectionInput, FontSelection, FontSelectionInputRaster, FontStack } from '../loaded-font.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
 import type { ThreeTextMaterial } from './material.js';
 
@@ -20,12 +22,21 @@ export function span<Format extends RasterFormatMetadata>(
   font: FontSelection<Format>,
   ...formats: readonly ThreeSpanFormat<NoInfer<Format>>[]
 ): SpanTag<Format>;
+/** A FontFace selection, or a stack naming one, resolves to a Font from the handle the text binds to. */
+export function span<
+  const Selection extends
+    | FontFaceSelection
+    | FontStack<RasterFormatMetadata, Font<RasterFormatMetadata> | FontFaceSelection>,
+>(
+  font: Selection,
+  ...formats: readonly ThreeSpanFormat<NoInfer<FontSelectionInputRaster<Selection>>>[]
+): SpanTag<FontSelectionInputRaster<Selection>>;
 export function span<Format extends RasterFormatMetadata>(
-  first: FontSelection<Format> | SpanStyle | ThreeTextMaterial,
+  first: FontFaceSelectionInput<Format> | SpanStyle | ThreeTextMaterial,
   ...rest: readonly ThreeSpanFormat<Format>[]
 ): SpanTag<Format> | UnboundSpanTag {
   let material: ThreeTextMaterial | undefined;
-  const portable: (FontSelection<Format> | SpanStyle)[] = [];
+  const portable: (FontFaceSelectionInput<Format> | SpanStyle)[] = [];
   for (const format of [first, ...rest]) {
     if (isThreeTextMaterial(format)) {
       if (material !== undefined)
@@ -42,7 +53,7 @@ export function span<Format extends RasterFormatMetadata>(
 
   const portableTag = (
     createPortableSpan as (
-      first: FontSelection<Format> | SpanStyle,
+      first: FontFaceSelectionInput<Format> | SpanStyle,
       ...rest: readonly SpanFormat<Format>[]
     ) => SpanTag<Format>
   )(portable[0]!, ...portable.slice(1));

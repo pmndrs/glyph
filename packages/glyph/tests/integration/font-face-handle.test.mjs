@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { Scene } from 'three/webgpu';
 
-import { GlyphFontError, glyph, bitmap as portableBitmap, bitmap, msdf, slug } from '@pmndrs/glyph';
+import {
+  GlyphFontError,
+  GlyphInputError,
+  createFontStack,
+  glyph,
+  bitmap as portableBitmap,
+  bitmap,
+  msdf,
+  slug,
+  span,
+  txt,
+} from '@pmndrs/glyph';
 import {
   id,
   defineGlyphConfig,
@@ -14,12 +26,20 @@ import {
   bitmapCodec,
 } from '@pmndrs/glyph/core';
 import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
+import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
+import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const bytes = await readFile(fontUrl);
 const multiFormatBytes = await readFile(
   new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url),
 );
+const iconSlugBytes = gunzipSync(
+  await readFile(
+    new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz', import.meta.url),
+  ),
+);
+const globe = '\uf0ac';
 const portableCapabilities = Object.freeze({
   capabilities: Object.freeze(['storage-buffers', 'alias-vec2', 'alias-vec4', 'ordered-direct']),
   maxBufferBytes: 1024 * 1024,
@@ -514,5 +534,241 @@ test('a declared format rejects when the authoritative font does not implement i
     assert.equal(face.isLoaded(), false);
   } finally {
     face.dispose();
+  }
+});
+
+/** An MSDF Latin face and a Slug icon face, the stack Issue 15 asks plain Three to build without hooks. */
+function latinAndIconFaces(prefix) {
+  const latin = glyph.fontFace(new Blob([multiFormatBytes], { type: 'model/gltf-binary' }), {
+    family: `${prefix}Latin`,
+    format: msdf,
+  });
+  const icons = glyph.fontFace(new Blob([iconSlugBytes], { type: 'model/gltf-binary' }), {
+    family: `${prefix}Icons`,
+    format: slug,
+  });
+  return { latin, icons };
+}
+
+/** The shaped columns two texts must share to be the same layout. */
+function shapedColumns(text) {
+  const glyphs = text.glyphs();
+  const count = glyphs.glyphCount;
+  return {
+    glyphCount: count,
+    glyphIds: Array.from(glyphs.glyphIds.subarray(0, count)),
+    glyphFontSlots: Array.from(glyphs.glyphFontSlots.subarray(0, count)),
+    x: Array.from(glyphs.x.subarray(0, count)),
+    width: text.measure().width,
+  };
+}
+
+/** Leases held on the immutable variant behind a loaded face's Font on one handle. */
+function variantLeases(handle, face) {
+  const font = acquireThreeHandleFont(handle, face);
+  try {
+    return immutableFontVariantIdentity(font).leases - 1;
+  } finally {
+    font.dispose();
+  }
+}
+
+test('a font stack of FontFace selections shapes like one built from their Fonts in plain Three', async () => {
+  const handle = glyph.handle('three:font-face-stack', ThreeConfig);
+  const { latin, icons } = latinAndIconFaces('FaceStack');
+  const fonts = [];
+  const texts = [];
+  try {
+    await Promise.all([latin.load(), icons.load()]);
+    fonts.push(acquireThreeHandleFont(handle, latin), acquireThreeHandleFont(handle, icons));
+    const fromFaces = handle.createText({ font: createFontStack(latin, icons), text: `Hello ${globe}` });
+    const fromFonts = handle.createText({ font: createFontStack(fonts[0], fonts[1]), text: `Hello ${globe}` });
+    texts.push(fromFaces, fromFonts);
+
+    const shaped = shapedColumns(fromFaces);
+    assert.deepEqual(shaped, shapedColumns(fromFonts));
+    assert.equal(new Set(shaped.glyphFontSlots).size, 2, 'the icon falls back to the Slug face');
+    assert.deepEqual(
+      fromFaces.font.fonts.map((font) => font.raster),
+      [msdf, slug],
+      'the text reads back the Fonts it leased, in stack order',
+    );
+
+    const mixed = handle.createText({ font: createFontStack(latin, fonts[1]), text: `Hello ${globe}` });
+    texts.push(mixed);
+    assert.deepEqual(shapedColumns(mixed), shaped, 'a stack may mix a FontFace with a Font');
+    assert.equal(mixed.font.fonts[1], fonts[1], 'a Font named in the stack is bound as given, not leased again');
+  } finally {
+    for (const text of texts) text.dispose();
+    for (const font of fonts) font.dispose();
+    latin.dispose();
+    icons.dispose();
+    handle.dispose();
+  }
+});
+
+test('a text releases the Font leases of a face stack on font change and dispose, never the faces', async () => {
+  const handle = glyph.handle('three:font-face-stack-leases', ThreeConfig);
+  const { latin, icons } = latinAndIconFaces('FaceStackLeases');
+  try {
+    await Promise.all([latin.load(), icons.load()]);
+    const stack = createFontStack(latin, icons);
+    const text = handle.createText({ font: stack, text: `Hello ${globe}` });
+    const leased = text.font.fonts;
+    assert.ok(
+      leased.every((font) => !font.disposed),
+      'the text leases one Font for each face',
+    );
+
+    text.font = stack;
+    assert.equal(text.font.fonts, leased, 'naming the same stack again keeps its leases');
+    text.set({ style: { fontSize: 20 } });
+    assert.equal(text.font.fonts, leased, 'an update that leaves the font alone keeps its leases');
+
+    text.font = latin;
+    assert.ok(
+      leased.every((font) => font.disposed),
+      'a font change releases every lease the stack took',
+    );
+    const single = text.font;
+    assert.equal(single.raster, msdf);
+
+    text.font = stack;
+    assert.equal(single.disposed, true, 'the single-face lease is released on font change too');
+    const relet = text.font.fonts;
+    text.dispose();
+    assert.ok(
+      relet.every((font) => font.disposed),
+      'dispose releases the stack leases',
+    );
+    assert.equal(latin.disposed, false, 'a text never disposes the faces it names');
+    assert.equal(icons.disposed, false);
+    assert.equal(icons.isLoaded(), true);
+  } finally {
+    latin.dispose();
+    icons.dispose();
+    handle.dispose();
+  }
+});
+
+test('a span names a FontFace selection or a face stack and leases its Font while the text names it', async () => {
+  const handle = glyph.handle('three:font-face-span', ThreeConfig);
+  const { latin, icons } = latinAndIconFaces('FaceSpan');
+  const texts = [];
+  let iconFont;
+  try {
+    await Promise.all([latin.load(), icons.load()]);
+    iconFont = acquireThreeHandleFont(handle, icons);
+    const fromFace = handle.createText({ font: latin, text: txt`plain ${span(icons)`${globe}`}` });
+    const fromStack = handle.createText({
+      font: latin,
+      text: txt`plain ${span(createFontStack(icons, latin), { fontSize: 24 })`${globe}`}`,
+    });
+    const fromFont = handle.createText({ font: createFontStack(latin, icons), text: `plain ${globe}` });
+    texts.push(fromFace, fromStack, fromFont);
+    assert.deepEqual(shapedColumns(fromFace).glyphIds, shapedColumns(fromFont).glyphIds);
+    assert.equal(new Set(shapedColumns(fromFace).glyphFontSlots).size, 2);
+    assert.equal(new Set(shapedColumns(fromStack).glyphFontSlots).size, 2);
+
+    // A twin naming the icon's Font holds every lease the engine takes, and none for a face.
+    const twin = handle.createText({ font: latin, text: txt`plain ${span(iconFont)`${globe}`}` });
+    texts.push(twin);
+    const withSpans = variantLeases(handle, icons);
+    twin.text = 'plain';
+    const engineReleased = withSpans - variantLeases(handle, icons);
+    fromFace.text = 'plain';
+    assert.equal(
+      withSpans - variantLeases(handle, icons),
+      2 * engineReleased + 1,
+      'replacing the text releases the span lease as well',
+    );
+    const beforeDispose = variantLeases(handle, icons);
+    twin.dispose();
+    const twinDisposed = beforeDispose - variantLeases(handle, icons);
+    fromStack.dispose();
+    assert.equal(
+      beforeDispose - variantLeases(handle, icons),
+      2 * twinDisposed + 1,
+      'dispose releases the span stack lease as well',
+    );
+  } finally {
+    for (const text of texts) text.dispose();
+    iconFont?.dispose();
+    latin.dispose();
+    icons.dispose();
+    handle.dispose();
+  }
+});
+
+test('a face stack refuses an unloaded face, a duplicate, and a face from no glyph runtime', async () => {
+  const handle = glyph.handle('three:font-face-stack-errors', ThreeConfig);
+  const { latin, icons } = latinAndIconFaces('FaceStackErrors');
+  const unloaded = glyph.fontFace(new Blob([bytes], { type: 'model/gltf-binary' }), {
+    family: 'FaceStackErrorsUnloaded',
+    format: bitmap({ strikes: [16] }),
+  });
+  let latinFont;
+  try {
+    await Promise.all([latin.load(), icons.load()]);
+    latinFont = acquireThreeHandleFont(handle, latin);
+    const before = variantLeases(handle, icons);
+
+    assert.throws(
+      () => handle.createText({ font: createFontStack(icons, unloaded), text: 'not loaded' }),
+      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_FORMAT_NOT_LOADED',
+    );
+    assert.equal(variantLeases(handle, icons), before, 'a refused stack releases the leases it took');
+    assert.throws(
+      () => handle.createText({ font: latin, text: txt`${span(unloaded)`late`}` }),
+      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_FORMAT_NOT_LOADED',
+    );
+
+    assert.throws(() => createFontStack(latin, icons, latin), {
+      name: 'TypeError',
+      message: /same font more than once/,
+    });
+    assert.throws(
+      () => handle.createText({ font: createFontStack(latin, latinFont), text: 'duplicate' }),
+      (error) =>
+        error instanceof GlyphInputError &&
+        error.path.join('.') === 'font' &&
+        /same font more than once on this handle/.test(error.message),
+      'a face and a Font loaded from it are one font',
+    );
+    assert.throws(
+      () => handle.createText({ font: latin, text: txt`${span(createFontStack(latinFont, latin))`twice`}` }),
+      (error) => error instanceof GlyphInputError && error.path.join('.') === 'text.spans.0.font',
+    );
+
+    const forged = Object.freeze({ family: 'Forged', format: msdf, face: undefined, load: () => undefined });
+    assert.throws(() => createFontStack(latin, forged), { name: 'TypeError', message: /not created by this package/ });
+
+    const stale = glyph.fontFace(new Blob([multiFormatBytes], { type: 'model/gltf-binary' }), { format: msdf });
+    await stale.load();
+    const staleStack = createFontStack(stale, icons);
+    stale.dispose();
+    assert.throws(() => createFontStack(stale), { name: 'TypeError', message: /has been disposed/ });
+    assert.throws(
+      () => handle.createText({ font: staleStack, text: 'stale' }),
+      (error) =>
+        error instanceof GlyphInputError && error.path.join('.') === 'font' && /has been disposed/.test(error.message),
+    );
+    assert.equal(variantLeases(handle, icons), before);
+
+    const text = handle.createText({ font: latin, text: 'kept' });
+    const kept = text.font;
+    assert.throws(
+      () => text.set({ font: staleStack }),
+      (error) => error instanceof GlyphInputError && error.path.join('.') === 'font',
+    );
+    assert.equal(text.font, kept, 'a refused font keeps the text and its lease');
+    assert.equal(kept.disposed, false);
+    text.dispose();
+  } finally {
+    latinFont?.dispose();
+    unloaded.dispose();
+    latin.dispose();
+    icons.dispose();
+    handle.dispose();
   }
 });

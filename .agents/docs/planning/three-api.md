@@ -765,7 +765,7 @@ which the context does not expose separately. Raw TypeGPU hosts pass their own c
 ## Mix fallback raster formats
 
 `createFontStack()` accepts already loaded immutable `Font` values in fallback order, including Fonts returned by the
-React raster hooks. The stack carries resource and raster identity, so the user-facing Text API does not repeat a format
+React raster hooks, and FontFace selections, whose Fonts each text leases from its handle when it binds. The stack carries resource and raster identity, so the user-facing Text API does not repeat a format
 selector. Rust resolves missing glyphs and the command buffer partitions the selected glyphs by the capabilities and
 resources declared by the active Three Codec.
 

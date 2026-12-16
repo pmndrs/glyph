@@ -1574,6 +1574,18 @@ Codec programs. A grapheme moves to the next font of the stack whole when any gl
 prepended mark's digit or any other Extend or Prepend code point that HarfRust reports as a cluster of its own stays in
 its base's font.
 
+A stack member, like a `span()` font, may also be a font face selection, and a stack may mix faces with Fonts. A stack
+naming a face is authenticated separately from a Font-only stack and stays runtime-neutral: each text resolves it when it
+binds (construction or an update naming it) through a per-text lease set (`src/config/font-face-leases.ts`), which
+acquires each face's Font from that text's handle, rebuilds an internal Font-only stack from the leases, and checks that
+no two members resolve to the same font variant. The text holds a lease while its font or one of its spans still names
+the input, releases it on a font or text change and on dispose, and never disposes the face. A face not loaded on the
+handle throws `GlyphFontError`; a duplicate, a disposed face or a forged member throws `GlyphInputError` at the `font` or
+`text.spans.N.font` path, and the text keeps its previous state and leases. Three `text.font` reads back the resolved
+Font stack, as it does for a single face; TypeGPU and PixiJS 3D read back the input. React, Vue and PixiJS 3D React
+collect the faces a stack or span names and load each before binding ([decision](../planning/decisions/font-face-members-in-font-stacks.md): why the
+stack type was widened instead of adding `handle.font()`).
+
 This permits an MSDF or Bitmap prose font to fall back to a Slug emoji font while keeping third-party renderers safe: an
 unregistered raster format fails at the Codec boundary instead of producing an unsupported draw.
 A public compiled-Wasm integration loads Bitmap Inter plus Slug Font Awesome, shapes one paragraph through that ordered

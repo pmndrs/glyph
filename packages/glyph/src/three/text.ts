@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu';
 
 import { type FormattedText, type ParagraphSpan, type TextInput } from '../formatted-text.js';
 import type { Font } from '../font.js';
-import { isFontFaceSelection, resolveFontFace, type FontFaceSelection, type FontFaceRasterOf } from '../font-face.js';
+import { resolveFontFace, type FontFaceSelection, type FontFaceRasterOf } from '../font-face.js';
 import { createGlyphPlacements, type GlyphPlacements } from '../glyph-placement.js';
 import {
   replaceInText,
@@ -24,7 +24,13 @@ import {
   type GlyphLayoutInspection,
   type ParagraphLayoutSummary,
 } from '../layout.js';
-import { immutableFontSelectionFonts, type FontSelection } from '../loaded-font.js';
+import {
+  immutableFontSelectionFonts,
+  type FontFaceSelectionInput,
+  type FontSelection,
+  type FontSelectionInput,
+} from '../loaded-font.js';
+import { TextFontFaceLeases } from '../config/font-face-leases.js';
 import { GlyphFontError } from '../loader.js';
 import { configuredTextInspection, prepareGlyphFrame, publishGlyphFrame } from '../glyph.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
@@ -91,8 +97,9 @@ export type TextSpan<Format extends RasterFormatMetadata> = Omit<ParagraphSpan<F
   Readonly<{ font?: FontSelection<Format>; material?: ThreeTextMaterial }>;
 
 // Three orders paint by the scene graph and `renderOrder`; the core paragraph `order` is derived from traversal.
+// A FontFace selection in the font, alone or in a stack, resolves to a Font from this handle when the text binds.
 type TextBaseProperties<Format extends RasterFormatMetadata> = Omit<ParagraphBaseProperties<Format>, 'font' | 'order'> &
-  Readonly<{ font: FontSelection<Format> }>;
+  Readonly<{ font: FontSelectionInput<Format> }>;
 
 type TextContentProperties<Format extends RasterFormatMetadata> = Readonly<{ text: TextInput<Format> }>;
 
@@ -106,8 +113,15 @@ export type StandaloneTextProperties<Format extends RasterFormatMetadata> = Text
   Readonly<{ pixelSnapping?: boolean }>;
 
 /** Partial desired-state replacement accepted by {@link Text.set}; explicit undefined clears material or flow. */
-export type TextUpdate<Format extends RasterFormatMetadata> = Partial<Omit<TextBaseProperties<Format>, 'flow'>> &
-  Readonly<{ text?: TextInput<Format>; material?: ThreeTextMaterial | undefined; flow?: TextFlow | undefined }>;
+export type TextUpdate<Format extends RasterFormatMetadata> = Partial<
+  Omit<TextBaseProperties<Format>, 'flow' | 'font'>
+> &
+  Readonly<{
+    font?: FontFaceSelectionInput<Format>;
+    text?: TextInput<Format>;
+    material?: ThreeTextMaterial | undefined;
+    flow?: TextFlow | undefined;
+  }>;
 
 /** Publication controls owned by every anonymous or named Three root. */
 export interface ThreeRootOptions {
@@ -525,22 +539,12 @@ export class ThreeRootHost {
   ): Text<Format> {
     this.#assertActive();
     this.assertMutationAllowed();
-    const selection = this.#resolveFontSelection(properties.font);
-    if (!isFontFaceSelection(selection)) {
-      return new Text(threeTextConstructionToken, properties as StandaloneTextProperties<Format>, [], this);
-    }
-    const font = this.#fonts.acquire(selection);
-    try {
-      return new Text(
-        threeTextConstructionToken,
-        { ...properties, font } as StandaloneTextProperties<Format>,
-        [font],
-        this,
-      );
-    } catch (error) {
-      font.dispose();
-      throw error;
-    }
+    const font = this.#resolveFontSelection(properties.font);
+    return new Text(
+      threeTextConstructionToken,
+      (font === properties.font ? properties : { ...properties, font }) as StandaloneTextProperties<Format>,
+      this,
+    );
   }
 
   createTextGroup(options: TextGroupOptions = {}): TextGroup {
@@ -595,6 +599,11 @@ export class ThreeRootHost {
   /** @internal Renderer resources shared by detached copies from this handle. */
   get rendererResources(): ThreeRendererResources {
     return this.#resources;
+  }
+
+  /** @internal The handle's FontFace store, from which a text leases the Font of each face it names. */
+  get fonts(): import('../config/glyph.js').GlyphHandleFonts {
+    return this.#fonts;
   }
 
   /** @internal Acquire one mounted immutable Font from this handle's loaded FontFace cache. */
@@ -1354,8 +1363,8 @@ export class ThreeRootHost {
   }
 
   #resolveFontSelection(
-    selection: FontSelection<RasterFormatMetadata> | FontFaceSelection | string,
-  ): FontSelection<RasterFormatMetadata> | FontFaceSelection {
+    selection: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection | string,
+  ): FontSelectionInput<RasterFormatMetadata> | FontFaceSelection {
     if (typeof selection !== 'string') return selection;
     const face = resolveFontFace(selection);
     if (face === undefined) {
@@ -1394,7 +1403,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     };
   }
 
-  readonly #ownedFonts: readonly Font<RasterFormatMetadata>[];
+  /** Fonts leased from the root's handle for the FontFace selections this text names. */
+  readonly #faces: TextFontFaceLeases;
   readonly #boundingBox = new THREE.Box3();
   #desired: DesiredTextState<Format>;
   readonly #pixelSnapping: boolean;
@@ -1436,12 +1446,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   }
 
   /** Ordinary applications construct Text through `handle.createText()`. */
-  constructor(
-    token: typeof threeTextConstructionToken,
-    properties: StandaloneTextProperties<Format>,
-    ownedFonts: readonly Font<RasterFormatMetadata>[],
-    root: object,
-  ) {
+  constructor(token: typeof threeTextConstructionToken, properties: StandaloneTextProperties<Format>, root: object) {
     super();
     if (token !== threeTextConstructionToken) {
       throw new TypeError('Three Text must be created with handle.createText() or an R3F Text component');
@@ -1453,13 +1458,21 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     }
     host.assertMutationAllowed();
     assertNoRawSpans(properties, 'Text properties');
-    const desired = validatingInput([], () => normalizeDesired(properties));
-    validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
-    this.#ownedFonts = ownedFonts;
-    this.#desired = desired;
-    this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
-    this.#root = host;
-    host.register(this);
+    const faces = new TextFontFaceLeases(host.fonts);
+    try {
+      const desired = validatingInput([], () =>
+        normalizeDesired(resolveFontFaces(faces, properties) as ResolvedTextProperties<Format>),
+      );
+      validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
+      this.#faces = faces;
+      this.#desired = desired;
+      this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
+      this.#root = host;
+      host.register(this);
+    } catch (error) {
+      faces.dispose();
+      throw error;
+    }
   }
 
   get textGroup(): TextGroup | undefined {
@@ -1484,10 +1497,11 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   get boundingBox(): THREE.Box3 {
     return this.computeBoundingBox();
   }
+  /** The Font, or stack of Fonts, this text binds: a FontFace it was given reads back as the Font leased for it. */
   get font(): FontSelection<Format> {
     return this.#desired.font;
   }
-  set font(value: FontSelection<Format>) {
+  set font(value: FontFaceSelectionInput<Format>) {
     this.set({ font: value });
   }
   /** The text exactly as it was assigned. A lone surrogate in it is drawn as U+FFFD. */
@@ -1556,6 +1570,19 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       throw new TypeError('Text update must be an object');
     }
     assertNoRawSpans(update, 'Text update');
+    try {
+      return this.#applyResolvedUpdate(resolveFontFaces(this.#faces, update), update, preserveExplicitPublication);
+    } finally {
+      // A lease outlives the update only while the text still names its Font, whether the update applied or not.
+      this.#faces.retain(this.#desired.font, this.#desired.spans);
+    }
+  }
+
+  #applyResolvedUpdate(
+    update: TextUpdate<Format>,
+    authored: TextUpdate<Format>,
+    preserveExplicitPublication: boolean,
+  ): boolean {
     const updateKeys = Reflect.ownKeys(update);
     if (updateKeys.length === 0) return false;
     if (
@@ -1571,12 +1598,15 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     const next =
       updateKeys.length === 1 && updateKeys[0] === 'text' && typeof update.text === 'string'
         ? replaceDesiredString(this.#desired, update.text)
-        : normalizeDesired({ ...this.#desired, ...replacedContent(update) } as TextProperties<Format>, this.#desired);
+        : normalizeDesired(
+            { ...this.#desired, ...replacedContent(update) } as ResolvedTextProperties<Format>,
+            this.#desired,
+          );
     if (next.text !== this.#desired.text) {
       validatingInput(['text'], () => this.#root.services.assertTextUnits(next.text));
     }
     if (
-      (!preserveExplicitPublication || (!Object.hasOwn(update, 'font') && !Object.hasOwn(update, 'material'))) &&
+      (!preserveExplicitPublication || (!Object.hasOwn(authored, 'font') && !Object.hasOwn(authored, 'material'))) &&
       sameDesiredTextState(this.#desired, next)
     ) {
       return false;
@@ -1814,7 +1844,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     if (this.#disposed) return;
     this.#root.unregister(this);
     this.#disposed = true;
-    for (const font of this.#ownedFonts) font.dispose();
+    this.#faces.dispose();
   }
 
   #markCommitted(revision: number): void {
@@ -2778,6 +2808,28 @@ class ThreeMaterialBindingCache {
   }
 }
 
+/**
+ * Resolves the FontFace selections a text's properties or update name, alone, in a stack, or in a span, to Fonts
+ * leased from the text's handle. Properties that name none are returned as given.
+ */
+function resolveFontFaces<Properties extends { readonly font?: unknown; readonly text?: unknown }>(
+  faces: TextFontFaceLeases,
+  properties: Properties,
+): Properties {
+  let resolved = properties;
+  const font = properties.font as FontFaceSelectionInput<RasterFormatMetadata> | undefined;
+  if (font !== undefined) {
+    const next = faces.font(font);
+    if (next !== font) resolved = { ...resolved, font: next };
+  }
+  const text = properties.text;
+  if (typeof text === 'object' && text !== null) {
+    const next = faces.text(text as FormattedText<RasterFormatMetadata>);
+    if (next !== text) resolved = { ...resolved, text: next };
+  }
+  return resolved;
+}
+
 function createMaterialBindingVariants(): ThreeMaterialBindingVariants {
   return {
     default: new Map(),
@@ -2785,8 +2837,12 @@ function createMaterialBindingVariants(): ThreeMaterialBindingVariants {
   };
 }
 
+/** Text properties once every FontFace they name is resolved to a Font from the text's handle. */
+type ResolvedTextProperties<Format extends RasterFormatMetadata> = Omit<TextProperties<Format>, 'font'> &
+  Readonly<{ font: FontSelection<Format> }>;
+
 function normalizeDesired<Format extends RasterFormatMetadata>(
-  properties: TextProperties<Format>,
+  properties: ResolvedTextProperties<Format>,
   previous?: DesiredTextState<Format>,
 ): DesiredTextState<Format> {
   if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {

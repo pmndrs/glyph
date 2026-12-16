@@ -35,7 +35,8 @@ import type { Font } from './font.js';
 import type { ParagraphLayoutSummary } from './layout.js';
 import { glyph } from './glyph.js';
 import { GlyphFontError } from './loader.js';
-import { type FontSelection, type FontStack } from './loaded-font.js';
+import { type FontSelectionInput, type FontStack } from './loaded-font.js';
+import { namedFontFaces } from './config/font-face-leases.js';
 import { assertPropertyList, mergePropertyList } from './property-list.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
@@ -90,7 +91,7 @@ export type R3fTextChild<Technique extends RasterFormatMetadata> =
   | readonly R3fTextChild<Technique>[];
 
 type R3fFontSelection<Technique extends RasterFormatMetadata> =
-  | FontSelection<Technique>
+  | FontSelectionInput<Technique>
   | FontFaceSelection<FontFaceFormat<Technique> | undefined>
   | (RasterFormatMetadata extends Technique ? string : never);
 
@@ -98,7 +99,7 @@ type FontSelectionTechnique<Selection> = Selection extends string
   ? RasterFormatMetadata
   : Selection extends Font<infer Technique>
     ? Technique
-    : Selection extends FontStack<infer Technique>
+    : Selection extends FontStack<infer Technique, Font<RasterFormatMetadata> | FontFaceSelection>
       ? Technique
       : Selection extends FontFaceSelection
         ? FontFaceRasterOf<Selection>
@@ -138,7 +139,7 @@ export type R3fTextGroupProps = Object3DProps &
   };
 
 type PendingTextSpan = Omit<ThreeTextSpanRecord<RasterFormatMetadata>, 'font'> &
-  Readonly<{ font?: FontSelection<RasterFormatMetadata> | FontFaceSelection }>;
+  Readonly<{ font?: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection }>;
 
 interface PendingFlattenedText {
   readonly text: string;
@@ -146,9 +147,13 @@ interface PendingFlattenedText {
   readonly fontFaces: readonly FontFaceSelection[];
 }
 
+/** A span whose font may still be a stack naming FontFaces; the Three Text leases their Fonts when it binds. */
+type BoundTextSpan<Technique extends RasterFormatMetadata> = Omit<ThreeTextSpanRecord<Technique>, 'font'> &
+  Readonly<{ font?: FontSelectionInput<Technique> }>;
+
 interface FlattenedText<Technique extends RasterFormatMetadata> {
   readonly text: string;
-  readonly spans: readonly ThreeTextSpanRecord<Technique>[];
+  readonly spans: readonly BoundTextSpan<Technique>[];
 }
 
 interface InlineProperties<Technique extends RasterFormatMetadata> {
@@ -158,7 +163,7 @@ interface InlineProperties<Technique extends RasterFormatMetadata> {
 }
 
 type DesiredR3fTextProperties<Technique extends RasterFormatMetadata> = Partial<StandaloneTextProperties<Technique>> & {
-  readonly font: FontSelection<Technique>;
+  readonly font: FontSelectionInput<Technique>;
   readonly text: TextInput<Technique>;
 };
 
@@ -619,7 +624,7 @@ function ResolvedTextObject({
   ...renderedProperties
 }: {
   readonly properties: Omit<R3fTextProps<RasterFormatMetadata>, 'ref'>;
-  readonly selected: FontSelection<RasterFormatMetadata> | FontFaceSelection;
+  readonly selected: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection;
   readonly flattened: PendingFlattenedText;
   readonly fontFaces: readonly FontFaceSelection[];
   readonly handle: ThreeHandle;
@@ -648,7 +653,7 @@ function ResolvedTextObject({
 function resolveReactTextFont(
   selection: R3fFontSelection<RasterFormatMetadata> | undefined,
   context: GlyphReactContext,
-): FontSelection<RasterFormatMetadata> | FontFaceSelection {
+): FontSelectionInput<RasterFormatMetadata> | FontFaceSelection {
   if (selection === undefined) throw new TypeError('an outer R3F Text requires a font');
   if (typeof selection !== 'string') return selection;
   const face = context.fontFaces.get(selection) ?? resolveFontFace(selection);
@@ -659,12 +664,12 @@ function resolveReactTextFont(
 }
 
 function collectTextFontFaces(
-  selected: FontSelection<RasterFormatMetadata> | FontFaceSelection,
+  selected: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection,
   nested: readonly FontFaceSelection[],
 ): readonly FontFaceSelection[] {
-  return internFontFaceSelections(
-    !isFontFaceSelection(selected) || nested.includes(selected) ? nested : [selected, ...nested],
-  );
+  // A face in a stack is loaded here like any other; the Three Text leases its Font when it binds the stack.
+  const outer = namedFontFaces(selected).filter((face) => !nested.includes(face));
+  return internFontFaceSelections(outer.length === 0 ? nested : [...outer, ...nested]);
 }
 
 interface FontFaceSelectionListNode {
@@ -693,9 +698,9 @@ function internFontFaceSelections(selections: readonly FontFaceSelection[]): rea
 }
 
 function loadedTextFont(
-  selection: FontSelection<RasterFormatMetadata> | FontFaceSelection,
+  selection: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection,
   loaded: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>,
-): FontSelection<RasterFormatMetadata> {
+): FontSelectionInput<RasterFormatMetadata> {
   return isFontFaceSelection(selection) ? loaded.get(selection)! : selection;
 }
 
@@ -703,7 +708,7 @@ function bindFlattenedTextFonts(
   flattened: PendingFlattenedText,
   loaded: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>,
 ): FlattenedText<RasterFormatMetadata> {
-  const spans = flattened.spans.map((span): ThreeTextSpanRecord<RasterFormatMetadata> => {
+  const spans = flattened.spans.map((span): BoundTextSpan<RasterFormatMetadata> => {
     const { font, ...properties } = span;
     return Object.freeze({ ...properties, ...(font === undefined ? {} : { font: loadedTextFont(font, loaded) }) });
   });
@@ -715,7 +720,7 @@ function bindFlattenedTextFonts(
 
 function bindDesiredFont(
   desired: DesiredR3fTextInput<RasterFormatMetadata>,
-  font: FontSelection<RasterFormatMetadata>,
+  font: FontSelectionInput<RasterFormatMetadata>,
 ): DesiredR3fTextProperties<RasterFormatMetadata> {
   return Object.freeze({ ...desired, font });
 }
@@ -734,8 +739,8 @@ function TextObject({
   readonly store: ObjectStore<ThreeText<RasterFormatMetadata>>;
 }): ReactElement {
   const [constructorArguments] = useState<
-    [typeof threeTextConstructionToken, StandaloneTextProperties<RasterFormatMetadata>, readonly [], ThreeRootHost]
-  >(() => [threeTextConstructionToken, desired, [], threeRootHost(root)]);
+    [typeof threeTextConstructionToken, StandaloneTextProperties<RasterFormatMetadata>, ThreeRootHost]
+  >(() => [threeTextConstructionToken, desired, threeRootHost(root)]);
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const invalidate = useThree((state) => state.invalidate);
   const frameStore = useStore();
@@ -1251,14 +1256,14 @@ function flattenText(
   const pendingInlineProperties = (
     properties: InlineProperties<RasterFormatMetadata>,
   ): Readonly<{
-    font?: FontSelection<RasterFormatMetadata> | FontFaceSelection;
+    font?: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection;
     style?: TextStyle;
     material?: ThreeTextMaterial;
   }> => {
     const { font, ...rest } = properties;
     if (font === undefined) return rest;
     const resolved = resolveReactTextFont(font, context);
-    if (isFontFaceSelection(resolved) && !fontFaces.includes(resolved)) fontFaces.push(resolved);
+    for (const face of namedFontFaces(resolved)) if (!fontFaces.includes(face)) fontFaces.push(face);
     return { ...rest, font: resolved };
   };
 

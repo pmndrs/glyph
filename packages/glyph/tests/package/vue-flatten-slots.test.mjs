@@ -11,7 +11,7 @@ const fontFaceSelection = { face: { disposed: false }, format: 'msdf' };
 const options = {
   isText: (type) => type === TextComponent,
   resolveFont: (selection) => (selection === 'Inter' ? fontFaceSelection : selection),
-  isFontFaceSelection: (value) => value === fontFaceSelection,
+  namedFontFaces: (value) => (value === fontFaceSelection ? [value] : []),
 };
 
 test('fragments and nested arrays flatten while comments are skipped', () => {

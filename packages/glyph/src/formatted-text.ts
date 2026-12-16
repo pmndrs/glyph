@@ -1,5 +1,14 @@
 import { statedProperties } from './internal/span-cascade.js';
-import { isImmutableFontSelection, type FontSelection } from './loaded-font.js';
+import { isFontFaceSelection, type FontFaceSelection } from './font-face.js';
+import type { Font } from './font.js';
+import {
+  isFontFaceStack,
+  isImmutableFontSelection,
+  type FontFaceSelectionInput,
+  type FontSelection,
+  type FontSelectionInputRaster,
+  type FontStack,
+} from './loaded-font.js';
 import { assertTextStyleFeatureRanges, type TextStyle } from './text-properties.js';
 import { reuseOrCreateTextStyleSnapshot } from './config/text-property.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
@@ -11,7 +20,11 @@ type StyledRange = Readonly<{ start: number; end: number; style?: TextStyle }>;
 export interface ParagraphSpan<Format extends RasterFormatMetadata> {
   readonly start: number;
   readonly end: number;
-  readonly font?: FontSelection<Format>;
+  /**
+   * A FontFace selection, alone or in a stack, resolves to a Font from the handle the text binds to. `span()` derives
+   * the span's format from the face, so the face member is not constrained by `Format` again here.
+   */
+  readonly font?: FontSelection<Format> | FontFaceSelection | FontStack<Format, Font<Format> | FontFaceSelection>;
   /** Text shaping and presentation overrides for this inline span. */
   readonly style?: TextStyle;
 }
@@ -59,7 +72,7 @@ export function inheritTextSpans<Span extends StyledRange>(spans: readonly Span[
 export type FormattedText<Format extends RasterFormatMetadata> = TextLiteral<Format> | TextLiteral<never>;
 export type TextInput<Format extends RasterFormatMetadata> = string | FormattedText<Format>;
 export type SpanStyle = Readonly<TextStyle>;
-export type SpanFormat<Format extends RasterFormatMetadata> = FontSelection<Format> | SpanStyle;
+export type SpanFormat<Format extends RasterFormatMetadata> = FontFaceSelectionInput<Format> | SpanStyle;
 
 type TextTemplateValue<Format extends RasterFormatMetadata> =
   | string
@@ -118,8 +131,17 @@ export function span<Format extends RasterFormatMetadata>(
   font: FontSelection<Format>,
   ...formats: readonly SpanFormat<NoInfer<Format>>[]
 ): SpanTag<Format>;
+/** A FontFace selection, or a stack naming one, resolves to a Font from the handle the text binds to. */
+export function span<
+  const Selection extends
+    | FontFaceSelection
+    | FontStack<RasterFormatMetadata, Font<RasterFormatMetadata> | FontFaceSelection>,
+>(
+  font: Selection,
+  ...formats: readonly SpanFormat<NoInfer<FontSelectionInputRaster<Selection>>>[]
+): SpanTag<FontSelectionInputRaster<Selection>>;
 export function span<Format extends RasterFormatMetadata>(
-  first: FontSelection<Format> | SpanStyle,
+  first: FontFaceSelectionInput<Format> | SpanStyle,
   ...rest: readonly SpanFormat<Format>[]
 ): SpanTag<Format> | UnboundSpanTag {
   const properties = normalizeFormats([first, ...rest]);
@@ -171,9 +193,9 @@ function offsetSpan<Format extends RasterFormatMetadata>(
 }
 
 function normalizeFormats<Format extends RasterFormatMetadata>(
-  formats: readonly (FontSelection<Format> | SpanStyle)[],
+  formats: readonly (FontFaceSelectionInput<Format> | SpanStyle)[],
 ): Omit<ParagraphSpan<Format>, 'start' | 'end'> {
-  let font: FontSelection<Format> | undefined;
+  let font: FontFaceSelectionInput<Format> | undefined;
   let style: TextStyle | undefined;
   // A span states only what it changes. A group the format does not touch stays
   // absent so the cascade inherits it, instead of arriving as an empty object
@@ -193,7 +215,7 @@ function normalizeFormats<Format extends RasterFormatMetadata>(
 }
 
 function isFontSelection<Format extends RasterFormatMetadata>(
-  value: FontSelection<Format> | SpanStyle,
-): value is FontSelection<Format> {
-  return isImmutableFontSelection(value);
+  value: FontFaceSelectionInput<Format> | SpanStyle,
+): value is FontFaceSelectionInput<Format> {
+  return isImmutableFontSelection(value) || isFontFaceSelection(value) || isFontFaceStack(value);
 }

@@ -1,6 +1,15 @@
 import { h, type ShallowRef } from 'vue';
 
-import { bitmap, glyph, msdf, slug, type Font, type FontStack, type GlyphFontError } from '@pmndrs/glyph';
+import {
+  bitmap,
+  createFontStack,
+  glyph,
+  msdf,
+  slug,
+  type Font,
+  type FontStack,
+  type GlyphFontError,
+} from '@pmndrs/glyph';
 import * as VueApi from '@pmndrs/glyph/vue';
 import { GlyphProvider, Text, TextGroup, clearFont, preloadFont, useFont } from '@pmndrs/glyph/vue';
 import type { UseFontResult, VueTextProps } from '@pmndrs/glyph/vue';
@@ -28,6 +37,14 @@ const label = h(Text, { font: bitmapFont, material, pixelSnapping: true, positio
 const labels = h(TextGroup, { material, pixelSnapping: true, renderOrder: 2 }, () => label);
 const selected = h(Text, { font: selectedStack }, () => 'Selected at runtime');
 const selectedFace = h(Text, { font: msdfFace.msdf }, () => h(Text, { font: msdfFace.msdf }, () => 'Nested selection'));
+// Issue 15: the same face stack plain Three builds, with no composable.
+const iconFace = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });
+const faceStack = createFontStack(msdfFace, iconFace);
+const stacked = h(Text, { font: faceStack }, () => [
+  'Hello ',
+  h(Text, { font: createFontStack(iconFace, msdfFace) }, () => 'icons'),
+]);
+void stacked;
 const provided = h(GlyphProvider, { handle: three }, () => labels);
 const aliased = h(GlyphProvider, { handle: three, fontFaces: { Inter: msdfFace } }, () =>
   h(Text, { font: 'Inter' }, () => 'Existing declaration alias'),

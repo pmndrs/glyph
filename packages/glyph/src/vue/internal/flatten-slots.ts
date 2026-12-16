@@ -2,18 +2,18 @@ import { Comment, Fragment, Text as TextVNode, isVNode, type VNode, type VNodeAr
 
 import type { FontFaceSelection } from '../../font-face.js';
 import { ownTextSpans } from '../../formatted-text.js';
-import type { FontSelection } from '../../loaded-font.js';
+import type { FontSelectionInput } from '../../loaded-font.js';
 import type { PropertyList, TextStyle } from '../../text-properties.js';
 import type { RasterFormatMetadata } from '../../config/raster-format.js';
 import type { ThreeTextMaterial } from '../../three/material.js';
 import { snapshotReactivePropertyList } from './property-snapshot.js';
 
-export type VueFontSelectionInput = FontSelection<RasterFormatMetadata> | FontFaceSelection | string;
+export type VueFontSelectionInput = FontSelectionInput<RasterFormatMetadata> | FontFaceSelection | string;
 
 export interface PendingVueTextSpan {
   readonly start: number;
   readonly end: number;
-  readonly font?: FontSelection<RasterFormatMetadata> | FontFaceSelection;
+  readonly font?: FontSelectionInput<RasterFormatMetadata> | FontFaceSelection;
   readonly style?: TextStyle;
   readonly material?: ThreeTextMaterial;
 }
@@ -26,8 +26,11 @@ export interface PendingFlattenedVueText {
 
 export interface FlattenVueTextOptions {
   readonly isText: (type: unknown) => boolean;
-  readonly resolveFont: (selection: VueFontSelectionInput) => FontSelection<RasterFormatMetadata> | FontFaceSelection;
-  readonly isFontFaceSelection: (value: unknown) => value is FontFaceSelection;
+  readonly resolveFont: (
+    selection: VueFontSelectionInput,
+  ) => FontSelectionInput<RasterFormatMetadata> | FontFaceSelection;
+  /** The faces a font names, alone or in a stack; each one is loaded before the text binds it. */
+  readonly namedFontFaces: (value: unknown) => readonly FontFaceSelection[];
 }
 
 /** Resolved inline run properties after inheritance; `style` is one merged record. */
@@ -99,7 +102,7 @@ export function flattenVueText(
     const { font, ...rest } = properties;
     if (font === undefined) return rest;
     const resolved = options.resolveFont(font);
-    if (options.isFontFaceSelection(resolved) && !fontFaces.includes(resolved)) fontFaces.push(resolved);
+    for (const face of options.namedFontFaces(resolved)) if (!fontFaces.includes(face)) fontFaces.push(face);
     return { ...rest, font: resolved };
   };
 

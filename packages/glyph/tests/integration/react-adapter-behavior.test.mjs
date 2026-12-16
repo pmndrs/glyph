@@ -75,7 +75,7 @@ async function mountReactAdapter(initial) {
   };
 }
 
-adapterBehavior('React', mountReactAdapter);
+adapterBehavior('React', mountReactAdapter, (props, children) => createElement(Text, props, children));
 
 test('React does not let a mutated nested span swallow a fresh update', async () => {
   const font = await adapterFont();

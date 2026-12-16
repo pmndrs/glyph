@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { bitmap, glyph } from '@pmndrs/glyph';
+import { gunzipSync } from 'node:zlib';
+import { bitmap, createFontStack, glyph, slug } from '@pmndrs/glyph';
 import { defineTextMaterial } from '@pmndrs/glyph/three';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
+const iconSlugUrl = new URL(
+  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz',
+  import.meta.url,
+);
 
 export async function adapterFont({ pending = false } = {}) {
   const bytes = await readFile(fontUrl);
@@ -23,9 +28,19 @@ export async function adapterFont({ pending = false } = {}) {
   return { face, release: () => gate.resolve(), dispose: () => face.dispose() };
 }
 
+/** A loaded Slug icon face, for a fallback stack with the Bitmap Latin face. */
+export async function adapterIconFont() {
+  const face = glyph.fontFace(new Blob([gunzipSync(await readFile(iconSlugUrl))], { type: 'model/gltf-binary' }), {
+    format: slug,
+  });
+  await face.load();
+  return { face, dispose: () => face.dispose() };
+}
+
 // Both adapters run exactly these assertions through their real framework renderer.
 // The host only translates props, flushes the framework, and observes frame requests.
-export function adapterBehavior(name, mount) {
+/** `inline(props, children)` builds one nested Text element in the adapter's framework. */
+export function adapterBehavior(name, mount, inline) {
   test(`${name}: group material changes request an on-demand frame`, async () => {
     const font = await adapterFont();
     const first = defineTextMaterial((context) => context.createDefaultMaterial());
@@ -175,6 +190,71 @@ export function adapterBehavior(name, mount) {
       pending.dispose();
     }
     assert.equal(object.disposed, true);
+  });
+
+  test(`${name}: a font stack of FontFace selections loads each face and the text leases their Fonts`, async () => {
+    const latin = await adapterFont({ pending: true });
+    const icons = await adapterIconFont();
+    const stack = createFontStack(latin.face, icons.face);
+    const host = await mount({ font: stack, text: 'Hello \uf0ac' });
+    let object;
+    try {
+      assert.equal(host.text?.text, undefined, 'the text waits for every face in its stack');
+      latin.release();
+      await host.settle(latin.face.load());
+      object = host.text;
+      assert.equal(object.text, 'Hello \uf0ac');
+      const leased = object.font.fonts;
+      assert.deepEqual(
+        leased.map((font) => font.raster),
+        [bitmap, slug],
+      );
+      assert.equal(new Set(object.glyphs().glyphFontSlots.subarray(0, object.glyphs().glyphCount)).size, 2);
+
+      await host.update({ font: stack, text: 'Hello again \uf0ac' });
+      assert.equal(object.font.fonts, leased, 'a re-render naming the same stack keeps its leases');
+      await host.update({ font: latin.face, text: 'Hello' });
+      assert.ok(
+        leased.every((font) => font.disposed),
+        'a font change releases the leases the stack took',
+      );
+      await host.update({ font: stack, text: 'Hello \uf0ac' });
+      const relet = object.font.fonts;
+      await host.unmount();
+      assert.ok(
+        relet.every((font) => font.disposed),
+        'unmounting releases the stack leases',
+      );
+      assert.equal(icons.face.disposed, false, 'a text never disposes the faces it names');
+    } finally {
+      latin.release();
+      if (object?.disposed === false) await host.unmount();
+      latin.dispose();
+      icons.dispose();
+    }
+  });
+
+  test(`${name}: a nested Text takes a FontFace or a face stack as its span font`, async () => {
+    const latin = await adapterFont();
+    const icons = await adapterIconFont();
+    const host = await mount({ font: latin.face, text: ['plain ', inline({ font: icons.face }, '\uf0ac')] });
+    try {
+      const glyphs = host.text.glyphs();
+      assert.equal(new Set(glyphs.glyphFontSlots.subarray(0, glyphs.glyphCount)).size, 2);
+      await host.update({
+        font: latin.face,
+        text: ['plain ', inline({ font: createFontStack(icons.face, latin.face) }, '\uf0ac')],
+      });
+      const stacked = host.text.glyphs();
+      assert.deepEqual(
+        Array.from(stacked.glyphIds.subarray(0, stacked.glyphCount)),
+        Array.from(glyphs.glyphIds.subarray(0, glyphs.glyphCount)),
+      );
+    } finally {
+      await host.unmount();
+      latin.dispose();
+      icons.dispose();
+    }
   });
 
   test(`${name}: a re-render with an identical paragraph snapshot does not request a frame`, async () => {

@@ -1,6 +1,6 @@
 import { createElement, type ReactElement } from 'react';
 
-import { glyph, type Font, type FontStack, bitmap, msdf, slug } from '@pmndrs/glyph';
+import { createFontStack, glyph, type Font, type FontStack, bitmap, msdf, slug } from '@pmndrs/glyph';
 import * as ReactApi from '@pmndrs/glyph/react';
 import { GlyphProvider, Text, TextGroup, useFont, useBitmap, useMsdf, useSlug } from '@pmndrs/glyph/react';
 import type { R3fTextChild, R3fTextProps } from '@pmndrs/glyph/react';
@@ -32,6 +32,23 @@ Text({
   },
   children: 'Direct generic component inference',
 });
+// Issue 15: the same face stack plain Three builds, with no hook.
+const iconFace = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });
+const faceStack = createFontStack(msdfFace, iconFace);
+Text({
+  font: faceStack,
+  ref: (value) => {
+    value satisfies ThreeText<typeof msdf | typeof slug> | null;
+  },
+  children: 'Hello',
+});
+createElement(
+  Text,
+  { font: faceStack },
+  'Hello ',
+  createElement(Text, { font: createFontStack(iconFace, msdfFace) }, 'icons'),
+);
+createElement(Text, { font: createFontStack(msdfFace, slugFont) }, 'A face and a Font');
 const provided = createElement(GlyphProvider, { handle: three }, labels);
 const recoverable = createElement(
   GlyphProvider,

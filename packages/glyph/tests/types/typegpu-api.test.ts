@@ -51,7 +51,7 @@ msdfFragment
   .with(msdfAtlasSizeAccessor, d.vec2f(1024, 1024))
   .with(msdfPixelRangeAccessor, d.f32(4));
 
-import { glyph, span, txt, type BorrowedGlyph } from '@pmndrs/glyph';
+import { createFontStack, glyph, msdf, slug, span, txt, type BorrowedGlyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig, type TypeGpuHandle } from '@pmndrs/glyph/typegpu';
 import type { TgpuRoot, TgpuRenderPass } from 'typegpu';
 declare const root: TgpuRoot;
@@ -83,6 +83,18 @@ void text.onError;
 // @ts-expect-error Nor a construction option for one.
 handle.createText({ font, text: 'Hello', onError: () => undefined });
 handle('overlay').draw(pass, { width: 640, height: 320 });
+// Issue 15: a font stack of FontFace selections, typed by its raster union.
+const latinFace = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
+const iconFace = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });
+const stacked = handle.createText({ font: createFontStack(latinFace, iconFace), text: 'Hello' });
+stacked satisfies import('@pmndrs/glyph/typegpu').TypeGpuText<
+  import('@pmndrs/glyph').FontStack<typeof msdf | typeof slug, typeof latinFace | typeof iconFace>
+>;
+stacked.update({ text: txt`Hello ${span(createFontStack(iconFace, latinFace))`icons first`}` });
+stacked.update({ font: createFontStack(iconFace, latinFace) });
+handle.createText({ font: iconFace, text: txt`Hello ${span(iconFace, { color: '#ff0000' })`icons`}` });
+// @ts-expect-error A text's spans share its raster formats, whether they name Fonts or faces.
+handle.createText({ font: latinFace, text: txt`Hello ${span(iconFace)`icons`}` });
 text.update({ style: { decoration: { underline: true } } });
 // @ts-expect-error A shader function cannot be imported from the application integration.
 import { bitmapVertex as applicationShader } from '@pmndrs/glyph/typegpu';

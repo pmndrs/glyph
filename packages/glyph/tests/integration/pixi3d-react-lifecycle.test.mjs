@@ -5,7 +5,7 @@ import test, { after } from 'node:test';
 import { Component, StrictMode, Suspense, createElement, use } from 'react';
 
 import { Mesh3D } from '@pixi/3d';
-import { bitmap, glyph, msdf, span, txt } from '@pmndrs/glyph';
+import { bitmap, createFontStack, glyph, msdf, span, txt } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 
 import { mountPixi } from '../support/pixi-react-host.mjs';
@@ -277,6 +277,51 @@ test('a font that is still loading suspends the text it replaces a font on, and 
   } finally {
     await host.unmount();
     second.dispose();
+  }
+});
+
+test('a font stack or span naming faces suspends the text until every face has loaded', async () => {
+  const latin = await bitmapFace();
+  await latin.load();
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
+  const gated = (gate, bytes) =>
+    new (class extends Blob {
+      async arrayBuffer() {
+        await gate.promise;
+        return super.arrayBuffer();
+      }
+    })([bytes]);
+  const msdfBytes = await readFile(msdfFixture);
+  const fallback = glyph.fontFace(gated(gates[0], msdfBytes), { format: msdf });
+  const spanFace = glyph.fontFace(gated(gates[1], msdfBytes), { format: msdf });
+  const texts = collector();
+  const stack = createFontStack(latin, fallback);
+  const tree = (children) =>
+    provided(
+      createElement(Suspense, { fallback: null }, createElement(Text, { font: stack, ref: texts.ref }, children)),
+    );
+  const host = await mountPixi(tree('Ag'));
+  try {
+    assert.equal(texts.seen.length, 0, 'the text waits for the stack face it has not loaded');
+    gates[0].resolve();
+    await host.settle(fallback.load());
+    const text = texts.last();
+    assert.equal(text.font, stack);
+    assert.equal(new Set(text.glyphs().glyphFontSlots.subarray(0, text.glyphs().glyphCount)).size, 1);
+
+    await host.render(tree(txt`A${span(spanFace)`g`}`));
+    assert.equal(text.text, 'Ag', 'a span face still loading suspends the text before it is written');
+    gates[1].resolve();
+    await host.settle(spanFace.load());
+    assert.equal(texts.last(), text);
+    assert.equal(text.text.text, 'Ag');
+    assert.equal(text.disposed, false);
+  } finally {
+    for (const gate of gates) gate.resolve();
+    await host.unmount();
+    latin.dispose();
+    fallback.dispose();
+    spanFace.dispose();
   }
 });
 

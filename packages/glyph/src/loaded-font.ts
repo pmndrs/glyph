@@ -1,6 +1,13 @@
 import { DEV } from './internal/dev.js';
 
 import type { Font, FontMetrics, RegisteredFont } from './font.js';
+import {
+  assertFontFaceLive,
+  isFontFaceSelection,
+  type FontFaceFormat,
+  type FontFaceRasterOf,
+  type FontFaceSelection,
+} from './font-face.js';
 import type { RegisteredRaster, RasterKindOf } from './raster.js';
 import type { RasterDataOf, RasterFormatMetadata } from './config/raster-format.js';
 import type { CompiledRasterFont } from './config/raster.js';
@@ -16,8 +23,38 @@ import { CodecIdScope } from './internal/render-id.js';
 /** Portable application selection accepted by renderer-neutral text APIs. */
 export type FontSelection<Format extends RasterFormatMetadata> = Font<Format> | FontStack<Format, Font<Format>>;
 
-/** Ordered immutable fonts used for shaping fallback within one text instance. */
-export interface FontStack<Format extends RasterFormatMetadata, Member extends Font<Format> = Font<Format>> {
+/** A FontFace selection in a position whose raster format is `Format`. */
+type FontFaceMember<Format extends RasterFormatMetadata> = FontFaceSelection<FontFaceFormat<Format> | undefined>;
+
+/**
+ * A {@link FontSelection}, or a stack mixing Fonts and FontFace selections. Each FontFace resolves to a Font
+ * leased from the handle the text naming it binds to.
+ */
+export type FontSelectionInput<Format extends RasterFormatMetadata> =
+  | FontSelection<Format>
+  | FontStack<Format, Font<Format> | FontFaceMember<Format>>;
+
+/** {@link FontSelectionInput} or one FontFace selection: what a span and a text update accept. */
+export type FontFaceSelectionInput<Format extends RasterFormatMetadata> =
+  | FontSelectionInput<Format>
+  | FontFaceMember<Format>;
+
+/** The raster format a Font, FontFace selection, or stack of either draws with. */
+export type FontSelectionInputRaster<Selection> =
+  Selection extends FontStack<infer Format, Font<RasterFormatMetadata> | FontFaceSelection>
+    ? Format
+    : Selection extends Font<infer Format>
+      ? Format
+      : FontFaceRasterOf<Selection>;
+
+/**
+ * Ordered immutable fonts used for shaping fallback within one text instance. A member may be a FontFace selection,
+ * which resolves to a Font leased from the handle a text binds to.
+ */
+export interface FontStack<
+  Format extends RasterFormatMetadata,
+  Member extends Font<RasterFormatMetadata> | FontFaceSelection = Font<Format>,
+> {
   readonly fonts: readonly [Member, ...Member[]];
 }
 
@@ -46,11 +83,16 @@ interface ImmutableFontState {
 }
 
 const immutableFontStacks = new WeakSet<object>();
+/** Stacks naming at least one FontFace selection: authentic, but not bindable until a handle resolves them. */
+const fontFaceStacks = new WeakSet<object>();
 const immutableFontFinalizer = new FinalizationRegistry<ImmutableFontState>((state) => {
   disposeImmutableFontState(state);
 });
 
-/** Creates and authenticates an ordered, duplicate-free immutable font stack. */
+/**
+ * Creates and authenticates an ordered, duplicate-free font stack. A member may be a FontFace selection: a text that
+ * names the stack leases that face's Font from its own handle when it binds, so the face must be loaded by then.
+ */
 export function createFontStack<Primary extends Font<RasterFormatMetadata>>(
   primary: Primary,
 ): FontStack<Primary['raster'], Primary>;
@@ -63,21 +105,46 @@ export function createFontStack<
   ...fallback: Fallback
 ): FontStack<Primary['raster'] | Fallback[number]['raster'], Font<Primary['raster'] | Fallback[number]['raster']>>;
 
+export function createFontStack<
+  Primary extends Font<RasterFormatMetadata> | FontFaceSelection,
+  const Fallback extends readonly (Font<RasterFormatMetadata> | FontFaceSelection)[],
+>(
+  primary: Primary,
+  ...fallback: Fallback
+): FontStack<FontSelectionInputRaster<Primary | Fallback[number]>, Primary | Fallback[number]>;
+
 export function createFontStack(
-  primary: Font<RasterFormatMetadata>,
-  ...fallback: readonly Font<RasterFormatMetadata>[]
-): FontStack<RasterFormatMetadata, Font<RasterFormatMetadata>> {
-  const fonts: [Font<RasterFormatMetadata>, ...Font<RasterFormatMetadata>[]] = [primary, ...fallback];
-  assertImmutableFont(primary);
-  const unique = new Set<Font<RasterFormatMetadata>>([primary]);
-  for (const font of fallback) {
-    assertImmutableFont(font);
+  primary: Font<RasterFormatMetadata> | FontFaceSelection,
+  ...fallback: readonly (Font<RasterFormatMetadata> | FontFaceSelection)[]
+): FontStack<RasterFormatMetadata, Font<RasterFormatMetadata> | FontFaceSelection> {
+  const fonts: [Font<RasterFormatMetadata> | FontFaceSelection, ...(Font<RasterFormatMetadata> | FontFaceSelection)[]] =
+    [primary, ...fallback];
+  const unique = new Set<object>();
+  let faces = false;
+  for (const font of fonts) {
+    if (isFontFaceSelection(font)) faces = true;
+    else {
+      assertFontFaceLive(font);
+      assertImmutableFont(font);
+    }
     if (unique.has(font)) throw new TypeError('font stack cannot contain the same font more than once');
     unique.add(font);
   }
-  const stack: FontStack<RasterFormatMetadata> = Object.freeze({ fonts: Object.freeze(fonts) });
-  immutableFontStacks.add(stack);
+  const stack = Object.freeze({ fonts: Object.freeze(fonts) });
+  (faces ? fontFaceStacks : immutableFontStacks).add(stack);
   return stack;
+}
+
+/** @internal Whether a value is an authentic stack that names a FontFace selection, which a handle must resolve. */
+export function isFontFaceStack(
+  value: unknown,
+): value is FontStack<RasterFormatMetadata, Font<RasterFormatMetadata> | FontFaceSelection> {
+  return typeof value === 'object' && value !== null && fontFaceStacks.has(value);
+}
+
+/** @internal Whether a value is a package-created Font lease, live or disposed. */
+export function isImmutableFont(value: unknown): value is Font<RasterFormatMetadata> {
+  return value instanceof FontImpl;
 }
 
 /** @internal Authenticate one immutable stack and prove every member is live at this call. */
