@@ -27,19 +27,19 @@ export type FontSelection<Format extends RasterFormatMetadata> = Font<Format> | 
 type FontFaceMember<Format extends RasterFormatMetadata> = FontFaceSelection<FontFaceFormat<Format> | undefined>;
 
 /**
- * @internal A {@link FontSelection}, or a stack mixing Fonts and FontFace selections. Each FontFace resolves to a Font
+ * A {@link FontSelection}, or a stack mixing Fonts and FontFace selections. Each FontFace resolves to a Font
  * leased from the handle the text naming it binds to.
  */
 export type FontSelectionInput<Format extends RasterFormatMetadata> =
   | FontSelection<Format>
   | FontStack<Format, Font<Format> | FontFaceMember<Format>>;
 
-/** @internal {@link FontSelectionInput} or one FontFace selection: what a span and a text update accept. */
+/** {@link FontSelectionInput} or one FontFace selection: what a span and a text update accept. */
 export type FontFaceSelectionInput<Format extends RasterFormatMetadata> =
   | FontSelectionInput<Format>
   | FontFaceMember<Format>;
 
-/** @internal The raster format a Font, FontFace selection, or stack of either draws with. */
+/** The raster format a Font, FontFace selection, or stack of either draws with. */
 export type FontSelectionInputRaster<Selection> =
   Selection extends FontStack<infer Format, Font<RasterFormatMetadata> | FontFaceSelection>
     ? Format
