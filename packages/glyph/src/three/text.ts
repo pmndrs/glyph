@@ -200,6 +200,14 @@ interface TextReconciler {
 
 let reconciler!: TextReconciler;
 
+/**
+ * @internal The Font, or stack of Fonts, a text binds, with each FontFace it names resolved to the Font the text
+ * leases for it. Package tests observe those leases here; `text.font` returns what the caller gave.
+ */
+export function boundTextFont<Format extends RasterFormatMetadata>(text: Text<Format>): FontSelection<Format> {
+  return reconciler.desired(text as unknown as Text<RasterFormatMetadata>).font as FontSelection<Format>;
+}
+
 /** One registered Text or ancestor, resolved when root membership was last read. */
 interface TrackedNode {
   readonly node: THREE.Object3D;
@@ -1405,6 +1413,11 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   /** Fonts leased from the root's handle for the FontFace selections this text names. */
   readonly #faces: TextFontFaceLeases;
+  /**
+   * The font as the caller last gave it; `#desired.font` holds what it resolved to. Stored untyped so this field does
+   * not make `Text` invariant in `Format`: `font` narrows it back.
+   */
+  #font: unknown;
   readonly #boundingBox = new THREE.Box3();
   #desired: DesiredTextState<Format>;
   readonly #pixelSnapping: boolean;
@@ -1465,6 +1478,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       );
       validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
       this.#faces = faces;
+      this.#font = properties.font;
       this.#desired = desired;
       this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
       this.#root = host;
@@ -1497,9 +1511,12 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   get boundingBox(): THREE.Box3 {
     return this.computeBoundingBox();
   }
-  /** The Font, or stack of Fonts, this text binds: a FontFace it was given reads back as the Font leased for it. */
-  get font(): FontSelection<Format> {
-    return this.#desired.font;
+  /**
+   * The font as given: a `Font`, a `FontStack` or a FontFace selection. The Fonts this text leases for a FontFace
+   * stay its own and are never handed out, so what this returns is the caller's to keep, share or dispose.
+   */
+  get font(): FontFaceSelectionInput<Format> {
+    return this.#font as FontFaceSelectionInput<Format>;
   }
   set font(value: FontFaceSelectionInput<Format>) {
     this.set({ font: value });
@@ -1571,7 +1588,13 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
     }
     assertNoRawSpans(update, 'Text update');
     try {
-      return this.#applyResolvedUpdate(resolveFontFaces(this.#faces, update), update, preserveExplicitPublication);
+      const applied = this.#applyResolvedUpdate(
+        resolveFontFaces(this.#faces, update),
+        update,
+        preserveExplicitPublication,
+      );
+      if (Object.hasOwn(update, 'font')) this.#font = update.font;
+      return applied;
     } finally {
       // A lease outlives the update only while the text still names its Font, whether the update applied or not.
       this.#faces.retain(this.#desired.font, this.#desired.spans);

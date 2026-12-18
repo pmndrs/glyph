@@ -1581,8 +1581,8 @@ acquires each face's Font from that text's handle, rebuilds an internal Font-onl
 no two members resolve to the same font variant. The text holds a lease while its font or one of its spans still names
 the input, releases it on a font or text change and on dispose, and never disposes the face. A face not loaded on the
 handle throws `GlyphFontError`; a duplicate, a disposed face or a forged member throws `GlyphInputError` at the `font` or
-`text.spans.N.font` path, and the text keeps its previous state and leases. Three `text.font` reads back the resolved
-Font stack, as it does for a single face; TypeGPU and PixiJS 3D read back the input. React, Vue and PixiJS 3D React
+`text.spans.N.font` path, and the text keeps its previous state and leases. Every renderer's `text.font` reads back the
+input, never a Font the text leased ([decision](../planning/decisions/three-text-font-returns-input.md)). React, Vue and PixiJS 3D React
 collect the faces a stack or span names and load each before binding ([decision](../planning/decisions/font-face-members-in-font-stacks.md): why the
 stack type was widened instead of adding `handle.font()`).
 
