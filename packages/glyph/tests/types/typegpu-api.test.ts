@@ -93,6 +93,8 @@ stacked satisfies import('@pmndrs/glyph/typegpu').TypeGpuText<
 stacked.update({ text: txt`Hello ${span(createFontStack(iconFace, latinFace))`icons first`}` });
 stacked.update({ font: createFontStack(iconFace, latinFace) });
 handle.createText({ font: iconFace, text: txt`Hello ${span(iconFace, { color: '#ff0000' })`icons`}` });
+// A span may name any one of the stack's formats.
+handle.createText({ font: createFontStack(latinFace, iconFace), text: txt`Hello ${span(iconFace)`icon`}` });
 // @ts-expect-error A text's spans share its raster formats, whether they name Fonts or faces.
 handle.createText({ font: latinFace, text: txt`Hello ${span(iconFace)`icons`}` });
 text.update({ style: { decoration: { underline: true } } });
