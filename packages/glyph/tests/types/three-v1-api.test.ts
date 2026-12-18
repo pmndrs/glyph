@@ -193,6 +193,11 @@ faceStackText satisfies import('../../src/three.js').Text<typeof bitmap>;
 faceStackText.font satisfies import('../../src/loaded-font.js').FontFaceSelectionInput<typeof msdf | typeof slug>;
 // @ts-expect-error A face stack is not a stack of Fonts, so the read-back has no Font members to dispose.
 faceStackText.font satisfies import('../../src/index.js').FontSelection<typeof msdf | typeof slug>;
+// A text from a face with no declared format stays assignable to the handle-wide Text type applications annotate.
+three.createText({
+  font: glyph.fontFace('/fonts/Undeclared.font.glb'),
+  text: 'Hello',
+}) satisfies import('../../src/three.js').Text<import('../../src/index.js').RasterFormatMetadata>;
 faceStackText.font = createFontStack(iconFace, latinFace);
 faceStackText.set({ font: latinFace });
 const mixedStack = createFontStack(latinFace, bitmapFont);

@@ -1413,8 +1413,11 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
 
   /** Fonts leased from the root's handle for the FontFace selections this text names. */
   readonly #faces: TextFontFaceLeases;
-  /** The font as the caller last gave it; `#desired.font` holds what it resolved to. */
-  #font: FontFaceSelectionInput<Format>;
+  /**
+   * The font as the caller last gave it; `#desired.font` holds what it resolved to. Stored untyped so this field does
+   * not make `Text` invariant in `Format`: `font` narrows it back.
+   */
+  #font: unknown;
   readonly #boundingBox = new THREE.Box3();
   #desired: DesiredTextState<Format>;
   readonly #pixelSnapping: boolean;
@@ -1475,7 +1478,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       );
       validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
       this.#faces = faces;
-      this.#font = properties.font as FontFaceSelectionInput<Format>;
+      this.#font = properties.font;
       this.#desired = desired;
       this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
       this.#root = host;
@@ -1513,7 +1516,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
    * stay its own and are never handed out, so what this returns is the caller's to keep, share or dispose.
    */
   get font(): FontFaceSelectionInput<Format> {
-    return this.#font;
+    return this.#font as FontFaceSelectionInput<Format>;
   }
   set font(value: FontFaceSelectionInput<Format>) {
     this.set({ font: value });
@@ -1590,7 +1593,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
         update,
         preserveExplicitPublication,
       );
-      if (Object.hasOwn(update, 'font')) this.#font = update.font as FontFaceSelectionInput<Format>;
+      if (Object.hasOwn(update, 'font')) this.#font = update.font;
       return applied;
     } finally {
       // A lease outlives the update only while the text still names its Font, whether the update applied or not.
