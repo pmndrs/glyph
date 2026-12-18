@@ -16,6 +16,7 @@ import {
   slug,
 } from '@pmndrs/glyph';
 import { loadFont } from '../../dist/loader.js';
+import { boundTextFont } from '../../dist/three/text.js';
 import { FontFaceHandleStore } from '../../dist/font-face.js';
 import { GlyphHandleState } from '../../dist/internal/handle-state.js';
 import {
@@ -684,8 +685,8 @@ test('Three Text creation gates before font selection and FontFace lease acquisi
       acquisitionsBeforeLoaded + 2,
       'successful warm and cold creation each acquire one lease',
     );
-    const createdFont = created.font;
-    const coldCreatedFont = coldCreated.font;
+    const createdFont = boundTextFont(created);
+    const coldCreatedFont = boundTextFont(coldCreated);
     scene.add(created);
     coldScene.add(coldCreated);
     glyph.shape();

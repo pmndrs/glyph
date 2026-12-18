@@ -189,6 +189,9 @@ const faceStackText = three.createText({ font: faceStack, text: 'Hello' });
 faceStackText satisfies import('../../src/three.js').Text<typeof msdf | typeof slug>;
 // @ts-expect-error The stack's raster union is exact: a Bitmap text is not one of its formats.
 faceStackText satisfies import('../../src/three.js').Text<typeof bitmap>;
+// text.font returns the font as given: here the stack of faces, never the Fonts the text leased for them.
+faceStackText.font satisfies import('../../src/loaded-font.js').FontFaceSelectionInput<typeof msdf | typeof slug>;
+// @ts-expect-error A face stack is not a stack of Fonts, so the read-back has no Font members to dispose.
 faceStackText.font satisfies import('../../src/index.js').FontSelection<typeof msdf | typeof slug>;
 faceStackText.font = createFontStack(iconFace, latinFace);
 faceStackText.set({ font: latinFace });

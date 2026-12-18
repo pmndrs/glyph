@@ -4,6 +4,7 @@ import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { bitmap, createFontStack, glyph, slug } from '@pmndrs/glyph';
 import { defineTextMaterial } from '@pmndrs/glyph/three';
+import { boundTextFont } from '../../dist/three/text.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const iconSlugUrl = new URL(
@@ -204,7 +205,8 @@ export function adapterBehavior(name, mount, inline) {
       await host.settle(latin.face.load());
       object = host.text;
       assert.equal(object.text, 'Hello \uf0ac');
-      const leased = object.font.fonts;
+      assert.equal(object.font, stack, 'text.font returns the stack it was given');
+      const leased = boundTextFont(object).fonts;
       assert.deepEqual(
         leased.map((font) => font.raster),
         [bitmap, slug],
@@ -212,14 +214,14 @@ export function adapterBehavior(name, mount, inline) {
       assert.equal(new Set(object.glyphs().glyphFontSlots.subarray(0, object.glyphs().glyphCount)).size, 2);
 
       await host.update({ font: stack, text: 'Hello again \uf0ac' });
-      assert.equal(object.font.fonts, leased, 'a re-render naming the same stack keeps its leases');
+      assert.equal(boundTextFont(object).fonts, leased, 'a re-render naming the same stack keeps its leases');
       await host.update({ font: latin.face, text: 'Hello' });
       assert.ok(
         leased.every((font) => font.disposed),
         'a font change releases the leases the stack took',
       );
       await host.update({ font: stack, text: 'Hello \uf0ac' });
-      const relet = object.font.fonts;
+      const relet = boundTextFont(object).fonts;
       await host.unmount();
       assert.ok(
         relet.every((font) => font.disposed),

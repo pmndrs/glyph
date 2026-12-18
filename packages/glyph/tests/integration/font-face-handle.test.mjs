@@ -27,6 +27,7 @@ import {
 } from '@pmndrs/glyph/core';
 import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
 import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
+import { boundTextFont } from '../../dist/three/text.js';
 import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
@@ -388,7 +389,8 @@ test('a loaded FontFace constructs an imperative Three Text and owns its hidden 
     assert.equal(face.isLoaded(), true);
     assert.equal(face.bitmap.isLoaded(), true);
     const text = handle.createText({ font: face, text: 'loaded' });
-    const mountedFont = text.font;
+    assert.equal(text.font, face, 'text.font returns the FontFace it was given');
+    const mountedFont = boundTextFont(text);
     const scene = new Scene();
     scene.add(text);
     assert.equal(text.parent, scene);
@@ -420,8 +422,8 @@ test('an undeclared FontFace load discovers every authoritative format for diffe
     assert.equal(face.isLoaded(), true);
     msdfText = msdfHandle.createText({ font: face, text: 'MSDF default' });
     slugText = slugHandle.createText({ font: face, text: 'Slug default' });
-    assert.equal(msdfText.font.raster, msdf);
-    assert.equal(slugText.font.raster, slug);
+    assert.equal(boundTextFont(msdfText).raster, msdf);
+    assert.equal(boundTextFont(slugText).raster, slug);
   } finally {
     msdfText?.dispose();
     slugText?.dispose();
@@ -468,7 +470,8 @@ test('FontFace family aliases reject collisions and Blob declarations load throu
     assert.throws(() => glyph.fontFace('/other.font.glb', { family: 'FontFaceBlob' }), /already exists/);
     await first.load();
     const text = handle.createText({ font: 'FontFaceBlob', text: 'blob' });
-    assert.equal(text.font.raster, bitmap);
+    assert.equal(text.font, first, 'a family name reads as the FontFace it names');
+    assert.equal(boundTextFont(text).raster, bitmap);
     text.dispose();
   } finally {
     first.dispose();
@@ -509,7 +512,7 @@ test('an explicit FontFace clone transfers one selected format without invalidat
     assert.equal(receivedMainData.byteLength, 0, 'glyph.fontFace() claims the received buffers into private ownership');
     assert.equal(await received.slug.load(), received.slug);
     text = handle.createText({ font: received.slug, text: 'transferred' });
-    assert.equal(text.font.raster, slug);
+    assert.equal(boundTextFont(text).raster, slug);
   } finally {
     text?.dispose();
     received.dispose();
@@ -589,15 +592,19 @@ test('a font stack of FontFace selections shapes like one built from their Fonts
     assert.deepEqual(shaped, shapedColumns(fromFonts));
     assert.equal(new Set(shaped.glyphFontSlots).size, 2, 'the icon falls back to the Slug face');
     assert.deepEqual(
-      fromFaces.font.fonts.map((font) => font.raster),
+      boundTextFont(fromFaces).fonts.map((font) => font.raster),
       [msdf, slug],
-      'the text reads back the Fonts it leased, in stack order',
+      'the text binds the Fonts it leased, in stack order',
     );
 
     const mixed = handle.createText({ font: createFontStack(latin, fonts[1]), text: `Hello ${globe}` });
     texts.push(mixed);
     assert.deepEqual(shapedColumns(mixed), shaped, 'a stack may mix a FontFace with a Font');
-    assert.equal(mixed.font.fonts[1], fonts[1], 'a Font named in the stack is bound as given, not leased again');
+    assert.equal(
+      boundTextFont(mixed).fonts[1],
+      fonts[1],
+      'a Font named in the stack is bound as given, not leased again',
+    );
   } finally {
     for (const text of texts) text.dispose();
     for (const font of fonts) font.dispose();
@@ -614,28 +621,30 @@ test('a text releases the Font leases of a face stack on font change and dispose
     await Promise.all([latin.load(), icons.load()]);
     const stack = createFontStack(latin, icons);
     const text = handle.createText({ font: stack, text: `Hello ${globe}` });
-    const leased = text.font.fonts;
+    assert.equal(text.font, stack, 'text.font returns the stack it was given');
+    const leased = boundTextFont(text).fonts;
     assert.ok(
       leased.every((font) => !font.disposed),
       'the text leases one Font for each face',
     );
 
     text.font = stack;
-    assert.equal(text.font.fonts, leased, 'naming the same stack again keeps its leases');
+    assert.equal(boundTextFont(text).fonts, leased, 'naming the same stack again keeps its leases');
     text.set({ style: { fontSize: 20 } });
-    assert.equal(text.font.fonts, leased, 'an update that leaves the font alone keeps its leases');
+    assert.equal(boundTextFont(text).fonts, leased, 'an update that leaves the font alone keeps its leases');
 
     text.font = latin;
     assert.ok(
       leased.every((font) => font.disposed),
       'a font change releases every lease the stack took',
     );
-    const single = text.font;
+    assert.equal(text.font, latin);
+    const single = boundTextFont(text);
     assert.equal(single.raster, msdf);
 
     text.font = stack;
     assert.equal(single.disposed, true, 'the single-face lease is released on font change too');
-    const relet = text.font.fonts;
+    const relet = boundTextFont(text).fonts;
     text.dispose();
     assert.ok(
       relet.every((font) => font.disposed),
@@ -647,6 +656,49 @@ test('a text releases the Font leases of a face stack on font change and dispose
   } finally {
     latin.dispose();
     icons.dispose();
+    handle.dispose();
+  }
+});
+
+test('text.font returns the font as given, so no lease a text owns reaches the caller', async () => {
+  const handle = glyph.handle('three:font-face-read-back', ThreeConfig);
+  const { latin, icons } = latinAndIconFaces('ReadBack');
+  const other = glyph.fontFace(new Blob([multiFormatBytes], { type: 'model/gltf-binary' }), {
+    family: 'ReadBackOther',
+    format: msdf,
+  });
+  const texts = [];
+  try {
+    await Promise.all([latin.load(), icons.load(), other.load()]);
+    const first = handle.createText({ font: latin, text: 'first' });
+    const second = handle.createText({ font: first.font, text: 'second' });
+    texts.push(first, second);
+    assert.equal(second.font, latin, 'a font read from one text and given to another is the caller-owned face');
+
+    first.font = other;
+    assert.equal(boundTextFont(second).disposed, false, "another text's font change leaves this text's lease alone");
+    second.set({ style: { fontSize: 20 } });
+    first.dispose();
+    second.set({ style: { fontSize: 24 } });
+    assert.equal(boundTextFont(second).disposed, false, "another text's dispose leaves this text's lease alone");
+
+    const stack = createFontStack(latin, icons);
+    const stacked = handle.createText({ font: stack, text: 'stacked' });
+    texts.push(stacked);
+    assert.equal(stacked.font, stack);
+    const leased = boundTextFont(stacked).fonts;
+    latin.dispose();
+    stacked.set({ style: { fontSize: 20 } });
+    second.set({ style: { fontSize: 28 } });
+    assert.ok(
+      leased.every((font) => !font.disposed),
+      'disposing the face text.font returned leaves every text drawing from its own lease',
+    );
+  } finally {
+    for (const text of texts) if (!text.disposed) text.dispose();
+    latin.dispose();
+    icons.dispose();
+    other.dispose();
     handle.dispose();
   }
 });
@@ -756,12 +808,13 @@ test('a face stack refuses an unloaded face, a duplicate, and a face from no gly
     assert.equal(variantLeases(handle, icons), before);
 
     const text = handle.createText({ font: latin, text: 'kept' });
-    const kept = text.font;
+    const kept = boundTextFont(text);
     assert.throws(
       () => text.set({ font: staleStack }),
       (error) => error instanceof GlyphInputError && error.path.join('.') === 'font',
     );
-    assert.equal(text.font, kept, 'a refused font keeps the text and its lease');
+    assert.equal(text.font, latin, 'a refused font leaves text.font as it was');
+    assert.equal(boundTextFont(text), kept, 'a refused font keeps the text and its lease');
     assert.equal(kept.disposed, false);
     text.dispose();
   } finally {
