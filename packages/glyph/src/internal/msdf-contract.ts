@@ -118,6 +118,25 @@ export function msdfDescriptorRasterKey(descriptor: MsdfDescriptor = defaultDesc
   });
 }
 
+/**
+ * Generator versions whose MSDF bakes the runtime still reads. 0.0.0 is Glyph 0.1's generator: its fields keep the
+ * holes #367 fixed in overlapping contours, but they are drawn as 0.1 drew them, so a 0.1 bake loads unchanged.
+ */
+const MSDF_READABLE_GENERATOR_VERSIONS = ['0.0.0'] as const;
+
+/** The keys an earlier generator gave a raster with this descriptor, newest first. */
+export function msdfEarlierRasterKeys(descriptor: MsdfDescriptor = defaultDescriptor): readonly RasterKey[] {
+  msdfDescriptorConfiguration(descriptor);
+  return MSDF_READABLE_GENERATOR_VERSIONS.map((generatorVersion) =>
+    deriveRasterKey({
+      descriptor: { ...descriptor, generatorVersion },
+      extension: MSDF_EXTENSION,
+      kind: MSDF_KIND,
+      version: MSDF_FORMAT_VERSION,
+    }),
+  );
+}
+
 /** Derive the MTSDF raster key shared by discovery, bakers, and runtimes. */
 export function msdfRasterKey(options?: MsdfOptions): RasterKey {
   return msdfDescriptorRasterKey(msdfDescriptor(options));
