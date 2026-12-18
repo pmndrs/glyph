@@ -1,20 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import { bitmap, glyph, GlyphInputError } from '@pmndrs/glyph';
-import { bakeFont } from '@pmndrs/glyph/bake';
+import { bakeFont, bakeProject, fontIsUpToDate } from '@pmndrs/glyph/bake';
+import bitmapBaker from '@pmndrs/glyph/bakers/bitmap';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
 
 import { loadFont } from '../../dist/loader.js';
 import { runCli } from '../../dist/node/cli.js';
+import { resolveRasterBakePlan } from '../../dist/internal/raster-bake-plan.js';
 import { prepareRasterSource } from '../../dist/internal/raster-source-preparation.js';
 
 const sourceSerifPath = fileURLToPath(
   new URL('../../../../benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf', import.meta.url),
+);
+const interPath = fileURLToPath(
+  new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
+);
+// Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP, so this face cannot be subset.
+const notoSansCjkPath = fileURLToPath(
+  new URL('../../../../benches/fixtures/fonts/noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf', import.meta.url),
 );
 const ascii = ['--unicodes', 'U+0020-007E'];
 
@@ -32,11 +41,14 @@ async function bakeSourceSerif(t, name, argv, transform = (bytes) => bytes) {
     0,
     bake.stderr(),
   );
+  const shaper = await shapeBaked(t, name, transform(new Uint8Array(await readFile(output))));
+  return { output, report: JSON.parse(bake.stdout()), stderr: bake.stderr(), ...shaper };
+}
+
+/** Loads a baked font carrying the 16 ppem Bitmap raster and returns functions that shape text with it. */
+async function shapeBaked(t, name, bytes) {
   await glyph.init();
-  const font = await loadFont(
-    { baked: { bytes: transform(new Uint8Array(await readFile(output))) } },
-    bitmap({ strikes: [16] }),
-  );
+  const font = await loadFont({ baked: { bytes } }, bitmap({ strikes: [16] }));
   const handle = glyph.handle(
     `three:integration:layout-features:${name}`,
     defineThreeConfig({ capacity: { size: 256, policy: 'grow' } }),
@@ -51,7 +63,81 @@ async function bakeSourceSerif(t, name, argv, transform = (bytes) => bytes) {
     return paragraph;
   };
   const glyphIds = (text, features = []) => Array.from(create(text, { features }).glyphs().glyphIds);
-  return { output, report: JSON.parse(bake.stdout()), stderr: bake.stderr(), create, glyphIds };
+  return { create, glyphIds };
+}
+
+/**
+ * A project with one `glyph.fontFace()` declaration, carrying one Bitmap strike, for each of `fonts`: a
+ * `[file name, source]` pair whose source is a font path to copy or the bytes to write.
+ */
+async function fontProject(t, fonts, strike = 16) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-project-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const rasterPackage = join(root, 'node_modules', '@fixture', 'raster');
+  await Promise.all([
+    mkdir(join(root, 'src'), { recursive: true }),
+    mkdir(join(root, 'public', 'fonts'), { recursive: true }),
+    mkdir(rasterPackage, { recursive: true }),
+  ]);
+  const bitmapBakerUrl = pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href;
+  await Promise.all([
+    ...fonts.map(([name, source]) =>
+      typeof source === 'string'
+        ? copyFile(source, join(root, 'public', 'fonts', name))
+        : writeFile(join(root, 'public', 'fonts', name), source),
+    ),
+    writeFile(
+      join(rasterPackage, 'package.json'),
+      JSON.stringify({
+        name: '@fixture/raster',
+        type: 'module',
+        exports: { '.': './index.js', './bakers/bitmap': { import: './baker.js' }, './package.json': './package.json' },
+        pmndrs: { glyph: { bitmap: './bakers/bitmap' } },
+      }),
+    ),
+    writeFile(join(rasterPackage, 'index.js'), 'export const bitmap = (options) => options\n'),
+    writeFile(join(rasterPackage, 'baker.js'), `export { default } from ${JSON.stringify(bitmapBakerUrl)}\n`),
+    writeFile(
+      join(root, 'src', 'main.ts'),
+      [
+        "import { glyph } from '@pmndrs/glyph'",
+        "import { bitmap } from '@fixture/raster'",
+        ...fonts.map(
+          ([name], index) =>
+            `export const font${index} = glyph.fontFace('/fonts/${name}', { format: bitmap({ strikes: [${strike}] }) })`,
+        ),
+        '',
+      ].join('\n'),
+    ),
+  ]);
+  return {
+    root,
+    /** The source font `name` was written to. */
+    input: (name) => join(root, 'public', 'fonts', name),
+    /** The font a discovery bake into `<root>/<directory>` writes for `name`. */
+    output: (directory, name) => join(root, directory, 'fonts', name.replace(/\.[a-z]+$/u, '.font.glb')),
+  };
+}
+
+/** A project whose one `glyph.fontFace()` declares Source Serif 4 with the 16 ppem Bitmap raster. */
+async function sourceSerifProject(t) {
+  const project = await fontProject(t, [['SourceSerif4-Regular.ttf', sourceSerifPath]]);
+  return { root: project.root, input: project.input('SourceSerif4-Regular.ttf') };
+}
+
+/** Runs a discovery bake of `root` through the CLI into `<root>/<directory>` and returns its outcome. */
+async function bakeDiscovered(root, directory, argv) {
+  const io = captureIo();
+  const code = await runCli(
+    ['bake', '--project-root', root, '--output-root', join(root, directory), '--json', ...argv],
+    io.io,
+  );
+  return {
+    code,
+    stderr: io.stderr(),
+    stdout: io.stdout(),
+    output: join(root, directory, 'fonts', 'SourceSerif4-Regular.font.glb'),
+  };
 }
 
 function assertNotBaked(action, tag, path) {
@@ -199,12 +285,9 @@ test('--layout-features names the added tags the font does not have', async (t) 
 });
 
 test('a default bake of a face too large to prepare keeps it as it is and says so', async (t) => {
-  // Skera 0.5.1 cannot serialize the GSUB of Noto Sans CJK's whole BMP.
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-cjk-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const input = fileURLToPath(
-    new URL('../../../../benches/fixtures/fonts/noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf', import.meta.url),
-  );
+  const input = notoSansCjkPath;
   const report = await bakeFont({ input, output: join(root, 'cjk.font.glb'), font: { fontFaceIndex: 0 } });
   assert.equal(report.preparation, undefined);
   assert.deepEqual(
@@ -271,7 +354,7 @@ test('CLI option values bake the same font as the next argument or after =', asy
 
 test('malformed, contradictory and shaping-floor selections are input errors', async (t) => {
   for (const [value, message] of [
-    ['smcpx', /--layout-features token 0 must be '\*', or a four-character OpenType tag/],
+    ['smcpx', /--layout-features token 0 must be '\*', or a four-character OpenType tag .*; got "smcpx"\n/],
     ['', /--layout-features token 0 must be/],
     ['smcp,', /--layout-features token 1 must be/],
     ['smcp,*', /--layout-features token 1: '\*' must be the first token/],
@@ -302,8 +385,33 @@ test('malformed, contradictory and shaping-floor selections are input errors', a
       font: { fontFaceIndex: 0 },
       layoutFeatures: ['smcp1'],
     }),
-    { name: 'TypeError', message: /layoutFeatures token 0 must be/ },
+    { name: 'TypeError', message: /^layoutFeatures token 0 must be .*; got "smcp1"$/ },
   );
+
+  // A rejected token is named by option and position whatever it is: a string quoted and cut short, anything else
+  // by its type alone. Checked through bakeProject, which validates before it reads the (empty) project.
+  const empty = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-tokens-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const circular = {};
+  circular.self = circular;
+  const expected =
+    "layoutFeatures token 1 must be '*', or a four-character OpenType tag with an optional + or -, such as 'smcp' or '-liga'; got ";
+  for (const [token, described] of [
+    [10n, 'a bigint'],
+    [circular, 'an object'],
+    [{ tag: 'smcp' }, 'an object'],
+    [undefined, 'undefined'],
+    [Symbol('smcp'), 'a symbol'],
+    [null, 'null'],
+    [['smcp'], 'an array'],
+    ['x'.repeat(5_000_000), `"${'x'.repeat(32)}"... (5000000 characters)`],
+    ['"\n', '"\\"\\n"'],
+  ]) {
+    await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', token] }), {
+      name: 'TypeError',
+      message: `${expected}${described}`,
+    });
+  }
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-floor-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const floor = captureIo();
@@ -331,6 +439,334 @@ test('malformed, contradictory and shaping-floor selections are input errors', a
   );
 });
 
+test('a discovery bake keeps the layout features it names, and drops them when it names none', async (t) => {
+  const { root, input } = await sourceSerifProject(t);
+
+  const unnamed = await bakeDiscovered(root, 'unnamed', []);
+  assert.equal(unnamed.code, 0, unnamed.stderr);
+  assert.equal(unnamed.stderr, '');
+  const dropped = await shapeBaked(t, 'discovery-unnamed', new Uint8Array(await readFile(unnamed.output)));
+  assertNotBaked(() => dropped.create('glyph', { features: [{ tag: 'smcp' }] }), 'smcp', ['style', 'features', 0]);
+
+  // Source Serif has no `swsh`: reported and ignored, as a direct bake does, and the bake still succeeds.
+  const named = await bakeDiscovered(root, 'named', ['--layout-features', 'smcp,swsh']);
+  assert.equal(named.code, 0, named.stderr);
+  assert.equal(named.stderr, `--layout-features the font does not have, ignored: swsh (${named.output})\n`);
+  const [report] = JSON.parse(named.stdout).fonts;
+  assert.deepEqual(report.preparation.missingLayoutFeatures, ['swsh']);
+  assert.ok(!report.preparation.droppedLayoutFeatures.includes('smcp'));
+  assert.ok(report.preparation.droppedLayoutFeatures.includes('onum'), 'a feature the bake did not name is dropped');
+  const kept = await shapeBaked(t, 'discovery-named', new Uint8Array(await readFile(named.output)));
+  const letters = kept.glyphIds('glyph');
+  assert.ok(
+    kept.glyphIds('glyph', [{ tag: 'smcp' }]).every((id, index) => id !== letters[index]),
+    'smcp selects small capitals',
+  );
+  assertNotBaked(() => kept.create('1170', { features: [{ tag: 'onum' }] }), 'onum', ['style', 'features', 0]);
+
+  // bakeProject takes the same tokens and writes the same font.
+  const programmatic = await bakeProject({
+    projectRoot: root,
+    outputRoot: join(root, 'programmatic'),
+    layoutFeatures: ['smcp', 'swsh'],
+  });
+  assert.deepEqual(programmatic.fonts[0].preparation, report.preparation);
+  assert.deepEqual(
+    await readFile(join(root, 'programmatic', 'fonts', 'SourceSerif4-Regular.font.glb')),
+    await readFile(named.output),
+  );
+
+  // A discovered font is the font a direct bake of the same request writes, so the direct --check verifies it and
+  // reports one baked with other features as stale.
+  const check = async (argv) => {
+    const io = captureIo();
+    const code = await runCli(
+      ['bake', '--input', input, '--output', named.output, '--bitmap', '16', '--check', ...argv],
+      io.io,
+    );
+    return { code, stderr: io.stderr() };
+  };
+  assert.deepEqual(await check(['--layout-features', 'smcp,swsh']), {
+    code: 0,
+    stderr: '--layout-features the font does not have, ignored: swsh\n',
+  });
+  assert.deepEqual(await check([]), {
+    code: 1,
+    stderr: `STALE_OUTPUT: baked font is not byte-identical to the requested output (${named.output})\n`,
+  });
+  assert.deepEqual(await check(['--layout-features', 'smcp,onum']), {
+    code: 1,
+    stderr: `STALE_OUTPUT: baked font is not byte-identical to the requested output (${named.output})\n`,
+  });
+
+  // fontIsUpToDate() agrees: fresh for the tokens the discovery bake was given, stale for none or for others.
+  const plan = await resolveRasterBakePlan({
+    baker: bitmapBaker,
+    packaging: { artifact: 'embedded' },
+    options: { strikes: [16] },
+  });
+  const freshness = (layoutFeatures) =>
+    fontIsUpToDate({
+      output: named.output,
+      input,
+      fontFaceIndex: 0,
+      ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
+      rasters: [{ rasterKey: plan.rasterKey, kind: plan.baker.kind, version: plan.baker.version }],
+      split: false,
+    });
+  assert.deepEqual(await freshness(['smcp', 'swsh']), {
+    fresh: true,
+    reason: 'every requested raster is already baked from this exact source',
+  });
+  for (const other of [undefined, ['smcp', 'onum']]) {
+    assert.deepEqual(await freshness(other), {
+      fresh: false,
+      reason: 'the source font, face, unicode ranges, or layout features changed',
+    });
+  }
+});
+
+test('a discovery bake refuses malformed and shaping-floor selections before it writes a font', async (t) => {
+  const { root } = await sourceSerifProject(t);
+  const output = join(root, 'refused', 'fonts', 'SourceSerif4-Regular.font.glb');
+
+  const malformed = await bakeDiscovered(root, 'refused', ['--layout-features', 'smcp,tnumx']);
+  assert.equal(malformed.code, 2);
+  assert.match(
+    malformed.stderr,
+    /^--layout-features token 1 must be '\*', or a four-character OpenType tag .*; got "tnumx"\n/,
+  );
+  await assert.rejects(
+    bakeProject({ projectRoot: root, outputRoot: join(root, 'refused'), layoutFeatures: ['smcp', 'tnumx'] }),
+    { name: 'TypeError', message: /^layoutFeatures token 1 must be .*; got "tnumx"$/ },
+  );
+
+  const floor = await bakeDiscovered(root, 'refused', ['--layout-features', '-mark']);
+  assert.equal(floor.code, 1);
+  assert.equal(
+    floor.stderr,
+    "INVALID_SELECTION: layout feature 'mark' is required for correct script shaping and cannot be removed\n",
+  );
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+
+  // Every other direct font option still belongs to a direct bake.
+  const mixed = await bakeDiscovered(root, 'refused', ['--layout-features', 'smcp', '--unicodes', 'U+0041']);
+  assert.equal(mixed.code, 2);
+  assert.match(mixed.stderr, /^direct font options cannot be mixed with project discovery\n/);
+});
+
+test('a discovery bake reports each font it wrote by its output, after the report on stdout', async (t) => {
+  const serif = 'SourceSerif4-Regular.ttf';
+  const inter = 'Inter-Regular.ttf';
+  const project = await fontProject(t, [
+    [serif, sourceSerifPath],
+    [inter, interPath],
+  ]);
+  const io = captureIo();
+  assert.equal(
+    await runCli(
+      ['bake', '--project-root', project.root, '--output-root', 'baked', '--layout-features', 'smcp,swsh,tnum'],
+      io.io,
+    ),
+    0,
+    io.stderr(),
+  );
+  // Inter has neither `smcp` nor `swsh`; Source Serif lacks only `swsh`. Fonts bake in source-path order.
+  assert.equal(
+    io.stderr(),
+    `--layout-features the font does not have, ignored: smcp, swsh (${project.output('baked', inter)})\n` +
+      `--layout-features the font does not have, ignored: swsh (${project.output('baked', serif)})\n`,
+  );
+  const lines = io.stdout().split('\n');
+  assert.deepEqual(lines.slice(0, 2), [
+    `/fonts/${serif} -> ${project.output('baked', serif)}`,
+    `/fonts/${inter} -> ${project.output('baked', inter)}`,
+  ]);
+  assert.match(lines[2], /^Baked 2 fonts in \d+\.\d\d ms\.$/);
+  assert.deepEqual(lines.slice(3), ['']);
+  // As in a direct bake, the notices follow the report.
+  assert.deepEqual(io.streams(), ['stdout', 'stdout', 'stdout', 'stderr', 'stderr']);
+
+  // The tokens are refused before discovery, so no font of the project is written, not even the first.
+  for (const [value, code, message] of [
+    ['smcp,tnumx', 2, /^--layout-features token 1 must be .*; got "tnumx"\n/],
+    ['-mark', 1, /^INVALID_SELECTION: layout feature 'mark' is required .* cannot be removed\n$/],
+  ]) {
+    const refused = captureIo();
+    assert.equal(
+      await runCli(
+        ['bake', '--project-root', project.root, '--output-root', 'refused', '--layout-features', value],
+        refused.io,
+      ),
+      code,
+    );
+    assert.match(refused.stderr(), message);
+    assert.equal(refused.stdout(), '');
+    await assert.rejects(readdir(join(project.root, 'refused')), { code: 'ENOENT' });
+  }
+});
+
+test('a discovery bake names the font that fails and still reports the fonts it wrote', async (t) => {
+  const serif = 'SourceSerif4-Regular.ttf';
+  const broken = 'Unreadable.ttf';
+  const project = await fontProject(t, [
+    [serif, sourceSerifPath],
+    [broken, new Uint8Array(64)],
+  ]);
+  const io = captureIo();
+  assert.equal(
+    await runCli(
+      ['bake', '--project-root', project.root, '--output-root', 'baked', '--json', '--layout-features', 'swsh'],
+      io.io,
+    ),
+    1,
+  );
+  assert.equal(io.stdout(), '');
+  const [ignored, failure, ...rest] = io.stderr().split('\n');
+  assert.equal(
+    ignored,
+    `--layout-features the font does not have, ignored: swsh (${project.output('baked', serif)})`,
+    'the font written before the failure is still reported',
+  );
+  assert.match(failure, /^INVALID_FONT: failed to parse font face 0: /);
+  assert.ok(failure.endsWith(` (${project.input(broken)})`), failure);
+  assert.deepEqual(rest, ['']);
+  assert.ok((await readFile(project.output('baked', serif))).byteLength > 0);
+
+  await assert.rejects(bakeProject({ projectRoot: project.root, outputRoot: 'programmatic' }), {
+    name: 'FontBakeError',
+    code: 'bake-failed',
+    reason: 'INVALID_FONT',
+    path: project.input(broken),
+  });
+});
+
+test('a discovery bake keeps a face it cannot subset whole, with every feature, and says so', async (t) => {
+  const serif = 'SourceSerif4-Regular.ttf';
+  const cjk = 'NotoSansCJKjp-Regular.otf';
+  // The smallest strike: the whole face has 65,535 glyphs to rasterize, and this test is not about the raster.
+  const project = await fontProject(
+    t,
+    [
+      [serif, sourceSerifPath],
+      [cjk, notoSansCjkPath],
+    ],
+    1,
+  );
+  const io = captureIo();
+  assert.equal(
+    await runCli(
+      ['bake', '--project-root', project.root, '--output-root', 'baked', '--json', '--layout-features', 'smcp,-liga'],
+      io.io,
+    ),
+    0,
+    io.stderr(),
+  );
+  const kept = `; the bake keeps every layout feature and glyph of this font instead of the selection smcp,-liga (${project.output('baked', cjk)})\n`;
+  assert.ok(io.stderr().startsWith('LAYOUT_FEATURES_KEPT: '), io.stderr());
+  assert.ok(io.stderr().endsWith(kept), io.stderr());
+  assert.equal(io.stderr().split('\n').length, 2, 'one notice, for the one font kept whole');
+  const fonts = JSON.parse(io.stdout()).fonts;
+  const [whole, subset] = fonts;
+  assert.equal(whole.execution.outputs[0].file, project.output('baked', cjk));
+  assert.equal(whole.preparation, undefined);
+  assert.deepEqual(
+    whole.warnings.map(({ code }) => code),
+    ['LAYOUT_FEATURES_KEPT'],
+  );
+  // The other font of the project still has the selection it was given.
+  assert.equal(subset.warnings, undefined);
+  assert.ok(!subset.preparation.droppedLayoutFeatures.includes('smcp'));
+  assert.ok(subset.preparation.droppedLayoutFeatures.includes('liga'));
+
+  // The whole face is the font an unnamed bake of it writes: it records no dropped feature.
+  const unnamed = join(project.root, 'unnamed.font.glb');
+  await bakeFont({
+    input: project.input(cjk),
+    output: unnamed,
+    font: { fontFaceIndex: 0 },
+    rasters: [{ baker: bitmapBaker, packaging: { artifact: 'embedded' }, options: { strikes: [1] } }],
+  });
+  assert.deepEqual(await readFile(project.output('baked', cjk)), await readFile(unnamed));
+});
+
+test('a bare --layout-features is a discovery bake of the current directory', async (t) => {
+  const { root, input } = await sourceSerifProject(t);
+  const empty = await realpath(await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-empty-')));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const bakeIn = async (directory, argv) => {
+    const io = captureIo();
+    const previous = process.cwd();
+    process.chdir(directory);
+    try {
+      return { code: await runCli(['bake', ...argv], io.io), stdout: io.stdout(), stderr: io.stderr() };
+    } finally {
+      process.chdir(previous);
+    }
+  };
+
+  // With no --output-root the font is written beside its source.
+  const output = input.replace(/\.ttf$/u, '.font.glb');
+  const baked = await bakeIn(root, ['--layout-features', 'tnum']);
+  assert.equal(baked.code, 0, baked.stderr);
+  assert.equal(baked.stderr, '');
+  const [mapping, total, ...rest] = baked.stdout.split('\n');
+  assert.equal(mapping, `/fonts/SourceSerif4-Regular.ttf -> ${output}`);
+  assert.match(total, /^Baked 1 font in \d+\.\d\d ms\.$/);
+  assert.deepEqual(rest, ['']);
+  const shaper = await shapeBaked(t, 'discovery-bare', new Uint8Array(await readFile(output)));
+  assert.equal(shaper.glyphIds('1170', [{ tag: 'tnum' }]).length, 4, 'tnum was baked, so text may enable it');
+  assertNotBaked(() => shaper.create('1170', { features: [{ tag: 'onum' }] }), 'onum', ['style', 'features', 0]);
+
+  // The same command where discovery finds nothing bakes nothing, and says the features applied to no font.
+  // So does a project whose every declaration already names a baked font.
+  const prebaked = await fontProject(t, [['Baked.font.glb', new Uint8Array(0)]]);
+  for (const directory of [empty, prebaked.root]) {
+    const none = await bakeIn(directory, ['--layout-features', 'tnum']);
+    assert.equal(none.code, 0);
+    assert.match(none.stdout, /^Baked 0 fonts in 0\.00 ms\.\n$/);
+    assert.equal(
+      none.stderr,
+      '--layout-features applied to no font: discovery found no font to bake; pass --input to bake one font directly\n',
+    );
+  }
+  const unflagged = await bakeIn(empty, []);
+  assert.deepEqual({ code: unflagged.code, stderr: unflagged.stderr }, { code: 0, stderr: '' });
+});
+
+test('layout feature tokens are refused before discovery, whatever the project declares', async (t) => {
+  const empty = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-layout-features-none-'));
+  t.after(() => rm(empty, { recursive: true, force: true }));
+  const floor = captureIo();
+  assert.equal(await runCli(['bake', '--project-root', empty, '--layout-features', '-mark'], floor.io), 1);
+  assert.equal(
+    floor.stderr(),
+    "INVALID_SELECTION: layout feature 'mark' is required for correct script shaping and cannot be removed\n",
+  );
+  assert.equal(floor.stdout(), '');
+  await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['-mark'] }), {
+    name: 'FontBakeError',
+    reason: 'INVALID_SELECTION',
+  });
+  await assert.rejects(bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', 'tnumx'] }), {
+    name: 'TypeError',
+    message: /^layoutFeatures token 1 must be .*; got "tnumx"$/,
+  });
+  // Tokens a font could have are accepted: with no font declared, the bake writes nothing.
+  assert.deepEqual((await bakeProject({ projectRoot: empty, layoutFeatures: ['smcp', '-liga'] })).fonts, []);
+});
+
+test('glyph bake --help shows --layout-features for both modes', async () => {
+  const io = captureIo();
+  assert.equal(await runCli(['bake', '--help'], io.io), 0);
+  const help = io.stdout();
+  assert.ok(help.includes('\n  glyph bake [discovery options] [--layout-features <tokens>]\n'), help);
+  assert.ok(help.includes('Layout feature option (direct and discovery):'));
+  assert.ok(help.includes('A direct bake takes it with or without --unicodes\n'));
+  assert.ok(!help.includes('comma-separated, with or without --unicodes'));
+  assert.ok(help.includes('glyph bake --project-root . --layout-features tnum,zero\n'));
+});
+
 /** Rewrites a GLB's JSON chunk without `PMNDRS_font.layoutFeatures`, as an artifact from before the record. */
 function withoutLayoutFeatures(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -356,12 +792,15 @@ function withoutLayoutFeatures(bytes) {
 function captureIo() {
   const output = [];
   const errors = [];
+  const streams = [];
   return {
     io: {
-      stdout: { write: (value) => output.push(value) },
-      stderr: { write: (value) => errors.push(value) },
+      stdout: { write: (value) => void (output.push(value), streams.push('stdout')) },
+      stderr: { write: (value) => void (errors.push(value), streams.push('stderr')) },
     },
     stdout: () => output.join(''),
     stderr: () => errors.join(''),
+    /** The stream of each write, in the order the writes were made. */
+    streams: () => streams,
   };
 }

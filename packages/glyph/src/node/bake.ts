@@ -6,6 +6,7 @@ import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:z
 
 import {
   createFontBaker,
+  FontBakeError,
   FONT_BAKER_VERSION,
   type FontBakeDescriptor,
   type FontInspection,
@@ -47,7 +48,9 @@ import type {
 } from '../discovery.js';
 import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
-import { prepareBakeSource } from '../internal/bake-source.js';
+import { bakeableLayoutFeatures, prepareBakeSource, type UnsubsettableFacePolicy } from '../internal/bake-source.js';
+import { projectBakeObservers } from '../internal/project-bake-observer.js';
+import { GlyphError } from '../glyph-error.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
@@ -121,6 +124,15 @@ export interface NodeFontInspectOptions {
 
 export interface ProjectBakeOptions extends DiscoveryOptions {
   readonly outputRoot?: string | URL;
+  /**
+   * The OpenType layout features every font of the project keeps, as `--layout-features` tokens with the meaning of
+   * {@link NodeBakeOptions.layoutFeatures}. Omitted, each font keeps the common set. The tokens are checked before
+   * discovery, whatever the project declares: a malformed one is a `TypeError`, and removing a feature script shaping
+   * needs is a `FontBakeError` with reason `INVALID_SELECTION`. A tag a font lacks is listed in that font's
+   * `preparation.missingLayoutFeatures` and is otherwise ignored. A font that cannot be subset is kept whole, with
+   * every feature, and its report has a `LAYOUT_FEATURES_KEPT` warning and no `preparation`.
+   */
+  readonly layoutFeatures?: readonly string[];
 }
 
 export interface ProjectBakeMapping {
@@ -164,6 +176,7 @@ export async function inspectFont(options: NodeFontInspectOptions): Promise<Font
 async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]>(
   options: NodeBakeOptions<Rasters> & { readonly rasters?: Rasters & CheckedRasterPlans<Rasters> },
   preparedRasters?: readonly ResolvedRasterBakePlan[],
+  unsubsettableFace?: UnsubsettableFacePolicy,
 ): Promise<NodeFontBakeReport> {
   const started = performance.now();
   const rssBeforeBytes = process.memoryUsage.rss();
@@ -202,6 +215,7 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
     ...(options.font.outlines === undefined ? {} : { outlines: options.font.outlines }),
     ...(options.unicodeRanges === undefined ? {} : { unicodeRanges: options.unicodeRanges }),
     ...(options.layoutFeatures === undefined ? {} : { layoutFeatures: options.layoutFeatures }),
+    ...(unsubsettableFace === undefined ? {} : { unsubsettableFace }),
     rasters,
     validateArtifact: validateFontArtifact,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -247,27 +261,38 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
 
 export async function bakeProject(options: ProjectBakeOptions = {}): Promise<ProjectBakeReport> {
   options.signal?.throwIfAborted();
+  // Checked before discovery, so a selection no font could have is refused whatever the project declares.
+  const layoutFeatures =
+    options.layoutFeatures === undefined
+      ? undefined
+      : bakeableLayoutFeatures(await defaultFontBaker(), options.layoutFeatures);
   const { discoverProjectFonts } = await import('../discovery.js');
   const discovery = await discoverProjectFonts(options);
   const projectRoot = await canonicalProjectRoot(options.projectRoot);
   const outputRoot =
     options.outputRoot === undefined ? undefined : resolve(projectRoot, filePath(options.outputRoot, 'outputRoot'));
   const groups = groupDefinitions(discovery.fonts, outputRoot);
+  const observer = projectBakeObservers.get(options);
   const fonts: NodeFontBakeReport[] = [];
   for (const group of groups) {
     options.signal?.throwIfAborted();
     const plans = await loadProjectPlans(group.rasters);
-    fonts.push(
-      await bakeFontWithResolvedPlans(
-        {
-          input: group.input,
-          output: group.output,
-          font: { fontFaceIndex: 0 },
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-        },
-        plans,
-      ),
-    );
+    const font = await bakeFontWithResolvedPlans(
+      {
+        input: group.input,
+        output: group.output,
+        font: { fontFaceIndex: 0 },
+        ...(layoutFeatures === undefined ? {} : { layoutFeatures }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+      plans,
+      // The features are the project's, not this font's: a face that cannot be subset keeps them by staying whole.
+      'keep-whole',
+    ).catch((error: unknown) => {
+      throw sourceFailure(error, group.input) ?? error;
+    });
+    fonts.push(font);
+    observer?.(font);
   }
   const outputs = new Map(groups.map((group) => [group.input, group.output]));
   return {
@@ -281,6 +306,19 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
     })),
     diagnostics: discovery.diagnostics.map(mapDiagnostic),
   };
+}
+
+/**
+ * A bake failure that names no path, such as the font baker refusing a source it cannot parse, restated with the
+ * source font it happened on: a project bakes many fonts, and the message alone does not say which one failed. A
+ * `FontBakeError` stays one, so a caller that catches it by class or reason still does.
+ */
+function sourceFailure(error: unknown, input: string): FontBakeError | NodeBakeError | undefined {
+  if (!(error instanceof GlyphError) || error.code !== 'bake-failed') return undefined;
+  const { reason, path } = error as { readonly reason?: unknown; readonly path?: unknown };
+  if (typeof reason !== 'string' || path !== undefined) return undefined;
+  if (error instanceof FontBakeError) return new FontBakeError({ code: reason, message: error.message, path: input });
+  return new NodeBakeError(reason, error.message, input, { cause: error });
 }
 
 interface ProjectGroup {

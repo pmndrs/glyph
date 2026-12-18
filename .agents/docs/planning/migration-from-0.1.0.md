@@ -196,8 +196,8 @@ Results that change without a code change:
   its slot, with the spaces its fit hung charged to it. Right-to-left lines fill exclusion slots in reading order.
 - Lone surrogates draw as U+FFFD, one unit for one unit (section 2); nothing is counted.
 - Every bake (full or `--unicodes`) keeps the common OpenType layout features; discretionary ones (`smcp`, `onum`,
-  `tnum`, `zero`, `ssXX`, `cvXX`, ...) are dropped unless `--layout-features` (`layoutFeatures` in `bakeFont()`) adds
-  them. 0.1.0 kept every feature in a full bake and silently dropped them in a subset. Text that enables a dropped
+  `tnum`, `zero`, `ssXX`, `cvXX`, ...) are dropped unless `--layout-features` (`layoutFeatures` in `bakeFont()` and `bakeProject()`) adds
+  them; a discovery bake applies the tokens to every font it bakes. 0.1.0 kept every feature in a full bake and silently dropped them in a subset. Text that enables a dropped
   feature throws `GlyphInputError` naming the tag, the font and the flag to add; `value: 0`, tags the font never had
   and fonts baked before this change never throw. Tokens: `*` (first) for every feature, `tag`/`+tag` to add, `-tag`
   to remove; the shaping floor cannot be removed
