@@ -106,6 +106,11 @@ A font baked by 0.1 with `--msdf` does not load in 0.2, in any format: the MSDF 
 reads every format its file holds. The error ends `a font baked by an earlier Glyph has to be baked again`. Rebake it
 with the 0.2 CLI.
 
+Serve each rebaked font from a new file name, such as `inter-latin.v2.font.glb` or a bundler's content-hashed URL
+(Vite's `import fontUrl from './inter-latin.font.glb?url'`). A browser, CDN or service worker that cached the 0.1 file
+under its old URL can keep serving it after the deploy, and that font fails to load. Fonts that 0.2 bakes at runtime
+need nothing: its runtime cache never returns a 0.1 bake.
+
 `glyph bake --yes` is removed (the CLI never prompts): delete it from scripts. `glyph bake --check` against a missing
 output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
