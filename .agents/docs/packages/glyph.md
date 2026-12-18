@@ -2420,7 +2420,7 @@ before the fitted values and the trade, 41,270 before shared curve stretches, to
 slivers). Its budget in `measure-mtsdf-admission-size.mjs` was 31,000 and was then 45,900, raised on the owner's word of
 2026-12-09 that size does not gate this fix (raw 114,200, optimized 105,700, Brotli 38,800). `mtsdf-baker.wasm`
 was 233,446 gzip bytes. Measuring the eleven fonts takes 154 to 164 s on three threads, as before these additions. `MSDF_GENERATOR_VERSION` is
-0.0.1: the raster key changes, and a rebake gets the new fields. The runtime still reads a 0.0.0 (Glyph 0.1) MSDF raster and draws it as 0.1 did ([decision](../planning/decisions/read-glyph-01-msdf-bakes.md)).
+0.0.1: the raster key changes, and a font baked by 0.0.0 has to be baked again; the load error says so.
 
 `mtsdf-fontations` frames a static `glyf` glyph where Skrifa draws it. Skrifa shifts the outline by `lsb − xMin` and,
 for a font without `gvar`, reports the stored box; the cell was framed around the stored box and clipped the outline

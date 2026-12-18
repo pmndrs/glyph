@@ -102,8 +102,9 @@ of a font (`glyphs().glyphIds`, a raster `coverage.glyphIds` list) does not name
 A subset of a font that kerns through the legacy `kern` table keeps source glyph IDs instead. Do not persist glyph IDs
 across bakes; key cached shapes by the bake you read them from.
 
-A font baked by 0.1 loads unchanged, in every format it holds. Its MSDF glyphs keep 0.1's holes and notches where
-contours overlap until you rebake it.
+A font baked by 0.1 with `--msdf` does not load in 0.2, in any format: the MSDF generator changed, and loading a font
+reads every format its file holds. The error ends `a font baked by an earlier Glyph has to be baked again`. Rebake it
+with the 0.2 CLI.
 
 `glyph bake --yes` is removed (the CLI never prompts): delete it from scripts. `glyph bake --check` against a missing
 output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
