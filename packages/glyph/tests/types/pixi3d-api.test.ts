@@ -54,6 +54,8 @@ const latinFace = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
 const faceStack = createFontStack(latinFace, font);
 const stacked = handle.createText({ font: faceStack, text: txt`Hello ${span(faceStack)`icons`}` });
 stacked.font satisfies typeof faceStack;
+// A span may name any one of the stack's formats.
+handle.createText({ font: faceStack, text: txt`Hello ${span(font)`icon`}` });
 stacked.font = createFontStack(font, latinFace);
 // @ts-expect-error A stack member is a Font or a FontFace selection.
 handle.createText({ font: createFontStack(latinFace, 'Inter'), text: 'Hello' });

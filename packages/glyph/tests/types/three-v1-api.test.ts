@@ -190,7 +190,19 @@ faceStackText satisfies import('../../src/three.js').Text<typeof msdf | typeof s
 // @ts-expect-error The stack's raster union is exact: a Bitmap text is not one of its formats.
 faceStackText satisfies import('../../src/three.js').Text<typeof bitmap>;
 // text.font returns the font as given: here the stack of faces, never the Fonts the text leased for them.
-faceStackText.font satisfies import('../../src/loaded-font.js').FontFaceSelectionInput<typeof msdf | typeof slug>;
+faceStackText.font satisfies import('../../src/three.js').TextFont<typeof msdf | typeof slug>;
+// What text.font reads back creates another text of the same formats.
+three.createText({ font: faceStackText.font, text: 'Shares the stack' }) satisfies import('../../src/three.js').Text<
+  typeof msdf | typeof slug
+>;
+// A text of several declared formats is assignable to the handle-wide Text type applications annotate.
+faceStackText satisfies import('../../src/three.js').Text<import('../../src/index.js').RasterFormatMetadata>;
+// A span may name any one of the stack's formats.
+three.createText({
+  font: faceStack,
+  text: txt`Hello ${span(iconFace)`icon`}`,
+}) satisfies import('../../src/three.js').Text<typeof msdf | typeof slug>;
+three.createText({ font: faceStack, text: txt`Hello ${span(latinFace)`latin`}` });
 // @ts-expect-error A face stack is not a stack of Fonts, so the read-back has no Font members to dispose.
 faceStackText.font satisfies import('../../src/index.js').FontSelection<typeof msdf | typeof slug>;
 // A text from a face with no declared format stays assignable to the handle-wide Text type applications annotate.

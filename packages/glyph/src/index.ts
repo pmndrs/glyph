@@ -237,7 +237,7 @@ export type {
 // Font operations can throw this application-visible error; loader construction remains package-private.
 export { GlyphFontError } from './loader.js';
 
-export type { FontSelection, FontStack } from './loaded-font.js';
+export type { FontFaceSelectionInput, FontSelection, FontSelectionInput, FontStack } from './loaded-font.js';
 export { createFontStack } from './loaded-font.js';
 
 export type {

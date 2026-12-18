@@ -245,24 +245,23 @@ function writeSlugGlyphRow(table: DataView, target: number, records: DataView, r
   const verticalBands = records.getUint16(record + 12, true);
   const bandScaleX = width === 0 ? 0 : verticalBands / width;
   const bandScaleY = height === 0 ? 0 : horizontalBands / height;
-  const floats = [left, top, width, height, bandScaleX, bandScaleY, -left * bandScaleX, -bottom * bandScaleY];
-  for (const [index, value] of floats.entries()) table.setFloat32(target + index * 4, value, true);
+  // Direct writes: WebKit's DFG JIT crashed the page compiling a loop over these values' `entries()`.
+  table.setFloat32(target, left, true);
+  table.setFloat32(target + 4, top, true);
+  table.setFloat32(target + 8, width, true);
+  table.setFloat32(target + 12, height, true);
+  table.setFloat32(target + 16, bandScaleX, true);
+  table.setFloat32(target + 20, bandScaleY, true);
+  table.setFloat32(target + 24, -left * bandScaleX, true);
+  table.setFloat32(target + 28, -bottom * bandScaleY, true);
   // Record offset 20 is the curve count, which the table does not need.
-  const curveBase = records.getUint32(record + 16, true);
-  const horizontalHeaderBase = records.getUint32(record + 24, true);
-  const verticalHeaderBase = records.getUint32(record + 28, true);
-  const referenceBase = records.getUint32(record + 32, true);
-  const entryCount = records.getUint32(record + 36, true);
-  const words = [
-    curveBase,
-    horizontalHeaderBase,
-    verticalHeaderBase,
-    referenceBase,
-    horizontalBands,
-    verticalBands,
-    entryCount,
-  ];
-  for (const [index, value] of words.entries()) table.setUint32(target + 32 + index * 4, value, true);
+  table.setUint32(target + 32, records.getUint32(record + 16, true), true);
+  table.setUint32(target + 36, records.getUint32(record + 24, true), true);
+  table.setUint32(target + 40, records.getUint32(record + 28, true), true);
+  table.setUint32(target + 44, records.getUint32(record + 32, true), true);
+  table.setUint32(target + 48, horizontalBands, true);
+  table.setUint32(target + 52, verticalBands, true);
+  table.setUint32(target + 56, records.getUint32(record + 36, true), true);
 }
 
 function slugPagePayload(page: SlugPageData, glyphs: Uint8Array) {

@@ -30,7 +30,7 @@ export interface ParagraphSpan<Format extends RasterFormatMetadata> {
 }
 
 export interface TextLiteral<Format extends RasterFormatMetadata = never> {
-  readonly [textLiteralFormat]: (format: Format) => Format;
+  readonly [textLiteralFormat]: () => Format;
   readonly text: string;
   readonly spans: readonly ParagraphSpan<Format>[];
 }
@@ -39,7 +39,7 @@ export interface TextSpanFragment<
   Format extends RasterFormatMetadata = never,
   Properties extends object = Omit<ParagraphSpan<Format>, 'start' | 'end'>,
 > {
-  readonly [textSpanFragmentFormat]: (format: Format) => Format;
+  readonly [textSpanFragmentFormat]: () => Format;
   readonly text: string;
   readonly spans: readonly ParagraphSpan<Format>[];
   readonly properties: Properties;

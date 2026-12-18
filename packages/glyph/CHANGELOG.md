@@ -129,6 +129,9 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Fixed
 
+- WebKit no longer crashes a page that draws Slug text. Its DFG JIT crashed compiling the loop that writes Slug glyph tables, which took down every PixiJS 3D page drawing text in Playwright's WebKit 26.5.
+- Three `Text` is covariant in its raster format again, so a text from a face, or from a stack of faces of several formats, is assignable to `Text<RasterFormatMetadata>`. `text.font` is typed `TextFont<Format>` (exported from `@pmndrs/glyph/three`), and `createText({ font: other.font })` type-checks. `FontSelectionInput` and `FontFaceSelectionInput` are exported from the root.
+- A span naming one face or Font of a mixed-format stack type-checks in a text of that stack, in Three, TypeGPU and PixiJS 3D.
 - `npm install @pmndrs/glyph three` no longer fails with `ERESOLVE`: the optional `react` peer range is now `>=19.0.0 <20` (was `<19.3`). React 19.0.0 and React Three Fiber 9.7.0 remain the minimums; React 19.3.1 is checked under Fiber 9.8.2 and 10.0.0-alpha.6.
 - Importing a browser entry as a native ES module no longer throws on `process.env` where `process` is undefined.
 - A `Text` created in the same frame that an equal `Text` of the same root was disposed (what a changed React or Vue `key` does) is drawn and follows its own position and visibility. Three drew nothing for it and ignored its object changes until its content changed, and TypeGPU drew it at the origin.

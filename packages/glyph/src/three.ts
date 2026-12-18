@@ -48,6 +48,7 @@ export type {
   TextCommitState,
   TextGroupBatching,
   TextGroupOptions,
+  TextFont,
   TextProperties,
   TextUpdate,
 } from './three/text.js';
