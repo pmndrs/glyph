@@ -29,6 +29,7 @@ import {
   type FontFaceSelectionInput,
   type FontSelection,
   type FontSelectionInput,
+  type FontStack,
 } from '../loaded-font.js';
 import { TextFontFaceLeases } from '../config/font-face-leases.js';
 import { GlyphFontError } from '../loader.js';
@@ -111,6 +112,16 @@ export type TextProperties<Format extends RasterFormatMetadata> = TextBaseProper
 /** Standalone Three text state plus an optional pixel-snap control. */
 export type StandaloneTextProperties<Format extends RasterFormatMetadata> = TextProperties<Format> &
   Readonly<{ pixelSnapping?: boolean }>;
+
+/**
+ * What {@link Text.font} reads back: the `Font`, `FontStack` or FontFace selection the text was given. A FontFace keeps
+ * the format it declared, so this names it without `Format`; that keeps `Text` covariant in `Format`, and
+ * `createText()` accepts it back.
+ */
+export type TextFont<Format extends RasterFormatMetadata> =
+  | FontSelection<Format>
+  | FontStack<Format, Font<Format> | FontFaceSelection>
+  | FontFaceSelection;
 
 /** Partial desired-state replacement accepted by {@link Text.set}; explicit undefined clears material or flow. */
 export type TextUpdate<Format extends RasterFormatMetadata> = Partial<
@@ -283,6 +294,10 @@ export interface ThreeRoot extends GlyphRoot {
   createText<const Selection extends FontFaceSelection | string>(
     properties: Omit<StandaloneTextProperties<FontFaceRasterOf<Selection>>, 'font'> & { readonly font: Selection },
   ): Text<FontFaceRasterOf<Selection>>;
+  /** Another text's {@link Text.font}, passed back as it was read. */
+  createText<Format extends RasterFormatMetadata>(
+    properties: Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> },
+  ): Text<Format>;
   createTextGroup(options?: TextGroupOptions): TextGroup;
   /** Runs when a setter leaves this root needing a frame; an on-demand render loop requests one here. */
   onInvalidate: (() => void) | undefined;
@@ -364,10 +379,14 @@ class ThreePublicRoot implements ThreeRoot {
   createText<const Selection extends FontFaceSelection | string>(
     properties: Omit<StandaloneTextProperties<FontFaceRasterOf<Selection>>, 'font'> & { readonly font: Selection },
   ): Text<FontFaceRasterOf<Selection>>;
+  /** Another text's {@link Text.font}, passed back as it was read. */
+  createText<Format extends RasterFormatMetadata>(
+    properties: Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> },
+  ): Text<Format>;
   createText<Format extends RasterFormatMetadata>(
     properties:
       | StandaloneTextProperties<Format>
-      | (Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: FontFaceSelection | string }),
+      | (Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> | string }),
   ): Text<Format> {
     return this.#host.createText(properties);
   }
@@ -543,7 +562,7 @@ export class ThreeRootHost {
   createText<Format extends RasterFormatMetadata>(
     properties:
       | StandaloneTextProperties<Format>
-      | (Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: FontFaceSelection | string }),
+      | (Omit<StandaloneTextProperties<Format>, 'font'> & { readonly font: TextFont<Format> | string }),
   ): Text<Format> {
     this.#assertActive();
     this.assertMutationAllowed();
@@ -1515,8 +1534,8 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
    * The font as given: a `Font`, a `FontStack` or a FontFace selection. The Fonts this text leases for a FontFace
    * stay its own and are never handed out, so what this returns is the caller's to keep, share or dispose.
    */
-  get font(): FontFaceSelectionInput<Format> {
-    return this.#font as FontFaceSelectionInput<Format>;
+  get font(): TextFont<Format> {
+    return this.#font as TextFont<Format>;
   }
   set font(value: FontFaceSelectionInput<Format>) {
     this.set({ font: value });

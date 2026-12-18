@@ -280,7 +280,10 @@ async function verifyIsolatedPackedConsumers(archive, availableVersions, context
       name: 'three',
       dependencies: ['three', '@types/three'],
       absentPeers: ['typegpu', '@typegpu/gl', '@typegpu/three', '@pixi/3d', 'pixi.js'],
-      entry: publicSurfaceEntry(['@pmndrs/glyph', '@pmndrs/glyph/three', '@pmndrs/glyph/shaders/tsl']),
+      entry: [
+        ...publicSurfaceEntry(['@pmndrs/glyph', '@pmndrs/glyph/three', '@pmndrs/glyph/shaders/tsl']),
+        ...threeTextTypesEntry(),
+      ],
       missingPeerImports: [{ specifier: '@pmndrs/glyph/three/typegpu', peer: 'typegpu' }],
     },
     {
@@ -447,6 +450,30 @@ function publicSurfaceEntry(specifiers) {
   return [
     ...specifiers.map((specifier, index) => `import * as surface${String(index)} from '${specifier}';`),
     `export const publicSurface = [${specifiers.map((_specifier, index) => `surface${String(index)}`).join(', ')}];`,
+  ];
+}
+
+/**
+ * Typed only against the emitted declarations: a type test of the source can pass while the published `.d.ts` makes
+ * `Text` invariant in its format, so these assignments are checked where an application meets them.
+ */
+function threeTextTypesEntry() {
+  return [
+    "import { glyph, createFontStack, msdf, slug, span, txt, type RasterFormatMetadata } from '@pmndrs/glyph';",
+    "import { ThreeConfig, type Text } from '@pmndrs/glyph/three';",
+    'export function threeTextTypes(): Text<RasterFormatMetadata>[] {',
+    "  const handle = glyph.handle('packed', ThreeConfig);",
+    "  const latin = glyph.fontFace('/fonts/Latin.font.glb', { format: msdf });",
+    "  const icons = glyph.fontFace('/fonts/Icons.font.glb', { format: slug });",
+    "  const plain = glyph.fontFace('/fonts/Plain.font.glb');",
+    '  const stacked = handle.createText({',
+    '    font: createFontStack(latin, icons),',
+    '    text: txt`Hello ${span(icons)`icon`}`,',
+    '  });',
+    "  const shared = handle.createText({ font: stacked.font, text: 'Shares the stack' });",
+    "  const undeclared: Text<RasterFormatMetadata> = handle.createText({ font: plain, text: 'Plain' });",
+    '  return [stacked, shared, undeclared];',
+    '}',
   ];
 }
 
