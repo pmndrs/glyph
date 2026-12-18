@@ -42,7 +42,6 @@ import type {
 import type { BakeProgressListener, RasterBakeArtifact } from './bake.js';
 import { normalizeLayoutFeatures, normalizeUnicodeRanges } from './internal/font-selection.js';
 import { canonicalJson, compatibilityFingerprint, deriveRasterKey } from './internal/raster-identity.js';
-import { MSDF_EXTENSION, MSDF_KIND, msdfEarlierRasterKeys, type MsdfDescriptor } from './internal/msdf-contract.js';
 import type { RuntimeBakeRaster, RuntimeBakeUnicodeRange } from './internal/runtime-bake-protocol.js';
 import { workerRasterKinds } from './internal/runtime-bake-protocol.js';
 import { fingerprint128, fingerprintDomain, isFingerprint } from './internal/content-digest.js';
@@ -1470,16 +1469,7 @@ async function loadImmutableVariant(
         raster = await font.loadRaster({ rasterKey, kind: format.kind }, { signal });
       } catch (error) {
         if (!isRasterMiss(error)) throw error;
-        let earlier: RegisteredRaster<RasterKindOf<typeof format>> | undefined;
-        for (const key of earlierRasterKeys(format, prepared.descriptor)) {
-          try {
-            earlier = await font.loadRaster({ rasterKey: key, kind: format.kind }, { signal });
-            break;
-          } catch (miss) {
-            if (!isRasterMiss(miss)) throw miss;
-          }
-        }
-        raster = earlier ?? (await runtimeBakeFormat(font, format, request, rasterKey, signal));
+        raster = await runtimeBakeFormat(font, format, request, rasterKey, signal);
       }
       signal.throwIfAborted();
       try {
@@ -1491,12 +1481,6 @@ async function loadImmutableVariant(
       }
     },
   });
-}
-
-/** Keys an earlier generator gave this raster: a Glyph 0.1 MSDF bake is still read rather than baked again. */
-function earlierRasterKeys(format: RasterFormatMetadata, descriptor: JsonValue): readonly RasterKey[] {
-  if (format.kind !== MSDF_KIND || format.extension !== MSDF_EXTENSION) return [];
-  return msdfEarlierRasterKeys(descriptor as MsdfDescriptor);
 }
 
 async function runtimeBakeFormat<
@@ -1520,7 +1504,7 @@ async function runtimeBakeFormat<
   if (registered.sourceBytes === undefined) {
     throw new GlyphFontError(
       'RASTER_SOURCE_UNAVAILABLE',
-      `${format.kind} runtime generation requires retained source bytes`,
+      `${format.kind} runtime generation requires retained source bytes; bake the font with ${format.kind}, and bake again a font baked by an earlier Glyph`,
     );
   }
   const source = await runtimeRasterSourceBytes(registered);

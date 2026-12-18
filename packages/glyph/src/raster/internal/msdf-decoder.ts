@@ -13,9 +13,7 @@ import {
   MSDF_KIND,
   MSDF_MAX_EM_SIZE,
   MSDF_MAX_PIXEL_RANGE,
-  msdfDescriptor,
-  msdfDescriptorRasterKey,
-  msdfEarlierRasterKeys,
+  msdfRasterKey,
 } from '../../internal/msdf-contract.js';
 import {
   DENSE_GLYPH_RECORD_STRIDE,
@@ -62,16 +60,17 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
   const planeUnitsPerEm = configuredInteger(extension.planeUnitsPerEm, 'MSDF planeUnitsPerEm', MSDF_MAX_EM_SIZE);
   if (planeUnitsPerEm !== emSize) throw new TypeError('MSDF planeUnitsPerEm must equal emSize');
   const coverage = decodeRasterCoverage(extension, font.glyphCount, (view) => raster.view(view), 'MSDF');
-  const descriptor = msdfDescriptor({
-    emSize,
-    pixelRange,
-    ...(coverage === undefined ? {} : { coverage: coverage.descriptor }),
-  });
   if (
-    raster.rasterKey !== msdfDescriptorRasterKey(descriptor) &&
-    !msdfEarlierRasterKeys(descriptor).includes(raster.rasterKey)
+    raster.rasterKey !==
+    msdfRasterKey({
+      emSize,
+      pixelRange,
+      ...(coverage === undefined ? {} : { coverage: coverage.descriptor }),
+    })
   ) {
-    throw new TypeError('MSDF raster key does not match its generation descriptor');
+    throw new TypeError(
+      'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
+    );
   }
   const records = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
   if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
