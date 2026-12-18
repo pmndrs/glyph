@@ -102,6 +102,15 @@ of a font (`glyphs().glyphIds`, a raster `coverage.glyphIds` list) does not name
 A subset of a font that kerns through the legacy `kern` table keeps source glyph IDs instead. Do not persist glyph IDs
 across bakes; key cached shapes by the bake you read them from.
 
+A font baked by 0.1 with `--msdf` does not load in 0.2, in any format: the MSDF generator changed, and loading a font
+reads every format its file holds. The error ends `a font baked by an earlier Glyph has to be baked again`. Rebake it
+with the 0.2 CLI.
+
+Serve each rebaked font from a new file name, such as `inter-latin.v2.font.glb` or a bundler's content-hashed URL
+(Vite's `import fontUrl from './inter-latin.font.glb?url'`). A browser, CDN or service worker that cached the 0.1 file
+under its old URL can keep serving it after the deploy, and that font fails to load. Fonts that 0.2 bakes at runtime
+need nothing: its runtime cache never returns a 0.1 bake.
+
 `glyph bake --yes` is removed (the CLI never prompts): delete it from scripts. `glyph bake --check` against a missing
 output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
@@ -113,6 +122,12 @@ The 0.2 package ships its own migration command. After installing 0.2, run it in
 npx glyph migrate          # report only; changes nothing
 npx glyph migrate --write  # apply the mechanical rewrites
 npx glyph migrate --json   # the same report as data, for scripts and coding agents
+```
+
+It also runs before you install, from the project still on 0.1:
+
+```sh
+npx -p @pmndrs/glyph@0.2 glyph migrate
 ```
 
 It reads the JavaScript, TypeScript, JSX and Vue files, the expressions in Vue templates included, and the
@@ -487,7 +502,13 @@ fields you use in hot paths such as a resize loop.
 ## Move a React Three Fiber v10 application to 10.0.0-alpha.6
 
 `@pmndrs/glyph/react` 0.2 is tested with Fiber 9.7.0 and 10.0.0-alpha.6; a v9 application needs no change here. The
-v10 peer range starts at 10.0.0-alpha.6 (0.1 accepted alpha.4), so npm warns about an older v10 prerelease.
+v10 peer range starts at 10.0.0-alpha.6 (0.1 accepted alpha.4). On an older v10 prerelease `npm install` fails with
+`ERESOLVE` (pnpm only warns), so move Fiber in the same install:
+
+```sh
+npm install @pmndrs/glyph@0.2 @react-three/fiber@10.0.0-alpha.6
+```
+
 Alpha.6 changed these parts of a v10 scene that uses Glyph (Fiber's
 [v10 migration guide](https://r3f.docs.pmnd.rs/next/migration/v10) and
 [breaking changes](https://r3f.docs.pmnd.rs/next/migration/breaking-changes) cover the rest):

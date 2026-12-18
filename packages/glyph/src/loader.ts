@@ -1504,7 +1504,7 @@ async function runtimeBakeFormat<
   if (registered.sourceBytes === undefined) {
     throw new GlyphFontError(
       'RASTER_SOURCE_UNAVAILABLE',
-      `${format.kind} runtime generation requires retained source bytes`,
+      `${format.kind} runtime generation requires retained source bytes; bake the font with ${format.kind}, and bake again a font baked by an earlier Glyph`,
     );
   }
   const source = await runtimeRasterSourceBytes(registered);

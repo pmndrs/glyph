@@ -590,7 +590,7 @@ function createLoadedFaceRecord(
         ) {
           throw new GlyphFontError(
             'FONT_FACE_FORMAT_UNAVAILABLE',
-            `FontFace ${JSON.stringify(family)} does not implement the declared ${JSON.stringify(format.kind)} format`,
+            `FontFace ${JSON.stringify(family)} does not implement the declared ${JSON.stringify(format.kind)} format; bake it with that format, and bake again a font baked by an earlier Glyph`,
             { cause: error },
           );
         }

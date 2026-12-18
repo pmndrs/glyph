@@ -68,7 +68,9 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
       ...(coverage === undefined ? {} : { coverage: coverage.descriptor }),
     })
   ) {
-    throw new TypeError('MSDF raster key does not match its generation descriptor');
+    throw new TypeError(
+      'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
+    );
   }
   const records = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
   if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
