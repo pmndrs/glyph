@@ -1582,7 +1582,7 @@ no two members resolve to the same font variant. The text holds a lease while it
 the input, releases it on a font or text change and on dispose, and never disposes the face. A face not loaded on the
 handle throws `GlyphFontError`; a duplicate, a disposed face or a forged member throws `GlyphInputError` at the `font` or
 `text.spans.N.font` path, and the text keeps its previous state and leases. Every renderer's `text.font` reads back the
-input, never a Font the text leased ([decision](../planning/decisions/three-text-font-returns-input.md)). React, Vue and PixiJS 3D React
+input, never a Font the text leased ([decision](../planning/decisions/three-text-font-returns-input.md)). Three types it `TextFont<Format>`, which `createText()` takes back and which keeps `Text` covariant in its format ([decision](../planning/decisions/three-text-font-covariant-types.md)). React, Vue and PixiJS 3D React
 collect the faces a stack or span names and load each before binding ([decision](../planning/decisions/font-face-members-in-font-stacks.md): why the
 stack type was widened instead of adding `handle.font()`).
 
