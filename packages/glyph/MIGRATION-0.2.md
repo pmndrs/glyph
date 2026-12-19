@@ -51,8 +51,8 @@ only revision 2. 0.1.0 modules have no such export. There is no translation for 
   Deploy it with the rest.
 - **Raster bakers.** The Bitmap, MSDF and Slug bakers' ABI contracts and export names are unchanged from 0.1.0.
 - **Font artifacts.** These are not Wasm and need no redeploy for this reason. `PMNDRS_font` is still format 0, and
-  0.2 reads fonts baked by 0.1.0. The new `PMNDRS_font.layoutFeatures` record is an optional field that does not
-  change the format. A font baked with `--outlines` is format 1, which 0.1.0 cannot read. Rebake for the layout-feature
+  0.2 reads fonts baked by 0.1.0 without `--msdf` (one baked with it has to be baked again, as the next section
+  says). The new `PMNDRS_font.layoutFeatures` record is an optional field that does not change the format. A font baked with `--outlines` is format 1, which 0.1.0 cannot read. Rebake for the layout-feature
   change described next, not for the shaper ABI.
 
 ## Rebake every font, and ask for the OpenType features your text uses
@@ -103,7 +103,8 @@ A subset of a font that kerns through the legacy `kern` table keeps source glyph
 across bakes; key cached shapes by the bake you read them from.
 
 A font baked by 0.1 with `--msdf` does not load in 0.2, in any format: the MSDF generator changed, and loading a font
-reads every format its file holds. The error ends `a font baked by an earlier Glyph has to be baked again`. Rebake it
+reads every format its file holds. Whichever format is requested, loading rejects with a `GlyphFontError` whose
+message ends `a font baked by an earlier Glyph has to be baked again`. Rebake it
 with the 0.2 CLI.
 
 Serve each rebaked font from a new file name, such as `inter-latin.v2.font.glb` or a bundler's content-hashed URL
