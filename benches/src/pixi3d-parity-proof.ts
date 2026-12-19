@@ -1,7 +1,7 @@
 // Real-device proof for `@pmndrs/glyph/pixi3d`: the same scenes through PixiJS 3D (WebGPU or WebGL2, from `?backend=`)
 // and through Glyph's Three renderer on WebGPU, at the same camera, read back as pixels.
 import { Container3D, CubeGeometry, DirectionalLight, FlatMaterial, Material3D, Mesh3D, View3D } from '@pixi/3d';
-import { bitmap, glyph, msdf, slug, type FontFace } from '@pmndrs/glyph';
+import { bitmap, glyph, msdf, slug, span, txt, type FontFace } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
 import { Application } from 'pixi.js';
@@ -266,6 +266,21 @@ function snapped(nearest: boolean): Scene {
   return { technique: 'bitmap', items, snapped: true, nearest };
 }
 
+/**
+ * Green glyphs crossed by a red underline and line-through: the underline draws under the descenders and the
+ * line-through over the ink, as Three paints them, whatever order the meshes joined the view in.
+ */
+function decorated(technique: Technique): Scene {
+  const decoration = { underline: true, lineThrough: true, color: '#ff0000', thickness: 6 };
+  return {
+    technique,
+    items: [
+      { text: 'gjpy Hxkl', x: 60, y: 80, style: { fontSize: 64, color: '#00ff00', decoration } },
+      { text: 'Quietly, yes', x: 60, y: 260, style: { fontSize: 40, color: '#00ff00', decoration } },
+    ],
+  };
+}
+
 const scenes: Readonly<Record<string, Scene>> = {
   'msdf-sizes': sizes('msdf'),
   'msdf-effects': effects(),
@@ -278,8 +293,10 @@ const scenes: Readonly<Record<string, Scene>> = {
   'msdf-width': { ...paragraph('msdf', 520), widenedFrom: 260 },
   'msdf-persp': { ...sizes('msdf'), perspective: true },
   'msdf-row-end': rowEnd('msdf'),
+  'msdf-decorated': decorated('msdf'),
   'slug-sizes': sizes('slug'),
   'slug-row-end': rowEnd('slug'),
+  'slug-decorated': decorated('slug'),
   'slug-paragraph': paragraph('slug', 380),
   'slug-labels': labels('slug'),
   'slug-devanagari': sizes('slug', 'devanagari'),
@@ -296,6 +313,7 @@ const scenes: Readonly<Record<string, Scene>> = {
   'bitmap-grown': grown('bitmap'),
   'bitmap-edit': edited('bitmap'),
   'bitmap-width': { ...paragraph('bitmap', 520), widenedFrom: 260 },
+  'bitmap-decorated': decorated('bitmap'),
   // The sizes scene read texel by texel. Nearest sampling picks a texel by convention where a pixel centre lies
   // exactly on a texel edge (Three's WebGPU texel load floors, a sampler rounds in fixed point), and these strikes'
   // quads sit on half pixels, so each row starts on a whole pixel moved 0.3 px, off texel edges at 1x, 1.5x and 2x.
@@ -407,7 +425,7 @@ async function start(): Promise<Pixi3DParityProof> {
     return sheet;
   }
 
-  async function captureThree(scene: Scene): Promise<Uint8Array> {
+  async function captureThree(scene: Scene, target = threeTarget): Promise<Uint8Array> {
     const world = new THREE.Scene();
     const sheet = threePage(world, scene);
     const texts: { removeFromParent(): unknown; dispose(): void }[] = [];
@@ -421,7 +439,7 @@ async function start(): Promise<Pixi3DParityProof> {
       }
       glyph.shape();
       renderer.render(world, scene.perspective === true ? perspectiveCamera : pixelCamera);
-      const pixels = await renderer.readRenderTargetPixelsAsync(threeTarget, 0, 0, WIDTH, HEIGHT);
+      const pixels = await renderer.readRenderTargetPixelsAsync(target, 0, 0, target.width, target.height);
       return new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength).slice();
     } finally {
       for (const text of texts) {
@@ -460,15 +478,20 @@ async function start(): Promise<Pixi3DParityProof> {
    * Draws one frame and reads the canvas back in the same task, before the swap chain can present it. No scene calls
    * `glyph.shape()` for PixiJS 3D: the render publishes what the task changed.
    */
-  function pixiFrame(): Uint8Array {
+  function pixiFrame(scale = 1): Uint8Array {
     app.render();
-    const surface = new OffscreenCanvas(WIDTH, HEIGHT);
+    const surface = new OffscreenCanvas(WIDTH * scale, HEIGHT * scale);
     const context = surface.getContext('2d', { colorSpace: 'srgb' })!;
     context.drawImage(app.canvas, 0, 0);
-    return new Uint8Array(context.getImageData(0, 0, WIDTH, HEIGHT).data.buffer);
+    return new Uint8Array(context.getImageData(0, 0, WIDTH * scale, HEIGHT * scale).data.buffer);
   }
 
-  function capturePixi(scene: Scene): { pixels: Uint8Array; meshes: number } {
+  /** `prepare` runs on the scene's texts before the judged frame; `scale` is the renderer's resolution. */
+  function capturePixi(
+    scene: Scene,
+    scale = 1,
+    prepare: (texts: readonly Pixi3DText[]) => void = () => {},
+  ): { pixels: Uint8Array; meshes: number } {
     const { root, sheet } = pixiPage(scene);
     const texts: Pixi3DText[] = [];
     const mount = (items: readonly Item[]) => {
@@ -515,7 +538,9 @@ async function start(): Promise<Pixi3DParityProof> {
           texts[index]!.constraints = { width: { mode: 'at-most', size: item.width! } };
         }
       }
-      const pixels = pixiFrame();
+      pixiFrame(scale);
+      prepare(texts);
+      const pixels = pixiFrame(scale);
       const meshes = texts.reduce((count, text) => count + text.children.length, 0);
       return { pixels, meshes };
     } finally {
@@ -789,7 +814,208 @@ async function start(): Promise<Pixi3DParityProof> {
     return { facts, failures };
   }
 
-  const checks: Readonly<Record<string, () => Pixi3DParityCheck>> = { culling: cullingCheck, lighting: lightingCheck };
+  /** Pixels of a frame inside the text's box whose brightest channel is `channel` (0 red, 1 green, 2 blue) at full. */
+  const pure = (pixels: Uint8Array, channel: 0 | 1 | 2, box: readonly [number, number, number, number]): number => {
+    let count = 0;
+    for (let y = box[1]; y < box[1] + box[3]; y++)
+      for (let x = box[0]; x < box[0] + box[2]; x++) {
+        const offset = (y * WIDTH + x) * 4;
+        if (pixels[offset + channel]! > 200 && [0, 1, 2].every((c) => c === channel || pixels[offset + c]! < 60))
+          count += 1;
+      }
+    return count;
+  };
+  const differingIn = (left: Uint8Array, right: Uint8Array, box: readonly [number, number, number, number]): number => {
+    let differing = 0;
+    for (let y = box[1]; y < box[1] + box[3]; y++)
+      for (let x = box[0]; x < box[0] + box[2]; x++) {
+        const offset = (y * WIDTH + x) * 4;
+        if ([0, 1, 2].some((c) => left[offset + c] !== right[offset + c])) differing += 1;
+      }
+    return differing;
+  };
+
+  /**
+   * A text's blended meshes all sit at its origin, so PixiJS 3D's back-to-front sort ties them, and its tie follows add
+   * order until a mesh leaves: removal moves the last mesh into the hole. Glyph gives each mesh of a text its own
+   * `renderOrder` in paint order: a blue underline below the glyphs, the green glyphs, a red line-through above them.
+   * Blended siblings at the same origin join before the text and leave one by one; every frame must equal the frame of
+   * the text alone. Two controls: with every order reset to 0, the same removals must change the text's pixels, and
+   * the documented order must show more red and less blue than the line-through or the underline moved across the glyphs.
+   */
+  function orderingCheck(): Pixi3DParityCheck {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const origin = { x: 60, y: 120 };
+    // The text's pixels: generous on every side of a 64 px line, and clear of the siblings at x >= 600.
+    const box = [20, 60, 520, 160] as const;
+    for (const technique of ['bitmap', 'msdf', 'slug'] as const) {
+      const scene: Scene = { technique, items: [] };
+      const { root, sheet } = pixiPage(scene);
+      const siblingMaterial = new FlatMaterial({ alphaMode: 'blend', alpha: 0.5, baseColor: 0xffffff, fog: false });
+      const siblings: Mesh3D[] = [];
+      const underlined = span({ decoration: { underline: true, color: '#0000ff', thickness: 8 } });
+      const struck = span({ decoration: { lineThrough: true, color: '#ff0000', thickness: 8 } });
+      const mount = (): Pixi3DText => {
+        const text = pixiHandle.createText({
+          font: fontOf(scene, { text: '', x: 0, y: 0, style: {} }),
+          text: txt`${underlined`gjpy`} ${struck`Hxkl`}`,
+          style: { fontSize: 64, color: '#00ff00' },
+          layout: { wrap: 'none' },
+          material: unlit,
+        } as Parameters<typeof pixiHandle.createText>[0]);
+        text.position.set(origin.x, -origin.y, 0);
+        sheet.addChild(text);
+        return text;
+      };
+      const textMeshes = (text: Pixi3DText): Mesh3D[] =>
+        text.children.filter((child): child is Mesh3D => child instanceof Mesh3D);
+      /** The text alone, drawn twice so the frame judged is not the one that first grows the view. */
+      const alone = (): Uint8Array => {
+        pixiFrame();
+        return pixiFrame();
+      };
+      /** Siblings join, then the text, then each sibling leaves: the text's box in each frame. */
+      const withSiblings = (prepare: (text: Pixi3DText) => void): { frames: Uint8Array[]; text: Pixi3DText } => {
+        // The view's camera at (WIDTH / 2, -HEIGHT / 2, 1) mirrored through the text's origin: exactly the text's
+        // distance, so the sort ties them, and far from the text's box, so their pixels never meet.
+        const mirror = { x: WIDTH - origin.x, y: -(HEIGHT - origin.y) };
+        for (let index = 0; index < 3; index++) {
+          const sibling = new Mesh3D({
+            geometry: new CubeGeometry({ width: 16, height: 16, depth: 1 }),
+            material: siblingMaterial,
+          });
+          sibling.position.set(mirror.x, mirror.y, 0);
+          sheet.addChild(sibling);
+          siblings.push(sibling);
+        }
+        pixiFrame();
+        const text = mount();
+        pixiFrame();
+        prepare(text);
+        const frames = [pixiFrame()];
+        while (siblings.length > 0) {
+          siblings.shift()!.destroy();
+          frames.push(pixiFrame());
+        }
+        return { frames, text };
+      };
+      try {
+        const text = mount();
+        const reference = alone();
+        const meshes = textMeshes(text);
+        const orders = meshes.map((mesh) => mesh.renderOrder);
+        const lit = litPixels(reference);
+        const red = pure(reference, 0, box);
+        const blue = pure(reference, 2, box);
+        // The line-through under the glyphs, then the underline over them. Between the two decorations, one glyph
+        // mesh per atlas page the text draws from.
+        const under = meshes[0];
+        const over = meshes.at(-1);
+        over!.renderOrder = -1;
+        const redUnder = pure(alone(), 0, box);
+        over!.renderOrder = orders.at(-1)!;
+        under!.renderOrder = orders.length;
+        const blueOver = pure(alone(), 2, box);
+        under!.renderOrder = orders[0]!;
+        text.dispose();
+        facts.push(
+          `${technique}: ${String(meshes.length)} meshes with renderOrder ${orders.join(', ')}; ${String(lit)} lit px, ${String(red)} red (${String(redUnder)} with the line-through under the glyphs), ${String(blue)} blue (${String(blueOver)} with the underline over them)`,
+        );
+        if (orders.some((order, index) => order !== index) || orders.length < 3)
+          failures.push(`${technique}: the text's meshes are ordered ${orders.join(', ')}`);
+        if (lit < 2000) failures.push(`${technique}: only ${String(lit)} pixels lit, so the check saw no text`);
+        if (!(red > redUnder)) failures.push(`${technique}: the line-through does not draw over the glyphs`);
+        if (!(blue < blueOver)) failures.push(`${technique}: the underline does not draw under the glyphs`);
+
+        const ordered = withSiblings(() => {});
+        const changed = ordered.frames.map((frame) => differingIn(frame, reference, box));
+        ordered.text.dispose();
+        const tied = withSiblings((tiedText) => {
+          for (const mesh of textMeshes(tiedText)) mesh.renderOrder = 0;
+        });
+        const tiedChanged = tied.frames.map((frame) => differingIn(frame, reference, box));
+        tied.text.dispose();
+        facts.push(
+          `${technique}: pixels that differ from the text alone as 3 siblings leave: ${changed.join(', ')}; with every order 0: ${tiedChanged.join(', ')}`,
+        );
+        if (changed.some((count) => count !== 0))
+          failures.push(`${technique}: the text's pixels change as siblings leave (${changed.join(', ')})`);
+        if (tiedChanged.every((count) => count === 0))
+          failures.push(`${technique}: tied orders survive every removal, so the check cannot see order`);
+      } finally {
+        for (const sibling of siblings) sibling.destroy();
+        siblingMaterial.destroy();
+        root.destroy({ children: true });
+      }
+    }
+    return { facts, failures };
+  }
+
+  /**
+   * Pixel snapping rounds onto the physical grid: at a renderer resolution of 2 the snapped scene must match Three
+   * snapping into a target twice the size, the grid its `screenSize` gives. PixiJS 3D gives a material only the logical
+   * image size, so Glyph hands snapped materials the renderer's resolution; the control sets it back to 1, the logical
+   * grid, and must differ from Three.
+   */
+  async function resolutionCheck(): Promise<Pixi3DParityCheck> {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const scale = 2;
+    const scene = scenes['snapped-bitmap']!;
+    const target = new THREE.RenderTarget(WIDTH * scale, HEIGHT * scale, {
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: false,
+    });
+    target.texture.colorSpace = THREE.NoColorSpace;
+    renderer.setRenderTarget(target);
+    let three: Uint8Array;
+    try {
+      three = await captureThree(scene, target);
+    } finally {
+      renderer.setRenderTarget(threeTarget);
+      target.dispose();
+    }
+    const ratios = new Set<unknown>();
+    const snappedMeshes = (texts: readonly Pixi3DText[]): Mesh3D[] =>
+      texts.flatMap((text) => text.children.filter((child): child is Mesh3D => child instanceof Mesh3D));
+    app.renderer.resize(WIDTH, HEIGHT, scale);
+    try {
+      const physical = capturePixi(scene, scale, (texts) => {
+        for (const mesh of snappedMeshes(texts)) ratios.add(mesh.material.data.glyphPixelRatio);
+      }).pixels;
+      const logical = capturePixi(scene, scale, (texts) => {
+        for (const mesh of snappedMeshes(texts)) mesh.material.data.glyphPixelRatio = 1;
+      }).pixels;
+      const lit = litPixels(three);
+      const over = (pixels: Uint8Array): number => {
+        let count = 0;
+        for (let offset = 0; offset < pixels.length; offset += 4)
+          if ([0, 1, 2].some((c) => Math.abs(pixels[offset + c]! - three[offset + c]!) > 8)) count += 1;
+        return count;
+      };
+      const [physicalOver, logicalOver] = [over(physical), over(logical)];
+      facts.push(
+        `snapped-bitmap at resolution ${String(scale)}: materials hold glyphPixelRatio ${[...ratios].join(', ')}; ${String(physicalOver)} of ${String(lit)} Three-lit px over 8/255 from Three, ${String(logicalOver)} on the logical grid`,
+      );
+      if (lit < 1000) failures.push(`only ${String(lit)} pixels lit, so the check saw no text`);
+      if ([...ratios].join() !== String(scale)) failures.push(`snapped materials hold ${[...ratios].join(', ')}`);
+      if (physicalOver !== 0) failures.push(`${String(physicalOver)} pixels differ from Three's physical snapping`);
+      if (logicalOver * 10 < lit)
+        failures.push('snapping on the logical grid matches Three, so the check cannot see it');
+    } finally {
+      app.renderer.resize(WIDTH, HEIGHT, 1);
+    }
+    return { facts, failures };
+  }
+
+  const checks: Readonly<Record<string, () => Pixi3DParityCheck | Promise<Pixi3DParityCheck>>> = {
+    culling: cullingCheck,
+    lighting: lightingCheck,
+    ordering: orderingCheck,
+    resolution: resolutionCheck,
+  };
 
   return {
     backend,
