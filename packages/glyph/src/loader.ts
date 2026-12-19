@@ -1498,10 +1498,12 @@ async function runtimeBakeFormat<
 ): Promise<RegisteredRaster<Kind>> {
   const loadBaker = format.runtimeBaker;
   if (loadBaker === undefined) {
+    await decodeCarriedFormat(font, format, signal);
     throw new GlyphFontError('RASTER_NOT_FOUND', `${format.kind} has no baked artifact or runtime baker`);
   }
   const registered = getRegisteredFontData(font);
   if (registered.sourceBytes === undefined) {
+    await decodeCarriedFormat(font, format, signal);
     throw new GlyphFontError(
       'RASTER_SOURCE_UNAVAILABLE',
       `${format.kind} runtime generation requires retained source bytes; bake the font with ${format.kind}, and bake again a font baked by an earlier Glyph`,
@@ -1660,6 +1662,31 @@ function runtimeBakeRaster(format: RasterFormatMetadata, descriptor: JsonValue):
     }),
     descriptor,
   };
+}
+
+/**
+ * Decodes each raster the font carries in the requested format under another key, before a load that cannot generate
+ * the requested raster gives up. A raster the runtime cannot read, such as one an earlier Glyph baked under its own key,
+ * is why the key missed, and its decoder says so; a readable one was baked with other options, and the caller hears
+ * the generation failure. Only the failing path pays for the decode.
+ */
+async function decodeCarriedFormat<
+  Id extends RasterFormatId,
+  Kind extends string,
+  Options,
+  Descriptor extends JsonValue,
+  Data,
+>(font: RegisteredFont, format: RasterFormat<Id, Kind, Options, Descriptor, Data>, signal: AbortSignal): Promise<void> {
+  for (const reference of font.rasterReferences) {
+    if (reference.kind !== format.kind || reference.extension !== format.extension) continue;
+    if (reference.version !== format.version) continue;
+    const raster = await font.loadRaster({ rasterKey: reference.rasterKey, kind: format.kind }, { signal });
+    try {
+      format.dispose(await format.decode(font, raster, signal));
+    } finally {
+      raster.dispose();
+    }
+  }
 }
 
 function assertMatchingBaker<Options>(
