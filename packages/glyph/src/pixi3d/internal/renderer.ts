@@ -147,10 +147,18 @@ export class Pixi3DRenderer implements GlyphRenderer<Pixi3DBindings, void> {
   #commitDraws(prepared: readonly PreparedDraw[]): void {
     const retained = new Set(prepared.flatMap((draw) => draw.meshes));
     destroyBitmapMeshes(this.#draws.flatMap((draw) => draw.meshes).filter((mesh) => !retained.has(mesh)));
-    for (const draw of prepared)
-      for (const mesh of draw.meshes)
+    // Each text numbers its meshes in the order its spans arrive, which is the order they paint in, so blended
+    // meshes of one text at one distance keep that order whatever joins or leaves the view.
+    const renderOrders = new Map<Pixi3DText, number>();
+    for (const draw of prepared) {
+      let renderOrder = renderOrders.get(draw.span.transform) ?? 0;
+      for (const mesh of draw.meshes) {
+        mesh.renderOrder = renderOrder++;
         if (mesh.parent !== (this.destination ?? draw.span.transform))
           (this.destination ?? draw.span.transform).addChild(mesh);
+      }
+      renderOrders.set(draw.span.transform, renderOrder);
+    }
     this.#draws = prepared;
     if (this.destination !== undefined) this.syncTransforms();
   }
