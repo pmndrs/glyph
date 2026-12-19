@@ -5,9 +5,9 @@ packages:
 
 catalogs:
   pixi3d:
-    '@pixi/3d': 0.1.0
+    '@pixi/3d': 0.2.0
     '@pixi/react': 9.0.0
-    pixi.js: 8.23.0
+    pixi.js: 8.24.0
   renderer:
     '@react-three/fiber': 10.0.0-alpha.6
     '@react-three/test-renderer': 10.0.0-alpha.6
@@ -19,7 +19,9 @@ catalogs:
     typegpu: 0.12.12
 
 minimumReleaseAgeExclude:
+  - '@pixi/3d@0.2.0'
   - js-yaml@4.3.2
+  - pixi.js@8.24.0
 
 allowBuilds:
   esbuild: true

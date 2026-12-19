@@ -1,6 +1,7 @@
-import { extensions, ExtensionType, type System } from 'pixi.js';
+import { extensions, ExtensionType, type Renderer, type System } from 'pixi.js';
 
 import { glyph } from '../../glyph.js';
+import { setGlyphPixelRatio } from './snap-bit.js';
 
 /** Whether a PixiJS 3D root was left needing a publication since the last one this module ran. */
 let pending = false;
@@ -44,14 +45,20 @@ function publishPending(): void {
   }
 }
 
-/** Publishes dirty PixiJS 3D text at the start of every `renderer.render()`, ahead of each view's scene update. */
+/**
+ * Publishes dirty PixiJS 3D text at the start of every `renderer.render()`, ahead of each view's scene update, and
+ * hands pixel-snapped materials this renderer's resolution before it uploads them.
+ */
 class GlyphPublicationSystem implements System {
   static readonly extension = {
     type: [ExtensionType.WebGLSystem, ExtensionType.WebGPUSystem],
     name: 'glyphText',
   } as const;
 
+  constructor(private readonly renderer: Renderer) {}
+
   prerender(): void {
+    setGlyphPixelRatio(this.renderer.resolution);
     publishPending();
   }
 

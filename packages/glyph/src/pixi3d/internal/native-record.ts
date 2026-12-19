@@ -127,7 +127,7 @@ export function createNativeGlyphMesh(
   receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D {
-  // PixiJS 3D 0.1.0 sizes the material row to its fields, so a record always fits beside a recipe's own fields.
+  // PixiJS 3D sizes the material row to its fields, so a record always fits beside a recipe's own fields.
   const material = pool.uniqueMaterial(() => {
     const candidate = create();
     try {

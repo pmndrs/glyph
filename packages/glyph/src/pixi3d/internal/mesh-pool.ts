@@ -1,6 +1,7 @@
 import type { BaseMaterial3D, Geometry3D, Mesh3D } from '@pixi/3d';
 import type { Buffer } from 'pixi.js';
 import { detachPixi3DTextMaterial, type Pixi3DTextMaterial, type Pixi3DTextMaterialFormat } from '../material.js';
+import { trackGlyphPixelRatio, untrackGlyphPixelRatio } from './snap-bit.js';
 
 interface GeometryEntry {
   readonly geometry: Geometry3D;
@@ -38,6 +39,7 @@ export class Pixi3DMeshPool {
   }
   uniqueMaterial(create: () => BaseMaterial3D): BaseMaterial3D {
     const material = create();
+    trackGlyphPixelRatio(material);
     this.#materialEntries.set(material, { material, references: 1 });
     return material;
   }
@@ -71,6 +73,7 @@ export class Pixi3DMeshPool {
       return previous.material;
     }
     const material = create();
+    trackGlyphPixelRatio(material);
     const entry = { material, references: 1 };
     this.#materialEntries.set(material, entry);
     if (shared) {
@@ -116,6 +119,7 @@ export class Pixi3DMeshPool {
         }
         if (variants.size === 0) this.#materials.delete(scope);
       }
+      untrackGlyphPixelRatio(material.material);
       detachPixi3DTextMaterial(material.material);
       material.material.destroy();
     }
