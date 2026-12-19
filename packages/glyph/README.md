@@ -201,8 +201,8 @@ Every peer is optional. Install the ones your renderer uses.
 | `typegpu`            | `>=0.12.5 <0.13`                        |
 | `@typegpu/three`     | `>=0.12.1 <0.13`                        |
 | `@typegpu/gl`        | `>=0.12.4 <0.13`                        |
-| `pixi.js`            | `>=8.23.0 <9`                           |
-| `@pixi/3d`           | `>=0.1.0 <0.2`                          |
+| `pixi.js`            | `>=8.24.0 <9`                           |
+| `@pixi/3d`           | `>=0.2.0 <0.3`                          |
 
 ## Serve the Wasm files
 

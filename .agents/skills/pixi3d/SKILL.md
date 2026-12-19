@@ -24,15 +24,20 @@ guess from Three.js, from the unrelated `pixi3d` npm package, or from the closed
   import TypeGPU; `tests/package/pixi3d-generated-shaders.test.mjs` enforces it, and `tests/package/esm-only.test.mjs`
   proves no other entry imports PixiJS. Use the `typegpu` skill for the shader side.
 - A bit declares the pass level it is needed at through `leveledBit` (`src/pixi3d/internal/bit-level.ts`): `'shape'`
-  when it places vertices, `'cutout'` when its alpha decides which pixels exist. PixiJS 3D after 0.1.0 leaves a bit
+  when it places vertices, `'cutout'` when its alpha decides which pixels exist. PixiJS 3D leaves a bit
   with no level out of its shape and cutout passes; `tests/package/pixi3d-shader-bit-level.test.mjs` holds every drawn
   material to the shape rule.
 - Material textures are float-sampled. Integer data (Slug headers, band curves) is uploaded as byte-exact
   nearest-sampled `rgba8unorm` texels and rebuilt into `u32` words by `glyphSlugWord` in the bit.
 - MSDF uploads every baked page (`msdfBakedPages`) and resolves each instance's cell from the font's `glyphs` table on
   the CPU. Slug makes band curves resident per glyph through core's `SlugBandResidency` before any table row is read.
-- Slug dilation needs the physical viewport, which 0.1.0 exposes only through `camera.uLightTileTransform`
-  (`16 / width`, `±9 / height`). Recheck `dist/core/LightTiles.mjs` when the release changes.
+- 0.2 gives a material only `camera.uFrameSize`, the image in logical pixels (0.1's `uLightTileTransform` is gone).
+  Slug dilates by it; pixel snapping multiplies it by the material's `glyphPixelRatio`, which
+  `src/pixi3d/internal/snap-bit.ts` keeps at the renderer's resolution. Recheck the camera uniforms in
+  `dist/core/shader/bits/cameraBit.mjs` when the release changes.
+- A text's meshes tie in PixiJS 3D's distance sort, and removing any blended mesh reorders ties, so `#commitDraws` in
+  `src/pixi3d/internal/renderer.ts` numbers each text's `renderOrder` 0, 1, 2… in span order. Verify ordering with
+  `benchmark:pixi3d-parity -- --checks=ordering` on both backends.
 - Root hooks: `prepared()` resolves anchors after core prepared every dirty paragraph; `accepted` and `unchanged` both
   accept placement and sync native transforms; `rejected` keeps the last accepted meshes.
 - `src/pixi3d/react.ts` is the `@pixi/react` binding (`@pmndrs/glyph/pixi3d/react`). `@pixi/react` builds elements with
