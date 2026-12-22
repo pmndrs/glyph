@@ -726,6 +726,55 @@ for (const synchronous of [true, false]) {
   });
 }
 
+for (const call of ['engine_update_batch_capacity', 'engine_update_batch_ptr']) {
+  test(`PixiJS 3D: a publication that always traps in ${call} lets the page run`, async (t) => {
+    const font = await fonts.load('inter');
+    const handle = glyph.handle(`pixi3d:containment:${call}`, Pixi3DConfig);
+    collectReports(t);
+    t.after(() => {
+      trapCallsWhen(undefined);
+      handle.dispose();
+    });
+    const text = handle.createText({ font, text: 'before' });
+    await Promise.resolve();
+    let traps = 0;
+    trapCallsWhen((name) => name === call && traps++ < 100);
+    text.text = 'after';
+    for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(traps, 17);
+    trapCallsWhen(undefined);
+    await glyph.init();
+    assert.ok(text.measure().width > 0);
+  });
+}
+
+test('a withheld text draws again when it is set back before the engine is', { timeout }, async (t) => {
+  const { add, render } = await createScene(t);
+  const text = add({ text: 'first' });
+  render();
+  t.after(() => {
+    trapCallsWhen(undefined);
+    refuseSynchronousInstances(false);
+  });
+  refuseSynchronousInstances(true);
+  trapNextCall(/engine_update_batch$/u);
+  text.text = 'second';
+  assert.throws(render, /is restarting/u);
+  await glyph.init();
+  text.text = 'fine';
+  text.measure();
+  trapRequestsHolding('poison', textShaperAbi.layouts.engineUpdateBatchEntry);
+  text.text = 'poison';
+  // The same failure as the last render's, so it is not thrown again.
+  render();
+  assert.equal(text.commitState().status, 'pending');
+  text.text = 'fine';
+  await glyph.init();
+  render();
+  assert.equal(text.commitState().status, 'committed');
+  assert.ok(text.measure().width > 0);
+});
+
 test('an engine failure that several roots repeat every frame is thrown once', () => {
   const failures = new RenderFailures();
   const outOfMemory = () => {

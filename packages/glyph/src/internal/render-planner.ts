@@ -980,14 +980,14 @@ class RenderPlannerImpl {
     if (transformsChanged) this.#transforms = undefined;
     state.lifecycleDirty ||= previousOrder !== nextOrder;
     if (previousOrder !== nextOrder) this.#baseOrderValidationPending = true;
+    // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
+    state.refusal = undefined;
+    this.#withheld.delete(state);
+    this.#trappedReads.delete(state);
     if (restoresPrepared) {
       this.#unprepared.delete(state);
       state.geometryDirty = false;
     } else {
-      // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
-      state.refusal = undefined;
-      this.#withheld.delete(state);
-      this.#trappedReads.delete(state);
       this.#unprepared.add(state);
       state.geometryDirty ||= updateChangesGeometry(update, previousDesired, next);
     }
