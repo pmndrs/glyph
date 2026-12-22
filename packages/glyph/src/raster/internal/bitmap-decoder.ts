@@ -10,7 +10,8 @@ import {
 } from '../../internal/bitmap-contract.js';
 import {
   DENSE_GLYPH_RECORD_STRIDE,
-  decodeEmbeddedLosslessAtlasPage,
+  readEmbeddedLosslessAtlasPage,
+  decodeNativeAtlasPage,
   jsonArray,
   jsonObject,
   nonnegativeSafeInteger,
@@ -86,19 +87,15 @@ export async function decodeBitmapData(font: RasterDecodeFont, raster: RasterDec
     }
     const pages = jsonArray(strikeValue.pages, `bitmap strike ${strikeIndex} pages`).map(
       (pageValue, pageIndex): BitmapPageData => {
-        const decoded = decodeEmbeddedLosslessAtlasPage(
-          raster,
-          pageValue,
-          `bitmap strike ${strikeIndex} page ${pageIndex}`,
-          {
-            gpuFormat: 'r8unorm',
-            vkFormat: VK_FORMAT_R8_UNORM,
-            blockWidth: 1,
-            blockHeight: 1,
-            bytesPerBlock: 1,
-            uncompressedChannelTypes: [KHR_DF_CHANNEL_RGBSDA_RED],
-          },
-        );
+        const path = `bitmap strike ${strikeIndex} page ${pageIndex}`;
+        const page = readEmbeddedLosslessAtlasPage(raster, pageValue, path, 'r8unorm');
+        const decoded = decodeNativeAtlasPage(page, path, {
+          vkFormat: VK_FORMAT_R8_UNORM,
+          blockWidth: 1,
+          blockHeight: 1,
+          bytesPerBlock: 1,
+          uncompressedChannelTypes: [KHR_DF_CHANNEL_RGBSDA_RED],
+        });
         retainedBytes += decoded.bytes.byteLength;
         if (!Number.isSafeInteger(retainedBytes) || retainedBytes > MAX_RUNTIME_TEXTURE_BYTES) {
           throw new RangeError('bitmap pages exceed the runtime texture-memory limit');

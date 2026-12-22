@@ -17,7 +17,8 @@ import {
 } from '../../internal/msdf-contract.js';
 import {
   DENSE_GLYPH_RECORD_STRIDE,
-  decodeEmbeddedLosslessAtlasPage,
+  readEmbeddedLosslessAtlasPage,
+  decodeNativeAtlasPage,
   jsonArray,
   jsonObject,
   nonnegativeSafeInteger,
@@ -86,8 +87,9 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
   const pages: MsdfPageData[] = [];
   for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
     validateMsdfPageDirectory(pageValues[pageIndex]!, pageIndex);
-    const page = decodeEmbeddedLosslessAtlasPage(raster, pageValues[pageIndex]!, `MSDF page ${pageIndex}`, {
-      gpuFormat: 'rgba8unorm',
+    const path = `MSDF page ${pageIndex}`;
+    const read = readEmbeddedLosslessAtlasPage(raster, pageValues[pageIndex]!, path, 'rgba8unorm');
+    const page = decodeNativeAtlasPage(read, path, {
       vkFormat: VK_FORMAT_R8G8B8A8_UNORM,
       blockWidth: 1,
       blockHeight: 1,
