@@ -108,7 +108,7 @@ import { tgpu } from 'typegpu';
 const root = await tgpu.init();
 const CustomTypeGPUConfig = defineTypeGpuConfig({
   root,
-  format: navigator.gpu.getPreferredCanvasFormat(),
+  format, // an sRGB format, such as 'bgra8unorm-srgb': Glyph writes linear color
   //...
 });
 

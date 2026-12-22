@@ -60,7 +60,11 @@ export type TypeGpuColorTransform = (
 export interface TypeGpuConfigOptions {
   /** Caller-owned TypeGPU root. Disposing Glyph leaves this root and its device alive. */
   readonly root: TgpuRoot;
-  /** Color attachment format of the passes used with draw(). */
+  /**
+   * Color attachment format of the passes used with draw(). Text is written as linear color, so give an sRGB format,
+   * such as `bgra8unorm-srgb`, for the colors a style names; a plain format shows them darker. A canvas takes one
+   * through its context's `viewFormats` and a view of its current texture in that format.
+   */
   readonly format: GPUTextureFormat;
   readonly sampleCount?: 1 | 4;
   /** Optional depth state. The caller must supply a matching depth attachment in draw(). */

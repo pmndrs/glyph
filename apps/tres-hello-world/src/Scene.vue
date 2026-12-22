@@ -6,9 +6,9 @@ import { useSlug } from '@pmndrs/glyph/vue/slug';
 import type { RasterFormatMetadata } from '@pmndrs/glyph';
 import { defineTextMaterial } from '@pmndrs/glyph/three';
 import { useTres } from '@tresjs/core';
-import { float, fract, mix, screenUV, smoothstep, time, uniform } from 'three/tsl';
-import { Color, Vector3 } from 'three/webgpu';
-import { computed, shallowRef, watch } from 'vue';
+import { float, fract, fwidth, mix, screenUV, smoothstep, time, uniform, uv, vec2 } from 'three/tsl';
+import { Color, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 
 import iconFontUrl from '../../r3f-hello-world/assets/font-awesome-world.font.glb?url';
 import latinFontUrl from '../../r3f-hello-world/assets/inter-latin.font.glb?url';
@@ -16,7 +16,7 @@ import Backdrop from './Backdrop.vue';
 import { COLORS, RASTER_FORMATS, WORLD_ICON, helloWorld, type RasterFormatName } from './inspect.js';
 
 const props = defineProps<{ format: RasterFormatName; message: string }>();
-const emit = defineEmits<{ error: [error: unknown] }>();
+const emit = defineEmits<{ error: [error: unknown]; 'update:format': [format: RasterFormatName] }>();
 
 const { sizes, scene } = useTres();
 helloWorld.scene = scene.value;
@@ -53,6 +53,36 @@ helloWorld.hello = () => hello.value?.instance;
 
 const labelGap = 128;
 const labelWidth = 112;
+const labelHeight = 44;
+const labelX = (index: number): number => (index - (RASTER_FORMATS.length - 1) / 2) * labelGap;
+
+// Each button is a mesh that takes the pointer, under a label in the shared TextGroup.
+const hovered = ref<RasterFormatName | undefined>();
+const pills = RASTER_FORMATS.map(() => {
+  const material = new MeshBasicNodeMaterial({ alphaTest: 0.001, transparent: true });
+  const point = uv().sub(0.5).mul(vec2(labelWidth, labelHeight));
+  const straight = point.x.abs().sub((labelWidth - labelHeight) / 2);
+  const distance = vec2(straight.max(0), point.y)
+    .length()
+    .sub(labelHeight / 2);
+  const edge = fwidth(distance);
+  material.opacityNode = float(0.92).mul(float(1).sub(smoothstep(edge.negate(), edge, distance)));
+  return material;
+});
+watch(
+  [() => props.format, hovered],
+  () => {
+    for (const [index, candidate] of RASTER_FORMATS.entries()) {
+      const background = candidate === props.format ? '#1a3a56' : candidate === hovered.value ? '#172536' : '#101621';
+      pills[index]!.color.set(background);
+    }
+    document.body.style.cursor = hovered.value === undefined ? 'default' : 'pointer';
+  },
+  { immediate: true },
+);
+onScopeDispose(() => {
+  for (const pill of pills) pill.dispose();
+});
 
 // Composes over the format's canonical shader: position and coverage stay canonical, only the color changes. A band
 // of the active accent sweeps across the glyphs; brightening would clamp on the near-white greeting and show nothing.
@@ -92,6 +122,19 @@ const shimmer = defineTextMaterial((context) => {
   >
     {{ message }} <Text :font="activeIcon" :text-style="{ color: COLORS[format] }">{{ WORLD_ICON }}</Text>
   </Text>
+  <TresGroup name="format-buttons" :position="[0, height / 2 - 48, -1]">
+    <TresMesh
+      v-for="(candidate, index) in RASTER_FORMATS"
+      :key="candidate"
+      :material="pills[index]!"
+      :position="[labelX(index), 0, 0]"
+      @click="emit('update:format', candidate)"
+      @pointerenter="hovered = candidate"
+      @pointerleave="hovered = undefined"
+    >
+      <TresPlaneGeometry :args="[labelWidth, labelHeight]" />
+    </TresMesh>
+  </TresGroup>
   <TextGroup v-if="labelFont !== undefined" name="format-labels" :position="[0, height / 2 - 48, 0]">
     <Text
       v-for="(candidate, index) in RASTER_FORMATS"
@@ -100,8 +143,8 @@ const shimmer = defineTextMaterial((context) => {
       :material="shimmer"
       :constraints="{ width: { mode: 'exact', size: labelWidth } }"
       :layout="{ align: 'center', wrap: 'none' }"
-      :position="[(index - (RASTER_FORMATS.length - 1) / 2) * labelGap - labelWidth / 2, 22, 0]"
-      :text-style="{ color: candidate === format ? COLORS[candidate] : '#aeb9cf', fontSize: 16, letterSpacing: 0.8 }"
+      :position="[labelX(index) - labelWidth / 2, labelHeight / 2, 0]"
+      :text-style="{ color: COLORS[candidate], fontSize: 16, letterSpacing: 0.8, lineHeight: labelHeight / 16 }"
     >
       {{ candidate.toUpperCase() }}
     </Text>

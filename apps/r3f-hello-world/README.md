@@ -6,10 +6,10 @@ font assets. The root page dynamically loads only the selected integration:
 - `?example=three` runs `src/three-example.ts`.
 - `?example=r3f` runs `src/r3f-example.tsx` and `src/app.tsx` (the default).
 
-The imperative example is the smallest complete public lifecycle. It initializes Glyph once, creates a Three handle,
-declares and loads one renderer-neutral FontFace, creates a `Text`, and attaches it to an ordinary Three scene. Its
-explicit `glyph.shape()` call publishes every dirty root and attaches the decoded `Mesh` below the `Text` before the
-application initializes `WebGPURenderer`; only `renderer.render(scene, camera)` performs the host draw.
+Both draw the same page. The imperative example initializes Glyph once, creates a Three handle, loads a FontFace per
+raster format, and adds one `Text` per format to an ordinary Three scene, with the globe as a `span` of its own font.
+Its buttons are meshes the application raycasts, under labels in a `TextGroup`. Each frame of its animation loop calls
+`glyph.shape()`, which lays out what changed, and then `renderer.render(scene, camera)`.
 
 The R3F twin renders `Hello world` through the public React adapter, binds the globe span to a subsetted Font Awesome
 font, and switches between Bitmap, MSDF, and Slug using controls rendered inside the canvas. The explicit per-format
@@ -39,6 +39,5 @@ mise exec -- pnpm --filter @pmndrs/glyph-examples check
 
 `bake:inter` and `bake:icons` regenerate one asset each; `bake:check:inter` and `bake:check:icons` verify them
 independently. Each font-specific command still embeds all three raster formats in one GLB. The final check also runs
-two browser probes: the R3F route exercises all three format branches, and the imperative route verifies that the
-scene owns the `Text`, the `Text` owns one decoded draw mesh, and Three sees ten visible glyph instances for `Hello world`
-(the space shapes but does not draw).
+two browser probes: the R3F route exercises all three format branches, and the imperative route
+clicks the same three buttons and expects the same plan: seven draws of 47 glyphs, with only the chosen greeting visible.

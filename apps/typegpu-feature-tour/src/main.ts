@@ -57,6 +57,20 @@ function channels(hex: string): [number, number, number] {
   return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255) as [number, number, number];
 }
 
+/**
+ * Glyph hands a colour callback linear light. This canvas stores what it is given, so the page's texts encode their
+ * colours for display, and blend there, as the other tours do.
+ */
+function forDisplay(linear: d.v3f): d.v3f {
+  'use gpu';
+  const low = linear.mul(12.92);
+  const high = std
+    .pow(linear, d.vec3f(1 / 2.4))
+    .mul(1.055)
+    .sub(0.055);
+  return std.select(high, low, std.le(linear, d.vec3f(0.0031308)));
+}
+
 /** One instanced rectangle in layout pixels: panel backgrounds, the selection and the caret. */
 const Quad = d.struct({ rect: d.vec4f, color: d.vec4f });
 const MAX_QUADS = 32;
@@ -115,7 +129,17 @@ async function start(signal: AbortSignal) {
   });
   await glyph.init();
   // Two roots: the default pixel projection, and one whose shader callbacks are told which glyph they draw.
-  const handle = glyph.handle('feature-tour:typegpu', defineTypeGpuConfig({ root, format }));
+  const handle = glyph.handle(
+    'feature-tour:typegpu',
+    defineTypeGpuConfig({
+      root,
+      format,
+      transformColor: (color) => {
+        'use gpu';
+        return d.vec4f(forDisplay(color.rgb), color.a);
+      },
+    }),
+  );
   const seconds = root.createUniform(d.f32, 0);
   const waveGroup = root.createBindGroup(waveLayout, { seconds });
   const waveFrom = d.vec3f(...channels(WAVE.from));

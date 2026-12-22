@@ -5,8 +5,8 @@ This private Vite application renders Glyph text through the public `@pmndrs/gly
 React Three Fiber examples rather than baking its own assets.
 
 The scene shows one greeting paragraph whose nested `<Text>` binds the globe glyph to the subsetted Font Awesome font,
-plus a `<TextGroup>` of three Slug labels. The HTML controls switch the greeting between Bitmap, MSDF, and Slug and edit
-its message. Each format loads through `useBitmap`, `useMsdf`, or `useSlug`, which own their declarations and mounted
+plus a `<TextGroup>` of three Slug labels on pill meshes. Clicking a pill switches the greeting between Bitmap, MSDF,
+and Slug; an HTML field edits its message. Each format loads through `useBitmap`, `useMsdf`, or `useSlug`, which own their declarations and mounted
 Font leases for the scene component's lifetime.
 
 Behind the text, `Backdrop.vue` renders an animated sky and five lit shapes. The sky is one unlit plane whose color is a

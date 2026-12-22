@@ -14,6 +14,12 @@ const events: string[] = [];
 const probe: { label: any } = { label: undefined };
 let scene: any;
 
+// `glyph.shape()` covers every root on the page, so the example's own render loop could lay the label out between two
+// frames of the canvas under test. The page has to be idle.
+const { inspectThreeExample } = await import('/src/three-example.ts');
+await until('the page example', () => inspectThreeExample() !== undefined);
+await inspectThreeExample()!.renderer.setAnimationLoop(null);
+
 function captureLabel(value: unknown): void {
   if (value !== null) probe.label = value;
 }

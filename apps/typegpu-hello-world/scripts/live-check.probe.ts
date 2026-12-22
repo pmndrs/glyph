@@ -5,13 +5,12 @@ import { MsdfCoverageInput, msdfCoverage } from '@pmndrs/glyph/shaders/typegpu';
 import { ready } from '/src/main.ts';
 
 const app = await ready;
-const { root } = app;
+const { root, format } = app;
 const handle = app.handle.with(app.animationGroup);
 const errors: string[] = [];
 root.device.addEventListener('uncapturederror', (event: GPUUncapturedErrorEvent) => errors.push(event.error.message));
 const width = 512;
 const height = 256;
-const format = navigator.gpu.getPreferredCanvasFormat();
 const target = root.device.createTexture({
   size: [width, height],
   format,
@@ -117,7 +116,7 @@ async function verifyMsdfRotation() {
     result.destroy();
     attachment.destroy();
     const error = await root.device.popErrorScope();
-    if (error !== null) throw new Error(error.message);
+    if (error !== null) errors.push(error.message);
   }
 }
 async function verifyHooks() {

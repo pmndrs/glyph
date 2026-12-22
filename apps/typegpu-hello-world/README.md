@@ -13,14 +13,11 @@ import { glyph } from '@pmndrs/glyph';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 
 const root = await tgpu.init();
+// Glyph writes linear colours. An sRGB view of the canvas encodes them; a canvas itself has no sRGB format.
+const format = `${navigator.gpu.getPreferredCanvasFormat()}-srgb` as GPUTextureFormat;
+const context = root.configureContext({ canvas, viewFormats: [format] });
 await glyph.init();
-const handle = glyph.handle(
-  'text',
-  defineTypeGpuConfig({
-    root,
-    format: navigator.gpu.getPreferredCanvasFormat(),
-  }),
-);
+const handle = glyph.handle('text', defineTypeGpuConfig({ root, format }));
 const font = glyph.fontFace('/inter-latin.font.glb');
 await font.load();
 const text = handle.createText({
@@ -31,7 +28,7 @@ const text = handle.createText({
 });
 glyph.shape();
 
-// Inside your existing render pass:
+// Inside your render pass, whose color attachment is context.getCurrentTexture().createView({ format }):
 handle.draw(pass, { width: canvas.clientWidth, height: canvas.clientHeight });
 ```
 
@@ -60,7 +57,7 @@ import { d } from 'typegpu';
 const tint = root.createUniform(d.vec3f, [1, 0.6, 1]);
 const config = defineTypeGpuConfig({
   root,
-  format: navigator.gpu.getPreferredCanvasFormat(),
+  format,
   transformPosition: (position, viewport) => {
     'use gpu';
     return d.vec4f((position.x * 2) / viewport.x - 1, 1 - (position.y * 2) / viewport.y, 0.5, 1);
@@ -94,7 +91,7 @@ const painted = glyph.handle(
   'painted',
   defineTypeGpuConfig({
     root,
-    format: navigator.gpu.getPreferredCanvasFormat(),
+    format,
     transformColor: (color) => {
       'use gpu';
       return d.vec4f(color.rgb.mul(paint.$.tint), color.a);
