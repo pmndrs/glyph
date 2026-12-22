@@ -3470,7 +3470,8 @@ ones that load them, and each loads one shader language, which `esm-only.test.mj
   two segments at a joint divide the pixels between them along the line that halves the turn, so a translucent stroke is
   even. Where curved segments do not mirror each other there, sharing stops at `jointReach` and both may paint.
 - Style and placement are 128 bytes per shape in a float texture; changing them never touches the outline.
-- `ShapeBatch` splits shapes in order into meshes of at most 256 with one material. Three culls each by its own sphere.
+- `ShapeBatch` splits shapes in order into meshes of at most 256 with one material. Three culls each by its mesh's own
+  sphere, and all share their geometry's: transparent draws are sorted by that one, which must not reorder a group.
   A stroke in pixels has no bound in scene units, so a draw that holds one is not culled.
 
 `dispose()` on `Shape`, `ShapeGroup` and `Svg` releases their draws and leaves the object in the scene, as
