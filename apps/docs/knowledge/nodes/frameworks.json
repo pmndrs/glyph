@@ -1,0 +1,159 @@
+{
+  "frameworks/react": {
+    "asks": [
+      "How do I use this with React Three Fiber?",
+      "Which Canvas renderer do I need?",
+      "What does GlyphProvider do, is it required?",
+      "Does it work with Next.js or server rendering?"
+    ],
+    "pages": [
+      "guides/renderers/react-three-fiber",
+      "reference/react#glyphprovider",
+      "getting-started/installation#webgpu-and-the-react-three-fiber-entry"
+    ],
+    "api": ["react#GlyphProvider", "react#Text", "react#GlyphProviderProps", "react#R3fTextProps", "react#TextGroup"],
+    "related": ["frameworks/hooks", "frameworks/boundary", "project/install"],
+    "more": "- The canvas must run `WebGPURenderer`: `<Canvas gl={async (props) => { const r = new WebGPURenderer(props); await r.init(); return r; }}>`.\n- The provider is optional. It names fonts for `font=\"Inter\"`, or picks another handle or root.\n- Its `handle` and `fontFaces` cannot change once mounted; use a `key` to start over. `handle` on a `Text` throws.\n- The outer `<Text>` needs a `font`. A ref gives the Three `Text` with all its methods.\n- Object props such as `position` and `onClick` pass through. `onLayout` runs before the draw; a state set in it shows one frame later.\n- Engine start, `shape()` and dispose are done for you. `frameloop=\"demand\"` is respected.\n- It draws in the browser only: put it in a client component."
+  },
+  "frameworks/hooks": {
+    "asks": [
+      "Preload fonts in React before they are needed",
+      "Suspense fallback while fonts load",
+      "useFont versus useSlug and useMsdf?",
+      "How do I free a font in React?"
+    ],
+    "pages": [
+      "reference/react#usefont",
+      "reference/react#usefontpreload",
+      "guides/renderers/react-three-fiber#load-a-font"
+    ],
+    "api": [
+      "react#useFont",
+      "react#useSlug",
+      "react#useMsdf",
+      "react#useBitmap",
+      "react#UseFont.preload",
+      "react#UseFont.clear"
+    ],
+    "related": ["frameworks/react", "fonts/load", "frameworks/boundary"],
+    "more": "- They suspend, so a `<Suspense>` must stand above, inside the canvas if the rest of the scene should stay.\n- `useSlug`, `useMsdf` and `useBitmap` pick the format; Bitmap also takes the options with its `strikes`. `useFont` takes the format as an option.\n- The import decides the bundle: the short hooks bring in one format only.\n- Calls with the same URL and format share one load.\n- `.preload(url)` and `.clear(url)` act on the default handle, not on one from a provider.\n- A failed load throws to the nearest error boundary, and `clear` allows another try.\n- A `File` or a `FontFace` works in place of a URL. Keep the same object between renders."
+  },
+  "frameworks/boundary": {
+    "asks": [
+      "One bad prop makes my whole canvas go blank",
+      "How do I catch font loading errors in React?",
+      "ErrorBoundary inside Canvas",
+      "How do I retry after an error?"
+    ],
+    "pages": [
+      "guides/project/handle-errors#add-boundaries-in-react",
+      "reference/react#glypherrorboundary",
+      "guides/project/troubleshooting#an-invalid-prop-unmounts-the-react-canvas"
+    ],
+    "api": ["react#GlyphErrorBoundary", "react#GlyphErrorBoundaryProps", "#GlyphError"],
+    "related": ["frameworks/react", "errors/input", "errors/codes"],
+    "more": "- Errors in a canvas do not reach boundaries of the page outside it in a useful way: without one inside, the whole canvas unmounts.\n- `fallback` is a node or `(error, reset) => node`. It renders in the scene, so return Three elements or `null`, not a `<div>`.\n- `reset` mounts the children again, and starts the engine again if that had failed.\n- `onError` is for logging.\n- It stays in the failed state until `reset`. For text people type, give it a `key` that changes with the text.\n- It catches bad props and failed fonts. Errors in your event handlers and in `useFrame` are yours to catch.\n- Around each label it costs nothing worth counting."
+  },
+  "frameworks/vue": {
+    "asks": [
+      "How do I use Glyph with TresJS?",
+      "Font loading in Vue",
+      "How do I get the Three object from a template ref?",
+      "Vue text does not update or shows nothing"
+    ],
+    "pages": ["guides/renderers/vue", "reference/vue", "guides/project/handle-errors#handle-errors-in-vue"],
+    "api": [
+      "vue#Text",
+      "vue#useFont",
+      "vue#GlyphProvider",
+      "vue#preloadFont",
+      "vue#clearFont",
+      "vue#VueTextInstance.instance"
+    ],
+    "related": ["frameworks/react", "frameworks/hooks", "frameworks/boundary"],
+    "more": "- Same props as React in kebab case: `:raster-pixel-ratio`, `:pixel-snapping`. Words go in the slot, nested `<Text>` are spans.\n- `useFont(url, options)` gives refs `font`, `error`, `ready`, and can be awaited in `<Suspense>`.\n- `@layout` is the counterpart of `onLayout`.\n- A template ref has `.instance`, the Three `Text`, once the font is loaded. Before that it is `undefined`.\n- There is no boundary component. Catch with `onErrorCaptured` or `app.config.errorHandler`; the text keeps its last good state.\n- Format hooks live at `/vue/slug`, `/vue/msdf`, `/vue/bitmap`; shapes at `/vue/shape`.\n- `TresCanvas` needs a `WebGPURenderer`."
+  },
+  "frameworks/typegpu": {
+    "asks": [
+      "Can I draw text with raw WebGPU?",
+      "Text without three.js",
+      "Text colors look too dark in WebGPU",
+      "What is missing compared with the Three version?"
+    ],
+    "pages": ["guides/renderers/typegpu", "reference/typegpu", "reference/typegpu#support-compared-with-threejs"],
+    "api": [
+      "typegpu#defineTypeGpuConfig",
+      "typegpu#TypeGpuConfigOptions",
+      "typegpu#TypeGpuText",
+      "typegpu#TypeGpuDraw",
+      "typegpu#TypeGpuRoot.createText"
+    ],
+    "related": ["frameworks/three-typegpu", "engine/lifecycle", "motion/letter-index"],
+    "more": "- Positions are logical pixels from the top left, y **down**, set with `position: [x, y]`. `rasterPixelRatio` is yours to set.\n- Each frame: `glyph.shape()`, then `draw(pass, { width, height })` in a pass you opened. It never ends or submits the pass.\n- `format`, `sampleCount` (1 or 4) and `depthStencil` must match the pass.\n- Use an `-srgb` view format, or colours come out dark.\n- For 3D give the config a `transformPosition`, a `\"use gpu\"` function to clip space; `transformColor` shades. Bind data with `.with(bindGroup)`.\n- There are no groups, no `split()` and no materials.\n- Change texts with `text.update({…})`. Your root and device stay yours to destroy."
+  },
+  "frameworks/three-typegpu": {
+    "asks": [
+      "What is the difference between /three and /three/typegpu?",
+      "Can I use TypeGPU functions in a Three material?",
+      "Which entry should I pick for Three?"
+    ],
+    "pages": [
+      "guides/renderers/three-typegpu",
+      "guides/renderers/three-typegpu#when-to-use-it",
+      "guides/renderers/three-typegpu#install-the-peers"
+    ],
+    "api": ["three/typegpu#ThreeConfig", "three/typegpu#defineThreeConfig", "three/typegpu#defineTextMaterial"],
+    "related": ["frameworks/typegpu", "ink/material", "engine/typegpu-shaders"],
+    "more": "- Same objects, same looks, same API. Only the glyph shaders differ: written in TypeGPU and brought into Three as nodes through `@typegpu/three`.\n- Take `/three` unless you already use TypeGPU. It has fewer peers.\n- Peers: `typegpu`, `@typegpu/three` and Three itself, plus the TypeGPU build plugin for your own `\"use gpu\"` functions.\n- Text of one entry cannot join a group made by the other. Import from a single one.\n- With React or Vue, make a handle from this entry’s `ThreeConfig` and hand it to `GlyphProvider`.\n- Custom materials still return a Three node material and still receive TSL nodes.\n- Shapes: `/three/typegpu/shape`."
+  },
+  "frameworks/pixi": {
+    "asks": [
+      "Does it work with PixiJS?",
+      "PixiJS BitmapText alternative in 3D",
+      "Text is dark or shaded in my Pixi scene",
+      "What can the Pixi renderer not do yet?"
+    ],
+    "pages": [
+      "guides/renderers/pixi3d",
+      "reference/pixi3d",
+      "guides/renderers/pixi3d#differences-from-the-threejs-renderer"
+    ],
+    "api": [
+      "pixi3d#Pixi3DConfig",
+      "pixi3d#definePixi3DConfig",
+      "pixi3d#Pixi3DText",
+      "pixi3d#Pixi3DTextOptions",
+      "pixi3d#Pixi3DTextSnapshot"
+    ],
+    "related": ["frameworks/pixi-react", "frameworks/pixi-material", "frameworks/typegpu"],
+    "more": "- It is for PixiJS **3D** (`@pixi/3d`), a `Container3D` in a view, not for 2D `Text` or `BitmapText`.\n- The default material is lit, unlike Three’s. Without a light text is dark; give it an unlit material to show plain colour.\n- `receiveShadow` and `cullable` are on by default. Text casts no shadow.\n- Change it by property or `update({…})`. Layout runs by itself before each render.\n- No `TextGroup` and no `onLayout`; overlapping texts are sorted by PixiJS.\n- `split()` gives a snapshot of separate meshes, so more draws than in Three.\n- Config options: `glyphInfo` and `bitmapFilter`. Shapes: `/pixi3d/shape`."
+  },
+  "frameworks/pixi-react": {
+    "asks": ["Glyph with @pixi/react?", "useFont in a Pixi application", "Same component for Three and Pixi?"],
+    "pages": ["guides/renderers/pixi3d#install", "reference/pixi3d", "reference/react#glyphprovider"],
+    "api": ["pixi3d/react#Text", "pixi3d/react#GlyphProvider", "pixi3d/react#useSlug", "pixi3d/react#useFont"],
+    "related": ["frameworks/pixi", "frameworks/react", "frameworks/hooks"],
+    "more": "- Entry `@pmndrs/glyph/pixi3d/react`, with `Text`, `GlyphProvider` and the four font hooks. The names match the React Three Fiber entry, so most text code moves over with only the import changed.\n- There is no `TextGroup` and no `GlyphErrorBoundary` here; write a boundary of your own.\n- Hooks suspend: put `<Suspense>` inside `<Application>`.\n- `material` takes a `Pixi3DTextMaterial`, not a Three one.\n- Nested `<Text>` elements are spans.\n- A ref gives the `Pixi3DText`, for `measure()` and carets.\n- It needs a PixiJS 3D view above it, not a plain 2D stage."
+  },
+  "frameworks/pixi-material": {
+    "asks": [
+      "Custom shader for text in PixiJS 3D",
+      "What is a shader bit?",
+      "My shader uniform does not change",
+      "Per-letter animation in Pixi"
+    ],
+    "pages": [
+      "guides/renderers/pixi3d#add-your-own-shader-bit",
+      "reference/pixi3d#pixi3dtextmaterial",
+      "reference/pixi3d#shader-bits"
+    ],
+    "api": [
+      "pixi3d#Pixi3DTextMaterial",
+      "pixi3d#Pixi3DTextMaterialOptions",
+      "pixi3d#Pixi3DTextMaterial.update",
+      "pixi3d#definePixi3DConfig"
+    ],
+    "related": ["frameworks/pixi", "motion/letter-index", "ink/material"],
+    "more": "- A bit is a piece of WGSL and GLSL with hooks, PixiJS’s own idea. Yours run after the one that draws the letters.\n- Values for a bit go in `data`; change them with `material.update({…})`, which reaches every text using it.\n- `create(context)` replaces the lit `Material3D`. Pass `context.bits` on, or the letters turn into rectangles.\n- A bit with vertex code and no `boundsPadding` is never culled. State the distance to get culling back.\n- For letter-by-letter effects set `glyphInfo: true` in the config and declare the attribute `aGlyphInfo` (`float32x4`: origin x, y, index).\n- Underlines do not take the text’s material.\n- The exported GLSL and WGSL strings are for materials built from nothing."
+  }
+}

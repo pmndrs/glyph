@@ -1,0 +1,120 @@
+{
+  "scale/groups": {
+    "asks": [
+      "How do I render thousands of texts fast?",
+      "Too many draw calls from text",
+      "Is text instanced or batched?",
+      "Does moving one label rebuild the others?"
+    ],
+    "pages": [
+      "guides/scene/group-and-batch",
+      "guides/scene/group-and-batch#2-know-when-draws-merge",
+      "guides/project/performance"
+    ],
+    "api": ["three#TextGroup", "three#ThreeRoot.createTextGroup", "three#TextGroup.textCount", "react#TextGroup"],
+    "related": ["scale/batching", "scale/order", "space/labels"],
+    "more": "- Texts share a draw when root, group, font, format and material are the same. Size, colour, opacity and text may differ.\n- Order counts: A, B, A materials make three draws, A, A, B two. Keep one material next to itself.\n- Underlines and strike-throughs are draws of their own.\n- Ungrouped texts already share the root’s pool. A group adds a common order, material and visibility.\n- Moving, turning or hiding a text costs no layout and no new draw; only its transform is sent.\n- A shared draw is culled as a whole. One big group over a map is never culled away.\n- Do not add a text to a group of another root; it throws. A group cannot be cloned."
+  },
+  "scale/order": {
+    "asks": [
+      "Text is drawn behind my transparent panel",
+      "renderOrder has no effect on text",
+      "Which label is on top? z-index for overlapping text",
+      "Text shows through objects in front of it"
+    ],
+    "pages": ["guides/scene/group-and-batch#4-order-overlapping-text", "reference/three-text-group#renderorder"],
+    "api": ["three#TextGroup", "three#TextGroupOptions.renderOrder", "three#Text"],
+    "related": ["scale/groups", "space/depth", "scale/batching"],
+    "more": "- Text is transparent and by default neither tests nor writes depth, so order alone decides what is on top.\n- On a lone text or a `TextGroup`, `renderOrder` is Three’s own: compared with everything in the scene.\n- On a text **inside** a TextGroup it ranks that text among its siblings only, and splits no draw.\n- A `THREE.Group` between them does not pass its `renderOrder` on, even when the group itself is drawn in order.\n- Lone texts with different values become separate draws. Group them to keep one.\n- Within a text the order is fixed: underline and overline, letters, line-through.\n- If a text shows through walls, the answer is `depthTest`, not order."
+  },
+  "scale/batching": {
+    "asks": [
+      "What do auto, shared and group mean?",
+      "How do I merge text of two groups into one draw?",
+      "Hiding a group of labels is slow",
+      "When is one big batch a bad idea?"
+    ],
+    "pages": [
+      "guides/scene/group-and-batch#3-choose-a-batching-scope",
+      "explanation/performance#draw-calls-and-batching",
+      "reference/three-config#capacity"
+    ],
+    "api": [
+      "three#TextGroup.batching",
+      "three#TextGroupBatching",
+      "three#GlyphBufferCapacity",
+      "three#ThreeConfigOptions"
+    ],
+    "related": ["scale/groups", "scale/order", "scale/handles"],
+    "more": "- `auto` (default): a top-level group has batches of its own; a group nested in it joins them.\n- `shared`: join the nearest batch above, or the root’s pool. Fewest draws, across groups.\n- `group`: own batches even when nested. It can be hidden, culled and ordered as a unit.\n- Small groups in different places are culled better; few large ones draw in fewer calls.\n- It can be changed later through `group.batching`, which rebuilds the draws once.\n- Buffers grow by `capacity` in the config: `{ size: 4096, policy: \"chunk\" }` by default. `grow` keeps one buffer, `fixed` throws when full.\n- Text that changes every frame does best on a root of its own."
+  },
+  "scale/split": {
+    "asks": [
+      "How do I animate each letter?",
+      "SplitText or per-character meshes?",
+      "split() throws",
+      "My split letters do not follow when the text changes"
+    ],
+    "pages": [
+      "guides/scene/animate-glyphs",
+      "guides/scene/animate-glyphs#6-dispose-of-the-copy",
+      "reference/three-glyphs"
+    ],
+    "api": [
+      "three#Text.split",
+      "three#Glyphs.setMatrixAt",
+      "three#Glyphs.measurements",
+      "three#Glyphs.glyphAt",
+      "three#Decorations",
+      "three#worldToLocalMatrix"
+    ],
+    "related": ["motion/apart", "motion/letter-index", "anatomy/glyphs"],
+    "more": "- It returns `[glyphs, decorations]`; the second is `undefined` when nothing is underlined. Add both to the scene and hide the text.\n- Spaces are left out, so index i is not the i-th character. `glyphAt(i)` gives `cluster`, `word` and `line`.\n- `setMatrixAt` sets the whole local matrix; the pivot is the pen origin on the baseline. Start from `measurements[i].originalMatrix`.\n- All letters stay one draw per font. No React element per letter is needed.\n- After an edit, dispose it and split again. The copy outlives its text and font.\n- It throws for a text with nothing to draw, such as only spaces.\n- `setWorldMatrixAt` inverts a matrix per call. For many, convert once with `worldToLocalMatrix`."
+  },
+  "scale/handles": {
+    "asks": [
+      "What is a glyph handle or root, and do I need one?",
+      "Glyph handle already exists",
+      "Two canvases on one page",
+      "Where do I set msdfAtlas or glyphInfo?"
+    ],
+    "pages": ["explanation/topologies", "reference/glyph#glyphhandle", "reference/three-config#threeconfigoptions"],
+    "api": [
+      "#Glyph.handle",
+      "three#defineThreeConfig",
+      "three#ThreeConfigOptions",
+      "three#ThreeConfig",
+      "#GlyphHandle.dispose"
+    ],
+    "related": ["scale/batching", "frameworks/react", "engine/lifecycle"],
+    "more": "- A handle joins a name to a renderer config and owns fonts and GPU data. Most apps need one; React and Vue make it for you.\n- `glyph.handle(name, config)` throws “already exists” while that name is alive. Keep the handle in a module, or dispose it, as on hot reload.\n- `handle(\"hud\")` gives a named root: its own batches, same fonts. Prefer another root to another handle.\n- You need a second handle for other config options, such as `bitmapFilter`, or for another canvas.\n- Options: `capacity`, `transformMode`, `defaultFontFormat`, `material`, `msdfAtlas`, `bitmapFilter`, `glyphInfo`, `maxTextUnits`. They cannot change later.\n- One root draws in one scene only.\n- Call `glyph.init()` before making one."
+  },
+  "scale/on-demand": {
+    "asks": [
+      "Stop the render loop when nothing changes",
+      "frameloop demand with text?",
+      "Changed text does not show until I move the mouse",
+      "Save battery on a still page"
+    ],
+    "pages": [
+      "guides/renderers/three#render-on-demand",
+      "reference/three-root#oninvalidate",
+      "guides/renderers/react-three-fiber#render-on-demand"
+    ],
+    "api": ["three#ThreeRoot.onInvalidate", "#Glyph.shape"],
+    "related": ["scale/handles", "engine/lifecycle", "engine/roots"],
+    "more": "- It is called when a setter leaves a text of this root in need of a frame. It says only that; you draw.\n- It can be called many times before one frame, hence the `waiting` flag.\n- Each root has its own, the unnamed one included. Two named roots need two assignments.\n- Moving an object, a camera or a uniform is Three’s affair and does not call it. Ask for a frame yourself there.\n- React Three Fiber and TresJS set it for you. If you set your own on such a root, theirs is replaced.\n- Do not write to texts all the time in the frame it asks for, or the loop never rests.\n- Setting an equal value calls nothing."
+  },
+  "scale/capacity": {
+    "asks": [
+      "capacity is fixed and more are needed error",
+      "Limit the memory text may use",
+      "Buffer reallocates when text grows",
+      "Very long documents"
+    ],
+    "pages": ["guides/project/performance#choose-a-capacity-policy", "reference/three-config#capacity"],
+    "api": ["three#defineThreeConfig", "#GlyphBufferCapacity", "three#ThreeRoot.gpuBytes", "three#ThreeRoot.textCount"],
+    "related": ["scale/handles", "engine/roots", "project/speed"],
+    "more": "- Default: `{ size: 4096, policy: \"chunk\" }`, for each root and not for the whole handle.\n- With `fixed`, what counts is the length of all strings in the root in UTF-16 units, spaces included.\n- Choose it when the handle is made. It cannot change on a live one.\n- Raise `size` with `chunk` for long documents, so the buffer is made anew less often. The default serves most pages.\n- Take `fixed` only if going over should be an error. Nothing new in that root is drawn until it fits again; `measure()` still answers.\n- It covers the records of letters only. Atlases are apart and count in `gpuBytes` as well.\n- A single text has its own limit of 65,536 UTF-16 units; the setter throws beyond it."
+  }
+}

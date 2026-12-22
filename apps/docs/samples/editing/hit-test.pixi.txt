@@ -1,0 +1,30 @@
+const page = pixi3d.createText({
+  font: serif,
+  text: 'Point anywhere on these lines',
+  constraints: { width: { mode: 'exact', size: 13 } },
+  style: { fontSize: 1.5, lineHeight: 1.35 },
+});
+const caret = new Pixi3DShape({
+  path: path((pen) => pen.rect(0, 0, 0.1, 2)),
+  fill: gold,
+});
+const label = pixi3d.createText({
+  font: inter,
+  text: ' ',
+  style: { fontSize: 0.8, color: silver },
+});
+label.position.set(0, -7, 0);
+view.root.addChild(page, caret, label);
+
+function onPointerMove(pointer) {
+  const spot = page.hitTest(pointer);
+  const { rect } = page.caret(spot);
+  caret.update({
+    path: path((pen) =>
+      pen.rect(rect.x, rect.y, 0.1, rect.height),
+    ),
+  });
+  label.update({
+    text: 'offset ' + spot.offset + ', ' + spot.affinity,
+  });
+}

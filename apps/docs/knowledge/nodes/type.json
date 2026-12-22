@@ -1,0 +1,168 @@
+{
+  "type/text": {
+    "asks": [
+      "How do I put text in my three.js scene?",
+      "Nothing shows up when I add text. Why?",
+      "What replaces drei’s Text or troika-three-text?",
+      "Can I write a line break inside a string?"
+    ],
+    "pages": [
+      "tutorials/first-text-react",
+      "tutorials/first-text-three",
+      "guides/project/troubleshooting#nothing-is-drawn"
+    ],
+    "api": ["three#Text", "three#Text.set", "react#Text", "vue#Text", "#TextStyle"],
+    "related": ["type/size", "fonts/load", "paragraph/measure"],
+    "more": "- Three: `handle.createText({ font, text, style })` after `await glyph.init()`; `new Text()` throws. React and Vue start the engine themselves.\n- `font` is required on the outer text. There is no built-in font and no download of a default one.\n- With no style, `fontSize` is 16 scene units, so a bare text can be too big to recognise. Set a size.\n- It needs `WebGPURenderer` (its WebGL 2 fallback counts), not the classic `WebGLRenderer`.\n- `\\n` breaks a line. One text holds at most 65,536 UTF-16 units unless the config raises `maxTextUnits`.\n- Assigning `text.text = \"…\"` drops the spans the old value had. `replace()` keeps them.\n- `dispose()` frees a text but leaves the empty object in the scene. Remove it yourself."
+  },
+  "type/size": {
+    "asks": [
+      "Is fontSize in pixels?",
+      "My text is gigantic. What unit is it?",
+      "Leading or line-height: lines too tight or too far apart",
+      "How do I make a line of text one meter tall?"
+    ],
+    "pages": ["guides/text/style-text#choose-the-size-and-its-unit", "guides/text/style-text#set-the-line-height"],
+    "api": ["#TextStyle.fontSize", "#TextStyle.lineHeight", "#ParagraphMeasurement.lineHeight"],
+    "related": ["type/tracking", "ink/ladder", "anatomy/lines"],
+    "more": "- `fontSize` is the em, in the text’s local units. Capitals are about 0.7 of it. The default is 16.\n- There is no `px`, `em` or `rem`, only numbers. In TypeGPU a unit is a logical pixel of the viewport.\n- `lineHeight` is a multiple of `fontSize`, never a length. Left out, the font’s own ascent, descent and gap decide.\n- Both must be above zero. Zero throws `GlyphInputError`.\n- Changing `fontSize` lays the text out again. For a zoom or a pulse animate the object’s `scale`, which costs no layout.\n- A Bitmap font picks the baked size nearest to `fontSize × rasterPixelRatio`. Scaling the object does not change that pick."
+  },
+  "type/tracking": {
+    "asks": [
+      "How do I add letter spacing?",
+      "Why did my letterSpacing of 1 push the letters so far apart?",
+      "How do I track out small capitals?",
+      "Characters sit too tight or too loose, like CSS letter-spacing"
+    ],
+    "pages": ["reference/text-style#letterspacing", "explanation/coordinate-spaces#units"],
+    "api": ["#TextStyle.letterSpacing"],
+    "related": ["type/word-space", "type/size", "paragraph/justify"],
+    "more": "- `letterSpacing` is a length in the units of `fontSize`, not in ems. For CSS `0.05em` write `0.05 * fontSize`.\n- So a style that changes size must change its tracking too. It does not scale along.\n- Default 0. Negative values tighten. It must be finite.\n- It is added on top of the font’s kerning and does not turn ligatures off, as a browser would. Set `liga` to 0 when you track far.\n- It counts in line breaking and in `measure()`, and a span may have its own.\n- Usual amounts: capitals and small capitals +5 to +10% of the size, large headings −1 to −3%."
+  },
+  "type/word-space": {
+    "asks": [
+      "How do I widen the space between words only?",
+      "CSS word-spacing in 3D text?",
+      "Words run together after I tightened the letters. What now?"
+    ],
+    "pages": ["reference/text-style#wordspacing", "guides/layout/justify#bound-the-word-spaces"],
+    "api": ["#TextStyle.wordSpacing"],
+    "related": ["type/tracking", "paragraph/justify"],
+    "more": "- `wordSpacing` is a length in the units of `fontSize`, added to each space. Default 0, may be negative.\n- A space also gets `letterSpacing`, so the two add up on it.\n- It does not stretch to fill a line. For even right edges use `align: \"justify\"`, which widens spaces per line.\n- Scripts without spaces, such as Japanese, have nothing for it to act on.\n- It counts in line breaking and in `measure()`. A span may have its own."
+  },
+  "type/features": {
+    "asks": [
+      "How do I turn on small caps or tabular numbers?",
+      "font-feature-settings for old-style figures, numerals or fractions?",
+      "Error: feature was not baked into the font",
+      "Turn a ligature such as fi off"
+    ],
+    "pages": [
+      "guides/text/opentype-features",
+      "guides/text/opentype-features#bake-the-features-the-text-uses",
+      "reference/cli#layout-features"
+    ],
+    "api": ["#TextStyle.features", "#FontFeature.tag", "#FontFeature.value", "#FontFeature.start"],
+    "related": ["fonts/command", "type/styles", "type/spans"],
+    "more": "- A feature is `{ tag, value?, start?, end? }`. The tag has four letters. `value` is 1 when left out, 0 turns it off, higher numbers pick an alternate.\n- Kept by every bake: `liga`, `kern`, `calt`, `frac` and what scripts need to join. Dropped unless asked for: `smcp`, `onum`, `tnum`, `zero`, `ssXX`, `cvXX`, `dlig`.\n- Turning on a dropped one throws `GlyphInputError` and names the `--layout-features` to bake with. Every font of a stack is checked.\n- A feature the font never had is ignored without a word.\n- `features` replaces the whole list it inherits. Use a span, or `start` and `end` in UTF-16 offsets, for part of a text."
+  },
+  "type/color": {
+    "asks": [
+      "How do I change text color?",
+      "Why is #fff refused?",
+      "Fade text in or out, make it see-through, transparent",
+      "Color one letter or word, red, blue or any hex"
+    ],
+    "pages": [
+      "guides/text/style-text#set-the-color",
+      "guides/text/style-text#fade-with-opacity",
+      "reference/text-style#colorinput"
+    ],
+    "api": ["#TextStyle.color", "#TextStyle.opacity", "#ColorInput", "#LinearRgbaInput"],
+    "related": ["type/spans", "ink/material", "errors/colours"],
+    "more": "- Accepted: `#rrggbb`, `#rrggbbaa`, or four numbers 0–1 `[r, g, b, a]` in linear light. No names, no `rgb()`, no `THREE.Color`.\n- Default white, opacity 1. Hex is sRGB, as in CSS.\n- `opacity` fades the letters with their outline and shadow, so one number fades a label. An underline with a colour of its own is the exception: fade that colour too.\n- Changing colour or opacity does not lay the text out again and does not call `onLayout`.\n- Values are kept in 8 bits per channel. For brighter than white use a material."
+  },
+  "type/spans": {
+    "asks": [
+      "How do I make one word bold or italic?",
+      "Mix two fonts or typefaces in one sentence",
+      "What is the equivalent of an HTML span?",
+      "How do I style part of a string by index?"
+    ],
+    "pages": [
+      "guides/text/rich-text",
+      "guides/text/rich-text#give-a-span-another-font",
+      "reference/formatted-text#nesting-and-inheritance"
+    ],
+    "api": ["#txt", "#span", "three#span", "#SpanStyle", "#FormattedText"],
+    "related": ["type/styles", "type/color", "editing/replace"],
+    "more": "- React and Vue: nest `<Text>` in `<Text>`. Plain code: the tags `` txt`…${span(style)`…`}…` ``.\n- A nested `<Text>` takes `font`, `style` and, in React, `material`. Box settings such as `layout` or `position` throw there.\n- There is no `fontWeight`. Bold is another font file, given to the span as its `font`.\n- A span inherits field by field. It may change size and leading, and the line grows to hold it.\n- The three entry has its own `span`, which can also carry a material. A material that differs starts another draw; a colour does not.\n- Setting a plain string clears all spans. Edit with `replace()` to keep them."
+  },
+  "type/rules": {
+    "asks": [
+      "How do I underline text?",
+      "How do I strike out a price?",
+      "text-decoration wavy or dotted?",
+      "How do I make the underline thicker or move it down?"
+    ],
+    "pages": [
+      "guides/text/decorations",
+      "guides/text/decorations#change-thickness-and-position",
+      "reference/text-style#decoration"
+    ],
+    "api": [
+      "#TextStyle.decoration",
+      "#TextDecorationStyle.thickness",
+      "#TextDecorationStyle.offset",
+      "#TextDecorationStyle.color"
+    ],
+    "related": ["type/spans", "shapes/dash", "ink/material"],
+    "more": "- `decoration` takes `underline`, `overline`, `lineThrough`, `color`, `thickness`, `offset`. Several lines may be on at once and share the settings.\n- Colour defaults to the text’s, opacity included. `thickness` 0 or unset uses the font’s own.\n- Thickness and offset are lengths in the units of `fontSize`, not ems. They do not scale with it.\n- Any style but `solid` throws. Draw a dotted or wavy line as a Shape under `rangeRects()`.\n- Lines are drawn apart from the letters: under- and overline behind them, line-through in front. That adds a draw to a group.\n- Descenders are not skipped, unlike `text-decoration-skip-ink`.\n- To underline a word, put the decoration on its span."
+  },
+  "type/styles": {
+    "asks": [
+      "Give many texts the same look, share a style",
+      "Is there something like CSS classes?",
+      "Can I apply a style only when a condition holds?",
+      "How do I override one property of a preset?"
+    ],
+    "pages": [
+      "guides/text/reuse-styles",
+      "guides/text/reuse-styles#combine-rules-in-a-list",
+      "reference/text-style#textstylecreate"
+    ],
+    "api": ["#TextStyle", "#PropertyList", "#SpanStyle"],
+    "related": ["type/spans", "paragraph/layouts", "errors/input"],
+    "more": "- `TextStyle.create({ title: {…} })` checks each rule and freezes it. A bad value throws there, not at the first use.\n- Wherever a style goes, so does a list: `[base, big, active && glow]`. Later wins; `false`, `null` and `undefined` are skipped.\n- The merge is shallow. `decoration`, `outline`, `shadow` and `features` are replaced whole.\n- There is no cascade from a group to its texts. Only spans inherit, from their own text.\n- Assigning `text.style` replaces the whole style, so spread the old one to change a field.\n- An equal style, even as a new object, causes no work. Inline objects in React are fine."
+  },
+  "type/ligatures": {
+    "asks": [
+      "How do I turn ligatures off?",
+      "fi and fl look glued together",
+      "Letter spacing leaves ffi stuck together",
+      "One glyph for several letters: how do I count them?"
+    ],
+    "pages": [
+      "guides/text/opentype-features#turn-a-default-feature-off",
+      "guides/text/opentype-features#apply-a-feature-to-part-of-the-text"
+    ],
+    "api": ["#TextStyle.features", "#TextStyle.letterSpacing", "#GlyphLayout.clusters", "#GlyphLayout.glyphAdvances"],
+    "related": ["type/features", "type/tracking", "type/code-ligatures"],
+    "more": "- `liga` is on by default, and only the pairs the font holds are joined.\n- Unlike a browser, Glyph keeps ligatures when `letterSpacing` is not 0. Pass `{ tag: \"liga\", value: 0 }` with it.\n- A ligature is one glyph over several letters: `glyphs().clusters` jumps by more than one after it. An effect for each glyph moves the whole ligature.\n- The caret can still stand between its letters.\n- To keep one pair apart, put U+200C, the zero-width non-joiner, between the letters.\n- Rarer sets, such as `dlig`, have to be kept in the bake with `--layout-features`, then turned on."
+  },
+  "type/code-ligatures": {
+    "asks": [
+      "Do JetBrains Mono or Fira Code ligatures work?",
+      "How do I turn off => arrows in code?",
+      "calt feature",
+      "Do coding ligatures break my columns?"
+    ],
+    "pages": [
+      "guides/text/opentype-features#turn-a-default-feature-off",
+      "guides/text/opentype-features#bake-the-features-the-text-uses"
+    ],
+    "api": ["#TextStyle.features", "#GlyphLayout.glyphIds", "#GlyphLayout.glyphAdvances"],
+    "related": ["type/ligatures", "type/features", "editing/caret"],
+    "more": "- JetBrains Mono, used here, does it with `calt`, contextual alternates. `calt` is on by default and is kept by a bake. Another font may use `liga`; look at its documentation.\n- `=>` stays two glyphs: each is swapped for one half of the arrow. The advances are the same, so nothing on the line moves.\n- `{ tag: \"calt\", value: 0 }` turns it off, on the text or on a span.\n- A change of font or features between two signs, as at the edge of a span, keeps them from joining. A change of colour does not.\n- Bake every sign that takes part, `=`, `>`, `!`, `<`, `/`; a subset without one of them has nothing to join."
+  }
+}

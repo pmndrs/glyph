@@ -1,0 +1,24 @@
+function Dot({ i }) {
+  const shape = useRef(null);
+  useFrame(({ elapsed: time }) => {
+    shape.current.scale.setScalar(0.6 + 0.4 * Math.sin(time * 2 + i * 0.4));
+  });
+  return (
+    <Shape
+      ref={shape}
+      path={dot}
+      position={[(i % 25) * 0.56, -Math.floor(i / 25) * 0.56, 0]}
+      fill={i % 3 ? silver : gold}
+    />
+  );
+}
+
+export function Example() {
+  return (
+    <ShapeGroup>
+      {Array.from({ length: $count }, (_, i) => (
+        <Dot key={i} i={i} />
+      ))}
+    </ShapeGroup>
+  );
+}

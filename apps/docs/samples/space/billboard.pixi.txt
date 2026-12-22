@@ -1,0 +1,20 @@
+const label = pixi3d.createText({
+  font: black,
+  text: 'Look at me',
+  style: { fontSize: 1.8, color: gold },
+  constraints: { anchor: { x: 'center', y: 'middle' } },
+});
+const wall = pixi3d.createText({
+  font: black,
+  text: 'I stay put',
+  style: { fontSize: 1.8, color: silver },
+  constraints: { anchor: { x: 'center', y: 'middle' } },
+});
+view.root.addChild(label, wall);
+wall.position.set(7, -6.6, 0);
+wall.rotation.set(0, 0.9, 0);
+
+function frame(time) {
+  label.position.set(7 + Math.sin(time) * 2, -2, 0);
+  if ($facing) label.quaternion.copyFrom(view.camera.quaternion);
+}

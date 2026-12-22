@@ -1,0 +1,1 @@
+missing: transformColor is given the finished colour, not the distance to the edge.

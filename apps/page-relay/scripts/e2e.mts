@@ -1,0 +1,406 @@
+import assert from 'node:assert/strict';
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import jsQR from 'jsqr';
+import { chromium, type Page } from 'playwright';
+
+import { own } from './own.mts';
+
+// node scripts/e2e.mts [address]   One real browser, plain GET requests and the official MCP client, through the
+// address given. An agent with no session is handed a link, the page opens on it, and the agent drives the page by
+// following the addresses in each answer; an agent with a session from a prompt connects at once over MCP.
+// `own` (or `own-built` to reuse the last build) serves a build of its own, where nobody else's saving reloads pages.
+const mine0 = process.argv[2]?.startsWith('own') === true ? await own(process.argv[2] === 'own') : undefined;
+const base = (mine0?.base ?? process.argv[2] ?? 'http://127.0.0.1:4860/docs').replace(/\/$/u, '');
+const relay = `${new URL(base).origin}/glyph`;
+/** Sizes of what an agent is sent, in tokens at four characters each. */
+const sizes: Record<string, number> = {};
+const weigh = (name: string, text: string): string => ((sizes[name] = Math.round(text.length / 4)), text);
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--enable-unsafe-webgpu', '--use-angle=metal'],
+});
+let failed = 0;
+const step = async (name: string, check: () => Promise<string | void>): Promise<void> => {
+  const began = performance.now();
+  try {
+    const note = await check();
+    console.log(`ok    ${name}  ${(performance.now() - began).toFixed(0)} ms${note ? `  ${note}` : ''}`);
+  } catch (error) {
+    failed += 1;
+    console.log(
+      `FAIL  ${name}\n      ${String(error instanceof Error ? error.message : error).replaceAll('\n', '\n      ')}`,
+    );
+  }
+};
+/** A plain GET, as an agent that can only open addresses makes it. */
+const get = async (address: string): Promise<string> => {
+  const response = await fetch(address, { signal: AbortSignal.timeout(40_000) });
+  assert.equal(response.headers.get('cache-control'), 'no-store', `${address} may be cached`);
+  return response.text();
+};
+/** The address an answer offers for something, found by what it says of it. */
+const offered = (answer: string, say: RegExp): string => {
+  const line = answer.split('\n').find((one) => one.startsWith('- ') && say.test(one));
+  assert.ok(line, `no address for ${say} in:\n${answer}`);
+  const address = line.slice(line.indexOf(': http') + 2);
+  assert.ok(address.length <= 250, `an address of ${address.length} characters: ${address}`);
+  return address;
+};
+const open = async (address: string): Promise<Page> => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => undefined);
+  const page = await context.newPage();
+  await page.goto(address, { waitUntil: 'commit' });
+  await page.waitForSelector('html[data-ready]', { state: 'attached', timeout: 90_000 });
+  return page;
+};
+const told = (
+  page: Page,
+  id: string,
+): Promise<{
+  rev: number;
+  code: string;
+  edited: boolean;
+  framework: string;
+  params: { name: string; value: number }[];
+}> => page.evaluate(`window.glyphSite.describe(${JSON.stringify(id)})`) as never;
+const place = (page: Page): Promise<string | null> =>
+  page.evaluate(`window.glyphSite.describe().focus`) as Promise<string | null>;
+interface Result {
+  text: string;
+  isError: boolean;
+  image: number;
+}
+const agent = async (address: string, capabilities: object = {}): Promise<Client> => {
+  const client = new Client({ name: 'glyph-e2e', version: '0.0.0' }, { capabilities });
+  await client.connect(new StreamableHTTPClientTransport(new URL(address)));
+  return client;
+};
+const call = async (client: Client, name: string, given: Record<string, unknown> = {}): Promise<Result> => {
+  const result = (await client.callTool({ name, arguments: given })) as {
+    content: { type: string; text?: string; data?: string }[];
+    isError?: boolean;
+  };
+  return {
+    text: result.content.map((part) => part.text ?? '').join(''),
+    isError: result.isError === true,
+    image: result.content.find((part) => part.type === 'image')?.data?.length ?? 0,
+  };
+};
+
+try {
+  await step('what an agent can read with no page open is served', async () => {
+    for (const [path, has] of [
+      ['/skill.md', '/glyph/s/new'],
+      ['/llms.txt', '/agent/type/tracking.md'],
+      ['/agent/type/tracking.md', 'github'],
+      ['/agent/find.json', 'type/tracking'],
+      ['/agent/open.html', 'claude.ai/new?q='],
+    ] as const) {
+      const response = await fetch(`${base}${path}`);
+      assert.equal(response.status, 200, path);
+      assert.ok((await response.text()).includes(has), `${path} lacks ${has}`);
+    }
+    const tools = (await (await fetch(`${base}/agent/tools.json`)).json()) as { tools: { name: string }[] };
+    return tools.tools.map(({ name }) => name).join(' ');
+  });
+
+  // ---- An agent with nothing but GET, and no page open.
+  let first: Page | undefined;
+  let session = '';
+  let answer = '';
+  await step('GET only, no session: the answer is a link to open and an address to wait at, at once', async () => {
+    const began = performance.now();
+    answer = await get(`${relay}/s/new`);
+    assert.ok(performance.now() - began < 3000, 'it was held');
+    session = /#s=([\w-]{22})/u.exec(answer)![1]!;
+    assert.match(answer, /No page is open/u);
+    assert.match(await get(`${relay}/s/${session}/do/1/look`), /No page is open/u);
+    assert.equal((await fetch(`${relay}/s/short/do/1/look`)).status, 404);
+  });
+  await step('the wait answers when the page opens on the link, and the link leaves the address bar', async () => {
+    const link = /(http\S+#s=[\w-]{22})/u.exec(answer)![1]!;
+    const waiting = get(/(http\S+\/wait\?n=\w+)/u.exec(answer)![1]!);
+    first = await open(link);
+    answer = await waiting;
+    assert.match(answer, /^the page is open\nat ""/u);
+    assert.equal(new URL(first.url()).hash, '');
+    assert.equal(await first.locator('#relay').count(), 0, 'the way in is still offered after an agent called');
+  });
+  await step('following the addresses: to an island, to an exhibit, a value set', async () => {
+    answer = await get(offered(answer, /list the island Type\b/u));
+    assert.match(answer, /^at type —/u);
+    answer = await get(offered(answer, /go to Tracking /u));
+    assert.match(answer, /^at type\/tracking —/u);
+    const set = offered(answer, /set tracking to /u);
+    const value = Number(new URL(set).searchParams.get('tracking'));
+    answer = await get(set);
+    assert.match(answer, /^ok · type\/tracking rev 1\nchanged: tracking 0 → /u);
+    assert.equal((await told(first!, 'type/tracking')).params[0]!.value, value);
+    assert.equal(await place(first!), 'type/tracking');
+    const again = await get(set);
+    assert.match(again, /^error: stale_rev/u);
+    assert.equal((await told(first!, 'type/tracking')).rev, 1);
+    return `tracking ${value}`;
+  });
+  await step('the person changes it by hand, and an address from before is refused as stale', async () => {
+    const stale = offered(answer, /set tracking to /u);
+    await first!.evaluate(`window.glyphSite.set('type/tracking', { tracking: 0.33 })`);
+    const refused = await get(stale);
+    assert.match(refused, /^visitor: changed type\/tracking: tracking .* → 0\.33 \(rev 2\)\nerror: stale_rev/u);
+    assert.equal((await told(first!, 'type/tracking')).params[0]!.value, 0.33);
+    answer = refused;
+  });
+  await step('code is read, written in the address, refused with its line when wrong, and put back', async () => {
+    const read = await get(offered(answer, /read the whole code/u));
+    assert.match(read, /```tsx\n[\s\S]*AVATAR/u);
+    const { code, rev } = await told(first!, 'type/tracking');
+    const write = (text: string, at: number): string =>
+      `${relay}/s/${session}/do/${at}/write?place=type/tracking&rev=${rev}&code=${encodeURIComponent(text)}`;
+    const wrong = await get(write(`${code}\nnowhere();`, 901));
+    assert.match(wrong, /^error: code_error — line \d+, column \d+: nowhere is not defined/u);
+    assert.equal((await told(first!, 'type/tracking')).edited, false);
+    const now = await told(first!, 'type/tracking');
+    const right = await get(
+      `${relay}/s/${session}/do/902/write?place=type/tracking&rev=${now.rev}&code=${encodeURIComponent(code.replace('AVATAR', 'RELAY'))}`,
+    );
+    assert.match(right, /the board runs your \d+ lines/u);
+    const back = await get(offered(right, /put the exhibit's own code back/u));
+    assert.match(back, /the exhibit’s own code is back/u);
+    assert.equal((await told(first!, 'type/tracking')).edited, false);
+  });
+  await step('a picture is a JPEG, and the boards turn to another library', async () => {
+    const picture = await fetch(`${relay}/s/${session}/do/903/screenshot`);
+    assert.equal(picture.headers.get('content-type'), 'image/jpeg');
+    const bytes = new Uint8Array(await picture.arrayBuffer());
+    assert.ok(bytes.length > 2000 && bytes[0] === 0xff && bytes[1] === 0xd8, `${bytes.length} bytes`);
+    answer = await get(`${relay}/s/${session}/do/904/look`);
+    await get(`${relay}/s/${session}/do/909/focus?place=type/tracking&framework=react`);
+    assert.equal((await told(first!, 'type/tracking')).framework, 'react');
+    return `${bytes.length} bytes`;
+  });
+  await step('a second page on the session is put where the first is, and both follow', async () => {
+    const second = await open(`${base}/#s=${session}`);
+    const put = `(() => { const now = window.glyphSite?.describe('type/tracking'); return window.glyphSite?.describe().focus === 'type/tracking' && now.params[0].value === 0.33 && now.framework === 'react'; })()`;
+    await second.waitForFunction(put, undefined, { timeout: 20_000 }).catch(async (error: unknown) => {
+      console.log('first ', await first!.evaluate(`sessionStorage.getItem('glyph.agent')`), first!.url());
+      console.log('second', await second.evaluate(`sessionStorage.getItem('glyph.agent')`), second.url());
+      throw error;
+    });
+    assert.equal((await told(second, 'type/tracking')).params[0]!.value, 0.33);
+    assert.equal((await told(second, 'type/tracking')).framework, 'react');
+    assert.equal(await second.locator('#relay').count(), 0);
+    await get(`${relay}/s/${session}/do/905/focus?place=paragraph`);
+    await second.waitForFunction(`window.glyphSite?.describe().focus === 'paragraph'`, undefined, { timeout: 20_000 });
+    assert.equal(await place(first!), 'paragraph');
+    await second.context().close();
+  });
+  await step('a reload lands where the agent left the page, and the agent goes on', async () => {
+    await get(`${relay}/s/${session}/do/906/focus?place=type/tracking`);
+    await first!.goto(`${base}/`, { waitUntil: 'commit' });
+    await first!.waitForSelector('html[data-ready]', { state: 'attached', timeout: 90_000 });
+    await first!.waitForFunction(
+      `window.glyphSite?.describe().focus === 'type/tracking' && window.glyphSite.describe('type/tracking').params[0].value === 0.33`,
+      undefined,
+      { timeout: 20_000 },
+    );
+    assert.equal(await first!.locator('#relay').count(), 0);
+    assert.match(await get(`${relay}/s/${session}/do/907/look`), /^at type\/tracking/u);
+  });
+  await step('with the page closed the answer is the link again, soon', async () => {
+    await first!.context().close();
+    const began = performance.now();
+    assert.match(await get(`${relay}/s/${session}/do/908/look`), /No page is open/u);
+    assert.ok(performance.now() - began < 14_000, 'it was held longer than a reload is waited for');
+  });
+
+  // ---- A page of its own, and an agent handed its session in a prompt.
+  let page: Page | undefined;
+  let mine = '';
+  let prompt = '';
+  await step('a page offers the way in: a QR code that reads back, links that carry the prompt', async () => {
+    page = await open(`${base}/`);
+    const href = (await page.getAttribute('#relay .qr', 'href'))!;
+    mine = /#s=([\w-]{22})$/u.exec(href)![1]!;
+    const d = (await page.getAttribute('#relay .qr path', 'd'))!;
+    const [, , size] = (await page.getAttribute('#relay .qr svg', 'viewBox'))!.split(' ').map(Number) as number[];
+    // Drawn as the page draws it: light squares on dark, eight pixels to a square.
+    const pixels = new Uint8ClampedArray(size! * 8 * size! * 8 * 4).fill(13);
+    for (let at = 3; at < pixels.length; at += 4) pixels[at] = 255;
+    for (const [, x, y] of d.matchAll(/M(\d+) (\d+)h1v1h-1z/gu))
+      for (let py = 0; py < 8; py += 1)
+        for (let px = 0; px < 8; px += 1)
+          pixels.fill(
+            250,
+            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4,
+            ((Number(y) + 3) * 8 + py) * size! * 8 * 4 + ((Number(x) + 3) * 8 + px) * 4 + 3,
+          );
+    assert.equal(jsQR(pixels, size! * 8, size! * 8)?.data, href);
+    const links = await page
+      .locator('#relay .ways a')
+      .evaluateAll((all) => all.map((one) => (one as HTMLAnchorElement).href));
+    assert.ok(links[0]!.startsWith('https://claude.ai/new?q=') && links[1]!.startsWith('https://chatgpt.com/?prompt='));
+    prompt = decodeURIComponent(links[0]!.split('?q=')[1]!);
+    assert.ok(prompt.includes(`${relay}/s/${mine}/skill.md`) && !links[0]!.includes('+'));
+    await page.click('#relay .ways button >> nth=1');
+    assert.equal(await page.evaluate('navigator.clipboard.readText()'), prompt);
+    await page.click('#relay .ways button >> nth=0');
+    assert.equal(await page.evaluate('navigator.clipboard.readText()'), `opencode run '${prompt}'`);
+    assert.equal(await page.evaluate(`getComputedStyle(document.querySelector('#relay')).opacity`), '1');
+    return `${prompt.length} characters of prompt, QR ${size! - 6} squares`;
+  });
+  await step('reading the session address changes nothing and leaves the way in up', async () => {
+    const skill = await get(`${relay}/s/${mine}/skill.md`);
+    assert.match(
+      skill,
+      /^---\nname: glyph-site-guide\ndescription: Use this when [\s\S]*## Now\n\nat "" — the whole plan/u,
+    );
+    const person = await fetch(`${relay}/s/${mine}`, { headers: { accept: 'text/html' } });
+    assert.match(await person.text(), /agent\/open\.html#s=/u);
+    assert.equal(await page!.locator('#relay .qr').count(), 1);
+    assert.equal(await place(page!), null);
+    const type = /- (http\S+\/focus\?place=type) — Type: /u.exec(skill)![1]!;
+    assert.ok(type.length <= 250);
+    const topic = /writing code on a board (http\S+topic=code)/u.exec(skill)![1]!;
+    const base = topic.slice(0, topic.indexOf('/do/'));
+    assert.match(
+      weigh('a section (HTTP)', await get(`${base}/do/801/guide?topic=type`)),
+      /^Type: [\s\S]*- http\S+place=type\/tracking — Tracking: /u,
+    );
+    assert.match(weigh('topic code', await get(topic)), /^Writing code on a board/u);
+    assert.match(weigh('topic http', await get(`${base}/do/802/guide?topic=http`)), /\/do\/1\/look/u);
+    assert.match(
+      await (await fetch(`${base}/do/803/guide?topic=nope`)).text(),
+      /unknown_topic[\s\S]*topics are type, paragraph/u,
+    );
+    weigh('first answer over HTTP (the session skill.md)', skill);
+  });
+  const client = await agent(`${relay}/mcp`);
+  await step('MCP with the session from the prompt connects at once, and the way in goes', async () => {
+    const tools = await client.listTools();
+    assert.ok(client.getInstructions()!.startsWith('Drives the Glyph documentation site'));
+    assert.equal(tools.tools[0]!.name, 'get_guide');
+    const connected = await call(client, 'get_guide', { session: `${relay}/s/${mine}/skill.md` });
+    assert.match(connected.text, /^# Glyph site guide\n[\s\S]*\n- type — Type: [\s\S]*## Now\n\nat ""/u);
+    weigh('first answer over MCP (get_guide)', connected.text);
+    weigh('a section (MCP)', (await call(client, 'get_guide', { session: mine, topic: 'type' })).text);
+    assert.equal(await page!.locator('#relay').count(), 0);
+    return `${tools.tools.length} tools`;
+  });
+  await step('MCP tools drive the page: focus, set, stale, write, error, steps, picture, file', async () => {
+    const s = { session: mine };
+    assert.match((await call(client, 'focus', { ...s, place: 'type/tracking' })).text, /^at type\/tracking/u);
+    assert.match(
+      (await call(client, 'set_params', { ...s, place: 'type/tracking', values: { tracking: 0.5 } })).text,
+      /tracking 0 → 0\.5/u,
+    );
+    await page!.evaluate(`window.glyphSite.set('type/tracking', { tracking: 0.1 })`);
+    const stale = await call(client, 'set_params', { ...s, place: 'type/tracking', values: { tracking: 0.9 } });
+    assert.ok(stale.isError && /stale_rev/u.test(stale.text));
+    const { code } = await told(page!, 'type/tracking');
+    const wrong = await call(client, 'write_code', { ...s, place: 'type/tracking', code: `${code}\nnowhere();` });
+    assert.ok(wrong.isError && /code_error — line \d+/u.test(wrong.text), wrong.text);
+    assert.match(
+      (await call(client, 'write_code', { ...s, place: 'type/tracking', code: code.replace('AVATAR', 'RELAY') })).text,
+      /the board runs/u,
+    );
+    const steps = await call(client, 'run_steps', {
+      ...s,
+      steps: [
+        { tool: 'focus', place: 'type' },
+        { tool: 'focus', place: 'nowhere' },
+        { tool: 'focus', place: 'flow' },
+      ],
+    });
+    assert.ok(steps.isError && /stopped at step 2 of 3/u.test(steps.text));
+    const picture = await call(client, 'screenshot', s);
+    assert.ok(picture.image > 2000);
+    assert.match(
+      (await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'file', framework: 'react' })).text,
+      /a whole file for react/u,
+    );
+    const found = await call(client, 'find', { ...s, q: 'How do I add letter spacing?' });
+    assert.match(found.text, /^place type\/tracking — Tracking/u);
+    const guide = await call(client, 'describe', { ...s, place: 'type/tracking', detail: 'guide' });
+    assert.match(guide.text, /read on \(GitHub\):[\s\S]*github/u);
+    const entry = await call(client, 'read', { ...s, name: '#TextStyle.letterSpacing' });
+    assert.match(entry.text, /^#TextStyle\.letterSpacing · /u);
+    assert.match((await call(client, 'read', { ...s, name: 'Text' })).text, /#Text · /u);
+    const none = await call(client, 'nothing', s);
+    assert.ok(none.isError && /unknown_tool/u.test(none.text));
+  });
+  await step('MCP with the session in the address needs no argument', async () => {
+    const fixed = await agent(`${relay}/mcp/${mine}`);
+    assert.match((await call(fixed, 'look')).text, /^at type/u);
+    await fixed.close();
+  });
+  await page?.context().close();
+
+  // ---- MCP with no session and no page.
+  await step(
+    'plain MCP, no page: a link, the page opens on it, wait answers, and later calls need no session',
+    async () => {
+      const plain = await agent(`${relay}/mcp`);
+      const began = performance.now();
+      const before = await call(plain, 'get_guide');
+      assert.ok(!before.isError && performance.now() - began < 3000);
+      const link = /(http\S+#s=[\w-]{22})/u.exec(before.text)![1]!;
+      const waiting = call(plain, 'wait');
+      const opened = await open(link);
+      assert.match((await waiting).text, /^the page is open · session [\w-]{22}\n\nat ""/u);
+      assert.match((await call(plain, 'focus', { place: 'shapes' })).text, /^at shapes/u);
+      assert.equal(await place(opened), 'shapes');
+      await opened.context().close();
+      await plain.close();
+    },
+  );
+  await step('a client that can show a link itself is asked to', async () => {
+    const asking = await agent(`${relay}/mcp`, { elicitation: { url: {} } });
+    const error = (await asking.callTool({ name: 'get_guide', arguments: {} }).catch((thrown: unknown) => thrown)) as {
+      code?: number;
+      data?: { elicitations: { url: string }[] };
+    };
+    assert.equal(error.code, -32042);
+    assert.match(error.data!.elicitations[0]!.url, /#s=[\w-]{22}$/u);
+    await asking.close();
+  });
+  await client.close();
+
+  await step('a typical tour is small: connect, find, go, guide, change a value, code', async () => {
+    const tour = await open(`${base}/`);
+    const id = /#s=([\w-]{22})$/u.exec((await tour.getAttribute('#relay .qr', 'href'))!)![1]!;
+    const at = `${relay}/s/${id}`;
+    weigh('static skill.md', await (await fetch(`${base}/skill.md`)).text());
+    weigh('static llms.txt', await (await fetch(`${base}/llms.txt`)).text());
+    weigh('tools.json (MCP tool list)', await (await fetch(`${base}/agent/tools.json`)).text());
+    const parts = [
+      weigh('look at the plan', await get(`${at}/do/1/look`)),
+      weigh('find', await get(`${at}/do/2/find?q=letter+spacing`)),
+      weigh('focus an exhibit', await get(`${at}/do/3/focus?place=type/tracking`)),
+      weigh('describe guide', await get(`${at}/do/4/describe?place=type/tracking&detail=guide`)),
+      weigh('set a value', await get(`${at}/do/5/set?place=type/tracking&tracking=0.4`)),
+      weigh('describe code', await get(`${at}/do/6/describe?place=type/tracking&detail=code`)),
+    ];
+    weigh('describe summary', await get(`${at}/do/7/describe?place=type/tracking`));
+    weigh('describe params', await get(`${at}/do/8/describe?place=type/tracking&detail=params`));
+    weigh('read an API name', await get(`${at}/do/9/read?name=three%23Text`));
+    weigh('look at an island', await get(`${at}/do/10/focus?place=paragraph`));
+    for (const part of parts) assert.ok((part.split('open next:\n')[1] ?? '').split('\n- ').length <= 5, part);
+    sizes['a tour: look, find, go, guide, set, code'] = parts.reduce(
+      (sum, part) => sum + Math.round(part.length / 4),
+      0,
+    );
+    await tour.context().close();
+    return Object.entries(sizes)
+      .map(([name, tokens]) => `\n        ${tokens} tokens  ${name}`)
+      .join('');
+  });
+} finally {
+  await browser.close();
+  mine0?.stop();
+}
+console.log(failed === 0 ? `all passed through ${base}` : `${failed} failed through ${base}`);
+process.exitCode = failed === 0 ? 0 : 1;

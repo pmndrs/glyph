@@ -1,0 +1,232 @@
+{
+  "ink/formats": {
+    "asks": [
+      "MSDF or Slug: which should I use?",
+      "Is this SDF text like Troika?",
+      "Blurry text when I zoom in",
+      "raster format is not loaded"
+    ],
+    "pages": [
+      "explanation/formats#choosing",
+      "explanation/formats#side-by-side",
+      "guides/fonts/load-a-font#choose-formats-at-load"
+    ],
+    "api": ["#slug", "#msdf", "#bitmap", "#FontFaceConfig.format", "#MsdfOptions"],
+    "related": ["ink/msdf", "ink/slug", "ink/strikes"],
+    "more": "- MSDF: the default. Cheapest sharp text per pixel, and the only one with outline and shadow. Corners soften when very large. Slow to bake, bigger files.\n- Slug: exact at any size or angle, small files, fast bakes, best for whole CJK or icon fonts. Costs more per pixel, so use it for headings rather than dense pages.\n- Bitmap: finished pixels at the sizes baked. For flat text at known sizes; soft anywhere else.\n- The file must hold the format you ask for, with the same options: `msdf({ emSize: 32 })` does not find a default bake.\n- Defaults: MSDF em size 64, pixel range 8.\n- It is chosen per font, so one text can mix formats through spans or a stack. Layout is the same in all three.\n- This site draws its scene in Slug: the camera comes close and tilts."
+  },
+  "ink/outline": {
+    "asks": [
+      "How do I add a stroke around text?",
+      "outlineWidth like in Troika?",
+      "raster format does not support outline",
+      "My outline fills the whole box around the letter"
+    ],
+    "pages": [
+      "guides/text/outline-and-shadow#add-an-outline",
+      "guides/text/outline-and-shadow#stay-inside-the-fields-reach",
+      "reference/text-style#outline"
+    ],
+    "api": ["#TextStyle.outline", "#msdf", "#MsdfOptions.pixelRange"],
+    "related": ["ink/drop-shadow", "ink/formats", "shapes/shape"],
+    "more": "- `outline: { color, width }`, both required. The width is in the units of `fontSize` and grows outward only.\n- Every font of the text must be MSDF. Slug and Bitmap throw at the call.\n- The distance field sets the limit: `fontSize × pixelRange / (2 × emSize)`, which is 1/16 of the size by default. Past it the letter’s whole rectangle fills, without an error.\n- For more, bake `--msdf em-size=32,pixel-range=12` (3/16) and load with the same `msdf({ emSize: 32, pixelRange: 12 })`.\n- Text `opacity` fades it too.\n- Hollow letters: give `color` an alpha of 0, `#00000000`.\n- For wide or Slug outlines, stroke `outlineAt()` as a Shape."
+  },
+  "ink/drop-shadow": {
+    "asks": [
+      "text-shadow equivalent?",
+      "How do I make a soft or blurred shadow?",
+      "My shadow is cut off at the edge",
+      "How do I add a glow behind text?"
+    ],
+    "pages": [
+      "guides/text/outline-and-shadow#add-a-shadow",
+      "guides/text/outline-and-shadow#stay-inside-the-fields-reach",
+      "reference/text-style#shadow"
+    ],
+    "api": ["#TextStyle.shadow", "#msdf", "three#defineTextMaterial"],
+    "related": ["ink/outline", "ink/cast-shadow", "ink/bloom"],
+    "more": "- `shadow: { color, offset: [x, y] }`. Positive x is right, positive y is **down**, in the units of `fontSize`.\n- MSDF only. Other formats throw.\n- One hard-edged shadow per style; no blur, no list.\n- Each offset can reach 1/16 of the size with a default bake. Beyond that it is cut off, silently. A wider `pixel-range` at the bake extends it.\n- For any distance, colour or format, draw a second text behind the first and move it.\n- For a soft glow, shade `shader.trueDistance` in a text material, or use bloom.\n- It is painted in the same draw as the letters. Text `opacity` fades it too."
+  },
+  "ink/cast-shadow": {
+    "asks": [
+      "How do I make text cast a real shadow?",
+      "castShadow on text does nothing",
+      "Can shadows fall on the letters?",
+      "Does it work with a transparent text?"
+    ],
+    "pages": [
+      "guides/scene/custom-materials#3-replace-the-material-class",
+      "reference/three-text#object3d-properties-with-a-text-meaning"
+    ],
+    "api": ["three#Text", "three#defineTextMaterial", "three/shape#Shape"],
+    "related": ["ink/drop-shadow", "ink/material", "space/place"],
+    "more": "- It takes four flags: `renderer.shadowMap.enabled`, `castShadow` on the light and on the text, `receiveShadow` on the ground.\n- Set it on each `Text`. As usual in Three, a group’s flag does not reach its children.\n- All three formats cast the shape of their ink, outline included. `style.shadow` does not cast.\n- Alpha decides: at 0.5 or more it casts fully, below that not at all.\n- The built-in text material is unlit, so `receiveShadow` shows only with a lit material.\n- A copy from `split()` keeps the flags its text had at that moment.\n- PixiJS 3D text receives shadows but casts none."
+  },
+  "ink/material": {
+    "asks": [
+      "Gradient, metal, gold or other colors across the letters",
+      "Text that reacts to lights, like MeshStandardMaterial",
+      "Custom shader on text with TSL",
+      "Every text with my material became its own draw call"
+    ],
+    "pages": [
+      "guides/scene/custom-materials",
+      "guides/scene/custom-materials#2-branch-on-what-is-being-drawn",
+      "reference/three-materials"
+    ],
+    "api": [
+      "three#defineTextMaterial",
+      "three#ThreeTextMaterialContext",
+      "three#Text.material",
+      "three#ThreeRoot.material"
+    ],
+    "related": ["ink/positions", "ink/relief", "space/culling"],
+    "more": "- Pass the result of `defineTextMaterial`, not a Three material. The function runs once per font, format and kind, and returns a new node material each time.\n- Define it once outside render. Two equal definitions are two materials and never share a draw.\n- `context.kind` is `glyph` or `decoration`; `context.format` says which nodes `context.shader` has. All have `color` and `opacity`.\n- For lit text return a `MeshStandardNodeMaterial` and wire `positionNode`, `colorNode` and `opacityNode`.\n- Keep `opacityNode`: it holds the letter’s edge.\n- Order of choice: span, text, nearest group, root, config, default.\n- GLSL and `onBeforeCompile` are not supported. If you move vertices, state `boundsPadding`."
+  },
+  "ink/pixel-snapping": {
+    "asks": [
+      "Crisp pixel fonts, like in a retro game",
+      "Small text looks fuzzy on screen",
+      "Text jitters when the camera moves",
+      "How do I map one unit to one pixel?"
+    ],
+    "pages": [
+      "guides/fonts/pixel-perfect-bitmap",
+      "guides/fonts/pixel-perfect-bitmap#make-one-unit-one-pixel",
+      "guides/fonts/pixel-perfect-bitmap#snap-to-the-pixel-grid"
+    ],
+    "api": ["three#Text.pixelSnapping", "three#TextGroup.pixelSnapping", "three#Text.rasterPixelRatio", "#bitmap"],
+    "related": ["ink/strikes", "ink/formats", "scale/groups"],
+    "more": "- Off by default. MSDF and Slug ignore it, apart from their underlines.\n- It rounds each letter’s corners to whole device pixels after the camera, so motion goes in steps.\n- For exact pixels three things must agree: a strike baked at the drawn size, `rasterPixelRatio` set to the device pixel ratio, and a camera where one unit is one CSS pixel.\n- So: an orthographic camera as wide as the canvas is in pixels, and no rotation or scale.\n- Set it on a TextGroup for all its texts; a text may override it.\n- In TypeGPU it is fixed when the text is made. PixiJS 3D takes `pixelSnapping` as well."
+  },
+  "ink/ladder": {
+    "asks": [
+      "Which format looks best at small sizes?",
+      "Thin strokes vanish in small text",
+      "Do I need a different font file per size?",
+      "How large can MSDF text get?"
+    ],
+    "pages": ["explanation/formats#side-by-side", "explanation/performance#raster-formats"],
+    "api": ["#slug", "#msdf", "#bitmap", "#TextStyle.fontSize"],
+    "related": ["ink/formats", "ink/strikes", "type/size"],
+    "more": "- What counts is pixels per em on screen, not `fontSize`: the camera decides it.\n- Slug and MSDF use one file at all sizes. A Bitmap file holds a fixed list of sizes.\n- MSDF keeps a field of 64 texels per em by default. Far above that, tight corners and hairlines round off. Bake a larger `em-size` or use Slug.\n- Below about 12 pixels no format has hinting. Bitmap, baked at that very size and snapped, is the clearest.\n- `msdfAtlas: \"sdf\"` in the config saves three quarters of the atlas memory and rounds corners at every large size.\n- Two formats of one font cost two loads and two draws, so mix them on purpose."
+  },
+  "ink/strikes": {
+    "asks": [
+      "What is a strike or ppem?",
+      "Which bitmap sizes should I bake?",
+      "My pixel font is blurry when scaled up",
+      "image-rendering: pixelated for text?"
+    ],
+    "pages": [
+      "guides/fonts/pixel-perfect-bitmap#bake-the-sizes-you-draw",
+      "guides/fonts/pixel-perfect-bitmap#draw-pixel-art-larger-than-its-strike",
+      "reference/formats#strike-selection"
+    ],
+    "api": [
+      "#BitmapFormatOptions.strikes",
+      "three#Text.rasterPixelRatio",
+      "three#ThreeConfigOptions.bitmapFilter",
+      "core#selectBitmapStrikePpem"
+    ],
+    "related": ["ink/pixel-snapping", "fonts/command", "ink/formats"],
+    "more": "- A strike is the whole font drawn at one size, in pixels per em. Bake with `--bitmap 16,32` and load with `bitmap({ strikes: [16, 32] })`.\n- The one nearest to `fontSize × rasterPixelRatio` is used. The ratio is 1 by default: set it to the device pixel ratio.\n- The camera and the object’s `scale` play no part in the choice.\n- For a size shown at ratios 1 and 2, bake both: 16 and 32.\n- `bitmapFilter: \"nearest\"` belongs to the config of a handle, so pixel art and smooth bitmaps need two handles.\n- For pixel art draw at whole multiples of the strike.\n- Each strike adds its own pages to file and memory."
+  },
+  "ink/msdf": {
+    "asks": [
+      "What is a signed distance field?",
+      "MSDF vs MTSDF vs SDF?",
+      "How do I add a glow around text?",
+      "Why are MSDF corners rounded when text is huge?"
+    ],
+    "pages": [
+      "explanation/formats#msdf-a-distance-field",
+      "reference/formats#msdf",
+      "reference/three-materials#msdf-context"
+    ],
+    "api": [
+      "#msdf",
+      "#MsdfOptions.emSize",
+      "#MsdfOptions.pixelRange",
+      "three#ThreeConfigOptions.msdfAtlas",
+      "shaders/tsl#msdfShader"
+    ],
+    "related": ["ink/outline", "ink/relief", "ink/slug"],
+    "more": "- Four channels are baked. The median of red, green and blue is `fillDistance`, which keeps corners and draws the fill. Alpha is `trueDistance`, one plain distance, which draws the outline and the shadow.\n- Both are negative outside and 0 at the edge. One line here is one texel of the field.\n- They stop at ±0.5, half of `pixelRange`: 4 texels by default. A glow cannot reach further; bake a wider range.\n- `emSize` sets the detail. Strokes thinner than a texel are lost, and corners soften far above that size.\n- Files are the largest of the three: ASCII in this font is 1.2 MB at em size 48, against 95 kB as Slug. Subset it.\n- `msdfAtlas: \"sdf\"` on the handle uploads alpha only: a quarter of the memory, rounder corners.\n- Custom materials read the distances in Three.js. TypeGPU’s `transformColor` gets a finished colour."
+  },
+  "ink/slug": {
+    "asks": [
+      "How does Slug render text?",
+      "Is it real vector text on the GPU?",
+      "Why is Slug slower with ornate fonts?",
+      "What does cubic-subdivisions do?"
+    ],
+    "pages": [
+      "explanation/formats#slug-the-outline-itself",
+      "explanation/performance#raster-formats",
+      "reference/formats#slug"
+    ],
+    "api": ["#slug", "#SlugOptions.cubicSubdivisions", "shaders/tsl#slugShader", "#GlyphLayoutInspection.outlineAt"],
+    "related": ["ink/formats", "engine/tsl", "shapes/path"],
+    "more": "- For each pixel the shader follows a horizontal and a vertical ray through the curves of its two bands and works out how much of the pixel is covered.\n- So the cost grows with pixels covered and with curves per band. Script and distressed faces cost most, and overlapping text pays twice.\n- Edges are antialiased exactly, with no texture filter, at any angle.\n- Curves are quadratic. TrueType fonts fit as they are; the cubics of OTF fonts are split, and `cubic-subdivisions` (default 4) sets how finely.\n- No outline, shadow or distance: `shader` offers `coverage` and `coverageAt()`."
+  },
+  "ink/positions": {
+    "asks": [
+      "A gradient from one end of the headline to the other",
+      "My gradient slides when the text moves",
+      "UV coordinates for text?",
+      "How do I make a gradient fit the width of the text?"
+    ],
+    "pages": [
+      "guides/scene/custom-materials#4-pick-the-right-position",
+      "explanation/coordinate-spaces#spaces-inside-a-custom-material",
+      "reference/three-materials#position-and-paragraphposition"
+    ],
+    "api": ["three#ThreeTextMaterialContext", "three#defineTextMaterial", "three#ThreeConfigOptions.transformMode"],
+    "related": ["ink/material", "space/culling", "motion/letter-index"],
+    "more": "- `paragraphPosition`: from the paragraph’s top left, y up (so negative inside), before anchor and transforms.\n- `position`: where the letter is drawn. With the default `transformMode: \"indexed\"` it includes the text’s own transform; with `\"direct\"` it does not.\n- Move letters by adding to `position` and assigning `positionNode`. Never build that from `paragraphPosition`.\n- There is no `uv()`. To run 0 to 1 across the text, divide `paragraphPosition.x` by the measured width, passed as a uniform.\n- One material serves many texts, so a per-text width means a material per text, or a fixed scale.\n- In the fragment stage both still give the place before your displacement."
+  },
+  "ink/relief": {
+    "asks": [
+      "How do I bevel or emboss text?",
+      "How do I get the distance field in a shader?",
+      "Fake 3D text without geometry",
+      "Inner glow or inner shadow on letters"
+    ],
+    "pages": ["reference/three-materials#msdf-context", "guides/scene/custom-materials#material-studies"],
+    "api": ["three#ThreeTextMaterialContext", "three#defineTextMaterial", "#msdf", "shaders/tsl#msdfShader"],
+    "related": ["ink/material", "ink/outline", "anatomy/outline"],
+    "more": "- An MSDF context’s `shader` has two distances, negative outside and 0 at the edge: `fillDistance` keeps sharp corners, `trueDistance` is smooth. Use the second for bevels and glows.\n- Multiply by `pixelRange` for screen pixels.\n- The field only reaches half the baked range, 1/16 of the size by default. A deeper bevel comes out flat; bake a wider `pixel-range`.\n- Under `msdfAtlas: \"sdf\"` it works the same, with rounder corners.\n- It is shading only: the letters stay flat from the side and cast a flat shadow. For real depth extrude the outlines.\n- Slug and Bitmap have only coverage, so branch on `context.format`."
+  },
+  "ink/marble": {
+    "asks": [
+      "How do I put a texture on text?",
+      "Procedural noise on letters",
+      "Fill text with an image",
+      "Wood or stone lettering"
+    ],
+    "pages": [
+      "guides/scene/custom-materials#material-studies",
+      "guides/scene/custom-materials#4-pick-the-right-position"
+    ],
+    "api": ["three#defineTextMaterial", "three#ThreeTextMaterialContext"],
+    "related": ["ink/material", "ink/positions", "ink/relief"],
+    "more": "- Only `colorNode` changes. The letter’s shape is in `opacityNode`, so leave that alone.\n- With `paragraphPosition` the stone belongs to the words. With `position` they move through it.\n- For an image, sample `texture(map, uv)` with a uv made from `paragraphPosition` times a scale; set the texture to repeat.\n- Noise runs for each pixel of each letter’s rectangle, seen or not. Fewer octaves help more than smaller text.\n- Fine noise shimmers far away. Fade it out with distance.\n- `style.color` no longer shows unless you multiply by `context.shader.color`. Do that to keep spans in their own colours.\n- The same graph works in a shape material."
+  },
+  "ink/bloom": {
+    "asks": [
+      "How do I make neon or glowing text?",
+      "Bloom does not affect my text",
+      "Text looks different after post-processing",
+      "emissive text?"
+    ],
+    "pages": [
+      "guides/scene/post-processing",
+      "guides/scene/post-processing#1-make-the-text-bright-enough",
+      "guides/scene/post-processing#3-add-the-effect-in-plain-threejs"
+    ],
+    "api": ["three#defineTextMaterial", "three#ThreeTextMaterialContext", "#TextStyle.color"],
+    "related": ["ink/material", "ink/drop-shadow", "space/depth"],
+    "more": "- A style colour cannot pass 1, so white text only just reaches a threshold of 1. Multiply `shader.color` in a material.\n- Dark hues need more heat: bloom looks at brightness, and pure blue is dark.\n- Post-processing in Three’s WebGPU renderer is `RenderPipeline` with TSL nodes. The older `EffectComposer` packages do not work with it.\n- Text is antialiased by its own alpha, so it stays smooth in a pass without MSAA.\n- Default text writes no depth. Effects that read depth, such as depth of field or fog by depth, treat it as what lies behind it; set `depthWrite` in a material.\n- Heat fades with opacity, since alpha still applies."
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "space/place": {
+    "asks": [
+      "How do I position and rotate text in the scene?",
+      "Can I parent text to a mesh?",
+      "Text rotates around its corner instead of its center",
+      "Can I scale text instead of changing the font size?"
+    ],
+    "pages": [
+      "guides/scene/place-text-in-3d",
+      "guides/scene/place-text-in-3d#choose-the-origin",
+      "explanation/coordinate-spaces"
+    ],
+    "api": ["three#Text", "#Constraints.anchor", "three#Text.boundingBox"],
+    "related": ["paragraph/anchor", "space/labels", "space/depth"],
+    "more": "- A `Text` is an `Object3D`: `position`, `quaternion`, `scale`, `visible`, `layers` and parenting all work.\n- It lies in its own x–y plane and reads along +x, facing +z.\n- Moving it costs no layout, unlike changing `fontSize` or the width.\n- It turns about the anchor. For the middle use `anchor: { x: \"center\", y: \"middle\" }`.\n- Scaling a Bitmap text does not pick another strike; it blurs.\n- Neighbours overlap by depth only if a material tests depth. By default the later one is on top.\n- A negative scale mirrors it and still draws, since both faces are drawn.\n- The text has no hit area of its own. Raycast a plane the size of `measure()`."
+  },
+  "space/angle": {
+    "asks": [
+      "Does text stay sharp in perspective?",
+      "Text shimmers on the floor far away",
+      "Can I read text from behind?",
+      "Anisotropic filtering for text?"
+    ],
+    "pages": ["guides/scene/place-text-in-3d#view-it-at-an-angle", "explanation/formats#slug-the-outline-itself"],
+    "api": ["#slug", "#msdf", "three#Text"],
+    "related": ["ink/formats", "space/place", "space/billboard"],
+    "more": "- Slug works out coverage along the true slant of each pixel, so it holds best at steep angles. MSDF comes close.\n- Bitmap is made for facing the screen. At an angle it blurs.\n- Text needs no anisotropy setting and no MSAA; edges come from alpha.\n- At a grazing angle letters are thinner than a pixel and any method shimmers. Fade far text or show less of it.\n- Both sides are drawn; from behind it reads mirrored. For one side set `side: FrontSide` in a text material.\n- For two readable sides use two texts, the second turned by π.\n- Slug’s cost follows covered pixels, so a floor seen edge-on is cheap."
+  },
+  "space/labels": {
+    "asks": [
+      "How do I label points on a map or chart?",
+      "Hundreds of name tags without lag",
+      "Labels overlap each other",
+      "Html overlay or real 3D labels?"
+    ],
+    "pages": [
+      "guides/scene/labels",
+      "guides/scene/labels#3-center-the-label-on-its-anchor-point",
+      "guides/scene/labels#5-keep-many-labels-cheap"
+    ],
+    "api": ["three#TextGroup", "#Constraints.anchor", "three#Text.measure", "react#TextGroup"],
+    "related": ["space/billboard", "scale/groups", "space/depth"],
+    "more": "- One font, one material, one TextGroup: any number of labels in one draw. Each keeps its own position, colour and size.\n- Anchor `center`/`bottom` sits a label on its point. Leave the gap to `position`.\n- Changing a label’s text lays out that label only. Hiding with `visible` keeps its layout.\n- There is no collision handling. Compare `measure()` boxes in screen space and hide the losers.\n- For a constant size on screen, set `scale` from the distance to the camera, not `fontSize`.\n- Labels are always on top by default. Turn on `depthTest` in a shared material to hide them behind things.\n- Screen readers do not see them; mirror important ones in HTML."
+  },
+  "space/billboard": {
+    "asks": [
+      "How do I make text always face the camera?",
+      "Billboard from drei with text?",
+      "My label is tilted although it copies the camera",
+      "How do I turn only around the vertical axis?"
+    ],
+    "pages": ["guides/scene/labels#2-face-the-camera", "guides/scene/place-text-in-3d#choose-the-origin"],
+    "api": ["three#Text", "#Constraints.anchor"],
+    "related": ["space/labels", "space/angle", "space/place"],
+    "more": "- Nothing is built in. Copy `camera.quaternion` each frame, after the camera moved.\n- If a parent is turned, multiply by the inverse of its world quaternion first.\n- Copying the quaternion keeps all labels parallel to the screen. `lookAt` turns each to the eye and makes those at the edge slant.\n- Only around the vertical: `rotation.y = atan2(cam.x − x, cam.z − z)`.\n- Anchor the text in its centre, or it swings around its corner.\n- drei’s `<Billboard>` works, as text is an ordinary object.\n- It costs one transform per label and no layout, and labels keep their shared draw."
+  },
+  "space/depth": {
+    "asks": [
+      "Text renders on top of everything",
+      "How do I hide text behind walls and objects?",
+      "depthTest false by default?",
+      "Black or opaque boxes around letters with depthWrite"
+    ],
+    "pages": [
+      "guides/scene/place-text-in-3d#decide-whether-geometry-hides-it",
+      "guides/scene/labels#4-choose-whether-geometry-hides-the-label"
+    ],
+    "api": ["three#defineTextMaterial", "three#ThreeConfigOptions.material", "three#ThreeRoot.material"],
+    "related": ["scale/order", "ink/material", "space/labels"],
+    "more": "- The default material has `depthTest` and `depthWrite` off and `transparent` on.\n- To change every text at once give the material to the root (`root.material`) or to the config, rather than to each text.\n- It then draws after opaque objects and is hidden by those that write depth.\n- Leave `depthWrite` off for normal text. On, the empty part of each letter’s rectangle hides what is behind; add `alphaTest: 0.5`, which hardens the edges.\n- Text lying exactly on a wall flickers. Lift it a little or use `polygonOffset`.\n- Shapes differ: they test depth from the start but do not write it."
+  },
+  "space/culling": {
+    "asks": [
+      "Text or a label disappears near the edge of the view",
+      "frustumCulled on text?",
+      "Letters vanish in my vertex animation",
+      "How do I keep text drawn off screen?"
+    ],
+    "pages": ["guides/scene/culling", "guides/scene/culling#declare-how-far-a-material-moves-vertices"],
+    "api": [
+      "three#defineTextMaterial",
+      "three#ThreeTextMaterial.boundsPadding",
+      "three#ThreeTextMaterial.frustumCulled"
+    ],
+    "related": ["ink/material", "motion/ripple", "scale/groups"],
+    "more": "- On by default. The bound is worked out from the letters themselves and kept up to date.\n- Glyph cannot see what a `positionNode` does. `boundsPadding` is the furthest a vertex moves, in the units of the draw, on every side. Too much is harmless.\n- If you cannot say how far, pass `frustumCulled: false` in the same options.\n- `text.frustumCulled = false` also works for one text.\n- Texts sharing a draw are culled together: it is skipped only when all are out of view.\n- It saves drawing, not layout. Off-screen text that changes is still laid out.\n- Split letters need nothing: their matrices are known."
+  }
+}

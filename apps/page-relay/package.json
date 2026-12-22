@@ -1,0 +1,32 @@
+{
+  "name": "@pmndrs/page-relay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test",
+    "start": "node scripts/relay.mts start",
+    "stop": "node scripts/relay.mts stop",
+    "status": "node scripts/relay.mts status",
+    "dev": "wrangler dev --port ${PORT:-4871} --ip 127.0.0.1",
+    "test": "node --test tests/*.test.mts",
+    "e2e": "node scripts/e2e.mts",
+    "typecheck": "tsc --noEmit",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint --deny-warnings ."
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "4.4.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261210.1",
+    "@types/node": "24.13.3",
+    "jsqr": "1.4.0",
+    "oxfmt": "0.35.0",
+    "oxlint": "1.75.0",
+    "playwright": "1.61.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.173.1"
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "project/install": {
+    "asks": [
+      "How do I install it and what else do I need?",
+      "Getting started",
+      "Does it work with WebGL or only WebGPU?",
+      "Which versions of three and React are supported?"
+    ],
+    "pages": ["getting-started/installation", "tutorials/first-text-three", "tutorials/first-text-react"],
+    "api": ["#Glyph.init", "#Glyph.fontFace", "three#ThreeConfig", "three#ThreeRoot.createText"],
+    "related": ["fonts/command", "frameworks/react", "project/trouble"],
+    "more": "- Only what you import must be installed; every renderer is an optional peer.\n- Three 0.185 or later. React 19 with Fiber 9.7 or the 10 alpha. Vue 3.5 with TresJS 5.8. TypeGPU 0.12. PixiJS 8.24 with `@pixi/3d` 0.2.\n- The package is ESM only.\n- WebGPU needs `https` or `localhost`. Elsewhere Three falls back to WebGL 2, and text still works.\n- The baked font is a static file: put it in `public/`, or import it with `?url` in Vite.\n- No font is bundled. A `.ttf` URL works for a first try and is baked in the page.\n- Bake once per font and commit the result.\n- `await` both `init()` and `load()` before the first text."
+  },
+  "project/typescript": {
+    "asks": [
+      "What type is a ref to a text?",
+      "Cannot find module @pmndrs/glyph/three",
+      "How do I write a function that takes any text?",
+      "Type of a loaded font"
+    ],
+    "pages": [
+      "guides/project/typescript",
+      "guides/project/typescript#configure-the-compiler",
+      "guides/project/typescript#type-refs-in-react"
+    ],
+    "api": ["three#Text", "#Font", "#RasterFormatMetadata", "three#ThreeHandle", "#TextStyle"],
+    "related": ["project/install", "ink/formats", "type/styles"],
+    "more": "- `moduleResolution` must be `bundler`, `node16` or `nodenext`. The old `node` does not find `/three`.\n- A ref in React has the Three type: `import type { Text as ThreeText } from \"@pmndrs/glyph/three\"`, then `useRef<ThreeText>(null)`.\n- Fonts are typed the same way: `Font<typeof msdf>`.\n- Write formats in place, or add `as const` to a list, or their types are lost.\n- `TextStyle`, `ParagraphLayout` and `Constraints` are types and also values with `create()`, which keeps the names of your presets.\n- Handles are `ThreeHandle`, roots `ThreeRoot`.\n- A material sees one context per format, so narrow it before you read distance or coverage."
+  },
+  "project/testing": {
+    "asks": [
+      "Unit tests for text layout in Node, without a GPU",
+      "Does it run in jsdom or Vitest?",
+      "Snapshot tests for text",
+      "Check in CI that strings fit their space"
+    ],
+    "pages": [
+      "guides/project/testing",
+      "guides/project/testing#stand-in-for-a-frame",
+      "guides/project/testing#choose-stable-assertions"
+    ],
+    "api": [
+      "three#Text.measure",
+      "#ParagraphLayoutSummary.lineCount",
+      "#ParagraphLayoutSummary.missingGlyphCount",
+      "#Glyph.handle"
+    ],
+    "related": ["anatomy/measure", "fonts/command", "errors/input"],
+    "more": "- Everything but the pixels runs in Node: measuring, carets, editing, input errors.\n- Pass the file’s bytes as a `Blob`; no server is needed.\n- Handle names must be free: use one per test and `dispose()` it after.\n- No scene or frame is needed to read. To test `onLayout`, add the text to a `Scene` and call `scene.updateMatrixWorld(true)`.\n- Errors found at render time do not show without a renderer. Test those, materials and looks in a browser.\n- Good checks: `lineCount`, `missingGlyphCount === 0`, `width <= box`.\n- For translations, loop over all the strings with one text and set `text` each time.\n- Commit a small subset font for tests."
+  },
+  "project/speed": {
+    "asks": [
+      "My frame rate drops with lots of text",
+      "How many labels can I draw?",
+      "Reduce draw calls for text",
+      "Update a score every frame cheaply"
+    ],
+    "pages": [
+      "guides/project/performance",
+      "guides/project/performance#animate-with-transforms-and-paint",
+      "guides/project/performance#keep-materials-and-fonts-contiguous"
+    ],
+    "api": ["three#TextGroup", "three#TextGroup.batching", "#Glyph.prepare", "#TextStyle.color"],
+    "related": ["scale/groups", "engine/roots", "motion/letter-index"],
+    "more": "- From cheap to dear: position and `visible`; colour and opacity; new words, size or width, which lay out the paragraph again.\n- Setting an equal string changes nothing, so assigning a score every frame is fine.\n- To grow a text in motion, use `scale`, not `fontSize`.\n- Texts with the same font, format and material that follow one another can share a draw. Alternating materials split it.\n- Make a material once and reuse it. One per label means one draw per label.\n- To move single letters, a material with `glyphInfo` beats `split()`.\n- Measure many texts after one `glyph.prepare()`.\n- Text that always changes gets its own root.\n- In React, move things in `useFrame` through a ref, not by state."
+  },
+  "project/trouble": {
+    "asks": [
+      "Text is not showing, a black screen, nothing renders",
+      "I see boxes instead of letters",
+      "Text is invisible but no error in the console",
+      "My text is huge or tiny"
+    ],
+    "pages": [
+      "guides/project/troubleshooting",
+      "guides/project/troubleshooting#nothing-is-drawn",
+      "guides/project/troubleshooting#wrong-place-or-size"
+    ],
+    "api": [
+      "three#Text.commitState",
+      "three#Text.boundingBox",
+      "#ParagraphLayoutSummary.missingGlyphCount",
+      "#Glyph.initialized"
+    ],
+    "related": ["project/install", "errors/input", "scripts/missing"],
+    "more": "- Size: `fontSize` is in scene units and starts at 16. With a camera 5 units away that is far too large; try 0.5.\n- Place: the text starts at its position and runs right and down. Centre it with `constraints.anchor`.\n- Renderer: it has to be `WebGPURenderer`, not `WebGLRenderer`.\n- Colour: white by default, so invisible on white.\n- Font: look in the network panel, and do not leave the promise of `load()` unhandled.\n- Boxes: the font or its subset lacks the letters. Add a second font with `createFontStack`.\n- React: while a font loads, the nearest `<Suspense>` shows its fallback instead.\n- `pending` for good: the scene is never rendered, or the engine refused the text and the render threw why."
+  },
+  "project/migrate": {
+    "asks": [
+      "How do I upgrade to 0.2?",
+      "withGlyphs or breakApart is not a function",
+      "What changed between versions?",
+      "Text looks different after the update"
+    ],
+    "pages": [
+      "guides/project/migrate-from-0.1",
+      "guides/project/migrate-from-0.1#verify-the-migration",
+      "guides/project/migrate-from-0.1#10-check-behavior-that-changes-without-a-code-change"
+    ],
+    "api": ["three#Text.readGlyphs", "three#Text.split", "#Glyph.prepare", "three#TextGroup.batching"],
+    "related": ["fonts/command", "engine/prepare", "anatomy/borrow"],
+    "more": "- Install 0.2 first, since the command is part of it. Without `--write` it only reports; `--json` is meant for coding agents and names the guide to follow.\n- It changes plain renames. What needs a decision is listed as `review`. Run it again until no fix is left.\n- Old bakes still load. Bake again anyway, and name features with `--layout-features`. Glyph numbers in a subset change.\n- Changes without an error: empty text measures one line, not none; a line crossing the edge of a fixed height is now drawn; top-level groups batch by themselves; text is culled.\n- Reads are never stale now, so drop `shape()` calls made only for reading."
+  }
+}

@@ -1,0 +1,54 @@
+import { Container3D } from '@pixi/3d';
+import { extend, type PixiReactElementProps } from '@pixi/react';
+import {
+  Pixi3DShape,
+  Pixi3DSvg,
+  type Pixi3DShapeOptions,
+} from '@pmndrs/glyph/pixi3d/shape';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from 'react';
+
+extend({ Container3D });
+
+type Node = Pick<
+  PixiReactElementProps<typeof Container3D>,
+  'position' | 'rotation' | 'scale' | 'visible'
+>;
+
+/** A shape as an element. Its style goes to the shape, and where it stands to the node that holds it. */
+export function Shape({
+  position,
+  rotation,
+  scale,
+  visible,
+  ref,
+  ...style
+}: Pixi3DShapeOptions & Node & { ref?: Ref<Pixi3DShape> }) {
+  const holder = useRef<Container3D>(null);
+  const [shape] = useState(() => new Pixi3DShape(style));
+  useLayoutEffect(() => shape.update(style));
+  useLayoutEffect(() => {
+    holder.current!.addChild(shape);
+    if (typeof ref === 'function') ref(shape);
+    else if (ref) ref.current = shape;
+  }, [shape, ref]);
+  const node = { position, rotation, scale, visible };
+  return <pixiContainer3D ref={holder} {...(node as Node)} />;
+}
+
+export function Svg({
+  source,
+  ...node
+}: Node & { source: string }) {
+  const holder = useRef<Container3D>(null);
+  useLayoutEffect(() => {
+    const drawing = new Pixi3DSvg(source);
+    holder.current!.addChild(drawing);
+    return () => drawing.destroy();
+  }, [source]);
+  return <pixiContainer3D ref={holder} {...node} />;
+}

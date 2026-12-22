@@ -1,0 +1,1 @@
+missing: Do it as the PixiJS code does, with a ref to your View3D for its camera.

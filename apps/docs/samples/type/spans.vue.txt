@@ -1,0 +1,22 @@
+<template>
+  <Text
+    :font="inter"
+    :text-style="{ fontSize: 1.5, lineHeight: 1.4 }"
+  >
+    Set
+    <Text
+      :font="serif"
+      :text-style="{ fontSize: $size }"
+      >serif</Text
+    >
+    and
+    <Text :font="black" :text-style="{ color: gold }">
+      black
+    </Text>
+    in one
+    <Text
+      :text-style="{ decoration: { underline: true } }"
+      >paragraph</Text
+    >
+  </Text>
+</template>

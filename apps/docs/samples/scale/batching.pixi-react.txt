@@ -1,0 +1,22 @@
+function Row({ i }) {
+  const row = useRef(null);
+  useTick(({ lastTime }) => {
+    const time = lastTime / 1000;
+    row.current.position.x = Math.sin(time + i);
+  });
+  return (
+    <Text ref={row} font={serif} position={{ x: 0, y: -i * 2, z: 0 }} style={{ fontSize: 1.6 }}>
+      {'Row ' + i}
+    </Text>
+  );
+}
+
+export function Example() {
+  return (
+    <pixiContainer3D>
+      {[0, 1, 2, 3].map((i) => (
+        <Row key={i} i={i} />
+      ))}
+    </pixiContainer3D>
+  );
+}

@@ -1,0 +1,19 @@
+export function Example() {
+  return (
+    <Text
+      font={serif}
+      layout={{
+        dropCap: { lines: $lines, marginInline: $gap },
+      }}
+      constraints={{
+        width: { mode: 'exact', size: 13 },
+      }}
+      style={{ fontSize: 1.05, lineHeight: 1.3 }}
+    >
+      <Text style={{ fontSize: $lines * 1.6, color: gold }}>
+        A
+      </Text>
+      {story.slice(1)}
+    </Text>
+  );
+}

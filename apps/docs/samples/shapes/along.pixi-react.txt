@@ -1,0 +1,24 @@
+const road = path('M1 7C1 -4 7 13 13 1');
+const round = path((pen) => pen.ellipse(0, 0, 0.2));
+
+function Dot({ start }) {
+  const dot = useRef(null);
+  useTick(({ lastTime }) => {
+    const time = lastTime / 1000;
+    const far = start * road.length + time;
+    const { x, y } = road.pointAt(far % road.length);
+    dot.current.position.set(x, -y, 0);
+  });
+  return <Shape ref={dot} path={round} fill={gold} />;
+}
+
+export function Example() {
+  return (
+    <>
+      <Shape path={road} fill={null} stroke={silver} strokeWidth={0.06} />
+      {Array.from({ length: $count }, (_, i) => (
+        <Dot key={i} start={i / $count} />
+      ))}
+    </>
+  );
+}

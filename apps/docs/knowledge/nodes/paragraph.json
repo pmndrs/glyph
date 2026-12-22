@@ -1,0 +1,162 @@
+{
+  "paragraph/measure": {
+    "asks": [
+      "How do I set maxWidth?",
+      "My text does not wrap",
+      "How wide is a paragraph before it breaks? A text box with a fixed width",
+      "Difference between exact and at-most width?"
+    ],
+    "pages": [
+      "guides/layout/size-a-paragraph",
+      "guides/layout/size-a-paragraph#set-a-height",
+      "reference/constraints#width-and-height"
+    ],
+    "api": ["#Constraints.width", "#Constraints.height", "#AxisConstraint", "three#Text.measure"],
+    "related": ["paragraph/wrap", "paragraph/overflow", "anatomy/widths"],
+    "more": "- Without `constraints.width` a text never wraps by itself.\n- Each axis has a `mode`: `unconstrained` (default, takes no `size`), `at-most`, or `exact`. Troika’s `maxWidth` is `at-most`.\n- `size` is in the units of `fontSize`.\n- Columns, and any alignment inside a `flow`, need `exact`.\n- A height does not shrink the type. It decides where `overflow` acts.\n- A word wider than the box breaks inside the word rather than sticking out.\n- `measure().width` is the box. `contentWidth` is what the lines use."
+  },
+  "paragraph/wrap": {
+    "asks": [
+      "How do I stop a label from wrapping?",
+      "word-break: break-all equivalent?",
+      "Keep a title on one line, like white-space: nowrap",
+      "How do I wrap a long URL?"
+    ],
+    "pages": ["guides/layout/wrap-and-align#choose-where-lines-break", "reference/paragraph-layout#wrap"],
+    "api": ["#ParagraphLayout.wrap", "#Constraints.width"],
+    "related": ["paragraph/measure", "scripts/line-breaks", "paragraph/max-lines"],
+    "more": "- `word` is the default and breaks where Unicode’s line breaking rules (UAX #14) allow: after spaces and hyphens, between CJK characters.\n- In `word` a word too long for the line is still broken, between characters.\n- `character` breaks between any two graphemes. It never cuts an emoji or an accent in two.\n- `none` keeps one line per `\\n`, whatever the width.\n- Words are never hyphenated for you. A no-break space (U+00A0) holds two words together.\n- It needs a width. Without one the three behave alike."
+  },
+  "paragraph/align": {
+    "asks": [
+      "How do I center text?",
+      "textAlign center does nothing",
+      "Align a column of numbers to the right",
+      "Why is there no left or right, only start and end?"
+    ],
+    "pages": ["guides/layout/wrap-and-align#align-the-lines", "guides/text/bidirectional-text#align-to-start-and-end"],
+    "api": ["#ParagraphLayout.align", "#Constraints.width"],
+    "related": ["paragraph/anchor", "paragraph/justify", "scripts/direction"],
+    "more": "- Default `start`: left in a left-to-right paragraph, right in a right-to-left one. `end` is the opposite side.\n- `align` moves lines inside the box. It does not move the box; that is `constraints.anchor`. Centring a label on a point needs the anchor.\n- With no width the box is as wide as the widest line, so only shorter lines move and a single line does not.\n- For numbers use `align: \"end\"` with the `tnum` feature, baked in, so digits have equal widths.\n- With `flow`, lines align inside their region only when the width is `exact`."
+  },
+  "paragraph/justify": {
+    "asks": [
+      "How do I justify text without big gaps?",
+      "text-align: justify makes rivers",
+      "How do I stretch the last line too?",
+      "What are good limits for word spaces?"
+    ],
+    "pages": ["guides/layout/justify#bound-the-word-spaces", "guides/layout/justify#decide-the-last-line"],
+    "api": ["#ParagraphLayout.justify", "#ParagraphLayout.lastLine", "#ParagraphLayout.align"],
+    "related": ["paragraph/align", "paragraph/columns", "type/word-space"],
+    "more": "- It acts only with `align: \"justify\"` and a width.\n- `minWordSpaceRatio` is above 0 up to 1, `maxWordSpaceRatio` 1 or more; both multiply the font’s own space.\n- `letterSpaceExpansion` is a length in the units of `fontSize`, not a ratio: at most this much is added between letters.\n- A line that hits the limits stays short of the edge rather than opening further.\n- Reasonable for books: 0.8 to 1.6, and letters up to 0.03 of the size.\n- `lastLine: \"auto\"` also leaves a line that ends in `\\n` ragged.\n- There is no hyphenation, so narrow columns stay loose. Prefer `start` under about 40 characters."
+  },
+  "paragraph/indent": {
+    "asks": [
+      "How do I indent the first line of a paragraph?",
+      "text-indent equivalent?",
+      "How do I add margin between paragraphs?",
+      "How do I place one text under another?"
+    ],
+    "pages": ["guides/layout/indent-and-spacing", "guides/layout/indent-and-spacing#stack-paragraphs"],
+    "api": [
+      "#ParagraphLayout.firstLineIndent",
+      "#ParagraphLayout.spaceBefore",
+      "#ParagraphLayout.spaceAfter",
+      "three#Text.measure"
+    ],
+    "related": ["paragraph/measure", "paragraph/drop-cap", "anatomy/measure"],
+    "more": "- All three are lengths in the units of `fontSize`, zero or more. A negative (hanging) indent is refused.\n- The indent is on the side the paragraph starts from, so on the right in Arabic.\n- Only the first line of the text is pushed in, not each line after a `\\n`. Use one text per paragraph.\n- `spaceBefore` and `spaceAfter` are part of `measure().height`. Margins do not collapse as in CSS: both count.\n- To stack, put the next text at `y - previous.measure().height`. In Three y points up."
+  },
+  "paragraph/columns": {
+    "asks": [
+      "Can text flow into two columns?",
+      "CSS column-count for 3D text?",
+      "Columns error: needs a width and a height",
+      "Why are my columns uneven?"
+    ],
+    "pages": [
+      "guides/layout/columns",
+      "guides/layout/columns#give-the-box-a-width-and-a-height",
+      "guides/layout/columns#expect-unbalanced-columns"
+    ],
+    "api": ["#ParagraphLayout.columns", "#Constraints.width", "#Constraints.height"],
+    "related": ["flow/regions", "paragraph/overflow", "paragraph/justify"],
+    "more": "- `count` is 1 to 16. `gap` is a length, default 0.\n- It needs an `exact` width and a stated height. Anything else throws `GlyphInputError`.\n- Each column is `(width − gap × (count − 1)) / count` wide.\n- Text fills the first column to its foot before the next. To even them out, search for the smallest height at which `measure().overflowed` is false.\n- With `flow` set, columns are ignored. Use `flow.regions` for columns of different sizes.\n- `measure()`’s natural widths ignore columns."
+  },
+  "paragraph/overflow": {
+    "asks": [
+      "How do I truncate text with an ellipsis?",
+      "text-overflow: ellipsis?",
+      "My string is too long for its box. Was it cut off?",
+      "Text sticks out below my box"
+    ],
+    "pages": [
+      "guides/layout/truncate",
+      "guides/layout/truncate#know-what-each-overflow-value-does",
+      "guides/layout/truncate#detect-truncation"
+    ],
+    "api": [
+      "#ParagraphLayout.overflow",
+      "#ParagraphMeasurement.overflowed",
+      "#ParagraphMeasurement.contentHeight",
+      "#Constraints.height"
+    ],
+    "related": ["paragraph/max-lines", "paragraph/measure", "editing/caret"],
+    "more": "- It is about whole lines, never about cutting pixels. For a scrolling window use a clipping plane or a material.\n- `visible` (default) keeps the one line that crosses the bottom edge. `clip` drops it. `ellipsis` drops it and ends the last line with `…`.\n- Lines further down are not laid out under any value, so they cost nothing and are not in `lines`.\n- It needs a height or `maxLines` to act on.\n- `measure().contentHeight` is the height the whole text would need: use it for a “show more”.\n- The font must hold `…` (U+2026). Include it when you subset.\n- A cut text is still whole in `text.text`; carets past the cut say `clipped`."
+  },
+  "paragraph/max-lines": {
+    "asks": ["line-clamp equivalent?", "Limit a title to two lines or rows", "How many lines did my text need?"],
+    "pages": ["guides/layout/truncate#limit-the-lines", "reference/paragraph-layout#maxlines"],
+    "api": ["#ParagraphLayout.maxLines", "#ParagraphLayout.overflow", "three#Text.measure"],
+    "related": ["paragraph/overflow", "paragraph/wrap", "anatomy/lines"],
+    "more": "- A whole number, 1 or more. Unset means no limit. `0` is refused.\n- With a height as well, whichever stops first wins.\n- With the default `overflow: \"visible\"` the text simply stops after the last allowed line, with no mark.\n- It counts lines over all columns, and over all regions of a `flow`.\n- `measure().overflowed` tells whether something was left out, and `lines.length` how many lines there are.\n- `contentHeight` still answers for the whole text. Divided by the line height it gives the lines it would need."
+  },
+  "paragraph/drop-cap": {
+    "asks": [
+      "How do I make a big first letter?",
+      "CSS initial-letter equivalent?",
+      "My drop cap does not get bigger",
+      "How do I wrap text around the first letter?"
+    ],
+    "pages": [
+      "guides/layout/drop-caps",
+      "guides/layout/drop-caps#size-the-cap-to-the-lines",
+      "guides/layout/drop-caps#when-no-cap-is-made"
+    ],
+    "api": ["#ParagraphLayout.dropCap", "#DropCapLayout.lines", "#DropCapLayout.align", "#DropCapLayout.contour"],
+    "related": ["type/spans", "flow/around", "paragraph/indent"],
+    "more": "- `dropCap` reserves the room and seats the letter. It does not enlarge it: put the first letter in a span with a larger `fontSize`.\n- `lines` is 1 to 16. A cap taller than that takes more lines.\n- `align: \"text-top\"` (default) lines its cap height up with the first line’s; `baseline` seats it on the last line’s baseline.\n- `marginInline` and `marginBlock` are lengths. `side: \"inline-end\"` puts it on the far side.\n- `contour` is a polygon in 0–1 of the letter’s box, to let lines follow an A or an L.\n- Without an error, no cap is made if the text has fewer than two letters, starts with a space or a break, or the letter is wider than the line."
+  },
+  "paragraph/anchor": {
+    "asks": [
+      "How do I center a label on a point?",
+      "anchorX and anchorY from Troika?",
+      "Text hangs below its position",
+      "How do I sit text on a baseline?"
+    ],
+    "pages": [
+      "guides/layout/anchor-text",
+      "explanation/coordinate-spaces#what-the-anchor-does",
+      "reference/constraints#anchor"
+    ],
+    "api": ["#Constraints.anchor", "#TextAnchor", "#TextAnchorX", "#TextAnchorY", "#ParagraphMeasurement.anchorOffset"],
+    "related": ["paragraph/align", "space/place", "anatomy/lines"],
+    "more": "- Default `left` and `top`: text hangs down and to the right of its position. Three’s axes, so down is negative y.\n- x: `left`, `center`, `right`. y: `top`, `middle`, `bottom`, `first-baseline`, `last-baseline`, `alphabetic-baseline`, `ideographic-baseline`, `cap-height-top`, `x-height-top`.\n- `middle` centres the line boxes. For capitals or digits that looks low or high; compare with `cap-height-top`.\n- It moves the drawing only. Wrapping, `align` and the numbers of `measure()` and `glyphs()` stay the same; add `anchorOffset` to them.\n- `caret`, `hitTest` and `rangeRects` already include it.\n- The object turns and scales about this point."
+  },
+  "paragraph/layouts": {
+    "asks": [
+      "Can I reuse paragraph settings?",
+      "Where do wrap and align go, in style or layout?",
+      "How do I make a preset for body copy?"
+    ],
+    "pages": [
+      "guides/layout/wrap-and-align#name-the-rules-you-reuse",
+      "guides/text/reuse-styles#do-the-same-for-layout-and-constraints",
+      "reference/paragraph-layout#paragraphlayoutcreate"
+    ],
+    "api": ["#ParagraphLayout", "#Constraints", "#PropertyList"],
+    "related": ["type/styles", "paragraph/measure", "paragraph/justify"],
+    "more": "- Three separate props: `style` is how letters look, `layout` how lines form, `constraints` the box and anchor.\n- `ParagraphLayout.create({...})` and `Constraints.create({...})` check and freeze named rules, as `TextStyle.create` does.\n- Each prop takes a list: later wins, `false` and `null` are skipped.\n- The merge is by whole field: a later `justify`, `columns`, `dropCap` or `anchor` replaces the earlier one entirely.\n- Layout belongs to the whole paragraph. A span cannot have its own, so alignment per line needs separate texts.\n- An equal value causes no new layout, so inline objects in React are fine."
+  }
+}
