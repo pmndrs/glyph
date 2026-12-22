@@ -33,10 +33,10 @@ This private Vite application proves the public `@pmndrs/glyph/vue` adapter insi
 the checked Inter and Font Awesome GLBs owned by `@pmndrs/glyph-examples` rather than baking its own assets.
 
 `App.vue` creates Three's `WebGPURenderer` through the `renderer` prop, keeps TresJS in `always` render mode because the
-backdrop animates every frame, and renders HTML controls for the raster format and the greeting text. `Scene.vue` runs
+backdrop animates every frame, and renders an HTML field for the greeting text. `Scene.vue` runs
 inside the canvas: it places a perspective camera at the distance where one world unit at z = 0 is one CSS pixel of the
 Tres `sizes`, loads the Latin and icon fonts through `useBitmap`, `useMsdf`, and `useSlug`, renders one keyed greeting
-`<Text>` whose nested `<Text>` binds the globe glyph to the icon font, and batches three Slug labels in a `<TextGroup>`.
+`<Text>` whose nested `<Text>` binds the globe glyph to the icon font, and batches three Slug labels in a `<TextGroup>`. Under each label a pill mesh takes the pointer and selects a format.
 The greeting and the labels share one `defineTextMaterial` that composes over each format's canonical shader and sweeps
 only a band of the active accent color across the glyphs in screen space. The label group's default `auto` batching owns a
 separate draw boundary even when the Slug greeting shares its material and Latin font. The scene publishes its Scene

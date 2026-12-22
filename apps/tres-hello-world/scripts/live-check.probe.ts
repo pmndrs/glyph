@@ -5,12 +5,29 @@ const { Text, TextGroup } = await import('@pmndrs/glyph/three');
 
 // The greeting draws ten Latin glyphs plus one icon from a second font, and the label group adds fourteen Slug
 // glyphs. TextGroup's default `auto` batching owns a separate draw boundary, including for a Slug greeting.
-for (const format of ['msdf', 'bitmap', 'slug'] as const) {
-  const button = await waitFor(
-    () => document.querySelector<HTMLButtonElement>(`button[data-format="${format}"]`) ?? undefined,
-    'the format switcher never rendered',
-  );
-  button.click();
+for (const [format, centerOffset] of [
+  ['msdf', 0],
+  ['bitmap', -128],
+  ['slug', 128],
+] as const) {
+  await waitFor(() => helloWorld.scene?.getObjectByName('format-labels'), 'the format buttons never mounted');
+  const canvas = document.querySelector('canvas')!;
+  const bounds = canvas.getBoundingClientRect();
+  for (const [Constructor, type] of [
+    [PointerEvent, 'pointermove'],
+    [PointerEvent, 'pointerdown'],
+    [PointerEvent, 'pointerup'],
+    [MouseEvent, 'click'],
+  ] as const) {
+    canvas.dispatchEvent(
+      new Constructor(type, {
+        bubbles: true,
+        clientX: bounds.left + bounds.width / 2 + centerOffset,
+        clientY: bounds.top + 48,
+        ...(Constructor === PointerEvent && { pointerId: 1, pointerType: 'mouse' }),
+      }),
+    );
+  }
   const counts = await waitForFormat(format);
   console.log(`${format}: ${String(counts.records)} records in ${String(counts.draws)} draws`);
 }

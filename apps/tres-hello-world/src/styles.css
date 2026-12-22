@@ -20,59 +20,22 @@ canvas {
   touch-action: none;
 }
 
-.controls {
+.message {
   position: fixed;
   z-index: 10;
-  inset: 16px 16px auto 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  pointer-events: none;
-}
-
-.controls > * {
-  pointer-events: auto;
-}
-
-.controls input {
-  flex: 1 1 200px;
-  min-width: 0;
-  padding: 8px 12px;
+  bottom: 24px;
+  left: 50%;
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  padding: 10px 16px;
+  transform: translateX(-50%);
   border: 1px solid #293244;
   border-radius: 999px;
   background: rgb(7 9 15 / 88%);
   color: #f4f7ff;
   font: inherit;
   font-size: 14px;
-}
-
-.format-switcher {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid #293244;
-  border-radius: 999px;
-  background: rgb(7 9 15 / 88%);
-  backdrop-filter: blur(12px);
-}
-
-.format-switcher button {
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #aeb9cf;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.format-switcher button:hover,
-.format-switcher button[aria-pressed='true'] {
-  color: #ffffff;
-  background: #1a3a56;
+  text-align: center;
 }
 
 .fallback {

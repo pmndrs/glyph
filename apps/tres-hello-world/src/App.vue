@@ -4,7 +4,7 @@ import { NoToneMapping, WebGPURenderer } from 'three/webgpu';
 import { ref, toValue } from 'vue';
 
 import Scene from './Scene.vue';
-import { RASTER_FORMATS, helloWorld, type RasterFormatName } from './inspect.js';
+import { helloWorld, type RasterFormatName } from './inspect.js';
 
 const format = ref<RasterFormatName>('msdf');
 const message = ref('Hello world');
@@ -19,21 +19,7 @@ function createRenderer(context: TresRendererSetupContext): WebGPURenderer {
 </script>
 
 <template>
-  <div class="controls">
-    <div class="format-switcher" role="group" aria-label="Raster format">
-      <button
-        v-for="candidate in RASTER_FORMATS"
-        :key="candidate"
-        type="button"
-        :data-format="candidate"
-        :aria-pressed="candidate === format"
-        @click="format = candidate"
-      >
-        {{ candidate.toUpperCase() }}
-      </button>
-    </div>
-    <input v-model="message" aria-label="Message" spellcheck="false" />
-  </div>
+  <input v-model="message" class="message" aria-label="Message" spellcheck="false" />
   <p v-if="failure !== undefined" class="fallback">{{ failure }}</p>
   <TresCanvas
     v-else
@@ -43,6 +29,6 @@ function createRenderer(context: TresRendererSetupContext): WebGPURenderer {
     window-size
     @error="(error: unknown) => (failure = String(error))"
   >
-    <Scene :format="format" :message="message" @error="(error: unknown) => (failure = String(error))" />
+    <Scene v-model:format="format" :message="message" @error="(error: unknown) => (failure = String(error))" />
   </TresCanvas>
 </template>
