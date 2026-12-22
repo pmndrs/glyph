@@ -10,14 +10,20 @@ interface GeometryEntry {
   references: number;
 }
 interface MaterialEntry {
-  readonly material: BaseMaterial3D;
+  material: BaseMaterial3D;
+  /** Makes an equivalent material, to replace this one after a renderer that drew it is destroyed. */
+  readonly create: () => BaseMaterial3D;
+  /** The meshes drawing it. */
+  readonly meshes: Set<Mesh3D>;
   references: number;
 }
 const owners = new WeakMap<Mesh3D, Pixi3DMeshPool>();
+/** Pools holding at least one material. */
+const livePools = new Set<Pixi3DMeshPool>();
 
 /** Root-owned leases keep native instancing identities stable without sharing mutable text effects. */
 export class Pixi3DMeshPool {
-  readonly #leases = new WeakMap<Mesh3D, { geometry: Geometry3D; material: BaseMaterial3D }>();
+  readonly #leases = new WeakMap<Mesh3D, { geometry: Geometry3D; material: MaterialEntry }>();
   readonly #geometries = new Map<number, GeometryEntry[]>();
   readonly #geometryEntries = new Map<Geometry3D, GeometryEntry>();
   readonly #materials = new Map<
@@ -38,10 +44,15 @@ export class Pixi3DMeshPool {
     return entry.geometry;
   }
   uniqueMaterial(create: () => BaseMaterial3D): BaseMaterial3D {
+    return this.#addMaterial(create).material;
+  }
+  #addMaterial(create: () => BaseMaterial3D): MaterialEntry {
     const material = create();
     trackGlyphPixelRatio(material);
-    this.#materialEntries.set(material, { material, references: 1 });
-    return material;
+    const entry: MaterialEntry = { material, create, meshes: new Set(), references: 1 };
+    this.#materialEntries.set(material, entry);
+    livePools.add(this);
+    return entry;
   }
   geometry(candidate: Geometry3D): Geometry3D {
     const hash = geometryHash(candidate);
@@ -72,10 +83,7 @@ export class Pixi3DMeshPool {
       previous.references++;
       return previous.material;
     }
-    const material = create();
-    trackGlyphPixelRatio(material);
-    const entry = { material, references: 1 };
-    this.#materialEntries.set(material, entry);
+    const entry = this.#addMaterial(create);
     if (shared) {
       variants ??= new Map();
       formats ??= new Map();
@@ -83,11 +91,13 @@ export class Pixi3DMeshPool {
       variants.set(extension, formats);
       this.#materials.set(scope, variants);
     }
-    return material;
+    return entry.material;
   }
   own(mesh: Mesh3D): void {
     owners.set(mesh, this);
-    this.#leases.set(mesh, { geometry: mesh.geometry, material: mesh.material });
+    const material = this.#materialEntries.get(mesh.material)!;
+    material.meshes.add(mesh);
+    this.#leases.set(mesh, { geometry: mesh.geometry, material });
   }
   release(mesh: Mesh3D): void {
     owners.delete(mesh);
@@ -104,12 +114,15 @@ export class Pixi3DMeshPool {
       }
       geometry.geometry.destroy(true);
     }
-    this.releaseMaterial(lease.material);
+    lease.material.meshes.delete(mesh);
+    this.#release(lease.material);
     mesh.destroy({ geometry: false, material: false });
   }
-  /** Returns one lease of a material: a mesh's on release, or one taken for a mesh that was never built. */
+  /** Returns the lease of a material taken for a mesh that was never built. */
   releaseMaterial(leased: BaseMaterial3D): void {
-    const material = this.#materialEntries.get(leased)!;
+    this.#release(this.#materialEntries.get(leased)!);
+  }
+  #release(material: MaterialEntry): void {
     if (--material.references === 0) {
       this.#materialEntries.delete(material.material);
       for (const [scope, variants] of this.#materials) {
@@ -119,11 +132,56 @@ export class Pixi3DMeshPool {
         }
         if (variants.size === 0) this.#materials.delete(scope);
       }
-      untrackGlyphPixelRatio(material.material);
-      detachPixi3DTextMaterial(material.material);
-      material.material.destroy();
+      if (this.#materialEntries.size === 0) livePools.delete(this);
+      retire(material.material);
     }
   }
+  /** Gives every mesh of this pool a new material in place of the one it draws, made the same way. */
+  renewMaterials(): void {
+    for (const entry of [...this.#materialEntries.values()]) {
+      let material: BaseMaterial3D;
+      try {
+        material = entry.create();
+      } catch (error) {
+        // A custom factory that refuses to run again leaves its meshes on the material they had.
+        report(error);
+        continue;
+      }
+      trackGlyphPixelRatio(material);
+      const previous = entry.material;
+      entry.material = material;
+      this.#materialEntries.delete(previous);
+      this.#materialEntries.set(material, entry);
+      for (const mesh of entry.meshes) if (!mesh.destroyed) mesh.material = material;
+      retire(previous);
+    }
+  }
+}
+
+/**
+ * @internal Gives every pooled text mesh a new material. PixiJS 3D 0.2.1 fails the next render of an Application
+ * that draws a material another, destroyed, Application also drew: the material keeps bindings from the destroyed
+ * renderer. Glyph shares materials between the texts of one handle, which may be in different Applications, so each
+ * destroyed renderer renews them before any other renders again.
+ */
+export function renewPixi3DMaterials(): void {
+  if (livePools.size === 0) return;
+  for (const pool of [...livePools]) pool.renewMaterials();
+}
+
+function retire(material: BaseMaterial3D): void {
+  untrackGlyphPixelRatio(material);
+  detachPixi3DTextMaterial(material);
+  material.destroy();
+}
+
+/** Reports a failure without throwing it into PixiJS's render or teardown. */
+function report(error: unknown): void {
+  if (typeof reportError === 'function') reportError(error);
+  else
+    queueMicrotask(() => {
+      throw error;
+    });
 }
 export function releasePooledMesh(mesh: Mesh3D): boolean {
   const pool = owners.get(mesh);
