@@ -456,6 +456,8 @@ export class ThreeRootHost {
    * calls made by a traversal threw (a rejected publication, an engine restart).
    */
   readonly #renderFailures = new RenderFailures();
+  /** A traversal of a nested Scene awaits the end of its render, which comes only when that Scene is rendered itself. */
+  #awaitingRenderEnd = false;
   onInvalidate: (() => void) | undefined;
   readonly #materialRootContext: ThreeRootContext;
   #publicRoot: ThreeRoot | undefined;
@@ -1090,6 +1092,7 @@ export class ThreeRootHost {
     if (this.#disposed || (this.#resynchronizing && !sceneTraversal)) return;
     // Left behind in a Scene this root no longer draws into, the publication object waits to leave and publishes nothing.
     if (sceneTraversal && !this.#placedInScene()) return;
+    if (sceneTraversal) this.#awaitRenderEnd();
     const texts = this.#renderMembers();
     if (this.#reconcileDirty) {
       try {
@@ -1149,6 +1152,24 @@ export class ThreeRootHost {
       if (!frameworkScenes.has(scene)) throw error;
       reportUncaught(error);
     }
+  }
+
+  /**
+   * Three calls the hooks of the Scene it renders, never those of a Scene nested in it, where an R3F portal puts its
+   * children. No render ends for this root there, so what it found is reported once the task that traversed it is over.
+   */
+  #awaitRenderEnd(): void {
+    if (this.#awaitingRenderEnd || (this.#scene?.parent ?? null) === null) return;
+    this.#awaitingRenderEnd = true;
+    queueMicrotask(() => {
+      if (!this.#awaitingRenderEnd) return;
+      this.#awaitingRenderEnd = false;
+      try {
+        this.#renderFailures.throwFound();
+      } catch (error) {
+        reportUncaught(error);
+      }
+    });
   }
 
   #finishPublicationCycle(): void {
@@ -1305,7 +1326,9 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#throwRenderFailures(scene);
+        if (host.#renderDepth !== 0) return;
+        host.#awaitingRenderEnd = false;
+        host.#throwRenderFailures(scene);
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;

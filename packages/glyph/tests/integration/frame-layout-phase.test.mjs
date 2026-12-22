@@ -180,6 +180,43 @@ for (const [name, abandon] of abandonedRenders) {
   });
 }
 
+test('Three: a failure in a Scene nested in the rendered one is reported once', async (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  outer.add(scene);
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderScene(outer);
+  const reports = [];
+  globalThis.reportError = (error) => void reports.push(error.message);
+  t.after(() => {
+    trapCallsWhen(undefined);
+    delete globalThis.reportError;
+  });
+  const frame = async (rendered) => {
+    rendered.updateMatrixWorld();
+    rendered.onBeforeRender();
+    rendered.onAfterRender();
+    await Promise.resolve();
+  };
+  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  for (const value of ['a', 'b', 'c']) {
+    text.text = value;
+    await frame(outer);
+  }
+  assert.equal(reports.length, 1, reports.join());
+
+  // Rendered by itself, the nested Scene throws as any other does, and nothing is left to report.
+  trapCallsWhen(undefined);
+  await frame(scene);
+  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  text.text = 'd';
+  await assert.rejects(frame(scene));
+  text.text = 'e';
+  await frame(scene);
+  assert.equal(reports.length, 1);
+});
+
 test('Three: an invalid value names the property the caller wrote', async (t) => {
   const { add } = threeScene(t);
   const label = add('label');
