@@ -89,9 +89,20 @@ try {
   await symlink(join(workspace, 'benches'), join(consumer, 'benches'), 'dir');
   await symlink(join(workspace, 'apps'), join(consumer, 'apps'), 'dir');
   await writeFile(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
+  // @pixi/react 9.0.0 still declares @pixi/3d ^0.1.0, which strict peers refuse beside the 0.2 this package needs.
+  // The rule names that one edge, so every other unmet peer still fails the install. Delete it once a release admits 0.2.
   await writeFile(
     join(consumer, 'pnpm-workspace.yaml'),
-    'packages:\n  - packages/glyph\n  - packages/glyph-example-raster\nminimumReleaseAge: 0\n',
+    [
+      'packages:',
+      '  - packages/glyph',
+      '  - packages/glyph-example-raster',
+      'minimumReleaseAge: 0',
+      'peerDependencyRules:',
+      '  allowedVersions:',
+      "    '@pixi/react@9.0.0>@pixi/3d': '>=0.2.0 <0.3'",
+      '',
+    ].join('\n'),
   );
   // The consumers run the prebuilt `dist`, which the TypeGPU build plugin has already compiled. The plugin's own
   // `typegpu` peer follows the workspace toolchain, not the floors under test, so it stays out of the consumer.
