@@ -49,3 +49,48 @@ test('an Svg is made again when its source changes', async () => {
   assert.equal(first.shapes[0].disposed, true);
   await host.unmount();
 });
+
+test('a prop that did not change leaves what was set by hand', async () => {
+  const fill = shallowRef('red');
+  let shape;
+  const host = await mountTres(() =>
+    h(Shape, {
+      ref: (component) => void (shape = component ?? shape),
+      path: square,
+      stroke: 'white',
+      fill: fill.value,
+    }),
+  );
+  shape.instance.set({ strokeEnd: 0.4 });
+  fill.value = 'blue';
+  await nextTick();
+  assert.deepEqual([shape.instance.properties.fill, shape.instance.properties.strokeEnd], ['blue', 0.4]);
+  await host.unmount();
+});
+
+test('shapes are in the order of the template however they come and go', async () => {
+  const back = shallowRef(false);
+  const order = shallowRef(['a', 'b', 'c']);
+  const color = shallowRef('red');
+  const source = '<svg><rect width="4" height="4" fill="currentColor"/></svg>';
+  let group;
+  const host = await mountTres(() =>
+    h(ShapeGroup, { ref: (component) => void (group = component ?? group) }, () => [
+      back.value ? h(Shape, { key: 'back', path: square, name: 'back' }) : null,
+      h(Svg, { key: 'svg', source, currentColor: color.value, name: 'svg' }),
+      ...order.value.map((name) => h(Shape, { key: name, path: square, name })),
+    ]),
+  );
+  const names = async () => {
+    await nextTick();
+    await nextTick();
+    return group.instance.children.map(({ name }) => name).filter((name) => /^(?:back|svg|[abc])$/.test(name));
+  };
+  back.value = true;
+  assert.deepEqual(await names(), ['back', 'svg', 'a', 'b', 'c']);
+  order.value = ['c', 'a', 'b'];
+  assert.deepEqual(await names(), ['back', 'svg', 'c', 'a', 'b']);
+  color.value = 'blue';
+  assert.deepEqual(await names(), ['back', 'svg', 'c', 'a', 'b']);
+  await host.unmount();
+});

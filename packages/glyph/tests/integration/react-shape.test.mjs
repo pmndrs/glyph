@@ -61,3 +61,32 @@ test('an Svg is made again when its source changes and not when its place does',
   assert.equal(first.shapes[0].disposed, true);
   await renderer.unmount();
 });
+
+test('a prop that did not change leaves what was set by hand', async () => {
+  let shape;
+  const scene = (fill) =>
+    createElement(Shape, { ref: (object) => void (shape = object ?? shape), path: square, stroke: 'white', fill });
+  const renderer = await create(scene('red'));
+  shape.set({ strokeEnd: 0.4 });
+  await act(async () => renderer.update(scene('blue')));
+  assert.deepEqual([shape.properties.fill, shape.properties.strokeEnd], ['blue', 0.4]);
+  await renderer.unmount();
+});
+
+test('a drawing made again stays where it was among its siblings', async () => {
+  let group;
+  const source = '<svg><rect width="4" height="4" fill="currentColor"/></svg>';
+  const scene = (currentColor) =>
+    createElement(
+      ShapeGroup,
+      { ref: (object) => void (group = object ?? group) },
+      createElement(Svg, { source, currentColor, name: 'back' }),
+      createElement(Shape, { path: square, name: 'front' }),
+    );
+  const names = () => group.children.map(({ name }) => name).filter((name) => /back|front/.test(name));
+  const renderer = await create(scene('red'));
+  assert.deepEqual(names(), ['back', 'front']);
+  await act(async () => renderer.update(scene('blue')));
+  assert.deepEqual(names(), ['back', 'front']);
+  await renderer.unmount();
+});

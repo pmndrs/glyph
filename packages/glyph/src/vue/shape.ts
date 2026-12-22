@@ -1,11 +1,20 @@
 /** Vue components for vector shapes and SVG drawings in TresJS. */
 import { catalogue, extend, useTresContext } from '@tresjs/core';
+import type { Object3D } from 'three/webgpu';
 import {
   defineComponent,
+  Fragment,
+  getCurrentInstance,
   h,
+  inject,
+  isVNode,
+  nextTick,
+  onMounted,
   onUpdated,
+  provide,
   shallowRef,
   type ComponentPublicInstance,
+  type InjectionKey,
   type PropType,
   type SlotsType,
   type VNode,
@@ -20,6 +29,7 @@ import {
   type ShapeProperties,
   type SvgOptions,
 } from '../three/shape.js';
+import { changedProperties, givenProperties, SHAPE_PROPERTY_NAMES } from '../three/shape-props.js';
 
 // Private catalogue tags so Tres can construct and dispose the Three classes; applications use the components.
 const TAGS = { PmndrsGlyphShape: ThreeShape, PmndrsGlyphShapeGroup: ThreeShapeGroup, PmndrsGlyphSvg: ThreeSvg };
@@ -51,26 +61,11 @@ export interface VueSvgProps extends SvgOptions, PassThrough {
 
 /** Undeclared types on purpose: Vue would coerce or reject null, which means "do not draw" here. */
 const any = { type: null as unknown as PropType<never>, required: false, default: undefined } as const;
-const shapeProps = {
-  path: any,
-  fill: any,
-  fillOpacity: any,
-  fillRule: any,
-  stroke: any,
-  strokeOpacity: any,
-  strokeWidth: any,
-  strokeUnits: any,
-  strokeCap: any,
-  strokeJoin: any,
-  strokeMiterLimit: any,
-  strokeDash: any,
-  strokeDashOffset: any,
-  strokeStart: any,
-  strokeEnd: any,
-  opacity: any,
-  data: any,
-  material: any,
-} as const satisfies Record<keyof ShapeProperties, typeof any>;
+const shapeProps = Object.fromEntries(SHAPE_PROPERTY_NAMES.map((name) => [name, any]));
+
+/** Asks the nearest group to put its objects in the template's order. */
+const ARRANGE: InjectionKey<() => void> = Symbol('@pmndrs/glyph:arrange');
+const nothing = () => {};
 
 type DefaultSlot = SlotsType<{ default?: () => VNode[] }>;
 
@@ -83,20 +78,21 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
   setup(props, { slots, attrs, expose }) {
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeShape | undefined>();
-    const args = [{ ...props } as unknown as ShapeProperties];
-    let applied = args[0]!;
+    // Read in every render, so that a change to any of them renders again, which is what applies it.
+    let given = givenProperties(props);
+    let applied = given;
+    const args = [given];
     expose({ instance });
+    onMounted(inject(ARRANGE, nothing));
     onUpdated(() => {
-      const next = { ...props } as unknown as ShapeProperties;
-      const names = Object.keys(shapeProps) as (keyof ShapeProperties)[];
-      if (instance.value === undefined || names.every((name) => applied[name] === next[name])) return;
-      applied = next;
-      instance.value.set(next);
+      const changed = changedProperties(applied, given);
+      if (instance.value === undefined || changed === undefined) return;
+      applied = given;
+      instance.value.set(changed);
       invalidate();
     });
     return () => {
-      // Read here so a change to any of them renders again, which is what applies it.
-      for (const name of Object.keys(shapeProps)) void props[name as keyof typeof props];
+      given = givenProperties(props);
       return h('TresPmndrsGlyphShape', { ...attrs, args, ref: keep(instance, ThreeShape) }, slots.default?.());
     };
   },
@@ -108,7 +104,22 @@ export const ShapeGroup: Component<PassThrough, ThreeShapeGroup> = defineCompone
   inheritAttrs: false,
   slots: Object as DefaultSlot,
   setup(_, { slots, attrs, expose }) {
+    const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeShapeGroup | undefined>();
+    const component = getCurrentInstance()!;
+    let queued = false;
+    // TresJS adds an object that appears or moves after all others, while the order of shapes is what covers what.
+    const arrange = () => {
+      queued = false;
+      if (instance.value !== undefined && arrangeObjects(component.subTree)) invalidate();
+    };
+    // Once for all that a component below brings, before the next frame.
+    provide(ARRANGE, () => {
+      if (queued) return;
+      queued = true;
+      void nextTick(() => queued && arrange());
+    });
+    onUpdated(arrange);
     expose({ instance });
     return () => h('TresPmndrsGlyphShapeGroup', { ...attrs, ref: keep(instance, ThreeShapeGroup) }, slots.default?.());
   },
@@ -128,6 +139,9 @@ export const Svg: Component<VueSvgProps, ThreeSvg> = defineComponent({
     const instance = shallowRef<ThreeSvg | undefined>();
     let revision = 0;
     let made: readonly unknown[] = [];
+    const arrange = inject(ARRANGE, nothing);
+    onMounted(arrange);
+    onUpdated(arrange);
     expose({ instance });
     return () => {
       const { source, currentColor, material } = props;
@@ -147,6 +161,39 @@ export const Svg: Component<VueSvgProps, ThreeSvg> = defineComponent({
     };
   },
 }) as unknown as Component<VueSvgProps, ThreeSvg>;
+
+/** Puts the children of every object below a node in the template's order; answers whether any moved. */
+function arrangeObjects(node: VNode): boolean {
+  let moved = false;
+  /** The objects a node puts under the object above it. */
+  const objectsOf = (current: VNode): Object3D[] => {
+    if (current.component !== null) return objectsOf(current.component.subTree);
+    const children = Array.isArray(current.children) ? current.children.filter(isVNode).flatMap(objectsOf) : [];
+    if (current.type === Fragment) return children;
+    const object = current.el as unknown as Object3D | null;
+    if (object?.isObject3D !== true) return [];
+    if (children.length > 1) moved = arrangeChildren(object, children) || moved;
+    return [object];
+  };
+  objectsOf(node);
+  return moved;
+}
+
+/** Sorts `wanted` among the places those objects take; anything else a parent holds stays where it is. */
+function arrangeChildren(parent: Object3D, wanted: readonly Object3D[]): boolean {
+  const placed = wanted.filter((object) => object.parent === parent);
+  const own = new Set(placed);
+  let next = 0;
+  let moved = false;
+  for (const [index, child] of parent.children.entries()) {
+    if (!own.has(child)) continue;
+    const object = placed[next++]!;
+    if (object === child) continue;
+    parent.children[index] = object;
+    moved = true;
+  }
+  return moved;
+}
 
 function keep<Instance>(
   target: { value: Instance | undefined },

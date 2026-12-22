@@ -11,6 +11,7 @@ import {
   type ShapeMaterial,
   type ShapeProperties,
 } from '../three/shape.js';
+import { changedProperties, givenProperties, type GivenShapeProperties } from '../three/shape-props.js';
 
 extend({
   PmndrsGlyphShape: ThreeShape,
@@ -33,49 +34,28 @@ export type R3fSvgProps = ObjectProps<typeof ThreeSvg> & {
   readonly ref?: Ref<ThreeSvg>;
 };
 
-const NAMES = {
-  path: true,
-  fill: true,
-  fillOpacity: true,
-  fillRule: true,
-  stroke: true,
-  strokeOpacity: true,
-  strokeWidth: true,
-  strokeUnits: true,
-  strokeCap: true,
-  strokeJoin: true,
-  strokeMiterLimit: true,
-  strokeDash: true,
-  strokeDashOffset: true,
-  strokeStart: true,
-  strokeEnd: true,
-  opacity: true,
-  data: true,
-  material: true,
-} as const satisfies Record<keyof ShapeProperties, true>;
-
-const names = Object.keys(NAMES) as (keyof ShapeProperties)[];
-
-/** Splits what the shape draws from what any Three object takes; a prop left out is its default again. */
-function split(properties: Omit<R3fShapeProps, 'ref'>): { shape: ShapeProperties; object: Record<string, unknown> } {
-  const shape: Record<string, unknown> = Object.fromEntries(names.map((name) => [name, undefined]));
-  const object: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(properties)) (name in NAMES ? shape : object)[name] = value;
-  return { shape: shape as unknown as ShapeProperties, object };
+/** Splits what the shape draws from what any Three object takes. */
+function split(properties: Omit<R3fShapeProps, 'ref'>): {
+  readonly shape: GivenShapeProperties;
+  readonly object: Readonly<Record<string, unknown>>;
+} {
+  const shape = givenProperties(properties);
+  return { shape, object: Object.fromEntries(Object.entries(properties).filter(([name]) => !(name in shape))) };
 }
 
 /** A filled and stroked path. Shapes under one {@link ShapeGroup} share a draw. */
 export function Shape({ ref, ...properties }: R3fShapeProps): ReactElement {
   const { shape, object } = split(properties);
-  const [initial] = useState<[ShapeProperties]>(() => [shape]);
+  const [initial] = useState<[ShapeProperties]>(() => [shape as ShapeProperties]);
   const target = useRef<ThreeShape>(null);
-  const applied = useRef(initial[0]);
+  const applied = useRef(shape);
   const invalidate = useThree((state) => state.invalidate);
   useImperativeHandle(ref, () => target.current!, []);
   useLayoutEffect(() => {
-    if (names.every((name) => applied.current[name] === shape[name])) return;
+    const changed = changedProperties(applied.current, shape);
+    if (changed === undefined) return;
     applied.current = shape;
-    target.current!.set(shape);
+    target.current!.set(changed);
     invalidate();
   });
   // The rule takes a ref handed over beside spread props for one that is read here.
@@ -90,12 +70,20 @@ export function ShapeGroup(properties: R3fShapeGroupProps): ReactElement {
 
 /** An SVG document as shapes in one batch. */
 export function Svg({ source, currentColor, material, ...properties }: R3fSvgProps): ReactElement {
-  const args = useMemo<ConstructorParameters<typeof ThreeSvg>>(
-    () => [
-      source,
-      { ...(currentColor === undefined ? {} : { currentColor }), ...(material === undefined ? {} : { material }) },
-    ],
-    [source, currentColor, material],
-  );
-  return createElement('pmndrsGlyphSvg', { ...properties, args });
+  // React puts an element with another key where the old one was. With other `args` alone, React Three Fiber would add
+  // the new drawing last, in front of what was painted over the old one.
+  const [drawing, setDrawing] = useState({ key: 0, source, currentColor, material });
+  let { key } = drawing;
+  if (drawing.source !== source || drawing.currentColor !== currentColor || drawing.material !== material) {
+    key += 1;
+    setDrawing({ key, source, currentColor, material });
+  }
+  const args = useMemo(() => {
+    const options = {
+      ...(currentColor === undefined ? {} : { currentColor }),
+      ...(material === undefined ? {} : { material }),
+    };
+    return [source, options] satisfies ConstructorParameters<typeof ThreeSvg>;
+  }, [source, currentColor, material]);
+  return createElement('pmndrsGlyphSvg', { ...properties, key, args });
 }
