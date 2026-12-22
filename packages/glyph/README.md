@@ -200,6 +200,8 @@ const heart = path('M12 21C2 14 2 3 8 3C11 3 12 6 12 6C12 6 13 3 16 3C22 3 22 14
   a malformed path is drawn up to its mistake.
 - `shape.inkBounds()` is the box of the ink, to fit a camera before the first frame; `Box3.setFromObject()` finds none
   until then. With on-demand rendering, call `invalidate()` after `shape.set()`.
+- A ray, and so a pointer event in React Three Fiber or TresJS, hits a shape's fill and path-unit stroke, not its box.
+  Where shapes of a group overlap in one plane, the one drawn on top is hit first. A stroke in pixels is not hit.
 - `defineShapeMaterial()` builds a lit or animated material from the shape's nodes. A shape casts a shadow of its own
   outline when `castShadow` is set.
 
