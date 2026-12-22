@@ -84,8 +84,9 @@ mise exec -- pnpm scripts run glyph:peer-check -- --browser --fiber 10.0.0-alpha
   `/bakers/*`) and the five `.wasm` subpaths resolve.
 - The bake prints one `-> inter.font.glb` line and `Baked 1 font`.
 - Both peer checks pass, including the browser part CI does not run.
-- An application that stays on `0.1.0` can still load its existing `.font.glb` files with the canary (format 0 is
-  unchanged), and a `--unicodes` bake of a CFF font (`.otf`) succeeds.
+- An application that stays on `0.1.0` can still load, with the canary, its existing `.font.glb` files baked without
+  `--msdf` (format 0 is unchanged); one baked with `--msdf` rejects in every format with a `GlyphFontError` saying to
+  bake it again. A `--unicodes` bake of a CFF font (`.otf`) succeeds.
 
 **Install without a React pin.** `npm install @pmndrs/glyph three` failed with `ERESOLVE` for 0.1.0 because the
 `suspend-react` dependency's `react` peer makes npm install the newest React (19.3.1), outside 0.1.0's optional `react`

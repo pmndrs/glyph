@@ -28,6 +28,7 @@ import type { JsonValue, RasterDecodeArtifact } from '../../raster.js';
 import { defineRasterResourceId } from '../../config/raster-format.js';
 import type { MsdfData, MsdfPageData } from '../msdf.js';
 import { compatibilityFingerprint } from '../../internal/raster-identity.js';
+import { GlyphFontError } from '../../loader.js';
 
 const RECORD_STRIDE = DENSE_GLYPH_RECORD_STRIDE;
 const MAX_RUNTIME_TEXTURE_BYTES = 256 * 1024 * 1024;
@@ -68,7 +69,10 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
       ...(coverage === undefined ? {} : { coverage: coverage.descriptor }),
     })
   ) {
-    throw new TypeError(
+    // The key covers the generator version, so a raster an earlier baker wrote under its own key lands here. The font
+    // file is the caller's, and so is the remedy: it reaches them as the font error every other load failure is.
+    throw new GlyphFontError(
+      'RASTER_REBAKE_REQUIRED',
       'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
     );
   }
