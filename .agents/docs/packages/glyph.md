@@ -3451,6 +3451,8 @@ ordered draws. It neither imports Three.js nor submits during `glyph.shape()`. T
 
 Text options include a loaded FontFace, content (a string or `txt` with `span`s), style with decorations, paragraph
 layout, constraints, flow regions, raster pixel ratio, and 2D position.
+Fragments write linear colour, so `format` is normally an sRGB format, which a canvas offers through `viewFormats`; a
+page that blends in display space encodes in `transformColor` instead.
 MSDF supports outline and shadow. `transformPosition` maps top-left, y-down logical pixel positions (after text translation)
 to homogeneous clip coordinates. `transformColor` receives straight RGBA after coverage/effects plus physical fragment
 coordinates. Both callbacks are fixed per config and may capture caller-owned uniforms for changes without reshaping.
