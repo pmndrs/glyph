@@ -7,8 +7,8 @@ settings:
 catalogs:
   pixi3d:
     '@pixi/3d':
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.2.1
+      version: 0.2.1
     '@pixi/react':
       specifier: 9.0.0
       version: 9.0.0
@@ -108,7 +108,7 @@ importers:
     dependencies:
       '@pixi/3d':
         specifier: catalog:pixi3d
-        version: 0.2.0(pixi.js@8.24.0)
+        version: 0.2.1(pixi.js@8.24.0)
       '@pmndrs/glyph':
         specifier: workspace:*
         version: link:../../packages/glyph
@@ -139,7 +139,7 @@ importers:
     dependencies:
       '@pixi/3d':
         specifier: catalog:pixi3d
-        version: 0.2.0(pixi.js@8.24.0)
+        version: 0.2.1(pixi.js@8.24.0)
       '@pmndrs/glyph':
         specifier: workspace:*
         version: link:../../packages/glyph
@@ -446,7 +446,7 @@ importers:
         version: 5.3.0
       '@pixi/3d':
         specifier: catalog:pixi3d
-        version: 0.2.0(pixi.js@8.24.0)
+        version: 0.2.1(pixi.js@8.24.0)
       '@pmndrs/glyph':
         specifier: workspace:*
         version: link:../packages/glyph
@@ -604,10 +604,10 @@ importers:
         version: 4.0.3
       '@pixi/3d':
         specifier: catalog:pixi3d
-        version: 0.2.0(pixi.js@8.24.0)
+        version: 0.2.1(pixi.js@8.24.0)
       '@pixi/react':
         specifier: catalog:pixi3d
-        version: 9.0.0(@pixi/3d@0.2.0(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)
+        version: 9.0.0(@pixi/3d@0.2.1(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)
       '@react-three/fiber':
         specifier: catalog:renderer
         version: 10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0)
@@ -1944,8 +1944,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@pixi/3d@0.2.0':
-    resolution: {integrity: sha512-mI3Vzf+0YHd7jNxCUWnuh3nlqThNGtNacELGAI9KVwh5/OfLY+o05AsEoA+yaMCyLceaDCUNAr8vz0idvawnLA==}
+  '@pixi/3d@0.2.1':
+    resolution: {integrity: sha512-hvtbGDCNcG2y4p3rKfJmrKLFFvwaBdyn9bqc05f5zquVSQwnE6GeTAqPFbLCdcKnjaF5TXhJ07syk50Guq5bPw==}
     peerDependencies:
       pixi.js: ^8.24.0
 
@@ -4248,6 +4248,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
@@ -5490,19 +5491,19 @@ snapshots:
   '@oxlint/binding-win32-x64-msvc@1.75.0':
     optional: true
 
-  '@pixi/3d@0.2.0(pixi.js@8.24.0)':
+  '@pixi/3d@0.2.1(pixi.js@8.24.0)':
     dependencies:
       meshoptimizer: 1.3.0
       pixi.js: 8.24.0
 
-  '@pixi/react@9.0.0(@pixi/3d@0.2.0(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)':
+  '@pixi/react@9.0.0(@pixi/3d@0.2.1(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)':
     dependencies:
       its-fine: 2.1.1(@types/react@19.2.14)(react@19.2.8)
       pixi.js: 8.24.0
       react: 19.2.8
       react-reconciler: 0.31.0(react@19.2.8)
     optionalDependencies:
-      '@pixi/3d': 0.2.0(pixi.js@8.24.0)
+      '@pixi/3d': 0.2.1(pixi.js@8.24.0)
     transitivePeerDependencies:
       - '@types/react'
 
