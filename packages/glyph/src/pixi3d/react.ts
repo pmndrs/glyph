@@ -4,7 +4,6 @@ import '@pixi/react/3d';
 import { Container3D } from '@pixi/3d';
 import { extend, type PixiReactElementProps } from '@pixi/react';
 import {
-  Component,
   Suspense,
   createElement,
   forwardRef,
@@ -30,16 +29,12 @@ import {
 } from '../font-face.js';
 import type { FormattedText, TextInput } from '../formatted-text.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from '../internal/provider-font-faces.js';
+import { GlyphFontErrorBoundary } from '../internal/react-error-boundaries.js';
+import { AttemptFailure } from '../internal/retry.js';
 import { GlyphFontError } from '../loader.js';
 
 import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
-import {
-  GlyphContext,
-  defaultHandle,
-  emptyFontFaces,
-  forgetFailedDefaultHandle,
-  type GlyphReactContext,
-} from './react/context.js';
+import { GlyphContext, defaultHandle, emptyFontFaces, type GlyphReactContext } from './react/context.js';
 import type {
   Pixi3DFontInput,
   Pixi3DFontRasterOf,
@@ -49,6 +44,7 @@ import type {
   Pixi3DTextUpdate,
 } from './text.js';
 
+export { GlyphErrorBoundary, type GlyphErrorBoundaryProps } from '../internal/react-error-boundaries.js';
 export {
   useBitmap,
   useFont,
@@ -92,7 +88,7 @@ export type Pixi3DReactTextProps<Selection extends Pixi3DFontInput = Pixi3DFontI
      * a FontFace selection, or a font stack naming faces; or a family name: an alias of the nearest
      * {@link GlyphProvider}'s `fontFaces`, else a live FontFace family. A name neither defines throws a
      * `GlyphFontError`. The component suspends until every face it names, here or in a span of its formatted text, has
-     * loaded. A failed load stays failed until the application's own `font.load()` succeeds.
+     * loaded. A failed load stays failed until a boundary's `reset`, or the application's own `font.load()`.
      */
     readonly font: Selection;
     readonly children?: Pixi3DReactTextChild<Selection>;
@@ -119,7 +115,7 @@ export interface GlyphProviderProps {
   readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;
   /** Shown while descendants suspend on a font. Given, or with `fontFaces`, the provider is a Suspense boundary. */
   readonly fallback?: ReactNode;
-  /** Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure. */
+  /** Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more. */
   readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
   readonly children?: ReactNode;
 }
@@ -142,7 +138,11 @@ export function GlyphProvider({
     throw new Error('GlyphProvider handle and fontFaces are immutable; remount the provider to replace them');
   }
   const root =
-    handle === undefined ? use(defaultHandle()) : typeof handle === 'string' ? use(defaultHandle())(handle) : handle;
+    handle === undefined
+      ? use(defaultHandle.load())
+      : typeof handle === 'string'
+        ? use(defaultHandle.load())(handle)
+        : handle;
   if (root.disposed) throw new Error('GlyphProvider cannot draw through a disposed PixiJS 3D handle or root');
   const [faces] = useState(() => providerFontFaces(fontFaces));
   const context = useMemo<GlyphReactContext>(() => Object.freeze({ root, fontFaces: faces.byName }), [faces, root]);
@@ -215,79 +215,6 @@ function providerFontFaces(table: GlyphProviderProps['fontFaces']): ProviderFont
   return resource;
 }
 
-interface GlyphFontErrorBoundaryProps {
-  readonly fallback: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
-  readonly children?: ReactNode;
-}
-
-/** Renders `fallback` for a `GlyphFontError` below it and passes every other error on. */
-class GlyphFontErrorBoundary extends Component<GlyphFontErrorBoundaryProps, { readonly error: unknown }> {
-  override state: { readonly error: unknown } = { error: undefined };
-
-  readonly #dismiss = (): void => {
-    this.setState({ error: undefined });
-  };
-
-  static getDerivedStateFromError(error: unknown): { readonly error: unknown } {
-    return { error };
-  }
-
-  override render(): ReactNode {
-    const { error } = this.state;
-    if (error === undefined) return this.props.children;
-    if (!(error instanceof GlyphFontError)) throw error;
-    return typeof this.props.fallback === 'function' ? this.props.fallback(error, this.#dismiss) : this.props.fallback;
-  }
-}
-
-export interface GlyphErrorBoundaryProps {
-  /** What to render instead of the failed subtree: PixiJS elements, or `null`. `reset` mounts the children again. */
-  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);
-  readonly onError?: (error: unknown) => void;
-  readonly children?: ReactNode;
-}
-
-/**
- * An error boundary to place inside `<Application>`, around {@link Text}. It catches every error of the subtree it
- * wraps, such as a refused prop, a failed font load or a failed `glyph.init()`, and renders `fallback` in its place.
- *
- * A failed `glyph.init()` that a text or provider started itself lands here once: re-rendering keeps showing
- * `fallback` without retrying, and `reset` starts one new attempt. An application with its own boundary retries by
- * awaiting `glyph.init()` itself before remounting the subtree.
- *
- * `reset` starts no font load itself. A {@link GlyphProvider} inside the boundary declares its `fontFaces` again when it
- * remounts, which loads them again; any other failed font needs the application's `font.load()`, or the hook's `clear`,
- * before `reset`.
- */
-export class GlyphErrorBoundary extends Component<
-  GlyphErrorBoundaryProps,
-  { readonly failure: { error: unknown } | undefined }
-> {
-  override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
-
-  readonly #reset = (): void => {
-    // A failed Glyph initialization is retried by the remount this reset starts, once.
-    forgetFailedDefaultHandle();
-    this.setState({ failure: undefined });
-  };
-
-  static getDerivedStateFromError(error: unknown): { readonly failure: { error: unknown } } {
-    return { failure: { error } };
-  }
-
-  override componentDidCatch(error: unknown): void {
-    this.props.onError?.(error);
-  }
-
-  override render(): ReactNode {
-    const { failure } = this.state;
-    if (failure === undefined) return this.props.children;
-    return typeof this.props.fallback === 'function'
-      ? this.props.fallback(failure.error, this.#reset)
-      : this.props.fallback;
-  }
-}
-
 /** The face a `font` prop names: a provider alias, else a live FontFace family. */
 function selectedFont(
   font: Pixi3DFontInput,
@@ -302,16 +229,23 @@ function selectedFont(
   return face as Pixi3DFontSelection;
 }
 
-const fontLoads = new WeakMap<FontFaceSelection, Promise<unknown>>();
+const fontLoads = new WeakMap<
+  FontFaceSelection,
+  { readonly promise: Promise<unknown>; readonly failure: AttemptFailure }
+>();
 
-/** One promise per font face: `use` needs the same thenable on every render of a suspended component. */
+/**
+ * One promise per font face: `use` needs the same thenable on every render of a suspended component. A failed load
+ * keeps it until a retry is requested.
+ */
 function fontLoad(font: FontFaceSelection): Promise<unknown> {
-  let load = fontLoads.get(font);
-  if (load === undefined) {
-    load = font.load();
-    fontLoads.set(font, load);
-  }
-  return load;
+  const existing = fontLoads.get(font);
+  if (existing !== undefined && !existing.failure.retryRequested) return existing.promise;
+  const promise = font.load();
+  const failure = new AttemptFailure();
+  promise.catch(() => failure.record());
+  fontLoads.set(font, { promise, failure });
+  return promise;
 }
 
 const optionKeys = [
@@ -435,7 +369,7 @@ export const Text: TextComponent = forwardRef(function Text(
     ...container
   } = properties;
   const provided = use(GlyphContext);
-  const root = provided?.root ?? use(defaultHandle());
+  const root = provided?.root ?? use(defaultHandle.load());
   const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces);
   const text = textOf(children);
   for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face));
