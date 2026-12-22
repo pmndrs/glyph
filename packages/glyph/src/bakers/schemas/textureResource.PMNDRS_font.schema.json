@@ -14,7 +14,7 @@
         "type": "object",
         "properties": {
           "source": { "$ref": "resourceSource.PMNDRS_font.schema.json" },
-          "container": { "type": "string", "enum": ["ktx2", "rows-up-deflate", "xy-delta-split-deflate"] },
+          "container": { "type": "string", "enum": ["ktx2", "rows-up-deflate", "xy-delta-split-deflate", "deflate"] },
           "gpuFormat": {
             "type": "string",
             "enum": [

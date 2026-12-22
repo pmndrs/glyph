@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { deflateSync } from 'node:zlib';
 
-import { glyph, slug } from '@pmndrs/glyph';
+import { bitmap, glyph, slug } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
+import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
 import { slugBaker } from '@pmndrs/glyph/bakers/slug';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
+import { BitmapArtifactValidationError, validateBitmapArtifact } from '../../dist/bakers/bitmap-validator.js';
 import { SlugArtifactValidationError, validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
 import { encodeGlb } from '../../dist/internal/compose-bake.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
@@ -52,6 +54,29 @@ const formats = [
       reference: 'zigzag-delta-split-deflate',
     },
     enlarge: (raster) => Object.assign(raster.pages[0].curve, { width: 16_384, height: 16_384 }),
+  },
+  {
+    format: bitmap,
+    baker: bitmapBaker,
+    options: { strikes: [16, 32] },
+    request: () => bitmap({ strikes: [16, 32] }),
+    extension: 'PMNDRS_font_bitmap',
+    validate: validateBitmapArtifact,
+    ValidationError: BitmapArtifactValidationError,
+    streams: [
+      [
+        'page',
+        (raster) => raster.strikes[0].pages[0].variants[0].source,
+        (raster) => raster.strikes[0].pages[0].width * raster.strikes[0].pages[0].height,
+      ],
+      ['records', (raster) => ({ bufferView: raster.strikes[0].recordBufferView }), () => GLYPHS * 20],
+    ],
+    mismatches: [
+      ['VARIANT_CONTRACT', (raster, other) => (raster.strikes[0].pages[0].variants[0].container = other.container)],
+    ],
+    plain: { container: 'ktx2' },
+    compressed: { container: 'deflate' },
+    enlarge: (raster) => Object.assign(raster.strikes[0].pages[0], { width: 16_384, height: 16_384 }),
   },
 ];
 

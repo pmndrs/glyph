@@ -28,11 +28,18 @@ import {
   SLUG_GLYPH_RECORD_STRIDE,
 } from '../internal/slug-contract.js';
 import {
+  BITMAP_COMPRESSED_CONTAINER,
+  BITMAP_COMPRESSED_FORMAT_VERSION,
+  BITMAP_EXTENSION,
+  BITMAP_FORMAT_VERSION,
+} from '../internal/bitmap-contract.js';
+import {
   KHR_DF_CHANNEL_RGBSDA_ALPHA,
   KHR_DF_CHANNEL_RGBSDA_BLUE,
   KHR_DF_CHANNEL_RGBSDA_GREEN,
   KHR_DF_CHANNEL_RGBSDA_RED,
   VK_FORMAT_R16G16B16A16_SFLOAT,
+  VK_FORMAT_R8_UNORM,
 } from '../internal/ktx2-constants.js';
 import { DENSE_GLYPH_RECORD_STRIDE } from '../internal/raster-records.js';
 
@@ -40,6 +47,13 @@ import { DENSE_GLYPH_RECORD_STRIDE } from '../internal/raster-records.js';
 export type Compression = 'default';
 
 export const COMPRESSIONS: readonly Compression[] = ['default'];
+const R8_FORMAT = {
+  vkFormat: VK_FORMAT_R8_UNORM,
+  blockWidth: 1,
+  blockHeight: 1,
+  bytesPerBlock: 1,
+  uncompressedChannelTypes: [KHR_DF_CHANNEL_RGBSDA_RED],
+} as const;
 const CURVE_FORMAT = {
   vkFormat: VK_FORMAT_R16G16B16A16_SFLOAT,
   typeSize: 2,
@@ -119,6 +133,18 @@ const COMPRESSORS: readonly RasterCompressor[] = [
       pages: asArray(slug.pages, 'pages').map(slugPage),
       records: [recordPayload(slug.recordBufferView, SLUG_GLYPH_RECORD_STRIDE)],
     }),
+  },
+  {
+    extension: BITMAP_EXTENSION,
+    version: BITMAP_FORMAT_VERSION,
+    compressedVersion: BITMAP_COMPRESSED_FORMAT_VERSION,
+    payloads: (bitmap) => {
+      const strikes = asArray(bitmap.strikes, 'strikes').map((value) => requireNonArrayObject(value, 'strike'));
+      return {
+        pages: strikes.flatMap((strike) => asArray(strike.pages, 'pages').map(bitmapPage)),
+        records: strikes.map((strike) => recordPayload(strike.recordBufferView, DENSE_GLYPH_RECORD_STRIDE)),
+      };
+    },
   },
 ];
 
@@ -251,6 +277,18 @@ function texturePage(value: unknown) {
     width: asInteger(page.width, 'width', 1, 16_384),
     height: asInteger(page.height, 'height', 1, 16_384),
   };
+}
+
+/** A Bitmap page is deflated as it is: every image filter tried made these coverage texels larger. */
+function bitmapPage(value: unknown): readonly Payload[] {
+  const { variant, view, width, height } = texturePage(value);
+  return [
+    {
+      view,
+      filter: (plain) => validateNativeKtx2(plain, width, height, R8_FORMAT),
+      declare: () => void (variant.container = BITMAP_COMPRESSED_CONTAINER),
+    },
+  ];
 }
 
 /** A Slug page's curve texture, band headers and curve references. */

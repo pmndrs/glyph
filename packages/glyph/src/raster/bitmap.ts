@@ -15,6 +15,8 @@ import {
   type RasterFormat,
   type RasterFormatId,
 } from '../config/raster-format.js';
+import { registerAdditionalRasterVersion } from '../internal/raster-format-registry.js';
+import { BITMAP_COMPRESSED_FORMAT_VERSION } from '../internal/bitmap-contract.js';
 
 export { type BitmapDescriptor, type BitmapOptions } from '../internal/bitmap-contract.js';
 
@@ -83,12 +85,13 @@ export const bitmap: RasterFormat<
   async decode(font, raster, signal): Promise<BitmapData> {
     signal?.throwIfAborted();
     const { decodeBitmapData } = await import('./internal/bitmap-decoder.js');
-    const data = await decodeBitmapData(font, raster);
+    const data = await decodeBitmapData(font, raster, signal);
     signal?.throwIfAborted();
     return data;
   },
   dispose() {},
 });
+registerAdditionalRasterVersion(bitmap, BITMAP_COMPRESSED_FORMAT_VERSION);
 
 import { f32, techniqueProgram } from '../config/codec-program.js';
 import { id, type CodecBufferId } from '../config/codec.js';
