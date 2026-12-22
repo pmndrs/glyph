@@ -61,7 +61,9 @@ function countedExports(instance) {
         failNext = undefined;
         throw new WebAssembly.RuntimeError('unreachable');
       }
-      if (trapWhen?.(short, args) === true) throw new WebAssembly.RuntimeError('unreachable');
+      const injected = trapWhen?.(short, args);
+      if (injected === true) throw new WebAssembly.RuntimeError('unreachable');
+      if (typeof injected === 'number') return injected;
       const result = value(...args);
       if (batchEntry !== undefined && BATCH.test(short)) recordBatchStatuses(short, result, args[0], args[1]);
       return result;
@@ -125,7 +127,10 @@ export function trapNextCall(pattern) {
   failNext = pattern;
 }
 
-/** Makes every call for which `predicate(name, args)` answers true trap, until cleared with `undefined`. */
+/**
+ * Makes every call for which `predicate(name, args)` answers true trap, and answers the others with the number it gives,
+ * until cleared with `undefined`.
+ */
 export function trapCallsWhen(predicate) {
   trapWhen = predicate;
 }

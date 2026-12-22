@@ -232,61 +232,62 @@ export class GlyphEngineRestartError extends GlyphError<'engine-failed'> {
  */
 export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.Module): ShaperModule {
   let current = readExports(instance);
-  /** `replaying` admits the owners restating themselves; `dead` admits nothing until an instance lands. */
-  let state: 'live' | 'replaying' | 'dead' = 'live';
-  let failure: unknown;
-  /** What every call throws while the engine is dead: one failure, however many frames try again. */
+  /** While the engine is dead, what every call throws: one failure, however many frames try again. */
   let dead: GlyphEngineRestartError | undefined;
-  const listeners = new Set<() => void>();
+  /** Whether the owners are restating themselves, when a trap leaves nothing to restart from. */
+  let replaying = false;
   let restarting: Promise<void> | undefined;
+  const listeners = new Set<() => void>();
+  const stop = (cause: unknown): void => {
+    dead = new GlyphEngineRestartError(
+      'the text engine could not be restarted; await glyph.init() to try again',
+      cause,
+    );
+  };
   const replay = (replacement: WebAssembly.Instance): void => {
-    current = readExports(replacement);
-    state = 'replaying';
     try {
-      for (const listener of listeners) listener();
-      state = 'live';
-    } catch (error) {
-      state = 'dead';
-      failure = error;
+      current = readExports(replacement);
       dead = undefined;
+      replaying = true;
+      for (const listener of listeners) listener();
+    } catch (error) {
+      stop(error);
       throw error;
+    } finally {
+      replaying = false;
     }
   };
   /** Instantiates the module again and lets every owner restate itself. One attempt at a time. */
-  const attemptRestart = (restartable: WebAssembly.Module): Promise<void> => {
+  const attemptRestart = (restartable: WebAssembly.Module, cause: unknown): Promise<void> => {
     if (restarting !== undefined) return restarting;
-    const attempt: Promise<void> = WebAssembly.instantiate(restartable, {})
+    dead = new GlyphEngineRestartError('the text engine is restarting', cause);
+    restarting = WebAssembly.instantiate(restartable, {})
       .then(replay)
-      .catch((error: unknown) => {
-        failure = error;
-        throw error;
-      })
-      .finally(() => {
-        restarting = undefined;
-        dead = undefined;
-      });
-    restarting = attempt;
+      .then(
+        () => {
+          restarting = undefined;
+        },
+        (error: unknown) => {
+          restarting = undefined;
+          stop(error);
+          throw error;
+        },
+      );
     // Whoever meant the engine to come back awaits the attempt; its failure is also what every engine call throws.
-    attempt.catch(() => undefined);
-    return attempt;
+    restarting.catch(() => undefined);
+    return restarting;
   };
   const restart = (cause: unknown): never => {
-    failure = cause;
-    dead = undefined;
-    // A trap while owners restate themselves, or without a module to instantiate, leaves nothing to restart from.
-    if (state !== 'live' || module === undefined) {
-      state = 'dead';
+    stop(cause);
+    if (replaying || module === undefined) {
       throw new GlyphEngineRestartError('the text engine trapped and cannot be restarted', cause);
     }
-    state = 'dead';
-    let replacement: WebAssembly.Instance | undefined;
+    let replacement: WebAssembly.Instance;
     try {
       replacement = new WebAssembly.Instance(module, {});
     } catch {
       // Some hosts refuse to instantiate a module of this size synchronously on the main thread.
-    }
-    if (replacement === undefined) {
-      void attemptRestart(module);
+      void attemptRestart(module, cause);
       throw new GlyphEngineRestartError('the text engine trapped and is restarting', cause);
     }
     try {
@@ -300,14 +301,9 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
   for (const name of Object.keys(current) as (keyof ShaperExports)[]) {
     if (name === 'memory') continue;
     facade[name] = (...parameters: number[]): number => {
-      if (state === 'dead') {
+      if (dead !== undefined) {
         if (RELEASES.has(name)) return 0;
-        throw (dead ??= new GlyphEngineRestartError(
-          restarting === undefined
-            ? 'the text engine could not be restarted; await glyph.init() to try again'
-            : 'the text engine is restarting',
-          failure,
-        ));
+        throw dead;
       }
       try {
         return (current[name] as (...parameters: number[]) => number)(...parameters);
@@ -325,8 +321,8 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
       return () => listeners.delete(listener);
     },
     recover() {
-      if (state !== 'dead' || module === undefined) return undefined;
-      return attemptRestart(module);
+      if (dead === undefined || module === undefined) return undefined;
+      return attemptRestart(module, dead.cause);
     },
   };
 }

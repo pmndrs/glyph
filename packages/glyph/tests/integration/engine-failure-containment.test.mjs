@@ -235,43 +235,6 @@ test('glyph.init() restarts an engine that could not restart itself', { timeout 
   assert.deepEqual(layoutOf(sibling), layoutOf(cold.add({ text: 'sibling' })));
 });
 
-test('a restart that failed halfway loses no registration', { timeout }, async (t) => {
-  const second = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
-  t.after(() => second.dispose());
-  const { add, frame } = await createScene(t);
-  const texts = [add({ text: 'first font' }), add({ text: 'second font', font: await second.load('inter') })];
-  frame();
-  const layouts = texts.map(layoutOf);
-  texts[0].text = 'changed';
-  texts[0].text = 'first font';
-  texts[0].style = { fontSize: 20 };
-  const engine = await stopEngine(t, texts[0]);
-  engine.failing = false;
-  // Each attempt gets one call further into restating fonts, bindings, stacks, codecs and roots.
-  for (const call of [
-    'register_font',
-    'register_font_binding',
-    'register_font_stack',
-    'register_codec',
-    'create_root',
-  ]) {
-    let trapped = false;
-    trapCallsWhen((name) => {
-      if (trapped || !name.endsWith(call)) return false;
-      trapped = true;
-      return true;
-    });
-    await assert.rejects(glyph.init(), /cannot be restarted/u, call);
-    assert.ok(trapped, `${call} was reached`);
-    assert.throws(() => texts[0].measure(), /could not be restarted/u);
-  }
-  trapCallsWhen(undefined);
-  await glyph.init();
-  texts[0].style = {};
-  frame();
-  assert.deepEqual(texts.map(layoutOf), layouts);
-});
-
 test('what is disposed while the engine is stopped stays disposed after it restarts', { timeout }, async (t) => {
   const { add, frame } = await createScene(t);
   const kept = add({ text: 'kept' });
@@ -293,4 +256,206 @@ test('what is disposed while the engine is stopped stays disposed after it resta
   assert.equal(kept.commitState().status, 'committed');
   const cold = await createScene(t);
   assert.deepEqual(layoutOf(kept), layoutOf(cold.add({ text: 'kept and changed' })));
+});
+
+/** Two fonts and two handles, so a restart has several of everything to state again. */
+async function createSharedScene() {
+  const raster = bitmap({ strikes: [16] });
+  const caches = [0, 1].map(() => createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster } }));
+  const [first, second] = await Promise.all(caches.map((cache) => cache.load('inter')));
+  const handles = [0, 1].map(() => glyph.handle(`three:containment:${String(nextHandle++)}`, ThreeConfig));
+  const texts = [
+    handles[0].createText({ font: first, text: 'one' }),
+    handles[0].createText({ font: second, text: 'two words' }),
+    handles[1].createText({ font: second, text: 'another handle' }),
+  ];
+  const scene = new THREE.Scene();
+  scene.add(...texts);
+  scene.updateMatrixWorld(true);
+  return {
+    edit() {
+      texts[0].text = 'one, edited';
+      texts[1].style = { fontSize: 22 };
+      texts[2].text = 'another handle, edited to be longer';
+    },
+    /** What the scene shows once frames may retry: a refused render is thrown once, and the next frame draws. */
+    draw() {
+      for (let index = 0; index < 3; index += 1) {
+        try {
+          renderScene(scene);
+        } catch (error) {
+          assert.equal(error.code, 'engine-failed');
+        }
+      }
+      for (const text of texts) assert.equal(text.commitState().status, 'committed');
+      return texts.map(layoutOf);
+    },
+    frame: () => scene.updateMatrixWorld(true),
+    /** Reads one text; the next frame prepares the others together. */
+    read: () => layoutOf(texts[1]),
+    dispose() {
+      for (const owner of [...texts, ...handles, ...caches]) owner.dispose();
+    },
+  };
+}
+
+/** Runs `attempt` once per matching engine call it makes, with that call trapping, and returns the calls it trapped. */
+async function trapEachCall(attempt, matching = /./u) {
+  const trapped = [];
+  for (let position = 0; ; position += 1) {
+    let calls = 0;
+    let name;
+    const arm = () =>
+      trapCallsWhen((call) => {
+        if (!matching.test(call) || calls++ !== position) return false;
+        name = call;
+        return true;
+      });
+    const disarm = () => {
+      trapCallsWhen(undefined);
+      return name;
+    };
+    await attempt(arm, disarm);
+    if (name === undefined) return new Set(trapped);
+    trapped.push(name);
+  }
+}
+
+const engineFailed = (error) => {
+  assert.equal(error?.code, 'engine-failed', error?.stack);
+};
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`a trap in any call of an update recovers, with ${how} instantiation`, { timeout }, async (t) => {
+    t.after(() => refuseSynchronousInstances(false));
+    const cold = await createSharedScene();
+    cold.edit();
+    const expected = cold.draw();
+    cold.dispose();
+    const trapped = await trapEachCall(async (arm, disarm) => {
+      const scene = await createSharedScene();
+      scene.edit();
+      refuseSynchronousInstances(!synchronous);
+      arm();
+      try {
+        scene.read();
+        scene.frame();
+      } catch (error) {
+        engineFailed(error);
+      }
+      disarm();
+      await glyph.init();
+      refuseSynchronousInstances(false);
+      assert.deepEqual(scene.draw(), expected);
+      scene.dispose();
+    });
+    for (const call of ['engine_measure_paragraph', 'engine_prepare_batch', 'engine_update_batch']) {
+      assert.ok(trapped.has(call), `${call} trapped`);
+    }
+  });
+}
+
+test(
+  'a trap in any call of a restart fails that glyph.init() and loses nothing for the next',
+  { timeout },
+  async (t) => {
+    t.after(() => refuseSynchronousInstances(false));
+    const cold = await createSharedScene();
+    cold.edit();
+    const expected = cold.draw();
+    cold.dispose();
+    const trapped = await trapEachCall(async (arm, disarm) => {
+      const scene = await createSharedScene();
+      scene.edit();
+      refuseSynchronousInstances(true);
+      trapNextCall(/engine_measure_paragraph/u);
+      assert.throws(scene.read, /trapped and is restarting/u);
+      arm();
+      const failure = await glyph.init().then(
+        () => undefined,
+        (error) => error,
+      );
+      const call = disarm();
+      assert.equal(failure === undefined, call === undefined, `glyph.init() reports a trap in ${String(call)}`);
+      await glyph.init();
+      refuseSynchronousInstances(false);
+      assert.deepEqual(scene.draw(), expected);
+      scene.dispose();
+    });
+    for (const call of ['register_font', 'register_font_binding', 'register_font_stack', 'register_codec']) {
+      assert.ok(
+        [...trapped].some((name) => name.endsWith(call)),
+        `${call} trapped`,
+      );
+    }
+  },
+);
+
+test('a trap in any call of a synchronous restart leaves glyph.init() to recover', { timeout }, async () => {
+  const cold = await createSharedScene();
+  cold.edit();
+  const expected = cold.draw();
+  cold.dispose();
+  const trapped = await trapEachCall(async (arm, disarm) => {
+    const scene = await createSharedScene();
+    scene.edit();
+    trapNextCall(/engine_measure_paragraph/u);
+    arm();
+    let failure;
+    try {
+      scene.read();
+    } catch (error) {
+      failure = error;
+    }
+    const call = disarm();
+    if (call === undefined) assert.equal(failure, undefined, 'a read asks again after a restart, and is answered');
+    else engineFailed(failure);
+    await glyph.init();
+    assert.deepEqual(scene.draw(), expected);
+    scene.dispose();
+    // Not the calls of the read itself: a second trap there is the paragraph's own, and refuses it.
+  }, /^shaper_|register_|create_root/u);
+  assert.ok(trapped.has('shaper_register_font'), 'a restated font trapped');
+});
+
+for (const [how, answer] of [
+  ['trap', true],
+  ['are refused', 4],
+]) {
+  test(`registrations that always ${how} stop the engine after one new instance`, { timeout }, async (t) => {
+    const { add, frame } = await createScene(t);
+    const text = add({ text: 'before' });
+    frame();
+    text.text = 'after';
+    t.after(() => trapCallsWhen(undefined));
+    const instances = shaperInstanceCount();
+    trapNextCall(/engine_measure_paragraph/u);
+    trapCallsWhen((name) => (name === 'shaper_register_font' ? answer : undefined));
+    assert.throws(() => text.measure(), /could not restate its registrations/u);
+    assert.throws(() => text.measure(), /could not be restarted; await glyph\.init\(\) to try again/u);
+    assert.equal(shaperInstanceCount(), instances + 1);
+    trapCallsWhen(undefined);
+    await glyph.init();
+    assert.ok(text.measure().width > 0);
+  });
+}
+
+test('a dispose whose engine call traps throws once, and disposing again finishes it', { timeout }, async () => {
+  const survivor = await createSharedScene();
+  const expected = survivor.draw();
+  const trapped = await trapEachCall(async (arm, disarm) => {
+    const scene = await createSharedScene();
+    arm();
+    try {
+      scene.dispose();
+    } catch (error) {
+      engineFailed(error);
+    }
+    disarm();
+    scene.dispose();
+    assert.deepEqual(survivor.draw(), expected);
+  });
+  survivor.dispose();
+  assert.ok(trapped.size >= 4, [...trapped].join());
 });
