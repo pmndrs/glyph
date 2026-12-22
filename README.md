@@ -226,8 +226,18 @@ function Greeting() {
 ```
 
 `Text` suspends until its font has loaded and is published like any other PixiJS 3D text. Every text option is a prop;
-every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`. A failed font load
-or invalid prop reaches an error boundary placed inside `<Application>`.
+every other prop goes to the `Container3D` that holds the text, and `ref` receives the `Pixi3DText`.
+
+A failed `glyph.init()`, a failed font load or an invalid prop reaches an error boundary placed inside `<Application>`.
+`GlyphErrorBoundary` is one, as in `/react`; its `reset` mounts the children again and retries a failed `glyph.init()`:
+
+```tsx
+import { GlyphErrorBoundary, Text } from '@pmndrs/glyph/pixi3d/react';
+
+<GlyphErrorBoundary onError={report} fallback={(error, reset) => <RetryButton onRetry={reset} />}>
+  <Text font="Inter">Hello, PixiJS 3D</Text>
+</GlyphErrorBoundary>;
+```
 
 `TextGroup` is not part of this entry: each PixiJS 3D text draws on its own.
 
