@@ -11,6 +11,8 @@ export interface SlugRenderOptions {
   readonly weightBoost: Node<'bool'>;
   readonly stemDarken?: Node<'float'>;
   readonly thicken?: Node<'float'>;
+  /** Em units one pixel spans on each axis, for a caller in control flow where `fwidth` may not run. */
+  readonly emsPerPixel?: Node<'vec2'>;
   /**
    * Appended to every declared variable name. Each evaluation in one shader needs its own, because TSL declares names
    * per stage and renames (with a warning) on a collision. Defaults to none.
@@ -39,7 +41,10 @@ export function slugRender(
   const suffix = options.nameSuffix ?? '';
   // These derivatives and reciprocal footprints are loop-invariant. Explicit
   // variables prevent TSL from re-emitting them once per candidate curve.
-  const emsPerPixel: Node<'vec2'> = namedVec2(vec2Fwidth(renderCoordinate), `slugEmsPerPixel${suffix}`);
+  const emsPerPixel: Node<'vec2'> = namedVec2(
+    options.emsPerPixel ?? vec2Fwidth(renderCoordinate),
+    `slugEmsPerPixel${suffix}`,
+  );
   const minimumFootprintX: Node<'float'> = max(emsPerPixel.x, 1 / 65_536);
   const minimumFootprintY: Node<'float'> = max(emsPerPixel.y, 1 / 65_536);
   const pixelsPerEmX: Node<'float'> = namedFloat(div(1, minimumFootprintX), `slugPixelsPerEmX${suffix}`);

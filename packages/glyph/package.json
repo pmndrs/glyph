@@ -210,6 +210,14 @@
       "source": "./src/pixi3d/react.ts",
       "import": "./dist/pixi3d/react.js"
     },
+    "./pixi3d/shape": {
+      "types": {
+        "source": "./src/pixi3d/shape.ts",
+        "default": "./dist/pixi3d/shape.d.ts"
+      },
+      "source": "./src/pixi3d/shape.ts",
+      "import": "./dist/pixi3d/shape.js"
+    },
     "./three/typegpu": {
       "types": {
         "source": "./src/three/typegpu.ts",
@@ -226,6 +234,46 @@
       },
       "source": "./src/core.ts",
       "import": "./dist/core.js"
+    },
+    "./shape": {
+      "types": {
+        "source": "./src/shape.ts",
+        "default": "./dist/shape.d.ts"
+      },
+      "source": "./src/shape.ts",
+      "import": "./dist/shape.js"
+    },
+    "./three/shape": {
+      "types": {
+        "source": "./src/three/shape.ts",
+        "default": "./dist/three/shape.d.ts"
+      },
+      "source": "./src/three/shape.ts",
+      "import": "./dist/three/shape.js"
+    },
+    "./three/typegpu/shape": {
+      "types": {
+        "source": "./src/three/typegpu/shape.ts",
+        "default": "./dist/three/typegpu/shape.d.ts"
+      },
+      "source": "./src/three/typegpu/shape.ts",
+      "import": "./dist/three/typegpu/shape.js"
+    },
+    "./typegpu/shape": {
+      "types": {
+        "source": "./src/typegpu/shape.ts",
+        "default": "./dist/typegpu/shape.d.ts"
+      },
+      "source": "./src/typegpu/shape.ts",
+      "import": "./dist/typegpu/shape.js"
+    },
+    "./react/shape": {
+      "types": {
+        "source": "./src/react/shape.ts",
+        "default": "./dist/react/shape.d.ts"
+      },
+      "source": "./src/react/shape.ts",
+      "import": "./dist/react/shape.js"
     }
   },
   "publishConfig": {

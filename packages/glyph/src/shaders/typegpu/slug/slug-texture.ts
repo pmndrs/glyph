@@ -6,6 +6,7 @@
  * here; the header bit layout belongs to the host-agnostic core.
  */
 import tgpu, { d, std, type TgpuAccessor, type TgpuSlot } from 'typegpu';
+import { slugBandCurveCount, slugBandReferenceOffset } from './core/band.js';
 
 export interface SlugShaderPage {
   readonly loadHeader: (coords: d.v2i) => d.v4u;
@@ -63,11 +64,17 @@ function unpackHalves(word: /* u32 */ number): d.v2f {
 }
 
 /**
- * How a `pack2x16float` word becomes two floats. Defaults to the portable arithmetic decode; a WebGPU-only host binds
- * `std.unpack2x16float`.
+ * How a band entry's word becomes a control point. Defaults to the portable arithmetic decode of `pack2x16float`; a
+ * WebGPU-only host binds `std.unpack2x16float`, and a page that packs its points another way its own decode.
  */
 export const slugUnpackHalvesSlot: TgpuSlot<(word: number) => d.v2f> =
   /* @__PURE__ */ tgpu.slot<(word: number) => d.v2f>(unpackHalves);
+
+/** Where a band header's curves start, and how many there are. A page that packs its headers another way binds both. */
+export const slugReferenceOffsetSlot: TgpuSlot<(header: number) => number> =
+  /* @__PURE__ */ tgpu.slot<(header: number) => number>(slugBandReferenceOffset);
+export const slugCurveCountSlot: TgpuSlot<(header: number) => number> =
+  /* @__PURE__ */ tgpu.slot<(header: number) => number>(slugBandCurveCount);
 
 /** One band entry's curve, in one load. Uses the configured band-curve loader and width accessor. */
 export function loadBandCurve(entry: /* u32 */ number): SlugShaderCurve {

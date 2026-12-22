@@ -169,7 +169,7 @@ export function evaluateBand(
   const bandIndex: Node<'uint'> = uint(clampedBandIndex);
   const header: Node<'uint'> = loadHeader(page, uintAdd(headerBase, bandIndex), axis, suffix);
   const localReferenceOffset: Node<'uint'> = namedUint(
-    bandReferenceOffset(header),
+    bandReferenceOffset(page, header),
     `${axis === 'horizontal' ? 'slugHorizontalReferenceOffset' : 'slugVerticalReferenceOffset'}${suffix}`,
   );
   const coverage: Node<'float'> = namedFloat(
@@ -180,7 +180,7 @@ export function evaluateBand(
     float(0),
     `${axis === 'horizontal' ? 'slugXWeight' : 'slugYWeight'}${suffix}`,
   );
-  const curveCount: Node<'int'> = int(bandCount(header));
+  const curveCount: Node<'int'> = int(bandCount(page, header));
   const curveIndex: Node<'int'> = int(0).toVar(
     `${axis === 'horizontal' ? 'slugHorizontalCurveIndex' : 'slugVerticalCurveIndex'}${suffix}`,
   );
