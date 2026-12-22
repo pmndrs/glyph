@@ -5,7 +5,7 @@ import { crossingsOf } from '../support/wasm-crossings.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { createElement, Suspense } from 'react';
+import { createElement, Suspense, use } from 'react';
 import { create } from '@react-three/test-renderer/webgpu';
 import { glyph, GlyphInputError } from '@pmndrs/glyph';
 import { GlyphErrorBoundary, GlyphProvider, Text as ReactText } from '@pmndrs/glyph/react';
@@ -76,11 +76,26 @@ test('React: a canvas render reports a failure instead of throwing it into the l
     const ref = (value) => {
       if (value !== null) text = value;
     };
-    const renderer = await create(
-      createElement(GlyphProvider, { handle }, createElement(ReactText, { font: face, ref }, 'label')),
-      { frameloop: 'never' },
-    );
-    return { text, scene: renderer.scene.instance, unmount: () => renderer.unmount() };
+    const pending = new Promise(() => undefined);
+    const Suspended = () => use(pending);
+    const tree = (hidden) =>
+      createElement(
+        GlyphProvider,
+        { handle },
+        createElement(
+          Suspense,
+          { fallback: null },
+          createElement(ReactText, { font: face, ref }, 'label'),
+          hidden ? createElement(Suspended) : null,
+        ),
+      );
+    const renderer = await create(tree(false), { frameloop: 'never' });
+    return {
+      text,
+      scene: renderer.scene.instance,
+      hide: () => renderer.update(tree(true)),
+      unmount: () => renderer.unmount(),
+    };
   }));
 
 test('React: an onLayout prop positions the first frame exactly', async () => {

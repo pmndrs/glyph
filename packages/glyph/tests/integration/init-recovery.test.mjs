@@ -86,7 +86,13 @@ const engineStops = (...reported) => [
 
 const scenarios = {
   react: { ...react, 'the engine stops': engineStops() },
-  'pixi3d/react': { ...react, 'the engine stops': engineStops('reported: the text engine is restarting') },
+  'pixi3d/react': {
+    ...react,
+    'the engine stops': engineStops(
+      'reported: the text engine is restarting',
+      'reported: the text engine could not be restarted; await glyph.init() to try again',
+    ),
+  },
   vue: {
     // The three providers each report the failure once. What is mounted waits for the attempt that succeeds.
     'mounted text recovers in place': [
@@ -124,6 +130,11 @@ const scenarios = {
       at('failed', 1, 1, [], [FONT]),
       at('glyph.init()', 1, 1, []),
       at('remounted', 1, 2, ['two']),
+    ],
+    'a failed font from a hook is loaded again by a remount': [
+      at('failed', 1, 1, [], [FONT, FONT]),
+      at('remounted, still failing', 1, 2, [], [FONT]),
+      at('remounted', 1, 3, ['retried']),
     ],
     'text unmounted before the retry stays gone': [
       at('failed', 1, 0, [], [INIT]),

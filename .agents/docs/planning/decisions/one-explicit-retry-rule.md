@@ -19,6 +19,9 @@ report the failure again and start nothing.
 - **Core.** `glyph.init()` may succeed after any number of failures in one page. A rejected attempt is forgotten, so the
   next call starts one with its own options; calls during an attempt share it. It also restarts an engine that stopped
   and could not restart itself. That call rejects or resolves with the restart, and handles, fonts and texts stay valid.
+- **An engine that traps** restarts itself, since a trap is usually one text's input and the restart finds and refuses
+  it. After 16 traps in a row, with nothing published and no text refused between them, it stays stopped until
+  `glyph.init()`. A restart that fails with nobody awaiting it is reported as an uncaught error.
 - **React** (`/react` and `/pixi3d/react`, one implementation). Components keep throwing the same rejected promise.
   `GlyphErrorBoundary`'s `reset` and a provider's `dismiss` request one retry of everything that failed, wherever it is
   cached, and mount the children again. An application with its own boundary awaits `glyph.init()` or `font.load()` and

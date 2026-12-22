@@ -70,6 +70,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  frameworkScenes,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -675,7 +676,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
     };
     root.onInvalidate = invalidate;
     const host = threeRootHost(root);
-    host.frameworkCanvases += 1;
+    frameworkScenes.add(state.scene);
     try {
       root.attach(state.scene as unknown as Parameters<ThreeRoot['attach']>[0]);
     } catch {
@@ -695,7 +696,6 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       references: 0,
       release: () => {
         unregister?.();
-        host.frameworkCanvases -= 1;
         if (root.onInvalidate === invalidate) root.onInvalidate = previousInvalidate;
         owned.delete(root);
       },
@@ -990,7 +990,13 @@ function loadSuspenseFont(
   selection: FontFaceSelection,
 ): Promise<FontFaceSelection> {
   const load = new Attempt(loadThreeHandleFont(handle, selection));
-  fontLoads.set(fontSuspenseKey(handle, selection), load);
+  const key = fontSuspenseKey(handle, selection);
+  fontLoads.set(key, load);
+  // A loaded font is read from the handle, so only a pending or failed load needs the entry, which nothing else drops.
+  load.promise.then(
+    () => clearSuspense(key),
+    () => undefined,
+  );
   return load.promise;
 }
 

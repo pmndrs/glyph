@@ -1505,6 +1505,7 @@ class RenderPlannerImpl {
           if (state.refusal !== undefined) continue;
           if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
           trapping.set(state, textRefusal(state.desired.text, error));
+          this.#handleState._trapRefused();
           trapped = true;
           break;
         }
@@ -2315,6 +2316,7 @@ class RenderPlannerImpl {
         if (again instanceof GlyphEngineRestartError && again.restarted) {
           state.refusal = textRefusal(state.desired.text, again);
           this.#unprepared.delete(state);
+          this.#handleState._trapRefused();
         }
         throw again;
       }

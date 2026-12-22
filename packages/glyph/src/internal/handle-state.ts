@@ -7,7 +7,12 @@ import { immutableFontResources, immutableFontStackFonts, type FontStack } from 
 import type { BakedLayoutFeatureGaps } from './baked-layout-features.js';
 import { registeredFontLayoutFeatures } from './registered-font.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
-import { onRuntimeShaperRestart, runtimeShaperEngineExports, type RuntimeShaper } from '../shaper.js';
+import {
+  acceptRuntimeShaperTrapRefusal,
+  onRuntimeShaperRestart,
+  runtimeShaperEngineExports,
+  type RuntimeShaper,
+} from '../shaper.js';
 import { compileRasterFont, type CompiledRasterFont } from '../config/raster.js';
 import type { PortableResource } from '../config/resources.js';
 import {
@@ -870,6 +875,11 @@ export class GlyphHandleState {
   }
 
   /** @internal Whether the engine is running layout callbacks, during which layout inputs are read-only. */
+  _trapRefused(): void {
+    acceptRuntimeShaperTrapRefusal(this.#shaper);
+  }
+
+  /** @internal */
   _layoutPhaseActive(): boolean {
     return this.#layoutPhaseActive?.() === true;
   }

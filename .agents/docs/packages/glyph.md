@@ -178,15 +178,16 @@ decision](../planning/decisions/render-time-errors-throw.md)); no text, group, r
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
 one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. While a React Three Fiber or Tres canvas holds the root
-(`frameworkCanvases`), it is reported with `reportError` instead, since a throw would end the framework's loop
+TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
+(`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
 ([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
 left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
-that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
+that throw and defers it to its render. After 16 traps in a row, with nothing published and no text refused between them, it stays stopped until
+`glyph.init()`, since each restart allocates a Wasm memory. While the engine is dead (an asynchronous restart, or one that could not
 restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once; a dispose or free
 succeeds, since the instance that held the registration is gone. `glyph.init()` returns the restart in flight, or starts
 the next one when it failed. Every owner restates its registrations from what it holds, so a restart that failed

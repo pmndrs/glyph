@@ -13,7 +13,8 @@ import { endRender, renderScene } from './three-render.mjs';
 /**
  * A framework's loop calls the render, and a throw from it unmounts React Three Fiber's canvas and stops Tres's loop.
  * While a canvas holds a root, its renders report what they find; without one, the application's own render throws it.
- * `mount(handle, face)` mounts one Text in one canvas and returns `{ text, scene, unmount }`.
+ * `mount(handle, face)` mounts one Text in one canvas and returns `{ text, scene, hide, unmount }`; `hide` takes the Text
+ * away, or out of sight, and leaves the canvas.
  */
 export async function assertCanvasReportsRenderFailures(name, mount) {
   const adapter = await adapterFont();
@@ -40,6 +41,22 @@ export async function assertCanvasReportsRenderFailures(name, mount) {
         'reported once',
       );
       assert.equal(canvas.text.commitState().status, 'committed', 'the next frame of the same loop draws the text');
+      await canvas.hide();
+      const other = handle('imperative').createText({ font: adapter.face, text: 'another root' });
+      canvas.scene.add(other);
+      renderScene(canvas.scene);
+      other.text = 'another root, changed';
+      trapNextCall(/engine_prepare_batch/);
+      assert.equal(
+        reportsOf(() => {
+          canvas.scene.updateMatrixWorld();
+          canvas.scene.onBeforeRender();
+          canvas.scene.onAfterRender();
+        }).length,
+        1,
+        'the canvas still reports what any root finds once its Text is out of sight',
+      );
+      other.dispose();
     } finally {
       await canvas.unmount();
     }

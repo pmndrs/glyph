@@ -403,6 +403,13 @@ class ThreePublicRoot implements ThreeRoot {
   }
 }
 
+/**
+ * The Scenes of React Three Fiber and Tres canvases a Glyph root was mounted in. Their loops call the render, and a throw
+ * from it unmounts the one and stops the other, so a render of these Scenes reports failures instead of throwing them. A
+ * Scene stays marked: a root whose texts are hidden or gone still takes part in its canvas's renders.
+ */
+export const frameworkScenes: WeakSet<object> = new WeakSet();
+
 /** @internal Package-owned implementation behind one public Three root. */
 export class ThreeRootHost {
   readonly name: string | undefined;
@@ -443,11 +450,6 @@ export class ThreeRootHost {
    * calls made by a traversal threw (a rejected publication, an engine restart).
    */
   readonly #renderFailures = new RenderFailures();
-  /**
-   * How many React Three Fiber or Tres canvases this root is mounted in. Their loops call the render, and a throw from
-   * it unmounts the one and stops the other, so while any holds this root its renders report failures instead.
-   */
-  frameworkCanvases = 0;
   onInvalidate: (() => void) | undefined;
   readonly #materialRootContext: ThreeRootContext;
   #publicRoot: ThreeRoot | undefined;
@@ -1134,11 +1136,11 @@ export class ThreeRootHost {
     this.#renderFailures.defer(error);
   }
 
-  #throwRenderFailures(): void {
+  #throwRenderFailures(scene: THREE.Scene): void {
     try {
       this.#renderFailures.throwFound();
     } catch (error) {
-      if (this.frameworkCanvases === 0) throw error;
+      if (!frameworkScenes.has(scene)) throw error;
       reportUncaught(error);
     }
   }
@@ -1297,7 +1299,7 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#throwRenderFailures();
+        if (host.#renderDepth === 0) host.#throwRenderFailures(scene);
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;

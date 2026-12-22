@@ -62,6 +62,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  frameworkScenes,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -592,16 +593,30 @@ const textPropDefinitions = {
   pixelSnapping: { type: null as unknown as PropType<boolean>, required: false },
 } as const;
 
-const glyphFrames = new WeakMap<ThreeRoot, { references: number; readonly release: () => void }>();
+interface GlyphFrame {
+  references: number;
+  readonly release: () => void;
+}
+
+const glyphFrames = new WeakMap<object, Map<ThreeRoot, GlyphFrame>>();
 
 /**
- * Joins one Glyph root to one Tres canvas while any Text of that root is mounted: the root learns its Scene
+ * Joins one Glyph root to one Tres canvas while any Text of that root is mounted in it: the root learns its Scene
  * before the first traversal, so every frame is prepared at the front of the Scene, and a setter that leaves
  * the root needing a frame invalidates an on-demand render loop. A render reports a failure instead of throwing it
  * into the canvas's loop.
  */
-function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => void): () => void {
-  let frame = glyphFrames.get(root);
+function retainGlyphFrame(
+  root: ThreeRoot,
+  scene: Parameters<ThreeRoot['attach']>[0],
+  invalidate: () => void,
+): () => void {
+  let frames = glyphFrames.get(scene);
+  if (frames === undefined) {
+    frames = new Map();
+    glyphFrames.set(scene, frames);
+  }
+  let frame = frames.get(root);
   if (frame === undefined) {
     const previous = root.onInvalidate;
     const requestFrame = (): void => {
@@ -609,22 +624,21 @@ function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => voi
       invalidate();
     };
     root.onInvalidate = requestFrame;
-    const host = threeRootHost(root);
-    host.frameworkCanvases += 1;
+    frameworkScenes.add(scene);
     try {
-      root.attach(scene as Parameters<ThreeRoot['attach']>[0]);
+      root.attach(scene);
     } catch {
       // A root that already lives in another Scene keeps it; its own traversal reports the conflict.
     }
+    const owned = frames;
     frame = {
       references: 0,
       release: () => {
-        host.frameworkCanvases -= 1;
         if (root.onInvalidate === requestFrame) root.onInvalidate = previous;
-        glyphFrames.delete(root);
+        owned.delete(root);
       },
     };
-    glyphFrames.set(root, frame);
+    frames.set(root, frame);
   }
   const retained = frame;
   retained.references += 1;
@@ -663,7 +677,10 @@ export const Text: TextComponent = defineComponent({
     const joinCanvas = (): void => {
       releaseFrame?.();
       const root = context.value?.root;
-      releaseFrame = root === undefined ? undefined : retainGlyphFrame(root, tres.scene.value, invalidate);
+      releaseFrame =
+        root === undefined
+          ? undefined
+          : retainGlyphFrame(root, tres.scene.value as unknown as Parameters<ThreeRoot['attach']>[0], invalidate);
     };
     onMounted(joinCanvas);
     // A Text mounted while `glyph.init()` was pending or failed has no root until a later attempt succeeds.
@@ -991,7 +1008,8 @@ function vueFontFaceResource(
   }
   const key = fontResourceKey(input, config.format);
   const existing = cache.get(key);
-  if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
+  // The face of a failed load is disposed, so a component mounted after it loads the font again.
+  if (existing !== undefined && !existing.face.disposed) return existing;
   const face = config.format === undefined ? glyph.fontFace(input) : glyph.fontFace(input, { format: config.format });
   let references = 0;
   let releaseRevision = 0;

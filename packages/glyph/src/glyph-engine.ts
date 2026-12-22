@@ -136,7 +136,7 @@ export async function createGlyphEngine(options: GlyphEngineOptions = {}): Promi
 /** @internal The restart that makes a trapped engine answer again, or `undefined` while it answers. */
 export function recoverGlyphEngine(glyphEngine: GlyphEngine): Promise<void> | undefined {
   if (!(glyphEngine instanceof GlyphEngineImpl)) throw new TypeError('glyph engine was not created by this package');
-  return recoverRuntimeShaper(glyphEngine._shaper());
+  return glyphEngine._recover();
 }
 
 /** @internal Direct shaper access for package diagnostics and migration tests. */
@@ -783,6 +783,11 @@ class GlyphEngineImpl implements GlyphEngine {
       active = false;
       this.#borrowedPlanActive = false;
     };
+  }
+
+  /** @internal Reads whether the engine answers, which `glyph.init()` may ask while a render plan is borrowed. */
+  _recover(): Promise<void> | undefined {
+    return recoverRuntimeShaper(this.#shaper);
   }
 
   /** @internal */

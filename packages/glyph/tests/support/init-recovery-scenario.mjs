@@ -391,7 +391,7 @@ async function reactScenarios() {
 
 async function vueScenarios() {
   const { mountTres, nextTick } = await import('./vue-tres-host.mjs');
-  const { Suspense, defineComponent, h, shallowRef } = await import('vue');
+  const { Suspense, defineComponent, h, shallowRef, watch } = await import('vue');
   const { bitmap, glyph } = await import('@pmndrs/glyph');
   const { GlyphProvider, Text, preloadFont, useFont } = await import('@pmndrs/glyph/vue');
   const format = bitmap({ strikes: [16] });
@@ -488,6 +488,30 @@ async function vueScenarios() {
       fontsFail = false;
       const second = await mountTres(() => text(remote, 'two'));
       await observe('remounted', second);
+    },
+    async 'a failed font from a hook is loaded again by a remount'() {
+      await glyph.init();
+      const Hooked = defineComponent({
+        props: ['id'],
+        setup(props) {
+          // oxlint-disable-next-line react-hooks/rules-of-hooks -- a Vue composable
+          const { font, error } = useFont(`${FONT_HOST}inter.font.glb`, { format });
+          watch(error, (failure) => failure !== undefined && caught.push(failure.message));
+          return () => (font.value === undefined ? null : text(font.value, props.id));
+        },
+      });
+      const attempts = shallowRef(0);
+      fontsFail = true;
+      const host = await mountTres(() => [
+        h(Hooked, { key: 'kept', id: 'kept' }),
+        h(Hooked, { key: attempts.value, id: 'retried' }),
+      ]);
+      await observe('failed', host);
+      attempts.value += 1;
+      await observe('remounted, still failing', host);
+      fontsFail = false;
+      attempts.value += 1;
+      await observe('remounted', host);
     },
     async 'the engine stops'() {
       const host = await mountTres(() => text(face, 'one'));

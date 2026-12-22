@@ -17,9 +17,11 @@ Whoever owns the frame loop decides how a failure found while rendering leaves i
 
 - **Three and TypeGPU throw**, once, as [render-time-errors-throw.md](render-time-errors-throw.md) says. The
   application calls `renderer.render()` or `draw()` and can catch it; Three throws from a render itself.
-- **React and Vue report.** While a React Three Fiber or Tres canvas has a mounted Text of a root, that root's renders
-  report the failure once with `reportError` (the window's `error` event), and drawing goes on. The adapters count
-  the canvases that hold a root (`ThreeRootHost.frameworkCanvases`) where they already join it to the canvas.
+- **React and Vue report.** Once a Glyph component has mounted a root in a React Three Fiber or Tres canvas, a render of
+  that canvas's Scene reports the failure once with `reportError` (the window's `error` event), and drawing goes on. The
+  adapters mark the Scene (`frameworkScenes`) where they already join a root to it. The mark covers every root in that
+  Scene, and stays: a root whose texts a Suspense boundary hides, or which has no text left, still takes part in the
+  canvas's renders.
 - **PixiJS 3D reports** its automatic publication, as before.
 - **A shape material factory that throws is reported** in every Three scene, once, and its shapes draw nothing. It is
   called inside the Scene's traversal, where a throw leaves Three drawing into its internal output target.
@@ -39,4 +41,6 @@ Explicit `glyph.shape()` and `glyph.prepare()` calls, setters and reads throw to
 ## Consequences
 
 - `GlyphErrorBoundary` and `onErrorCaptured` do not receive these failures, as before.
+- A canvas in which no Glyph component ever mounted a root, only an imperative Three `Text` as a `<primitive>`, is
+  unmarked, and its renders throw.
 - A Scene conflict (one root in two Scenes) still throws from the traversal that meets it.

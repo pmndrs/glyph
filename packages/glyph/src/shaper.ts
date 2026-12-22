@@ -69,6 +69,12 @@ export function recoverRuntimeShaper(shaper: RuntimeShaper): Promise<void> | und
   return shaper._recover();
 }
 
+/** @internal Tells the engine that the input which trapped it is withheld, so restarting for the next one is worth it. */
+export function acceptRuntimeShaperTrapRefusal(shaper: RuntimeShaper): void {
+  if (!(shaper instanceof RuntimeShaperImpl)) throw new TypeError('runtime shaper was not created by this package');
+  shaper._trapRefused();
+}
+
 export async function createRuntimeShaper(options: RuntimeShaperOptions = {}): Promise<RuntimeShaper> {
   const source = options.wasm ?? (await compileDefaultWasm());
   const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
@@ -207,6 +213,11 @@ class RuntimeShaperImpl implements RuntimeShaper {
   /** @internal */
   _recover(): Promise<void> | undefined {
     return this.#module.recover();
+  }
+
+  /** @internal */
+  _trapRefused(): void {
+    this.#module.trapRefused();
   }
 
   /** @internal */
