@@ -110,6 +110,9 @@ undo stay with your application.
   would end PixiJS's ticker; an explicit `glyph.shape()` throws it to its caller. The failed text draws nothing until
   its input changes.
 - In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react` (`@pmndrs/glyph/pixi3d/react` for `@pixi/react`). In Vue, use `onErrorCaptured`.
+- Nothing retries by itself. After a failed `glyph.init()`, call it again: it also restarts an engine that stopped. In
+  React, `GlyphErrorBoundary`'s `reset` does that and loads failed fonts again. In Vue, mounted text appears once
+  `glyph.init()` succeeds; mount a text again to load its failed font again.
 
 ```ts
 import { GlyphInputError } from '@pmndrs/glyph';

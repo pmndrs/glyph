@@ -33,7 +33,8 @@ A module from a `0.1.0-canary` build made after the version export was added fai
 `glyph.initialized` stays `false`, and the promise you received stays rejected. Fix the deployment, then call
 `glyph.init()` again: a call after a rejection starts a new attempt with its own options (calls made while an attempt is
 in flight share it). Under React, `GlyphErrorBoundary`'s `reset` does this for Text that started the initialization
-itself; with another error boundary, or in Vue, await `glyph.init()` and then remount the text.
+itself; with another error boundary, await `glyph.init()` and then remount the text. In Vue, mounted text appears once
+`glyph.init()` succeeds.
 
 ### Why the shaper must match exactly
 
