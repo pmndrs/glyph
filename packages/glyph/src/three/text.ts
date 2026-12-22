@@ -1500,7 +1500,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   }
 
   set onLayout(value: TextLayoutCallback | undefined) {
-    if (value !== undefined && typeof value !== 'function') throw new TypeError('Text onLayout must be a function');
+    assertLayoutCallback(value);
     const began = this.#onLayout === undefined && value !== undefined;
     this.#onLayout = value;
     this.#binding?.observeLayout(this.#root.member(this), value !== undefined);
@@ -1520,17 +1520,13 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       throw new TypeError('Three Text must be created by a Glyph Three root');
     }
     host.assertMutationAllowed();
-    assertNoRawSpans(properties, 'Text properties');
     const faces = new TextFontFaceLeases(host.fonts);
     try {
-      const desired = validatingInput([], () =>
-        normalizeDesired(resolveFontFaces(faces, properties) as ResolvedTextProperties<Format>),
-      );
-      validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
+      const { desired, pixelSnapping } = initialTextState(host, faces, properties);
       this.#faces = faces;
       this.#font = properties.font;
       this.#desired = desired;
-      this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
+      this.#pixelSnapping = pixelSnapping;
       this.#root = host;
       host.register(this);
     } catch (error) {
@@ -1963,6 +1959,42 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #assertActive(): void {
     if (this.#disposed) throw new Error('Text has been disposed');
   }
+}
+
+/** What a new Text takes from its properties. The Fonts their FontFaces resolve to are leased through `faces`. */
+function initialTextState<Format extends RasterFormatMetadata>(
+  host: ThreeRootHost,
+  faces: TextFontFaceLeases,
+  properties: StandaloneTextProperties<Format>,
+): Readonly<{ desired: DesiredTextState<Format>; pixelSnapping: boolean }> {
+  assertNoRawSpans(properties, 'Text properties');
+  const desired = validatingInput([], () =>
+    normalizeDesired(resolveFontFaces(faces, properties) as ResolvedTextProperties<Format>),
+  );
+  validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
+  return { desired, pixelSnapping: normalizePixelSnapping(properties.pixelSnapping) };
+}
+
+/**
+ * @internal Throws what constructing a Text from `properties` would throw for them, and keeps nothing. A framework
+ * constructs its objects while it commits, when an error boundary mounting in the same commit cannot catch an error
+ * yet, so its component asks here while it renders.
+ */
+export function assertTextProperties<Format extends RasterFormatMetadata>(
+  host: ThreeRootHost,
+  properties: StandaloneTextProperties<Format>,
+): void {
+  const faces = new TextFontFaceLeases(host.fonts);
+  try {
+    initialTextState(host, faces, properties);
+  } finally {
+    faces.dispose();
+  }
+}
+
+/** @internal */
+export function assertLayoutCallback(value: unknown): void {
+  if (value !== undefined && typeof value !== 'function') throw new TypeError('Text onLayout must be a function');
 }
 
 /** @internal Apply framework state through Three's canonical normalization and report whether it changed. */

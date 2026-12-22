@@ -37,7 +37,7 @@ import { GlyphFontError } from './loader.js';
 import { type FontSelectionInput, type FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
 import { assertPropertyList, mergePropertyList } from './property-list.js';
-import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
+import { applyTextGroupOptions, desiredTextUpdate, textGroupArguments } from './internal/desired-text.js';
 import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
 import { joinFrameRequests } from './internal/frame-requests.js';
@@ -71,6 +71,8 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  assertLayoutCallback,
+  assertTextProperties,
   markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
@@ -620,7 +622,12 @@ function TextObject({
 }): ReactElement {
   const [constructorArguments] = useState<
     [typeof threeTextConstructionToken, StandaloneTextProperties<RasterFormatMetadata>, ThreeRootHost]
-  >(() => [threeTextConstructionToken, desired, threeRootHost(root)]);
+  >(() => {
+    const host = threeRootHost(root);
+    assertTextProperties(host, desired);
+    assertLayoutCallback(onLayout);
+    return [threeTextConstructionToken, desired, host];
+  });
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const invalidate = useThree((state) => state.invalidate);
   const frameStore = useStore();
@@ -742,16 +749,7 @@ function TextGroupObject({
   readonly options: Omit<R3fTextGroupProps, 'ref'>;
   readonly store: ObjectStore<ThreeTextGroup>;
 }): ReactElement {
-  const [constructorArguments] = useState<[typeof threeTextConstructionToken, TextGroupOptions, ThreeRootHost]>(() => [
-    threeTextConstructionToken,
-    {
-      ...(options.renderOrder === undefined ? {} : { renderOrder: options.renderOrder }),
-      ...(options.batching === undefined ? {} : { batching: options.batching }),
-      ...(options.material === undefined ? {} : { material: options.material }),
-      ...(options.pixelSnapping === undefined ? {} : { pixelSnapping: options.pixelSnapping }),
-    },
-    threeRootHost(root),
-  ]);
+  const [constructorArguments] = useState(() => textGroupArguments(threeRootHost(root), options));
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const invalidate = useThree((state) => state.invalidate);
   const publishObject = useMemo(() => (value: ThreeTextGroup | null) => store.publish(value ?? undefined), [store]);

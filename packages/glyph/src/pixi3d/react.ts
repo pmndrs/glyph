@@ -308,6 +308,7 @@ function createTextOwner(root: Pixi3DRoot): TextOwner {
   let holder: Container3D | null = null;
   let text: Pixi3DText | undefined;
   let applied: Pixi3DTextOptions | undefined;
+  let refused: Pixi3DTextOptions | undefined;
   return {
     key: String(nextOwner++),
     hold(next) {
@@ -316,7 +317,11 @@ function createTextOwner(root: Pixi3DRoot): TextOwner {
     sync(desired) {
       if (holder === null) return;
       if (text === undefined || applied === undefined) {
+        // StrictMode runs the effect of a text shown after a suspension twice, and an error is thrown once.
+        if (refused === desired) return;
+        refused = desired;
         text = root.createText(desired);
+        refused = undefined;
         applied = desired;
         holder.addChild(text);
         return;

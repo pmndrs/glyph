@@ -11,13 +11,14 @@ import test from 'node:test';
 import { h, shallowRef } from 'vue';
 import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
-import { GlyphProvider, Text as VueText } from '@pmndrs/glyph/vue';
+import { GlyphProvider, Text as VueText, TextGroup as VueTextGroup } from '@pmndrs/glyph/vue';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
 import { adapterFont } from '../support/adapter-behavior.mjs';
 import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
+import { assertVueFirstMountError } from '../support/vue-first-mount-errors.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFontBytes = await readFile(
@@ -251,6 +252,34 @@ test('Vue: layout is an event, observed only when listened to, and an invalid pr
   } finally {
     await host.unmount();
     adapter.dispose();
+  }
+});
+
+test('Vue: an invalid prop of the first mount reaches an onErrorCaptured that mounts with it', async () => {
+  const adapter = await adapterFont();
+  const pending = await adapterFont({ pending: true });
+  try {
+    const text = (face) => (props) => h(VueText, { font: face, ...props }, () => 'label');
+    const group = (props) => h(VueTextGroup, props);
+    await assertVueFirstMountError(
+      text(adapter.face),
+      { textStyle: { fontSize: -1 } },
+      /^Text style fontSize must be /,
+    );
+    await assertVueFirstMountError(
+      text(pending.face),
+      { textStyle: { fontSize: -1 } },
+      /^Text style fontSize must be /,
+      async () => {
+        pending.release();
+        await pending.face.load();
+      },
+    );
+    await assertVueFirstMountError(group, { batching: 'none' }, /^TextGroup batching must be /);
+    await assertVueFirstMountError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);
+  } finally {
+    adapter.dispose();
+    pending.dispose();
   }
 });
 

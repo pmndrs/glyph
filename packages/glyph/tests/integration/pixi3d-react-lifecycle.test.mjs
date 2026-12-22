@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Component, StrictMode, Suspense, createElement, use } from 'react';
+import { Component, Fragment, StrictMode, Suspense, createElement, use } from 'react';
 
 import { Mesh3D } from '@pixi/3d';
 import { bitmap, createFontStack, glyph, msdf, span, txt } from '@pmndrs/glyph';
@@ -10,7 +10,7 @@ import { definePixi3DConfig, Pixi3DText, Pixi3DTextMaterial } from '@pmndrs/glyp
 
 import { mountPixi } from '../support/pixi-react-host.mjs';
 
-const { GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
+const { GlyphErrorBoundary, GlyphProvider, Text } = await import('@pmndrs/glyph/pixi3d/react');
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFixture = new URL('../../../../apps/typegpu-hello-world/assets/inter-latin.font.glb', import.meta.url);
@@ -213,6 +213,49 @@ test('an option the text refuses reaches the error boundary and ends the text', 
     assert.equal(text.disposed, true);
   } finally {
     await host.unmount();
+    font.dispose();
+  }
+});
+
+test('an option refused on the first mount reaches a boundary that mounts with the text, once', async (context) => {
+  context.mock.method(console, 'error', () => undefined);
+  const font = await bitmapFace();
+  await font.load();
+  try {
+    for (const wrapper of [Fragment, StrictMode]) {
+      for (const suspended of [false, true]) {
+        const gate = suspended ? Promise.withResolvers() : undefined;
+        const caught = [];
+        const sibling = collector();
+        const host = await mountPixi(
+          createElement(
+            wrapper,
+            null,
+            createElement(
+              GlyphErrorBoundary,
+              { fallback: null, onError: (error) => caught.push(error) },
+              createElement(
+                Suspense,
+                { fallback: null },
+                createElement(Gate, { pending: gate?.promise }),
+                provided(createElement(Text, { font, style: { fontSize: -1 } }, 'Ag')),
+              ),
+            ),
+            createElement('pixiContainer3D', { ref: sibling.ref }),
+          ),
+        );
+        if (suspended) {
+          assert.equal(caught.length, 0);
+          gate.resolve();
+          await host.settle(gate.promise);
+        }
+        assert.equal(caught.length, 1);
+        assert.match(caught[0].message, /^text style fontSize must be /);
+        assert.notEqual(sibling.last().parent, null);
+        await host.unmount();
+      }
+    }
+  } finally {
     font.dispose();
   }
 });

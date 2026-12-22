@@ -317,8 +317,8 @@ setters with `instanceof GlyphInputError` or `error.code === 'invalid-input'`. I
 units (default 65,536) is invalid input; raise it with `defineThreeConfig({ maxTextUnits })` if you hold longer
 paragraphs. Lone surrogates no longer throw: they draw as U+FFFD.
 
-**React.** An invalid prop throws while React commits and reaches the nearest error boundary; without one inside the
-canvas, the canvas unmounts. Wrap Text in `GlyphErrorBoundary`, from `@pmndrs/glyph/react`, inside the canvas:
+**React.** An invalid prop reaches the nearest error boundary, on the first mount as on any update; without one inside
+the canvas, the canvas unmounts. Wrap Text in `GlyphErrorBoundary`, from `@pmndrs/glyph/react`, inside the canvas:
 
 ```tsx
 <Canvas>
@@ -332,11 +332,11 @@ canvas, the canvas unmounts. Wrap Text in `GlyphErrorBoundary`, from `@pmndrs/gl
 such prop, so a leftover one still compiles, is passed through as an attribute, and is never called.
 
 An invalid prop and a FontFace that fails to load are thrown inside the canvas, and the component keeps its previous
-value. TresJS renders the children of `<TresCanvas>` through its own renderer, so only an `onErrorCaptured` in a
-component rendered inside the canvas receives these errors. An `onErrorCaptured` outside the canvas and
-`app.config.errorHandler` never see them. With no handler inside the canvas, a development build of Vue rethrows them
-as unhandled promise rejections and a production build only logs them to the console. Wrap the text in a component of
-your own:
+value; one that has none yet draws nothing until the prop is corrected. TresJS renders the children of `<TresCanvas>`
+through its own renderer, so only an `onErrorCaptured` in a component rendered inside the canvas receives these errors.
+An `onErrorCaptured` outside the canvas and `app.config.errorHandler` never see them. With no handler inside the canvas,
+a development build of Vue rethrows them as unhandled promise rejections and a production build only logs them to the
+console. Wrap the text in a component of your own:
 
 ```vue
 <!-- GlyphErrors.vue -->

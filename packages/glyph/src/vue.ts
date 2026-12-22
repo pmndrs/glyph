@@ -38,7 +38,7 @@ import { glyph, glyphStarted } from './glyph.js';
 import { GlyphFontError } from './loader.js';
 import type { FontSelectionInput, FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
-import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
+import { applyTextGroupOptions, desiredTextUpdate, textGroupArguments } from './internal/desired-text.js';
 import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
 import { joinFrameRequests } from './internal/frame-requests.js';
@@ -63,6 +63,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  assertTextProperties,
   markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
@@ -696,7 +697,7 @@ export const Text: TextComponent = defineComponent({
       if (object === undefined || publication === undefined || desired === undefined) return;
       markFrameworkScene(object);
       object.onLayout = observesLayout() ? reportLayout : undefined;
-      // An invalid prop throws to `onErrorCaptured` and `app.config.errorHandler`; the text keeps its previous value.
+      // An invalid prop throws to an `onErrorCaptured` inside the canvas; the text keeps its previous value.
       if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
       leases.prune(desiredSelections);
     };
@@ -727,10 +728,9 @@ export const Text: TextComponent = defineComponent({
         const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
         if (publication?.key !== key) {
           // Keep args stable while mounted. Pending fonts retain this publication and its host object.
-          publication = {
-            key,
-            args: [threeTextConstructionToken, desired, threeRootHost(root)],
-          };
+          const host = threeRootHost(root);
+          assertTextProperties(host, desired);
+          publication = { key, args: [threeTextConstructionToken, desired, host] };
         }
       }
       if (publication === undefined) return null;
@@ -800,8 +800,6 @@ function desiredText(
   });
 }
 
-type TextGroupConstructorArguments = readonly [typeof threeTextConstructionToken, TextGroupOptions, ThreeRootHost];
-
 /** Vue retained batching boundary for descendant Text components. */
 export const TextGroup: TextGroupComponent = defineComponent({
   name: 'GlyphTextGroup',
@@ -816,7 +814,7 @@ export const TextGroup: TextGroupComponent = defineComponent({
     const context = useSelectedGlyphContext();
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeTextGroup | undefined>();
-    let publication: Readonly<{ key: string; args: TextGroupConstructorArguments }> | undefined;
+    let publication: Readonly<{ key: string; args: ConstructorParameters<typeof ThreeTextGroup> }> | undefined;
     expose({ instance });
 
     const apply = (): void => {
@@ -836,19 +834,7 @@ export const TextGroup: TextGroupComponent = defineComponent({
       assertUsableRoot(root);
       const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
       if (publication?.key !== key) {
-        publication = Object.freeze({
-          key,
-          args: [
-            threeTextConstructionToken,
-            {
-              ...(props.batching === undefined ? {} : { batching: props.batching }),
-              ...(props.renderOrder === undefined ? {} : { renderOrder: props.renderOrder }),
-              ...(props.material === undefined ? {} : { material: props.material }),
-              ...(props.pixelSnapping === undefined ? {} : { pixelSnapping: props.pixelSnapping }),
-            },
-            threeRootHost(root),
-          ] as const,
-        });
+        publication = Object.freeze({ key, args: textGroupArguments(threeRootHost(root), props) });
       }
       const { key: _key, ref: _ref, ...passThrough } = attrs;
       return h(

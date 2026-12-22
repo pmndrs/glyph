@@ -1,6 +1,13 @@
 import type { RasterFormatMetadata } from '../config/raster-format.js';
 import type { TextInput } from '../formatted-text.js';
-import type { StandaloneTextProperties, TextGroup, TextUpdate } from '../three/text.js';
+import {
+  TextGroup,
+  threeTextConstructionToken,
+  type StandaloneTextProperties,
+  type TextGroupOptions,
+  type TextUpdate,
+  type ThreeRootHost,
+} from '../three/text.js';
 
 /** Component props describe complete state; omitted props must reset Three's otherwise partial update. */
 export function desiredTextUpdate<Technique extends RasterFormatMetadata>(
@@ -49,6 +56,30 @@ export interface DesiredTextGroupOptions {
   readonly batching?: TextGroup['batching'] | undefined;
   readonly material?: TextGroup['material'] | undefined;
   readonly renderOrder?: number | undefined;
+}
+
+/**
+ * What a framework constructs a TextGroup from while it commits, when an error boundary mounting in the same commit
+ * cannot catch an error yet. One is constructed here as well, during the render, for the error that would throw; it
+ * holds nothing.
+ */
+export function textGroupArguments(
+  host: ThreeRootHost,
+  {
+    batching,
+    material,
+    pixelSnapping,
+    renderOrder,
+  }: { [Name in keyof TextGroupOptions]: TextGroupOptions[Name] | undefined },
+): ConstructorParameters<typeof TextGroup> {
+  const options: TextGroupOptions = {
+    ...(batching === undefined ? {} : { batching }),
+    ...(material === undefined ? {} : { material }),
+    ...(pixelSnapping === undefined ? {} : { pixelSnapping }),
+    ...(renderOrder === undefined ? {} : { renderOrder }),
+  };
+  void new TextGroup(threeTextConstructionToken, options, host);
+  return [threeTextConstructionToken, options, host];
 }
 
 /** Apply committed group props to the retained Three group; returns whether anything changed and a frame is due. */
