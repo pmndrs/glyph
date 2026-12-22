@@ -140,7 +140,7 @@ None of these require a change; they replace patterns that no longer work or wer
 - `root.onInvalidate` (also run by `root.material`, `TextGroup.material`, `TextGroup.batching` and `TextGroup.dispose()`)
   and `root.attach(scene)` on a Three root.
 - `@pmndrs/glyph/pixi3d`: PixiJS 3D text on WebGPU and WebGL2, a subpath of this package with optional peers `@pixi/3d`
-  (`>=0.1.0 <0.2`) and `pixi.js` (`>=8.23.0 <9`). It is not a separate package. `Pixi3DText` has `measure`, `glyphs`,
+  (`>=0.2.0 <0.3`) and `pixi.js` (`>=8.24.0 <9`). It is not a separate package. `Pixi3DText` has `measure`, `glyphs`,
   `split` and the editing methods below, including `replace`, and the entry exports `TextOffsetError` and the editing
   types.
 - Frustum culling is on by default for every built-in draw, with no API: each draw is culled by a bound computed from

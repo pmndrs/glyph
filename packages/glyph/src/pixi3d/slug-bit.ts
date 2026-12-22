@@ -1,7 +1,6 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { slugFragmentGlsl, slugGlsl, slugWgsl } from './generated/shaders.js';
-import { leveledBit } from './internal/bit-level.js';
 import type { Pixi3DSlugResource } from './internal/resource.js';
 
 export interface GlyphSlugBits {
@@ -19,7 +18,7 @@ const cachedBits = new Map<string, GlyphSlugBits>();
  * Put custom coordinate-warp bits between `setup` and `coverage`. Their `material` slot may update
  * `glyphSlugCoordinate`; their `lighting` slot runs after coverage and can change `finalColor` or `alpha`.
  *
- * `setup` declares `level: 'shape'` and `coverage` `level: 'cutout'`. PixiJS 3D after 0.1.0 leaves a bit with no
+ * `setup` declares `level: 'shape'` and `coverage` `level: 'cutout'`. PixiJS 3D leaves a bit with no
  * level out of its shape and cutout passes, so a warp bit that a cutout pass must follow declares `level: 'cutout'`.
  */
 export function createGlyphSlugBits(page: Pick<Pixi3DSlugResource, 'headerSize' | 'bandCurveSize'>): GlyphSlugBits {
@@ -42,9 +41,11 @@ const vec2 GLYPH_SLUG_BAND_CURVE_SIZE = vec2(${curveWidth}.0, ${curveHeight}.0);
 vec4 sampleGlyphSlugHeadersDirect(vec2 uv);
 vec4 sampleGlyphSlugBandCurvesDirect(vec2 uv);
 `;
-  // PixiJS 3D 0.1.0's CameraData derives its fixed 16×9 light grid from the live physical pass viewport.
-  // Recover that viewport here, keeping dilation per camera/pass without mutable material uniforms.
-  const setup = leveledBit('shape', {
+  // Dilation widens each quad by half a pixel of the camera's image. PixiJS 3D 0.2 gives a material that image's size
+  // in logical pixels only (`uFrameSize`), per camera and pass; a logical pixel is never smaller than a physical one
+  // at a resolution of 1 or more, so the quad covers at least the fringe and coverage, computed per fragment, is the same.
+  const setup: ShaderBit = {
+    level: 'shape',
     name: `pmndrsGlyphSlugTypeGpu:setup:${key}`,
     attributes: {
       aGlyphRect: 'float32x4',
@@ -77,7 +78,7 @@ fn glyphSlugCoverageAt(
         beforeTransform: `
   position = vec4<f32>(input.aGlyphRect.x + input.aPosition.x * input.aGlyphRect.z, -(input.aGlyphRect.y + input.aPosition.y * input.aGlyphRect.w), 0.0, 1.0);
   let glyphCoordinate = vec2<f32>(input.aGlyphPlaneRect.x + input.aUV.x * input.aGlyphPlaneRect.z, input.aGlyphPlaneRect.y - input.aUV.y * input.aGlyphPlaneRect.w);
-  let glyphViewport = vec2<f32>(16.0, 9.0) / abs(camera.uLightTileTransform.xy);
+  let glyphViewport = camera.uFrameSize;
   let glyphDilated = glyphSlugDilate(position.xy, vec2<f32>(input.aPosition.x - 0.5, 0.5 - input.aPosition.y), glyphCoordinate, (input.aGlyphPlaneRect.z + input.aGlyphPlaneRect.w) / max(input.aGlyphRect.z + input.aGlyphRect.w, 1e-30), camera.uViewProjectionMatrix * modelMatrix, glyphViewport);
   position = vec4<f32>(glyphDilated.xy, 0.0, 1.0);
 `,
@@ -102,7 +103,7 @@ fn glyphSlugCoverageAt(
         beforeTransform: `
   position = vec4(aGlyphRect.x + aPosition.x * aGlyphRect.z, -(aGlyphRect.y + aPosition.y * aGlyphRect.w), 0.0, 1.0);
   vec2 glyphCoordinate = vec2(aGlyphPlaneRect.x + aUV.x * aGlyphPlaneRect.z, aGlyphPlaneRect.y - aUV.y * aGlyphPlaneRect.w);
-  vec2 glyphViewport = vec2(16.0, 9.0) / abs(uLightTileTransform.xy);
+  vec2 glyphViewport = uFrameSize;
   vec4 glyphDilated = glyphSlugDilate(position.xy, vec2(aPosition.x - 0.5, 0.5 - aPosition.y), glyphCoordinate, (aGlyphPlaneRect.z + aGlyphPlaneRect.w) / max(aGlyphRect.z + aGlyphRect.w, 1e-30), uViewProjectionMatrix * modelMatrix, glyphViewport);
   position = vec4(glyphDilated.xy, 0.0, 1.0);
 `,
@@ -132,9 +133,10 @@ float glyphSlugCoverageAt(
 `,
       },
     },
-  });
+  };
 
-  const coverage = leveledBit('cutout', {
+  const coverage: ShaderBit = {
+    level: 'cutout',
     name: 'pmndrsGlyphSlugTypeGpu:coverage',
     gpu: {
       fragment: {
@@ -162,7 +164,7 @@ float glyphSlugCoverageAt(
 `,
       },
     },
-  });
+  };
 
   const bits = Object.freeze({ setup, coverage });
   cachedBits.set(key, bits);

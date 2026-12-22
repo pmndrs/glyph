@@ -14,6 +14,7 @@
     "@base-ui/react": "1.6.0",
     "@fontsource-variable/geist": "5.3.0",
     "@pixi/3d": "catalog:pixi3d",
+    "@pixi/react": "catalog:pixi3d",
     "@pmndrs/glyph": "workspace:*",
     "@pmndrs/glyph-example-raster": "workspace:*",
     "@pmndrs/glyph-example-renderer": "workspace:*",

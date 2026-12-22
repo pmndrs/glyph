@@ -18,13 +18,16 @@ const endOfTask = () => Promise.resolve();
 
 /**
  * A renderer holding the system this entry registered with PixiJS for its backend. `renderer.init()` adds every
- * registered system and needs a graphics context, which node has not; this adds the one through the same call.
+ * registered system and needs a graphics context, which node has not; this adds the one through the same call. The
+ * publication system reads the renderer's resolution, which PixiJS keeps on its view system; node cannot create that
+ * system's canvas, so a view of resolution 1 stands in for it.
  */
 function rendererOf(Renderer) {
   const renderer = new Renderer();
   const registered = renderer.config.systems.find(({ name }) => name === 'glyphText');
   assert.ok(registered !== undefined, `${renderer.name} renderers are given the Glyph publication system`);
   renderer._addSystem(registered.value, registered.name);
+  renderer.view = { resolution: 1 };
   return renderer;
 }
 
@@ -71,4 +74,25 @@ test('a failure of an automatic publication is reported uncaught, once, and late
   assert.equal(meshes(text).length > 0, true, 'new input is a new chance');
   assert.equal(reported.length, 1);
   text.dispose();
+});
+
+test("a snapped text's materials snap on the grid of the renderer about to render", async (t) => {
+  const { handle, font } = await scene(t, 'pixi3d:publication:pixel-ratio');
+  const renderer = rendererOf(WebGLRenderer);
+  const text = handle.createText({ font, text: 'Ag', pixelSnapping: true });
+  const plain = handle.createText({ font, text: 'Ag' });
+  t.after(() => {
+    text.dispose();
+    plain.dispose();
+    renderer.view.resolution = 1;
+    renderer.runners.prerender.emit();
+  });
+  const ratios = (target) => meshes(target).map((mesh) => mesh.material.data.glyphPixelRatio);
+  renderer.view.resolution = 2;
+  renderer.runners.prerender.emit();
+  assert.deepEqual(ratios(text), [2]);
+  assert.deepEqual(ratios(plain), [undefined], 'an unsnapped material has no pixel ratio');
+  renderer.view.resolution = 1.5;
+  renderer.runners.prerender.emit();
+  assert.deepEqual(ratios(text), [1.5]);
 });

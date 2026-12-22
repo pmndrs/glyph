@@ -18,7 +18,7 @@ Change: Bitmap, MSDF, Slug `setup` (and so the single `createGlyphSlugBit`) and 
 `level: 'shape'`; Slug `coverage`, whose alpha is the glyph's ink, declares `level: 'cutout'`, as PixiJS 3D's own
 vertex-colour bit does. Decoration paint declares none: its corners are its geometry's own positions. The 0.1.0
 `ShaderBit` type has no `level`, so the bits get it through `leveledBit` in
-[packages/glyph/src/pixi3d/internal/bit-level.ts](../../../packages/glyph/src/pixi3d/internal/bit-level.ts), which can
+[packages/glyph/src/pixi3d/internal/bit-level.ts](https://github.com/pmndrs/glyph/blob/068695ceef10c2fc28e80c6658f41d11f849f1ea/packages/glyph/src/pixi3d/internal/bit-level.ts), which can
 be inlined once the catalog pins a release that declares the field. No exported name or type changed.
 
 Checked on `@pixi/3d` 0.1.0: `pnpm --filter @pmndrs/glyph check` exits 0, and `benchmark:pixi3d-parity` prints the same

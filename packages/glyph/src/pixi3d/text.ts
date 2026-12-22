@@ -125,6 +125,12 @@ export interface Pixi3DGlyphMeasurement {
   readonly bounds: LayoutBox;
 }
 
+/**
+ * One paragraph drawn as `Mesh3D` children: one per decoration layer, and one per font resource of its glyphs, which
+ * reads every atlas page of the resource from one array texture. The children sit at the text's origin, where PixiJS 3D's back-to-front sort ties them, so they paint by
+ * `renderOrder` 0, 1, 2… in CSS order: underlines and overlines, the glyphs in text order, then line-throughs. As with
+ * Three's per-draw `renderOrder`, that order also ranks them against other blended meshes at any distance.
+ */
 export class Pixi3DText<Selection extends Pixi3DFontInput = Pixi3DFontInput> extends Container3D {
   /** Fonts leased from the handle for the FontFace selections this text names. */
   readonly #faces: TextFontFaceLeases;

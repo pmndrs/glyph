@@ -9,8 +9,12 @@ import { SLUG_RESIDENT_BAND_CURVE_WIDTH, SlugBandResidency } from '../../raster/
 import { BufferImageSource, Texture } from 'pixi.js';
 import type { BitmapFilter } from '../../raster/bitmap.js';
 
+/** One Bitmap strike set: every page in one array texture, so a span draws from any page in one mesh. */
 export class Pixi3DBitmapResource {
-  readonly pages: readonly Texture[];
+  readonly atlas: Texture;
+  readonly pageCount: number;
+  /** The baked width over the uploaded one: a record's horizontal UVs are multiplied by it. */
+  readonly uvScale: number;
   #disposed = false;
 
   constructor(
@@ -18,47 +22,51 @@ export class Pixi3DBitmapResource {
     filter: BitmapFilter = 'linear',
   ) {
     if (payload.format !== 'r8unorm') throw new TypeError(`Pixi3D Bitmap needs r8unorm, received ${payload.format}`);
-    const pageBytes = payload.width * payload.height;
-    this.pages = Object.freeze(
-      Array.from({ length: payload.layers }, (_, layer) => {
-        const start = layer * pageBytes;
-        // Pixi's WebGL material batch samplers do not preserve an R8 upload when raster materials
-        // share a View3D with RGBA textures. Keep the baked payload compact, then widen only the
-        // renderer-owned upload so Bitmap remains visible in mixed WebGL2 scenes.
-        const source = new BufferImageSource({
-          resource: expandRedToRgba(payload.bytes.subarray(start, start + pageBytes)),
-          width: payload.width,
-          height: payload.height,
-          format: 'rgba8unorm',
-          scaleMode: filter,
-          autoGenerateMipmaps: false,
-          alphaMode: 'no-premultiply-alpha',
-          label: `glyph-bitmap-page-${layer}`,
-        });
-        return new Texture({ source, label: `glyph-bitmap-page-${layer}` });
-      }),
+    this.pageCount = payload.layers;
+    // pixi.js 8.24 uploads a buffer with WebGL's default UNPACK_ALIGNMENT of 4, so WebGL2 reads an R8 row as a whole
+    // number of 4-byte words: a page whose width is not a multiple of 4 is refused ("ArrayBufferView not big enough")
+    // and draws nothing. Each row is padded to a multiple of 4 texels, and the UVs scaled to the wider page.
+    const width = alignedWidth(payload.width);
+    this.uvScale = payload.width / width;
+    this.atlas = arrayTexture(
+      padRows(payload.bytes.subarray(0, payload.width * payload.height * payload.layers), payload.width, width),
+      'r8unorm',
+      width,
+      payload.height,
+      payload.layers,
+      filter,
+      'glyph-bitmap-pages',
     );
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const page of this.pages) page.destroy(true);
+    this.atlas.destroy(true);
   }
 }
 
-function expandRedToRgba(red: Uint8Array): Uint8Array {
-  const rgba = new Uint8Array(red.length * 4);
-  for (let source = 0, target = 0; source < red.length; source += 1, target += 4) {
-    rgba[target] = red[source]!;
-    rgba[target + 3] = 255;
-  }
-  return rgba;
+/** The width, in R8 texels, of a row that is a whole number of 4-byte words. */
+function alignedWidth(width: number): number {
+  return Math.ceil(width / 4) * 4;
 }
 
-/** One MSDF font: every baked page uploaded whole, and the glyph table the draws resolve their cells from. */
+/** Copies `rows` of `width` bytes into rows of `paddedWidth`, leaving the padding zero; the bytes when equal. */
+function padRows(bytes: Uint8Array, width: number, paddedWidth: number): Uint8Array {
+  if (width === paddedWidth) return bytes;
+  const rows = bytes.length / width;
+  const padded = new Uint8Array(rows * paddedWidth);
+  for (let row = 0; row < rows; row += 1) padded.set(bytes.subarray(row * width, (row + 1) * width), row * paddedWidth);
+  return padded;
+}
+
+/**
+ * One MSDF font: every baked page uploaded whole into one array texture, and the glyph table the draws resolve their
+ * cells and pages from.
+ */
 export class Pixi3DMsdfResource {
-  readonly pages: readonly Texture[];
+  readonly atlas: Texture;
+  readonly pageCount: number;
   readonly atlasSize: readonly [number, number];
   readonly pixelRange: number;
   readonly effectScale: readonly [number, number, number];
@@ -86,33 +94,61 @@ export class Pixi3DMsdfResource {
       scalar(effectScale, 2, 'effectScale.z'),
     ]);
     this.glyphs = new Float32Array(glyphs.bytes.slice().buffer);
-    this.pages = Object.freeze(
-      baked.pages.map((page, layer) => {
-        const source = new BufferImageSource({
-          resource: anchoredPage(page.bytes, page.width, page.height, baked.width, baked.height),
-          width: baked.width,
-          height: baked.height,
-          format: 'rgba8unorm',
-          scaleMode: 'linear',
-          autoGenerateMipmaps: false,
-          alphaMode: 'no-premultiply-alpha',
-          label: `glyph-msdf-page-${layer}`,
-        });
-        return new Texture({ source, label: `glyph-msdf-page-${layer}` });
-      }),
+    this.pageCount = baked.pages.length;
+    const pageBytes = baked.width * baked.height * 4;
+    const layers = new Uint8Array(pageBytes * baked.pages.length);
+    for (const [layer, page] of baked.pages.entries()) {
+      layers.set(anchoredPage(page.bytes, page.width, page.height, baked.width, baked.height), layer * pageBytes);
+    }
+    this.atlas = arrayTexture(
+      layers,
+      'rgba8unorm',
+      baked.width,
+      baked.height,
+      baked.pages.length,
+      'linear',
+      'glyph-msdf-pages',
     );
   }
 
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const page of this.pages) page.destroy(true);
+    this.atlas.destroy(true);
   }
+}
+
+/**
+ * Pages of one size as the layers of one array texture, bound to a `texture_2d_array<f32>` slot. A
+ * one-layer array still declares its view as an array: PixiJS derives `'2d'` from one layer, which the slot rejects.
+ */
+function arrayTexture(
+  bytes: Uint8Array,
+  format: 'r8unorm' | 'rgba8unorm',
+  width: number,
+  height: number,
+  layers: number,
+  scaleMode: BitmapFilter,
+  label: string,
+): Texture {
+  const source = new BufferImageSource({
+    resource: bytes,
+    width,
+    height,
+    arrayLayerCount: layers,
+    viewDimension: '2d-array',
+    format,
+    scaleMode,
+    autoGenerateMipmaps: false,
+    alphaMode: 'no-premultiply-alpha',
+    label,
+  });
+  return new Texture({ source, label });
 }
 
 /** A baked page smaller than the extent the glyph table addresses sits at the extent's origin. */
 function anchoredPage(bytes: Uint8Array, width: number, height: number, extentX: number, extentY: number): Uint8Array {
-  if (width === extentX && height === extentY) return bytes.slice();
+  if (width === extentX && height === extentY) return bytes;
   const anchored = new Uint8Array(extentX * extentY * 4);
   for (let row = 0; row < Math.min(height, extentY); row += 1) {
     const start = row * width * 4;

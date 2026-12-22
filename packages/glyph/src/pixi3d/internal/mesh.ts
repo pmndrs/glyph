@@ -65,10 +65,10 @@ interface GlyphRecord {
   readonly ordinal: number;
 }
 
-/** What every mesh of one atlas page needs besides its records. */
+/** What every mesh of one atlas needs besides its records. */
 interface PageDraw {
   readonly format: Pixi3DTextMaterialFormat;
-  /** Shared material identity: compatible draws of the same page lease one material. */
+  /** Shared material identity: compatible draws of the same atlas lease one material. */
   readonly scope: object;
   readonly textures: Readonly<Record<string, Texture>>;
   /** The ordered bits for a recipe's extension bits, raster bits around them. */
@@ -161,6 +161,12 @@ export function destroyBitmapMeshes(meshes: Iterable<Mesh3D>): void {
   }
 }
 
+/** A UV pair on a page uploaded wider than it was baked. */
+function scaleU(uv: number[], scale: number): number[] {
+  if (scale !== 1) uv[0] = uv[0]! * scale;
+  return uv;
+}
+
 function bitmapRecords(
   atlas: Pixi3DBitmapResource,
   lanes: SpanLanes,
@@ -174,21 +180,22 @@ function bitmapRecords(
   const uvSize = lane(lanes, pixi3dBitmapBuffers.uvSize.id, 'f32', 2, 'uvSize');
   const color = lane(lanes, pixi3dBitmapBuffers.color.id, 'f32', 4, 'color');
   const page = lane(lanes, pixi3dBitmapBuffers.page.id, 'u32', 1, 'page');
-  return groupByPage(recordCount, (offset) => {
+  return groupByDraw(recordCount, (offset) => {
     const index = recordIndex + offset;
     const layer = u32(page.bytes, index);
-    if (layer >= atlas.pages.length) throw new RangeError(`Pixi3D Bitmap page ${layer} is out of range`);
+    if (layer >= atlas.pageCount) throw new RangeError(`Pixi3D Bitmap page ${layer} is out of range`);
     const placed = placedOrigin(lanes, index, f32x(origin.bytes, index, 2));
     const extent = f32x(size.bytes, index, 2);
     return [
-      bitmapPage(atlas, layer, pixelSnapping),
+      bitmapPage(atlas, pixelSnapping),
       {
         fields: [
           { name: 'aGlyphOrigin', type: 'float32x2', value: placed },
           { name: 'aGlyphSize', type: 'float32x2', value: extent },
-          { name: 'aGlyphUvOrigin', type: 'float32x2', value: f32x(uvOrigin.bytes, index, 2) },
-          { name: 'aGlyphUvSize', type: 'float32x2', value: f32x(uvSize.bytes, index, 2) },
+          { name: 'aGlyphUvOrigin', type: 'float32x2', value: scaleU(f32x(uvOrigin.bytes, index, 2), atlas.uvScale) },
+          { name: 'aGlyphUvSize', type: 'float32x2', value: scaleU(f32x(uvSize.bytes, index, 2), atlas.uvScale) },
           { name: 'aGlyphColor', type: 'float32x4', value: f32x(color.bytes, index, 4) },
+          { name: 'aGlyphLayer', type: 'float32x2', value: [layer, 0] },
         ],
         quad: [placed[0], placed[1], extent[0], extent[1]],
         ordinal: offset,
@@ -208,7 +215,7 @@ function msdfRecords(
   const effectColor = lane(lanes, pixi3dMsdfBuffers.effectColor.id, 'u32', 2, 'effectColor');
   const effect = lane(lanes, pixi3dMsdfBuffers.effect.id, 'f32', 4, 'effect');
   const [atlasWidth, atlasHeight] = atlas.atlasSize;
-  return groupByPage(recordCount, (offset) => {
+  return groupByDraw(recordCount, (offset) => {
     const index = recordIndex + offset;
     const [shadowX, shadowY, outlineWidth, glyph] = f32x(effect.bytes, index, 4);
     // The glyph's atlas cell, shared by every drawing of it: `[left, top, width, height + layer * 4096]` in texels.
@@ -216,12 +223,12 @@ function msdfRecords(
     const [left, top, width, packedHeight] = atlas.glyphs.subarray(row, row + MSDF_GLYPH_TABLE_STRIDE);
     const layer = Math.floor(packedHeight! / MSDF_GLYPH_TABLE_LAYER_STEP);
     const height = packedHeight! - layer * MSDF_GLYPH_TABLE_LAYER_STEP;
-    if (layer >= atlas.pages.length) throw new RangeError(`Pixi3D MTSDF page ${layer} is out of range`);
+    if (layer >= atlas.pageCount) throw new RangeError(`Pixi3D MTSDF page ${layer} is out of range`);
     const quad = placedRect(lanes, index, f32x(rect.bytes, index, 4));
     const u = left! / atlasWidth;
     const v = top! / atlasHeight;
     return [
-      msdfPage(atlas, layer),
+      msdfPage(atlas),
       {
         fields: [
           { name: 'aGlyphRect', type: 'float32x4', value: quad },
@@ -257,7 +264,7 @@ function slugRecords(
   const table = page.table;
   const floats = new Float32Array(table.buffer, table.byteOffset, table.length);
   const draw = slugPage(page);
-  return groupByPage(recordCount, (offset) => {
+  return groupByDraw(recordCount, (offset) => {
     const index = recordIndex + offset;
     const start = rows[index * 2]! * SLUG_GLYPH_TABLE_STRIDE;
     const quad = placedRect(lanes, index, f32x(rect.bytes, index, 4));
@@ -279,47 +286,55 @@ function slugRecords(
   });
 }
 
-const bitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw[]>();
-const snappedBitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw[]>();
-const msdfPages = new WeakMap<Pixi3DMsdfResource, PageDraw[]>();
+const bitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw>();
+const snappedBitmapPages = new WeakMap<Pixi3DBitmapResource, PageDraw>();
+const msdfPages = new WeakMap<Pixi3DMsdfResource, PageDraw>();
 const slugPages = new WeakMap<Pixi3DSlugResource, PageDraw>();
 
-/** A pixel-snapped text's pages are separate draws with their own material scope, ending in the snap bit. */
-function bitmapPage(atlas: Pixi3DBitmapResource, layer: number, pixelSnapping: boolean): PageDraw {
+/**
+ * Every page of a Bitmap atlas is one draw, reading the page each record names from the array texture. A pixel-snapped
+ * text's draws have their own material scope, ending in the snap bit.
+ */
+function bitmapPage(atlas: Pixi3DBitmapResource, pixelSnapping: boolean): PageDraw {
   const cache = pixelSnapping ? snappedBitmapPages : bitmapPages;
-  const pages = cache.get(atlas) ?? [];
-  cache.set(atlas, pages);
-  pages[layer] ??= pixelSnapping
-    ? {
-        format: 'pmndrs.bitmap',
-        scope: {},
-        textures: { glyphBitmapAtlas: atlas.pages[layer]! },
-        bits: (extraBits) => [glyphBitmapBit, ...extraBits, glyphPixelSnapBit],
-      }
-    : {
-        format: 'pmndrs.bitmap',
-        scope: atlas.pages[layer]!,
-        textures: { glyphBitmapAtlas: atlas.pages[layer]! },
-        bits: (extraBits) => [glyphBitmapBit, ...extraBits],
-      };
-  return pages[layer];
+  let draw = cache.get(atlas);
+  if (draw === undefined) {
+    draw = pixelSnapping
+      ? {
+          format: 'pmndrs.bitmap',
+          scope: {},
+          textures: { glyphBitmapAtlas: atlas.atlas },
+          bits: (extraBits) => [glyphBitmapBit, ...extraBits, glyphPixelSnapBit],
+        }
+      : {
+          format: 'pmndrs.bitmap',
+          scope: atlas.atlas,
+          textures: { glyphBitmapAtlas: atlas.atlas },
+          bits: (extraBits) => [glyphBitmapBit, ...extraBits],
+        };
+    cache.set(atlas, draw);
+  }
+  return draw;
 }
 
-function msdfPage(atlas: Pixi3DMsdfResource, layer: number): PageDraw {
-  const pages = msdfPages.get(atlas) ?? [];
-  msdfPages.set(atlas, pages);
-  pages[layer] ??= {
-    format: 'pmndrs.msdf',
-    scope: atlas.pages[layer]!,
-    textures: { glyphMsdfAtlas: atlas.pages[layer]! },
-    bits: (extraBits) => [glyphMsdfBit, ...extraBits],
-    configure(material) {
-      material.data.uGlyphAtlasSize = Float32Array.from(atlas.atlasSize);
-      material.data.uGlyphPixelRange = atlas.pixelRange;
-      material.data.uGlyphEffectScale = Float32Array.from(atlas.effectScale);
-    },
-  };
-  return pages[layer];
+/** Every page of an MSDF atlas is one draw, reading the page each record names from the array texture. */
+function msdfPage(atlas: Pixi3DMsdfResource): PageDraw {
+  let draw = msdfPages.get(atlas);
+  if (draw === undefined) {
+    draw = {
+      format: 'pmndrs.msdf',
+      scope: atlas.atlas,
+      textures: { glyphMsdfAtlas: atlas.atlas },
+      bits: (extraBits) => [glyphMsdfBit, ...extraBits],
+      configure(material) {
+        material.data.uGlyphAtlasSize = Float32Array.from(atlas.atlasSize);
+        material.data.uGlyphPixelRange = atlas.pixelRange;
+        material.data.uGlyphEffectScale = Float32Array.from(atlas.effectScale);
+      },
+    };
+    msdfPages.set(atlas, draw);
+  }
+  return draw;
 }
 
 function slugPage(page: Pixi3DSlugResource): PageDraw {
@@ -500,14 +515,15 @@ function attribute(data: Float32Array | Uint32Array, format: NativeGlyphField['t
   return {
     buffer: new Buffer({ data, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: `glyph-${label}` }),
     format,
-    // Pixi's geometry atlas counts vertices from the stride; a format alone yields NaN.
+    // Geometry3D counts vertices from the first stride it finds and does not derive one from the format: without it
+    // `vertexCount` is 0 (@pixi/3d 0.2.1, `vertexCountFromAttributes`).
     stride: Number(format.at(-1)) * 4,
     offset: 0,
   };
 }
 
-/** Groups a span's records by the page they draw from, in span order. */
-function groupByPage(
+/** Groups a span's records by the draw they belong to, in span order. */
+function groupByDraw(
   recordCount: number,
   record: (offset: number) => readonly [PageDraw, GlyphRecord],
 ): Map<PageDraw, GlyphRecord[]> {

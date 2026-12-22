@@ -1,10 +1,15 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { msdfFragmentGlsl, msdfGlsl, msdfWgsl } from './generated/shaders.js';
-import { leveledBit } from './internal/bit-level.js';
 
-/** Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math. */
-export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
+/** Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math.
+ *
+ * It places vertices, so it is needed at `level: 'shape'`: a pass that declares a level (outline and wireframe at
+ * `'shape'`, shadow at `'cutout'`) draws only the bits at or under it, and a bit with no level counts as `'color'`, which
+ * would leave every glyph as the unplaced unit quad there.
+ */
+export const glyphMsdfBit: ShaderBit = {
+  level: 'shape',
   name: 'pmndrsGlyphMsdfTypeGpu',
   attributes: {
     aGlyphRect: 'float32x4',
@@ -21,6 +26,7 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
     vGlyphOutlineColor: 'vec4<f32>',
     vGlyphShadowColor: 'vec4<f32>',
     vGlyphOutlineWidth: 'f32',
+    vGlyphLayer: 'f32',
   },
   bindings: {
     material: {
@@ -29,7 +35,7 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
       uGlyphEffectScale: 'vec3<f32>',
     },
   },
-  textures: ['glyphMsdfAtlas'],
+  textures: [{ name: 'glyphMsdfAtlas', type: 'texture_2d_array<f32>' }],
   gpu: {
     header: msdfWgsl,
     vertex: {
@@ -44,6 +50,7 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
   output.vGlyphOutlineColor = glyphDecorationPaint(vec2<u32>(input.aGlyphEffectColor.x, 0u));
   output.vGlyphShadowColor = glyphDecorationPaint(vec2<u32>(input.aGlyphEffectColor.y, 0u));
   output.vGlyphOutlineWidth = input.aGlyphPage.z * material.uGlyphEffectScale.z;
+  output.vGlyphLayer = input.aGlyphPage.w;
 `,
     },
     fragment: {
@@ -60,8 +67,8 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
     input.vGlyphUvBounds,
     material.uGlyphAtlasSize,
     material.uGlyphPixelRange,
-    sampleGlyphMsdfAtlas(glyphCoordinates.xy),
-    sampleGlyphMsdfAtlas(glyphCoordinates.zw),
+    sampleGlyphMsdfAtlas(glyphCoordinates.xy, i32(round(input.vGlyphLayer))),
+    sampleGlyphMsdfAtlas(glyphCoordinates.zw, i32(round(input.vGlyphLayer))),
     input.vGlyphFillColor,
     input.vGlyphOutlineColor,
     input.vGlyphOutlineWidth,
@@ -86,6 +93,7 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
   vGlyphOutlineColor = glyphDecorationPaint(uvec2(aGlyphEffectColor.x, 0u));
   vGlyphShadowColor = glyphDecorationPaint(uvec2(aGlyphEffectColor.y, 0u));
   vGlyphOutlineWidth = aGlyphPage.z * material.uGlyphEffectScale.z;
+  vGlyphLayer = aGlyphPage.w;
 `,
     },
     fragment: {
@@ -104,8 +112,8 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
     vGlyphUvBounds,
     material.uGlyphAtlasSize,
     material.uGlyphPixelRange,
-    sampleGlyphMsdfAtlas(glyphCoordinates.xy),
-    sampleGlyphMsdfAtlas(glyphCoordinates.zw),
+    sampleGlyphMsdfAtlas(glyphCoordinates.xy, int(round(vGlyphLayer))),
+    sampleGlyphMsdfAtlas(glyphCoordinates.zw, int(round(vGlyphLayer))),
     vGlyphFillColor,
     vGlyphOutlineColor,
     vGlyphOutlineWidth,
@@ -116,4 +124,4 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
 `,
     },
   },
-});
+};

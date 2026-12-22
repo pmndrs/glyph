@@ -485,7 +485,7 @@ consumer, like Three.js and React. Stable `/three` and `/shaders/tsl` consumers 
 package-size measurements externalize those peer graphs while retaining the package's emitted shader metadata.
 
 The supported peer floors are Three.js 0.185.0, React 19.0.0, R3F 9.7.0 or 10.0.0-alpha.6, TypeGPU 0.12.10,
-`@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.1.0 (below 0.2), `pixi.js` 8.23.0, and `@pixi/react` 9.0.0. The workspace
+`@typegpu/gl` 0.12.9, `@typegpu/three` 0.12.1, `@pixi/3d` 0.2.0 (below 0.3), `pixi.js` 8.24.0, and `@pixi/react` 9.0.0. The workspace
 develops and tests on the newest published Three.js (0.187.0), which is what an unpinned install resolves. CI verifies
 only that release and the pinned Fiber prerelease; the 0.185.0 floor and 0.186.1 are not run. A manual
 `glyph:peer-check` at the floors includes `three-v1.test.mjs` because Three r185/r186 free storage only through the
@@ -2002,9 +2002,19 @@ glyphs at every sub-pixel position. Every decoration program publishes the line'
 it as storage, TypeGPU as a vertex attribute, and PixiJS 3D copies it into the snapped mesh's `aGlyphDecorationSnap`
 attribute). Direct TypeGPU uses the
 viewport given to `draw()` as the pixel grid (exact when it is the attachment's size in device pixels) and compiles the
-snapped Bitmap program only when a snapped text first draws; PixiJS 3D reads the physical pass viewport from
-`camera.uLightTileTransform` as Slug's dilation does and appends an internal snap bit (`afterTransform`) to a snapped
-text's Bitmap and decoration materials. Unsnapped texts compile exactly the programs they did before.
+snapped Bitmap program only when a snapped text first draws; PixiJS 3D appends an internal snap bit (`afterTransform`)
+to a snapped text's Bitmap and decoration materials, which snaps to `camera.uFrameSize` (the image in logical pixels,
+the only size 0.2 gives a material) times the material's `glyphPixelRatio`. The pool sets that field on every material
+it creates with a snap bit, and the publication system's `prerender` rewrites the live ones when the resolution of the
+renderer about to render differs (`src/pixi3d/internal/snap-bit.ts`), so the grid is physical at any renderer
+resolution, and two renderers of different resolutions each snap on their own grid (the parity page's second
+Application at resolution 2 beside the page at 1: 0 pixels over Three on either). Three cases still snap on the wrong
+grid, measured on `snapped-bitmap` against snapping on the right one: a `View3D` whose `resolution` differs from its
+renderer's (renderer 2 and view 1: 114,380 of 152,496 lit pixels differ on WebGPU; renderer 1 and view 2: 26,764), a
+camera drawing into a render texture of another resolution, and a renderer created before the entry was imported, whose
+renders never set the field, so its texts snap on the logical grid unless another renderer has rendered. PixiJS 3D
+0.2.1 gives a shader no physical target size; a camera uniform holding it would remove the field and all three cases.
+Unsnapped texts compile exactly the programs they did before.
 
 Bitmap page filtering is a handle-wide config option with one name and two values in every renderer:
 `bitmapFilter: 'linear' | 'nearest'` on `defineThreeConfig` (`/three`, `/three/typegpu`, and so R3F and Vue through
@@ -3495,7 +3505,7 @@ Published distributions include hidden JavaScript source maps and referenced dec
 ## PixiJS 3D integration
 
 `@pmndrs/glyph/pixi3d` adapts the public `GlyphConfig` and portable raster contracts to the official `@pixi/3d` release
-(0.1.x on npm, MIT; optional peers `@pixi/3d` `>=0.1.0 <0.2` and `pixi.js` `>=8.23.0 <9`) with no patch to either PixiJS package. It is a subpath of this package,
+(0.2.x on npm, MIT; optional peers `@pixi/3d` `>=0.2.0 <0.3` and `pixi.js` `>=8.24.0 <9`) with no patch to either PixiJS package. It is a subpath of this package,
 like `/three` and `/typegpu`: the source lives in `src/pixi3d.ts` and `src/pixi3d/`, it imports package modules
 directly, and `@pixi/3d` and `pixi.js` are optional peers that no other entry imports.
 
@@ -3505,8 +3515,15 @@ span stores its lanes in PixiJS 3D's native material row on one canonical quad, 
 native instanced draw. Native transforms, visibility and sorting stay authoritative; positions are not baked into
 vertices per frame.
 
-- **Bitmap** uploads each `r8unorm` page widened to RGBA (a mixed-format WebGL batch otherwise drops the red channel).
-- **MSDF** exchanges the atlas `pages` token for the baked pages with `msdfBakedPages` and uploads every page; each
+- **Bitmap** uploads its `r8unorm` pages as the layers of one `r8unorm` array texture, bound to a
+  `texture_2d_array<f32>` slot; each record names its layer. pixi.js 8.24 uploads with WebGL's default
+  `UNPACK_ALIGNMENT` of 4, so WebGL2 refuses an R8 page whose width is not a multiple of 4 and draws nothing: rows are
+  padded to a multiple of 4 texels and the horizontal UVs scaled to match (`uvScale`), leaving 1024-wide pages as
+  baked. The parity scene `bitmap-narrow-page` (a 1021-texel page) holds it; without the padding WebGL2 loses 63,553
+  of its 72,496 lit pixels. Until 0.2 the pages were widened to RGBA, four times the memory, on the belief that a mixed
+  WebGL batch dropped the red channel; R8 draws identically beside MSDF, Slug and RGBA-textured meshes.
+- **MSDF** exchanges the atlas `pages` token for the baked pages with `msdfBakedPages` and uploads every page as a
+  layer of one array texture, so a span draws from any page in one mesh, as in Three; each
   instance's cell, UV bounds and layer come from the font's `glyphs` table on the CPU, and the `effect` lane supplies
   shadow offset and outline width. Fill, outline and shadow are composed by Glyph's `msdfRender`.
 - **Slug** uploads the band headers whole and keeps band curves resident per glyph through `SlugBandResidency`,
@@ -3526,16 +3543,19 @@ leaves out what the shared one defines. Slug's texel loaders are `'use gpu'` fun
 call PixiJS 3D's `sample<Texture>Direct(uv)` through stand-ins the generator resolves first and discards, so the
 generated shaders call those samplers by name and never define them, and they name the page sizes
 (`GLYPH_SLUG_HEADER_WIDTH` and the others) with raw code snippets that `src/pixi3d/slug-bit.ts` declares per page, with GLSL
-prototypes of the two samplers because PixiJS 3D emits the header before its texture getters. Slug dilation recovers the physical viewport from `camera.uLightTileTransform`, which 0.1.0 still
-derives from a fixed 16×9 light grid.
+prototypes of the two samplers because PixiJS 3D emits the header before its texture getters. Slug dilation widens
+each quad by half a pixel of `camera.uFrameSize`, the image in logical pixels: 0.2 removed `uLightTileTransform`, the
+one uniform 0.1 exposed the physical viewport through, with no replacement. A logical pixel is never smaller than a
+physical one at a resolution of 1 or more, so the quad still covers the fringe and the per-fragment coverage is the
+same; under a `View3D.resolution` below 1 the fringe is dilated by less than a whole pixel.
 
-Glyph's bits declare the pass level they are needed at through `leveledBit` in `src/pixi3d/internal/bit-level.ts`:
+Glyph's bits declare the pass level they are needed at in their `level` field:
 `'shape'` on the bits that place vertices (Bitmap, MSDF, Slug `setup` and both pixel-snap bits) and `'cutout'` on Slug
-`coverage`, whose alpha is the glyph's ink. PixiJS 3D after 0.1.0 draws a pass that declares a level with each
+`coverage`, whose alpha is the glyph's ink. PixiJS 3D draws a pass that declares a level with each
 material's bits at or under it and counts a bit with no level as `'color'`, so an unmarked bit is left out and every
 glyph draws as the unplaced unit quad. With the levels, a `'shape'` pass (outline, wireframe) draws each glyph's quad
 and a `'cutout'` pass over an `alphaMode: 'mask'` material draws its ink. Text meshes are created with
-`castShadow: false`, so the shadow pass does not draw them. 0.1.0 has no levels and ignores the field.
+`castShadow: false`, so the shadow pass does not draw them.
 
 Publication needs no call from the application (`src/pixi3d/internal/publication.ts`). The root's `invalidated` hook,
 and a text's own anchor write, mark the entry pending; importing the entry registers one PixiJS system
@@ -3595,21 +3615,41 @@ engine sees them. A stack whose members differ in format or resource draws one m
 plan partitions it. Unlike Three, the getter returns the value given (a name reads as its FontFace), and an `update` may
 change a FontFace selection, re-acquiring the lease.
 
+A text's meshes all sit at its origin, so PixiJS 3D's back-to-front sort ties them. 0.2 sorts blended meshes by
+`Mesh3D.renderOrder` and then by the squared distance of each origin
+(`dist/pipes/mesh/draw/transparentSortUtils.mjs:23-71`), but still breaks an equal order and distance by add order
+until a mesh leaves: `remove` moves the last entry into the hole (`dist/pipes/mesh/batch/SortedMesh3DView.mjs:223-242`)
+and the next forced sort starts from that list (`:314`). The renderer therefore numbers each text's meshes
+`renderOrder` 0, 1, 2… in the order its spans arrive, which is CSS paint order: the decoration mesh holding its
+underlines and overlines, one glyph mesh per font resource in text order, then the line-through mesh
+(`#commitDraws` in `src/pixi3d/internal/renderer.ts`). This is Three's rule, where each draw mesh takes the text's
+order plus its draw index. As in Three the order is global: a text's later meshes draw over blended meshes of a lower
+order at any distance, and two texts' meshes of the same order sort by distance. `tests/package/pixi3d-render-order.test.mjs`
+holds the numbering, and the `ordering` check of `benchmark:pixi3d-parity` holds the pixels on WebGPU and WebGL2 while
+blended siblings at exactly the text's distance leave, with a control that resets every order to 0 and changes 366 to
+699 of them.
+
 Known differences from the Three renderer: MSDF keeps the whole baked atlas resident and draws untrimmed cells;
-decorations ignore the text material's shader bits; draw order between overlapping texts is PixiJS 3D's sort, and CSS
-under/over decoration order is not enforced where a decoration crosses ink; text casts no shadow; there is no `TextGroup`.
+decorations ignore the text material's shader bits; `Pixi3DText` has no `renderOrder` of its own, so every text's
+meshes start at 0; text casts no shadow (0.2 still leaves blended meshes out of its shadow pass, and texts are not
+counted in a directional light's fitted shadow box); there is no `TextGroup`.
 
-A `TextGroup` with Three's contract, ordered spans in few draws, cannot be built on `@pixi/3d` 0.1.0 (nor on
-`0.1.0-dev.21ba11e`, whose sort is the same). Its transparent pass orders meshes only by the squared distance of each
-node's origin (`dist/core/render-passes/transparent/transparentSortUtils.mjs:22`), no mesh or material option states an
-order, and equal distances fall back to add order, which the removal of any other mesh scrambles by moving the last entry
-into the hole (`dist/core/batcher/SortedMesh3DView.mjs:80-86`). Spans that cannot share one mesh therefore have no
-dependable order, and they cannot share one where they differ in material or atlas page: a material slot is a plain
-`texture_2d` (`dist/core/shader/bits/materialBindingsBit.mjs:17`). One mesh per group is the part that does work; the
-[log entry](../log/2026-12-14-pixi3d-no-text-group.md) holds the design and what the next PixiJS 3D build changes.
+A `TextGroup` with Three's contract, ordered spans in few draws, was not buildable on 0.1.0, whose sort had no order key
+([log entry](../log/2026-12-14-pixi3d-no-text-group.md)). 0.2 removes that obstacle with `renderOrder`, and a font's
+atlas pages already share one mesh; a group is still not built.
 
-On WebGPU, 0.1.0 loses geometry in a second `Application` on the page, with plain `Mesh3D` nodes as much as with text;
-on WebGL2 several Applications draw text correctly.
+Texts of one handle draw in any number of `Application`s, created in any order, and keep drawing when one is
+destroyed. They share materials, and `@pixi/3d` 0.2.1 breaks an Application's next render once another Application
+that drew one of its materials is destroyed: WebGL2 throws reading a destroyed buffer, and WebGPU binds the destroyed
+`MaterialStore` buffer and draws nothing of that material. Plain `Mesh3D` nodes sharing a `FlatMaterial` do the same,
+so it is PixiJS 3D's. Glyph's publication system therefore renews every pooled material when any renderer is
+destroyed (`renewPixi3DMaterials` in `src/pixi3d/internal/mesh-pool.ts`): each pool keeps how it made each material
+and which meshes draw it, makes it again and sets it on those meshes, at the next render of any renderer or the end of
+the task, after the destroyed renderer has torn down. A custom `create` therefore runs again then; values set through
+`Pixi3DTextMaterial.update()` carry over, values written straight onto a returned material do not. The parity page's
+`applications` and `react` checks hold this, and fail without it. A lost WebGL2 context or WebGPU device restores every
+text pixel for pixel in the first frame after (the `context` check); Glyph's buffers and textures keep their data on
+the CPU, which PixiJS uploads again.
 
 `@pmndrs/glyph/pixi3d/react` (`src/pixi3d/react.ts`) is the `@pixi/react` binding, with `@pixi/react` `>=9.0.0 <10` as
 an optional peer that only this entry imports. `@pixi/react` constructs every element as `new Class(props)`, so `Text`

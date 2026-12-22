@@ -1,11 +1,15 @@
-import { extensions, ExtensionType, type System } from 'pixi.js';
+import { extensions, ExtensionType, type Renderer, type System } from 'pixi.js';
 
 import { glyph } from '../../glyph.js';
+import { renewPixi3DMaterials } from './mesh-pool.js';
+import { setGlyphPixelRatio } from './snap-bit.js';
 
 /** Whether a PixiJS 3D root was left needing a publication since the last one this module ran. */
 let pending = false;
 let queued = false;
 let publishing = false;
+/** A renderer was destroyed since text materials were last renewed. */
+let renewing = false;
 
 /**
  * @internal A PixiJS 3D root needs a publication. It is published by the next render of any PixiJS renderer created
@@ -44,18 +48,39 @@ function publishPending(): void {
   }
 }
 
-/** Publishes dirty PixiJS 3D text at the start of every `renderer.render()`, ahead of each view's scene update. */
+/**
+ * Publishes dirty PixiJS 3D text at the start of every `renderer.render()`, ahead of each view's scene update, and
+ * hands pixel-snapped materials this renderer's resolution before it uploads them.
+ */
 class GlyphPublicationSystem implements System {
   static readonly extension = {
     type: [ExtensionType.WebGLSystem, ExtensionType.WebGPUSystem],
     name: 'glyphText',
   } as const;
 
+  constructor(private readonly renderer: Renderer) {}
+
   prerender(): void {
+    renewMaterials();
+    setGlyphPixelRatio(this.renderer.resolution);
     publishPending();
   }
 
-  destroy(): void {}
+  /**
+   * Text materials are renewed once this renderer has finished tearing down: at the end of the task, or at the start
+   * of the next render of any renderer, whichever comes first.
+   */
+  destroy(): void {
+    if (renewing) return;
+    renewing = true;
+    queueMicrotask(renewMaterials);
+  }
+}
+
+function renewMaterials(): void {
+  if (!renewing) return;
+  renewing = false;
+  renewPixi3DMaterials();
 }
 
 // Registered on import: PixiJS builds a renderer's systems when the renderer is created.

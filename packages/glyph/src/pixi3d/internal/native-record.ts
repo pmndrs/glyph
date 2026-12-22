@@ -18,6 +18,7 @@ const glyphAttributes = {
   aGlyphUvOrigin: 'float32x2',
   aGlyphUvSize: 'float32x2',
   aGlyphColor: 'float32x4',
+  aGlyphLayer: 'float32x2',
   aGlyphRect: 'float32x4',
   aGlyphUvRect: 'float32x4',
   aGlyphUvBounds: 'float32x4',
@@ -127,7 +128,7 @@ export function createNativeGlyphMesh(
   receiveShadow: boolean,
   pool: Pixi3DMeshPool,
 ): Mesh3D {
-  // PixiJS 3D 0.1.0 sizes the material row to its fields, so a record always fits beside a recipe's own fields.
+  // PixiJS 3D sizes the material row to its fields, so a record always fits beside a recipe's own fields.
   const material = pool.uniqueMaterial(() => {
     const candidate = create();
     try {
@@ -157,7 +158,8 @@ export function createNativeGlyphMesh(
               usage: BufferUsage.VERTEX,
             }),
             format: 'float32x3',
-            // Pixi's atlas counts vertices from stride; declaring the format alone yields NaN.
+            // Geometry3D counts vertices from the first stride it finds and does not derive one from the format: without it
+            // `vertexCount` is 0 (@pixi/3d 0.2.1, `vertexCountFromAttributes`).
             stride: 12,
             offset: 0,
           },
