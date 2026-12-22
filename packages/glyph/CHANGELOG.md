@@ -129,6 +129,8 @@ These affect code written against `@pmndrs/glyph/core` or the shader subpaths, n
 
 ### Fixed
 
+- `Glyphs.dispose()` and `Decorations.dispose()`, for the objects `Text.split()` returns, leave the object in the scene with nothing left to draw, as `Text.dispose()` does. They used to remove it from its parent, so disposing a scene inside `traverse()` threw. Call `removeFromParent()` yourself if you relied on the removal.
+- Disposing or removing the last text of a scene inside `scene.traverse()` no longer throws. The two private objects Glyph keeps in the scene are taken out in a microtask instead of at once.
 - WebKit no longer crashes a page that draws Slug text. Its DFG JIT crashed compiling the loop that writes Slug glyph tables, which took down every PixiJS 3D page drawing text in Playwright's WebKit 26.5.
 - Three `Text` is covariant in its raster format again, so a text from a face, or from a stack of faces of several formats, is assignable to `Text<RasterFormatMetadata>`. `text.font` is typed `TextFont<Format>` (exported from `@pmndrs/glyph/three`), and `createText({ font: other.font })` type-checks. `FontSelectionInput` and `FontFaceSelectionInput` are exported from the root.
 - A span naming one face or Font of a mixed-format stack type-checks in a text of that stack, in Three, TypeGPU and PixiJS 3D.

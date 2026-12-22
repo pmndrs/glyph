@@ -1924,6 +1924,9 @@ pairs mean an equal outline, so a shape built once serves every occurrence. Ther
 `Glyphs` object is disposed. Its origin is the pivot of `setMatrixAt`'s matrix; scale by `DetachedGlyph.fontSize` and
 negate y to get the local frame that matrix places.
 
+`dispose()` on `Glyphs` and `Decorations` releases their draws and leaves the object in the scene, as `Text.dispose()`
+does, so `scene.traverse((object) => object.dispose?.())` is safe.
+
 Decoration passes are not glyph records and retain an independent object and lifetime; tuple slot two is `undefined`
 when the committed paragraph has no decoration draws. Three coordinates both roots' draw ranges so underline/overline
 remain below glyphs and line-through remains above them without assigning a group-level render order. If either import
