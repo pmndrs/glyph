@@ -354,6 +354,7 @@ export class Glyphs extends THREE.Object3D {
     }
   }
 
+  /** Releases what the glyphs draw with. The object stays where it is in the scene, no longer drawn. */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -371,7 +372,6 @@ export class Glyphs extends THREE.Object3D {
       }
     }
     this.#storages.clear();
-    this.removeFromParent();
     if (failure !== undefined) throw failure;
   }
 

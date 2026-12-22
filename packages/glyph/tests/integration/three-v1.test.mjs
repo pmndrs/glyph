@@ -1802,8 +1802,12 @@ test('Text.split returns a paragraph-scoped independent decoration plan when one
       copiedCount,
       'source edits cannot reshape the copied decorations',
     );
+    const holder = new THREE.Group();
+    holder.add(decorations, detached);
+    holder.traverse((object) => object.dispose?.());
     decorations.dispose();
-    decorations.dispose();
+    assert.deepEqual(holder.children, [decorations, detached], 'disposing leaves both where they are');
+    assert.deepEqual([decorations.children, detached.children], [[], []], 'with nothing left to draw');
     assert.throws(() => decorations.materials, /disposed/u);
     decorations = undefined;
     detached.dispose();
