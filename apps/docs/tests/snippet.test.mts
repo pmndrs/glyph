@@ -129,7 +129,9 @@ test('a tag on a template is a call like any other', () => {
   refuses("const n = [0]; const big = 'ab'.repeat(5000); ((parts, a, b) => a + b)`${big}${big}`;", /letters at most/u);
 });
 
-test('what is kept from call to call adds up to a limit too', () => {
+test('what is kept from call to call adds up to a limit too', (t) => {
+  // With the clock stopped, only the size can end a run, however busy the machine is.
+  t.mock.method(performance, 'now', () => 0);
   refuses(
     'const kept = []; for (let i = 0; i < 400000; i += 1) { kept.push(...Array.from({ length: 2000 })); }',
     /at most/u,
