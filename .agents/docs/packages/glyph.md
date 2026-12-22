@@ -1547,6 +1547,12 @@ Both Three configurations use the same `TslMsdfShaderOutput` type; raw TypeGPU `
 distances to coverage and custom effects. `msdfCoverage()` retains its coverage-vector return contract. The
 [material reference](../planning/three-api.md#msdf-distance-fields) defines units, sign, and effect limits.
 
+`msdfShader(…, { minification: true })` filters small text in a custom TSL material. When a screen pixel covers more
+than one atlas texel, fill and outline coverage average four more samples and the fill fades to true distance. A
+mipmapped atlas is sampled through its mips; any other is sampled at level 0 with the four samples spread 1.5 times
+wider. The choice is made while building the graph, from the texture's mip levels and `minFilter`. Glyph's own atlas
+stays level 0 only (D-108), and its `Text` materials do not enable the option.
+
 Slug material shaders publish `coverageAt(coordinate)` beside `coverage`: the same analytic integral at an em-space
 coordinate the material chooses, so a material can bend the letterform by integrating at the inverse of a warp.
 `coverage` is `coverageAt(renderCoordinate)`, and both Three configurations publish the same `TslSlugShaderOutput` type.

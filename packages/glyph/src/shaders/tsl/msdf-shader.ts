@@ -1,5 +1,5 @@
 import * as TSL from 'three/tsl';
-import type { Node, Texture } from 'three/webgpu';
+import { LinearFilter, NearestFilter, type Node, type Texture } from 'three/webgpu';
 
 import {
   cellPosition,
@@ -64,9 +64,14 @@ export interface TslMsdfShaderResources {
 /** Sampling choices for a custom TSL material. */
 export interface TslMsdfShaderOptions {
   /**
-   * Filter small text on a mipmapped atlas. Between one and two atlas texels per screen pixel the fill fades
-   * from the RGB median to true distance, and four extra samples fade into fill and outline coverage.
-   * Omit for the single center sample. The caller owns mipmap generation and filtering.
+   * Filter small text. Between one and two atlas texels per screen pixel the fill fades from the RGB median to
+   * true distance, and four extra samples fade into fill and outline coverage. Text facing the viewer at or above
+   * the atlas size keeps the single center sample; larger text seen at a steep angle can still be filtered. Omit
+   * for the single center sample at every size.
+   *
+   * Works with or without mipmaps. The atlas's `minFilter` and mip levels are read when the graph is built: a
+   * mipmapped atlas is filtered through its mips, and any other is read at its base level with the samples spread
+   * wider. The caller owns mipmap generation; rebuild the material after changing it.
    */
   readonly minification?: boolean;
 }
@@ -139,7 +144,16 @@ export function msdfShader(
   const pixelRange = screenPixelRange(atlas.x, atlas.y, atlasSize, fieldRange);
   const outlineWidth = effects.outline ? perGlyph(instance.outlineWidth) : undefined;
   const gradients = options.minification ? { dx: TSL.dFdx(atlas), dy: TSL.dFdy(atlas) } : undefined;
-  const field = { minimum, maximum, halfTexel, layer, pixelRange, singleChannel, gradients };
+  const field = {
+    minimum,
+    maximum,
+    halfTexel,
+    layer,
+    pixelRange,
+    singleChannel,
+    gradients,
+    mipmapped: isMipmapped(resources.atlas),
+  };
   const { fillDistance, trueDistance, fillCoverage, outlineCoverage } = sampleField(
     resources.atlas,
     atlas,
@@ -185,6 +199,13 @@ interface Field {
   readonly pixelRange: Node<'float'>;
   readonly singleChannel: boolean;
   readonly gradients: { readonly dx: Node<'vec2'>; readonly dy: Node<'vec2'> } | undefined;
+  readonly mipmapped: boolean;
+}
+
+/** Whether the texture has levels below its base and a filter that asks for them. */
+function isMipmapped({ mipmaps, generateMipmaps, minFilter }: Texture): boolean {
+  const hasLevels = mipmaps.length === 0 ? generateMipmaps : mipmaps.length > 1;
+  return hasLevels && minFilter !== LinearFilter && minFilter !== NearestFilter;
 }
 
 /** Blend coverage on a rotated grid while keeping both public distances at the center sample. */
@@ -192,13 +213,16 @@ function sampleField(
   texture: Texture,
   atlas: Node<'vec2'>,
   atlasSize: Node<'vec2'>,
-  { minimum, maximum, layer, pixelRange, singleChannel, gradients }: Field,
+  { minimum, maximum, layer, pixelRange, singleChannel, gradients, mipmapped }: Field,
   outlineWidth: Node<'float'> | undefined,
 ) {
   const sample = (uv: Node<'vec2'>) => {
     const texel = TSL.texture(texture, TSL.clamp(uv, minimum, maximum)).depth(layer);
+    if (!gradients) return distanceField(texel, singleChannel);
     // A half-level sharper mip keeps the four subpixel samples from blurring the edge twice.
-    const filtered = gradients ? texel.grad(gradients.dx.mul(Math.SQRT1_2), gradients.dy.mul(Math.SQRT1_2)) : texel;
+    const filtered = mipmapped
+      ? texel.grad(gradients.dx.mul(Math.SQRT1_2), gradients.dy.mul(Math.SQRT1_2))
+      : texel.level(TSL.float(0));
     return distanceField(filtered, singleChannel);
   };
   const center = sample(atlas);
@@ -220,8 +244,10 @@ function sampleField(
       const result = coverage(center).toVar();
       TSL.If(weight.greaterThan(0), () => {
         const tap = (offset: Node<'vec2'>) => coverage(sample(atlas.add(offset)).toVar());
-        const a = dx.mul(0.125).add(dy.mul(0.375));
-        const b = dx.mul(0.375).sub(dy.mul(0.125));
+        // Mips already widen the filter; without them the samples spread to steady text in motion.
+        const spread = mipmapped ? 1 : 1.5;
+        const a = dx.mul(0.125 * spread).add(dy.mul(0.375 * spread));
+        const b = dx.mul(0.375 * spread).sub(dy.mul(0.125 * spread));
         const grid = tap(a).add(tap(a.negate())).add(tap(b)).add(tap(b.negate())).mul(0.25);
         result.assign(TSL.mix(result, grid, weight));
       });
@@ -249,7 +275,7 @@ function shadowFill(
     TSL.clamp(shadowUv, cell.minimum, cell.maximum),
     cell.layer,
     cell.singleChannel,
-    cell.gradients,
+    cell.mipmapped ? cell.gradients : undefined,
   );
   const low = cell.minimum.sub(cell.halfTexel);
   const high = cell.maximum.add(cell.halfTexel);

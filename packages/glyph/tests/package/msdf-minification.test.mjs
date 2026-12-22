@@ -5,11 +5,24 @@ import * as THREE from 'three/webgpu';
 import { msdfShader } from '@pmndrs/glyph/shaders/tsl';
 import { compileNodeMaterialBackends } from '../support/node-material-shaders.mjs';
 
-test('MSDF minification adds four conditional samples and shares them between fill and outline', (t) => {
-  const atlas = new THREE.DataArrayTexture(new Uint8Array(16 * 16 * 4), 16, 16, 1);
-  atlas.generateMipmaps = true;
-  atlas.minFilter = THREE.LinearMipmapLinearFilter;
-  atlas.magFilter = THREE.LinearFilter;
+const level = { data: new Uint8Array(16 * 16 * 4), width: 16, height: 16 };
+const atlases = [
+  { name: 'generated mipmaps', mipmapped: true, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter },
+  { name: 'supplied mipmaps', mipmapped: true, mipmaps: [level, level], minFilter: THREE.LinearMipmapNearestFilter },
+  { name: 'no mipmaps', mipmapped: false, minFilter: THREE.LinearFilter },
+  { name: 'one supplied level', mipmapped: false, mipmaps: [level], minFilter: THREE.LinearMipmapLinearFilter },
+  { name: 'unfiltered mipmaps', mipmapped: false, generateMipmaps: true, minFilter: THREE.LinearFilter },
+];
+
+for (const { name, mipmapped, ...settings } of atlases) {
+  test(`MSDF minification takes four conditional samples suited to an atlas with ${name}`, (t) => {
+    const atlas = new THREE.DataArrayTexture(level.data, 16, 16, 1);
+    Object.assign(atlas, { magFilter: THREE.LinearFilter, ...settings });
+    checkAtlas(t, atlas, mipmapped);
+  });
+}
+
+function checkAtlas(t, atlas, mipmapped) {
   const geometry = new THREE.PlaneGeometry();
   t.after(() => {
     geometry.dispose();
@@ -44,20 +57,26 @@ test('MSDF minification adds four conditional samples and shares them between fi
       material.opacityNode = output.opacity;
       const programs = compileNodeMaterialBackends(new THREE.Mesh(geometry, material));
       for (const [backend, { fragment }] of Object.entries(programs)) {
-        assertSamples(backend, fragment, minification, effects.shadow);
+        assertSamples(backend, fragment, { minification, mipmapped, shadow: effects.shadow });
       }
     }
   }
-});
+}
 
-function assertSamples(backend, fragment, minification, shadow) {
-  const gradient = backend === 'webgpu' ? /\btextureSampleGrad\s*\(/g : /\btextureGrad\s*\(/g;
-  const samples = backend === 'webgpu' ? /\btextureSample\w*\s*\(/g : /\btexture(?:Lod|Grad)?\s*\(/g;
+function assertSamples(backend, fragment, { minification, mipmapped, shadow }) {
+  const webgpu = backend === 'webgpu';
+  const gradient = webgpu ? /\btextureSampleGrad\s*\(/g : /\btextureGrad\s*\(/g;
+  const baseLevel = webgpu ? /\btextureSampleLevel\s*\(/g : /\btextureLod\s*\(/g;
+  const samples = webgpu ? /\btextureSample\w*\s*\(/g : /\btexture(?:Lod|Grad)?\s*\(/g;
   const count = (minification ? 5 : 1) + Number(shadow);
   assert.equal(fragment.match(samples)?.length, count, backend);
-  assert.equal(fragment.match(gradient)?.length ?? 0, minification ? count : 0, backend);
+  assert.equal(fragment.match(gradient)?.length ?? 0, minification && mipmapped ? count : 0, backend);
   if (minification) {
+    const filtered = mipmapped ? gradient : baseLevel;
+    assert.equal(fragment.match(filtered)?.length, count, backend);
     const gridBranch = fragment.match(/^([ \t]*)if .* > 0\.0 .*\{([\s\S]+?)^\1\}/m)?.[2];
-    assert.equal(gridBranch?.match(gradient)?.length, 4, backend);
+    assert.equal(gridBranch?.match(filtered)?.length, 4, backend);
+    // The outer tap offset, in screen pixels.
+    assert.equal(gridBranch?.includes(mipmapped ? '0.375' : '0.5625'), true, backend);
   }
 }
