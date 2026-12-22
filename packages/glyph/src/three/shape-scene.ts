@@ -50,18 +50,16 @@ export interface ShapeKit<Drawn extends SceneShape = SceneShape> {
 
 export class SceneShape extends THREE.Object3D {
   readonly isShape = true;
-  /** @internal Its instances must be written again: the path changed, or a part appeared. */
-  stale = true;
+  /** @internal Counts what makes a draw write the shape's state again. */
+  revision = 0;
+  /** @internal Counts what makes a draw list its instances again: another path, or a part that appeared. */
+  outlines = 0;
   readonly #kit: ShapeKit;
   #properties: Resolved;
   readonly #fill = new THREE.Color();
   readonly #stroke = new THREE.Color();
-  #changed = true;
-  #wasVisible = true;
-  #wasCasting = false;
   #batch: ShapeBatch | undefined;
   #placed: PlacedShape[] | undefined;
-  #attached = false;
   #disposed = false;
 
   constructor(properties: ShapeProperties, kit: ShapeKit) {
@@ -70,17 +68,13 @@ export class SceneShape extends THREE.Object3D {
     this.#kit = kit;
     this.#properties = createStyle<Resolved>(DEFAULTS, properties);
     this.#applyPaint();
-    this.#acquire();
-    this.#attached = true;
+    atlas.hold(this.path, this.parts);
   }
 
   get path(): ShapePath {
     return this.#properties.path;
   }
-  get material(): ShapeMaterial | undefined {
-    return this.#properties.material;
-  }
-  /** What the shape draws now, defaults included. */
+  /** What the shape draws now, defaults included. Its material is no Three material, so no `material` says it is. */
   get properties(): Resolved {
     return this.#properties;
   }
@@ -93,14 +87,13 @@ export class SceneShape extends THREE.Object3D {
     if (resolved === previous) return this;
     if (resolved.material !== previous.material || !sameOutlines(resolved, previous)) {
       // The new parts are held before the old ones go, so an unchanged path is never encoded twice.
-      const release = this.#holds();
+      atlas.hold(resolved.path, drawnParts(resolved));
+      for (const part of this.parts) atlas.release(this.path, part);
       this.#properties = resolved;
-      this.#acquire();
-      for (const [path, part] of release) atlas.release(path, part);
-      this.stale = true;
+      this.outlines += 1;
     } else this.#properties = resolved;
     this.#applyPaint();
-    this.#changed = true;
+    this.revision += 1;
     return this;
   }
 
@@ -111,15 +104,6 @@ export class SceneShape extends THREE.Object3D {
   /** @internal A pixel-wide stroke reaches past any bound stated in scene units. */
   get screenWidth(): boolean {
     return this.#properties.stroke !== null && this.#properties.strokeUnits === 'pixel';
-  }
-
-  /** @internal Whether the state must be written again, forgetting that it had to. */
-  takeChange(visible: boolean): boolean {
-    const changed = this.#changed || visible !== this.#wasVisible || this.castShadow !== this.#wasCasting;
-    this.#changed = false;
-    this.#wasVisible = visible;
-    this.#wasCasting = this.castShadow;
-    return changed;
   }
 
   /** @internal */
@@ -137,7 +121,10 @@ export class SceneShape extends THREE.Object3D {
     target.set(style.data, offset + PLACEMENT_WORDS + STYLE_WORDS);
   }
 
-  /** The box of the ink in the object's own space: its fill and, in path units, its stroke. */
+  /**
+   * The box of the ink in the object's own space: its fill and, in path units, its stroke. `Box3.setFromObject()` knows a
+   * shape only by the draw it has after its first frame, and one in a group not at all.
+   */
   inkBounds(target: THREE.Box3 = new THREE.Box3()): THREE.Box3 {
     const { bounds } = this.path;
     const reach = strokeReach(this.#properties);
@@ -146,7 +133,10 @@ export class SceneShape extends THREE.Object3D {
     return target;
   }
 
-  /** Whether the shape's ink covers a point of its own plane. A pixel-wide stroke counts as a line without width. */
+  /**
+   * Whether the shape covers a point of its own plane. A stroke counts as solid from end to end, whatever its dashes and
+   * caps, and a pixel-wide one as a line without width.
+   */
   containsPoint(x: number, y: number): boolean {
     return inkContains(this.#properties, x, -y);
   }
@@ -184,7 +174,7 @@ export class SceneShape extends THREE.Object3D {
     }
     super.updateMatrixWorld(force);
     if (this.#batch === undefined) return;
-    this.#batch.update(this.#placed!);
+    this.#batch.update(this.#placed!, this);
     syncAtlas();
   }
 
@@ -195,7 +185,8 @@ export class SceneShape extends THREE.Object3D {
   }
 
   override clone(recursive?: boolean): this {
-    return this.#kit.create(this.#properties).copy(this, recursive) as this;
+    const Drawn = this.constructor as new (properties: ShapeProperties) => this;
+    return new Drawn(this.#properties).copy(this, recursive);
   }
 
   /** Releases the shape's outline and draw. It stays where it is in the scene, no longer drawn or hit by a ray. */
@@ -204,21 +195,12 @@ export class SceneShape extends THREE.Object3D {
     this.#disposed = true;
     this.#batch?.dispose();
     this.#batch = undefined;
-    for (const [path, part] of this.#holds()) atlas.release(path, part);
-    this.#attached = false;
+    for (const part of this.parts) atlas.release(this.path, part);
   }
 
   /** @internal */
   get disposed(): boolean {
     return this.#disposed;
-  }
-
-  #holds(): (readonly [ShapePath, ShapePart])[] {
-    return this.#attached ? this.parts.map((part) => [this.path, part]) : [];
-  }
-
-  #acquire(): void {
-    for (const part of this.parts) atlas.acquire(this.path, part);
   }
 
   #applyPaint(): void {
@@ -253,10 +235,12 @@ const point = new THREE.Vector3();
 /** Whether a group is updating what it holds right now. */
 let updatingGroup = false;
 
-/** The outermost ShapeGroup above an object, which draws it. */
+/** The outermost ShapeGroup above an object that still draws, which draws it. */
 function owningGroup(object: THREE.Object3D): SceneShapeGroup | undefined {
   let owner: SceneShapeGroup | undefined;
-  for (let node = object.parent; node !== null; node = node.parent) if (node instanceof SceneShapeGroup) owner = node;
+  for (let node = object.parent; node !== null; node = node.parent) {
+    if (node instanceof SceneShapeGroup && !node.disposed) owner = node;
+  }
   return owner;
 }
 
@@ -272,6 +256,16 @@ export class SceneShapeGroup extends THREE.Object3D {
     this.name = 'ShapeGroup';
     this.#batch = new ShapeBatch(kit.shader);
     keepAttached(this, this.#batch);
+  }
+
+  /** @internal */
+  get disposed(): boolean {
+    return this.#disposed;
+  }
+
+  /** @internal The children without the group's draws. */
+  get contents(): THREE.Object3D[] {
+    return this.children.filter((child) => child !== this.#batch.object);
   }
 
   /** How many draw calls the shapes take before culling. */
@@ -291,7 +285,7 @@ export class SceneShapeGroup extends THREE.Object3D {
       updatingGroup = outer;
     }
     if (outer || owningGroup(this) !== undefined) {
-      this.#batch.update([]);
+      this.#batch.update([], this);
       return;
     }
     this.#list.length = 0;
@@ -300,7 +294,7 @@ export class SceneShapeGroup extends THREE.Object3D {
     if (this.#list.some(({ shape }) => shape.renderOrder !== 0)) {
       this.#list.sort((left, right) => left.shape.renderOrder - right.shape.renderOrder);
     }
-    this.#batch.update(this.#list);
+    this.#batch.update(this.#list, this);
     syncAtlas();
   }
 
@@ -314,7 +308,6 @@ export class SceneShapeGroup extends THREE.Object3D {
         if (entry === undefined) {
           entry = { shape: child, matrix: new THREE.Matrix4(), visible: shown };
           this.#entries.set(child, entry);
-          child.stale = true;
         }
         entry.matrix.multiplyMatrices(placement, child.matrix);
         entry.visible = shown;
@@ -393,16 +386,21 @@ export class SceneSvg<Drawn extends SceneShape = SceneShape> extends SceneShapeG
     });
   }
 
-  override copy(source: this): this {
-    // The shapes are the document's own, made with the drawing; only what changed since is copied.
+  override copy(source: this, recursive = true): this {
     super.copy(source, false);
-    for (const [index, shape] of this.shapes.entries()) shape.copy(source.shapes[index]!, false);
+    if (!recursive) return this;
+    // The shapes are the document's own, made with the drawing: what changed since is copied, and which are still
+    // there, in what order and among which other objects, is the source's.
+    const own = new Map(source.shapes.map((shape, index) => [shape as THREE.Object3D, this.shapes[index]!]));
+    this.remove(...this.shapes);
+    for (const [shape, copy] of own) copy.copy(shape as Drawn);
+    for (const child of source.contents) this.add(own.get(child) ?? child.clone());
     return this;
   }
 
-  override clone(): this {
+  override clone(recursive?: boolean): this {
     const Drawing = this.constructor as new (source: SvgDocument, options: SvgOptions) => this;
-    return new Drawing(this.document, this.#options).copy(this);
+    return new Drawing(this.document, this.#options).copy(this, recursive);
   }
 
   /** The shapes of the element, or of the whole group, with this `id`. */

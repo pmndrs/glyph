@@ -167,6 +167,53 @@ export async function createThreeRenderer(
     lamp.add(facing, sun);
     const shade = capture(lamp)[middle]!;
     results['a lit shape faces its light'] = Math.abs(shade - 128) <= 2;
+    facing.scale.x = -9;
+    facing.position.x = 180;
+    const mirrored = capture(lamp)[middle]!;
+    facing.scale.x = 9;
+    facing.position.x = 0;
+    facing.rotation.y = Math.PI;
+    facing.position.x = 180;
+    const behind = capture(lamp)[middle]!;
+    results['a mirrored and a turned shape are lit as a plane is'] = mirrored === shade && behind === shade;
+
+    // 256 red shapes under a green one, which is in the next draw: depth sorting must keep them in order.
+    const stacked = new ShapeGroup();
+    for (let index = 0; index <= 256; index += 1) {
+      const shape = new Shape({ path: square, fill: index === 256 ? 0x00ff00 : 0xff0000 });
+      shape.scale.setScalar(6);
+      shape.position.set(index === 256 ? -60 : (index % 16) * 8 - 60, index === 256 ? 60 : 60 - (index >> 4) * 8, 0);
+      stacked.add(shape);
+    }
+    results['a tilted group keeps its order from draw to draw'] = [-0.6, 0.6].every((tilt) => {
+      stacked.rotation.x = tilt;
+      const pixels = capture(stacked, perspective());
+      const center = (SIZE / 2) * (SIZE + 1) * 4;
+      return pixels[center] === 0 && pixels[center + 1] === 255;
+    });
+
+    const target = new THREE.RenderTarget(SIZE / 2, SIZE / 2);
+    const rule = new Shape({
+      path: path('M0 90H180'),
+      fill: null,
+      stroke: 0xffffff,
+      strokeWidth: 10,
+      strokeUnits: 'pixel',
+    });
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0);
+    scene.add(rule);
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera());
+    const column = await renderer.readRenderTargetPixelsAsync(target, SIZE / 4, 0, 1, SIZE / 2);
+    renderer.setRenderTarget(null);
+    target.dispose();
+    // WebGPU pads each row of what it reads to 256 bytes.
+    const row = column.length >= (SIZE / 2 - 1) * 256 ? 256 : 4;
+    let ink = 0;
+    for (let y = 0; y < SIZE / 2; y += 1) ink += column[y * row]! / 255;
+    if (Math.abs(ink - 10) > 0.1) console.info('a line 10 pixels wide in a render target has ink', ink);
+    results['a line of pixels is as wide in a render target'] = Math.abs(ink - 10) <= 0.1;
 
     await shadows(results);
     return results;

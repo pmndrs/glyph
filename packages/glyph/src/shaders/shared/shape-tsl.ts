@@ -19,7 +19,7 @@ export interface TslShapeResources {
   /** `rgba32float` shape states, `SHAPE_STATE_TEXELS` per shape; a node when each draw has states of its own. */
   readonly states: DataTexture | TextureNode;
   readonly statesWidth: number;
-  /** Drawing-buffer size in device pixels. */
+  /** The size in device pixels of the viewport drawn into. */
   readonly viewport: Node<'vec2'>;
 }
 
@@ -34,7 +34,7 @@ export interface TslShapeInstance {
 export interface TslShapeShaderOutput {
   /** The placed, dilated corner in the draw's own space. */
   readonly position: Node<'vec3'>;
-  /** The shape's facing direction in view space, for a lit material's `normalNode`. */
+  /** The shape's normal in view space, toward the viewer on both sides, for a lit material's `normalNode`. */
   readonly normalView: Node<'vec3'>;
   /** The point in path units, x right and y down. */
   readonly pathCoordinate: Node<'vec2'>;
@@ -149,7 +149,8 @@ export function shapeNodes(
   ).negate();
   return {
     position,
-    normalView: TSL.normalize(TSL.varying(TSL.transformNormalToView(normal))) as Node<'vec3'>,
+    // Three uses a material's `normalNode` as it is given, so the side it is seen from is taken into account here.
+    normalView: TSL.negateOnBackSide(TSL.normalize(TSL.varying(TSL.transformNormalToView(normal))) as Node<'vec3'>),
     pathCoordinate,
     coverage,
     color: paint.rgb,

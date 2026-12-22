@@ -12,8 +12,10 @@ import { objectShadowFlags, setDrawShadowFlags } from './shadow-flags.js';
 /** Shapes one draw holds at most: enough to batch well, few enough that a draw's bound still culls. */
 const CHUNK_SHAPES = 256;
 const STATE_WORDS = SHAPE_STATE_TEXELS * 4;
-/** State texels per line: 32 shapes. */
-const STATES_WIDTH = SHAPE_STATE_TEXELS * 32;
+/** Shapes on one line of a draw's states. */
+const LINE_SHAPES = 32;
+/** State texels per line. */
+const STATES_WIDTH = SHAPE_STATE_TEXELS * LINE_SHAPES;
 
 /** Builds the nodes that draw a batch's shapes: the TSL shader, or the TypeGPU one. */
 export type ShapeShader = (instance: TslShapeInstance, resources: TslShapeResources) => TslShapeShaderOutput;
@@ -35,6 +37,8 @@ export class ShapeBatch {
   readonly object: THREE.Object3D = new THREE.Object3D();
   readonly #chunks: ShapeChunk[] = [];
   readonly #shader: ShapeShader;
+  /** What Three sorts every draw of the batch by; see {@link ShapeDraw}. */
+  readonly #sphere = new THREE.Sphere();
   #layout = -1;
 
   constructor(shader: ShapeShader) {
@@ -49,13 +53,23 @@ export class ShapeBatch {
 
   /**
    * Brings the draws up to date with `shapes`, listed back to front. Entries are owned by the caller and must keep
-   * their identity while the shape stays.
+   * their identity while the shape stays. `owner` is the object the batch draws for: its `renderOrder` places the whole
+   * batch among the other objects of the scene.
    */
-  update(shapes: readonly PlacedShape[]): void {
+  update(shapes: readonly PlacedShape[], owner: THREE.Object3D): void {
     const kept = this.#layout === atlas.layout ? this.#unchanged(shapes) : 0;
     this.#layout = atlas.layout;
     if (kept < this.#chunks.length || (this.#chunks.at(-1)?.end ?? 0) < shapes.length) this.#split(shapes, kept);
-    for (const chunk of this.#chunks) chunk.write(shapes);
+    let moved = false;
+    for (const chunk of this.#chunks) {
+      if (chunk.write(shapes)) moved = true;
+      chunk.mesh.renderOrder = owner.renderOrder;
+      chunk.mesh.frustumCulled &&= owner.frustumCulled;
+    }
+    if (!moved) return;
+    batchBounds.makeEmpty();
+    for (const { mesh } of this.#chunks) batchBounds.union(mesh.geometry.boundingBox!);
+    batchBounds.getBoundingSphere(this.#sphere);
   }
 
   /** How many leading draws are still what splitting the shapes now would give. */
@@ -77,16 +91,16 @@ export class ShapeBatch {
     let index = kept;
     let start = kept === 0 ? 0 : this.#chunks[kept - 1]!.end;
     while (start < shapes.length) {
-      const { material } = shapes[start]!.shape;
+      const first = shapes[start]!.shape;
       let end = start + 1;
-      while (end < shapes.length && end - start < CHUNK_SHAPES && shapes[end]!.shape.material === material) end += 1;
+      while (end < shapes.length && end - start < CHUNK_SHAPES && drawnAlike(shapes[end]!.shape, first)) end += 1;
       let chunk = this.#chunks[index];
       if (chunk === undefined) {
-        chunk = new ShapeChunk(this.#shader);
+        chunk = new ShapeChunk(this.#shader, this.#sphere);
         this.#chunks.push(chunk);
         this.object.add(chunk.mesh);
       }
-      chunk.assign(shapes, start, end, material);
+      chunk.assign(shapes, start, end);
       start = end;
       index += 1;
     }
@@ -96,14 +110,28 @@ export class ShapeBatch {
   }
 }
 
-/** A draw's mesh, which the material it shares with other draws reads its states from. */
+const batchBounds = new THREE.Box3();
+
+/** Whether one draw can hold both shapes. */
+function drawnAlike(left: SceneShape, right: SceneShape): boolean {
+  return left.properties.material === right.properties.material && left.layers.mask === right.layers.mask;
+}
+
+/**
+ * A draw's mesh, which the material it shares with other draws reads its states from.
+ *
+ * Three sorts transparent meshes by the depth of their geometry's sphere, and meshes of one depth by their age. The
+ * draws of a batch share that sphere, so they stay in order from every side, and each is culled by a sphere of its own.
+ */
 class ShapeDraw extends THREE.Mesh<
   THREE.InstancedBufferGeometry,
   THREE.NodeMaterial,
   THREE.Object3DEventMap & { dispose: object }
 > {
+  readonly boundingSphere: THREE.Sphere = new THREE.Sphere();
+
   constructor(
-    readonly states: THREE.DataTexture,
+    public states: THREE.DataTexture,
     geometry: THREE.InstancedBufferGeometry,
     material: THREE.NodeMaterial,
   ) {
@@ -111,30 +139,43 @@ class ShapeDraw extends THREE.Mesh<
   }
 }
 
-/** One draw: consecutive shapes of one material. */
+/** What a draw last wrote for one of its shapes. A shape may be written by several draws in turn, so each remembers. */
+class Slot {
+  revision = -1;
+  outlines = -1;
+  visible = false;
+  casts = false;
+  readonly matrix = new THREE.Matrix4();
+  readonly box = new THREE.Box3();
+}
+
+function statesTexture(states: Float32Array<ArrayBuffer>): THREE.DataTexture {
+  return gridTexture(states, Math.min(STATES_WIDTH, states.length / 4), THREE.RGBAFormat, THREE.FloatType);
+}
+
+/** One draw: consecutive shapes of one material on the same layers. */
 class ShapeChunk {
   readonly mesh: ShapeDraw;
   start = 0;
   end = 0;
   readonly #shapes: SceneShape[] = [];
-  readonly #states = new Float32Array(CHUNK_SHAPES * STATE_WORDS);
-  readonly #texture: THREE.DataTexture;
-  readonly #matrices = Array.from({ length: CHUNK_SHAPES }, () => new THREE.Matrix4());
-  readonly #boxes = Array.from({ length: CHUNK_SHAPES }, () => new THREE.Box3());
-  #material: ShapeMaterial | undefined | null = null;
+  readonly #slots: Slot[] = [];
+  #states: Float32Array<ArrayBuffer>;
+  #material: ShapeMaterial | undefined;
+  #layers = 0;
   #instances = new Uint32Array(0);
   readonly #shader: ShapeShader;
   #fresh = true;
 
-  constructor(shader: ShapeShader) {
+  constructor(shader: ShapeShader, sphere: THREE.Sphere) {
     this.#shader = shader;
-    this.#texture = gridTexture(this.#states, STATES_WIDTH, THREE.RGBAFormat, THREE.FloatType);
+    this.#states = new Float32Array(STATE_WORDS);
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 0], 3));
     geometry.setIndex([0, 1, 2, 2, 1, 3]);
-    geometry.boundingSphere = new THREE.Sphere();
+    geometry.boundingSphere = sphere;
     geometry.boundingBox = new THREE.Box3();
-    this.mesh = new ShapeDraw(this.#texture, geometry, materialOf(undefined, shader));
+    this.mesh = new ShapeDraw(statesTexture(this.#states), geometry, materialOf(undefined, shader));
     this.mesh.name = '@pmndrs/glyph:shape-draw';
     this.mesh.matrixAutoUpdate = false;
     // Picking goes through each Shape, which knows its outline.
@@ -146,30 +187,49 @@ class ShapeChunk {
     if (this.end > shapes.length) return false;
     for (let index = this.start; index < this.end; index += 1) {
       const { shape } = shapes[index]!;
-      if (shape !== this.#shapes[index - this.start] || shape.material !== this.#material) return false;
+      if (shape !== this.#shapes[index - this.start] || !this.#draws(shape)) return false;
     }
     return true;
   }
 
   accepts(shape: SceneShape): boolean {
-    return this.end - this.start < CHUNK_SHAPES && shape.material === this.#material;
+    return this.end - this.start < CHUNK_SHAPES && this.#draws(shape);
   }
 
-  assign(shapes: readonly PlacedShape[], start: number, end: number, material: ShapeMaterial | undefined): void {
+  #draws(shape: SceneShape): boolean {
+    return shape.properties.material === this.#material && shape.layers.mask === this.#layers;
+  }
+
+  assign(shapes: readonly PlacedShape[], start: number, end: number): void {
+    const { layers, properties } = shapes[start]!.shape;
+    const { material } = properties;
     this.start = start;
     this.end = end;
+    this.#reserve(end - start);
     this.#shapes.length = 0;
     for (let index = start; index < end; index += 1) this.#shapes.push(shapes[index]!.shape);
     this.#listInstances();
     this.mesh.material = materialOf(material, this.#shader);
     this.#material = material;
+    this.mesh.layers.mask = this.#layers = layers.mask;
     this.#fresh = true;
+  }
+
+  /** Makes room for the states of `count` shapes: one, or whole lines. */
+  #reserve(count: number): void {
+    while (this.#slots.length < count) this.#slots.push(new Slot());
+    if (count * STATE_WORDS <= this.#states.length) return;
+    const lines = Math.ceil(Math.min(CHUNK_SHAPES, (this.#states.length / STATE_WORDS) * 2, count * 2) / LINE_SHAPES);
+    this.#states = new Float32Array(Math.max(lines, Math.ceil(count / LINE_SHAPES)) * LINE_SHAPES * STATE_WORDS);
+    // A texture cannot change size in place.
+    this.mesh.states.dispose();
+    this.mesh.states = statesTexture(this.#states);
   }
 
   #listInstances(): void {
     const instances: number[] = [];
     for (const [index, shape] of this.#shapes.entries()) {
-      shape.stale = false;
+      this.#slots[index]!.outlines = shape.outlines;
       for (const part of shape.parts) {
         const records = atlas.records(shape.path, part);
         if (records === undefined) continue;
@@ -198,45 +258,43 @@ class ShapeChunk {
     this.mesh.visible = instances.length > 0;
   }
 
-  /** Writes the states that changed and, when any did, the draw's bound and flags. */
-  write(shapes: readonly PlacedShape[]): void {
-    if (this.#shapes.some((shape) => shape.stale)) this.#listInstances();
+  /** Writes the draw's flags and the states that changed; answers whether any did, and its bound with it. */
+  write(shapes: readonly PlacedShape[]): boolean {
+    if (this.#shapes.some((shape, index) => shape.outlines !== this.#slots[index]!.outlines)) this.#listInstances();
     let changed = this.#fresh;
     let flags = 0;
+    let culled = this.#material?.frustumCulled ?? true;
     for (let index = this.start; index < this.end; index += 1) {
       const { shape, matrix, visible } = shapes[index]!;
-      const slot = index - this.start;
+      const offset = index - this.start;
+      const slot = this.#slots[offset]!;
+      const casts = shape.castShadow;
       flags |= visible ? objectShadowFlags(shape) : 0;
-      const last = this.#matrices[slot]!;
-      if (!this.#fresh && !shape.takeChange(visible) && last.equals(matrix)) continue;
-      last.copy(matrix);
-      shape.takeChange(visible);
-      shape.writeState(this.#states, slot * STATE_WORDS, matrix, visible);
-      if (visible) shape.inkBounds(this.#boxes[slot]!).applyMatrix4(matrix);
-      else this.#boxes[slot]!.makeEmpty();
+      culled &&= shape.frustumCulled && !shape.screenWidth;
+      const same =
+        slot.revision === shape.revision &&
+        slot.visible === visible &&
+        slot.casts === casts &&
+        slot.matrix.equals(matrix);
+      if (same && !this.#fresh) continue;
+      slot.revision = shape.revision;
+      slot.visible = visible;
+      slot.casts = casts;
+      slot.matrix.copy(matrix);
+      shape.writeState(this.#states, offset * STATE_WORDS, matrix, visible);
+      if (visible) shape.inkBounds(slot.box).applyMatrix4(matrix);
+      else slot.box.makeEmpty();
       changed = true;
     }
     setDrawShadowFlags(this.mesh, flags);
-    if (!changed) return;
-    this.#fresh = false;
-    this.#texture.needsUpdate = true;
-    const { geometry } = this.mesh;
-    const bounds = geometry.boundingBox!.makeEmpty();
-    let culled = true;
-    let order = 0;
-    for (let index = this.start; index < this.end; index += 1) {
-      bounds.union(this.#boxes[index - this.start]!);
-      const { shape } = shapes[index]!;
-      culled &&= shape.frustumCulled && !shape.screenWidth;
-      order = index === this.start ? shape.renderOrder : order;
-    }
-    bounds.getBoundingSphere(geometry.boundingSphere!);
-    if (this.#material !== undefined && this.#material !== null) {
-      geometry.boundingSphere!.radius += this.#material.boundsPadding;
-      culled &&= this.#material.frustumCulled;
-    }
     this.mesh.frustumCulled = culled;
-    this.mesh.renderOrder = order;
+    if (!changed) return false;
+    this.#fresh = false;
+    this.mesh.states.needsUpdate = true;
+    const bounds = this.mesh.geometry.boundingBox!.makeEmpty();
+    for (let offset = 0; offset < this.end - this.start; offset += 1) bounds.union(this.#slots[offset]!.box);
+    bounds.getBoundingSphere(this.mesh.boundingSphere).radius += this.#material?.boundsPadding ?? 0;
+    return true;
   }
 
   dispose(): void {
@@ -244,7 +302,7 @@ class ShapeChunk {
     // The material outlives the draw, so Three is told to let go of the draw itself.
     this.mesh.dispatchEvent({ type: 'dispose' });
     this.mesh.geometry.dispose();
-    this.#texture.dispose();
+    this.mesh.states.dispose();
   }
 }
 
@@ -337,18 +395,21 @@ function materialOf(definition: ShapeMaterial | undefined, shader: ShapeShader):
 let noStates: THREE.DataTexture | undefined;
 
 function createMaterial(material: ShapeMaterial | undefined, shapeShader: ShapeShader): THREE.NodeMaterial {
-  noStates ??= gridTexture(new Float32Array(STATES_WIDTH * 4), STATES_WIDTH, THREE.RGBAFormat, THREE.FloatType);
+  noStates ??= statesTexture(new Float32Array(STATE_WORDS));
   const states = TSL.texture(noStates);
   states.onObjectUpdate(({ object }) => {
     if (object instanceof ShapeDraw) states.value = object.states;
   });
   const instance = TSL.attribute('shapeInstance', 'uvec2') as unknown as THREE.Node<'uvec2'>;
-  const viewport = TSL.uniform(new THREE.Vector2(1, 1)).onRenderUpdate(({ renderer }, self) =>
-    renderer?.getDrawingBufferSize(self.value),
-  );
   const shader = shapeShader(
     { record: instance.x, shape: instance.y },
-    { ...atlasTextures(), atlasWidth: SHAPE_ATLAS_WIDTH, states, statesWidth: STATES_WIDTH, viewport },
+    {
+      ...atlasTextures(),
+      atlasWidth: SHAPE_ATLAS_WIDTH,
+      states,
+      statesWidth: STATES_WIDTH,
+      viewport: TSL.viewportSize,
+    },
   );
   const createDefaultMaterial = () => {
     const created = new THREE.MeshBasicNodeMaterial({

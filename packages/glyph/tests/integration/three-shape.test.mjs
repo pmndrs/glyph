@@ -276,3 +276,116 @@ test('disposing leaves the scene as it is, so a scene may be disposed while it i
   assert.equal(second.parent, group);
   assert.equal(draws(scene).length, 0);
 });
+
+test('every draw of a group is at one depth for the renderer, and each is culled by its own box', () => {
+  const group = groupOf(600);
+  const found = draws(group);
+  assert.equal(found.length, 3);
+  // Three sorts transparent draws by their geometry's sphere, and by id where that is equal.
+  assert.equal(new Set(found.map((draw) => draw.geometry.boundingSphere)).size, 1);
+  const centers = found.map((draw) => draw.boundingSphere.center.x);
+  assert.ok(centers[0] < centers[1] && centers[1] < centers[2]);
+  group.dispose();
+});
+
+test('a render order given later places a lone shape and a whole group', () => {
+  const lone = new Shape({ path: square });
+  lone.updateMatrixWorld();
+  lone.renderOrder = 5;
+  lone.frustumCulled = false;
+  lone.updateMatrixWorld();
+  assert.deepEqual([draws(lone)[0].renderOrder, draws(lone)[0].frustumCulled], [5, false]);
+  const group = groupOf(300);
+  group.renderOrder = 7;
+  group.updateMatrixWorld();
+  assert.deepEqual(
+    draws(group).map(({ renderOrder }) => renderOrder),
+    [7, 7],
+  );
+  lone.dispose();
+  group.dispose();
+});
+
+test('a camera sees the layers a shape is in', () => {
+  const group = groupOf(4, (index) => ({ strokeWidth: index }));
+  const shapes = group.children.filter((child) => child instanceof Shape);
+  shapes[2].layers.set(1);
+  group.updateMatrixWorld();
+  assert.deepEqual(
+    draws(group).map(({ layers }) => layers.mask),
+    [1, 2, 1],
+  );
+  group.dispose();
+});
+
+test('a shape that changes groups and changes itself on the way is written where it goes', () => {
+  const first = groupOf(1);
+  const second = groupOf(1);
+  const shape = first.children.find((child) => child instanceof Shape);
+  second.add(shape);
+  second.updateMatrixWorld();
+  shape.set({ fill: '#f00' });
+  shape.position.x = 40;
+  second.updateMatrixWorld();
+  first.add(shape);
+  first.updateMatrixWorld();
+  const [draw] = draws(first);
+  assert.ok(draw.boundingSphere.center.x > 40);
+  first.dispose();
+  second.dispose();
+});
+
+test('a group grows past the shapes it began with, a texture at a time', () => {
+  const group = groupOf(1);
+  const states = () => draws(group)[0].states.image;
+  const before = states().height * states().width;
+  for (let index = 1; index < 100; index += 1) {
+    const shape = new Shape({ path: square });
+    shape.position.x = index * 20;
+    group.add(shape);
+  }
+  group.updateMatrixWorld();
+  assert.equal(instances(draws(group)[0]), 100);
+  assert.ok(states().height * states().width > before);
+  group.dispose();
+});
+
+test('shapes under a disposed group draw by themselves', () => {
+  const group = groupOf(1);
+  const shape = group.children.find((child) => child instanceof Shape);
+  group.dispose();
+  const late = new Shape({ path: square });
+  group.add(late);
+  late.updateMatrixWorld();
+  assert.equal(draws(late).length, 1);
+  shape.dispose();
+  late.dispose();
+});
+
+test('copies keep their class, what was added to a drawing and what was taken from it', () => {
+  class Named extends Shape {}
+  assert.ok(new Named({ path: square }).clone() instanceof Named);
+  const drawing = new Svg('<svg><rect id="a" width="1" height="1"/><rect id="b" width="1" height="1"/></svg>');
+  drawing.byId('a')[0].removeFromParent();
+  drawing.add(new THREE.Group());
+  const copy = drawing.clone();
+  assert.equal(copy.children.length, drawing.children.length);
+  assert.equal(copy.children.filter((child) => child instanceof Shape).length, 1);
+});
+
+test('a scene is taken down as Three users do, materials and all', () => {
+  const scene = new THREE.Scene();
+  scene.add(groupOf(2, () => ({ material: defineShapeMaterial(() => new THREE.MeshBasicNodeMaterial()) })));
+  scene.updateMatrixWorld();
+  assert.doesNotThrow(() =>
+    scene.traverse((object) => {
+      object.geometry?.dispose();
+      object.material?.dispose();
+    }),
+  );
+});
+
+test('a misspelled or unknown value throws', () => {
+  assert.throws(() => new Shape({ path: square, strokeCap: 'rounded' }), GlyphInputError);
+  assert.throws(() => new Shape({ path: square, strokewidth: 2 }), GlyphInputError);
+});
