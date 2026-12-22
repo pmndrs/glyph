@@ -1,7 +1,6 @@
 import type { BaseMaterial3D, ShaderBit } from '@pixi/3d';
 
 import { snapGlsl, snapWgsl } from '../generated/shaders.js';
-import { leveledBit } from './bit-level.js';
 
 /** The material field the snap bits read the renderer's pixel ratio from. */
 const PIXEL_RATIO_FIELD = 'glyphPixelRatio';
@@ -13,7 +12,8 @@ const PIXEL_RATIO_FIELD = 'glyphPixelRatio';
  * (`camera.uFrameSize`), so the physical grid is that size times the renderer's resolution, which the material holds as
  * `glyphPixelRatio` (see {@link setGlyphPixelRatio}), rounded to the whole pixel count of the viewport.
  */
-export const glyphPixelSnapBit: ShaderBit = leveledBit('shape', {
+export const glyphPixelSnapBit: ShaderBit = {
+  level: 'shape',
   name: 'pmndrsGlyphPixelSnap',
   bindings: { material: { [PIXEL_RATIO_FIELD]: 'f32' } },
   gpu: {
@@ -44,7 +44,7 @@ export const glyphPixelSnapBit: ShaderBit = leveledBit('shape', {
 `,
     },
   },
-});
+};
 
 /**
  * A pixel-snapped text's decoration corner: inline as a snapped glyph corner, block from its line's snapped baseline
@@ -52,7 +52,8 @@ export const glyphPixelSnapBit: ShaderBit = leveledBit('shape', {
  * keeps one whole-pixel distance from the text's snapped glyphs. `aGlyphDecorationSnap` holds the rectangle's top,
  * bottom and baseline in paragraph space (+Y down) and 1 for a bottom corner.
  */
-export const glyphDecorationPixelSnapBit: ShaderBit = leveledBit('shape', {
+export const glyphDecorationPixelSnapBit: ShaderBit = {
+  level: 'shape',
   name: 'pmndrsGlyphDecorationPixelSnap',
   attributes: { aGlyphDecorationSnap: 'float32x4' },
   bindings: { material: { [PIXEL_RATIO_FIELD]: 'f32' } },
@@ -92,7 +93,7 @@ export const glyphDecorationPixelSnapBit: ShaderBit = leveledBit('shape', {
 `,
     },
   },
-});
+};
 
 /** The renderer resolution snapped materials hold; 1 until a renderer with Glyph's PixiJS system first renders. */
 let pixelRatio = 1;

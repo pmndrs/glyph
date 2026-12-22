@@ -1,10 +1,15 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { msdfFragmentGlsl, msdfGlsl, msdfWgsl } from './generated/shaders.js';
-import { leveledBit } from './internal/bit-level.js';
 
-/** Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math. */
-export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
+/** Pixi-owned attributes, constants, and texture access around Glyph's generated TypeGPU MTSDF math.
+ *
+ * It places vertices, so it is needed at `level: 'shape'`: a pass that declares a level (outline and wireframe at
+ * `'shape'`, shadow at `'cutout'`) draws only the bits at or under it, and a bit with no level counts as `'color'`, which
+ * would leave every glyph as the unplaced unit quad there.
+ */
+export const glyphMsdfBit: ShaderBit = {
+  level: 'shape',
   name: 'pmndrsGlyphMsdfTypeGpu',
   attributes: {
     aGlyphRect: 'float32x4',
@@ -116,4 +121,4 @@ export const glyphMsdfBit: ShaderBit = leveledBit('shape', {
 `,
     },
   },
-});
+};

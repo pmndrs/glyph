@@ -1,7 +1,6 @@
 import type { ShaderBit } from '@pixi/3d';
 
 import { slugFragmentGlsl, slugGlsl, slugWgsl } from './generated/shaders.js';
-import { leveledBit } from './internal/bit-level.js';
 import type { Pixi3DSlugResource } from './internal/resource.js';
 
 export interface GlyphSlugBits {
@@ -45,7 +44,8 @@ vec4 sampleGlyphSlugBandCurvesDirect(vec2 uv);
   // Dilation widens each quad by half a pixel of the camera's image. PixiJS 3D 0.2 gives a material that image's size
   // in logical pixels only (`uFrameSize`), per camera and pass; a logical pixel is never smaller than a physical one
   // at a resolution of 1 or more, so the quad covers at least the fringe and coverage, computed per fragment, is the same.
-  const setup = leveledBit('shape', {
+  const setup: ShaderBit = {
+    level: 'shape',
     name: `pmndrsGlyphSlugTypeGpu:setup:${key}`,
     attributes: {
       aGlyphRect: 'float32x4',
@@ -133,9 +133,10 @@ float glyphSlugCoverageAt(
 `,
       },
     },
-  });
+  };
 
-  const coverage = leveledBit('cutout', {
+  const coverage: ShaderBit = {
+    level: 'cutout',
     name: 'pmndrsGlyphSlugTypeGpu:coverage',
     gpu: {
       fragment: {
@@ -163,7 +164,7 @@ float glyphSlugCoverageAt(
 `,
       },
     },
-  });
+  };
 
   const bits = Object.freeze({ setup, coverage });
   cachedBits.set(key, bits);
