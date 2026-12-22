@@ -1010,11 +1010,182 @@ async function start(): Promise<Pixi3DParityProof> {
     return { facts, failures };
   }
 
+  /** The scenes the multi-Application and device-loss checks draw: each format, plain and decorated, all flat. */
+  const restoredScenes = [
+    'bitmap-labels',
+    'msdf-effects',
+    'slug-sizes',
+    'bitmap-decorated',
+    'msdf-decorated',
+    'slug-decorated',
+  ] as const;
+
+  /** Mounts every item of a scene in `sheet` through `handle`, with the page's unlit material. */
+  const mountItems = (scene: Scene, sheet: Container3D, handle = scene.nearest === true ? pixiNearest : pixiHandle) =>
+    scene.items.map((item) => {
+      const text = handle.createText({ ...textOptions(scene, item), material: unlit } as Parameters<
+        typeof handle.createText
+      >[0]);
+      text.position.set(item.x, -item.y, 0);
+      sheet.addChild(text);
+      return text;
+    });
+
+  /** Draws one frame of `application` and reads its canvas back in the same task. */
+  const frameOf = (application: Application): Uint8Array => {
+    application.render();
+    const surface = new OffscreenCanvas(WIDTH, HEIGHT);
+    const context = surface.getContext('2d', { colorSpace: 'srgb' })!;
+    context.drawImage(application.canvas, 0, 0);
+    return new Uint8Array(context.getImageData(0, 0, WIDTH, HEIGHT).data.buffer);
+  };
+
+  /**
+   * A second `Application` on the page, created before and after this page's draws text, and destroyed while this
+   * page's keeps drawing. Every frame of either must equal this page's frame of the scene alone.
+   *
+   * The second Application's texts come from their own handles. `@pixi/3d` 0.2.1 breaks an Application's next render
+   * after another Application that drew one of its materials is destroyed (WebGL2 throws, WebGPU binds a destroyed
+   * buffer), and texts of one handle share materials, so texts of one handle in two Applications meet that.
+   */
+  async function applicationsCheck(): Promise<Pixi3DParityCheck> {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const second = async (): Promise<{ application: Application; view: View3D }> => {
+      const application = new Application();
+      await application.init({
+        canvas: document.createElement('canvas'),
+        width: WIDTH,
+        height: HEIGHT,
+        preference: backend,
+        antialias: false,
+        resolution: 1,
+        autoStart: false,
+        background: 0x000000,
+        preserveDrawingBuffer: true,
+      });
+      const secondView = new View3D({ width: WIDTH, height: HEIGHT, background: 0x000000, toneMapping: 'none' });
+      secondView.camera.useOrthographic(WIDTH / 2, 0.1, 10);
+      secondView.camera.position.set(WIDTH / 2, -HEIGHT / 2, 1);
+      application.stage.addChild(secondView);
+      return { application, view: secondView };
+    };
+    for (const name of restoredScenes) {
+      const scene = scenes[name]!;
+      for (const order of ['second created after', 'second created before'] as const) {
+        const { root, sheet } = pixiPage(scene);
+        const handle = glyph.handle(
+          `pixi3d-parity:second:${name}:${order}`,
+          definePixi3DConfig(scene.nearest === true ? { bitmapFilter: 'nearest' } : {}),
+        );
+        let texts: Pixi3DText[] = [];
+        let other: { application: Application; view: View3D } | undefined;
+        let otherTexts: Pixi3DText[] = [];
+        try {
+          if (order === 'second created before') other = await second();
+          texts = mountItems(scene, sheet);
+          const reference = pixiFrame();
+          other ??= await second();
+          otherTexts = mountItems(scene, other.view.root, handle);
+          const otherFirst = frameOf(other.application);
+          const pageWithOther = pixiFrame();
+          const otherNext = frameOf(other.application);
+          for (const text of otherTexts) text.dispose();
+          otherTexts = [];
+          other.application.destroy(undefined, { children: true });
+          other = undefined;
+          const pageAfterDestroy = pixiFrame();
+          const counts = [otherFirst, otherNext, pageWithOther, pageAfterDestroy].map((frame) =>
+            differingPixels(reference, frame),
+          );
+          const lit = litPixels(reference);
+          facts.push(
+            `${name}, ${order}: ${String(lit)} lit px; differing from this page alone: the second's first frame ${String(counts[0])}, its next ${String(counts[1])}, this page beside it ${String(counts[2])}, this page after it is destroyed ${String(counts[3])}`,
+          );
+          if (lit < 1000) failures.push(`${name}: only ${String(lit)} pixels lit`);
+          if (counts.some((count) => count !== 0))
+            failures.push(`${name}, ${order}: a frame differs (${counts.join(', ')})`);
+        } finally {
+          for (const text of [...texts, ...otherTexts]) text.dispose();
+          other?.application.destroy(undefined, { children: true });
+          handle.dispose();
+          root.destroy({ children: true });
+        }
+      }
+    }
+    return { facts, failures };
+  }
+
+  /**
+   * A lost WebGL2 context or WebGPU device, which PixiJS restores and `@pixi/3d` 0.2.1 draws again after: the first
+   * frame once the renderer has its new device must equal the frame before the loss. Glyph's buffers and textures all
+   * keep their data on the CPU, which PixiJS uploads again. Run last: every GPU object of the page is new afterwards.
+   */
+  async function contextCheck(): Promise<Pixi3DParityCheck> {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const loseAndRestore = async (): Promise<void> => {
+      const restored = new Promise<void>((resolve) => {
+        const listener = {
+          contextChange: () => {
+            app.renderer.runners.contextChange.remove(listener);
+            resolve();
+          },
+        };
+        app.renderer.runners.contextChange.add(listener);
+      });
+      const pixiRenderer = app.renderer as unknown as {
+        context?: { forceContextLoss(): void };
+        gpu?: { device: GPUDevice };
+      };
+      if (backend === 'webgl') pixiRenderer.context!.forceContextLoss();
+      else pixiRenderer.gpu!.device.destroy();
+      await restored;
+    };
+    const mounted = restoredScenes.map((name) => {
+      const scene = scenes[name]!;
+      if (scene.perspective === true) throw new Error(`${name} is not flat`);
+      const page = pixiPage(scene);
+      return { name, page, texts: mountItems(scene, page.sheet) };
+    });
+    const show = (index: number): void => {
+      for (const [other, entry] of mounted.entries()) entry.page.root.visible = other === index;
+    };
+    try {
+      const before = mounted.map((_, index) => {
+        show(index);
+        return pixiFrame();
+      });
+      show(0);
+      await loseAndRestore();
+      for (const [index, entry] of mounted.entries()) {
+        show(index);
+        const counts = [pixiFrame(), pixiFrame()].map((frame) => differingPixels(before[index]!, frame));
+        const lit = litPixels(before[index]!);
+        facts.push(
+          `${entry.name}: ${String(lit)} lit px before the loss; after it ${String(counts[0])} differ in the first frame, ${String(counts[1])} in the next`,
+        );
+        if (lit < 1000) failures.push(`${entry.name}: only ${String(lit)} pixels lit`);
+        if (counts.some((count) => count !== 0))
+          failures.push(`${entry.name}: the restored frame differs (${counts.join(', ')})`);
+      }
+    } finally {
+      for (const { page, texts } of mounted) {
+        for (const text of texts) text.dispose();
+        page.root.destroy({ children: true });
+      }
+    }
+    return { facts, failures };
+  }
+
   const checks: Readonly<Record<string, () => Pixi3DParityCheck | Promise<Pixi3DParityCheck>>> = {
     culling: cullingCheck,
     lighting: lightingCheck,
     ordering: orderingCheck,
     resolution: resolutionCheck,
+    applications: applicationsCheck,
+    // Last: a restored device leaves every GPU object of the page new.
+    context: contextCheck,
   };
 
   return {
