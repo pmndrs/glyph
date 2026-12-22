@@ -69,10 +69,10 @@ export function recoverRuntimeShaper(shaper: RuntimeShaper): Promise<void> | und
   return shaper._recover();
 }
 
-/** @internal Tells the engine that the input which trapped it is withheld, so restarting for the next one is worth it. */
-export function acceptRuntimeShaperTrapRefusal(shaper: RuntimeShaper): void {
+/** @internal Tells the engine that what a preparation trapped on will not trap it again. */
+export function settleRuntimeShaperTrap(shaper: RuntimeShaper): void {
   if (!(shaper instanceof RuntimeShaperImpl)) throw new TypeError('runtime shaper was not created by this package');
-  shaper._trapRefused();
+  shaper._trapSettled();
 }
 
 export async function createRuntimeShaper(options: RuntimeShaperOptions = {}): Promise<RuntimeShaper> {
@@ -216,8 +216,8 @@ class RuntimeShaperImpl implements RuntimeShaper {
   }
 
   /** @internal */
-  _trapRefused(): void {
-    this.#module.trapRefused();
+  _trapSettled(): void {
+    this.#module.trapSettled();
   }
 
   /** @internal */

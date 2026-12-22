@@ -10,5 +10,5 @@ generated:
 copies had drifted. They now share `src/internal/react/`, which imports neither a renderer nor a React binding, so
 `/pixi3d/react` still pulls in no Three module. No public name changed.
 
-A React application that imports `Text` downloads 961 gzip bytes less, and one that imports only `useFont` 2,612 less.
+A React application that imports `Text` downloads 978 gzip bytes less, and one that imports only `useFont` 2,757 less.
 The whole `/pixi3d/react` entry grew by 83. The [package page](../packages/glyph.md) names the modules.

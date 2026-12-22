@@ -408,7 +408,13 @@ class ThreePublicRoot implements ThreeRoot {
  * from it unmounts the one and stops the other, so a render of these Scenes reports failures instead of throwing them. A
  * Scene stays marked: a root whose texts are hidden or gone still takes part in its canvas's renders.
  */
-export const frameworkScenes: WeakSet<object> = new WeakSet();
+const frameworkScenes = new WeakSet<object>();
+
+/** @internal Marks the Scene `object` is, or is in: a Scene nested in a canvas's own may be rendered by itself. */
+export function markFrameworkScene(object: THREE.Object3D): void {
+  const scene = nearestScene(object);
+  if (scene !== undefined) frameworkScenes.add(scene);
+}
 
 /** @internal Package-owned implementation behind one public Three root. */
 export class ThreeRootHost {

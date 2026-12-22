@@ -1,6 +1,6 @@
 // The react-three-fiber side of the two-step frame: the canvas prepares before it renders, an imperative
 // setter asks an on-demand canvas for a frame, and an in-canvas boundary contains an invalid prop.
-import { crossingsOf } from '../support/wasm-crossings.mjs';
+import { crossingsOf, trapNextCall } from '../support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -8,8 +8,11 @@ import test from 'node:test';
 import { createElement, Suspense, use } from 'react';
 import { create } from '@react-three/test-renderer/webgpu';
 import { glyph, GlyphInputError } from '@pmndrs/glyph';
+import { ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphErrorBoundary, GlyphProvider, Text as ReactText } from '@pmndrs/glyph/react';
 import { adapterFont } from '../support/adapter-behavior.mjs';
+import { reportsOf } from '../support/reported-failures.mjs';
+import { renderScene } from '../support/three-render.mjs';
 import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -189,3 +192,58 @@ async function crossingsOfAsync(operation) {
   await pending;
   return crossings;
 }
+
+test('React: two canvases of one root leave in the order they came and restore its callback', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('r3f:two-canvases', ThreeConfig);
+  const applicationCallback = () => undefined;
+  handle.onInvalidate = applicationCallback;
+  const mount = () =>
+    create(createElement(GlyphProvider, { handle }, createElement(ReactText, { font: adapter.face }, 'label')), {
+      frameloop: 'never',
+    });
+  try {
+    const canvases = [await mount(), await mount()];
+    for (const canvas of canvases) await canvas.unmount();
+    assert.equal(handle.onInvalidate, applicationCallback);
+  } finally {
+    handle.dispose();
+    adapter.dispose();
+  }
+});
+
+test('React: a Scene nested in the canvas reports its failures when it is rendered by itself', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('r3f:nested-scene', ThreeConfig);
+  let text;
+  let scene;
+  const canvas = await create(
+    createElement(
+      GlyphProvider,
+      { handle },
+      createElement(
+        'scene',
+        { ref: (value) => void (scene = value ?? scene) },
+        createElement(ReactText, { font: adapter.face, ref: (value) => void (text = value ?? text) }, 'label'),
+      ),
+    ),
+    { frameloop: 'never' },
+  );
+  try {
+    renderScene(scene);
+    text.text = 'changed';
+    trapNextCall(/engine_prepare_batch/);
+    assert.equal(
+      reportsOf(() => {
+        scene.updateMatrixWorld();
+        scene.onBeforeRender();
+        scene.onAfterRender();
+      }).length,
+      1,
+    );
+  } finally {
+    await canvas.unmount();
+    handle.dispose();
+    adapter.dispose();
+  }
+});

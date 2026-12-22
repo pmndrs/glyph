@@ -41,6 +41,7 @@ import { namedFontFaces } from './config/font-face-leases.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { joinFrameRequests } from './internal/frame-requests.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import type { Constraints, ParagraphLayout, PropertyList, TextFlow, TextStyle } from './text-properties.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
@@ -62,7 +63,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
-  frameworkScenes,
+  markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -618,13 +619,9 @@ function retainGlyphFrame(
   }
   let frame = frames.get(root);
   if (frame === undefined) {
-    const previous = root.onInvalidate;
-    const requestFrame = (): void => {
-      previous?.();
-      invalidate();
-    };
-    root.onInvalidate = requestFrame;
-    frameworkScenes.add(scene);
+    // One function for each canvas: they may share `invalidate`.
+    const leaveFrameRequests = joinFrameRequests(root, () => invalidate());
+    markFrameworkScene(scene);
     try {
       root.attach(scene);
     } catch {
@@ -634,7 +631,7 @@ function retainGlyphFrame(
     frame = {
       references: 0,
       release: () => {
-        if (root.onInvalidate === requestFrame) root.onInvalidate = previous;
+        leaveFrameRequests();
         owned.delete(root);
       },
     };
@@ -697,6 +694,7 @@ export const Text: TextComponent = defineComponent({
     const apply = (): void => {
       const object = instance.value;
       if (object === undefined || publication === undefined || desired === undefined) return;
+      markFrameworkScene(object);
       object.onLayout = observesLayout() ? reportLayout : undefined;
       // An invalid prop throws to `onErrorCaptured` and `app.config.errorHandler`; the text keeps its previous value.
       if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();

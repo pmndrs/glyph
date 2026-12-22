@@ -19,7 +19,8 @@ Whoever owns the frame loop decides how a failure found while rendering leaves i
   application calls `renderer.render()` or `draw()` and can catch it; Three throws from a render itself.
 - **React and Vue report.** Once a Glyph component has mounted a root in a React Three Fiber or Tres canvas, a render of
   that canvas's Scene reports the failure once with `reportError` (the window's `error` event), and drawing goes on. The
-  adapters mark the Scene (`frameworkScenes`) where they already join a root to it. The mark covers every root in that
+  adapters mark the Scene (`frameworkScenes`) where they already join a root to it, and a nested Scene a Text mounts in,
+  which `useFrame` may render by itself. The mark covers every root in that
   Scene, and stays: a root whose texts a Suspense boundary hides, or which has no text left, still takes part in the
   canvas's renders.
 - **PixiJS 3D reports** its automatic publication, as before.
@@ -43,4 +44,6 @@ Explicit `glyph.shape()` and `glyph.prepare()` calls, setters and reads throw to
 - `GlyphErrorBoundary` and `onErrorCaptured` do not receive these failures, as before.
 - A canvas in which no Glyph component ever mounted a root, only an imperative Three `Text` as a `<primitive>`, is
   unmarked, and its renders throw.
+- When the engine runs out of memory for two roots at once, which render finds the failure alternates, so it may be
+  thrown or reported again every other frame.
 - A Scene conflict (one root in two Scenes) still throws from the traversal that meets it.

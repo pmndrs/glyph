@@ -7,6 +7,7 @@ import {
   shaperInstanceCount,
   trapCallsWhen,
   trapNextCall,
+  trapRequestsHolding,
 } from '../support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
@@ -20,6 +21,9 @@ import { Pixi3DConfig } from '@pmndrs/glyph/pixi3d';
 import { ThreeConfig, defineTextMaterial } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { createFontCache, timeout } from '../support/text-mutation-lanes.mjs';
+import { GlyphEngineStatusError } from '../../dist/engine-error.js';
+import { RenderFailures } from '../../dist/render-failures.js';
+import { textShaperAbi } from '../../dist/text-shaper-abi.js';
 import { renderScene } from '../support/three-render.mjs';
 
 const fonts = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
@@ -34,8 +38,8 @@ async function createScene(t, config = ThreeConfig) {
   const handle = glyph.handle(`three:containment:${String(nextHandle++)}`, config);
   t.after(() => handle.dispose());
   const scene = new THREE.Scene();
-  const add = (properties) => {
-    const text = handle.createText({ font, ...properties });
+  const add = ({ from = handle, ...properties }) => {
+    const text = from.createText({ font, ...properties });
     scene.add(text);
     return text;
   };
@@ -544,6 +548,7 @@ for (const synchronous of [true, false]) {
     for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     assert.equal(traps, 17);
     assert.match(reports.at(-1), KEEPS_TRAPPING);
+    assert.equal(reports.filter((report) => KEEPS_TRAPPING.test(report)).length, 1);
     const { length } = reports;
     let published = 0;
     trapCallsWhen((name) => {
@@ -636,4 +641,104 @@ test('a material factory may call glyph.init()', { timeout }, async (t) => {
   render();
   await started;
   assert.equal(text.commitState().status, 'committed');
+});
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`texts of two roots that trap are both withheld, with ${how} instantiation`, { timeout }, async (t) => {
+    const { add, frame } = await createScene(t);
+    const other = glyph.handle(`three:containment:other:${how}`, ThreeConfig);
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+      other.dispose();
+    });
+    const bad = [add({ text: 'bad' }), add({ text: 'bad', from: other })];
+    const good = [add({ text: 'good' }), add({ text: 'good', from: other })];
+    refuseSynchronousInstances(!synchronous);
+    trapRequestsHolding('poison', textShaperAbi.layouts.engineUpdateBatchEntry);
+    for (const text of bad) text.text = 'poison';
+    for (const text of good) text.text = 'edited';
+    const instances = shaperInstanceCount();
+    for (let index = 0; index < 30; index += 1) {
+      frame();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(shaperInstanceCount() - instances <= 4, String(shaperInstanceCount() - instances));
+    for (const text of good) assert.equal(text.commitState().status, 'committed');
+    for (const text of bad) {
+      assert.equal(text.commitState().status, 'pending');
+      assert.throws(() => text.measure(), /Glyph text "poison" was not drawn/u);
+      text.text = 'fixed';
+    }
+    frame();
+    for (const text of bad) assert.equal(text.commitState().status, 'committed');
+  });
+}
+
+test('glyph.init() called while the engine restarts does not extend how often it may trap', async (t) => {
+  const font = await fonts.load('inter');
+  const handle = glyph.handle('pixi3d:containment:handler', Pixi3DConfig);
+  t.after(() => {
+    delete globalThis.reportError;
+    trapCallsWhen(undefined);
+    refuseSynchronousInstances(false);
+    handle.dispose();
+  });
+  const text = handle.createText({ font, text: 'before' });
+  await Promise.resolve();
+  globalThis.reportError = (error) => {
+    if (/is restarting/u.test(error.message)) glyph.init().catch(() => undefined);
+  };
+  refuseSynchronousInstances(true);
+  let traps = 0;
+  trapCallsWhen((name) => name === 'engine_update_batch' && traps++ < 100);
+  text.text = 'after';
+  for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(traps, 17);
+  trapCallsWhen(undefined);
+  await glyph.init();
+});
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`a page that only measures survives any number of single traps, with ${how} instantiation`, async (t) => {
+    const { add } = await createScene(t);
+    const text = add({ text: 'line' });
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+    });
+    refuseSynchronousInstances(!synchronous);
+    let calls = 0;
+    trapCallsWhen((name) => name === 'engine_measure_paragraph' && ++calls % 5 === 0);
+    for (let index = 0; index < 200; index += 1) {
+      text.text = `line ${String(index)}`;
+      try {
+        text.measure();
+      } catch (error) {
+        assert.equal(synchronous, false, error.message);
+        assert.match(error.message, /trapped and is restarting/u);
+        await glyph.init();
+        assert.ok(text.measure().width > 0);
+      }
+    }
+  });
+}
+
+test('an engine failure that several roots repeat every frame is thrown once', () => {
+  const failures = new RenderFailures();
+  const outOfMemory = () => {
+    const failed = () => new GlyphEngineStatusError('prepare Glyph batch', 7);
+    return new AggregateError([failed(), failed()], 'multiple Glyph roots rejected prepare()');
+  };
+  failures.defer(outOfMemory());
+  assert.throws(() => failures.throwFound(), GlyphEngineStatusError);
+  for (let frame = 0; frame < 3; frame += 1) {
+    failures.defer(outOfMemory());
+    failures.throwFound();
+  }
+  failures.throwFound();
+  failures.defer(outOfMemory());
+  assert.throws(() => failures.throwFound(), GlyphEngineStatusError, 'a failure that went away and came back is new');
 });
