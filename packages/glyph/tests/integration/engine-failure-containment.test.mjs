@@ -176,3 +176,121 @@ test('where an instance cannot be made synchronously the engine restarts asynchr
   const cold = await createScene(t);
   assert.deepEqual(layoutOf(text), layoutOf(cold.add({ text: 'setters never enter the engine' })));
 });
+
+/** Stops the engine for good: the text's next read traps, and the restart that follows cannot instantiate. */
+async function stopEngine(t, text) {
+  const instantiate = WebAssembly.instantiate;
+  const state = { failing: true, attempts: 0 };
+  WebAssembly.instantiate = async (...args) => {
+    state.attempts += 1;
+    if (state.failing) throw new RangeError('simulated allocation failure');
+    return instantiate.apply(WebAssembly, args);
+  };
+  refuseSynchronousInstances(true);
+  t.after(async () => {
+    state.failing = false;
+    trapCallsWhen(undefined);
+    await glyph.init();
+    WebAssembly.instantiate = instantiate;
+    refuseSynchronousInstances(false);
+  });
+  trapNextCall(/engine_measure_paragraph/);
+  assert.throws(() => text.measure(), /trapped and is restarting/u);
+  await assert.rejects(glyph.init(), /simulated allocation failure/u, 'glyph.init() reports the restart in flight');
+  assert.equal(state.attempts, 1, 'and joins it');
+  return state;
+}
+
+test('glyph.init() restarts an engine that could not restart itself', { timeout }, async (t) => {
+  const { add, frame, render } = await createScene(t);
+  const text = add({ text: 'before' });
+  const sibling = add({ text: 'sibling' });
+  frame();
+  text.text = 'after';
+  const engine = await stopEngine(t, text);
+
+  assert.equal(glyph.initialized, true);
+  assert.throws(() => text.measure(), /could not be restarted; await glyph\.init\(\) to try again/u);
+  frame();
+  assert.throws(render, /could not be restarted/u, 'a render throws the failure');
+  assert.doesNotThrow(render, 'once');
+  for (let index = 0; index < 5; index += 1) frame();
+  assert.equal(engine.attempts, 1, 'no frame, read or render starts a restart');
+
+  const failed = glyph.init();
+  assert.equal(glyph.init(), failed, 'callers during an attempt share it');
+  await assert.rejects(failed, /simulated allocation failure/u);
+  assert.equal(engine.attempts, 2);
+
+  engine.failing = false;
+  await glyph.init();
+  assert.equal(engine.attempts, 3);
+  await glyph.init();
+  assert.equal(engine.attempts, 3, 'an engine that answers is left alone');
+  frame();
+  assert.doesNotThrow(render);
+  assert.equal(text.commitState().status, 'committed');
+  const cold = await createScene(t);
+  assert.deepEqual(layoutOf(text), layoutOf(cold.add({ text: 'after' })), 'every text is stated again');
+  assert.deepEqual(layoutOf(sibling), layoutOf(cold.add({ text: 'sibling' })));
+});
+
+test('a restart that failed halfway loses no registration', { timeout }, async (t) => {
+  const second = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
+  t.after(() => second.dispose());
+  const { add, frame } = await createScene(t);
+  const texts = [add({ text: 'first font' }), add({ text: 'second font', font: await second.load('inter') })];
+  frame();
+  const layouts = texts.map(layoutOf);
+  texts[0].text = 'changed';
+  texts[0].text = 'first font';
+  texts[0].style = { fontSize: 20 };
+  const engine = await stopEngine(t, texts[0]);
+  engine.failing = false;
+  // Each attempt gets one call further into restating fonts, bindings, stacks, codecs and roots.
+  for (const call of [
+    'register_font',
+    'register_font_binding',
+    'register_font_stack',
+    'register_codec',
+    'create_root',
+  ]) {
+    let trapped = false;
+    trapCallsWhen((name) => {
+      if (trapped || !name.endsWith(call)) return false;
+      trapped = true;
+      return true;
+    });
+    await assert.rejects(glyph.init(), /cannot be restarted/u, call);
+    assert.ok(trapped, `${call} was reached`);
+    assert.throws(() => texts[0].measure(), /could not be restarted/u);
+  }
+  trapCallsWhen(undefined);
+  await glyph.init();
+  texts[0].style = {};
+  frame();
+  assert.deepEqual(texts.map(layoutOf), layouts);
+});
+
+test('what is disposed while the engine is stopped stays disposed after it restarts', { timeout }, async (t) => {
+  const { add, frame } = await createScene(t);
+  const kept = add({ text: 'kept' });
+  const gone = add({ text: 'gone' });
+  const handle = glyph.handle('three:containment:stopped', ThreeConfig);
+  const cache = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
+  const other = handle.createText({ font: await cache.load('inter'), text: 'another handle and font' });
+  other.measure();
+  frame();
+  kept.text = 'kept and changed';
+  const engine = await stopEngine(t, kept);
+  assert.doesNotThrow(() => gone.dispose());
+  assert.doesNotThrow(() => other.dispose());
+  assert.doesNotThrow(() => handle.dispose());
+  assert.doesNotThrow(() => cache.dispose());
+  engine.failing = false;
+  await glyph.init();
+  frame();
+  assert.equal(kept.commitState().status, 'committed');
+  const cold = await createScene(t);
+  assert.deepEqual(layoutOf(kept), layoutOf(cold.add({ text: 'kept and changed' })));
+});
