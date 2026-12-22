@@ -1,6 +1,6 @@
 // Real-device proof for `@pmndrs/glyph/pixi3d`: the same scenes through PixiJS 3D (WebGPU or WebGL2, from `?backend=`)
 // and through Glyph's Three renderer on WebGPU, at the same camera, read back as pixels.
-import { Container3D, CubeGeometry, DirectionalLight, FlatMaterial, Material3D, Mesh3D, View3D } from '@pixi/3d';
+import { Box, Container3D, CubeGeometry, DirectionalLight, FlatMaterial, Material3D, Mesh3D, View3D } from '@pixi/3d';
 import { bitmap, glyph, msdf, slug, span, txt, type FontFace } from '@pmndrs/glyph';
 import { definePixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
@@ -629,9 +629,6 @@ async function start(): Promise<Pixi3DParityProof> {
       const { root, sheet } = pixiPage(scene);
       const texts = mount(sheet);
       const home = view.camera.position.clone();
-      // What is judged is culling, so the frame that first draws the scene is not one of the judged frames: on WebGPU,
-      // PixiJS 3D 0.1.0 shows the previous frame again in the frame that first grows a view past its largest mesh count.
-      pixiFrame();
       try {
         let lit = 0;
         let differing = 0;
@@ -744,7 +741,13 @@ async function start(): Promise<Pixi3DParityProof> {
       const scene = scenes[`${technique}-paragraph`]!;
       const { root, sheet } = pixiPage(scene);
       // A directional light shines along its local -Z: unrotated, straight onto the page the camera reads.
-      const light = new DirectionalLight({ intensity: 3, castShadow: true });
+      // The page is 832 by 600 world units, a pixel each. Fitted to the slab below, the shadow map's texels would be
+      // over the 0.15 units PixiJS 3D warns about, so the shadow covers the page the texts are on.
+      const light = new DirectionalLight({
+        intensity: 3,
+        castShadow: true,
+        shadow: { bounds: Box.fromCenterSize({ x: WIDTH / 2, y: -HEIGHT / 2, z: 0 }, { x: WIDTH, y: HEIGHT, z: 20 }) },
+      });
       root.addChild(light);
       const texts = scene.items.map((item) => {
         const text = pixiHandle.createText(textOptions(scene, item) as Parameters<typeof pixiHandle.createText>[0]);
@@ -870,11 +873,8 @@ async function start(): Promise<Pixi3DParityProof> {
       };
       const textMeshes = (text: Pixi3DText): Mesh3D[] =>
         text.children.filter((child): child is Mesh3D => child instanceof Mesh3D);
-      /** The text alone, drawn twice so the frame judged is not the one that first grows the view. */
-      const alone = (): Uint8Array => {
-        pixiFrame();
-        return pixiFrame();
-      };
+      /** The text alone. */
+      const alone = (): Uint8Array => pixiFrame();
       /** Siblings join, then the text, then each sibling leaves: the text's box in each frame. */
       const withSiblings = (prepare: (text: Pixi3DText) => void): { frames: Uint8Array[]; text: Pixi3DText } => {
         // The view's camera at (WIDTH / 2, -HEIGHT / 2, 1) mirrored through the text's origin: exactly the text's
