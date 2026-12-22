@@ -7,6 +7,7 @@ import {
   shaperInstanceCount,
   trapCallsWhen,
   trapNextCall,
+  trapRequestsHolding,
 } from '../support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
@@ -16,9 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { bitmap, glyph } from '@pmndrs/glyph';
-import { ThreeConfig } from '@pmndrs/glyph/three';
+import { Pixi3DConfig } from '@pmndrs/glyph/pixi3d';
+import { ThreeConfig, defineTextMaterial } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { createFontCache, timeout } from '../support/text-mutation-lanes.mjs';
+import { GlyphEngineStatusError } from '../../dist/engine-error.js';
+import { RenderFailures } from '../../dist/render-failures.js';
+import { textShaperAbi } from '../../dist/text-shaper-abi.js';
 import { renderScene } from '../support/three-render.mjs';
 
 const fonts = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
@@ -33,8 +38,8 @@ async function createScene(t, config = ThreeConfig) {
   const handle = glyph.handle(`three:containment:${String(nextHandle++)}`, config);
   t.after(() => handle.dispose());
   const scene = new THREE.Scene();
-  const add = (properties) => {
-    const text = handle.createText({ font, ...properties });
+  const add = ({ from = handle, ...properties }) => {
+    const text = from.createText({ font, ...properties });
     scene.add(text);
     return text;
   };
@@ -175,4 +180,614 @@ test('where an instance cannot be made synchronously the engine restarts asynchr
   assert.equal(text.commitState().status, 'committed');
   const cold = await createScene(t);
   assert.deepEqual(layoutOf(text), layoutOf(cold.add({ text: 'setters never enter the engine' })));
+});
+
+/** What is reported as uncaught until the test ends, for work no call of the test encloses. */
+function collectReports(t) {
+  const reports = [];
+  globalThis.reportError = (error) => void reports.push(error.message);
+  t.after(() => {
+    delete globalThis.reportError;
+  });
+  return reports;
+}
+
+/** Stops the engine for good: the text's next read traps, and the restart that follows cannot instantiate. */
+async function stopEngine(t, text) {
+  const instantiate = WebAssembly.instantiate;
+  const state = { failing: true, attempts: 0 };
+  WebAssembly.instantiate = async (...args) => {
+    state.attempts += 1;
+    if (state.failing) throw new RangeError('simulated allocation failure');
+    return instantiate.apply(WebAssembly, args);
+  };
+  refuseSynchronousInstances(true);
+  t.after(async () => {
+    state.failing = false;
+    trapCallsWhen(undefined);
+    await glyph.init();
+    WebAssembly.instantiate = instantiate;
+    refuseSynchronousInstances(false);
+  });
+  trapNextCall(/engine_measure_paragraph/);
+  assert.throws(() => text.measure(), /trapped and is restarting/u);
+  await assert.rejects(glyph.init(), /simulated allocation failure/u, 'glyph.init() reports the restart in flight');
+  assert.equal(state.attempts, 1, 'and joins it');
+  return state;
+}
+
+test('glyph.init() restarts an engine that could not restart itself', { timeout }, async (t) => {
+  const { add, frame, render } = await createScene(t);
+  const text = add({ text: 'before' });
+  const sibling = add({ text: 'sibling' });
+  frame();
+  text.text = 'after';
+  const engine = await stopEngine(t, text);
+
+  assert.equal(glyph.initialized, true);
+  assert.throws(() => text.measure(), /could not be restarted; await glyph\.init\(\) to try again/u);
+  frame();
+  assert.throws(render, /could not be restarted/u, 'a render throws the failure');
+  assert.doesNotThrow(render, 'once');
+  for (let index = 0; index < 5; index += 1) frame();
+  assert.equal(engine.attempts, 1, 'no frame, read or render starts a restart');
+
+  const failed = glyph.init();
+  assert.equal(glyph.init(), failed, 'callers during an attempt share it');
+  await assert.rejects(failed, /simulated allocation failure/u);
+  assert.equal(engine.attempts, 2);
+
+  engine.failing = false;
+  await glyph.init();
+  assert.equal(engine.attempts, 3);
+  await glyph.init();
+  assert.equal(engine.attempts, 3, 'an engine that answers is left alone');
+  frame();
+  assert.doesNotThrow(render);
+  assert.equal(text.commitState().status, 'committed');
+  const cold = await createScene(t);
+  assert.deepEqual(layoutOf(text), layoutOf(cold.add({ text: 'after' })), 'every text is stated again');
+  assert.deepEqual(layoutOf(sibling), layoutOf(cold.add({ text: 'sibling' })));
+});
+
+test('a restart that fails with nobody waiting for it is reported', { timeout }, async (t) => {
+  const { add, frame, render } = await createScene(t);
+  const text = add({ text: 'before' });
+  frame();
+  text.text = 'after';
+  const instantiate = WebAssembly.instantiate;
+  const reports = collectReports(t);
+  t.after(async () => {
+    WebAssembly.instantiate = instantiate;
+    refuseSynchronousInstances(false);
+    await glyph.init();
+  });
+  WebAssembly.instantiate = () => Promise.reject(new RangeError('simulated allocation failure'));
+  refuseSynchronousInstances(true);
+  trapNextCall(/engine_prepare_batch/u);
+  assert.throws(render, /trapped and is restarting/u);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(reports, ['the text engine could not be restarted; await glyph.init() to try again']);
+});
+
+test('what is disposed while the engine is stopped stays disposed after it restarts', { timeout }, async (t) => {
+  const { add, frame } = await createScene(t);
+  const kept = add({ text: 'kept' });
+  const gone = add({ text: 'gone' });
+  const handle = glyph.handle('three:containment:stopped', ThreeConfig);
+  const cache = createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster: bitmap({ strikes: [16] }) } });
+  const other = handle.createText({ font: await cache.load('inter'), text: 'another handle and font' });
+  other.measure();
+  frame();
+  kept.text = 'kept and changed';
+  const engine = await stopEngine(t, kept);
+  assert.doesNotThrow(() => gone.dispose());
+  assert.doesNotThrow(() => other.dispose());
+  assert.doesNotThrow(() => handle.dispose());
+  assert.doesNotThrow(() => cache.dispose());
+  engine.failing = false;
+  await glyph.init();
+  frame();
+  assert.equal(kept.commitState().status, 'committed');
+  const cold = await createScene(t);
+  assert.deepEqual(layoutOf(kept), layoutOf(cold.add({ text: 'kept and changed' })));
+});
+
+/** Two fonts and two handles, so a restart has several of everything to state again. */
+async function createSharedScene() {
+  const raster = bitmap({ strikes: [16] });
+  const caches = [0, 1].map(() => createFontCache({ inter: { file: 'inter-bitmap-16.font.glb', raster } }));
+  const [first, second] = await Promise.all(caches.map((cache) => cache.load('inter')));
+  const handles = [0, 1].map(() => glyph.handle(`three:containment:${String(nextHandle++)}`, ThreeConfig));
+  const texts = [
+    handles[0].createText({ font: first, text: 'one' }),
+    handles[0].createText({ font: second, text: 'two words' }),
+    handles[1].createText({ font: second, text: 'another handle' }),
+  ];
+  const scene = new THREE.Scene();
+  scene.add(...texts);
+  scene.updateMatrixWorld(true);
+  return {
+    edit() {
+      texts[0].text = 'one, edited';
+      texts[1].style = { fontSize: 22 };
+      texts[2].text = 'another handle, edited to be longer';
+    },
+    /** What the scene shows once frames may retry: a refused render is thrown once, and the next frame draws. */
+    draw() {
+      for (let index = 0; index < 3; index += 1) {
+        try {
+          renderScene(scene);
+        } catch (error) {
+          assert.equal(error.code, 'engine-failed');
+        }
+      }
+      for (const text of texts) assert.equal(text.commitState().status, 'committed');
+      return texts.map(layoutOf);
+    },
+    frame: () => scene.updateMatrixWorld(true),
+    /** Reads one text; the next frame prepares the others together. */
+    read: () => layoutOf(texts[1]),
+    dispose() {
+      for (const owner of [...texts, ...handles, ...caches]) owner.dispose();
+    },
+  };
+}
+
+/** Runs `attempt` once per matching engine call it makes, with that call trapping, and returns the calls it trapped. */
+async function trapEachCall(attempt, matching = /./u) {
+  const trapped = [];
+  for (let position = 0; ; position += 1) {
+    let calls = 0;
+    let name;
+    const arm = () =>
+      trapCallsWhen((call) => {
+        if (!matching.test(call) || calls++ !== position) return false;
+        name = call;
+        return true;
+      });
+    const disarm = () => {
+      trapCallsWhen(undefined);
+      return name;
+    };
+    await attempt(arm, disarm);
+    if (name === undefined) return new Set(trapped);
+    trapped.push(name);
+  }
+}
+
+const engineFailed = (error) => {
+  assert.equal(error?.code, 'engine-failed', error?.stack);
+};
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`a trap in any call of an update recovers, with ${how} instantiation`, { timeout }, async (t) => {
+    t.after(() => refuseSynchronousInstances(false));
+    const cold = await createSharedScene();
+    cold.edit();
+    const expected = cold.draw();
+    cold.dispose();
+    const trapped = await trapEachCall(async (arm, disarm) => {
+      const scene = await createSharedScene();
+      scene.edit();
+      refuseSynchronousInstances(!synchronous);
+      arm();
+      try {
+        scene.read();
+        scene.frame();
+      } catch (error) {
+        engineFailed(error);
+      }
+      disarm();
+      await glyph.init();
+      refuseSynchronousInstances(false);
+      assert.deepEqual(scene.draw(), expected);
+      scene.dispose();
+    });
+    for (const call of ['engine_measure_paragraph', 'engine_prepare_batch', 'engine_update_batch']) {
+      assert.ok(trapped.has(call), `${call} trapped`);
+    }
+  });
+}
+
+test(
+  'a trap in any call of a restart fails that glyph.init() and loses nothing for the next',
+  { timeout },
+  async (t) => {
+    t.after(() => refuseSynchronousInstances(false));
+    const cold = await createSharedScene();
+    cold.edit();
+    const expected = cold.draw();
+    cold.dispose();
+    const trapped = await trapEachCall(async (arm, disarm) => {
+      const scene = await createSharedScene();
+      scene.edit();
+      refuseSynchronousInstances(true);
+      trapNextCall(/engine_measure_paragraph/u);
+      assert.throws(scene.read, /trapped and is restarting/u);
+      arm();
+      const failure = await glyph.init().then(
+        () => undefined,
+        (error) => error,
+      );
+      const call = disarm();
+      assert.equal(failure === undefined, call === undefined, `glyph.init() reports a trap in ${String(call)}`);
+      await glyph.init();
+      refuseSynchronousInstances(false);
+      assert.deepEqual(scene.draw(), expected);
+      scene.dispose();
+    });
+    for (const call of ['register_font', 'register_font_binding', 'register_font_stack', 'register_codec']) {
+      assert.ok(
+        [...trapped].some((name) => name.endsWith(call)),
+        `${call} trapped`,
+      );
+    }
+  },
+);
+
+test('a trap in any call of a synchronous restart leaves glyph.init() to recover', { timeout }, async () => {
+  const cold = await createSharedScene();
+  cold.edit();
+  const expected = cold.draw();
+  cold.dispose();
+  const trapped = await trapEachCall(async (arm, disarm) => {
+    const scene = await createSharedScene();
+    scene.edit();
+    trapNextCall(/engine_measure_paragraph/u);
+    arm();
+    let failure;
+    try {
+      scene.read();
+    } catch (error) {
+      failure = error;
+    }
+    const call = disarm();
+    if (call === undefined) assert.equal(failure, undefined, 'a read asks again after a restart, and is answered');
+    else engineFailed(failure);
+    await glyph.init();
+    assert.deepEqual(scene.draw(), expected);
+    scene.dispose();
+    // Not the calls of the read itself: a second trap there is the paragraph's own, and refuses it.
+  }, /^shaper_|register_|create_root/u);
+  assert.ok(trapped.has('shaper_register_font'), 'a restated font trapped');
+});
+
+for (const [how, answer] of [
+  ['trap', true],
+  ['are refused', 4],
+]) {
+  test(`registrations that always ${how} stop the engine after one new instance`, { timeout }, async (t) => {
+    const { add, frame } = await createScene(t);
+    const text = add({ text: 'before' });
+    frame();
+    text.text = 'after';
+    t.after(() => trapCallsWhen(undefined));
+    const instances = shaperInstanceCount();
+    trapNextCall(/engine_measure_paragraph/u);
+    trapCallsWhen((name) => (name === 'shaper_register_font' ? answer : undefined));
+    assert.throws(() => text.measure(), /could not restate its registrations/u);
+    assert.throws(() => text.measure(), /could not be restarted; await glyph\.init\(\) to try again/u);
+    assert.equal(shaperInstanceCount(), instances + 1);
+    trapCallsWhen(undefined);
+    await glyph.init();
+    assert.ok(text.measure().width > 0);
+  });
+}
+
+test('a dispose whose engine call traps throws once, and disposing again finishes it', { timeout }, async () => {
+  const survivor = await createSharedScene();
+  const expected = survivor.draw();
+  const trapped = await trapEachCall(async (arm, disarm) => {
+    const scene = await createSharedScene();
+    arm();
+    try {
+      scene.dispose();
+    } catch (error) {
+      engineFailed(error);
+    }
+    disarm();
+    scene.dispose();
+    assert.deepEqual(survivor.draw(), expected);
+  });
+  survivor.dispose();
+  assert.ok(trapped.size >= 4, [...trapped].join());
+});
+
+const KEEPS_TRAPPING = /trapped 17 times in a row; await glyph\.init\(\) to try again/u;
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`a publication that always traps stops the engine, with ${how} instantiation`, { timeout }, async (t) => {
+    const { add, render } = await createScene(t);
+    const text = add({ text: 'before' });
+    render();
+    text.text = 'after';
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+    });
+    refuseSynchronousInstances(!synchronous);
+    trapCallsWhen((name) => name === 'engine_update_batch');
+    const instances = shaperInstanceCount();
+    const thrown = [];
+    for (let index = 0; index < 60; index += 1) {
+      try {
+        render();
+      } catch (error) {
+        thrown.push(error.message);
+      }
+      if (!synchronous) await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(shaperInstanceCount(), instances + 16);
+    assert.match(thrown.at(-1), KEEPS_TRAPPING);
+    assert.equal(new Set(thrown).size, thrown.length, `each failure is thrown once: ${JSON.stringify(thrown)}`);
+    trapCallsWhen(undefined);
+    await glyph.init();
+    render();
+    assert.equal(text.commitState().status, 'committed');
+  });
+
+  test(`PixiJS 3D: a publication that always traps lets the page run, with ${how} instantiation`, async (t) => {
+    const font = await fonts.load('inter');
+    const handle = glyph.handle(`pixi3d:containment:${how}`, Pixi3DConfig);
+    const reports = collectReports(t);
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+      handle.dispose();
+    });
+    const text = handle.createText({ font, text: 'before' });
+    await Promise.resolve();
+    refuseSynchronousInstances(!synchronous);
+    let traps = 0;
+    // A page that never gets back to its event loop would never end the test, so the trap gives up in the end.
+    trapCallsWhen((name) => name === 'engine_update_batch' && traps++ < 100);
+    text.text = 'after';
+    for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(traps, 17);
+    assert.match(reports.at(-1), KEEPS_TRAPPING);
+    assert.equal(reports.filter((report) => KEEPS_TRAPPING.test(report)).length, 1);
+    const { length } = reports;
+    let published = 0;
+    trapCallsWhen((name) => {
+      if (name === 'engine_update_batch') published += 1;
+      return false;
+    });
+    await glyph.init();
+    await Promise.resolve();
+    assert.equal(published, 1, 'the restart that glyph.init() made publishes the text');
+    assert.equal(reports.length, length);
+  });
+}
+
+test('glyph.init() waits for an asynchronous restart whose first publication traps again', { timeout }, async (t) => {
+  const font = await fonts.load('inter');
+  const handle = glyph.handle('pixi3d:containment:twice', Pixi3DConfig);
+  collectReports(t);
+  t.after(() => {
+    trapCallsWhen(undefined);
+    refuseSynchronousInstances(false);
+    handle.dispose();
+  });
+  const text = handle.createText({ font, text: 'before' });
+  await Promise.resolve();
+  refuseSynchronousInstances(true);
+  let traps = 0;
+  trapCallsWhen((name) => name === 'engine_update_batch' && traps++ < 2);
+  text.text = 'after';
+  await Promise.resolve();
+  assert.equal(traps, 1);
+  await glyph.init();
+  assert.ok(traps > 2, 'the text was published after the second trap');
+  assert.ok(text.measure().width > 0, 'the engine answers');
+});
+
+test('many paragraphs that trap one after another are each refused', { timeout }, async (t) => {
+  const { add, frame, render } = await createScene(t);
+  const texts = Array.from({ length: 24 }, (_, index) => add({ text: `label ${String(index)}` }));
+  frame();
+  const paragraphs = new Set(
+    texts.slice(0, 20).map((text) => {
+      text.measure();
+      return lastCallArguments('engine_measure_paragraph')[3];
+    }),
+  );
+  for (const [index, text] of texts.entries()) text.text = `value ${String(index)}`;
+  trapCallsWhen(
+    (name, args) => name === 'engine_prepare_batch' || (name === 'engine_measure_paragraph' && paragraphs.has(args[3])),
+  );
+  t.after(() => trapCallsWhen(undefined));
+  frame();
+  frame();
+  assert.throws(render);
+  assert.deepEqual(
+    texts.map((text) => text.commitState().status),
+    texts.map((_, index) => (index < 20 ? 'pending' : 'committed')),
+  );
+});
+
+test('an engine that runs out of memory every frame is thrown once', { timeout }, async (t) => {
+  const { add, render } = await createScene(t);
+  const text = add({ text: 'before' });
+  render();
+  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  t.after(() => trapCallsWhen(undefined));
+  let thrown = 0;
+  for (let index = 0; index < 10; index += 1) {
+    text.text = `value ${String(index)}`;
+    try {
+      render();
+    } catch (error) {
+      assert.equal(error.code, 'engine-failed');
+      thrown += 1;
+    }
+  }
+  assert.equal(thrown, 1);
+  trapCallsWhen(undefined);
+  render();
+  assert.equal(text.commitState().status, 'committed');
+});
+
+test('a material factory may call glyph.init()', { timeout }, async (t) => {
+  const { add, render } = await createScene(t);
+  let started;
+  const material = defineTextMaterial((context) => {
+    started = glyph.init();
+    return context.createDefaultMaterial();
+  });
+  const text = add({ text: 'material', material });
+  render();
+  await started;
+  assert.equal(text.commitState().status, 'committed');
+});
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`texts of two roots that trap are both withheld, with ${how} instantiation`, { timeout }, async (t) => {
+    const { add, frame } = await createScene(t);
+    const other = glyph.handle(`three:containment:other:${how}`, ThreeConfig);
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+      other.dispose();
+    });
+    const bad = [add({ text: 'bad' }), add({ text: 'bad', from: other })];
+    const good = [add({ text: 'good' }), add({ text: 'good', from: other })];
+    refuseSynchronousInstances(!synchronous);
+    trapRequestsHolding('poison', textShaperAbi.layouts.engineUpdateBatchEntry);
+    for (const text of bad) text.text = 'poison';
+    for (const text of good) text.text = 'edited';
+    const instances = shaperInstanceCount();
+    for (let index = 0; index < 30; index += 1) {
+      frame();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(shaperInstanceCount() - instances <= 4, String(shaperInstanceCount() - instances));
+    for (const text of good) assert.equal(text.commitState().status, 'committed');
+    for (const text of bad) {
+      assert.equal(text.commitState().status, 'pending');
+      assert.throws(() => text.measure(), /Glyph text "poison" was not drawn/u);
+      text.text = 'fixed';
+    }
+    frame();
+    for (const text of bad) assert.equal(text.commitState().status, 'committed');
+  });
+}
+
+test('glyph.init() called while the engine restarts does not extend how often it may trap', async (t) => {
+  const font = await fonts.load('inter');
+  const handle = glyph.handle('pixi3d:containment:handler', Pixi3DConfig);
+  t.after(() => {
+    delete globalThis.reportError;
+    trapCallsWhen(undefined);
+    refuseSynchronousInstances(false);
+    handle.dispose();
+  });
+  const text = handle.createText({ font, text: 'before' });
+  await Promise.resolve();
+  globalThis.reportError = (error) => {
+    if (/is restarting/u.test(error.message)) glyph.init().catch(() => undefined);
+  };
+  refuseSynchronousInstances(true);
+  let traps = 0;
+  trapCallsWhen((name) => name === 'engine_update_batch' && traps++ < 100);
+  text.text = 'after';
+  for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(traps, 17);
+  trapCallsWhen(undefined);
+  await glyph.init();
+});
+
+for (const synchronous of [true, false]) {
+  const how = synchronous ? 'synchronous' : 'asynchronous';
+  test(`a page that only measures survives any number of single traps, with ${how} instantiation`, async (t) => {
+    const { add } = await createScene(t);
+    const text = add({ text: 'line' });
+    t.after(() => {
+      trapCallsWhen(undefined);
+      refuseSynchronousInstances(false);
+    });
+    refuseSynchronousInstances(!synchronous);
+    let calls = 0;
+    trapCallsWhen((name) => name === 'engine_measure_paragraph' && ++calls % 5 === 0);
+    for (let index = 0; index < 200; index += 1) {
+      text.text = `line ${String(index)}`;
+      try {
+        text.measure();
+      } catch (error) {
+        assert.equal(synchronous, false, error.message);
+        assert.match(error.message, /trapped and is restarting/u);
+        await glyph.init();
+        assert.ok(text.measure().width > 0);
+      }
+    }
+  });
+}
+
+for (const call of ['engine_update_batch_capacity', 'engine_update_batch_ptr']) {
+  test(`PixiJS 3D: a publication that always traps in ${call} lets the page run`, async (t) => {
+    const font = await fonts.load('inter');
+    const handle = glyph.handle(`pixi3d:containment:${call}`, Pixi3DConfig);
+    collectReports(t);
+    t.after(() => {
+      trapCallsWhen(undefined);
+      handle.dispose();
+    });
+    const text = handle.createText({ font, text: 'before' });
+    await Promise.resolve();
+    let traps = 0;
+    trapCallsWhen((name) => name === call && traps++ < 100);
+    text.text = 'after';
+    for (let turn = 0; turn < 40; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(traps, 17);
+    trapCallsWhen(undefined);
+    await glyph.init();
+    assert.ok(text.measure().width > 0);
+  });
+}
+
+test('a withheld text draws again when it is set back before the engine is', { timeout }, async (t) => {
+  const { add, render } = await createScene(t);
+  const text = add({ text: 'first' });
+  render();
+  t.after(() => {
+    trapCallsWhen(undefined);
+    refuseSynchronousInstances(false);
+  });
+  refuseSynchronousInstances(true);
+  trapNextCall(/engine_update_batch$/u);
+  text.text = 'second';
+  assert.throws(render, /is restarting/u);
+  await glyph.init();
+  text.text = 'fine';
+  text.measure();
+  trapRequestsHolding('poison', textShaperAbi.layouts.engineUpdateBatchEntry);
+  text.text = 'poison';
+  // The same failure as the last render's, so it is not thrown again.
+  render();
+  assert.equal(text.commitState().status, 'pending');
+  text.text = 'fine';
+  await glyph.init();
+  render();
+  assert.equal(text.commitState().status, 'committed');
+  assert.ok(text.measure().width > 0);
+});
+
+test('an engine failure that several roots repeat every frame is thrown once', () => {
+  const failures = new RenderFailures();
+  const outOfMemory = () => {
+    const failed = () => new GlyphEngineStatusError('prepare Glyph batch', 7);
+    return new AggregateError([failed(), failed()], 'multiple Glyph roots rejected prepare()');
+  };
+  failures.defer(outOfMemory());
+  assert.throws(() => failures.throwFound(), GlyphEngineStatusError);
+  for (let frame = 0; frame < 3; frame += 1) {
+    failures.defer(outOfMemory());
+    failures.throwFound();
+  }
+  failures.throwFound();
+  failures.defer(outOfMemory());
+  assert.throws(() => failures.throwFound(), GlyphEngineStatusError, 'a failure that went away and came back is new');
 });

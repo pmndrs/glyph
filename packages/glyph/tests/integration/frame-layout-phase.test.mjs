@@ -11,10 +11,11 @@ import test from 'node:test';
 import { h, shallowRef } from 'vue';
 import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
-import { Text as VueText } from '@pmndrs/glyph/vue';
+import { GlyphProvider, Text as VueText } from '@pmndrs/glyph/vue';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
 import { adapterFont } from '../support/adapter-behavior.mjs';
+import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
 
@@ -249,6 +250,67 @@ test('Vue: layout is an event, observed only when listened to, and an invalid pr
     assert.equal(observed.disposed, false);
   } finally {
     await host.unmount();
+    adapter.dispose();
+  }
+});
+
+test('Vue: a canvas render reports a failure instead of throwing it into the loop', () =>
+  assertCanvasReportsRenderFailures('vue:render-failures', async (handle, face) => {
+    let component;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const present = shallowRef(true);
+    const host = await mountTres(() =>
+      h(
+        GlyphProvider,
+        { handle },
+        { default: () => (present.value ? h(VueText, { font: face, ref }, () => 'label') : null) },
+      ),
+    );
+    const hide = () => {
+      present.value = false;
+      return nextTick();
+    };
+    return { text: component.instance, scene: host.scene, hide, unmount: host.unmount };
+  }));
+
+test('Vue: each canvas a root is mounted in is asked for its own frames', async () => {
+  const adapter = await adapterFont();
+  const handle = glyph.handle('vue:two-canvases', ThreeConfig);
+  const applicationCallback = () => undefined;
+  handle.onInvalidate = applicationCallback;
+  const mount = async () => {
+    let component;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const host = await mountTres(() =>
+      h(GlyphProvider, { handle }, { default: () => h(VueText, { font: adapter.face, ref }, () => 'label') }),
+    );
+    return { host, text: component.instance, asked: () => host.context.renderer.instance.renders };
+  };
+  /** Turns of the frame clock both canvases run on: more than the frames Tres owes after a mount. */
+  const frames = async () => {
+    for (let turn = 0; turn < 6; turn += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+  };
+  try {
+    const first = await mount();
+    const second = await mount();
+    await first.host.unmount();
+    await frames();
+    const before = second.asked();
+    second.text.text = 'changed';
+    await frames();
+    assert.ok(second.asked() > before, 'the canvas that stayed draws the change');
+    await second.host.unmount();
+    assert.equal(
+      handle.onInvalidate,
+      applicationCallback,
+      'the last canvas to leave puts the application’s callback back',
+    );
+  } finally {
+    handle.dispose();
     adapter.dispose();
   }
 });

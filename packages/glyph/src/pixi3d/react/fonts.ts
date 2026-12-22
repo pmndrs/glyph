@@ -11,12 +11,13 @@ import type { Font } from '../../font.js';
 import type { FontFace, FontFaceFormat, FontFaceFormatInput, FontFaceSource } from '../../font-face.js';
 import { glyph } from '../../glyph.js';
 import { fontResourceKey } from '../../internal/font-resource-key.js';
+import { Attempt } from '../../internal/retry.js';
 import { bitmap, type BitmapFormatOptions } from '../../raster/bitmap.js';
 import { msdf, type MsdfOptions } from '../../raster/msdf.js';
 import { slug, type SlugOptions } from '../../raster/slug.js';
 
 import { pixi3dRootFonts } from '../config.js';
-import { defaultHandle, initializedDefaultHandle, useSelectedRoot } from './context.js';
+import { defaultHandle, useSelectedRoot } from './context.js';
 
 type SelectedHookFontConfig<Format> = Readonly<{ format: FontFaceFormatInput<Format> }>;
 type DefaultHookFontConfig = Readonly<{ format?: FontFaceFormat }>;
@@ -73,6 +74,7 @@ interface FontFaceResource {
   readonly ready: Promise<void>;
   readonly suspenseKey: FontSuspenseKey;
   readonly status: 'pending' | 'fulfilled' | 'rejected';
+  readonly load: Attempt<void>;
   markPendingMount(): void;
   pinPreload(): void;
   retain(): () => void;
@@ -99,7 +101,6 @@ function loadFontResource(
 /** One cache per handle font store, as `/react` keeps one per Three handle: every root of a handle shares it. */
 const fontFaceResources = new WeakMap<GlyphHandleFonts, Map<string, FontFaceResource>>();
 const defaultFontPreloads = new Map<string, DefaultFontPreload>();
-let defaultPreloadFonts: GlyphHandleFonts | undefined;
 
 /** Load through the selected handle while React owns the declaration and the mounted immutable Font lease. */
 function useFontHook(input: FontFaceSource): Font<RasterFormatMetadata>;
@@ -119,16 +120,15 @@ function useFontHook(input: FontFaceSource, config: DefaultHookFontConfig = {}):
 function preloadFont(input: FontFaceSource): Promise<void>;
 function preloadFont<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;
 function preloadFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): Promise<void> {
-  forgetPreloadsOfReplacedDefaultHandle();
   const key = fontResourceKey(input, config.format);
   const existing = defaultFontPreloads.get(key);
   if (existing !== undefined) return existing.promise;
   const preload: DefaultFontPreload = { promise: Promise.resolve(), resource: undefined };
-  preload.promise = defaultHandle()
+  preload.promise = defaultHandle
+    .load()
     .then((handle) => {
       if (defaultFontPreloads.get(key) !== preload) return;
       const fonts = pixi3dRootFonts(handle);
-      defaultPreloadFonts = fonts;
       const rejected = fontFaceResources.get(fonts)?.get(key);
       if (rejected?.status === 'rejected') rejected.clear();
       const resource = fontFaceResource(fonts, input, config);
@@ -152,24 +152,15 @@ function clearFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): v
   const preload = defaultFontPreloads.get(key);
   defaultFontPreloads.delete(key);
   preload?.resource?.clear();
-  const handle = initializedDefaultHandle();
+  const handle = defaultHandle.ready();
   if (handle !== undefined) fontFaceResources.get(pixi3dRootFonts(handle))?.get(key)?.clear();
-}
-
-/** A disposed default handle takes its preloads with it, as `/react` forgets them with its default Three handle. */
-function forgetPreloadsOfReplacedDefaultHandle(): void {
-  const handle = initializedDefaultHandle();
-  if (handle === undefined || defaultPreloadFonts === undefined) return;
-  if (pixi3dRootFonts(handle) === defaultPreloadFonts) return;
-  defaultPreloadFonts = undefined;
-  defaultFontPreloads.clear();
 }
 
 /**
  * Loads one FontFace through the selected handle and returns a `Font` lease this component holds while it is
  * mounted. Every caller of one handle with the same source and format shares one declaration and one load. The
  * component suspends until the face has loaded; a failed load reaches the nearest error boundary, and again on every
- * render, until `useFont.preload` or `useFont.clear` is called.
+ * render, until a `GlyphErrorBoundary`'s `reset`, `useFont.preload` or `useFont.clear` lets it load again.
  */
 export const useFont: UseFont = Object.assign(useFontHook, { preload: preloadFont, clear: clearFont });
 
@@ -222,7 +213,8 @@ function fontFaceResource(
   }
   const key = fontResourceKey(input, config.format);
   const existing = cache.get(key);
-  if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
+  if (existing?.load.retryRequested === true) existing.clear();
+  else if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
   const face = config.format === undefined ? glyph.fontFace(input) : glyph.fontFace(input, { format: config.format });
   let references = 0;
   let releaseRevision = 0;
@@ -247,8 +239,6 @@ function fontFaceResource(
       throw error;
     },
   );
-  // A render that suspends on the load observes it; a preload nobody renders must not report it unhandled.
-  ready.catch(() => undefined);
   const suspenseKey: FontSuspenseKey = [fontSuspenseNamespace, fonts, ready];
   const disposeIfUnused = (): void => {
     if (references !== 0 || pendingMount || preloadPinned || disposed) return;
@@ -262,6 +252,7 @@ function fontFaceResource(
     face,
     ready,
     suspenseKey,
+    load: new Attempt(ready),
     get status(): FontFaceResource['status'] {
       return status;
     },

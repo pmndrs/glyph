@@ -178,16 +178,24 @@ decision](../planning/decisions/render-time-errors-throw.md)); no text, group, r
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
 one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
+(`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
 left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
-that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
-restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once. `failure-inventory`,
+that throw and defers it to its render. A text whose own request
+traps on the fresh instance is withheld (`#withholdTrapping`): no restart restates it, whichever root caused it, until its
+input changes. After 16 traps in a row with nothing published and nothing that trapped settled, the engine stays stopped
+until `glyph.init()`, since each restart allocates a Wasm memory. While the engine is dead (an asynchronous restart, or one that could not
+restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once; a dispose or free
+succeeds, since the instance that held the registration is gone. `glyph.init()` returns the restart in flight, or starts
+the next one when it failed. Every owner restates its registrations from what it holds, so a restart that failed
+halfway loses none. `failure-inventory`,
 `frame-layout-phase` and the shared `preparation-model` scenario drive this through `tests/support/three-render.mjs`,
-which performs the traversal and Scene hooks `renderer.render()` does.
+which performs the traversal and Scene hooks `renderer.render()` does and throws what a render reported.
 
 Prepared inspection retains, for an overflowed paragraph, the unbounded intrinsic flow layout its measurement reads
 `contentHeight` from (`IntrinsicInspection` in `engine/state.rs`); there is no positioned clipped inspection, since
@@ -625,8 +633,8 @@ the context value; selecting another root, handle, or alias table requires remou
 injection only: it owns no engine, runtime, scene, renderer, canvas, publication cursor, or semantic resource cache, and
 it never disposes an externally owned handle or FontFace. It disposes only FontFaces it declared from shorthand table
 entries. Supplying `fontFaces` or `fallback` adds a local Suspense boundary; `errorFallback(error, dismiss)` handles only
-`GlyphFontError` and rethrows unrelated errors. Recovery is explicit: the caller repairs the resource, then invokes
-`dismiss()` to retry the child tree. Imperative construction uses `handle.createText()` and `handle.createTextGroup()` for the
+`GlyphFontError` and rethrows unrelated errors. Recovery is explicit: `dismiss()` mounts the child tree again and loads
+its failed fonts once more. Imperative construction uses `handle.createText()` and `handle.createTextGroup()` for the
 anonymous root, or `handle(name).createText()` and `handle(name).createTextGroup()` for a named root.
 
 React font selection has three coexisting public paths. A caller-owned FontFace may be passed directly to outer or nested
@@ -709,12 +717,21 @@ that bridge does not create another runtime or an alternate renderer integration
 
 Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
 every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
-its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
-error path cannot loop allocating Wasm memories: the React, `@pixi/react` and Vue default handles keep the rejected default-handle
-promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
-`onErrorCaptured`) and re-renders start nothing. `GlyphErrorBoundary`'s `reset`, in `/react` and `/pixi3d/react`, forgets it, starting one new
-attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
-precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
+its own options; the rejected promise stays rejected and `initialized` stays false. An engine that is dead later (above)
+is `init()`'s to revive too: it returns the restart in flight or starts another one, from the module the engine kept.
+
+Retries are only ever explicit, so an error path cannot loop allocating Wasm memories or requesting fonts
+([decision](../planning/decisions/one-explicit-retry-rule.md)). `src/internal/default-handle.ts` is the one default
+handle of `/react`, `/pixi3d/react` and `/vue`: it keeps the rejected promise, so React components rethrow it, and drops
+it when a retry was requested or the application's own `init()` is in flight or done. `src/internal/retry.ts` is the
+request: a counter that each cached `Attempt` (the default handle, a font face's load, a font hook's resource) compares
+with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
+(`src/internal/react-error-boundaries.ts`, shared by both React entries) advance it and remount, so each failure the
+children meet is attempted once more, wherever it is cached; a pending attempt is joined. `reset` first awaits the
+engine's restart if it is dead, with the fallback shown. An application with its own boundary awaits `glyph.init()` and
+its fonts' `load()`, then remounts. Vue has no such constraint: setup runs once per mount and an error does not unmount,
+so a mounted component waits for whichever `init()` succeeds first and reports the failure of the attempt it started
+once, from a watcher. A failed Vue font is loaded again by a remount.
 `GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
 passes through it to the enclosing boundary. In browsers
 every default Wasm asset (the text shaper, the runtime-bake worker's font baker, and the Bitmap, MSDF and Slug bakers)
@@ -3719,10 +3736,9 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
 caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
-load stays failed for that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
-inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, a copy of `/react`'s:
-it catches every error below it, and its `reset` remounts the children and forgets a failed default-handle
-initialization, so the remount starts one new `glyph.init()`.
+load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
+inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
+`/react`'s: it catches every error below it, and its `reset` follows the one retry rule.
 
 The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
 the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
@@ -3754,7 +3770,7 @@ lease lifecycle with `preload` and `clear`, and `Text` with each font kind; `tes
 each kind on `createText` and `update` beside a Three root, a mixed-format stack's fallback draw, and the errors; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph, and `pixi3d-react-init-retry.test.mjs` from a failing one that only `GlyphErrorBoundary`'s `reset` retries. `benchmark:pixi3d-parity` renders 32 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `init-recovery.test.mjs` runs one table of failure and retry steps against `/react`, `/pixi3d/react` and `/vue`, counting the requests each step makes. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex

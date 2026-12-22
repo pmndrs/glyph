@@ -691,8 +691,10 @@ class RenderPlannerImpl {
   readonly #pendingTexts = new Set<RetainedTextState>();
   /** Owners whose desired state the engine has not prepared: a setter adds, a read or the batch removes. */
   readonly #unprepared = new Set<RetainedTextState>();
-  /** Paragraphs left out of the engine after a publication that could not hold them, with the error each reports. */
+  /** Paragraphs left out of the engine, which could not publish or prepare them, with the error each reports. */
   readonly #withheld = new WeakMap<RetainedTextState, unknown>();
+  /** Paragraphs whose last read trapped the engine. */
+  readonly #trappedReads = new WeakSet<RetainedTextState>();
   #stagedPreparation: StagedPreparation | undefined;
   #transforms: readonly ResolvedPlanTransform[] | undefined;
   /**
@@ -978,13 +980,14 @@ class RenderPlannerImpl {
     if (transformsChanged) this.#transforms = undefined;
     state.lifecycleDirty ||= previousOrder !== nextOrder;
     if (previousOrder !== nextOrder) this.#baseOrderValidationPending = true;
+    // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
+    state.refusal = undefined;
+    this.#withheld.delete(state);
+    this.#trappedReads.delete(state);
     if (restoresPrepared) {
       this.#unprepared.delete(state);
       state.geometryDirty = false;
     } else {
-      // New input is a new chance: a refused paragraph is restated from nothing by the next preparation.
-      state.refusal = undefined;
-      this.#withheld.delete(state);
       this.#unprepared.add(state);
       state.geometryDirty ||= updateChangesGeometry(update, previousDesired, next);
     }
@@ -1491,32 +1494,41 @@ class RenderPlannerImpl {
 
   /**
    * Prepares every dirty paragraph by its own request after an engine restart. A paragraph whose request traps
-   * again is the one the engine cannot hold: it is refused, the restart that trap caused forgets the others, and
+   * again is the one the engine cannot hold: it is withheld, the restart that trap caused forgets the others, and
    * the pass starts over without it. Each trap removes one paragraph, so the pass ends.
    */
   #prepareIsolated(measureAll: boolean): void {
-    const trapping = new Map<RetainedTextState, unknown>();
-    for (;;) {
-      let trapped = false;
+    for (let trapped = true; trapped; ) {
+      trapped = false;
       for (const state of [...this.#unprepared]) {
         try {
           this.#prepareAlone(state, measureAll || wantsMeasurement(state));
         } catch (error) {
           if (state.refusal !== undefined) continue;
-          if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
-          trapping.set(state, textRefusal(state.desired.text, error));
+          if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
+          this.#withholdTrapping(state, error);
+          // The next pass runs once the engine is back.
+          if (error.restart === 'pending') throw error;
           trapped = true;
           break;
         }
       }
-      // The restart a trap caused marked every text unseen again, the earlier culprits included.
-      for (const [state, refusal] of trapping) {
-        state.refusal = refusal;
-        this.#unprepared.delete(state);
-      }
-      if (!trapped) break;
     }
+    this.#handleState._trapSettled();
     this.#isolateNextPreparation = false;
+  }
+
+  /**
+   * Leaves out a paragraph that traps the engine by itself. No restart restates it, so it cannot trap again until its
+   * input changes, whichever root's trap caused the restart.
+   */
+  #withholdTrapping(state: RetainedTextState, error: unknown): void {
+    state.refusal = textRefusal(state.desired.text, error);
+    this.#withheld.set(state, state.refusal);
+    this.#unprepared.delete(state);
+    this.#pendingTexts.delete(state);
+    this.#trappedReads.delete(state);
+    this.#handleState._trapSettled();
   }
 
   /** Queues this root for the next frame once after a failed one, so a transient failure heals without a setter. */
@@ -1775,6 +1787,7 @@ class RenderPlannerImpl {
 
   #adoptParagraphPreparation(preparation: ParagraphPreparation, measurement: ParagraphLayoutSummary | undefined): void {
     const { state } = preparation;
+    if (this.#trappedReads.delete(state)) this.#handleState._trapSettled();
     if (preparation.geometryChanged) commitFlowEntityRevisions(state);
     state.geometryRevision = preparation.geometryRevision;
     const info = measurement === undefined ? undefined : deferredGlyphInfo(measurement);
@@ -2302,22 +2315,24 @@ class RenderPlannerImpl {
 
   /**
    * Prepares the paragraph a read asks about. If the engine traps, it was replaced and knows nothing, so the
-   * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold.
+   * read asks once more; a second trap means this paragraph's own input is what the engine cannot hold. While the
+   * replacement is pending the read throws, and the next one is the second.
    */
   #prepareForRead(state: RetainedTextState, glyphInfo = false): void {
-    try {
-      this.#prepareAlone(state, true, glyphInfo);
-    } catch (error) {
-      if (!(error instanceof GlyphEngineRestartError) || !error.restarted) throw error;
+    for (;;) {
       try {
         this.#prepareAlone(state, true, glyphInfo);
-      } catch (again) {
-        if (again instanceof GlyphEngineRestartError && again.restarted) {
-          state.refusal = textRefusal(state.desired.text, again);
-          this.#unprepared.delete(state);
+      } catch (error) {
+        if (!(error instanceof GlyphEngineRestartError) || error.restart === undefined) throw error;
+        if (this.#trappedReads.has(state)) {
+          this.#withholdTrapping(state, error);
+          throw error;
         }
-        throw again;
+        this.#trappedReads.add(state);
+        if (error.restart === 'pending') throw error;
+        continue;
       }
+      return;
     }
   }
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 import { StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
+import { peek } from 'suspend-react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
 
@@ -70,6 +71,31 @@ test('Text and TextGroup retain their hosts after an application factory extensi
   } finally {
     fixture.dispose();
   }
+});
+
+test('a font a Text loaded leaves nothing in the Suspense cache, nested fonts included', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const bytes = await readFile(fontUrl);
+  const faces = [0, 1].map(() => glyph.fontFace(new Blob([bytes]), { format: bitmap({ strikes: [16] }) }));
+  const cached = () => faces.map((face) => peek(['@pmndrs/glyph/react:font', r3fHandle, face]) !== undefined);
+  let text;
+  const renderer = await create(
+    createElement(
+      GlyphProvider,
+      { handle: r3fHandle, fallback: null },
+      createElement(
+        Text,
+        { font: faces[0], ref: (value) => void (text = value ?? text) },
+        'outer',
+        createElement(Text, { font: faces[1] }, 'nested'),
+      ),
+    ),
+  );
+  await act(() => Promise.all(faces.map((face) => face.load())));
+  assert.equal(text?.text, 'outernested');
+  assert.deepEqual(cached(), [false, false]);
+  await renderer.unmount();
+  for (const face of faces) face.dispose();
 });
 
 test('GlyphProvider reuses equal inline source tables and releases its declarations after StrictMode unmount', async () => {

@@ -1,7 +1,6 @@
 import * as fiber from '@react-three/fiber';
 import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
-  Component,
   Suspense,
   createElement,
   createContext,
@@ -39,8 +38,12 @@ import { type FontSelectionInput, type FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
 import { assertPropertyList, mergePropertyList } from './property-list.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
+import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { joinFrameRequests } from './internal/frame-requests.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
+import { GlyphFontErrorBoundary } from './internal/react-error-boundaries.js';
+import { Attempt } from './internal/retry.js';
 import {
   type Constraints,
   type ParagraphLayout,
@@ -68,6 +71,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -247,13 +251,9 @@ const defaultRootFinalizer = new FinalizationRegistry<ThreeRoot>((root) => {
 const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 let nextHandleId = 1;
 let nextDefaultRootId = 1;
-let defaultThreeHandleValue: ThreeHandle | undefined;
-let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
-/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
-let failedDefaultThreeHandle: Promise<ThreeHandle> | undefined;
-let defaultThreeHandleReady:
-  | (Promise<ThreeHandle> & { readonly status: 'fulfilled'; readonly value: ThreeHandle })
-  | undefined;
+const defaultThreeHandle = createDefaultHandle(() => glyph.handle(defaultThreeHandleName, ThreeConfig));
+
+export { GlyphErrorBoundary, type GlyphErrorBoundaryProps } from './internal/react-error-boundaries.js';
 
 export type GlyphProviderFontFace =
   | FontFaceSource
@@ -266,7 +266,7 @@ export interface GlyphProviderProps {
   /** Add immutable scoped family aliases from sources, source configs, or existing FontFace declarations. */
   readonly fontFaces?: Readonly<Record<string, GlyphProviderFontFace>>;
   readonly fallback?: ReactNode;
-  /** Render recoverable Glyph font failures. Call dismiss only after repairing the underlying failure. */
+  /** Render recoverable Glyph font failures. `dismiss` renders the children again and loads failed fonts once more. */
   readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
   readonly children?: ReactNode;
 }
@@ -287,11 +287,11 @@ export function GlyphProvider({
   let selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>;
   let defaultResource: DefaultGlyphContextResource | undefined;
   if (handle === undefined) {
-    const defaultHandle = use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle.load());
     defaultResource = defaultGlyphContext(store, defaultHandle);
     selection = defaultResource.context;
   } else if (typeof handle === 'string') {
-    const defaultHandle = use(defaultThreeHandle());
+    const defaultHandle = use(defaultThreeHandle.load());
     selection = Object.freeze({ handle: defaultHandle, root: defaultHandle(handle) });
   } else {
     selection = selectReactRoot(handle);
@@ -318,7 +318,7 @@ export function GlyphProvider({
 function useSelectedGlyphContext(): GlyphReactContext {
   const store = useStore();
   const provided = use(GlyphHandleContext);
-  const handle = provided === undefined ? use(defaultThreeHandle()) : undefined;
+  const handle = provided === undefined ? use(defaultThreeHandle.load()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
   useLayoutEffect(() => resource?.retain(), [resource]);
   if (provided !== undefined) return provided;
@@ -431,126 +431,6 @@ function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFon
     },
   });
   return resource;
-}
-
-interface GlyphFontErrorBoundaryProps {
-  readonly fallback: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
-  readonly children?: ReactNode;
-}
-
-interface GlyphFontErrorBoundaryState {
-  readonly error: unknown;
-}
-
-class GlyphFontErrorBoundary extends Component<GlyphFontErrorBoundaryProps, GlyphFontErrorBoundaryState> {
-  override state: GlyphFontErrorBoundaryState = { error: undefined };
-
-  readonly #dismiss = (): void => {
-    this.setState({ error: undefined });
-  };
-
-  static getDerivedStateFromError(error: unknown): GlyphFontErrorBoundaryState {
-    return { error };
-  }
-
-  override render(): ReactNode {
-    const { error } = this.state;
-    if (error === undefined) return this.props.children;
-    if (!(error instanceof GlyphFontError)) throw error;
-    return typeof this.props.fallback === 'function' ? this.props.fallback(error, this.#dismiss) : this.props.fallback;
-  }
-}
-
-export interface GlyphErrorBoundaryProps {
-  /** What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again. */
-  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);
-  readonly onError?: (error: unknown) => void;
-  readonly children?: ReactNode;
-}
-
-/**
- * An error boundary to place inside a canvas, around Text. A prop that is not valid input throws from the
- * Text's setter while React commits; without a boundary inside the canvas that error unmounts the whole canvas.
- * With this one, only the subtree it wraps is replaced by `fallback`.
- *
- * A failed `glyph.init()` that Text started itself also lands here, once: re-rendering keeps showing `fallback`
- * without retrying, and `reset` starts one new attempt. An application with its own boundary retries by awaiting
- * `glyph.init()` itself before remounting the subtree.
- */
-export class GlyphErrorBoundary extends Component<
-  GlyphErrorBoundaryProps,
-  { readonly failure: { error: unknown } | undefined }
-> {
-  override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
-
-  readonly #reset = (): void => {
-    // A failed Glyph initialization is retried by the remount this reset starts, once.
-    forgetFailedDefaultThreeHandle();
-    this.setState({ failure: undefined });
-  };
-
-  static getDerivedStateFromError(error: unknown): { readonly failure: { error: unknown } } {
-    return { failure: { error } };
-  }
-
-  override componentDidCatch(error: unknown): void {
-    this.props.onError?.(error);
-  }
-
-  override render(): ReactNode {
-    const { failure } = this.state;
-    if (failure === undefined) return this.props.children;
-    return typeof this.props.fallback === 'function'
-      ? this.props.fallback(failure.error, this.#reset)
-      : this.props.fallback;
-  }
-}
-
-function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
-  if (defaultThreeHandleValue?.disposed === true) {
-    defaultThreeHandleValue = undefined;
-    defaultThreeHandlePromise = undefined;
-    defaultFontPreloads.clear();
-  }
-  if (defaultThreeHandleValue !== undefined) return defaultThreeHandleValue;
-  if (!glyph.initialized) return undefined;
-  const handle = glyph.handle(defaultThreeHandleName, ThreeConfig);
-  defaultThreeHandleValue = handle;
-  return handle;
-}
-
-function defaultThreeHandle(): Promise<ThreeHandle> {
-  const ready = getInitializedDefaultThreeHandle();
-  if (ready !== undefined) {
-    // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
-    // render that suspended here must when React replays it) and a ready handle never suspends.
-    if (defaultThreeHandleReady?.value !== ready) {
-      defaultThreeHandleReady = Object.assign(Promise.resolve(ready), { status: 'fulfilled', value: ready } as const);
-    }
-    return defaultThreeHandleReady;
-  }
-  if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
-  const initialization = glyph.init().then(() => {
-    const initialized = getInitializedDefaultThreeHandle();
-    if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
-    return initialized;
-  });
-  // A rejected attempt keeps its identity: `use()` throws it to the error boundary, and a re-render throws the same
-  // promise again instead of starting a silent retry. Only an explicit reset forgets it (and a later successful
-  // `glyph.init()` makes the handle ready, which takes precedence above). This derived promise always fulfills.
-  initialization.then(undefined, () => {
-    if (defaultThreeHandlePromise === initialization) failedDefaultThreeHandle = initialization;
-  });
-  defaultThreeHandlePromise = initialization;
-  return initialization;
-}
-
-/** Lets the next render start a new initialization attempt after the default handle's attempt failed. */
-function forgetFailedDefaultThreeHandle(): void {
-  if (failedDefaultThreeHandle !== undefined && defaultThreeHandlePromise === failedDefaultThreeHandle) {
-    defaultThreeHandlePromise = undefined;
-  }
-  failedDefaultThreeHandle = undefined;
 }
 
 function assertUsableHandle(handle: ThreeHandle): void {
@@ -752,6 +632,7 @@ function TextObject({
 
   useLayoutEffect(() => {
     if (object === undefined) return;
+    markFrameworkScene(object);
     if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
   }, [desired, invalidate, object]);
 
@@ -778,7 +659,8 @@ let nextGlyphFrameJob = 1;
  *   is over before the renderer traverses the scene, whatever order the scene's children are in;
  * - a setter that leaves the root needing a frame invalidates the canvas, so `frameloop="demand"` draws an
  *   imperative `ref.current.text = …`;
- * - the root learns its Scene before the first traversal.
+ * - the root learns its Scene before the first traversal;
+ * - a render reports a failure instead of throwing it into the canvas's loop.
  */
 function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
   let frames = glyphFrames.get(store);
@@ -789,12 +671,9 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
   let frame = frames.get(root);
   if (frame === undefined) {
     const state = store.getState();
-    const previousInvalidate = root.onInvalidate;
-    const invalidate = (): void => {
-      previousInvalidate?.();
-      store.getState().invalidate();
-    };
-    root.onInvalidate = invalidate;
+    const leaveFrameRequests = joinFrameRequests(root, () => store.getState().invalidate());
+    const host = threeRootHost(root);
+    markFrameworkScene(state.scene);
     try {
       root.attach(state.scene as unknown as Parameters<ThreeRoot['attach']>[0]);
     } catch {
@@ -805,8 +684,8 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       canvasRootId === undefined || getR3fScheduler === undefined
         ? undefined
         : getR3fScheduler().register(
-            // The render that follows throws whatever preparation found.
-            () => threeRootHost(root).prepareFrame(),
+            // The render that follows reports whatever preparation found.
+            () => host.prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },
           );
     const owned = frames;
@@ -814,7 +693,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       references: 0,
       release: () => {
         unregister?.();
-        if (root.onInvalidate === invalidate) root.onInvalidate = previousInvalidate;
+        leaveFrameRequests();
         owned.delete(root);
       },
     };
@@ -901,6 +780,7 @@ interface ReactFontFaceResource {
   readonly ready: Promise<void>;
   readonly suspenseKey: ReactFontSuspenseKey;
   readonly status: 'pending' | 'fulfilled' | 'rejected';
+  readonly load: Attempt<void>;
   markPendingMount(): void;
   pinPreload(): void;
   retain(): () => void;
@@ -939,7 +819,8 @@ function preloadFont(input: FontFaceSource, config: DefaultHookFontConfig = {}):
   const existing = defaultFontPreloads.get(key);
   if (existing !== undefined) return existing.promise;
   const preload: DefaultFontPreload = { promise: Promise.resolve(), resource: undefined };
-  preload.promise = defaultThreeHandle()
+  preload.promise = defaultThreeHandle
+    .load()
     .then((handle) => {
       if (defaultFontPreloads.get(key) !== preload) return;
       const rejected = reactFontFaces.get(handle)?.get(key);
@@ -965,7 +846,7 @@ function clearFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): v
   const preload = defaultFontPreloads.get(key);
   defaultFontPreloads.delete(key);
   preload?.resource?.clear();
-  const handle = getInitializedDefaultThreeHandle();
+  const handle = defaultThreeHandle.ready();
   if (handle !== undefined) reactFontFaces.get(handle)?.get(key)?.clear();
 }
 
@@ -991,7 +872,8 @@ function reactFontFaceResource(
   }
   const key = fontResourceKey(input, config.format);
   const existing = cache.get(key);
-  if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
+  if (existing?.load.retryRequested === true) existing.clear();
+  else if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
   const face = hookFontFace(input, config);
   let references = 0;
   let releaseRevision = 0;
@@ -1029,6 +911,7 @@ function reactFontFaceResource(
     face,
     ready,
     suspenseKey,
+    load: new Attempt(ready),
     get status(): ReactFontFaceResource['status'] {
       return status;
     },
@@ -1076,15 +959,20 @@ function hookFontFace(input: FontFaceSource, config: DefaultHookFontConfig): Fon
 const fontSuspenseNamespace = '@pmndrs/glyph/react:font';
 type FontSuspenseKey = [typeof fontSuspenseNamespace, ThreeHandle, FontFaceSelection];
 const fontSuspenseKeys = new WeakMap<ThreeHandle, WeakMap<object, FontSuspenseKey>>();
+/** The load `suspend-react` holds: it throws a failed one until a retry. */
+const fontLoads = new WeakMap<FontSuspenseKey, Attempt<FontFaceSelection>>();
 
 function useHandleFontFaces(
   handle: ThreeHandle,
   selections: readonly FontFaceSelection[],
 ): ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>> {
+  // Every missing load starts before the first one suspends, so nested fonts never form a waterfall.
   for (const selection of selections) {
-    if (!isThreeHandleFontLoaded(handle, selection)) {
-      void loadThreeHandleFont(handle, selection).catch(() => undefined);
-    }
+    if (isThreeHandleFontLoaded(handle, selection)) continue;
+    const key = fontSuspenseKey(handle, selection);
+    const load = fontLoads.get(key);
+    if (load?.retryRequested === true) clearSuspense(key);
+    preloadSuspense(loadSuspenseFont, key);
   }
   for (const selection of selections) {
     if (!isThreeHandleFontLoaded(handle, selection)) suspend(loadSuspenseFont, fontSuspenseKey(handle, selection));
@@ -1098,7 +986,15 @@ function loadSuspenseFont(
   handle: ThreeHandle,
   selection: FontFaceSelection,
 ): Promise<FontFaceSelection> {
-  return loadThreeHandleFont(handle, selection);
+  const load = new Attempt(loadThreeHandleFont(handle, selection));
+  const key = fontSuspenseKey(handle, selection);
+  fontLoads.set(key, load);
+  // A loaded font is read from the handle, so only a pending or failed load needs the entry, which nothing else drops.
+  load.promise.then(
+    () => clearSuspense(key),
+    () => undefined,
+  );
+  return load.promise;
 }
 
 function fontSuspenseKey(handle: ThreeHandle, selection: FontFaceSelection): FontSuspenseKey {
