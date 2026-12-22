@@ -3513,8 +3513,13 @@ span stores its lanes in PixiJS 3D's native material row on one canonical quad, 
 native instanced draw. Native transforms, visibility and sorting stay authoritative; positions are not baked into
 vertices per frame.
 
-- **Bitmap** uploads its `r8unorm` pages widened to RGBA (a mixed-format WebGL batch otherwise drops the red channel)
-  as the layers of one array texture, bound to a `texture_2d_array<f32>` slot; each record names its layer.
+- **Bitmap** uploads its `r8unorm` pages as the layers of one `r8unorm` array texture, bound to a
+  `texture_2d_array<f32>` slot; each record names its layer. pixi.js 8.24 uploads with WebGL's default
+  `UNPACK_ALIGNMENT` of 4, so WebGL2 refuses an R8 page whose width is not a multiple of 4 and draws nothing: rows are
+  padded to a multiple of 4 texels and the horizontal UVs scaled to match (`uvScale`), leaving 1024-wide pages as
+  baked. The parity scene `bitmap-narrow-page` (a 1021-texel page) holds it; without the padding WebGL2 loses 63,553
+  of its 72,496 lit pixels. Until 0.2 the pages were widened to RGBA, four times the memory, on the belief that a mixed
+  WebGL batch dropped the red channel; R8 draws identically beside MSDF, Slug and RGBA-textured meshes.
 - **MSDF** exchanges the atlas `pages` token for the baked pages with `msdfBakedPages` and uploads every page as a
   layer of one array texture, so a span draws from any page in one mesh, as in Three; each
   instance's cell, UV bounds and layer come from the font's `glyphs` table on the CPU, and the `effect` lane supplies
@@ -3631,12 +3636,16 @@ A `TextGroup` with Three's contract, ordered spans in few draws, was not buildab
 ([log entry](../log/2026-12-14-pixi3d-no-text-group.md)). 0.2 removes that obstacle with `renderOrder`, and a font's
 atlas pages already share one mesh; a group is still not built.
 
-A second `Application` on the page draws text correctly on both backends, created before or after the first, and the
-first keeps drawing after it is destroyed (the parity page's `applications` check). The texts of one handle share
-materials, though, and `@pixi/3d` 0.2.1 breaks an Application's next render once another Application that drew one of
-its materials is destroyed: WebGL2 throws reading a destroyed buffer, WebGPU binds a destroyed `MaterialStore` buffer.
-Plain `Mesh3D` nodes sharing a `FlatMaterial` do the same, so it is PixiJS 3D's; until it is fixed, texts shown in two
-Applications that are destroyed separately take a handle each. A lost WebGL2 context or WebGPU device restores every
+Texts of one handle draw in any number of `Application`s, created in any order, and keep drawing when one is
+destroyed. They share materials, and `@pixi/3d` 0.2.1 breaks an Application's next render once another Application
+that drew one of its materials is destroyed: WebGL2 throws reading a destroyed buffer, and WebGPU binds the destroyed
+`MaterialStore` buffer and draws nothing of that material. Plain `Mesh3D` nodes sharing a `FlatMaterial` do the same,
+so it is PixiJS 3D's. Glyph's publication system therefore renews every pooled material when any renderer is
+destroyed (`renewPixi3DMaterials` in `src/pixi3d/internal/mesh-pool.ts`): each pool keeps how it made each material
+and which meshes draw it, makes it again and sets it on those meshes, at the next render of any renderer or the end of
+the task, after the destroyed renderer has torn down. A custom `create` therefore runs again then; values set through
+`Pixi3DTextMaterial.update()` carry over, values written straight onto a returned material do not. The parity page's
+`applications` and `react` checks hold this, and fail without it. A lost WebGL2 context or WebGPU device restores every
 text pixel for pixel in the first frame after (the `context` check); Glyph's buffers and textures keep their data on
 the CPU, which PixiJS uploads again.
 

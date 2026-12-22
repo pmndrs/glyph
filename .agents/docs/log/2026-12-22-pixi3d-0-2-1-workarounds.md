@@ -39,5 +39,5 @@ over the 0.2.0 port, the inline levels included.
 `Application` created before and after the page's, then destroyed) and `context` (a lost WebGL2 context or WebGPU
 device, then the first frame after restore). Both pass with 0 differing pixels for every format, plain and decorated.
 The applications check found a PixiJS 3D bug: once an Application that drew a material is destroyed, another
-Application drawing the same material fails its next render. Glyph texts of one handle share materials, so texts shown
-in two Applications that are destroyed separately take a handle each until it is fixed.
+Application drawing the same material fails its next render. Glyph texts of one handle share materials; the
+[follow-up](2026-12-22-pixi3d-shared-handle-applications.md) renews them when a renderer is destroyed.
