@@ -217,6 +217,25 @@ test('Three: a failure in a Scene nested in the rendered one is reported once', 
   assert.equal(reports.length, 1);
 });
 
+test('Three: a failure in the first frame of a nested Scene nobody attached is reported in that frame', async (t) => {
+  const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+  const outer = new THREE.Scene();
+  const scene = new THREE.Scene();
+  outer.add(scene);
+  scene.add(handle.createText({ font, text: 'label' }));
+  const reports = [];
+  globalThis.reportError = (error) => void reports.push(error.message);
+  t.after(() => {
+    trapCallsWhen(undefined);
+    delete globalThis.reportError;
+    handle.dispose();
+  });
+  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  renderScene(outer);
+  await Promise.resolve();
+  assert.equal(reports.length, 1, reports.join());
+});
+
 test('Three: an invalid value names the property the caller wrote', async (t) => {
   const { add } = threeScene(t);
   const label = add('label');

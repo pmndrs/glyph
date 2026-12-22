@@ -1221,6 +1221,8 @@ export class ThreeRootHost {
     this.#placeSceneObjects();
     if (scene !== undefined) this.#restoreSceneHooks = this.#countRenders(scene);
     this.#membersDirty = membersDirty;
+    // The traversal that found this Scene may not visit the publication object just added to it.
+    this.#awaitRenderEnd();
     return scene !== undefined;
   }
 
