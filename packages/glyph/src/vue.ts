@@ -34,11 +34,12 @@ import {
 } from './font-face.js';
 import { inheritTextSpans, type FormattedText } from './formatted-text.js';
 import type { Font } from './font.js';
-import { glyph } from './glyph.js';
+import { glyph, glyphStarted } from './glyph.js';
 import { GlyphFontError } from './loader.js';
 import type { FontSelectionInput, FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
+import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import type { Constraints, ParagraphLayout, PropertyList, TextFlow, TextStyle } from './text-properties.js';
@@ -195,44 +196,18 @@ const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const rootIds = new WeakMap<ThreeRoot, number>();
 let nextRootId = 1;
 let nextDefaultRootId = 1;
-let defaultThreeHandleValue: ThreeHandle | undefined;
-let defaultThreeHandlePromise: Promise<ThreeHandle> | undefined;
-
-function getInitializedDefaultThreeHandle(): ThreeHandle | undefined {
-  if (defaultThreeHandleValue?.disposed === true) {
-    defaultThreeHandleValue = undefined;
-    defaultThreeHandlePromise = undefined;
-    defaultFontPreloads.clear();
-  }
-  if (defaultThreeHandleValue !== undefined) return defaultThreeHandleValue;
-  if (!glyph.initialized) return undefined;
-  const handle = glyph.handle(defaultThreeHandleName, ThreeConfig);
-  defaultThreeHandleValue = handle;
-  return handle;
-}
-
-function defaultThreeHandle(): Promise<ThreeHandle> {
-  // A handle made ready by any successful `glyph.init()` wins over an earlier attempt that rejected.
-  const ready = getInitializedDefaultThreeHandle();
-  if (ready !== undefined) return Promise.resolve(ready);
-  // A rejected attempt is kept: components mounted later report it again without starting a new attempt. An
-  // application retries by awaiting `glyph.init()` itself and remounting.
-  if (defaultThreeHandlePromise !== undefined) return defaultThreeHandlePromise;
-  const initialization = glyph.init().then(() => {
-    const initialized = getInitializedDefaultThreeHandle();
-    if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
-    return initialized;
-  });
-  defaultThreeHandlePromise = initialization;
-  return initialization;
-}
+const defaultThreeHandle = createDefaultHandle(
+  () => glyph.handle(defaultThreeHandleName, ThreeConfig),
+  () => defaultFontPreloads.clear(),
+);
 
 /**
- * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it
- * reaches `onErrorCaptured` and `app.config.errorHandler` like a failed font load.
+ * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it reaches
+ * `onErrorCaptured` and `app.config.errorHandler` like a failed font load. Vue leaves the component mounted, so it waits
+ * for whichever `glyph.init()` succeeds: the application's call is the whole retry, with no remount.
  */
 function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> {
-  const handle = shallowRef<ThreeHandle | undefined>(getInitializedDefaultThreeHandle());
+  const handle = shallowRef<ThreeHandle | undefined>(defaultThreeHandle.ready());
   if (handle.value === undefined) {
     let active = true;
     onScopeDispose(() => {
@@ -242,14 +217,15 @@ function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> 
     watch(failure, (value) => {
       if (value !== undefined) throw value.error;
     });
-    void defaultThreeHandle().then(
-      (value) => {
+    const fail = (error: unknown): void => {
+      if (active) failure.value ??= Object.freeze({ error });
+    };
+    void glyphStarted()
+      .then(() => defaultThreeHandle.load())
+      .then((value) => {
         if (active) handle.value = value;
-      },
-      (error: unknown) => {
-        if (active) failure.value = Object.freeze({ error });
-      },
-    );
+      }, fail);
+    defaultThreeHandle.load().catch(fail);
   }
   return handle;
 }
@@ -883,7 +859,11 @@ type TechniqueOfHookFormat<Format> = Format extends RasterFormatMetadata
 export interface UseFontResult<Technique extends RasterFormatMetadata> {
   readonly font: Readonly<ShallowRef<Font<Technique> | undefined>>;
   readonly error: Readonly<ShallowRef<unknown>>;
-  /** Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. */
+  /**
+   * Resolves with the mounted lease; `await` it in an async setup to integrate with `<Suspense>`. It rejects with a
+   * failed font load. A failed `glyph.init()` is thrown to `onErrorCaptured` instead, and `ready` keeps waiting for the
+   * one that succeeds.
+   */
   readonly ready: Promise<Font<Technique>>;
 }
 
@@ -963,7 +943,8 @@ export function preloadFont(input: FontFaceSource, config: DefaultHookFontConfig
   const existing = defaultFontPreloads.get(key);
   if (existing !== undefined) return existing.promise;
   const preload: DefaultFontPreload = { promise: Promise.resolve(), resource: undefined };
-  preload.promise = defaultThreeHandle()
+  preload.promise = defaultThreeHandle
+    .load()
     .then((handle) => {
       if (defaultFontPreloads.get(key) !== preload) return;
       const rejected = vueFontFaces.get(handle)?.get(key);
@@ -989,7 +970,7 @@ export function clearFont(input: FontFaceSource, config: DefaultHookFontConfig =
   const preload = defaultFontPreloads.get(key);
   defaultFontPreloads.delete(key);
   preload?.resource?.clear();
-  const handle = getInitializedDefaultThreeHandle();
+  const handle = defaultThreeHandle.ready();
   if (handle !== undefined) vueFontFaces.get(handle)?.get(key)?.clear();
 }
 
