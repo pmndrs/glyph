@@ -16,6 +16,7 @@ import {
   slugWgsl,
 } from '@pmndrs/glyph/pixi3d';
 
+import { shapeFragmentGlsl, shapeGlsl, shapeWgsl } from '../../dist/pixi3d/generated/shape-shaders.js';
 import { readJavaScriptModuleClosure } from '../support/javascript-module-closure.mjs';
 
 test('generated Bitmap helpers cover both Pixi3D backends', () => {
@@ -47,6 +48,7 @@ test('GLSL shared by both stages takes no derivatives and defines nothing the fr
   for (const [shared, fragment] of [
     [msdfGlsl, msdfFragmentGlsl],
     [slugGlsl, slugFragmentGlsl],
+    [shapeGlsl, shapeFragmentGlsl],
   ]) {
     // GLSL ES 3.0 rejects a derivative anywhere in a vertex shader, and PixiJS 3D puts `gl.header` in both stages.
     assert.doesNotMatch(shared, /\b(?:dFdx|dFdy|fwidth)\(/);
@@ -115,6 +117,7 @@ test('no generated shader defines a PixiJS 3D texture sampler', async () => {
   const { setup } = createTestSlugBits();
   const sources = [
     ...Object.entries(generated),
+    ...Object.entries({ shapeWgsl, shapeGlsl, shapeFragmentGlsl }),
     ['Slug WGSL header', setup.gpu?.header],
     ['Slug GLSL header', setup.gl?.fragment?.header],
   ];

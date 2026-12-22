@@ -403,6 +403,8 @@ TypeGPU entries still need a bundler or a `process` shim for that peer.
 | `@pmndrs/glyph/react`           | React provider, text components, and font-loading hooks.                                                         |
 | `@pmndrs/glyph/vue`             | Vue provider, text components, and reactive font-loading composables for TresJS.                                 |
 | `@pmndrs/glyph/vue/*`           | Typed Bitmap, MSDF, and Slug Vue composables.                                                                    |
+| `@pmndrs/glyph/shape`           | Renderer-neutral vector paths, their measures, and the SVG document reader.                                      |
+| `@pmndrs/glyph/three/shape`     | Vector `Shape`, `ShapeGroup`, `Svg` and shape materials for Three; `/react/shape` and `/vue/shape` wrap them.    |
 | `@pmndrs/glyph/typegpu`         | Direct TypeGPU configuration, retained text, and drawing into caller-owned passes.                               |
 | `@pmndrs/glyph/three/typegpu`   | Experimental Three integration using TypeGPU-backed shader adapters.                                             |
 | `@pmndrs/glyph/pixi3d`          | PixiJS 3D configuration, retained `Container3D` text, materials, and shader bits for WebGPU and WebGL2.          |
@@ -1923,6 +1925,9 @@ pairs mean an equal outline, so a shape built once serves every occurrence. Ther
 `split()` retained, so like `glyphAt` it is data: it reads after the source re-lays out and after the font or the
 `Glyphs` object is disposed. Its origin is the pivot of `setMatrixAt`'s matrix; scale by `DetachedGlyph.fontSize` and
 negate y to get the local frame that matrix places.
+
+`dispose()` on `Glyphs` and `Decorations` releases their draws and leaves the object in the scene, as `Text.dispose()`
+does, so `scene.traverse((object) => object.dispose?.())` is safe.
 
 Decoration passes are not glyph records and retain an independent object and lifetime; tuple slot two is `undefined`
 when the committed paragraph has no decoration draws. Three coordinates both roots' draw ranges so underline/overline
@@ -3449,6 +3454,52 @@ and 6,616 / 1,277 / 1,026 direct-TypeGPU bytes. These are generated-artifact mea
 repository size gate accepts them.
 
 [^slug-shader-core]: The directory is the single renderer-independent expression of the analytic Slug fill algorithm.
+
+## Vector shapes
+
+Shapes share Slug's coverage integral with text and nothing else: no engine, font, Codec or Wasm. The entries `/shape`,
+`/three/shape`, `/three/typegpu/shape`, `/typegpu/shape`, `/pixi3d/shape`, `/react/shape` and `/vue/shape` are the only
+ones that load them, and each loads one shader language, which `esm-only.test.mjs` holds.
+
+- `src/shape/` is renderer-neutral. `path.ts` turns path data or pen calls into immutable quadratic contours;
+  `encode.ts` writes what the GPU reads; `atlas.ts` keeps one copy of each encoded outline, counts its users and compacts
+  when a quarter is unused; `svg.ts` reads documents without a DOM. `style.ts` holds the defaults, checks and changes of
+  a style and writes its 16 floats for every integration; a change that changes nothing returns the style it was given,
+  and nothing is uploaded.
+- A fill is one instance: a box over the path, whose fragments run `slugRender` over 16-bit fixed-point curves in up to
+  128 bands per axis. `SlugPagePacking` lets that shader read this packing; text pages are read as before.
+- A stroke is one instance per centre-line segment. The fragment finds the closest point by three Newton steps and reduces
+  to two numbers, distance along the contour and beside it; ends, dashes and trims are interval tests on the first. The
+  two segments at a joint divide the pixels between them along the line that halves the turn, so a translucent stroke is
+  even. Where curved segments do not mirror each other there, sharing stops at `jointReach` and both may paint.
+- Style and placement are 128 bytes per shape in a float texture; changing them never touches the outline.
+- `ShapeBatch` splits shapes in order into meshes of at most 256 with one material. Three culls each by its mesh's own
+  sphere, and all share their geometry's: transparent draws are sorted by that one, which must not reorder a group.
+  A stroke in pixels has no bound in scene units, so a draw that holds one is not culled.
+
+`dispose()` on `Shape`, `ShapeGroup` and `Svg` releases their draws and leaves the object in the scene, as
+`Text.dispose()` does.
+
+The shader exists twice, in `shaders/tsl/shape.ts` and `shaders/typegpu/shape.ts`, and a change to one belongs in the
+other. Each integration hands the second its record, style and projection:
+
+- `/three/shape` and `/three/typegpu/shape` are thin subclasses of `three/shape-scene.ts`, which takes its shader as an
+  argument. A `Svg` extends the scene's own group, so it is not an `instanceof` the entry's `ShapeGroup`.
+- `/typegpu/shape` draws all shapes of a root in one instanced call from storage buffers, in the order they were created.
+  A drawing's `transform` is fixed when it is made; each of its shapes has its own to change.
+- `/pixi3d/shape` holds records in vertices and curves in two rgba8unorm textures every Application shares, since
+  PixiJS 3D samples material textures as floats. A `Pixi3DShape` keeps its style in its material, so shapes of one path
+  draw as instances. A `Pixi3DSvg` is one mesh with the style in its vertices: PixiJS 3D sorts blended meshes by
+  `renderOrder` and distance and may reorder ties when a mesh leaves the view, so separate meshes could not keep the
+  document's order. Its WGSL and GLSL come from the TypeGPU source through `generate-pixi3d-shaders.mjs`, in a
+  module text does not load.
+
+`benchmark:shapes` runs the same cases and thresholds for every integration (`--renderer=<name>` picks one). It compares fills, strokes and dashes with Canvas 2D at 8 x 8 samples on both backends, including seeded
+random drawings, compares wide strokes with `ShapePath.distanceTo`, and checks perspective and each integration's own
+batching, changes and order. Known differences: a dash's square cap
+follows the curve instead of its tangent, and where two edges cross inside one pixel their coverages combine. With 10,000
+shapes on an Apple GPU `benchmark:shape-cost` measured 3.7 ms per whole `render()` call in 41 draws, and 12.7 ms for the
+same fills as triangulated Three meshes.
 
 ## TypeGPU application integration
 
