@@ -26,7 +26,9 @@ generated:
 
 ## Status
 
-Draft vendor extension, version 0.
+Draft vendor extension, version 0 or 1.
+
+Version 1 stores the same strikes compressed: each page holds only its `r8unorm` variant, with `container: "deflate"` instead of KTX2, and the glyph records are byte-transposed and zlib-compressed. The [raster data contract](../../raster-data-contract.md#raster-version-1-compressed-payloads) gives the byte order. Statements below about KTX2 resources describe version 0.
 
 ## Dependencies
 

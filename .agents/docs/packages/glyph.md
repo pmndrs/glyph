@@ -67,6 +67,12 @@ sources:
   - id: native-ktx-reader
     resource: ../../../packages/glyph/src/internal/raster-ktx.ts
     title: Bounded native KTX2 reader and validation policy
+  - id: 'raster-inflate'
+    resource: ../../../packages/glyph/src/internal/raster-inflate.ts
+    title: Bounded inflation and filter inverses for compressed rasters
+  - id: 'raster-deflate'
+    resource: ../../../packages/glyph/src/node/raster-deflate.ts
+    title: Node-side compression of built-in rasters
   - id: native-ktx-writer
     resource: ../../../packages/glyph/rust/raster-artifact/src/ktx.rs
     title: Package-owned native KTX2 writer
@@ -1636,6 +1642,14 @@ The native reader replaced `ktx-parse` after a measured comparison (fresh-proces
 versus 1.033 ms; warm 4.5× faster; about 92% fewer sampled allocation bytes on Node 24.18.0, Apple M2 Pro). The one-off
 comparison workflows were retired once the decision was made; `ktx-parse` stays only as the independent test oracle in
 `raster-ktx.test.mjs`.
+
+That reader serves raster version 0. `glyph bake --compress` (`compress: true` or `'default'` on `bakeFont` and
+`bakeProject`) writes the built-in rasters as version 1, whose payloads are filtered zlib streams with no KTX2 wrapper;
+the [raster data contract](../planning/raster-data-contract.md#raster-version-1-compressed-payloads) defines them.
+`src/node/raster-deflate.ts` holds the encoders and the `--check` comparison and is Node-only.
+`src/internal/raster-inflate.ts` holds bounded inflation and every filter's inverse, shared by the decoders and
+validators. Each built-in format registers version 1 beside 0, so the loader accepts either. Third-party rasters are left
+as they are.
 
 ## Glyph outlines
 
