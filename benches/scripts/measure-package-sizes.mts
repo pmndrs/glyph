@@ -16,6 +16,7 @@ import {
   measureTresHelloWorldProductionBundle,
 } from '../src/benchmark/production-app-size.ts';
 import {
+  measurePeerExternalizedPixi3DReactAdapter,
   measurePeerExternalizedReactAdapter,
   measurePeerExternalizedVueAdapter,
 } from '../src/benchmark/framework-adapter-size.ts';
@@ -346,6 +347,9 @@ const threeRuntime = await measureJavaScript(
 );
 const reactRuntime = await measurePeerExternalizedReactAdapter(fileURLToPath(new URL('../../', import.meta.url)));
 const vueRuntime = await measurePeerExternalizedVueAdapter(fileURLToPath(new URL('../../', import.meta.url)));
+const pixi3dReactRuntime = await measurePeerExternalizedPixi3DReactAdapter(
+  fileURLToPath(new URL('../../', import.meta.url)),
+);
 const threeTypeGpuRuntime = await measureJavaScript(
   'three-typegpu-runtime-js',
   'Three.js + TypeGPU adapter JS',
@@ -413,6 +417,7 @@ const entries: SizeEntry[] = [
   threeRuntime,
   reactRuntime,
   vueRuntime,
+  pixi3dReactRuntime,
   threeTypeGpuRuntime,
   await measureR3fHelloWorldProductionBundle(fileURLToPath(new URL('../../', import.meta.url))),
   await measureTresHelloWorldProductionBundle(fileURLToPath(new URL('../../', import.meta.url))),
