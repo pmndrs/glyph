@@ -9,6 +9,7 @@ import test from 'node:test';
 
 import { bakeFont, bakeProject, NodeBakeError } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
+import { msdfBaker } from '@pmndrs/glyph/bakers/msdf';
 import { validateBitmapArtifact } from '../../dist/bakers/bitmap-validator.js';
 import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
@@ -890,4 +891,47 @@ test('a bake is skipped only when the artifact on disk is the whole result the r
   assert.match(await bake(['--bitmap', '16', '--outlines']), /is up to date/);
   assert.doesNotMatch(await bake(['--bitmap', '16']), /is up to date/);
   assert.equal(await hasOutlines(), false);
+});
+
+test('compress names one compression, and true means default', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compress-option-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'Inter-Regular.ttf');
+  await writeFile(input, await readFile(fontUrl));
+  const bake = async (compress, rasters) => {
+    const output = join(root, `${String(compress)}.font.glb`);
+    await bakeFont({
+      input,
+      output,
+      font: { fontFaceIndex: 0 },
+      unicodeRanges: [{ start: 65, end: 67 }],
+      rasters,
+      compress,
+    });
+    return readFile(output);
+  };
+  const msdfRaster = [{ baker: msdfBaker, packaging: { artifact: 'embedded' }, options: { emSize: 16 } }];
+  const plain = await bake(false, msdfRaster);
+  assert.deepEqual(await bake(undefined, msdfRaster), plain);
+  const compressed = await bake(true, msdfRaster);
+  assert.notDeepEqual(compressed, plain);
+  assert.deepEqual(await bake('default', msdfRaster), compressed);
+  for (const compress of ['gzip', 1, null]) {
+    await assert.rejects(
+      bake(compress, msdfRaster),
+      (error) => error.reason === 'UNKNOWN_COMPRESSION' && /accepted: default/.test(error.message),
+    );
+    await assert.rejects(bakeProject({ projectRoot: root, compress }), { reason: 'UNKNOWN_COMPRESSION' });
+  }
+  for (const rasters of [[], undefined]) {
+    await assert.rejects(bake(true, rasters), { reason: 'NOTHING_TO_COMPRESS', message: /has no raster/ });
+  }
+  const thirdParty = [
+    {
+      baker: { ...msdfBaker, extension: 'EXT_fixture_raster' },
+      packaging: { artifact: 'embedded' },
+      options: { emSize: 16 },
+    },
+  ];
+  await assert.rejects(bake(true, thirdParty), { reason: 'NOTHING_TO_COMPRESS', message: /Glyph can compress/ });
 });

@@ -49,6 +49,7 @@ import { fontBakeDescriptor } from '../internal/core-bake-policy.js';
 import { bakeFontPipeline } from '../internal/font-bake-pipeline.js';
 import { prepareBakeSource } from '../internal/bake-source.js';
 import { NodeBakeError } from '../internal/node-bake-error.js';
+import { compressRasterPlans, isCompressible, normalizeCompression, type Compression } from './raster-deflate.js';
 import { assertDistinctInputOutputs, publishFilesWithRollback } from '../internal/node-file-publication.js';
 import { resolveRasterBakePlan, type ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { cacheSuccessfulPromise } from '../internal/successful-promise-cache.js';
@@ -71,6 +72,11 @@ export interface NodeBakeOptions<Rasters extends readonly object[] = readonly []
    */
   readonly layoutFeatures?: readonly string[];
   readonly rasters?: Rasters;
+  /**
+   * Writes built-in rasters losslessly compressed, for a smaller file that the loader inflates to the same data.
+   * `true` means `'default'`. A third-party raster is unchanged, and a bake with nothing to compress throws.
+   */
+  readonly compress?: boolean | Compression;
   readonly signal?: AbortSignal;
 }
 
@@ -121,6 +127,11 @@ export interface NodeFontInspectOptions {
 
 export interface ProjectBakeOptions extends DiscoveryOptions {
   readonly outputRoot?: string | URL;
+  /**
+   * Writes the built-in rasters of every discovered font losslessly compressed; `true` means `'default'`.
+   * Third-party rasters are unchanged.
+   */
+  readonly compress?: boolean | Compression;
 }
 
 export interface ProjectBakeMapping {
@@ -149,7 +160,18 @@ const defaultFontBaker = cacheSuccessfulPromise(async () => createFontBaker(awai
 export async function bakeFont<const Rasters extends readonly object[]>(
   options: NodeBakeOptions<Rasters> & { readonly rasters?: Rasters & CheckedRasterPlans<Rasters> },
 ): Promise<NodeFontBakeReport> {
-  return bakeFontWithResolvedPlans(options);
+  const compression = normalizeCompression(options.compress);
+  if (compression === undefined) return bakeFontWithResolvedPlans(options);
+  const plans = await Promise.all((options.rasters ?? []).map(resolveRasterBakePlan));
+  if (!plans.some(isCompressible)) {
+    throw new NodeBakeError(
+      'NOTHING_TO_COMPRESS',
+      plans.length === 0
+        ? 'compress was requested, but the bake has no raster'
+        : 'compress was requested, but the bake has no raster that Glyph can compress',
+    );
+  }
+  return bakeFontWithResolvedPlans(options, compressRasterPlans(plans, compression));
 }
 
 export async function inspectFont(options: NodeFontInspectOptions): Promise<FontInspection> {
@@ -247,6 +269,7 @@ async function bakeFontWithResolvedPlans<const Rasters extends readonly object[]
 
 export async function bakeProject(options: ProjectBakeOptions = {}): Promise<ProjectBakeReport> {
   options.signal?.throwIfAborted();
+  const compression = normalizeCompression(options.compress);
   const { discoverProjectFonts } = await import('../discovery.js');
   const discovery = await discoverProjectFonts(options);
   const projectRoot = await canonicalProjectRoot(options.projectRoot);
@@ -265,7 +288,7 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
           font: { fontFaceIndex: 0 },
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         },
-        plans,
+        compressRasterPlans(plans, compression),
       ),
     );
   }

@@ -7,13 +7,8 @@ import {
   type ParsedGlb,
 } from '../font-baker/validator.js';
 import { GlyphError } from '../glyph-error.js';
-import {
-  KHR_DF_CHANNEL_RGBSDA_ALPHA,
-  KHR_DF_CHANNEL_RGBSDA_BLUE,
-  KHR_DF_CHANNEL_RGBSDA_GREEN,
-  KHR_DF_CHANNEL_RGBSDA_RED,
-  VK_FORMAT_R8G8B8A8_UNORM,
-} from '../internal/ktx2-constants.js';
+import { MSDF_RGBA8, msdfPageContainer, type MsdfPageContainer } from '../internal/msdf-atlas.js';
+import { inflateRecords, inflateRowFilteredPage } from '../internal/raster-inflate.js';
 
 import msdfSchema from './schemas/glTF.PMNDRS_font_distance_field.schema.json' with { type: 'json' };
 import sourceSchema from './schemas/resourceSource.PMNDRS_font.schema.json' with { type: 'json' };
@@ -45,7 +40,6 @@ import { canonicalJson, compatibilityFingerprint } from '../internal/raster-iden
 import { normalizeRasterCoverage } from '../raster-coverage.js';
 import {
   MSDF_EXTENSION,
-  MSDF_FORMAT_VERSION,
   msdfDescriptorConfiguration,
   msdfDescriptor,
   msdfDescriptorRasterKey,
@@ -55,19 +49,6 @@ import {
 
 const RECORD_STRIDE = 20;
 const BYTES_PER_PIXEL = 4;
-const RGBA8_FORMAT = {
-  vkFormat: VK_FORMAT_R8G8B8A8_UNORM,
-  blockWidth: 1,
-  blockHeight: 1,
-  bytesPerBlock: BYTES_PER_PIXEL,
-  uncompressedChannelTypes: [
-    KHR_DF_CHANNEL_RGBSDA_RED,
-    KHR_DF_CHANNEL_RGBSDA_GREEN,
-    KHR_DF_CHANNEL_RGBSDA_BLUE,
-    KHR_DF_CHANNEL_RGBSDA_ALPHA,
-  ],
-} as const;
-
 export type MsdfArtifactValidationIssue = RasterArtifactValidationIssue;
 
 export interface MsdfArtifactValidationLimits {
@@ -86,6 +67,7 @@ export interface MsdfArtifactValidationContext {
 }
 
 export interface ValidatedMsdfPage {
+  readonly container: MsdfPageContainer;
   readonly width: number;
   readonly height: number;
   readonly bytes: Uint8Array;
@@ -118,7 +100,7 @@ export class MsdfArtifactValidationError extends GlyphError<'artifact-invalid'> 
   }
 }
 
-/** Validate one fixed V0 MSDF companion before registering or uploading it. */
+/** Validate one fixed MSDF companion before registering or uploading it. */
 export async function validateMsdfArtifact(
   bytes: Uint8Array,
   context: MsdfArtifactValidationContext,
@@ -205,8 +187,9 @@ async function validateMsdfSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new MsdfArtifactValidationError(schemaIssues);
+  const container = msdfPageContainer(extension.version);
   if (
-    extension.version !== MSDF_FORMAT_VERSION ||
+    container === undefined ||
     extension.rasterKey !== context.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -216,7 +199,7 @@ async function validateMsdfSemantics(
         rasterKey: context.rasterKey,
         shaping: context.shapingFingerprint as string,
         source: context.sourceFingerprint as string,
-        version: MSDF_FORMAT_VERSION,
+        version: extension.version as number,
       })
   ) {
     fail(
@@ -254,7 +237,7 @@ async function validateMsdfSemantics(
   const recordView = asInteger(extension.recordBufferView, `${extensionPath}/recordBufferView`, 0, views.length - 1);
   claimRasterView(claimedViews, views, recordView, `${extensionPath}/recordBufferView`, 'MSDF');
   const expectedRecordBytes = checkedProduct(context.glyphCount, RECORD_STRIDE, `${extensionPath}/records`);
-  if (views[recordView]?.byteLength !== expectedRecordBytes) {
+  if (container === 'ktx2' && views[recordView]?.byteLength !== expectedRecordBytes) {
     fail(
       'RECORD_LENGTH',
       'record view must contain exactly glyphCount × 20 bytes',
@@ -268,38 +251,11 @@ async function validateMsdfSemantics(
   const pageValues = asArray(extension.pages, `${extensionPath}/pages`);
   for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
     const pagePath = `${extensionPath}/pages/${pageIndex}`;
-    const page = requireNonArrayObject(pageValues[pageIndex], pagePath);
-    const width = asInteger(page.width, `${pagePath}/width`, 1, limits.maxTextureDimension2D);
-    const height = asInteger(page.height, `${pagePath}/height`, 1, limits.maxTextureDimension2D);
+    const { source, variantPath, width, height } = msdfPage(pageValues[pageIndex], pagePath, container, limits);
     textureArrayWidth = Math.max(textureArrayWidth, width);
     textureArrayHeight = Math.max(textureArrayHeight, height);
-    if (page.mipLevelCount !== 1 || page.colorSpace !== 'linear') {
-      fail('PAGE_BASELINE', 'MSDF V0 pages must be single-level linear resources', pagePath);
-    }
-    const variants = asArray(page.variants, `${pagePath}/variants`);
-    if (variants.length !== 1) {
-      fail('VARIANT_COUNT', 'MSDF V0 pages must contain exactly one variant', `${pagePath}/variants`);
-    }
-    const variantPath = `${pagePath}/variants/0`;
-    const variant = requireNonArrayObject(variants[0], variantPath);
-    if (
-      variant.container !== 'ktx2' ||
-      variant.gpuFormat !== 'rgba8unorm' ||
-      variant.requiredFeature !== undefined ||
-      variant.quality !== 'lossless'
-    ) {
-      fail('VARIANT_CONTRACT', 'MSDF V0 requires one lossless native RGBA8 KTX2 variant', variantPath);
-    }
-    const source = requireNonArrayObject(variant.source, `${variantPath}/source`);
     const resource = await resolveRasterPageSource(source, variantPath, parsed, views, claimedViews, 'MSDF');
-    validateNativeKtx2(resource.bytes, width, height, RGBA8_FORMAT, variantPath);
-    pages.push({
-      width,
-      height,
-      bytes: resource.bytes,
-      source: resource.source,
-      ...(resource.uri === undefined ? {} : { uri: resource.uri }),
-    });
+    pages.push({ width, height, container, ...resource });
   }
 
   const gpuBytes = checkedProduct(
@@ -315,7 +271,17 @@ async function validateMsdfSemantics(
     );
   }
 
-  const records = sliceRasterView(parsed, views[recordView]!);
+  for (const [index, page] of pages.entries()) {
+    await validateMsdfImage(page, `${extensionPath}/pages/${index}/variants/0`);
+  }
+  let records = sliceRasterView(parsed, views[recordView]!);
+  if (container !== 'ktx2') {
+    try {
+      records = await inflateRecords(records, context.glyphCount, RECORD_STRIDE, 'MSDF');
+    } catch (error) {
+      fail('DEFLATE_INVALID', String(error), `${extensionPath}/recordBufferView`);
+    }
+  }
   validateDenseRasterRecords(records, pages, context.glyphCount, extensionPath, 'MSDF', true);
   validateRasterCoverageRecords(coverage, records, context.glyphCount, extensionPath, 'MSDF');
   if (combined) {
@@ -335,6 +301,45 @@ async function validateMsdfSemantics(
     pages,
     khronos,
   };
+}
+
+function msdfPage(
+  value: unknown,
+  pagePath: string,
+  container: MsdfPageContainer,
+  limits: MsdfArtifactValidationLimits,
+) {
+  const page = requireNonArrayObject(value, pagePath);
+  const width = asInteger(page.width, `${pagePath}/width`, 1, limits.maxTextureDimension2D);
+  const height = asInteger(page.height, `${pagePath}/height`, 1, limits.maxTextureDimension2D);
+  if (page.mipLevelCount !== 1 || page.colorSpace !== 'linear') {
+    fail('PAGE_BASELINE', 'MSDF pages must be single-level linear resources', pagePath);
+  }
+  const variants = asArray(page.variants, `${pagePath}/variants`);
+  if (variants.length !== 1) {
+    fail('VARIANT_COUNT', 'MSDF pages must contain exactly one variant', `${pagePath}/variants`);
+  }
+  const variantPath = `${pagePath}/variants/0`;
+  const variant = requireNonArrayObject(variants[0], variantPath);
+  if (
+    variant.container !== container ||
+    variant.gpuFormat !== 'rgba8unorm' ||
+    variant.requiredFeature !== undefined ||
+    variant.quality !== 'lossless'
+  ) {
+    fail('VARIANT_CONTRACT', `this MSDF version requires one lossless RGBA8 ${container} variant`, variantPath);
+  }
+  const source = requireNonArrayObject(variant.source, `${variantPath}/source`);
+  return { width, height, source, variantPath } as const;
+}
+
+async function validateMsdfImage({ bytes, width, height, container }: ValidatedMsdfPage, path: string): Promise<void> {
+  if (container === 'ktx2') return validateNativeKtx2(bytes, width, height, MSDF_RGBA8, path);
+  try {
+    await inflateRowFilteredPage(bytes, width, height, 'MSDF page');
+  } catch (error) {
+    fail('DEFLATE_INVALID', String(error), path);
+  }
 }
 
 function resolveLimits(limits: Partial<MsdfArtifactValidationLimits> | undefined): MsdfArtifactValidationLimits {

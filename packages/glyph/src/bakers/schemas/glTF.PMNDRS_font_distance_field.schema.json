@@ -11,7 +11,8 @@
     "version": {
       "type": "integer",
       "enum": [
-        0
+        0,
+        1
       ]
     },
     "rasterKey": {

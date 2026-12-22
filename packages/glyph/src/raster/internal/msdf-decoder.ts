@@ -1,15 +1,8 @@
-import {
-  KHR_DF_CHANNEL_RGBSDA_ALPHA,
-  KHR_DF_CHANNEL_RGBSDA_BLUE,
-  KHR_DF_CHANNEL_RGBSDA_GREEN,
-  KHR_DF_CHANNEL_RGBSDA_RED,
-  VK_FORMAT_R8G8B8A8_UNORM,
-} from '../../internal/ktx2-constants.js';
-
+import { MSDF_RGBA8, msdfPageContainer } from '../../internal/msdf-atlas.js';
+import { inflateRecords, inflateRowFilteredPage } from '../../internal/raster-inflate.js';
 import type { RasterDecodeFont } from '../../font.js';
 import {
   MSDF_EXTENSION,
-  MSDF_FORMAT_VERSION,
   MSDF_KIND,
   MSDF_MAX_EM_SIZE,
   MSDF_MAX_PIXEL_RANGE,
@@ -34,13 +27,18 @@ import { GlyphFontError } from '../../loader.js';
 const RECORD_STRIDE = DENSE_GLYPH_RECORD_STRIDE;
 const MAX_RUNTIME_TEXTURE_BYTES = 256 * 1024 * 1024;
 
-export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecodeArtifact): Promise<MsdfData> {
-  if (raster.kind !== MSDF_KIND || raster.extension !== MSDF_EXTENSION || raster.version !== MSDF_FORMAT_VERSION) {
+export async function decodeMsdfData(
+  font: RasterDecodeFont,
+  raster: RasterDecodeArtifact,
+  signal?: AbortSignal,
+): Promise<MsdfData> {
+  const container = msdfPageContainer(raster.version);
+  if (raster.kind !== MSDF_KIND || raster.extension !== MSDF_EXTENSION || container === undefined) {
     throw new TypeError('MSDF raster is not bound to the supplied font');
   }
   const extension = jsonObject(raster.extensionData, 'MSDF extension');
   if (
-    extension.version !== MSDF_FORMAT_VERSION ||
+    extension.version !== raster.version ||
     extension.rasterKey !== raster.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -50,7 +48,7 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
         rasterKey: raster.rasterKey,
         shaping: font.shapingFingerprint,
         source: font.sourceFingerprint,
-        version: MSDF_FORMAT_VERSION,
+        version: raster.version,
       }) ||
     extension.encoding !== 'mtsdf' ||
     extension.recordStride !== RECORD_STRIDE
@@ -77,38 +75,39 @@ export async function decodeMsdfData(font: RasterDecodeFont, raster: RasterDecod
       'MSDF raster key does not match its generation descriptor; a font baked by an earlier Glyph has to be baked again',
     );
   }
-  const records = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
+  const recordView = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'MSDF recordBufferView'));
+  const records =
+    container === 'ktx2' ? recordView : await inflateRecords(recordView, font.glyphCount, RECORD_STRIDE, 'MSDF');
   if (records.byteLength !== font.glyphCount * RECORD_STRIDE) {
     throw new TypeError('MSDF record table does not match the registered glyph count');
   }
   const pageValues = jsonArray(extension.pages, 'MSDF pages');
   if (pageValues.length === 0) throw new TypeError('MSDF raster must contain at least one page');
   if (pageValues.length > 65_535) throw new RangeError('MSDF raster contains too many pages');
-  const pages: MsdfPageData[] = [];
-  for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
-    validateMsdfPageDirectory(pageValues[pageIndex]!, pageIndex);
-    const path = `MSDF page ${pageIndex}`;
-    const read = readEmbeddedLosslessAtlasPage(raster, pageValues[pageIndex]!, path, 'rgba8unorm');
-    const page = decodeNativeAtlasPage(read, path, {
-      vkFormat: VK_FORMAT_R8G8B8A8_UNORM,
-      blockWidth: 1,
-      blockHeight: 1,
-      bytesPerBlock: 4,
-      uncompressedChannelTypes: [
-        KHR_DF_CHANNEL_RGBSDA_RED,
-        KHR_DF_CHANNEL_RGBSDA_GREEN,
-        KHR_DF_CHANNEL_RGBSDA_BLUE,
-        KHR_DF_CHANNEL_RGBSDA_ALPHA,
-      ],
-    });
-    pages.push({ ...page, format: 'rgba8unorm' });
-  }
-  validateDenseGlyphRecords(records, pages, 'MSDF', true);
-  const width = Math.max(...pages.map((page) => page.width));
-  const height = Math.max(...pages.map((page) => page.height));
-  const paddedBytes = width * height * pages.length * 4;
+  const encoded = pageValues.map((value, index) => {
+    validateMsdfPageDirectory(value, index);
+    const page = readEmbeddedLosslessAtlasPage(raster, value, `MSDF page ${index}`, 'rgba8unorm');
+    if (page.container !== container) {
+      throw new TypeError(`MSDF version ${raster.version} page ${index} must use the ${container} container`);
+    }
+    return page;
+  });
+  validateDenseGlyphRecords(records, encoded, 'MSDF', true);
+  const width = Math.max(...encoded.map((page) => page.width));
+  const height = Math.max(...encoded.map((page) => page.height));
+  const paddedBytes = width * height * encoded.length * 4;
   if (!Number.isSafeInteger(paddedBytes) || paddedBytes > MAX_RUNTIME_TEXTURE_BYTES) {
     throw new RangeError('MSDF pages exceed the runtime texture-memory limit');
+  }
+  // Check the entire padded array before allocating the first decompressed page.
+  const pages: MsdfPageData[] = [];
+  for (const [index, page] of encoded.entries()) {
+    signal?.throwIfAborted();
+    const bytes =
+      container === 'ktx2'
+        ? decodeNativeAtlasPage(page, `MSDF page ${index}`, MSDF_RGBA8).bytes
+        : await inflateRowFilteredPage(page.bytes, page.width, page.height, 'MSDF page');
+    pages.push({ width: page.width, height: page.height, bytes, format: 'rgba8unorm' });
   }
   const binding = Object.freeze({ width, height, layers: pages.length });
   return {
@@ -133,9 +132,9 @@ function configuredInteger(value: unknown, label: string, maximum: number): numb
 function validateMsdfPageDirectory(value: JsonValue, pageIndex: number): void {
   const page = jsonObject(value, `MSDF page ${pageIndex}`);
   const variants = jsonArray(page.variants, `MSDF page ${pageIndex} variants`);
-  if (variants.length !== 1) throw new TypeError('MSDF V0 pages must contain exactly one lossless RGBA8 variant');
+  if (variants.length !== 1) throw new TypeError('MSDF pages must contain exactly one lossless RGBA8 variant');
   const variant = jsonObject(variants[0], `MSDF page ${pageIndex} variant`);
   if (variant.gpuFormat !== 'rgba8unorm') {
-    throw new TypeError('MSDF V0 pages accept only the lossless rgba8unorm baseline');
+    throw new TypeError('MSDF pages accept only the lossless rgba8unorm baseline');
   }
 }

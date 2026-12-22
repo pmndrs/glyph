@@ -203,6 +203,21 @@ test('the public FontFace graph hides loader and mutable registration machinery'
     `${runtimeGraph.source}\n${runtimeWorker}`,
     /(?:node:|font-baker\/validate|compose-bake|discovery|@babel\/|oxc-(?:parser|walker|resolver)|gltf-validator|ktx-parse|ajv)/,
   );
+  // Runtime bakes write version 0; compression is a Node bake option.
+  const rasterBakerGraph = await readJavaScriptModuleClosure(
+    [
+      'runtime-bake-worker',
+      'runtime-bakers/msdf-worker',
+      'runtime-bakers/slug-worker',
+      'runtime-bakers/bitmap-worker',
+    ].map((name) => new URL(`../../dist/${name}.js`, import.meta.url)),
+  );
+  assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
+  assert.ok(
+    [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
+      (specifier) => !/raster-deflate|node:zlib/.test(specifier),
+    ),
+  );
   assert.ok((await readFile(new URL('../../dist/font-baker.wasm', import.meta.url))).byteLength > 0);
 });
 

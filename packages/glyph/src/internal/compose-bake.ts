@@ -296,7 +296,7 @@ function containerReport(artifact: BakeArtifact): FontPayloadReport['containers'
   };
 }
 
-function encodeGlb(document: Readonly<Record<string, unknown>>, binary: Uint8Array): Uint8Array {
+export function encodeGlb(document: Readonly<Record<string, unknown>>, binary: Uint8Array): Uint8Array {
   const json = new TextEncoder().encode(JSON.stringify(document));
   const jsonLength = align4(json.byteLength);
   const binaryLength = align4(binary.byteLength);
@@ -384,7 +384,7 @@ function asFingerprint(value: unknown, path: string): Fingerprint {
   return value as Fingerprint;
 }
 
-function align4(value: number): number {
+export function align4(value: number): number {
   if (value > Number.MAX_SAFE_INTEGER - 3) fail('ARITHMETIC_OVERFLOW', 'alignment overflowed');
   const remainder = value % 4;
   return remainder === 0 ? value : value + 4 - remainder;

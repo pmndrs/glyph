@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 
-import { createMsdfBaker, createMsdfBakerFromInstance, msdfBakerFromCore } from '@pmndrs/glyph/bakers/msdf';
+import { createMsdfBaker, createMsdfBakerFromInstance, msdfBaker, msdfBakerFromCore } from '@pmndrs/glyph/bakers/msdf';
 import { MsdfArtifactValidationError, validateMsdfArtifact } from '../../dist/bakers/msdf-validator.js';
 import { MSDF_EM_SIZE, MSDF_PIXEL_RANGE } from '@pmndrs/glyph/core';
 import { msdf } from '@pmndrs/glyph';
 import { mtsdfBakerAbi, mtsdfBakerAbi as msdfBakerAbi } from '../../dist/mtsdf-baker-abi.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
+import { resolveRasterBakePlan } from '../../dist/internal/raster-bake-plan.js';
+import { compatibilityFingerprint } from '../../dist/internal/raster-identity.js';
+import { compressRasterPlans } from '../../dist/node/raster-deflate.js';
 import { interShapingFingerprint, interSourceFingerprint, readInterPrepared } from '../support/inter-identity.mjs';
 import {
   MSDF_EXTENSION,
@@ -118,6 +122,145 @@ test('bakes canonical Inter through the public direct-memory shim', async () => 
   ]);
   await exerciseArtifactValidation(result, raster, rasterKey);
   await exerciseRuntime(result, raster, extension, rasterKey);
+});
+
+test('compressed MSDF pages keep the records and texels of the plain bake and reject damage', async (t) => {
+  const source = new Uint8Array(await readFile(showcaseFontUrl));
+  const sourceFingerprint = fingerprint128(source, fingerprintDomain.source);
+  const descriptor = msdfDescriptor({ emSize: 32, pixelRange: 4 });
+  const rasterKey = msdfDescriptorRasterKey(descriptor);
+  const font = { sourceFingerprint, shapingFingerprint: showcaseShapingFingerprint, glyphCount: 155 };
+  const context = { ...font, glyphIdWidth: 16, descriptor, rasterKey };
+  const request = {
+    font: { ...font, source, fontFaceIndex: 0 },
+    packaging: { artifact: 'external' },
+    descriptor,
+    rasterKey,
+  };
+  const plan = await resolveRasterBakePlan({
+    baker: msdfBaker,
+    packaging: request.packaging,
+    options: { emSize: 32, pixelRange: 4 },
+  });
+  const [compressedPlan] = compressRasterPlans([plan], 'default');
+  assert.equal(compressedPlan.rasterKey, rasterKey);
+  assert.equal(compressedPlan.baker.version, 1);
+  const plain = await plan.baker.bake(request);
+  const compressed = await compressedPlan.baker.bake(request);
+  const artifact = compressed.artifacts[0];
+  assert.equal(compressed.version, 1);
+  assert.equal(compressed.rasterKey, plain.rasterKey);
+  assert.equal(compressed.report.gpuBytes, plain.report.gpuBytes);
+  assert.ok(artifact.bytes.byteLength < plain.artifacts[0].bytes.byteLength);
+  assert.equal(compressed.report.serializedBytes, artifact.bytes.byteLength);
+  assert.equal(artifact.fingerprint, fingerprint128(artifact.bytes, fingerprintDomain.artifact));
+  const extension = glbRoot(artifact.bytes).extensions[MSDF_EXTENSION];
+  assert.equal(extension.version, 1);
+  assert.equal(
+    extension.fingerprint,
+    compatibilityFingerprint({
+      glyphCount: 155,
+      glyphIdWidth: 16,
+      kind: 'msdf',
+      rasterKey,
+      shaping: showcaseShapingFingerprint,
+      source: sourceFingerprint,
+      version: 1,
+    }),
+  );
+  const validated = await validateMsdfArtifact(artifact.bytes, context);
+  for (const [index, page] of validated.pages.entries()) {
+    assert.equal(page.container, 'rows-up-deflate');
+    assert.equal(compressed.report.pages[index].encodedBytes, page.bytes.length);
+  }
+
+  async function decode(bytes, version = glbRoot(bytes).extensions[MSDF_EXTENSION].version) {
+    const { document, views } = glbViews(bytes);
+    const data = await msdf.decode(
+      { handle: 7, ...font },
+      {
+        font: 7,
+        handle: 11,
+        kind: 'msdf',
+        extension: MSDF_EXTENSION,
+        version,
+        rasterKey,
+        extensionData: document.extensions[MSDF_EXTENSION],
+        view: (index) => views[index],
+        dispose() {},
+      },
+    );
+    t.after(() => msdf.dispose(data));
+    return data;
+  }
+
+  const expected = await decode(plain.artifacts[0].bytes);
+  const actual = await decode(artifact.bytes);
+  assert.deepEqual(actual.records, expected.records);
+  assert.deepEqual(actual.pages, expected.pages);
+  assert.deepEqual(actual.binding, expected.binding);
+
+  /** Replaces one stream with `edit(stream)`, which must fit in the original view. */
+  function withStream(select, edit) {
+    const bytes = artifact.bytes.slice();
+    const { document, views } = glbViews(bytes);
+    const index = select(document.extensions[MSDF_EXTENSION]);
+    const stream = edit(views[index].slice());
+    assert.ok(stream.byteLength <= views[index].byteLength);
+    views[index].fill(0).set(stream);
+    document.bufferViews[index].byteLength = stream.byteLength;
+    return rewriteGlbDocument(bytes, document);
+  }
+
+  const { width, height } = expected.pages[0];
+  const streams = [
+    [(raster) => raster.pages[0].variants[0].source.bufferView, width * height * 4, 'page'],
+    [(raster) => raster.recordBufferView, 155 * 20, 'records'],
+  ];
+  for (const [select, length, name] of streams) {
+    const damages = [
+      [
+        (stream) => {
+          stream[stream.length >> 1] ^= 1;
+          return stream;
+        },
+        `invalid compressed MSDF ${name}`,
+      ],
+      [(stream) => stream.subarray(0, stream.length - 8), `invalid compressed MSDF ${name}`],
+      [() => deflateSync(new Uint8Array(length + 1)), 'inflates past its declared size'],
+      [() => deflateSync(new Uint8Array(length - 1)), 'ends short of its declared size'],
+    ];
+    for (const [edit, message] of damages) {
+      const bytes = withStream(select, edit);
+      await assert.rejects(decode(bytes), new RegExp(message));
+      await assert.rejects(
+        validateMsdfArtifact(bytes, context),
+        (error) =>
+          error instanceof MsdfArtifactValidationError &&
+          error.issues.some((issue) => issue.code === 'DEFLATE_INVALID' && issue.message.includes(message)),
+      );
+    }
+  }
+
+  // Each version stores one container.
+  for (const [bytes, container] of [
+    [artifact.bytes, 'ktx2'],
+    [plain.artifacts[0].bytes, 'rows-up-deflate'],
+  ]) {
+    const document = glbRoot(bytes);
+    for (const page of document.extensions[MSDF_EXTENSION].pages) page.variants[0].container = container;
+    const mismatched = rewriteGlbDocument(bytes, document);
+    await rejectsMsdf(mismatched, context, 'VARIANT_CONTRACT');
+    await assert.rejects(decode(mismatched), /must use the (ktx2|rows-up-deflate) container/);
+  }
+  await assert.rejects(decode(artifact.bytes, 0), /does not match the runtime contract/);
+
+  const oversized = glbRoot(artifact.bytes);
+  oversized.extensions[MSDF_EXTENSION].pages[0].width = 16384;
+  oversized.extensions[MSDF_EXTENSION].pages[0].height = 16384;
+  const tooLarge = rewriteGlbDocument(artifact.bytes, oversized);
+  await rejectsMsdf(tooLarge, context, 'GPU_BUDGET');
+  await assert.rejects(decode(tooLarge), /texture-memory limit/);
 });
 
 test('bakes and validates fingerprinted 32 px/em quality policies', async () => {
