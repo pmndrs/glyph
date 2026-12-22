@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { deflateSync, inflateSync } from 'node:zlib';
 
 import { bakeFont, bakeProject, NodeBakeError } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
@@ -15,9 +16,14 @@ import { validateFontArtifact } from '@pmndrs/glyph/bake';
 
 import { runCli } from '../../dist/node/cli.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
+import { encodeGlb } from '../../dist/internal/compose-bake.js';
 import { bitmapDescriptor, bitmapRasterKey } from '../../dist/internal/bitmap-contract.js';
 
 const fontUrl = new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
+const smallFontUrl = new URL(
+  '../../../../benches/fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
+  import.meta.url,
+);
 const iconFontUrl = new URL(
   '../../../../benches/fixtures/fonts/font-awesome-free-6.7.2/fa-solid-900.ttf',
   import.meta.url,
@@ -740,8 +746,12 @@ async function projectFixture(secondStrike = 16, options = {}) {
     mkdir(join(root, 'public', 'fonts'), { recursive: true }),
     mkdir(packageRoot, { recursive: true }),
   ]);
+  // An MSDF bake of all of Inter is slow, so that fixture's font file holds 155 glyphs instead.
   await Promise.all([
-    writeFile(join(root, 'public', 'fonts', 'Inter-Regular.ttf'), await readFile(fontUrl)),
+    writeFile(
+      join(root, 'public', 'fonts', 'Inter-Regular.ttf'),
+      await readFile(options.msdf ? smallFontUrl : fontUrl),
+    ),
     writeFile(
       join(root, 'tsconfig.json'),
       JSON.stringify({
@@ -763,20 +773,34 @@ async function projectFixture(secondStrike = 16, options = {}) {
         exports: {
           '.': { types: './index.d.ts', import: './index.js' },
           './bakers/bitmap': { types: './index.d.ts', import: './baker.js' },
+          './bakers/msdf': { types: './index.d.ts', import: './msdf-baker.js' },
           './package.json': './package.json',
         },
-        pmndrs: { glyph: { bitmap: './bakers/bitmap' } },
+        pmndrs: { glyph: { bitmap: './bakers/bitmap', msdf: './bakers/msdf' } },
       }),
     ),
     writeFile(
       join(packageRoot, 'index.d.ts'),
-      'export declare function bitmap(options: { strikes: readonly number[] }): unknown\n',
+      'export declare function bitmap(options: { strikes: readonly number[] }): unknown\n' +
+        'export declare function msdf(options: { emSize: number }): unknown\n',
     ),
-    writeFile(join(packageRoot, 'index.js'), 'export const bitmap = (options) => options\n'),
+    writeFile(
+      join(packageRoot, 'index.js'),
+      'export const bitmap = (options) => options\nexport const msdf = (options) => options\n',
+    ),
+    writeFile(
+      join(packageRoot, 'msdf-baker.js'),
+      `export { default } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/msdf.js', import.meta.url))).href)}\n`,
+    ),
     writeFile(
       join(packageRoot, 'baker.js'),
-      options.rejectRepeatedDescriptor
+      options.thirdParty
         ? `
+          import bitmapBaker from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}
+          export default { ...bitmapBaker, extension: 'EXT_fixture_raster' }
+        `
+        : options.rejectRepeatedDescriptor
+          ? `
           import bitmapBaker from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}
           let descriptorCalls = 0
           export default {
@@ -788,21 +812,22 @@ async function projectFixture(secondStrike = 16, options = {}) {
             },
           }
         `
-        : options.warning !== undefined
-          ? `
+          : options.warning !== undefined
+            ? `
           import bitmapBaker from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}
           export default {
             ...bitmapBaker,
             bake: async (request) => ({ ...(await bitmapBaker.bake(request)), warnings: [${JSON.stringify(options.warning)}] }),
           }
         `
-          : `export { default } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}\n`,
+            : `export { default } from ${JSON.stringify(pathToFileURL(await realpath(new URL('../../dist/bakers/bitmap.js', import.meta.url))).href)}\n`,
     ),
     writeFile(
       join(root, 'src', 'main.ts'),
       `
         import { glyph } from '@pmndrs/glyph'
-        import { bitmap } from '@fixture/raster'
+        import { bitmap${options.msdf ? ', msdf' : ''} } from '@fixture/raster'
+        ${options.msdf ? "export const third = glyph.fontFace('/fonts/Inter-Regular.ttf', { format: msdf({ emSize: 16 }) })" : ''}
         const strikes = [16] as const
         export const first = glyph.fontFace('/fonts/Inter-Regular.ttf', { format: bitmap({ strikes }) })
         export const duplicate = glyph.fontFace('/fonts/Inter-Regular.ttf', { format: bitmap({ strikes: [${secondStrike}] }) })
@@ -892,6 +917,160 @@ test('a bake is skipped only when the artifact on disk is the whole result the r
   assert.doesNotMatch(await bake(['--bitmap', '16']), /is up to date/);
   assert.equal(await hasOutlines(), false);
 });
+
+for (const { flags, companion, extension, containers } of [
+  { flags: ['--msdf'], companion: 'msdf', extension: 'PMNDRS_font_distance_field', containers: ['rows-up-deflate'] },
+  { flags: ['--slug'], companion: 'slug', extension: 'PMNDRS_font_slug', containers: ['xy-delta-split-deflate'] },
+  { flags: ['--bitmap', '16'], companion: 'bitmap', extension: 'PMNDRS_font_bitmap', containers: ['deflate'] },
+]) {
+  test(`--compress writes a compressed ${companion} raster, and freshness and --check follow the flag`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compress-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const input = join(root, 'Inter-Regular.ttf');
+    await writeFile(input, await readFile(fontUrl));
+    const output = join(root, 'Inter.font.glb');
+    const argv = ['bake', '--input', input, '--output', output, '--unicodes', 'U+0041-0043', ...flags];
+    const written = (bytes) => rasterContainers(bytes, extension);
+    const cli = async (extra, expected = 0) => {
+      const io = captureIo();
+      assert.equal(await runCli([...argv, ...extra], io.io), expected, io.stderr());
+      return io;
+    };
+
+    await cli([]);
+    const plain = await readFile(output);
+    assert.deepEqual(written(plain), [0, ['ktx2']]);
+    assert.match((await cli(['--compress', '--check'], 1)).stderr(), /STALE_OUTPUT/);
+
+    assert.doesNotMatch((await cli(['--compress'])).stdout(), /is up to date/);
+    const compressed = await readFile(output);
+    assert.deepEqual(written(compressed), [1, containers]);
+    assert.ok(compressed.byteLength < plain.byteLength);
+    assert.match((await cli(['--compress'])).stdout(), /is up to date/);
+    await cli(['--compress', '--check']);
+    assert.match((await cli(['--check'], 1)).stderr(), /STALE_OUTPUT/);
+
+    // The same filtered bytes deflated at another level are the same bake.
+    const recompressed = redeflate(compressed, (filtered) => deflateSync(filtered, { level: 1 }));
+    assert.ok(!recompressed.equals(compressed));
+    await writeFile(output, recompressed);
+    await cli(['--compress', '--check']);
+    let changed = false;
+    const otherData = redeflate(compressed, (filtered) => {
+      if (!changed) filtered[filtered.length >> 1] ^= 1;
+      changed = true;
+      return deflateSync(filtered, { level: 9 });
+    });
+    for (const stale of [otherData, redeflate(compressed, () => Buffer.from('not a stream')), Buffer.from('garbage')]) {
+      await writeFile(output, stale);
+      assert.match((await cli(['--compress', '--check'], 1)).stderr(), /STALE_OUTPUT/);
+    }
+
+    await writeFile(output, compressed);
+    assert.doesNotMatch((await cli([])).stdout(), /is up to date/);
+    assert.deepEqual(await readFile(output), plain, 'a bake without the flag writes the same bytes as before');
+
+    await cli(['--compress', '--split']);
+    assert.deepEqual(written(await readFile(join(root, `Inter.${companion}.glb`))), [1, containers]);
+    const core = (await validateFontArtifact(await readFile(output))).document.extensions.PMNDRS_font;
+    assert.deepEqual(
+      core.rasters.map(({ version, source }) => [version, source.type]),
+      [[1, 'external']],
+    );
+
+    // The default has three spellings, and each leaves the others nothing to do.
+    await cli(['--compress', '--force']);
+    const spelled = await readFile(output);
+    for (const spelling of [['--compress=default'], ['--compress', 'default'], ['--compress=default', '--force']]) {
+      await cli(['--force']);
+      await cli(spelling);
+      assert.deepEqual(await readFile(output), spelled);
+      assert.match((await cli(['--compress'])).stdout(), /is up to date/);
+    }
+    // A bare --compress may be followed by another option.
+    await cli(['--compress', '--check']);
+    for (const spelling of [['--compress=gzip'], ['--compress', 'gzip'], ['--compress=']]) {
+      assert.match((await cli(spelling, 2)).stderr(), /--compress accepts: default/);
+    }
+    assert.match((await cli(['--compress', '--compress'], 2)).stderr(), /--compress may be provided only once/);
+  });
+}
+
+test('a project bake with --compress compresses every built-in raster', async (t) => {
+  const root = await projectFixture(16, { msdf: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outputRoot = join(root, 'generated');
+  const output = join(outputRoot, 'fonts', 'Inter-Regular.font.glb');
+  const project = ['bake', '--project-root', root, '--output-root', outputRoot];
+  const bitmapPages = async () => {
+    const { document } = await validateFontArtifact(await readFile(output));
+    return document.extensions.PMNDRS_font_bitmap.strikes[0].pages.map(({ variants }) => variants[0].container);
+  };
+
+  assert.equal(await runCli(project, captureIo().io), 0);
+  const plain = await readFile(output);
+  assert.deepEqual(await bitmapPages(), ['ktx2']);
+  const io = captureIo();
+  assert.equal(await runCli([...project, '--compress'], io.io), 0, io.stderr());
+  assert.deepEqual(rasterContainers(await readFile(output), 'PMNDRS_font_distance_field'), [1, ['rows-up-deflate']]);
+  assert.deepEqual(await bitmapPages(), ['deflate']);
+  await bakeProject({ projectRoot: root, outputRoot });
+  assert.deepEqual(await readFile(output), plain);
+  await bakeProject({ projectRoot: root, outputRoot, compress: true });
+  assert.deepEqual(rasterContainers(await readFile(output), 'PMNDRS_font_distance_field'), [1, ['rows-up-deflate']]);
+});
+
+test('a project bake with compress and only third-party rasters writes nothing and says why', async (t) => {
+  const root = await projectFixture(16, { thirdParty: true });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const outputRoot = join(root, 'generated');
+  await assert.rejects(bakeProject({ projectRoot: root, outputRoot, compress: true }), {
+    reason: 'NOTHING_TO_COMPRESS',
+  });
+  await assert.rejects(readdir(outputRoot), { code: 'ENOENT' });
+});
+
+function glbDocument(bytes) {
+  return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)));
+}
+
+/** A raster's version and the distinct page containers it declares. */
+function rasterContainers(bytes, extension) {
+  const raster = glbDocument(bytes).extensions[extension];
+  const declared = JSON.stringify(raster).matchAll(/"container":"([^"]+)"/g);
+  return [raster.version, [...new Set([...declared].map(([, container]) => container))]];
+}
+
+/** Rewrites every zlib stream as `deflate(inflated)`, keeping the view order. */
+function redeflate(bytes, deflate) {
+  const document = glbDocument(bytes);
+  const binary = bytes.subarray(28 + bytes.readUInt32LE(12));
+  const views = document.bufferViews.map(({ byteOffset = 0, byteLength }) =>
+    binary.subarray(byteOffset, byteOffset + byteLength),
+  );
+  for (const [index, view] of views.entries()) {
+    let filtered;
+    try {
+      filtered = inflateSync(view);
+    } catch {
+      continue;
+    }
+    views[index] = deflate(filtered);
+  }
+  let length = 0;
+  for (const [index, view] of views.entries()) {
+    length = Math.ceil(length / 4) * 4;
+    Object.assign(document.bufferViews[index], { byteOffset: length, byteLength: view.byteLength });
+    length += view.byteLength;
+  }
+  document.buffers[0].byteLength = length;
+  return Buffer.from(
+    encodeGlb(
+      document,
+      Buffer.concat(views.flatMap((view) => [view, Buffer.alloc((4 - (view.byteLength % 4)) % 4)])).subarray(0, length),
+    ),
+  );
+}
 
 test('compress names one compression, and true means default', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compress-option-'));

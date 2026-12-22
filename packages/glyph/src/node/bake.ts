@@ -276,10 +276,17 @@ export async function bakeProject(options: ProjectBakeOptions = {}): Promise<Pro
   const outputRoot =
     options.outputRoot === undefined ? undefined : resolve(projectRoot, filePath(options.outputRoot, 'outputRoot'));
   const groups = groupDefinitions(discovery.fonts, outputRoot);
+  const planned = [];
+  for (const group of groups) planned.push({ group, plans: await loadProjectPlans(group.rasters) });
+  if (compression !== undefined && planned.length !== 0 && !planned.some(({ plans }) => plans.some(isCompressible))) {
+    throw new NodeBakeError(
+      'NOTHING_TO_COMPRESS',
+      'compress was requested, but no discovered font has a raster that Glyph can compress',
+    );
+  }
   const fonts: NodeFontBakeReport[] = [];
-  for (const group of groups) {
+  for (const { group, plans } of planned) {
     options.signal?.throwIfAborted();
-    const plans = await loadProjectPlans(group.rasters);
     fonts.push(
       await bakeFontWithResolvedPlans(
         {
