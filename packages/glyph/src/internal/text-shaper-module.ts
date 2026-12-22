@@ -253,8 +253,8 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
   let awaited = false;
   /** Traps in a row: a publication, or an answer to what a preparation trapped on, starts the count again. */
   let traps = 0;
-  /** Whether the last trap was in a publication, which no preparation settles. */
-  let publicationTrapped = false;
+  /** Whether the last trap was in a preparation, so a later preparation can settle it. */
+  let preparationTrapped = false;
   const listeners = new Set<() => void>();
   const stop = (cause: unknown, problem = 'could not be restarted'): GlyphEngineRestartError =>
     (dead = new GlyphEngineRestartError(`the text engine ${problem}; await glyph.init() to try again`, cause));
@@ -304,7 +304,7 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
       throw new GlyphEngineRestartError('the text engine trapped and cannot be restarted', cause);
     }
     traps += 1;
-    publicationTrapped = name === 'textUpdateBatch';
+    preparationTrapped = name === 'prepareBatch' || name === 'measureParagraph';
     if (traps > RESTART_LIMIT) throw stop(cause, `trapped ${String(traps)} times in a row`);
     let replacement: WebAssembly.Instance;
     try {
@@ -361,7 +361,7 @@ export function readModule(instance: WebAssembly.Instance, module?: WebAssembly.
       return attemptRestart(module, dead.cause);
     },
     trapSettled() {
-      if (!publicationTrapped) traps = 0;
+      if (preparationTrapped) traps = 0;
     },
   };
 }
