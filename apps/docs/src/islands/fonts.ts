@@ -259,7 +259,7 @@ onmessage = async ({ data }) => {
       demo: `const beat = (time * $speed) % 4;
 const go = Math.min(1, Math.max(0, beat - 0.7) * 0.7);
 const slide = go * go * (3 - 2 * go);
-<Shape path={path('M0 0V8')} position={[7, -0.4, 0]} fill={null} stroke={silver} strokeWidth={0.06} strokeDasharray={[0.3, 0.3]} />
+<Shape path={path('M0 0V8')} position={[7, -0.4, 0]} fill={null} stroke={silver} strokeWidth={0.06} strokeDash={[0.3, 0.3]} />
 <Text font={serif} position={[1, -1, 0]} style={{ fontSize: 6.4 }}>a</Text>
 <Text font={serif} position={[1 + slide * 8, -1, Math.sin(slide * 3.14159) * 1.6]} style={{ fontSize: 6.4, color: gold, opacity: Math.min(1, beat * 3, (4 - beat) * 3) }}>a</Text>`,
       covers: '',
