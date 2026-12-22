@@ -86,8 +86,7 @@ export function scalar(value: number | Node<'float'>): Node<'float'> {
 
 /**
  * The displaced atlas sample a shadow needs, taken only for instances that have one. Most text has no shadow and its
- * fragments skip the second sample; they read zero, which is zero coverage. The explicit level keeps the sample legal
- * inside a branch; the atlas has a single level, so it is the sample an unconditional path would take.
+ * fragments skip the second sample. A branch needs an explicit level or gradients computed before the branch.
  */
 export function conditionalShadowSample(
   shadowAlpha: Node<'float'>,
@@ -95,11 +94,15 @@ export function conditionalShadowSample(
   coordinate: Node<'vec2'>,
   layer: Node<'int'>,
   singleChannel = false,
+  gradients?: { readonly dx: Node<'vec2'>; readonly dy: Node<'vec2'> },
 ): Node<'vec4'> {
   const sample: Node<'vec4'> = TSL.Fn(() => {
     const value = TSL.vec4(0).toVar();
+    const dx = gradients?.dx.mul(Math.SQRT1_2).toVar();
+    const dy = gradients?.dy.mul(Math.SQRT1_2).toVar();
     TSL.If(shadowAlpha.greaterThan(0), () => {
-      value.assign(distanceField(TSL.texture(atlas, coordinate).depth(layer).level(TSL.float(0)), singleChannel));
+      const texel = TSL.texture(atlas, coordinate).depth(layer);
+      value.assign(distanceField(dx && dy ? texel.grad(dx, dy) : texel.level(TSL.float(0)), singleChannel));
     });
     return value;
   })();

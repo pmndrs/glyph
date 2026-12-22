@@ -14,12 +14,14 @@ export interface SizeLimitRow {
   readonly size: number;
 }
 
-const summaryDefinitions = [
+export const packageSizeSurfaces = [
   { id: 'browser-core', label: 'Core JS' },
   { id: 'text-shaper-wasm', label: 'Shaper Wasm' },
   { id: 'three-runtime-js', label: 'Three.js adapter JS' },
   { id: 'react-runtime-js', label: 'React adapter JS' },
   { id: 'vue-runtime-js', label: 'Vue adapter JS' },
+  { id: 'pixi3d-renderer-js', label: 'PixiJS 3D adapter JS' },
+  { id: 'pixi3d-react-runtime-js', label: '@pixi/react adapter JS' },
   { id: 'r3f-hello-world-production-js', label: 'R3F hello-world app JS' },
   { id: 'tres-playground-production-js', label: 'Tres hello-world app JS' },
   { id: 'font-inter-bitmap-16-32', label: 'Inter font · Bitmap' },
@@ -48,13 +50,14 @@ const compactColumns = {
     'three-runtime-js',
     'react-runtime-js',
     'vue-runtime-js',
+    'pixi3d-renderer-js',
+    'pixi3d-react-runtime-js',
     'r3f-hello-world-production-js',
     'tres-playground-production-js',
     'font-validator-js',
     'runtime-baker-host-js',
     'runtime-baker-worker-js',
     'portable-baker-js',
-    'portable-baker-wasm',
   ],
   right: [
     'font-inter-bitmap-16-32',
@@ -69,8 +72,9 @@ const compactColumns = {
     'mtsdf-baker-wasm',
     'slug-baker-js',
     'slug-baker-wasm',
+    'portable-baker-wasm',
   ],
-} as const satisfies Record<'left' | 'right', readonly (typeof summaryDefinitions)[number]['id'][]>;
+} as const satisfies Record<'left' | 'right', readonly (typeof packageSizeSurfaces)[number]['id'][]>;
 
 export function summarizePackageSizes(
   report: unknown,
@@ -84,7 +88,7 @@ export function summarizePackageSizes(
     if (!isNonArrayObject(entry) || typeof entry.id !== 'string') continue;
     entries.set(entry.id, { status: entry.status, gzipBytes: entry.gzipBytes });
   }
-  return summaryDefinitions.flatMap(({ id, label }) => {
+  return packageSizeSurfaces.flatMap(({ id, label }) => {
     const entry = entries.get(id);
     if (
       entry?.status !== 'measured' ||
@@ -114,7 +118,7 @@ export function formatCompactSizeLimitMarkdown(
   currentRows: readonly SizeLimitRow[],
   iconBaseUrl = 'https://media.githubusercontent.com/media/pmndrs/glyph/main/.github/assets/package-size',
 ): string {
-  const definitions = new Map(summaryDefinitions.map((definition) => [definition.id, definition]));
+  const definitions = new Map(packageSizeSurfaces.map((definition) => [definition.id, definition]));
   const base = new Map(baseRows.map((row) => [row.name, row.size]));
   const current = new Map(currentRows.map((row) => [row.name, row.size]));
   const lines = ['| Surface | gzip | Surface | gzip |', '| --- | ---: | --- | ---: |'];
@@ -127,7 +131,7 @@ export function formatCompactSizeLimitMarkdown(
 }
 
 function formatSurface(
-  id: (typeof summaryDefinitions)[number]['id'] | undefined,
+  id: (typeof packageSizeSurfaces)[number]['id'] | undefined,
   definitions: ReadonlyMap<string, SummaryDefinition>,
   base: ReadonlyMap<string, number>,
   current: ReadonlyMap<string, number>,
