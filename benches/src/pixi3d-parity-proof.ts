@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu';
 import devanagariBitmapUrl from '../fixtures/rendering/noto-sans-devanagari-bitmap-16-32.font.glb?url';
 import devanagariMsdfUrl from '../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb.gz?url';
 import devanagariSlugUrl from '../fixtures/rendering/noto-sans-devanagari-slug.font.glb.gz?url';
+import fredokaBitmapUrl from '../fixtures/rendering/fredoka-issue-216-bitmap-16.font.glb?url';
 import interBitmapUrl from '../fixtures/rendering/inter-bitmap-16-32.font.glb?url';
 import interMsdfUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
 import interSlugUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
@@ -24,7 +25,8 @@ const WIDTH = 832;
 const HEIGHT = 600;
 
 type Technique = 'msdf' | 'slug' | 'bitmap';
-type Script = 'latin' | 'devanagari';
+/** `narrow`: a Bitmap font whose page is 1021 texels wide, not a whole number of 4-byte R8 rows. */
+type Script = 'latin' | 'devanagari' | 'narrow';
 type Style = NonNullable<Parameters<Pixi3DText['update']>[0]['style']>;
 interface Item {
   readonly text: string;
@@ -314,6 +316,7 @@ const scenes: Readonly<Record<string, Scene>> = {
   'bitmap-edit': edited('bitmap'),
   'bitmap-width': { ...paragraph('bitmap', 520), widenedFrom: 260 },
   'bitmap-decorated': decorated('bitmap'),
+  'bitmap-narrow-page': sizes('bitmap', 'narrow'),
   // The sizes scene read texel by texel. Nearest sampling picks a texel by convention where a pixel centre lies
   // exactly on a texel edge (Three's WebGPU texel load floors, a sampler rounds in fixed point), and these strikes'
   // quads sit on half pixels, so each row starts on a whole pixel moved 0.3 px, off texel edges at 1x, 1.5x and 2x.
@@ -342,15 +345,18 @@ async function start(): Promise<Pixi3DParityProof> {
   const fonts: Record<Technique, Record<Script, AnyFace>> = {
     msdf: {
       latin: interMsdf,
+      narrow: interMsdf,
       devanagari: glyph.fontFace(await gzip(devanagariMsdfUrl, msdfManifest, 'noto-sans-devanagari'), { format: msdf }),
     },
     slug: {
       latin: interSlug,
+      narrow: interSlug,
       devanagari: glyph.fontFace(await gzip(devanagariSlugUrl, slugManifest, 'noto-sans-devanagari'), { format: slug }),
     },
     bitmap: {
       latin: glyph.fontFace(interBitmapUrl, { format: bitmap({ strikes: [16, 32] }) }),
       devanagari: glyph.fontFace(devanagariBitmapUrl, { format: bitmap({ strikes: [16, 32] }) }),
+      narrow: glyph.fontFace(fredokaBitmapUrl, { format: bitmap({ strikes: [16] }) }),
     },
   };
   await Promise.all(Object.values(fonts).flatMap((faces) => Object.values(faces).map((font) => font.load())));

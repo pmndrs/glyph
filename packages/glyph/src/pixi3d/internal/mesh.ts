@@ -161,6 +161,12 @@ export function destroyBitmapMeshes(meshes: Iterable<Mesh3D>): void {
   }
 }
 
+/** A UV pair on a page uploaded wider than it was baked. */
+function scaleU(uv: number[], scale: number): number[] {
+  if (scale !== 1) uv[0] = uv[0]! * scale;
+  return uv;
+}
+
 function bitmapRecords(
   atlas: Pixi3DBitmapResource,
   lanes: SpanLanes,
@@ -186,8 +192,8 @@ function bitmapRecords(
         fields: [
           { name: 'aGlyphOrigin', type: 'float32x2', value: placed },
           { name: 'aGlyphSize', type: 'float32x2', value: extent },
-          { name: 'aGlyphUvOrigin', type: 'float32x2', value: f32x(uvOrigin.bytes, index, 2) },
-          { name: 'aGlyphUvSize', type: 'float32x2', value: f32x(uvSize.bytes, index, 2) },
+          { name: 'aGlyphUvOrigin', type: 'float32x2', value: scaleU(f32x(uvOrigin.bytes, index, 2), atlas.uvScale) },
+          { name: 'aGlyphUvSize', type: 'float32x2', value: scaleU(f32x(uvSize.bytes, index, 2), atlas.uvScale) },
           { name: 'aGlyphColor', type: 'float32x4', value: f32x(color.bytes, index, 4) },
           { name: 'aGlyphLayer', type: 'float32x2', value: [layer, 0] },
         ],

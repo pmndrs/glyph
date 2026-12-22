@@ -13,6 +13,8 @@ import type { BitmapFilter } from '../../raster/bitmap.js';
 export class Pixi3DBitmapResource {
   readonly atlas: Texture;
   readonly pageCount: number;
+  /** The baked width over the uploaded one: a record's horizontal UVs are multiplied by it. */
+  readonly uvScale: number;
   #disposed = false;
 
   constructor(
@@ -21,12 +23,15 @@ export class Pixi3DBitmapResource {
   ) {
     if (payload.format !== 'r8unorm') throw new TypeError(`Pixi3D Bitmap needs r8unorm, received ${payload.format}`);
     this.pageCount = payload.layers;
-    // Pixi's WebGL material batch samplers do not preserve an R8 upload when raster materials
-    // share a View3D with RGBA textures. Keep the baked payload compact, then widen only the
-    // renderer-owned upload so Bitmap remains visible in mixed WebGL2 scenes.
+    // pixi.js 8.24 uploads a buffer with WebGL's default UNPACK_ALIGNMENT of 4, so WebGL2 reads an R8 row as a whole
+    // number of 4-byte words: a page whose width is not a multiple of 4 is refused ("ArrayBufferView not big enough")
+    // and draws nothing. Each row is padded to a multiple of 4 texels, and the UVs scaled to the wider page.
+    const width = alignedWidth(payload.width);
+    this.uvScale = payload.width / width;
     this.atlas = arrayTexture(
-      expandRedToRgba(payload.bytes.subarray(0, payload.width * payload.height * payload.layers)),
-      payload.width,
+      padRows(payload.bytes.subarray(0, payload.width * payload.height * payload.layers), payload.width, width),
+      'r8unorm',
+      width,
       payload.height,
       payload.layers,
       filter,
@@ -41,13 +46,18 @@ export class Pixi3DBitmapResource {
   }
 }
 
-function expandRedToRgba(red: Uint8Array): Uint8Array {
-  const rgba = new Uint8Array(red.length * 4);
-  for (let source = 0, target = 0; source < red.length; source += 1, target += 4) {
-    rgba[target] = red[source]!;
-    rgba[target + 3] = 255;
-  }
-  return rgba;
+/** The width, in R8 texels, of a row that is a whole number of 4-byte words. */
+function alignedWidth(width: number): number {
+  return Math.ceil(width / 4) * 4;
+}
+
+/** Copies `rows` of `width` bytes into rows of `paddedWidth`, leaving the padding zero; the bytes when equal. */
+function padRows(bytes: Uint8Array, width: number, paddedWidth: number): Uint8Array {
+  if (width === paddedWidth) return bytes;
+  const rows = bytes.length / width;
+  const padded = new Uint8Array(rows * paddedWidth);
+  for (let row = 0; row < rows; row += 1) padded.set(bytes.subarray(row * width, (row + 1) * width), row * paddedWidth);
+  return padded;
 }
 
 /**
@@ -90,7 +100,15 @@ export class Pixi3DMsdfResource {
     for (const [layer, page] of baked.pages.entries()) {
       layers.set(anchoredPage(page.bytes, page.width, page.height, baked.width, baked.height), layer * pageBytes);
     }
-    this.atlas = arrayTexture(layers, baked.width, baked.height, baked.pages.length, 'linear', 'glyph-msdf-pages');
+    this.atlas = arrayTexture(
+      layers,
+      'rgba8unorm',
+      baked.width,
+      baked.height,
+      baked.pages.length,
+      'linear',
+      'glyph-msdf-pages',
+    );
   }
 
   dispose(): void {
@@ -101,11 +119,12 @@ export class Pixi3DMsdfResource {
 }
 
 /**
- * Pages of one size as the layers of one `rgba8unorm` array texture, bound to a `texture_2d_array<f32>` slot. A
+ * Pages of one size as the layers of one array texture, bound to a `texture_2d_array<f32>` slot. A
  * one-layer array still declares its view as an array: PixiJS derives `'2d'` from one layer, which the slot rejects.
  */
 function arrayTexture(
-  rgba: Uint8Array,
+  bytes: Uint8Array,
+  format: 'r8unorm' | 'rgba8unorm',
   width: number,
   height: number,
   layers: number,
@@ -113,12 +132,12 @@ function arrayTexture(
   label: string,
 ): Texture {
   const source = new BufferImageSource({
-    resource: rgba,
+    resource: bytes,
     width,
     height,
     arrayLayerCount: layers,
     viewDimension: '2d-array',
-    format: 'rgba8unorm',
+    format,
     scaleMode,
     autoGenerateMipmaps: false,
     alphaMode: 'no-premultiply-alpha',
