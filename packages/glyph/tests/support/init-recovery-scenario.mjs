@@ -4,6 +4,7 @@
 //   node init-recovery-scenario.mjs <react|pixi3d/react|vue> <scenario>
 import { refuseSynchronousInstances, trapNextCall } from './wasm-crossings.mjs';
 import { controlShaperRequests } from './controlled-shaper-request.mjs';
+import { reportsOf } from './reported-failures.mjs';
 
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
@@ -444,6 +445,22 @@ async function vueScenarios() {
         step('remounted');
       }
       await host.unmount();
+    },
+    async 'a root that arrives after its text joins the canvas'() {
+      shaper.fail(true);
+      const host = await mountTres(() => text(face, 'one'));
+      await observe('failed', host);
+      shaper.fail(false);
+      await attempt();
+      await observe('glyph.init()', host);
+      trapNextCall(/engine_prepare_batch/);
+      const reports = reportsOf(() => {
+        host.scene.updateMatrixWorld();
+        host.scene.onBeforeRender();
+        host.scene.onAfterRender();
+      });
+      caught.push(...reports.map((error) => `reported: ${error.message}`));
+      await observe('a render that trapped', host);
     },
     async 'a remount still works'() {
       shaper.fail(true);

@@ -132,7 +132,7 @@ function createDraw(renderer: Renderer, failures: RenderFailures, bindGroups: re
     },
     draw(pass, viewport) {
       renderer.draw(pass, viewport.width, viewport.height, bindGroups);
-      failures.report();
+      failures.throwFound();
     },
   };
 }

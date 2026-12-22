@@ -656,7 +656,8 @@ let nextGlyphFrameJob = 1;
  *   is over before the renderer traverses the scene, whatever order the scene's children are in;
  * - a setter that leaves the root needing a frame invalidates the canvas, so `frameloop="demand"` draws an
  *   imperative `ref.current.text = …`;
- * - the root learns its Scene before the first traversal.
+ * - the root learns its Scene before the first traversal;
+ * - a render reports a failure instead of throwing it into the canvas's loop.
  */
 function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
   let frames = glyphFrames.get(store);
@@ -673,6 +674,8 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       store.getState().invalidate();
     };
     root.onInvalidate = invalidate;
+    const host = threeRootHost(root);
+    host.frameworkCanvases += 1;
     try {
       root.attach(state.scene as unknown as Parameters<ThreeRoot['attach']>[0]);
     } catch {
@@ -684,7 +687,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
         ? undefined
         : getR3fScheduler().register(
             // The render that follows reports whatever preparation found.
-            () => threeRootHost(root).prepareFrame(),
+            () => host.prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },
           );
     const owned = frames;
@@ -692,6 +695,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       references: 0,
       release: () => {
         unregister?.();
+        host.frameworkCanvases -= 1;
         if (root.onInvalidate === invalidate) root.onInvalidate = previousInvalidate;
         owned.delete(root);
       },

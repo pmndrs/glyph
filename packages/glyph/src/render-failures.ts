@@ -1,8 +1,8 @@
 import { GlyphError } from './glyph-error.js';
 
 /**
- * Reports a failure as uncaught without throwing it. A throw from a render ends the frame loop or unmounts the canvas
- * it leaves; an uncaught error reaches the same console, `error` event and error reporters, and drawing goes on.
+ * Reports a failure as uncaught instead of throwing it, for a render whose loop is not the application's: a throw would
+ * end that loop, while this reaches the same console, `error` event and error reporters and drawing goes on.
  */
 export function reportUncaught(error: unknown): void {
   if (typeof reportError === 'function') reportError(error);
@@ -14,28 +14,19 @@ export function reportUncaught(error: unknown): void {
 
 /**
  * Failures a renderer integration found while preparing or publishing a frame, held until the integration's render
- * or draw entry reports them. Each failure is reported once: one found again by the next frame is still standing (the
- * same refusal, the same dead engine) and is not reported again; one that stops being found and later returns is new.
+ * or draw entry throws them. Each failure is thrown once: one found again by the next frame is still standing (the
+ * same refusal, the same dead engine) and is not thrown again; one that stops being found and later returns is new.
  */
 export class RenderFailures {
   #found: unknown[] = [];
   #standing: ReadonlySet<unknown> = new Set();
 
-  /** Records a failure for the next {@link report}; the same value recorded twice is one failure. */
+  /** Records a failure for the next {@link throwFound}; the same value recorded twice is one failure. */
   defer(error: unknown): void {
     if (!this.#found.includes(error)) this.#found.push(error);
   }
 
-  /** Reports what {@link throwFound} would throw: for a render or a draw, which must not throw it. */
-  report(): void {
-    try {
-      this.throwFound();
-    } catch (error) {
-      reportUncaught(error);
-    }
-  }
-
-  /** Throws what was found since the last call and was not already given out: one value, or an `AggregateError`. */
+  /** Throws what was found since the last call and was not already thrown by it: one value, or an `AggregateError`. */
   throwFound(): void {
     const found = this.#found;
     if (found.length === 0 && this.#standing.size === 0) return;
@@ -70,7 +61,7 @@ function messageOf(cause: unknown): string {
 }
 
 /**
- * The refusal of one text's preparation, reported by a render: its message quotes the text so a console or error
+ * The refusal of one text's preparation, thrown from a render: its message quotes the text so a console or error
  * report alone finds it, and `cause` is the engine's error.
  */
 export function textRefusal(text: string, cause: unknown): GlyphError<'engine-failed'> {

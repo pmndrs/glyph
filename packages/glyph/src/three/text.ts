@@ -81,7 +81,7 @@ import {
   validatingInput,
 } from '../glyph-error.js';
 import { changesLayoutStyle, LAYOUT_PHASE_WRITE_MESSAGE } from '../text-mutation.js';
-import { layoutCallbackFailure, RenderFailures } from '../render-failures.js';
+import { layoutCallbackFailure, RenderFailures, reportUncaught } from '../render-failures.js';
 
 /** Package-private construction capability used by the Three handle and R3F adapter. */
 export const threeTextConstructionToken: unique symbol = Symbol('pmndrs.glyph.three.construct');
@@ -443,6 +443,11 @@ export class ThreeRootHost {
    * calls made by a traversal threw (a rejected publication, an engine restart).
    */
   readonly #renderFailures = new RenderFailures();
+  /**
+   * How many React Three Fiber or Tres canvases this root is mounted in. Their loops call the render, and a throw from
+   * it unmounts the one and stops the other, so while any holds this root its renders report failures instead.
+   */
+  frameworkCanvases = 0;
   onInvalidate: (() => void) | undefined;
   readonly #materialRootContext: ThreeRootContext;
   #publicRoot: ThreeRoot | undefined;
@@ -1103,7 +1108,7 @@ export class ThreeRootHost {
     try {
       publishGlyphFrame();
     } catch (error) {
-      // Every participating root has settled its failure; the render that published reports it.
+      // Every participating root has settled its failure; the render that published throws it.
       this.#deferRenderFailure(error);
     } finally {
       this.#traversalPublishing = false;
@@ -1116,7 +1121,7 @@ export class ThreeRootHost {
     }
   }
 
-  /** A traversal failure inside a publication cycle is that publication's; outside one, the render reports it. */
+  /** A traversal failure inside a publication cycle is that publication's; outside one, the render throws it. */
   #traversalFailed(error: unknown): void {
     if (this.#publicationCycleActive) {
       this.#deferredTraversalFailure ??= { error };
@@ -1127,6 +1132,15 @@ export class ThreeRootHost {
 
   #deferRenderFailure(error: unknown): void {
     this.#renderFailures.defer(error);
+  }
+
+  #throwRenderFailures(): void {
+    try {
+      this.#renderFailures.throwFound();
+    } catch (error) {
+      if (this.frameworkCanvases === 0) throw error;
+      reportUncaught(error);
+    }
   }
 
   #finishPublicationCycle(): void {
@@ -1246,7 +1260,7 @@ export class ThreeRootHost {
    * Counts the renders in progress on a Scene. A renderer traverses the Scene before `onBeforeRender` and runs
    * shadow and pass renders between it and `onAfterRender`, so a traversal seen at depth above zero belongs to
    * a nested render: it synchronizes transforms and neither prepares nor publishes. The outermost
-   * `onAfterRender` is where this root reports what the render found: Three calls it after restoring its render
+   * `onAfterRender` is where this root throws what the render found: Three calls it after restoring its render
    * target and drawing the frame, where a throw from inside the traversal would leave the renderer drawing into
    * its internal output target.
    *
@@ -1283,7 +1297,7 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#renderFailures.report();
+        if (host.#renderDepth === 0) host.#throwRenderFailures();
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;
@@ -1305,7 +1319,7 @@ export class ThreeRootHost {
     this.#layoutCallbacksRan = false;
   }
 
-  /** @internal Prepares for a frame this root will render; the render reports what preparation found. */
+  /** @internal Prepares for a frame this root will render; the render throws what preparation found. */
   prepareFrame(): void {
     try {
       prepareGlyphFrame();

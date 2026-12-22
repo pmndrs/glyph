@@ -597,7 +597,8 @@ const glyphFrames = new WeakMap<ThreeRoot, { references: number; readonly releas
 /**
  * Joins one Glyph root to one Tres canvas while any Text of that root is mounted: the root learns its Scene
  * before the first traversal, so every frame is prepared at the front of the Scene, and a setter that leaves
- * the root needing a frame invalidates an on-demand render loop.
+ * the root needing a frame invalidates an on-demand render loop. A render reports a failure instead of throwing it
+ * into the canvas's loop.
  */
 function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => void): () => void {
   let frame = glyphFrames.get(root);
@@ -608,6 +609,8 @@ function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => voi
       invalidate();
     };
     root.onInvalidate = requestFrame;
+    const host = threeRootHost(root);
+    host.frameworkCanvases += 1;
     try {
       root.attach(scene as Parameters<ThreeRoot['attach']>[0]);
     } catch {
@@ -616,6 +619,7 @@ function retainGlyphFrame(root: ThreeRoot, scene: unknown, invalidate: () => voi
     frame = {
       references: 0,
       release: () => {
+        host.frameworkCanvases -= 1;
         if (root.onInvalidate === requestFrame) root.onInvalidate = previous;
         glyphFrames.delete(root);
       },
@@ -656,10 +660,14 @@ export const Text: TextComponent = defineComponent({
     const component = getCurrentInstance();
     const observesLayout = (): boolean => component?.vnode.props?.['onLayout'] !== undefined;
     let releaseFrame: (() => void) | undefined;
-    onMounted(() => {
+    const joinCanvas = (): void => {
+      releaseFrame?.();
       const root = context.value?.root;
-      if (root !== undefined) releaseFrame = retainGlyphFrame(root, tres.scene.value, invalidate);
-    });
+      releaseFrame = root === undefined ? undefined : retainGlyphFrame(root, tres.scene.value, invalidate);
+    };
+    onMounted(joinCanvas);
+    // A Text mounted while `glyph.init()` was pending or failed has no root until a later attempt succeeds.
+    watch(() => context.value?.root, joinCanvas, { flush: 'post' });
     onBeforeUnmount(() => releaseFrame?.());
     const loads = createFontLoadTracker();
     watch(loads.failureRevision, loads.throwFailures);

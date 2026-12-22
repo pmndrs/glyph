@@ -11,11 +11,11 @@ import test from 'node:test';
 import { h, shallowRef } from 'vue';
 import { bitmap, glyph, GlyphInputError, msdf } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
-import { Text as VueText } from '@pmndrs/glyph/vue';
+import { GlyphProvider, Text as VueText } from '@pmndrs/glyph/vue';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
 import { adapterFont } from '../support/adapter-behavior.mjs';
-import { reportsOf } from '../support/reported-failures.mjs';
+import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
 
@@ -171,7 +171,7 @@ for (const [name, abandon] of abandonedRenders) {
       throw failure;
     };
     label.text = 'changed after the abandoned render';
-    assert.throws(render, (error) => error.cause === failure, 'the next render is outermost and reports what it found');
+    assert.throws(render, (error) => error.cause === failure, 'the next render is outermost and throws what it found');
     label.onLayout = undefined;
     label.text = 'changed again';
     render();
@@ -254,7 +254,19 @@ test('Vue: layout is an event, observed only when listened to, and an invalid pr
   }
 });
 
-test('TypeGPU: draw reports a refused text once, naming it, and it recovers with new input', async (t) => {
+test('Vue: a canvas render reports a failure instead of throwing it into the loop', () =>
+  assertCanvasReportsRenderFailures('vue:render-failures', async (handle, face) => {
+    let component;
+    const ref = (value) => {
+      if (value !== null) component = value;
+    };
+    const host = await mountTres(() =>
+      h(GlyphProvider, { handle }, { default: () => h(VueText, { font: face, ref }, () => 'label') }),
+    );
+    return { text: component.instance, scene: host.scene, unmount: host.unmount };
+  }));
+
+test('TypeGPU: draw throws a refused text once, naming it, and it recovers with new input', async (t) => {
   const host = recordingHost();
   const handle = glyph.handle(`typegpu:frame-layout-phase:${String(nextHandle++)}`, host.config);
   const face = glyph.fontFace(new Blob([msdfFontBytes]), { format: msdf });
@@ -271,12 +283,13 @@ test('TypeGPU: draw reports a refused text once, naming it, and it recovers with
   glyph.shape();
   const culprit = texts[1];
   culprit.measure();
-  const reported = [];
+  const thrown = [];
   const draw = () => {
     const before = host.recorded.length;
-    // A draw never throws a failure it found: a throw there would leave the caller's pass open and end its loop.
-    for (const error of reportsOf(() => handle.draw({}, viewport))) {
-      reported.push({ error, recorded: host.recorded.length - before });
+    try {
+      handle.draw({}, viewport);
+    } catch (error) {
+      thrown.push({ error, recorded: host.recorded.length - before });
     }
   };
   const laidOut = [];
@@ -303,10 +316,10 @@ test('TypeGPU: draw reports a refused text once, naming it, and it recovers with
     }
     draw();
   }
-  assert.equal(reported.length, 1, 'the draw reports the refusal once');
-  assert.equal(reported[0].recorded, 3, 'after it records the three siblings');
-  assert.match(reported[0].error.message, /^Glyph text "changed 1" was not drawn: .*trapped/u);
-  assert.equal(reported[0].error.code, 'engine-failed');
+  assert.equal(thrown.length, 1, 'the draw throws the refusal once');
+  assert.equal(thrown[0].recorded, 3, 'after it records the three siblings');
+  assert.match(thrown[0].error.message, /^Glyph text "changed 1" was not drawn: .*trapped/u);
+  assert.equal(thrown[0].error.code, 'engine-failed');
   assert.equal(texts[0].measure().glyphCount, 'changed 0'.length);
   assert.deepEqual(laidOut, ['sibling'], 'a refused text has no layout to hand over; its sibling does');
   assert.equal(texts[2].measure().glyphCount, 'changed 2'.length);
@@ -316,6 +329,6 @@ test('TypeGPU: draw reports a refused text once, naming it, and it recovers with
   glyph.shape();
   draw();
   assert.equal(culprit.measure().glyphCount, 'harmless'.length, 'new input is a new chance');
-  assert.equal(reported.length, 1);
+  assert.equal(thrown.length, 1);
   assert.deepEqual(laidOut, ['sibling', 'culprit']);
 });

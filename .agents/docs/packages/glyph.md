@@ -172,25 +172,27 @@ descriptions below, and any text that says a setter prepares, are historical evi
 main and shipped in 0.2.0 ([#325](https://github.com/pmndrs/glyph/pull/325)); the
 [tracker](../planning/publication-frontier.md) keeps its measured history and the remaining performance frontier.
 
-A failure found while rendering is reported as uncaught, never thrown from the render ([render-time failures
-decision](../planning/decisions/render-failures-are-reported.md)): a throw ends the loop or unmounts the canvas it leaves; no text, group, root or config of any integration has an `onError` (React's `GlyphErrorBoundary` keeps an
+A failure found while rendering is thrown, never reported to a callback ([render-time failures
+decision](../planning/decisions/render-time-errors-throw.md)); no text, group, root or config of any integration has an `onError` (React's `GlyphErrorBoundary` keeps an
 `onError` prop, the error boundary's own report of what it caught). A refused paragraph, a
 renderer-rejected publication, an engine restart, a fixed capacity exceeded and an `onLayout` exception are deferred in
-one package-owned `RenderFailures` per root (`src/render-failures.ts`) and reported once, through `reportError`, by the integration's render
+one package-owned `RenderFailures` per root (`src/render-failures.ts`) and thrown once by the integration's render
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
-TypeGPU root's `draw()`, after recording. The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+TypeGPU root's `draw()`, after recording. While a React Three Fiber or Tres canvas holds the root
+(`frameworkCanvases`), it is reported with `reportError` instead, since a throw would end the framework's loop
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
-left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not reported again; Glyph's
+left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
 that throw and defers it to its render. While the engine is dead (an asynchronous restart, or one that could not
-restart) every call throws one stored `GlyphEngineRestartError`, so the render reports it once; a dispose or free
+restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once; a dispose or free
 succeeds, since the instance that held the registration is gone. `glyph.init()` returns the restart in flight, or starts
 the next one when it failed. Every owner restates its registrations from what it holds, so a restart that failed
 halfway loses none. `failure-inventory`,
 `frame-layout-phase` and the shared `preparation-model` scenario drive this through `tests/support/three-render.mjs`,
-which performs the traversal and Scene hooks `renderer.render()` does and throws what the render reported.
+which performs the traversal and Scene hooks `renderer.render()` does and throws what a render reported.
 
 Prepared inspection retains, for an overflowed paragraph, the unbounded intrinsic flow layout its measurement reads
 `contentHeight` from (`IntrinsicInspection` in `engine/state.rs`); there is no positioned clipped inspection, since
@@ -770,7 +772,7 @@ engine's own error. Span bookkeeping remains private to the structural compiler.
 
 Publicly constructible frame inputs are validated where they enter `Text`, `TextGroup`, Codec assembly, or
 font registration; malformed data never waits for scene traversal to fail. A residual engine rejection therefore names an
-internal invariant defect, reported once by the root's render entry with a message quoting the text, while the last committed draw state remains live. Renderer preparation is
+internal invariant defect, thrown once by the root's render entry with a message quoting the text, while the last committed draw state remains live. Renderer preparation is
 separate: if an engine-accepted publication cannot realize its resources or material, Three discards the candidate, keeps
 the last accepted draw state and fences, and retains the error. It does not retry unchanged frames. Explicit material or
 other renderer-relevant invalidation requests a checkpoint from the last consumed command revision. A malformed emitted plan
@@ -1389,10 +1391,10 @@ Text edits remain allowed throughout, and the successful hot path allocates no p
 accepted hook also preserves that retirement value if a callback changes hierarchy and the following initial
 transform synchronization throws: synchronization errors surface when no earlier publication failure exists, and failed
 initial synchronization remains pending for a later publication retry. There is no per-text error state
-([decision](../planning/decisions/render-time-errors-throw.md), amended 2026-11-23): a failure is only reported, and
-`commitState()` has no `failed` status. A refusal is reported as a `GlyphError` whose message quotes the first 40
+([decision](../planning/decisions/render-time-errors-throw.md), amended 2026-11-23): a failure is only thrown, and
+`commitState()` has no `failed` status. A refusal is thrown as a `GlyphError` whose message quotes the first 40
 UTF-16 units of the text and the cause (`render-failures.ts`); the planner creates it once per refusal, so the
-once-per-failure report keys on its identity, and a refused text reads `pending`. Final renderer teardown after a throwing
+once-per-failure throw keys on its identity, and a refused text reads `pending`. Final renderer teardown after a throwing
 Three disposal listener remains an inherited total-cleanup limitation owned by a separate follow-up; this publication
 correction does not broaden into it.
 

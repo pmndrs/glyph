@@ -166,7 +166,7 @@ export function preparationModel(name, mount) {
   );
 
   scenario(
-    'a layout callback that throws surfaces from that frame, once, after the frame published',
+    'a layout callback that throws propagates from that frame, once, after the frame published',
     ['first', 'second'],
     async (host) => {
       const [first, second] = host.texts;
@@ -181,7 +181,7 @@ export function preparationModel(name, mount) {
       await assert.rejects(
         async () => host.frame(),
         // Vue hands a listener's exception to its own error handling, so it arrives as thrown; elsewhere Glyph
-        // reports it from the render, quoting the text it was called for.
+        // rethrows it from the render, quoting the text it was called for.
         (error) =>
           error === failure ||
           (error.cause === failure && error.message === 'onLayout of Glyph text "first" threw: layout callback failed'),
@@ -192,7 +192,7 @@ export function preparationModel(name, mount) {
         assert.equal(second.committed(), true);
       }
       await host.frame();
-      assert.equal(secondCalls, 1, 'the same summary is not handed over again, so nothing surfaces');
+      assert.equal(secondCalls, 1, 'the same summary is not handed over again, so nothing is thrown');
     },
   );
 

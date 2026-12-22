@@ -1,6 +1,6 @@
 // Every way the text pipeline can fail, scripted once each, with the disposition the model gives it:
-// where it surfaces, what state remains, and how it recovers. A frame here is a render: a failure found while
-// rendering is reported by that render, once, and `renderScene` throws what a render reported. The table in
+// where it is thrown, what state remains, and how it recovers. A frame here is a render: a failure found
+// while rendering is thrown from that render, once. The table in
 // `.agents/docs/planning/failure-inventory.md` names each row by its `id` here.
 import { shaperInstanceCount, trapCallsWhen, trapNextCall, lastCallArguments } from '../support/wasm-crossings.mjs';
 
@@ -12,7 +12,6 @@ import { bitmap, glyph } from '@pmndrs/glyph';
 import { defineThreeConfig, ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
-import { reportsOf } from '../support/reported-failures.mjs';
 import { renderScene } from '../support/three-render.mjs';
 
 const bytes = await readFile(
@@ -54,7 +53,7 @@ const inventory = [
       assert.throws(() => label.set({ text: 'both', layout: { maxLines: 0 } }), inputError(['layout']));
       assert.equal(label.style, style);
       assert.equal(label.text, 'kept', 'a refused update changes nothing, even its valid properties');
-      assert.doesNotThrow(frame, "an input error is the caller's: the render does not report it again");
+      assert.doesNotThrow(frame, "an input error is the caller's: the render does not throw it again");
       assert.ok(committed(label));
     },
   },
@@ -123,7 +122,7 @@ const inventory = [
       assert.throws(
         frame,
         { message: 'onLayout of Glyph text "label" threw: callback failed', cause: failure },
-        'the render reports the exception after drawing, naming the text',
+        'the render throws the exception after drawing, naming the text',
       );
       assert.equal(otherCalls, 1, 'the other callback still ran');
       assert.ok(committed(label, other), 'the frame publishes; a callback exception is not a text error');
@@ -141,7 +140,7 @@ const inventory = [
       trapNextCall(/engine_measure_paragraph/);
       assert.equal(label.measure().glyphCount, 'readthroughatrap'.length + 3);
       assert.equal(shaperInstanceCount(), instances + 1, 'the engine was replaced and the read answered');
-      assert.doesNotThrow(frame, 'a read that answers leaves nothing for the render to report');
+      assert.doesNotThrow(frame, 'a read that answers leaves nothing for the render to throw');
       assert.ok(committed(label, other));
     },
   },
@@ -155,7 +154,7 @@ const inventory = [
       trapNextCall(/engine_prepare_batch/);
       assert.throws(frame, /trapped and was restarted/u);
       assert.equal(label.commitState().status, 'pending', 'the trapped frame drew none of its new input');
-      assert.doesNotThrow(frame, 'the restart is reported once');
+      assert.doesNotThrow(frame, 'the restart is thrown once');
       assert.ok(committed(label, other), 'the next frame restates every text; no setter was needed');
     },
   },
@@ -184,7 +183,7 @@ const inventory = [
       assert.ok(committed(texts[0], texts[2]), 'siblings publish');
       assert.equal(culprit.commitState().status, 'pending', 'the refused text draws nothing');
       assert.equal(culprit.text, 'b changed', 'the refused text keeps its value');
-      assert.doesNotThrow(frame, 'a standing refusal is reported once');
+      assert.doesNotThrow(frame, 'a standing refusal is thrown once');
       dirty = false;
       culprit.text = 'harmless';
       assert.doesNotThrow(frame);
@@ -206,32 +205,5 @@ const inventory = [
     },
   },
 ];
-
-test('a render reports what it found and returns, so the loop that called it goes on', (t) => {
-  const { scene, add, frame } = mount(t);
-  const label = add('label');
-  frame();
-  const failure = new Error('callback failed');
-  label.onLayout = () => {
-    throw failure;
-  };
-  label.text = 'changed';
-  trapNextCall(/engine_prepare_batch/);
-  scene.updateMatrixWorld();
-  scene.onBeforeRender();
-  const [restart, ...others] = reportsOf(() =>
-    assert.doesNotThrow(() => scene.onAfterRender(), 'a throw here ends the loop of whoever called the render'),
-  );
-  assert.match(restart.message, /trapped and was restarted/u);
-  assert.deepEqual(others, []);
-  const [callback, ...more] = reportsOf(() => {
-    scene.updateMatrixWorld();
-    scene.onBeforeRender();
-    assert.doesNotThrow(() => scene.onAfterRender());
-  });
-  assert.equal(callback.cause, failure);
-  assert.deepEqual(more, []);
-  assert.ok(committed(label), 'the frame after the restart drew the text');
-});
 
 for (const { id, run } of inventory) test(`failure inventory: ${id}`, (t) => run(t));

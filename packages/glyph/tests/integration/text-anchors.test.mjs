@@ -7,7 +7,6 @@ import { loadFont } from '../../dist/loader.js';
 import { defineThreeConfig, defineTextMaterial } from '@pmndrs/glyph/three';
 import { PlanTransport } from '../../dist/internal/handle-state.js';
 import { createThreeTestHandle } from '../support/three-handle.mjs';
-import { endRender } from '../support/three-render.mjs';
 
 const fonts = new Map();
 async function font(name = 'inter') {
@@ -297,9 +296,12 @@ test('inherited material rejection preserves accepted anchors in same-frame and 
           if (sequence === 'already-rejected') {
             scene.updateMatrixWorld(true);
             assert.throws(
-              () => endRender(scene),
+              () => {
+                scene.onBeforeRender();
+                scene.onAfterRender();
+              },
               /intentional inherited material rejection/u,
-              'the render reports the rejected material',
+              'the render throws the rejected material',
             );
             assert.ok(materialAttempts > 0);
           }

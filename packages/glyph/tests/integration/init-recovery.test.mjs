@@ -95,6 +95,11 @@ const scenarios = {
       at('glyph.init() failed again', 2, 0, [], [`glyph.init(): ${INIT}`]),
       at('glyph.init()', 3, 0, ['awaited', 'late', 'named', 'one', 'two']),
     ],
+    'a root that arrives after its text joins the canvas': [
+      at('failed', 1, 0, [], [INIT]),
+      at('glyph.init()', 2, 0, ['one']),
+      at('a render that trapped', 2, 0, ['one'], ['reported: the text engine trapped and was restarted']),
+    ],
     'a remount still works': [
       at('failed', 1, 0, [], [INIT]),
       at('preloaded', 1, 0, [], [INIT]),

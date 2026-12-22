@@ -24,8 +24,9 @@ nothing is left for a caller to get wrong, **so there is no failure to hand back
   only means this package is broken. A deep runtime validator adds the same ceremony inside Glyph. Prove package-owned
   invariants at their producer; if corruption is encountered naturally, let the operation throw.
 - **Never enter a broken state that outlives the call.** A rejected frame must not leave the engine refusing work,
-  recompiling an invalid frame at frame rate, or holding a latch a caller has to clear. Report it once from the render that found it
-  (`RenderFailures`; a throw from a render ends the application's frame loop), draw nothing for the failed text until its input changes, and keep the rest of the scene live: transforms, visibility, and render order belong to the last accepted publication and
+  recompiling an invalid frame at frame rate, or holding a latch a caller has to clear. Throw once from the render that found it (report
+  it with `reportUncaught` when a framework owns the frame loop), draw
+  nothing for the failed text until its input changes, and keep the rest of the scene live: transforms, visibility, and render order belong to the last accepted publication and
   never entered the frame that was refused.
 
 The distinction that matters, in one line: **a throw is the caller's arithmetic; a persistent failure is our
@@ -95,6 +96,6 @@ Ask, in order:
    runtime scan merely to detect it. If ordinary consumption encounters it naturally, throw and do not build a recovery
    protocol.
 4. Is it a policy the caller asked for, like a fixed root capacity? Define the behaviour (what still draws, what
-   waits), report it once from the render that first exceeds it, naming the policy and its owner, and resume on your own
+   waits), throw once from the render that first exceeds it, naming the policy and its owner, and resume on your own
    once it fits. There is no `onError` channel or error state to read back
-   ([decision](../../docs/planning/decisions/render-failures-are-reported.md)).
+   ([decision](../../docs/planning/decisions/render-time-errors-throw.md)).

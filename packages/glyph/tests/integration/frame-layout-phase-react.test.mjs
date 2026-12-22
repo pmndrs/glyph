@@ -8,8 +8,9 @@ import test from 'node:test';
 import { createElement, Suspense } from 'react';
 import { create } from '@react-three/test-renderer/webgpu';
 import { glyph, GlyphInputError } from '@pmndrs/glyph';
-import { GlyphErrorBoundary, Text as ReactText } from '@pmndrs/glyph/react';
+import { GlyphErrorBoundary, GlyphProvider, Text as ReactText } from '@pmndrs/glyph/react';
 import { adapterFont } from '../support/adapter-behavior.mjs';
+import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.self ??= globalThis;
@@ -68,6 +69,19 @@ test('React: the canvas prepares before it renders, and a setter asks an on-dema
     adapter.dispose();
   }
 });
+
+test('React: a canvas render reports a failure instead of throwing it into the loop', () =>
+  assertCanvasReportsRenderFailures('react:render-failures', async (handle, face) => {
+    let text;
+    const ref = (value) => {
+      if (value !== null) text = value;
+    };
+    const renderer = await create(
+      createElement(GlyphProvider, { handle }, createElement(ReactText, { font: face, ref }, 'label')),
+      { frameloop: 'never' },
+    );
+    return { text, scene: renderer.scene.instance, unmount: () => renderer.unmount() };
+  }));
 
 test('React: an onLayout prop positions the first frame exactly', async () => {
   const adapter = await adapterFont();

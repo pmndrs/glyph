@@ -1,6 +1,6 @@
 /**
- * Runs `operation` and returns what it reported as uncaught, in order. Glyph never throws a render-time failure from a
- * render, so a test that ignored these would pass over one; {@link throwingReports} is for those that expect none.
+ * Runs `operation` and returns what it reported as uncaught, in order. {@link throwingReports} is for a test that
+ * expects none and must not pass over one.
  */
 export function reportsOf(operation) {
   const reports = [];
