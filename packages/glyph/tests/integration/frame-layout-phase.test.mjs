@@ -278,6 +278,8 @@ test('Vue: a canvas render reports a failure instead of throwing it into the loo
 test('Vue: each canvas a root is mounted in is asked for its own frames', async () => {
   const adapter = await adapterFont();
   const handle = glyph.handle('vue:two-canvases', ThreeConfig);
+  const applicationCallback = () => undefined;
+  handle.onInvalidate = applicationCallback;
   const mount = async () => {
     let component;
     const ref = (value) => {
@@ -302,6 +304,11 @@ test('Vue: each canvas a root is mounted in is asked for its own frames', async 
     await frames();
     assert.ok(second.asked() > before, 'the canvas that stayed draws the change');
     await second.host.unmount();
+    assert.equal(
+      handle.onInvalidate,
+      applicationCallback,
+      'the last canvas to leave puts the application’s callback back',
+    );
   } finally {
     handle.dispose();
     adapter.dispose();

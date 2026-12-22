@@ -8,7 +8,7 @@ import type { BakedLayoutFeatureGaps } from './baked-layout-features.js';
 import { registeredFontLayoutFeatures } from './registered-font.js';
 import type { RasterFormatMetadata } from '../config/raster-format.js';
 import {
-  acceptRuntimeShaperTrapRefusal,
+  settleRuntimeShaperTrap,
   onRuntimeShaperRestart,
   runtimeShaperEngineExports,
   type RuntimeShaper,
@@ -874,12 +874,12 @@ export class GlyphHandleState {
     }
   }
 
-  /** @internal Whether the engine is running layout callbacks, during which layout inputs are read-only. */
-  _trapRefused(): void {
-    acceptRuntimeShaperTrapRefusal(this.#shaper);
+  /** @internal What a preparation trapped on was refused, or prepared after the restart. */
+  _trapSettled(): void {
+    settleRuntimeShaperTrap(this.#shaper);
   }
 
-  /** @internal */
+  /** @internal Whether the engine is running layout callbacks, during which layout inputs are read-only. */
   _layoutPhaseActive(): boolean {
     return this.#layoutPhaseActive?.() === true;
   }

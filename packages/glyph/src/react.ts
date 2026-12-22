@@ -40,6 +40,7 @@ import { assertPropertyList, mergePropertyList } from './property-list.js';
 import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
 import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
+import { joinFrameRequests } from './internal/frame-requests.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import { GlyphFontErrorBoundary } from './internal/react-error-boundaries.js';
 import { Attempt } from './internal/retry.js';
@@ -70,7 +71,7 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
-  frameworkScenes,
+  markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
   updateTextFromFramework,
@@ -631,6 +632,7 @@ function TextObject({
 
   useLayoutEffect(() => {
     if (object === undefined) return;
+    markFrameworkScene(object);
     if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
   }, [desired, invalidate, object]);
 
@@ -669,14 +671,9 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
   let frame = frames.get(root);
   if (frame === undefined) {
     const state = store.getState();
-    const previousInvalidate = root.onInvalidate;
-    const invalidate = (): void => {
-      previousInvalidate?.();
-      store.getState().invalidate();
-    };
-    root.onInvalidate = invalidate;
+    const leaveFrameRequests = joinFrameRequests(root, () => store.getState().invalidate());
     const host = threeRootHost(root);
-    frameworkScenes.add(state.scene);
+    markFrameworkScene(state.scene);
     try {
       root.attach(state.scene as unknown as Parameters<ThreeRoot['attach']>[0]);
     } catch {
@@ -696,7 +693,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       references: 0,
       release: () => {
         unregister?.();
-        if (root.onInvalidate === invalidate) root.onInvalidate = previousInvalidate;
+        leaveFrameRequests();
         owned.delete(root);
       },
     };

@@ -186,8 +186,10 @@ microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRe
 left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
-that throw and defers it to its render. After 16 traps in a row, with nothing published and no text refused between them, it stays stopped until
-`glyph.init()`, since each restart allocates a Wasm memory. While the engine is dead (an asynchronous restart, or one that could not
+that throw and defers it to its render. A text whose own request
+traps on the fresh instance is withheld (`#withholdTrapping`): no restart restates it, whichever root caused it, until its
+input changes. After 16 traps in a row with nothing published and nothing that trapped settled, the engine stays stopped
+until `glyph.init()`, since each restart allocates a Wasm memory. While the engine is dead (an asynchronous restart, or one that could not
 restart) every call throws one stored `GlyphEngineRestartError`, so the render throws it once; a dispose or free
 succeeds, since the instance that held the registration is gone. `glyph.init()` returns the restart in flight, or starts
 the next one when it failed. Every owner restates its registrations from what it holds, so a restart that failed

@@ -22,9 +22,10 @@ export class RenderFailures {
   #found: unknown[] = [];
   #standing: ReadonlySet<unknown> = new Set();
 
-  /** Records a failure for the next {@link throwFound}; the same value recorded twice is one failure. */
+  /** Records a failure for the next {@link throwFound}, or each one several roots had; the same value is one failure. */
   defer(error: unknown): void {
-    if (!this.#found.includes(error)) this.#found.push(error);
+    if (error instanceof AggregateError) for (const each of error.errors) this.defer(each);
+    else if (!this.#found.some((found) => found === error || sameEngineFailure(found, error))) this.#found.push(error);
   }
 
   /** Throws what was found since the last call and was not already thrown by it: one value, or an `AggregateError`. */
