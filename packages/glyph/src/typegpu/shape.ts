@@ -52,7 +52,10 @@ export interface TypeGpuSvg {
 export interface TypeGpuShapesDraw {
   /** Returns a new draw view; the last group for a layout wins. */
   with(bindGroup: TgpuBindGroup): TypeGpuShapesDraw;
-  /** Records every visible shape in one draw. Never submits or ends the caller-owned pass. */
+  /**
+   * Records every visible shape in one draw. Never submits or ends the caller-owned pass. Viewport and styles are
+   * written to the queue, so draws of one submit all show the last of them.
+   */
   draw(
     pass: TgpuRenderPass | GPURenderPassEncoder,
     viewport: { readonly width: number; readonly height: number },
@@ -77,16 +80,19 @@ export function createTypeGpuShapes(options: TypeGpuShapesOptions): TypeGpuShape
       const document =
         typeof source === 'string' ? parseSvg(source, currentColor === undefined ? {} : { currentColor }) : source;
       const placement = multiply(transform, [1, 0, 0, 1, -document.viewBox.x, -document.viewBox.y]);
-      const shapes = document.shapes.map((shape) =>
-        createShape({ ...svgStyle(shape), transform: multiply(placement, shape.transform) }),
-      );
-      return {
-        document,
-        shapes,
-        dispose() {
-          for (const shape of shapes) shape.dispose();
-        },
+      const shapes: TypeGpuShape[] = [];
+      const dispose = () => {
+        for (const shape of shapes) shape.dispose();
       };
+      try {
+        for (const shape of document.shapes) {
+          shapes.push(createShape({ ...svgStyle(shape), transform: multiply(placement, shape.transform) }));
+        }
+      } catch (error) {
+        dispose();
+        throw error;
+      }
+      return { document, shapes, dispose };
     },
     ...createDraw(renderer, []),
     dispose: () => renderer.dispose(),

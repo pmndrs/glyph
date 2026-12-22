@@ -77,11 +77,12 @@ export class TypeGpuShape {
     const kept = (part: 'fill' | 'stroke') => typeof next[part] === 'string' && next[part] === previous[part];
     const fill = kept('fill') ? this.#fill : paint('fill', next);
     const stroke = kept('stroke') ? this.#stroke : paint('stroke', next);
+    // An outline may be refused, so nothing has changed yet.
+    if (sameOutlines(next, previous)) this.#renderer.restyle(this);
+    else this.#renderer.reshape(previous, next);
     this.#properties = next;
     this.#fill = fill;
     this.#stroke = stroke;
-    if (sameOutlines(next, previous)) this.#renderer.restyle(this);
-    else this.#renderer.reshape(previous, next);
   }
 
   dispose(): void {
@@ -137,7 +138,7 @@ class GrowingBuffer {
   /** Makes room for `bytes`; true when that took a new, empty buffer. */
   reserve(bytes: number): boolean {
     if (bytes <= this.gpu.size) return false;
-    this.gpu.destroy();
+    // Left to the garbage collector: a draw recorded before this one may still read it when its commands are submitted.
     this.gpu = this.#create(Math.max(bytes, this.gpu.size * 2));
     return true;
   }
@@ -240,7 +241,7 @@ export class ShapeRenderer {
   }
 
   #acquire(properties: Resolved): void {
-    for (const part of drawnParts(properties)) this.#atlas.acquire(properties.path, part);
+    this.#atlas.hold(properties.path, drawnParts(properties));
   }
 
   #release(properties: Resolved): void {
@@ -306,7 +307,7 @@ export class ShapeRenderer {
     const { device } = this.#root;
     let current = texture;
     if (current === undefined || current.height !== grid.lines) {
-      current?.destroy();
+      // The old one is let go, not destroyed, as an outgrown buffer is.
       current = device.createTexture({
         size: [SHAPE_ATLAS_WIDTH, grid.lines],
         format,

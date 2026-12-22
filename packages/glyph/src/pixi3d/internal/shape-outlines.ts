@@ -46,7 +46,15 @@ export class ShapeOutlines {
 
   constructor(outlines: readonly Outline[], styled: boolean) {
     this.#outlines = outlines;
-    for (const { path, part } of outlines) if (part === 'fill') atlas.acquire(path, part);
+    const fills = outlines.filter(({ part }) => part === 'fill');
+    for (const [index, { path }] of fills.entries()) {
+      try {
+        atlas.acquire(path, 'fill');
+      } catch (error) {
+        for (const held of fills.slice(0, index)) atlas.release(held.path, 'fill');
+        throw error;
+      }
+    }
     const records = outlines.map(({ path, part }) =>
       part === 'fill' ? fillRecord(path) : (encodeStroke(path) ?? EMPTY),
     );

@@ -108,3 +108,29 @@ test('disposing the root disposes its shapes and leaves the device', () => {
   assert.throws(() => shapes.draw(pass, size), /disposed/);
   assert.doesNotThrow(() => root.device.createBuffer({ size: 4, usage: 8 }));
 });
+
+test('a drawing with a shape that cannot be made leaves none of the others', () => {
+  const { shapes, frame } = recorded();
+  const source = '<svg><rect width="4" height="4" fill="#f00"/><rect width="4" height="4" fill="nocolor"/></svg>';
+  assert.throws(() => shapes.createSvg(source));
+  assert.deepEqual(frame().draws, []);
+});
+
+test('a path that cannot be drawn is refused and the shape keeps the one it had', () => {
+  const { shapes, frame } = recorded();
+  const shape = shapes.createShape({ path: square });
+  const dense = path((pen) => {
+    for (let index = 0; index < 70_000; index += 1)
+      pen
+        .moveTo(0, 0)
+        .lineTo(1, index % 7)
+        .lineTo(2, 0)
+        .close();
+  });
+  assert.throws(
+    () => shape.update({ path: dense }),
+    (error) => error.code === 'resource-limit',
+  );
+  assert.equal(shape.properties.path, square);
+  assert.deepEqual(frame().draws, [1]);
+});

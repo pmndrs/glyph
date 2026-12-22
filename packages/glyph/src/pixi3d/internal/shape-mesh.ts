@@ -46,7 +46,7 @@ export class ShapeMesh extends Mesh3D {
   constructor(
     label: string,
     source: ShapeStyleSource,
-    geometry: Geometry3D,
+    outline: () => Geometry3D,
     create: Pixi3DShapeMaterial = unlit,
     ink: () => readonly Pixi3DShapeStyle[],
   ) {
@@ -54,7 +54,8 @@ export class ShapeMesh extends Mesh3D {
     const material = create({ extraBits: [...extraBits], alphaMode: 'blend', doubleSided: true });
     for (const [name, texture] of Object.entries(shapeTextures)) material.textures[name] = texture;
     trackMaterial(material);
-    super({ label, geometry, material, castShadow: false });
+    // Only now, so that a material the caller could not make leaves no outlines behind.
+    super({ label, geometry: outline(), material, castShadow: false });
     this.#material = material;
     this.boundsVolume = new Box();
     this.hitVolume = new InkVolume(this.boundsVolume, ink);

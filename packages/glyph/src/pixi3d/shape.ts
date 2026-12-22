@@ -39,9 +39,13 @@ export class Pixi3DShape extends ShapeMesh {
   constructor({ material, ...options }: Pixi3DShapeOptions) {
     const style = createStyle<ResolvedShapeStyle<ColorSource>>(SHAPE_DEFAULTS, options);
     const state = authoredStyle(placed(style));
-    super('Glyph Pixi3D Shape', 'material', acquireOutlines(style.path, drawnParts(style)), material, () => [
-      placed(this.#style),
-    ]);
+    super(
+      'Glyph Pixi3D Shape',
+      'material',
+      () => acquireOutlines(style.path, drawnParts(style)),
+      material,
+      () => [placed(this.#style)],
+    );
     this.#style = style;
     this.#show(state);
   }
@@ -118,11 +122,19 @@ export class Pixi3DSvg extends ShapeMesh {
         transform: multiply([1, 0, 0, 1, -x, -y], shape.transform),
       }),
     );
-    const outlines = drawingOutlines(styles);
-    super('Glyph Pixi3D Svg', 'vertex', outlines.geometry, material, () => this.#styles);
+    // Reading the colors can refuse them, so nothing is made yet.
+    for (const style of styles) authoredStyle(style);
+    let outlines: ShapeOutlines;
+    super(
+      'Glyph Pixi3D Svg',
+      'vertex',
+      () => (outlines = drawingOutlines(styles)).geometry,
+      material,
+      () => this.#styles,
+    );
     this.document = document;
     this.#styles = styles;
-    this.#outlines = outlines;
+    this.#outlines = outlines!;
     this.shapes = styles.map((_, index) => ({ update: (options) => this.#update(index, options) }));
     this.#show(0, styles.length);
   }
