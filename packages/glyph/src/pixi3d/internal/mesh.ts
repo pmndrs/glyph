@@ -500,7 +500,8 @@ function attribute(data: Float32Array | Uint32Array, format: NativeGlyphField['t
   return {
     buffer: new Buffer({ data, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST, label: `glyph-${label}` }),
     format,
-    // Pixi's geometry atlas counts vertices from the stride; a format alone yields NaN.
+    // Geometry3D counts vertices from the first stride it finds and does not derive one from the format: without it
+    // `vertexCount` is 0 (@pixi/3d 0.2.1, `vertexCountFromAttributes`).
     stride: Number(format.at(-1)) * 4,
     offset: 0,
   };

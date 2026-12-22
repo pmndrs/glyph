@@ -157,7 +157,8 @@ export function createNativeGlyphMesh(
               usage: BufferUsage.VERTEX,
             }),
             format: 'float32x3',
-            // Pixi's atlas counts vertices from stride; declaring the format alone yields NaN.
+            // Geometry3D counts vertices from the first stride it finds and does not derive one from the format: without it
+            // `vertexCount` is 0 (@pixi/3d 0.2.1, `vertexCountFromAttributes`).
             stride: 12,
             offset: 0,
           },
