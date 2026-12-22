@@ -447,6 +447,9 @@ importers:
       '@pixi/3d':
         specifier: catalog:pixi3d
         version: 0.2.1(pixi.js@8.24.0)
+      '@pixi/react':
+        specifier: catalog:pixi3d
+        version: 9.0.0(@pixi/3d@0.2.1(pixi.js@8.24.0))(@types/react@19.2.14)(pixi.js@8.24.0)(react@19.2.8)
       '@pmndrs/glyph':
         specifier: workspace:*
         version: link:../packages/glyph

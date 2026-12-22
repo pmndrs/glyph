@@ -337,13 +337,15 @@ async function start(): Promise<Pixi3DParityProof> {
     });
   };
   type AnyFace = FontFace<typeof msdf> | FontFace<typeof slug> | FontFace<ReturnType<typeof bitmap>>;
+  const interMsdf = glyph.fontFace(await gzip(interMsdfUrl, msdfManifest, 'inter'), { format: msdf });
+  const interSlug = glyph.fontFace(await gzip(interSlugUrl, slugManifest, 'inter'), { format: slug });
   const fonts: Record<Technique, Record<Script, AnyFace>> = {
     msdf: {
-      latin: glyph.fontFace(await gzip(interMsdfUrl, msdfManifest, 'inter'), { format: msdf }),
+      latin: interMsdf,
       devanagari: glyph.fontFace(await gzip(devanagariMsdfUrl, msdfManifest, 'noto-sans-devanagari'), { format: msdf }),
     },
     slug: {
-      latin: glyph.fontFace(await gzip(interSlugUrl, slugManifest, 'inter'), { format: slug }),
+      latin: interSlug,
       devanagari: glyph.fontFace(await gzip(devanagariSlugUrl, slugManifest, 'noto-sans-devanagari'), { format: slug }),
     },
     bitmap: {
@@ -400,6 +402,10 @@ async function start(): Promise<Pixi3DParityProof> {
   const unlit = new Pixi3DTextMaterial({
     shared: true,
     nativeRecords: true,
+    create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
+  });
+  /** The same material made for each mesh rather than shared. */
+  const unlitPerMesh = new Pixi3DTextMaterial({
     create: ({ bits }) => new FlatMaterial({ alphaMode: 'blend', doubleSided: true, fog: false, extraBits: bits }),
   });
 
@@ -1020,10 +1026,11 @@ async function start(): Promise<Pixi3DParityProof> {
     'slug-decorated',
   ] as const;
 
-  /** Mounts every item of a scene in `sheet` through `handle`, with the page's unlit material. */
-  const mountItems = (scene: Scene, sheet: Container3D, handle = scene.nearest === true ? pixiNearest : pixiHandle) =>
+  /** Mounts every item of a scene in `sheet` through the page's handle, with an unlit material. */
+  const mountItems = (scene: Scene, sheet: Container3D, material = unlit) =>
     scene.items.map((item) => {
-      const text = handle.createText({ ...textOptions(scene, item), material: unlit } as Parameters<
+      const handle = scene.nearest === true ? pixiNearest : pixiHandle;
+      const text = handle.createText({ ...textOptions(scene, item), material } as Parameters<
         typeof handle.createText
       >[0]);
       text.position.set(item.x, -item.y, 0);
@@ -1041,17 +1048,43 @@ async function start(): Promise<Pixi3DParityProof> {
   };
 
   /**
-   * A second `Application` on the page, created before and after this page's draws text, and destroyed while this
-   * page's keeps drawing. Every frame of either must equal this page's frame of the scene alone.
+   * Draws a frame inside a validation error scope of the Application's WebGPU device: WebGPU reports a destroyed buffer
+   * bound in a submit that way and still draws the frame. `error` is undefined on WebGL2.
+   */
+  const scoped = (
+    application: Application,
+    draw: () => Uint8Array,
+  ): { readonly frame: Uint8Array; readonly error: Promise<string | undefined> } => {
+    const device = (application.renderer as unknown as { gpu?: { device: GPUDevice } }).gpu?.device;
+    device?.pushErrorScope('validation');
+    const frame = draw();
+    const error = device?.popErrorScope().then((found) => found?.message.split('\n')[0]) ?? Promise.resolve(undefined);
+    return { frame, error };
+  };
+
+  /**
+   * Two more `Application`s drawing the scene through the page's own handle, so every text material is shared by
+   * three renderers: created before or after the page's texts, each drawn in turn, then destroyed while the others keep
+   * drawing. The second is destroyed first, after drawing last, and its texts outlive it and move to a third
+   * Application; the first is destroyed with its texts. Every frame must equal this page's frame of the scene alone.
    *
-   * The second Application's texts come from their own handles. `@pixi/3d` 0.2.1 breaks an Application's next render
-   * after another Application that drew one of its materials is destroyed (WebGL2 throws, WebGPU binds a destroyed
-   * buffer), and texts of one handle share materials, so texts of one handle in two Applications meet that.
+   * PixiJS 3D 0.2.1 fails the next render of an Application that draws a material a destroyed Application also drew;
+   * Glyph gives its text meshes new materials when a renderer is destroyed, which this check proves for every format,
+   * plain, decorated and pixel-snapped, with a shared and a per-mesh custom material.
    */
   async function applicationsCheck(): Promise<Pixi3DParityCheck> {
     const facts: string[] = [];
     const failures: string[] = [];
-    const second = async (): Promise<{ application: Application; view: View3D }> => {
+    const deviceErrors: string[] = [];
+    const judged = async (label: string, application: Application, draw: () => Uint8Array) => {
+      const { frame, error } = scoped(application, draw);
+      const message = await error;
+      if (message !== undefined) deviceErrors.push(`${label}: ${message}`);
+      return [label, frame] as [string, Uint8Array];
+    };
+    const page = (label: string) => judged(label, app, () => pixiFrame());
+    const other = (label: string, application: Application) => judged(label, application, () => frameOf(application));
+    const another = async (): Promise<{ application: Application; view: View3D }> => {
       const application = new Application();
       await application.init({
         canvas: document.createElement('canvas'),
@@ -1064,53 +1097,204 @@ async function start(): Promise<Pixi3DParityProof> {
         background: 0x000000,
         preserveDrawingBuffer: true,
       });
-      const secondView = new View3D({ width: WIDTH, height: HEIGHT, background: 0x000000, toneMapping: 'none' });
-      secondView.camera.useOrthographic(WIDTH / 2, 0.1, 10);
-      secondView.camera.position.set(WIDTH / 2, -HEIGHT / 2, 1);
-      application.stage.addChild(secondView);
-      return { application, view: secondView };
+      const otherView = new View3D({ width: WIDTH, height: HEIGHT, background: 0x000000, toneMapping: 'none' });
+      otherView.camera.useOrthographic(WIDTH / 2, 0.1, 10);
+      otherView.camera.position.set(WIDTH / 2, -HEIGHT / 2, 1);
+      application.stage.addChild(otherView);
+      return { application, view: otherView };
     };
-    for (const name of restoredScenes) {
+    const materials = [
+      ['shared', unlit],
+      ['per mesh', unlitPerMesh],
+    ] as const;
+    for (const name of [...restoredScenes, 'snapped-bitmap'] as const) {
       const scene = scenes[name]!;
-      for (const order of ['second created after', 'second created before'] as const) {
-        const { root, sheet } = pixiPage(scene);
-        const handle = glyph.handle(
-          `pixi3d-parity:second:${name}:${order}`,
-          definePixi3DConfig(scene.nearest === true ? { bitmapFilter: 'nearest' } : {}),
-        );
-        let texts: Pixi3DText[] = [];
-        let other: { application: Application; view: View3D } | undefined;
-        let otherTexts: Pixi3DText[] = [];
-        try {
-          if (order === 'second created before') other = await second();
-          texts = mountItems(scene, sheet);
-          const reference = pixiFrame();
-          other ??= await second();
-          otherTexts = mountItems(scene, other.view.root, handle);
-          const otherFirst = frameOf(other.application);
-          const pageWithOther = pixiFrame();
-          const otherNext = frameOf(other.application);
-          for (const text of otherTexts) text.dispose();
-          otherTexts = [];
-          other.application.destroy(undefined, { children: true });
-          other = undefined;
-          const pageAfterDestroy = pixiFrame();
-          const counts = [otherFirst, otherNext, pageWithOther, pageAfterDestroy].map((frame) =>
-            differingPixels(reference, frame),
-          );
-          const lit = litPixels(reference);
-          facts.push(
-            `${name}, ${order}: ${String(lit)} lit px; differing from this page alone: the second's first frame ${String(counts[0])}, its next ${String(counts[1])}, this page beside it ${String(counts[2])}, this page after it is destroyed ${String(counts[3])}`,
-          );
-          if (lit < 1000) failures.push(`${name}: only ${String(lit)} pixels lit`);
-          if (counts.some((count) => count !== 0))
-            failures.push(`${name}, ${order}: a frame differs (${counts.join(', ')})`);
-        } finally {
-          for (const text of [...texts, ...otherTexts]) text.dispose();
-          other?.application.destroy(undefined, { children: true });
-          handle.dispose();
-          root.destroy({ children: true });
+      for (const [materialName, material] of materials) {
+        for (const order of ['created after', 'created before'] as const) {
+          const { root, sheet } = pixiPage(scene);
+          const applications: { application: Application; view: View3D }[] = [];
+          const texts: Pixi3DText[] = [];
+          try {
+            if (order === 'created before') applications.push(await another());
+            texts.push(...mountItems(scene, sheet, material));
+            const reference = pixiFrame();
+            while (applications.length < 2) applications.push(await another());
+            const [first, second] = applications as [(typeof applications)[0], (typeof applications)[0]];
+            texts.push(...mountItems(scene, first.view.root, material));
+            const moved = mountItems(scene, second.view.root, material);
+            texts.push(...moved);
+            const frames: [string, Uint8Array][] = [
+              await other('first', first.application),
+              await other('second', second.application),
+              await page('page'),
+              await other('first again', first.application),
+              await other('second again', second.application),
+            ];
+            for (const text of moved) second.view.root.removeChild(text);
+            second.application.destroy(undefined, { children: true });
+            applications.splice(1, 1);
+            frames.push(await page('page after the second is destroyed'));
+            frames.push(await other('first after it', first.application));
+            first.application.destroy(undefined, { children: true });
+            applications.splice(0, 1);
+            frames.push(await page('page after the first is destroyed with its texts'));
+            const third = await another();
+            applications.push(third);
+            for (const text of moved) third.view.root.addChild(text);
+            frames.push(await other('a new Application with the texts of the second', third.application));
+            frames.push(await page('page beside it'));
+            third.application.destroy(undefined, { children: true });
+            applications.splice(0, 1);
+            frames.push(await page('page after it is destroyed'));
+            const counts = frames.map(([, frame]) => differingPixels(reference, frame));
+            const lit = litPixels(reference);
+            const differing = frames.flatMap(([label], index) =>
+              counts[index] === 0 ? [] : [`${label} ${String(counts[index])}`],
+            );
+            facts.push(
+              `${name}, ${materialName} material, ${order}: ${String(lit)} lit px; ${String(frames.length)} frames, ${String(Math.max(...counts))} px differ at most from this page alone`,
+            );
+            if (lit < 1000) failures.push(`${name}: only ${String(lit)} pixels lit`);
+            if (differing.length !== 0) failures.push(`${name}, ${materialName}, ${order}: ${differing.join('; ')}`);
+            if (deviceErrors.length !== 0)
+              failures.push(`${name}, ${materialName}, ${order}: ${deviceErrors.splice(0).join('; ')}`);
+          } finally {
+            for (const text of texts) text.dispose();
+            for (const { application } of applications) application.destroy(undefined, { children: true });
+            root.destroy({ children: true });
+          }
         }
+      }
+    }
+    return { facts, failures };
+  }
+
+  /**
+   * `@pixi/react`: two `<Application>`s each draw a `<Text>` in every format through the default handle, with no
+   * provider and the default lit material, so their texts share materials. Unmounting one destroys its Application; the other's frames must stay
+   * those it drew before, and a third Application mounted afterwards must draw the same frame.
+   */
+  async function reactCheck(): Promise<Pixi3DParityCheck> {
+    const facts: string[] = [];
+    const failures: string[] = [];
+    const [{ createElement }, { createRoot }, pixiReact, { Text }] = await Promise.all([
+      import('react'),
+      import('react-dom/client'),
+      import('@pixi/react'),
+      import('@pmndrs/glyph/pixi3d/react'),
+    ]);
+    pixiReact.extend({ View3D });
+    const lines = [
+      [fonts.bitmap.latin, 'Bitmap through the default handle'],
+      [fonts.msdf.latin, 'MSDF through the default handle'],
+      [fonts.slug.latin, 'Slug through the default handle'],
+    ] as const;
+    interface Mounted {
+      readonly host: HTMLElement;
+      readonly unmount: () => void;
+      readonly application: Application;
+    }
+    const mount = async (): Promise<Mounted> => {
+      const host = document.createElement('div');
+      document.body.append(host);
+      const root = createRoot(host);
+      let application: Application | undefined;
+      const texts = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<Application>();
+      let mounted = 0;
+      const ref = (text: unknown): void => {
+        if (text !== null && ++mounted === lines.length) texts.resolve();
+      };
+      const placeCamera = (scene: View3D | null): void => {
+        if (scene === null) return;
+        scene.camera.useOrthographic(WIDTH / 2, 0.1, 10);
+        scene.camera.position.set(WIDTH / 2, -HEIGHT / 2, 1);
+        // The texts keep the default lit material, which a light shows.
+        scene.root.addChild(new DirectionalLight({ intensity: 3 }));
+      };
+      root.render(
+        createElement(
+          pixiReact.Application,
+          {
+            width: WIDTH,
+            height: HEIGHT,
+            preference: backend,
+            antialias: false,
+            resolution: 1,
+            autoStart: false,
+            background: 0x000000,
+            preserveDrawingBuffer: true,
+            onInit: (value: Application) => {
+              application = value;
+              ready.resolve(value);
+            },
+          },
+          createElement(
+            'pixiView3D',
+            { width: WIDTH, height: HEIGHT, background: 0x000000, toneMapping: 'none', ref: placeCamera },
+            lines.map(([font, text], index) =>
+              createElement(Text, { key: index, font, ref, position: { x: 40, y: -120 - index * 160, z: 0 } }, text),
+            ),
+          ),
+        ),
+      );
+      await ready.promise;
+      await texts.promise;
+      return { host, unmount: () => root.unmount(), application: application! };
+    };
+    const first = await mount();
+    const second = await mount();
+    const mountedApplications: Mounted[] = [first, second];
+    try {
+      const reference = frameOf(second.application);
+      const errors: Promise<string | undefined>[] = [];
+      const frames: [string, Uint8Array][] = [];
+      const judge = (label: string, application: Application): void => {
+        const { frame, error } = scoped(application, () => frameOf(application));
+        frames.push([label, frame]);
+        errors.push(error.then((message) => (message === undefined ? undefined : `${label}: ${message}`)));
+      };
+      judge('the first', first.application);
+      judge('the second again', second.application);
+      judge('the first again', first.application);
+      // `@pixi/react` destroys the Application once the unmount commits; the second draws in the same task.
+      const destroyed = Promise.withResolvers<void>();
+      const destroy = first.application.destroy.bind(first.application);
+      first.application.destroy = ((...options: Parameters<Application['destroy']>) => {
+        // React reports a throw from here to the console and carries on, so it is recorded.
+        try {
+          destroy(...options);
+          judge('the second as the first is destroyed', second.application);
+        } catch (error) {
+          failures.push(`the second as the first is destroyed threw: ${(error as Error).message}`);
+        } finally {
+          destroyed.resolve();
+        }
+      }) as Application['destroy'];
+      first.unmount();
+      await destroyed.promise;
+      mountedApplications.splice(0, 1);
+      first.host.remove();
+      judge('the second after', second.application);
+      const third = await mount();
+      mountedApplications.push(third);
+      judge('a third mounted after', third.application);
+      judge('the second beside it', second.application);
+      const counts = frames.map(([, frame]) => differingPixels(reference, frame));
+      const lit = litPixels(reference);
+      facts.push(
+        `${String(lit)} lit px in the second's first frame; ${frames.map(([label], index) => `${label} ${String(counts[index])}`).join(', ')} px differ`,
+      );
+      if (lit < 1000) failures.push(`only ${String(lit)} pixels lit`);
+      const differing = frames.flatMap(([label], index) =>
+        counts[index] === 0 ? [] : [`${label} ${String(counts[index])}`],
+      );
+      if (differing.length !== 0) failures.push(`frames differ: ${differing.join('; ')}`);
+      for (const message of await Promise.all(errors)) if (message !== undefined) failures.push(message);
+    } finally {
+      for (const { host, unmount } of mountedApplications) {
+        unmount();
+        host.remove();
       }
     }
     return { facts, failures };
@@ -1184,6 +1368,7 @@ async function start(): Promise<Pixi3DParityProof> {
     ordering: orderingCheck,
     resolution: resolutionCheck,
     applications: applicationsCheck,
+    react: reactCheck,
     // Last: a restored device leaves every GPU object of the page new.
     context: contextCheck,
   };
