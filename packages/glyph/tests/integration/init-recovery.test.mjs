@@ -47,6 +47,16 @@ const react = {
   'errorFallback passes an init failure on': [at('failed', 1, 0, [], [INIT]), at('reset', 2, 1, ['text'])],
   'a font given as a prop': oneRequestPerRetry,
   'a font from a hook': oneRequestPerRetry,
+  // A preload is an explicit request for its font, so it loads a failed one again. It never starts Glyph again.
+  'a preload': [
+    at('failed', 1, 0, [], [INIT]),
+    at('preloaded again', 1, 0, [], [INIT]),
+    at('rendered', 1, 0, [], [INIT]),
+    at('reset, no font', 2, 1, [], [FONT]),
+    at('preloaded, no font', 2, 2, [], [FONT]),
+    at('preloaded', 2, 3, []),
+    at('reset', 2, 3, ['text']),
+  ],
   'a provider inside the boundary': oneRequestPerRetry,
   'a provider outside the boundary': oneRequestPerRetry,
   'a table another provider holds': oneRequestPerRetry,
@@ -57,6 +67,10 @@ const react = {
     at('reset', 1, 4, ['loaded', 'one', 'two']),
   ],
   'the application loads the font itself': [
+    at('failed', 1, 1, [], [FONT]),
+    at('font.load(), remounted', 1, 2, ['text']),
+  ],
+  'the application loads a font without a format': [
     at('failed', 1, 1, [], [FONT]),
     at('font.load(), remounted', 1, 2, ['text']),
   ],
@@ -81,7 +95,26 @@ const scenarios = {
       at('glyph.init() failed again', 2, 0, [], [`glyph.init(): ${INIT}`]),
       at('glyph.init()', 3, 0, ['awaited', 'late', 'named', 'one', 'two']),
     ],
-    'a remount still works': [at('failed', 1, 0, [], [INIT]), at('remounted', 2, 0, ['two'])],
+    'a remount still works': [
+      at('failed', 1, 0, [], [INIT]),
+      at('preloaded', 1, 0, [], [INIT]),
+      at('remounted', 2, 0, ['two']),
+    ],
+    'the engine stops': [
+      at('measured', 1, 0, ['width']),
+      at('stopped', 1, 0, [], ['the text engine trapped and is restarting']),
+      at(
+        'glyph.init(), 2 restarts',
+        1,
+        0,
+        [],
+        [
+          'glyph.init(): simulated allocation failure',
+          'the text engine could not be restarted; await glyph.init() to try again',
+        ],
+      ),
+      at('glyph.init() with memory', 1, 0, ['width']),
+    ],
     'a failed font is loaded again by a remount': [
       at('failed', 1, 1, [], [FONT]),
       at('glyph.init()', 1, 1, []),
@@ -99,8 +132,8 @@ const concurrency = Math.max(2, Math.min(6, Math.floor(availableParallelism() / 
 describe('recovery', { concurrency }, () => {
   for (const [entry, expected] of Object.entries(scenarios)) {
     for (const [scenario, steps] of Object.entries(expected)) {
-      test(`${entry}: ${scenario}`, { timeout: 60_000 }, async () => {
-        const { stdout } = await run(process.execPath, [script, entry, scenario]);
+      test(`${entry}: ${scenario}`, { timeout: 60_000 }, async ({ signal }) => {
+        const { stdout } = await run(process.execPath, [script, entry, scenario], { signal });
         assert.deepEqual(JSON.parse(stdout.trim().split('\n').at(-1)), steps);
       });
     }

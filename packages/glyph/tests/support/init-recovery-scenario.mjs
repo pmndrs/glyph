@@ -6,11 +6,17 @@ import { refuseSynchronousInstances, trapNextCall } from './wasm-crossings.mjs';
 import { controlShaperRequests } from './controlled-shaper-request.mjs';
 
 import { readFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 
 const [entry, scenario] = process.argv.slice(2);
 const fontBytes = await readFile(
   new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
 );
+
+const msdfFont = async () =>
+  gunzipSync(
+    await readFile(new URL('../../../../benches/fixtures/rendering/dancing-script-mtsdf.font.glb.gz', import.meta.url)),
+  );
 
 /** Every font request goes to this host, so a step can count and fail them. */
 const FONT_HOST = 'https://fonts.test/';
@@ -21,7 +27,9 @@ globalThis.fetch = async (input) => {
   if (!url.startsWith(FONT_HOST)) throw new Error(`unexpected request for ${url}`);
   fontRequests += 1;
   if (fontsFail) throw new TypeError('simulated font request failure');
-  return new Response(fontBytes, { headers: { 'content-type': 'model/gltf-binary' } });
+  return new Response(url.includes('msdf') ? await msdfFont() : fontBytes, {
+    headers: { 'content-type': 'model/gltf-binary' },
+  });
 };
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,6 +74,25 @@ const turns = async () => {
   for (let idle = 0; idle < 20; idle = working === 0 ? idle + 1 : 0) {
     await new Promise((resolve) => setImmediate(resolve));
   }
+};
+
+/** Makes the next engine call trap and refuses every new instance until `restore`, as a page out of memory does. */
+const stopEngine = () => {
+  const instantiate = WebAssembly.instantiate;
+  const stopped = {
+    restarts: 0,
+    restore() {
+      WebAssembly.instantiate = instantiate;
+      refuseSynchronousInstances(false);
+    },
+  };
+  WebAssembly.instantiate = async () => {
+    stopped.restarts += 1;
+    throw new RangeError('simulated allocation failure');
+  };
+  refuseSynchronousInstances(true);
+  trapNextCall(/engine_/u);
+  return stopped;
 };
 
 const report = entry === 'vue' ? await vueScenarios() : await reactScenarios();
@@ -148,6 +175,17 @@ async function reactScenarios() {
     step('back, before a retry');
     await press(retry);
     step('retried');
+  };
+  const applicationLoads = async (face) => {
+    const tree = (key) => h(AppBoundary, { key }, text(face));
+    await glyph.init();
+    fontsFail = true;
+    await render(tree('first'));
+    step('failed');
+    fontsFail = false;
+    await act(() => face.load());
+    await render(tree('second'));
+    step('font.load(), remounted');
   };
   const table = () => ({ Inter: { src: source('inter'), format } });
 
@@ -233,6 +271,29 @@ async function reactScenarios() {
         () => resets.a(),
       );
     },
+    async 'a preload'() {
+      const input = source('inter');
+      const preload = () => useFont.preload(input, { format }).catch((error) => void caught.push(error.message));
+      const Hooked = () => text(useFont(input, { format }));
+      shaper.fail(true);
+      await preload();
+      step('failed');
+      await preload();
+      step('preloaded again');
+      shaper.fail(false);
+      fontsFail = true;
+      await render(boundary('a', h(Hooked)));
+      step('rendered');
+      await press(() => resets.a());
+      step('reset, no font');
+      await act(preload);
+      step('preloaded, no font');
+      fontsFail = false;
+      await act(preload);
+      step('preloaded');
+      await press(() => resets.a());
+      step('reset');
+    },
     async 'a provider inside the boundary'() {
       const fontFaces = table();
       await retryFont(
@@ -288,16 +349,10 @@ async function reactScenarios() {
       step('reset');
     },
     async 'the application loads the font itself'() {
-      const face = glyph.fontFace(source('inter'), { format });
-      const tree = (key) => h(AppBoundary, { key }, text(face));
-      await glyph.init();
-      fontsFail = true;
-      await render(tree('first'));
-      step('failed');
-      fontsFail = false;
-      await act(() => face.load());
-      await render(tree('second'));
-      step('font.load(), remounted');
+      await applicationLoads(glyph.fontFace(source('inter'), { format }));
+    },
+    async 'the application loads a font without a format'() {
+      await applicationLoads(glyph.fontFace(source('msdf')));
     },
     async 'the engine stops'() {
       const face = await localFace();
@@ -317,23 +372,16 @@ async function reactScenarios() {
       const tree = () => boundary('a', h(Measured, { content }));
       await render(tree());
       step('measured');
-      const instantiate = WebAssembly.instantiate;
-      let instances = 0;
-      WebAssembly.instantiate = async () => {
-        instances += 1;
-        throw new RangeError('simulated allocation failure');
-      };
-      refuseSynchronousInstances(true);
-      trapNextCall(/engine_/u);
+      const engine = stopEngine();
       content = 'after';
       await render(tree());
-      step(`stopped after ${String(instances)} restart`);
+      step(`stopped after ${String(engine.restarts)} restart`);
       await press(
         () => resets.a(),
         () => resets.a(),
       );
-      step(`reset twice, ${String(instances)} restarts`);
-      WebAssembly.instantiate = instantiate;
+      step(`reset twice, ${String(engine.restarts)} restarts`);
+      engine.restore();
       await press(() => resets.a());
       step('reset with memory');
     },
@@ -344,7 +392,7 @@ async function vueScenarios() {
   const { mountTres, nextTick } = await import('./vue-tres-host.mjs');
   const { Suspense, defineComponent, h, shallowRef } = await import('vue');
   const { bitmap, glyph } = await import('@pmndrs/glyph');
-  const { GlyphProvider, Text, useFont } = await import('@pmndrs/glyph/vue');
+  const { GlyphProvider, Text, preloadFont, useFont } = await import('@pmndrs/glyph/vue');
   const format = bitmap({ strikes: [16] });
   const face = glyph.fontFace(new Blob([fontBytes]), { format });
   await face.load();
@@ -401,6 +449,8 @@ async function vueScenarios() {
       shaper.fail(true);
       const first = await mountTres(() => text(face, 'one'));
       await observe('failed', first);
+      await preloadFont(new Blob([fontBytes]), { format }).catch((error) => caught.push(error.message));
+      await observe('preloaded', first);
       await first.unmount();
       instances.clear();
       shaper.fail(false);
@@ -421,6 +471,32 @@ async function vueScenarios() {
       fontsFail = false;
       const second = await mountTres(() => text(remote, 'two'));
       await observe('remounted', second);
+    },
+    async 'the engine stops'() {
+      const host = await mountTres(() => text(face, 'one'));
+      await turns();
+      const { instance } = instances.get('one');
+      const measure = (name) => {
+        shown.clear();
+        try {
+          if (instance.measure().width > 0) shown.set('width', instance);
+        } catch (error) {
+          caught.push(error.message);
+        }
+        step(name);
+      };
+      measure('measured');
+      const engine = stopEngine();
+      instance.text = 'changed';
+      measure('stopped');
+      await turns();
+      await attempt();
+      measure(`glyph.init(), ${String(engine.restarts)} restarts`);
+      engine.restore();
+      await attempt();
+      measure('glyph.init() with memory');
+      if (host.errors.length !== 0 || instances.get('one').instance !== instance)
+        throw new Error('Vue replaced the text');
     },
     async 'text unmounted before the retry stays gone'() {
       shaper.fail(true);
