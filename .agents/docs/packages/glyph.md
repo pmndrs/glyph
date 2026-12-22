@@ -719,8 +719,8 @@ Retries are only ever explicit, so an error path cannot loop allocating Wasm mem
 ([decision](../planning/decisions/one-explicit-retry-rule.md)). `src/internal/default-handle.ts` is the one default
 handle of `/react`, `/pixi3d/react` and `/vue`: it keeps the rejected promise, so React components rethrow it, and drops
 it when a retry was requested or the application's own `init()` is in flight or done. `src/internal/retry.ts` is the
-request: a counter that each cached failure (`AttemptFailure`: the default handle, a font face's load, a font hook's
-resource) compares with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
+request: a counter that each cached `Attempt` (the default handle, a font face's load, a font hook's resource) compares
+with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
 (`src/internal/react-error-boundaries.ts`, shared by both React entries) advance it and remount, so each failure the
 children meet is attempted once more, wherever it is cached; a pending attempt is joined. `reset` first awaits the
 engine's restart if it is dead, with the fallback shown. An application with its own boundary awaits `glyph.init()` and
@@ -3759,7 +3759,7 @@ lease lifecycle with `preload` and `clear`, and `Text` with each font kind; `tes
 each kind on `createText` and `update` beside a Three root, a mixed-format stack's fallback draw, and the errors; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph, and `pixi3d-react-init-retry.test.mjs` from a failing one that only `GlyphErrorBoundary`'s `reset` retries. `benchmark:pixi3d-parity` renders 32 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `init-recovery.test.mjs` runs one table of failure and retry steps against `/react`, `/pixi3d/react` and `/vue`, counting the requests each step makes. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex
