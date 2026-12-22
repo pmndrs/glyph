@@ -23,7 +23,7 @@ guess from Three.js, from the unrelated `pixi3d` npm package, or from the closed
   in the `src/pixi3d/*-bit.ts` files. The package test runs the generator with `--check`. The shipped entry must not
   import TypeGPU; `tests/package/pixi3d-generated-shaders.test.mjs` enforces it, and `tests/package/esm-only.test.mjs`
   proves no other entry imports PixiJS. Use the `typegpu` skill for the shader side.
-- A bit declares the pass level it is needed at through `leveledBit` (`src/pixi3d/internal/bit-level.ts`): `'shape'`
+- A bit declares the pass level it is needed at in its typed `level` field: `'shape'`
   when it places vertices, `'cutout'` when its alpha decides which pixels exist. PixiJS 3D leaves a bit
   with no level out of its shape and cutout passes; `tests/package/pixi3d-shader-bit-level.test.mjs` holds every drawn
   material to the shape rule.
