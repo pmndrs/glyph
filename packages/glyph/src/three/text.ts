@@ -229,18 +229,25 @@ interface TrackedNode {
 }
 
 /**
- * Glyph-owned matrix updates in progress. Three caches a parent's child count before visiting its children, so while
- * one runs no root may remove its private objects from a Scene; the removal waits until the traversal returns.
+ * The trees in which Glyph-owned matrix updates are in progress. Three caches a parent's child count before visiting its
+ * children, so while one runs no root may remove its private objects from that tree; the removal waits until the
+ * traversal returns.
  */
-let sceneTraversalDepth = 0;
+const traversedTrees: THREE.Object3D[] = [];
 
-function duringSceneTraversal(visit: () => void): void {
-  sceneTraversalDepth += 1;
+function duringSceneTraversal(from: THREE.Object3D, visit: () => void): void {
+  traversedTrees.push(topmostAncestor(from));
   try {
     visit();
   } finally {
-    sceneTraversalDepth -= 1;
+    traversedTrees.pop();
   }
+}
+
+function topmostAncestor(object: THREE.Object3D): THREE.Object3D {
+  let current = object;
+  while (current.parent !== null) current = current.parent;
+  return current;
 }
 
 class ThreePublicationObject extends THREE.Object3D {
@@ -253,7 +260,7 @@ class ThreePublicationObject extends THREE.Object3D {
 
   override updateMatrixWorld(force?: boolean): void {
     super.updateMatrixWorld(force);
-    duringSceneTraversal(this.#commit);
+    duringSceneTraversal(this, this.#commit);
   }
 
   updateMatrixWorldWithoutCommit(force?: boolean): void {
@@ -277,7 +284,7 @@ class ThreePrepareObject extends THREE.Object3D {
   }
 
   override updateMatrixWorld(): void {
-    duringSceneTraversal(this.#prepare);
+    duringSceneTraversal(this, this.#prepare);
   }
 }
 
@@ -706,7 +713,8 @@ export class ThreeRootHost {
     this.#restoreSceneHooks?.();
     this.#restoreSceneHooks = undefined;
     this.#scene = undefined;
-    this.#placeSceneObjects();
+    // An application may be disposing its scene from inside its own `traverse()`, which nothing here can see.
+    this.#placeSceneObjects(true);
   }
 
   /** @internal Invalidate inherited material state after a root or TextGroup change; only setters call this. */
@@ -1176,15 +1184,16 @@ export class ThreeRootHost {
   /**
    * Puts the publication and preparation objects under the bound Scene. Both are appended, which never moves a child a
    * traversal has yet to visit. Removing them shortens the list a traversal may be iterating, so during one they stay
-   * where they are, inert because they are no longer under the bound Scene, and leave once it has returned.
+   * where they are, inert because they are no longer under the bound Scene, and leave once it has returned. Pass
+   * `traversing` when a traversal of the application's own may be running.
    */
-  #placeSceneObjects(): void {
+  #placeSceneObjects(traversing = false): void {
     const scene = this.#scene ?? null;
     let deferred = false;
     for (const object of [this.#renderObject, this.#prepareObject]) {
       if (object.parent === scene) continue;
       if (object.parent !== null) {
-        if (sceneTraversalDepth > 0) {
+        if (traversing || traversedTrees.includes(topmostAncestor(object))) {
           deferred = true;
           continue;
         }
@@ -1867,7 +1876,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       this.#observedShadows = shadows;
       root.shadowsChanged(shadows);
     }
-    if (root.reconcileDirty) duringSceneTraversal(() => root.observeHostTree(this));
+    if (root.reconcileDirty) duringSceneTraversal(this, () => root.observeHostTree(this));
     const visible = this.visible;
     // The renderer keeps a Text's shadow flags beside its transform, so a change of either synchronizes that row.
     if (
@@ -2052,7 +2061,7 @@ export class TextGroup extends THREE.Object3D {
       this.#observedFrustumCulled = this.frustumCulled;
       cullingScopeChanged(this.frustumCulled);
     }
-    duringSceneTraversal(() => this.#root.observeGroupPresentation(this));
+    duringSceneTraversal(this, () => this.#root.observeGroupPresentation(this));
   }
 
   dispose(): void {
