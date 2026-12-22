@@ -59,3 +59,30 @@ export function slugRenderWithOptions(
     pixelsPerEm.z,
   );
 }
+
+/**
+ * Evaluate analytic Slug fill coverage in control flow, where `fwidth` may not run: the caller took the coordinate's
+ * derivatives before and states the em units one pixel spans on each axis.
+ */
+export function slugRenderAtFootprint(
+  glyph: SlugShaderGlyph,
+  renderCoordinate: d.v2f,
+  emsPerPixel: d.v2f,
+  evenOdd: boolean,
+): /* f32 */ number {
+  'use gpu';
+  const pixelsPerEm = d.vec2f(1).div(std.max(emsPerPixel, d.vec2f(1 / 65_536)));
+  const sample = renderCoordinate.add(emsPerPixel.mul(SLUG_TIE_OFFSET));
+  const horizontal = evaluateBand('horizontal')(glyph, sample, pixelsPerEm.x, d.f32(1));
+  const vertical = evaluateBand('vertical')(glyph, sample, pixelsPerEm.y, d.f32(1));
+  return calcCoverage(
+    horizontal.coverage,
+    horizontal.weight,
+    vertical.coverage,
+    vertical.weight,
+    evenOdd,
+    false,
+    d.f32(0),
+    d.f32(0),
+  );
+}
