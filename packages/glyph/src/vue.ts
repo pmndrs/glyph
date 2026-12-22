@@ -196,10 +196,7 @@ const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const rootIds = new WeakMap<ThreeRoot, number>();
 let nextRootId = 1;
 let nextDefaultRootId = 1;
-const defaultThreeHandle = createDefaultHandle(
-  () => glyph.handle(defaultThreeHandleName, ThreeConfig),
-  () => defaultFontPreloads.clear(),
-);
+const defaultThreeHandle = createDefaultHandle(() => glyph.handle(defaultThreeHandleName, ThreeConfig));
 
 /**
  * The default handle once Glyph is initialized. A failed initialization is thrown once, from a watcher, so it reaches
@@ -220,11 +217,11 @@ function useDefaultThreeHandle(): Readonly<ShallowRef<ThreeHandle | undefined>> 
     const fail = (error: unknown): void => {
       if (active) failure.value ??= Object.freeze({ error });
     };
-    void glyphStarted()
-      .then(() => defaultThreeHandle.load())
-      .then((value) => {
-        if (active) handle.value = value;
-      }, fail);
+    glyphStarted()
+      .then(() => {
+        if (active) handle.value = defaultThreeHandle.ready();
+      })
+      .catch(fail);
     defaultThreeHandle.load().catch(fail);
   }
   return handle;

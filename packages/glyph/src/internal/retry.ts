@@ -9,12 +9,16 @@ export function requestRetry(): void {
   requests += 1;
 }
 
-/** Remembers one failed attempt, and whether a retry was requested since. */
-export class AttemptFailure {
+/** One attempt, whose promise React's `use` reads on every render, and whether a retry was requested since it failed. */
+export class Attempt<Value> {
+  readonly promise: Promise<Value>;
   #failedAt: number | undefined;
 
-  record(): void {
-    this.#failedAt = requests;
+  constructor(promise: Promise<Value>) {
+    this.promise = promise;
+    promise.catch(() => {
+      this.#failedAt = requests;
+    });
   }
 
   get failed(): boolean {

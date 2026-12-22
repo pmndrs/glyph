@@ -42,7 +42,7 @@ import { createDefaultHandle } from './internal/default-handle.js';
 import { fontResourceKey } from './internal/font-resource-key.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
 import { GlyphFontErrorBoundary } from './internal/react-error-boundaries.js';
-import { AttemptFailure } from './internal/retry.js';
+import { Attempt } from './internal/retry.js';
 import {
   type Constraints,
   type ParagraphLayout,
@@ -249,10 +249,7 @@ const defaultRootFinalizer = new FinalizationRegistry<ThreeRoot>((root) => {
 const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 let nextHandleId = 1;
 let nextDefaultRootId = 1;
-const defaultThreeHandle = createDefaultHandle(
-  () => glyph.handle(defaultThreeHandleName, ThreeConfig),
-  () => defaultFontPreloads.clear(),
-);
+const defaultThreeHandle = createDefaultHandle(() => glyph.handle(defaultThreeHandleName, ThreeConfig));
 
 export { GlyphErrorBoundary, type GlyphErrorBoundaryProps } from './internal/react-error-boundaries.js';
 
@@ -782,7 +779,7 @@ interface ReactFontFaceResource {
   readonly ready: Promise<void>;
   readonly suspenseKey: ReactFontSuspenseKey;
   readonly status: 'pending' | 'fulfilled' | 'rejected';
-  readonly failure: AttemptFailure;
+  readonly load: Attempt<void>;
   markPendingMount(): void;
   pinPreload(): void;
   retain(): () => void;
@@ -874,7 +871,7 @@ function reactFontFaceResource(
   }
   const key = fontResourceKey(input, config.format);
   const existing = cache.get(key);
-  if (existing?.failure.retryRequested === true) existing.clear();
+  if (existing?.load.retryRequested === true) existing.clear();
   else if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
   const face = hookFontFace(input, config);
   let references = 0;
@@ -883,7 +880,6 @@ function reactFontFaceResource(
   let preloadPinned = false;
   let disposed = false;
   let status: ReactFontFaceResource['status'] = 'pending';
-  const failure = new AttemptFailure();
   const releaseFace = (): void => {
     if (!face.disposed) face.dispose();
   };
@@ -893,7 +889,6 @@ function reactFontFaceResource(
     },
     (error: unknown) => {
       status = 'rejected';
-      failure.record();
       pendingMount = false;
       preloadPinned = false;
       const preload = defaultFontPreloads.get(key);
@@ -915,7 +910,7 @@ function reactFontFaceResource(
     face,
     ready,
     suspenseKey,
-    failure,
+    load: new Attempt(ready),
     get status(): ReactFontFaceResource['status'] {
       return status;
     },
@@ -963,8 +958,8 @@ function hookFontFace(input: FontFaceSource, config: DefaultHookFontConfig): Fon
 const fontSuspenseNamespace = '@pmndrs/glyph/react:font';
 type FontSuspenseKey = [typeof fontSuspenseNamespace, ThreeHandle, FontFaceSelection];
 const fontSuspenseKeys = new WeakMap<ThreeHandle, WeakMap<object, FontSuspenseKey>>();
-/** The loads `suspend-react` keeps throwing, until a retry is requested or the application loads the face itself. */
-const fontLoadFailures = new WeakMap<FontSuspenseKey, AttemptFailure>();
+/** The load `suspend-react` holds: it throws a failed one until a retry. */
+const fontLoads = new WeakMap<FontSuspenseKey, Attempt<FontFaceSelection>>();
 
 function useHandleFontFaces(
   handle: ThreeHandle,
@@ -974,11 +969,8 @@ function useHandleFontFaces(
   for (const selection of selections) {
     if (isThreeHandleFontLoaded(handle, selection)) continue;
     const key = fontSuspenseKey(handle, selection);
-    const failure = fontLoadFailures.get(key);
-    if (failure?.retryRequested === true || (failure !== undefined && selection.isLoaded())) {
-      fontLoadFailures.delete(key);
-      clearSuspense(key);
-    }
+    const load = fontLoads.get(key);
+    if (load?.retryRequested === true) clearSuspense(key);
     preloadSuspense(loadSuspenseFont, key);
   }
   for (const selection of selections) {
@@ -993,12 +985,9 @@ function loadSuspenseFont(
   handle: ThreeHandle,
   selection: FontFaceSelection,
 ): Promise<FontFaceSelection> {
-  return loadThreeHandleFont(handle, selection).catch((error: unknown) => {
-    const failure = new AttemptFailure();
-    failure.record();
-    fontLoadFailures.set(fontSuspenseKey(handle, selection), failure);
-    throw error;
-  });
+  const load = new Attempt(loadThreeHandleFont(handle, selection));
+  fontLoads.set(fontSuspenseKey(handle, selection), load);
+  return load.promise;
 }
 
 function fontSuspenseKey(handle: ThreeHandle, selection: FontFaceSelection): FontSuspenseKey {

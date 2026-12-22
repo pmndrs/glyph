@@ -1,6 +1,6 @@
 import { glyph, isGlyphStarting } from '../glyph.js';
 
-import { AttemptFailure } from './retry.js';
+import { Attempt } from './retry.js';
 
 /** The handle a framework entry makes for components that name none. It starts Glyph itself. */
 export interface DefaultHandle<Handle> {
@@ -15,52 +15,36 @@ export interface DefaultHandle<Handle> {
 
 type ReadyPromise<Handle> = Promise<Handle> & { readonly status: 'fulfilled'; readonly value: Handle };
 
-/** `disposed` runs when an application disposed the handle, before the next one is made. */
-export function createDefaultHandle<Handle extends { readonly disposed: boolean }>(
-  create: () => Handle,
-  disposed?: () => void,
-): DefaultHandle<Handle> {
+/** The handle is never handed to an application, so nothing disposes it. */
+export function createDefaultHandle<Handle>(create: () => Handle): DefaultHandle<Handle> {
   let handle: Handle | undefined;
   let fulfilled: ReadyPromise<Handle> | undefined;
-  let attempt: { readonly promise: Promise<Handle>; readonly failure: AttemptFailure } | undefined;
+  let attempt: Attempt<Handle> | undefined;
 
   const ready = (): Handle | undefined => {
-    if (handle?.disposed === true) {
-      handle = undefined;
-      attempt = undefined;
-      disposed?.();
-    }
     if (handle === undefined && glyph.initialized) handle = create();
     return handle;
   };
 
   const load = (): Promise<Handle> => {
     const available = ready();
-    if (available !== undefined) {
-      // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
-      // render that suspended here must when React replays it) and a ready handle never suspends.
-      if (fulfilled?.value !== available) fulfilled = markFulfilled(Promise.resolve(available), available);
-      return fulfilled;
-    }
+    // React's `use` reads a thenable already marked fulfilled synchronously, so components always reach `use` (as a
+    // render that suspended here must when React replays it) and a ready handle never suspends.
+    if (available !== undefined) return (fulfilled ??= markFulfilled(Promise.resolve(available), available));
     // Joining the application's own attempt is not a retry: nothing new starts.
-    if (attempt !== undefined && !attempt.failure.retryRequested && !(attempt.failure.failed && isGlyphStarting())) {
+    if (attempt !== undefined && !attempt.retryRequested && !(attempt.failed && isGlyphStarting())) {
       return attempt.promise;
     }
-    const failure = new AttemptFailure();
-    const promise = glyph.init().then(() => {
-      const initialized = ready();
-      if (initialized === undefined) throw new Error('Glyph initialization completed without an engine');
-      return initialized;
-    });
+    const promise = glyph.init().then(() => ready()!);
     // The replay of a render that suspended on this promise reads the same one, now fulfilled: `use` expects the
     // thenable it suspended on. Registered first, so it runs ahead of React's own reaction.
     void promise.then(
       (value) => {
-        if (attempt?.promise === promise) fulfilled = markFulfilled(promise, value);
+        fulfilled = markFulfilled(promise, value);
       },
-      () => failure.record(),
+      () => undefined,
     );
-    attempt = { promise, failure };
+    attempt = new Attempt(promise);
     return promise;
   };
 

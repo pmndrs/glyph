@@ -30,7 +30,7 @@ import {
 import type { FormattedText, TextInput } from '../formatted-text.js';
 import { declareProviderFontFaces, sameProviderFontFaceTable } from '../internal/provider-font-faces.js';
 import { GlyphFontErrorBoundary } from '../internal/react-error-boundaries.js';
-import { AttemptFailure } from '../internal/retry.js';
+import { Attempt } from '../internal/retry.js';
 import { GlyphFontError } from '../loader.js';
 
 import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
@@ -229,23 +229,19 @@ function selectedFont(
   return face as Pixi3DFontSelection;
 }
 
-const fontLoads = new WeakMap<
-  FontFaceSelection,
-  { readonly promise: Promise<unknown>; readonly failure: AttemptFailure }
->();
+const fontLoads = new WeakMap<FontFaceSelection, Attempt<unknown>>();
 
 /**
  * One promise per font face: `use` needs the same thenable on every render of a suspended component. A failed load
  * keeps it until a retry is requested.
  */
 function fontLoad(font: FontFaceSelection): Promise<unknown> {
-  const existing = fontLoads.get(font);
-  if (existing !== undefined && !existing.failure.retryRequested) return existing.promise;
-  const promise = font.load();
-  const failure = new AttemptFailure();
-  promise.catch(() => failure.record());
-  fontLoads.set(font, { promise, failure });
-  return promise;
+  let load = fontLoads.get(font);
+  if (load === undefined || load.retryRequested) {
+    load = new Attempt(font.load());
+    fontLoads.set(font, load);
+  }
+  return load.promise;
 }
 
 const optionKeys = [
