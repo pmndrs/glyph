@@ -3,16 +3,18 @@ import { Text, TextGroup, useBitmap, useMsdf, useSlug } from '@pmndrs/glyph/reac
 import { bitmap, msdf, slug } from '@pmndrs/glyph';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { Activity, useState } from 'react';
-import { float, fwidth, smoothstep, uv, vec2 } from 'three/tsl';
 
 import iconFontUrl from '../assets/font-awesome-world.font.glb?url';
 import latinFontUrl from '../assets/inter-latin.font.glb?url';
-
-type RasterFormatName = 'bitmap' | 'msdf' | 'slug';
-
-const WORLD_ICON = '\uf0ac';
-const RASTER_FORMATS = ['bitmap', 'msdf', 'slug'] as const;
-const COLORS = { bitmap: '#f59e0b', msdf: '#fb7185', slug: '#ff4dc4' } as const;
+import {
+  BUTTON,
+  COLORS,
+  RASTER_FORMATS,
+  WORLD_ICON,
+  buttonBackground,
+  pillNode,
+  type RasterFormatName,
+} from './hello.js';
 
 // Multiple raster formats can be baked into one glb, or each format can be baked into its own glb.
 const latinFont = latinFontUrl;
@@ -83,7 +85,7 @@ interface ButtonGroupProps {
 }
 
 /** A group of buttons that use a TextGroup to batch text instances */
-function ButtonGroup({ active, font, onSelect, gap = 128, padding = 48 }: ButtonGroupProps) {
+function ButtonGroup({ active, font, onSelect, gap = BUTTON.gap, padding = BUTTON.padding }: ButtonGroupProps) {
   const { height } = useThree((state) => state.viewport);
   const top = height / 2 - padding;
 
@@ -117,11 +119,20 @@ interface ButtonProps {
 }
 
 /** Mesh based button that includes a Text node */
-function Button({ active, font, format, onClick, position, height = 44, labelSize = 16, width = 112 }: ButtonProps) {
+function Button({
+  active,
+  font,
+  format,
+  onClick,
+  position,
+  height = BUTTON.height,
+  labelSize = BUTTON.labelSize,
+  width = BUTTON.width,
+}: ButtonProps) {
   const [hovered, setHovered] = useState(false);
 
   const color = COLORS[format];
-  const background = active ? '#1a3a56' : hovered ? '#172536' : '#101621';
+  const background = buttonBackground(active, hovered);
 
   return (
     <group position={position}>
@@ -165,20 +176,4 @@ function Button({ active, font, format, onClick, position, height = 44, labelSiz
       </Text>
     </group>
   );
-}
-
-/** Pill TSL shader node for pill button meshes */
-function pillNode(width: number, height: number) {
-  const point = uv().sub(0.5).mul(vec2(width, height));
-  const distance = vec2(
-    point.x
-      .abs()
-      .sub((width - height) / 2)
-      .max(0),
-    point.y,
-  )
-    .length()
-    .sub(height / 2);
-  const edge = fwidth(distance);
-  return float(1).sub(smoothstep(edge.negate(), edge, distance));
 }

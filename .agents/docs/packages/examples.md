@@ -31,10 +31,11 @@ entry reads `?example=three|r3f` and dynamically imports only that integration. 
 Font Awesome GLBs rather than maintaining separate fixture or loading paths.
 
 The imperative route uses the complete ordinary contract: `await glyph.init()`, `glyph.handle(name, ThreeConfig)`,
-`glyph.fontFace(source)`, `await face.load()`, `handle.createText()`, `scene.add(text)`, `glyph.shape()`, and finally
-`renderer.render(scene, camera)`. The global `shape()` call commits the dirty roots' planned Three `Mesh` batches and
-attaches them under the handle root's scene-level draw object (named `@pmndrs/glyph:…`) before `WebGPURenderer.init()`
-is awaited; the `Text` stays the semantic and transform node and owns no draw. The renderer, its canvas, and the camera are therefore application-owned host state,
+`glyph.fontFace(source, { format })`, `await face.load()`, `handle.createText()`, `scene.add(text)`, and per frame
+`glyph.shape()` then `renderer.render(scene, camera)`. It draws the R3F route's page: a greeting per raster format with
+one visible, an icon `span`, and raycast pill buttons under a `TextGroup`'s labels; `src/hello.ts` holds what both
+routes share. The global `shape()` call commits the dirty roots' planned Three `Mesh` batches and
+attaches them under the handle root's scene-level draw object (named `@pmndrs/glyph:…`); the `Text` stays the semantic and transform node and owns no draw. The renderer, its canvas, and the camera are therefore application-owned host state,
 not inputs to Glyph resource resolution.
 
 The R3F route renders through the root entry of `@react-three/fiber` 10.0.0-alpha.6, which uses `WebGPURenderer` by
@@ -63,9 +64,9 @@ mise exec -- pnpm --filter @pmndrs/glyph-examples check
 
 The complete check runs typechecking, lint, formatting, deterministic asset verification, a production build, and three
 Vitexec browser probes. The R3F probe clicks all three raster-format controls and inspects their committed draws. The Three
-probe verifies that the canvas is connected, the named `Text` belongs to the scene and reports a committed
-`commitState()`, the publication root is attached to the scene, and it holds one draw of ten instances for `Hello
-world`; the space participates in shaping but emits no draw instance. Neither probe reads a `Text.error`: render
+probe verifies that the canvas is connected, then clicks each format button and requires only that
+format's greeting to be visible, its `commitState()` to be committed, and the publication root to hold the R3F route's
+seven draws of 47 instances. Neither probe reads a `Text.error`: render
 failures throw from the render call.
 The layout-frame probe (`scripts/layout-frame.probe.ts`) proves the R3F scheduler job on a real canvas: a layout callback
 runs before the renderer traverses the scene, frame 1 draws the text where that callback placed it, and an imperative
