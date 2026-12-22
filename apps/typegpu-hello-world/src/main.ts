@@ -45,7 +45,9 @@ async function start(signal: AbortSignal) {
     for (const font of Object.values(fonts)) font.dispose();
   });
 
-  const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
+  // Glyph writes linear colours. A canvas cannot have an sRGB format, but a view of it can, and that view encodes them.
+  const format = `${navigator.gpu.getPreferredCanvasFormat()}-srgb` as GPUTextureFormat;
+  const context = root.configureContext({ canvas, alphaMode: 'premultiplied', viewFormats: [format] });
   signal.addEventListener('abort', () => context.unconfigure());
 
   function selectedFont() {
@@ -64,7 +66,7 @@ async function start(signal: AbortSignal) {
     'hello:typegpu',
     defineTypeGpuConfig({
       root,
-      format: navigator.gpu.getPreferredCanvasFormat(),
+      format,
       transformPosition: (position, viewport) => {
         'use gpu';
         const x = (position.x * 2) / viewport.x - 1;
@@ -124,8 +126,8 @@ async function start(signal: AbortSignal) {
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: context,
-          clearValue: [27 / 255, 32 / 255, 64 / 255, 1],
+          view: context.getCurrentTexture().createView({ format }),
+          clearValue: [0.011, 0.0144, 0.0513, 1], // #1b2040, in linear channels
         },
       ],
     });
@@ -145,5 +147,5 @@ async function start(signal: AbortSignal) {
   document.querySelector('form')!.addEventListener('input', onInput);
   signal.addEventListener('abort', () => document.querySelector('form')!.removeEventListener('input', onInput));
 
-  return { root, handle, text, fonts, draw, update, animationGroup };
+  return { root, format, handle, text, fonts, draw, update, animationGroup };
 }
