@@ -145,6 +145,9 @@ const ARC_STEP = 0.4;
 const CUBIC_TOLERANCE = 1 / 5000;
 const MAX_CUBIC_PIECES = 16;
 
+/** A few steps of single precision, relative to the coordinates. */
+const CLOSING_ROUNDING = 2 ** -22;
+
 class PathBuilder implements ShapePen {
   readonly #segments: number[] = [];
   readonly #ends: number[] = [];
@@ -224,7 +227,7 @@ class PathBuilder implements ShapePen {
   ): ShapePen {
     finite('arcTo', radiusX, radiusY, rotation, x, y);
     if (x === this.#x && y === this.#y) return this;
-    if (radiusX === 0 || radiusY === 0) return this.lineTo(x, y);
+    if (Math.fround(radiusX) === 0 || Math.fround(radiusY) === 0) return this.lineTo(x, y);
     // SVG 2, appendix B.2.4: the center from the endpoints, in the ellipse's own axes.
     const angle = (rotation * Math.PI) / 180;
     const cos = Math.cos(angle);
@@ -266,7 +269,11 @@ class PathBuilder implements ShapePen {
   }
 
   close(): ShapePen {
-    if (this.#x !== this.#startX || this.#y !== this.#startY) this.lineTo(this.#startX, this.#startY);
+    const gap = Math.hypot(this.#x - this.#startX, this.#y - this.#startY);
+    // Relative commands come back to within a rounding error of the start. A line over that has no real direction.
+    const rounding = CLOSING_ROUNDING * Math.max(Math.abs(this.#startX), Math.abs(this.#startY));
+    if (gap > rounding) this.lineTo(this.#startX, this.#startY);
+    else if (gap > 0) this.#endAtStart();
     this.#end(true);
     return this;
   }
@@ -341,9 +348,26 @@ class PathBuilder implements ShapePen {
     );
   }
 
-  /** A segment without extent draws nothing and has no direction, so it is left out. */
+  /** Moves the end of the contour's last segment onto its start. */
+  #endAtStart(): void {
+    if (this.#segments.length / SEGMENT_STRIDE === this.#contour) return;
+    const smooth = this.#smooth.pop() === 1;
+    const [x, y, controlX, controlY] = this.#segments.splice(-SEGMENT_STRIDE) as [number, number, number, number];
+    this.#x = x;
+    this.#y = y;
+    this.#segment(controlX, controlY, this.#startX, this.#startY, smooth);
+  }
+
+  /** A segment without extent once stored draws nothing and has no direction, so it is left out. */
   #segment(controlX: number, controlY: number, x: number, y: number, smooth = false): void {
-    if (controlX !== this.#x || controlY !== this.#y || x !== this.#x || y !== this.#y) {
+    const startX = Math.fround(this.#x);
+    const startY = Math.fround(this.#y);
+    const still =
+      Math.fround(controlX) === startX &&
+      Math.fround(controlY) === startY &&
+      Math.fround(x) === startX &&
+      Math.fround(y) === startY;
+    if (!still) {
       this.#segments.push(this.#x, this.#y, controlX, controlY, x, y);
       this.#smooth.push(smooth ? 1 : 0);
     }
@@ -364,7 +388,8 @@ class PathBuilder implements ShapePen {
 }
 
 function finite(method: string, ...values: readonly number[]): void {
-  if (!values.every(Number.isFinite)) {
+  // A path is stored in single precision, which must hold them too.
+  if (!values.every((value) => Number.isFinite(Math.fround(value)))) {
     throw new GlyphInputError(['path', method], `${method} takes finite numbers, not ${values.join(', ')}`);
   }
 }
@@ -627,6 +652,8 @@ function crossings(segments: ArrayLike<number>, offset: number, x: number, y: nu
   return winding;
 }
 
+const SAMPLES = 16;
+
 function segmentDistance(segments: Float32Array, offset: number, x: number, y: number): number {
   const px = segments[offset]! - x;
   const py = segments[offset + 1]! - y;
@@ -635,24 +662,21 @@ function segmentDistance(segments: Float32Array, offset: number, x: number, y: n
   const bx = segments[offset + 4]! - 2 * segments[offset + 2]! + segments[offset]!;
   const by = segments[offset + 5]! - 2 * segments[offset + 3]! + segments[offset + 1]!;
   const distance = (t: number) => Math.hypot(px + 2 * ax * t + bx * t * t, py + 2 * ay * t + by * t * t);
-  // The squared distance is a quartic with at most two minima: sample, then narrow around the best sample.
-  let best = 0;
-  let nearest = Infinity;
-  const samples = 16;
-  for (let index = 0; index <= samples; index += 1) {
-    const value = distance(index / samples);
-    if (value < nearest) {
-      nearest = value;
-      best = index / samples;
+  // The squared distance is a quartic with at most two minima: sample, then narrow around each sample below its
+  // neighbors, since the lower of two such samples need not be next to the lower minimum.
+  const sampled = Array.from({ length: SAMPLES + 1 }, (_, index) => distance(index / SAMPLES));
+  let nearest = Math.min(...sampled);
+  for (const [index, value] of sampled.entries()) {
+    if (value > (sampled[index - 1] ?? Infinity) || value > (sampled[index + 1] ?? Infinity)) continue;
+    let low = Math.max(index - 1, 0) / SAMPLES;
+    let high = Math.min(index + 1, SAMPLES) / SAMPLES;
+    for (let step = 0; step < 24; step += 1) {
+      const left = low + (high - low) / 3;
+      const right = high - (high - low) / 3;
+      if (distance(left) < distance(right)) high = right;
+      else low = left;
     }
+    nearest = Math.min(nearest, distance((low + high) / 2));
   }
-  let low = Math.max(best - 1 / samples, 0);
-  let high = Math.min(best + 1 / samples, 1);
-  for (let step = 0; step < 24; step += 1) {
-    const left = low + (high - low) / 3;
-    const right = high - (high - low) / 3;
-    if (distance(left) < distance(right)) high = right;
-    else low = left;
-  }
-  return Math.min(nearest, distance((low + high) / 2));
+  return nearest;
 }

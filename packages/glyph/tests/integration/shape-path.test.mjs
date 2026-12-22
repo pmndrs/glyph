@@ -263,3 +263,130 @@ test('a use element that reaches itself ends', () => {
   const { shapes } = parseSvg('<svg><g id="a"><path d="M0 0H1V1Z"/><use href="#a"/></g></svg>');
   assert.equal(shapes.length, 2);
 });
+
+test('a contour that comes back to within a rounding error of its start closes without another line', () => {
+  const drawn = path('m0.1 0.2l0.7 0.1l-0.3 0.6l-0.4 -0.7z');
+  assert.equal(drawn.segments.length / 6, 3);
+  assert.deepEqual([...drawn.segments.slice(-2)], [...drawn.segments.slice(0, 2)]);
+  const random = randomFrom(7);
+  for (let index = 0; index < 500; index += 1) {
+    const steps = Array.from({ length: 6 }, () => Math.round((random() - 0.5) * 1000) / 100);
+    const back = [0, 1].map((axis) => -(steps[axis] + steps[axis + 2] + steps[axis + 4]));
+    const start = [Math.round(random() * 2400) / 100, Math.round(random() * 2400) / 100];
+    const closed = path(`m${start}l${steps}l${back}z`);
+    assert.equal(closed.segments.length / 6, 4, `m${start}l${steps}l${back}z`);
+    assert.ok(encodeStroke(closed).every(Number.isFinite));
+  }
+});
+
+test('a hairpin whose control is all but on its end keeps the direction it is drawn in', () => {
+  const records = encodeStroke(path('M0 0Q10 0 10 0.00001'));
+  near(records.at(-6), 1, 1e-6, 'the last end direction along x');
+});
+
+test('numbers that single precision cannot hold are refused', () => {
+  assert.throws(() => path('M0 0L1e39 0'), GlyphInputError);
+  assert.equal(path('M5 5L5.00000000001 5').segments.length, 0);
+});
+
+test('the atlas gives back space whichever of its grids runs out', () => {
+  const atlas = new ShapeAtlas();
+  // Many records without curves, so what the table wastes says little about the curves.
+  const line = path((pen) => {
+    pen.moveTo(0, 0);
+    for (let index = 1; index < 4000; index += 1) pen.lineTo(index, index % 2);
+  });
+  atlas.acquire(line, 'stroke');
+  const random = randomFrom(3);
+  for (let index = 0; index < 400; index += 1) {
+    const drawn = randomPath(random);
+    atlas.acquire(drawn, 'fill');
+    atlas.release(drawn, 'fill');
+  }
+  assert.ok(atlas.curves.lines <= 32, `${atlas.curves.lines} lines of curves`);
+});
+
+test('a path with a part that cannot be encoded holds nothing', () => {
+  const atlas = new ShapeAtlas();
+  const dense = path((pen) => {
+    for (let index = 0; index < 70_000; index += 1)
+      pen
+        .moveTo(0, 0)
+        .lineTo(1, index % 7)
+        .lineTo(2, 0)
+        .close();
+  });
+  assert.throws(
+    () => atlas.hold(dense, ['stroke', 'fill']),
+    (error) => error.code === 'resource-limit',
+  );
+  assert.equal(atlas.records(dense, 'stroke').uses, 0);
+});
+
+const shapeOf = (markup) => parseSvg(`<svg viewBox="0 0 100 100">${markup}</svg>`).shapes[0];
+const refused = (markup) => parseSvg(`<svg viewBox="0 0 100 100">${markup}</svg>`).unsupported;
+
+test('an SVG draws a malformed path as far as it goes and names it', () => {
+  const { shapes, unsupported } = parseSvg('<svg><path d="M0 0H4V4L x"/><path d="M0 0H1V1Z"/><path d="none"/></svg>');
+  assert.deepEqual(
+    shapes.map(({ path: { segments } }) => segments.length / 6),
+    [2, 3],
+  );
+  assert.deepEqual(unsupported, ['malformed path']);
+});
+
+test('an SVG paints only what it knows the color of', () => {
+  const square = (attributes) => `<path d="M0 0H9V9Z" ${attributes}/>`;
+  assert.equal(shapeOf(square('')).fill, '#000000');
+  assert.equal(shapeOf(square('fill=""')).fill, '#000000');
+  assert.equal(shapeOf(square('fill="CurrentColor" color="red"')).fill, 'red');
+  assert.equal(shapeOf(square('style="fill: red !important"')).fill, 'red');
+  assert.equal(shapeOf(square('fill="none "')), undefined);
+  assert.equal(shapeOf(square('fill="url(#gone) none"')), undefined);
+  assert.equal(shapeOf(square('fill="url(#gone) red"')).fill, 'red');
+  assert.equal(shapeOf(square('fill="var(--brand)"')), undefined);
+  assert.deepEqual(refused(square('fill="var(--brand)"')), ['var(--brand)']);
+  assert.equal(shapeOf(square('stroke="red" stroke-width="-1"')).strokeWidth, 0);
+});
+
+test('an SVG names style sheets and CSS transforms wherever they are', () => {
+  assert.deepEqual(refused('<defs><style>a{}</style></defs>'), ['style']);
+  assert.deepEqual(refused('<g style="transform: scale(2)"><path d="M0 0H9V9Z"/></g>'), ['style transform']);
+  assert.deepEqual(refused('<use href="other.svg#a"/>'), ['use of another file']);
+  assert.deepEqual(refused('<path d="M0 0H9" pathLength="1" stroke="red" stroke-dasharray="1"/>'), ['pathLength']);
+});
+
+test('percentages, nested view boxes and symbols are of the room they are in', () => {
+  assert.deepEqual(shapeOf('<rect width="100%" height="50%"/>').path.bounds, { x: 0, y: 0, width: 100, height: 50 });
+  assert.deepEqual(
+    shapeOf('<svg x="2" y="2" width="10" height="10" viewBox="0 0 100 100"><rect width="100%" height="1"/></svg>')
+      .transform,
+    [0.1, 0, 0, 0.1, 2, 2],
+  );
+  const symbol = '<symbol id="s" viewBox="0 0 10 20"><rect width="1" height="1"/></symbol>';
+  assert.deepEqual(shapeOf(`${symbol}<use href="#s" width="40" height="40"/>`).transform, [2, 0, 0, 2, 10, 0]);
+  const pill = shapeOf('<rect width="80" height="10" rx="20" ry="5"/>').path;
+  assert.equal(pill.contains(19, 1), true);
+  assert.equal(pill.contains(1, 1), false);
+});
+
+test('a visible element shows inside a hidden group, and none inside one that is not displayed', () => {
+  assert.notEqual(shapeOf('<g visibility="hidden"><path visibility="visible" d="M0 0H9V9Z"/></g>'), undefined);
+  assert.equal(shapeOf('<g display="none"><path visibility="visible" d="M0 0H9V9Z"/></g>'), undefined);
+});
+
+test('broken or hostile SVG ends early', () => {
+  const doubled = Array.from(
+    { length: 30 },
+    (_, index) => `<g id="g${index + 1}">${`<use href="#g${index}"/>`.repeat(9)}</g>`,
+  );
+  const bomb = `<svg><g id="g0"><path d="M0 0H1V1Z"/></g>${doubled.join('')}</svg>`;
+  assert.throws(() => parseSvg(bomb), GlyphInputError);
+  assert.throws(() => parseSvg(`<svg>${'<g>'.repeat(20_000)}`), GlyphInputError);
+  // Quadratic scanning of any of these would run for minutes.
+  for (const piece of ['<!--', '<a', '<a "', '<a b="', '<![CDATA[', '<?', '<!DOCTYPE [']) {
+    assert.doesNotThrow(() => parseSvg(`<svg>${piece.repeat(200_000)}`), piece);
+  }
+  assert.doesNotThrow(() => parseSvg(`<svg ${'a'.repeat(1_000_000)}>`));
+  assert.equal(shapeOf('<path id="&#x110000;&constructor;" d="M0 0H9V9Z"/>').id, '&#x110000;&constructor;');
+});

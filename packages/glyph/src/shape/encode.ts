@@ -329,16 +329,18 @@ function evenlyPaced(source: ArrayLike<number>, offset: number): boolean {
   });
 }
 
-/** Unit directions at a segment's start and end; an end whose control coincides with it takes the chord's. */
+/** Below this part of the chord, the way from an end to its control is a rounding error, not a direction. */
+const LEAST_LEG = 1e-4;
+
+/** Unit directions at a segment's start and end; an end whose control lies on it takes the chord's. */
 function endDirections(source: ArrayLike<number>, offset: number): [number, number, number, number] {
   const at = (index: number) => source[offset + index]!;
+  const chordX = at(4) - at(0);
+  const chordY = at(5) - at(1);
+  const chord = Math.hypot(chordX, chordY);
   const unit = (x: number, y: number): [number, number] => {
     const length = Math.hypot(x, y);
-    if (length > 0) return [x / length, y / length];
-    const chordX = at(4) - at(0);
-    const chordY = at(5) - at(1);
-    const chord = Math.hypot(chordX, chordY) || 1;
-    return [chordX / chord, chordY / chord];
+    return length > chord * LEAST_LEG ? [x / length, y / length] : [chordX / chord, chordY / chord];
   };
   return [...unit(at(2) - at(0), at(3) - at(1)), ...unit(at(4) - at(2), at(5) - at(3))];
 }

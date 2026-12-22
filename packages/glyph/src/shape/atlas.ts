@@ -1,8 +1,12 @@
+import { GlyphError } from '../glyph-error.js';
 import { encodeFill, encodeStroke, STROKE_RECORD_TEXELS, TEXEL, type FillEncoding } from './encode.js';
 import type { ShapePath } from './path.js';
 
 /** Texels per line of every atlas grid; shaders address it with this literal width. */
 export const SHAPE_ATLAS_WIDTH = 1024;
+
+/** The tallest texture every WebGPU device takes. */
+const MAX_LINES = 8192;
 
 /** Words of a fill record that hold bases into the other grids. */
 const HORIZONTAL_HEADERS = 8;
@@ -32,11 +36,11 @@ export class AtlasGrid<Data extends Float32Array | Uint32Array> {
   data: Data;
   lines = 1;
   used = 0;
-  readonly #words: number;
+  readonly words: number;
   readonly #create: (length: number) => Data;
 
   constructor(words: number, create: (length: number) => Data) {
-    this.#words = words;
+    this.words = words;
     this.#create = create;
     this.data = create(SHAPE_ATLAS_WIDTH * words);
   }
@@ -48,15 +52,15 @@ export class AtlasGrid<Data extends Float32Array | Uint32Array> {
   reserve(texels: number): void {
     if (this.fits(texels)) return;
     while (!this.fits(texels)) this.lines *= 2;
-    const grown = this.#create(this.lines * SHAPE_ATLAS_WIDTH * this.#words);
+    const grown = this.#create(this.lines * SHAPE_ATLAS_WIDTH * this.words);
     grown.set(this.data);
     this.data = grown;
   }
 
   append(source: ArrayLike<number>): number {
     const base = this.used;
-    this.data.set(source, base * this.#words);
-    this.used += source.length / this.#words;
+    this.data.set(source, base * this.words);
+    this.used += source.length / this.words;
     return base;
   }
 }
@@ -74,7 +78,20 @@ export class ShapeAtlas {
   revision = 0;
   /** Changes when records have moved: every address read before it is stale. */
   layout = 0;
+  readonly #grids = [this.table, this.headers, this.curves] as const;
   #entries = { fill: new Map<ShapePath, Entry | null>(), stroke: new Map<ShapePath, Entry | null>() };
+
+  /** Counts one more shape using parts of a path. When one cannot be encoded, none is held. */
+  hold(path: ShapePath, parts: readonly ShapePart[]): void {
+    for (const [index, part] of parts.entries()) {
+      try {
+        this.acquire(path, part);
+      } catch (error) {
+        for (const held of parts.slice(0, index)) this.release(path, held);
+        throw error;
+      }
+    }
+  }
 
   /** Counts one more shape using part of a path, encoding it if it is not resident. */
   acquire(path: ShapePath, part: ShapePart): void {
@@ -99,22 +116,38 @@ export class ShapeAtlas {
   }
 
   #place(entry: Entry): void {
-    if (!this.#fits(entry)) this.#compact();
-    this.table.reserve(entry.records.length / TEXEL);
-    if (entry.fill !== undefined) {
-      this.headers.reserve(entry.fill.headers.length);
-      this.curves.reserve(entry.fill.curves.length / 4);
-    }
+    this.#makeRoom(entry);
+    const texels = texelsOf(entry);
+    for (const [index, grid] of this.#grids.entries()) grid.reserve(texels[index]!);
     this.#append(entry);
     this.revision += 1;
   }
 
-  #fits(entry: Entry): boolean {
-    return (
-      this.table.fits(entry.records.length / TEXEL) &&
-      this.headers.fits(entry.fill?.headers.length ?? 0) &&
-      this.curves.fits((entry.fill?.curves.length ?? 0) / 4)
-    );
+  /**
+   * Drops what no shape uses when that is at least a quarter of all there is, or when a grid may not grow; otherwise the
+   * grids grow instead. Moving everything costs as much as everything is large, so a small loss must not cause it.
+   */
+  #makeRoom(entry: Entry): void {
+    const needed = texelsOf(entry);
+    if (this.#grids.every((grid, index) => grid.fits(needed[index]!))) return;
+    const unused = [0, 0, 0];
+    for (const part of Object.values(this.#entries)) {
+      for (const other of part.values()) {
+        if (other?.uses !== 0) continue;
+        for (const [index, texels] of texelsOf(other).entries()) unused[index]! += texels;
+      }
+    }
+    const over = (spare: readonly number[]) =>
+      this.#grids.some((grid, index) => grid.used - spare[index]! + needed[index]! > MAX_LINES * SHAPE_ATLAS_WIDTH);
+    if (over(unused)) {
+      throw new GlyphError(
+        'resource-limit',
+        'the shapes alive at once have more curves than one texture holds; dispose some, or simplify their paths',
+      );
+    }
+    const words = (texels: (grid: AtlasGrid<Float32Array | Uint32Array>, index: number) => number) =>
+      this.#grids.reduce((sum, grid, index) => sum + texels(grid, index) * grid.words, 0);
+    if (over([0, 0, 0]) || words((_, index) => unused[index]!) * 4 >= words((grid) => grid.used)) this.#compact();
   }
 
   #append(entry: Entry): void {
@@ -128,13 +161,8 @@ export class ShapeAtlas {
     this.table.data[word + CURVES] = this.curves.append(fill.curves);
   }
 
-  /** Drops what no shape uses, when that is at least a quarter of the table; otherwise the grids grow instead. */
+  /** Drops what no shape uses and moves the rest together. */
   #compact(): void {
-    let unused = 0;
-    for (const part of Object.values(this.#entries)) {
-      for (const entry of part.values()) if (entry?.uses === 0) unused += entry.records.length / TEXEL;
-    }
-    if (unused * 4 < this.table.used) return;
     this.table.used = this.headers.used = this.curves.used = 0;
     for (const part of Object.values(this.#entries)) {
       for (const [path, entry] of part) {
@@ -145,6 +173,11 @@ export class ShapeAtlas {
     }
     this.layout += 1;
   }
+}
+
+/** What an entry takes of the table, the headers and the curves. */
+function texelsOf({ records, fill }: Entry): readonly [number, number, number] {
+  return [records.length / TEXEL, fill?.headers.length ?? 0, (fill?.curves.length ?? 0) / 4];
 }
 
 function encode(path: ShapePath, part: ShapePart): Entry | null {

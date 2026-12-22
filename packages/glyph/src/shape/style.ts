@@ -105,6 +105,7 @@ export function createStyle<Resolved extends ResolvedShapeStyle<unknown>>(
   properties: object,
 ): Resolved {
   const given = Object.entries(properties).filter(([, value]) => value !== undefined);
+  for (const [name] of given) known(name, name === 'path' || name in defaults);
   return validated({ ...defaults, ...Object.fromEntries(given) } as Resolved);
 }
 
@@ -122,7 +123,7 @@ export function changeStyle<Resolved extends ResolvedShapeStyle<unknown>>(
   const next = { ...style } as Record<string, unknown>;
   let same = true;
   for (const [name, value] of Object.entries(properties)) {
-    if (!(name in style)) throw new GlyphInputError([name], `a Shape has no property "${name}"`);
+    known(name, name in style);
     if (value === undefined && name === 'path') continue;
     const given = value === undefined ? defaults[name as keyof typeof defaults] : value;
     const immutable = typeof given !== 'object' || given === null || name === 'path' || name === 'material';
@@ -132,12 +133,29 @@ export function changeStyle<Resolved extends ResolvedShapeStyle<unknown>>(
   return same ? style : validated(next as Resolved);
 }
 
+function known(name: string, has: boolean): void {
+  if (!has) throw new GlyphInputError([name], `a Shape has no property "${name}"`);
+}
+
+const CHOICES = {
+  fillRule: ['nonzero', 'evenodd'],
+  strokeUnits: ['path', 'pixel'],
+  strokeCap: ['butt', 'round', 'square'],
+  strokeJoin: ['miter', 'bevel', 'round'],
+} as const;
+
 function validated<Resolved extends ResolvedShapeStyle<unknown>>(style: Resolved): Resolved {
   if (typeof style.path?.pointAt !== 'function') {
     throw new GlyphInputError(['path'], 'a Shape needs a path made by path()');
   }
   for (const name of NUMBERS) {
     if (!Number.isFinite(style[name])) throw new GlyphInputError([name], `${name} must be a finite number`);
+  }
+  for (const [name, choices] of Object.entries(CHOICES)) {
+    const value = style[name as keyof typeof CHOICES];
+    if (!(choices as readonly string[]).includes(value)) {
+      throw new GlyphInputError([name], `${name} must be one of ${choices.join(', ')}, not ${String(value)}`);
+    }
   }
   if (style.strokeWidth < 0) throw new GlyphInputError(['strokeWidth'], 'strokeWidth must not be negative');
   const dash = style.strokeDash;
@@ -202,10 +220,13 @@ export function writeStyle(
   target.set([
     fill.r, fill.g, fill.b, (fill.a ?? 1) * style.fillOpacity * style.opacity,
     stroke.r, stroke.g, stroke.b, (stroke.a ?? 1) * style.strokeOpacity * style.opacity,
-    style.strokeWidth / 2, style.strokeStart, style.strokeEnd, flags,
+    style.strokeWidth / 2, unit(style.strokeStart), unit(style.strokeEnd), flags,
     style.strokeDash?.[0] ?? 0, style.strokeDash?.[1] ?? 0, style.strokeDashOffset, style.strokeMiterLimit,
   ], offset);
 }
+
+/** An animation may overshoot the ends of the path, where there is nothing to draw. */
+const unit = (value: number): number => Math.min(Math.max(value, 0), 1);
 
 /** How far a stroke in path units may reach past the box of its path; 0 without one. */
 export function strokeReach(style: ResolvedShapeStyle<unknown>): number {
@@ -214,7 +235,10 @@ export function strokeReach(style: ResolvedShapeStyle<unknown>): number {
   return (style.strokeWidth / 2) * corner;
 }
 
-/** Whether the ink covers a point in path units. A pixel-wide stroke counts as a line without width. */
+/**
+ * Whether the fill or the stroke covers a point in path units. A stroke counts as solid from end to end with round caps
+ * and joins, and a pixel-wide one as a line without width.
+ */
 export function inkContains(style: ResolvedShapeStyle<unknown>, x: number, y: number): boolean {
   if (style.fill !== null && style.path.contains(x, y, style.fillRule)) return true;
   if (style.stroke === null || style.strokeUnits === 'pixel') return false;
