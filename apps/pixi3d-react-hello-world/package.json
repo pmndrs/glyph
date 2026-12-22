@@ -1,0 +1,37 @@
+{
+  "name": "@pmndrs/glyph-pixi3d-react-hello-world",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bake:inter": "pnpm glyph bake --input ../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf --output ./assets/inter-latin.font.glb --unicodes U+0020-007E --bitmap 32 --msdf --slug",
+    "bake:check": "pnpm bake:inter --check",
+    "dev": "vite --port ${PORT:-5179}",
+    "build": "vite build",
+    "check": "tsc --noEmit && oxlint --deny-warnings . && oxfmt --check src scripts index.html package.json tsconfig.json vite.config.ts README.md && pnpm bake:check && vite build",
+    "live:check": "node scripts/live-check.mts",
+    "test": "pnpm live:check"
+  },
+  "dependencies": {
+    "@pixi/3d": "catalog:pixi3d",
+    "@pixi/react": "catalog:pixi3d",
+    "@pmndrs/glyph": "workspace:*",
+    "pixi.js": "catalog:pixi3d",
+    "react": "catalog:renderer",
+    "react-dom": "catalog:renderer"
+  },
+  "devDependencies": {
+    "@babel/core": "8.0.1",
+    "@rolldown/plugin-babel": "0.2.3",
+    "@types/node": "24.13.3",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.0.1",
+    "babel-plugin-react-compiler": "1.0.0",
+    "oxfmt": "0.35.0",
+    "oxlint": "1.75.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "vitexec": "0.1.17"
+  }
+}
