@@ -1103,7 +1103,7 @@ export class ThreeRootHost {
     try {
       publishGlyphFrame();
     } catch (error) {
-      // Every participating root has settled its failure; the render that published throws it.
+      // Every participating root has settled its failure; the render that published reports it.
       this.#deferRenderFailure(error);
     } finally {
       this.#traversalPublishing = false;
@@ -1116,7 +1116,7 @@ export class ThreeRootHost {
     }
   }
 
-  /** A traversal failure inside a publication cycle is that publication's; outside one, the render throws it. */
+  /** A traversal failure inside a publication cycle is that publication's; outside one, the render reports it. */
   #traversalFailed(error: unknown): void {
     if (this.#publicationCycleActive) {
       this.#deferredTraversalFailure ??= { error };
@@ -1246,7 +1246,7 @@ export class ThreeRootHost {
    * Counts the renders in progress on a Scene. A renderer traverses the Scene before `onBeforeRender` and runs
    * shadow and pass renders between it and `onAfterRender`, so a traversal seen at depth above zero belongs to
    * a nested render: it synchronizes transforms and neither prepares nor publishes. The outermost
-   * `onAfterRender` is where this root throws what the render found: Three calls it after restoring its render
+   * `onAfterRender` is where this root reports what the render found: Three calls it after restoring its render
    * target and drawing the frame, where a throw from inside the traversal would leave the renderer drawing into
    * its internal output target.
    *
@@ -1283,7 +1283,7 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#renderFailures.throwFound();
+        if (host.#renderDepth === 0) host.#renderFailures.report();
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;
@@ -1305,7 +1305,7 @@ export class ThreeRootHost {
     this.#layoutCallbacksRan = false;
   }
 
-  /** @internal Prepares for a frame this root will render; the render throws what preparation found. */
+  /** @internal Prepares for a frame this root will render; the render reports what preparation found. */
   prepareFrame(): void {
     try {
       prepareGlyphFrame();

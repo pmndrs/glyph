@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import { glyph, msdf } from '@pmndrs/glyph';
 import { preparationModel } from '../support/preparation-model.mjs';
+import { throwingReports } from '../support/reported-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 
 const fontBytes = await readFile(
@@ -34,10 +35,10 @@ preparationModel('TypeGPU', async (labels) => {
       },
       dispose: () => text.dispose(),
     })),
-    // A TypeGPU frame publishes, then draws; the draw throws what the frame found.
+    // A TypeGPU frame publishes, then draws; the draw reports what the frame found.
     frame: () => {
       glyph.shape();
-      handle.draw({}, { width: 640, height: 240 });
+      throwingReports(() => handle.draw({}, { width: 640, height: 240 }));
     },
     prepare: () => glyph.prepare(),
     unmount: () => {

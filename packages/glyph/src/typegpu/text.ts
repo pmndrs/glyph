@@ -146,7 +146,7 @@ export interface TypeGpuText<Selection extends TypeGpuFontSelection = TypeGpuFon
    * Called with this text and what `measure()` returns, after the text is first prepared and whenever that
    * summary changes, inside `glyph.prepare()` or `glyph.shape()` and before anything is published. It may read
    * anything and write positions; writing a layout input of any text throws `GlyphLayoutPhaseError`. Every due
-   * callback runs and the frame publishes; an exception one throws is thrown by the root's next `draw()`.
+   * callback runs and the frame publishes; an exception one throws is reported by the root's next `draw()`.
    */
   onLayout: TypeGpuLayoutCallback<Selection> | undefined;
   update(update: TypeGpuTextUpdate<Selection>): void;

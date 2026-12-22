@@ -1,7 +1,7 @@
 # Migrate from Glyph 0.1 to 0.2
 
 Glyph 0.2 is a breaking release with no compatibility aliases. Work through the sections in order: deploy the new
-binaries and rebake fonts, apply the renames, move error handling to where you render, then check the behaviour
+binaries and rebake fonts, apply the renames, replace `onError` handlers, then check the behaviour
 changes that apply to your application. The last sections are for code that implements a renderer against
 `@pmndrs/glyph/core` or the shader subpaths, and for results that change without a change to your code. The
 [changelog](./CHANGELOG.md) lists every change.
@@ -273,26 +273,24 @@ What changes in behaviour, not only in name:
 them an application builds its own editable field. Offsets are UTF-16 code units of `text.text`, and coordinates are
 logical Text-local, +X right and +Y down, anchor included.
 
-## Catch failures where you render
+## Handle failures without `onError`
 
 0.2 has no error callback and no per-text error read. Remove these, which no longer exist: `Text.onError`,
 `TextGroup.onError`, the React `<Text onError>` and `<TextGroup onError>` props, the `onError` prop of the Vue `Text`
 and `TextGroup` (written `:on-error`, `:onError` or `@error`), `Text.error`, `TextGroup.error`, the `failed` status of
 `commitState()`, and `TextFrameError`, `TextFrameRejection`, `TextFrameSubject` and the `'frame-rejected'` error code.
 
-**A failure found while rendering is thrown from the render.** A paragraph the engine refused, a publication the
-renderer rejected, an engine restart, a fixed capacity exceeded and an exception from your own `onLayout` are thrown
-from `renderer.render(scene, camera)` (TypeGPU: from the root's `draw()`; PixiJS 3D: from `glyph.shape()`), after the
-frame was drawn and once per failure: the same standing failure is not thrown again on later frames, and the failed
-text draws nothing until its input changes while its siblings draw. Catch it where you render, or let it reach your
-global error handler:
+**A failure found while rendering is reported as an uncaught error.** A paragraph the engine refused, a publication the
+renderer rejected, an engine restart, a fixed capacity exceeded and an exception from your own `onLayout` reach the
+window's `error` event through `reportError`, after the frame was drawn and once per failure: the same standing failure
+is not reported again on later frames, and the failed text draws nothing until its input changes while its siblings
+draw. No render or TypeGPU `draw()` throws one, so your frame loop goes on. An explicit `glyph.shape()` still throws to
+its caller. An error reporter that listens to the window already receives them; to handle them yourself:
 
 ```ts
-try {
-  renderer.render(scene, camera);
-} catch (error) {
+window.addEventListener('error', ({ error }) => {
   report(error); // e.g. 'Glyph text "Hello" was not drawn: …' (the engine's error is `cause`)
-}
+});
 ```
 
 The message quotes the first 40 UTF-16 units of the failed text, so a console or error report alone finds it; a refused
@@ -355,27 +353,8 @@ onErrorCaptured((error) => {
 </TresCanvas>
 ```
 
-A failure found while rendering does not reach `onErrorCaptured`. TresJS calls `renderer.render()` from its own loop
-and does not catch what it throws: the error reaches the window's `error` event, and the loop schedules no further
-frame (TresJS 5.12). To report the failure and keep rendering, replace the render function from a component inside the
-canvas:
-
-```vue
-<script setup lang="ts">
-import { useLoop, useTres } from '@tresjs/core';
-
-const { renderer, scene, camera } = useTres();
-useLoop().render((notifySuccess) => {
-  if (camera.value === undefined) return;
-  try {
-    renderer.render(scene.value, camera.value);
-    notifySuccess();
-  } catch (error) {
-    report(error);
-  }
-});
-</script>
-```
+A failure found while rendering does not reach `onErrorCaptured`: it goes to the window's `error` event, as above, and
+the TresJS loop goes on.
 
 ## Expect layout when you read, not when you set
 
@@ -658,7 +637,7 @@ this command cannot see" item prints:
 | `breakApart`                                              | throws when called                                        | rename to `split`, and index the result by its own `measurements`           |
 | `caretAt`, `caretForOffset`, `selectionRects`             | throws when called                                        | use `hitTest`, `caret` and `rangeRects`                                     |
 | `sourceIndex`                                             | reads `undefined`                                         | index the object `split()` returns by its own `measurements`                |
-| `onError`, `on-error`, `@error`                           | is accepted and never called                              | delete it and [catch where you render](#catch-failures-where-you-render)    |
+| `onError`, `on-error`, `@error`                           | is accepted and never called                              | delete it and [listen for `error` events](#handle-failures-without-onerror) |
 | `.error` on a text, a group or a commit state             | reads `undefined`                                         | delete the read                                                             |
 | `TextFrameError` and the `.rejection` read from one       | fails the import                                          | delete the import and the code that used it                                 |
 | `'failed'` compared with a `commitState()` status         | never matches                                             | delete the branch; a text that is not drawn as authored is `pending`        |

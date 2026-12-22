@@ -94,10 +94,10 @@ const extendedThreeConfig = defineGlyphConfig({
 glyph.handle('three:extended-type-fixture', extendedThreeConfig) satisfies ThreeHandle;
 const hud = three('hud');
 hud.createText({ font: bitmapFont, text: 'Named root' });
-// @ts-expect-error A failure found while rendering is thrown from renderer.render(); there is no error callback.
+// @ts-expect-error A failure found while rendering is reported as uncaught; there is no error callback.
 void hud.onError;
 const hudText = hud.createText({ font: bitmapFont, text: 'Thrown, not reported' });
-// @ts-expect-error A Text has no error callback; the thrown message quotes the text that failed.
+// @ts-expect-error A Text has no error callback; the reported message quotes the text that failed.
 void hudText.onError;
 // @ts-expect-error Nor a failure to read: failures throw, and nothing walks texts to find one.
 void hudText.error;

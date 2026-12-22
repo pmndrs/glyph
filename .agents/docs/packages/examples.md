@@ -67,7 +67,7 @@ Vitexec browser probes. The R3F probe clicks all three raster-format controls an
 probe verifies that the canvas is connected, then clicks each format button and requires only that
 format's greeting to be visible, its `commitState()` to be committed, and the publication root to hold the R3F route's
 seven draws of 47 instances. Neither probe reads a `Text.error`: render
-failures throw from the render call.
+failures reach the page's `error` event.
 The layout-frame probe (`scripts/layout-frame.probe.ts`) proves the R3F scheduler job on a real canvas: a layout callback
 runs before the renderer traverses the scene, frame 1 draws the text where that callback placed it, and an imperative
 setter draws on `frameloop="demand"`.

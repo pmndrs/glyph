@@ -13,6 +13,9 @@ generated:
 
 ## Decision
 
+> Amended 2026-12-22: a failure found while rendering is
+> [reported, not thrown](render-failures-are-reported.md). What follows on where a render throws is history.
+
 Glyph has no error callback. A failure is thrown from the call that found it, and a failure found while rendering
 is thrown from that render, the way an exception from an `onBeforeRender` callback leaves Three's
 `renderer.render()`. This supersedes the line of

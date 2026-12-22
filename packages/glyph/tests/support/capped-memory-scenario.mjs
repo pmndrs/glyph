@@ -55,7 +55,7 @@ for (let step = 0; step < 14 && failure === undefined; step += 1) {
   if (set.threw !== undefined) failure = { where: 'setter', units: text.length, error: set.threw };
   else {
     const framed = attempt(frame);
-    // The render throws what the frame found, once, naming the text that failed.
+    // The render reports what the frame found, once, naming the text that failed.
     if (framed.threw !== undefined) failure = { where: 'frame', units: text.length, error: framed.threw };
     else text += text;
   }

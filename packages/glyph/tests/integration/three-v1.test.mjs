@@ -2485,7 +2485,7 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
   group.add(label);
   scene.add(group);
 
-  assert.throws(() => renderScene(scene), /deliberate material realization failure/u, 'the render throws it');
+  assert.throws(() => renderScene(scene), /deliberate material realization failure/u, 'the render reports it');
   assert.equal(label.commitState().status, 'pending', 'the rejected publication drew nothing');
   assert.equal(instrumented.crossings, 1);
   const rejectedGeneration = instrumented.latestUpdateGeneration;
@@ -2506,7 +2506,7 @@ test('renderer rejection waits for explicit invalidation and then checkpoints wi
 
   failMaterial = false;
   group.visible = false;
-  assert.doesNotThrow(() => renderScene(scene), 'a rejection is thrown once');
+  assert.doesNotThrow(() => renderScene(scene), 'a rejection is reported once');
   assert.equal(instrumented.crossings, 1, 'an unchanged frame must not retry a renderer implementation failure');
   assert.equal(rootDraws(scene).length, 0);
 

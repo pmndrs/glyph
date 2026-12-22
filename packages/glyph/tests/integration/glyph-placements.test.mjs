@@ -10,6 +10,7 @@ import { PlanTransport } from '../../dist/internal/handle-state.js';
 import * as THREE from 'three/webgpu';
 
 import { createThreeTestHandle } from '../support/three-handle.mjs';
+import { endRender } from '../support/three-render.mjs';
 import { seededRandom } from '../support/text-mutation-lanes.mjs';
 
 const fontUrls = {
@@ -298,12 +299,9 @@ test('warm sibling placements recover after the frame batch prepares but its res
       assert.equal(batches, 1, 'the real batch preparation completed before its result was rejected');
       assert.deepEqual(b.commitState(), { status: 'pending' });
       assert.throws(
-        () => {
-          scene.onBeforeRender();
-          scene.onAfterRender();
-        },
+        () => endRender(scene),
         (error) => error === preparationFailure,
-        'the render throws the failure',
+        'the render reports the failure',
       );
       assert.equal(b.text, 'BB', 'the failed frame keeps the authored value the setter accepted');
       assert.deepEqual(rendererBytes(scene), acceptedRendererBytes, 'failed preparation cannot change renderer bytes');

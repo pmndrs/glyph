@@ -92,8 +92,8 @@ for (const call of ['engine_prepare_batch', 'engine_update_batch']) {
     assert.doesNotThrow(frame, 'a trap never escapes scene traversal');
     assert.equal(shaperInstanceCount(), instances + 1);
     assert.equal(texts[3].commitState().status, 'pending', 'the trapped frame drew none of its new input');
-    assert.throws(render, /trapped and was restarted/u, 'the render that follows throws the trap');
-    assert.doesNotThrow(render, 'and throws it once');
+    assert.throws(render, /trapped and was restarted/u, 'the render that follows reports the trap');
+    assert.doesNotThrow(render, 'and reports it once');
     // No setter and no read in between: the next frame restates every text on the new instance.
     frame();
     const cold = await createScene(t);
@@ -166,8 +166,8 @@ test('where an instance cannot be made synchronously the engine restarts asynchr
     text.text = 'setters never enter the engine';
   });
   assert.doesNotThrow(frame, 'a frame during the restart leaves the last draws alone');
-  assert.throws(render, /the text engine is restarting/u, 'the render throws the restart');
-  assert.doesNotThrow(render, 'every frame until the instance lands meets the same failure, thrown once');
+  assert.throws(render, /the text engine is restarting/u, 'the render reports the restart');
+  assert.doesNotThrow(render, 'every frame until the instance lands meets the same failure, reported once');
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(shaperInstanceCount(), instances + 1);
@@ -212,7 +212,7 @@ test('glyph.init() restarts an engine that could not restart itself', { timeout 
   assert.equal(glyph.initialized, true);
   assert.throws(() => text.measure(), /could not be restarted; await glyph\.init\(\) to try again/u);
   frame();
-  assert.throws(render, /could not be restarted/u, 'a render throws the failure');
+  assert.throws(render, /could not be restarted/u, 'a render reports the failure');
   assert.doesNotThrow(render, 'once');
   for (let index = 0; index < 5; index += 1) frame();
   assert.equal(engine.attempts, 1, 'no frame, read or render starts a restart');
@@ -278,7 +278,7 @@ async function createSharedScene() {
       texts[1].style = { fontSize: 22 };
       texts[2].text = 'another handle, edited to be longer';
     },
-    /** What the scene shows once frames may retry: a refused render is thrown once, and the next frame draws. */
+    /** What the scene shows once frames may retry: a refused render is reported once, and the next frame draws. */
     draw() {
       for (let index = 0; index < 3; index += 1) {
         try {

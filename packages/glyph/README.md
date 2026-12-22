@@ -105,10 +105,9 @@ undo stay with your application.
 ## Errors
 
 - Invalid input throws `GlyphInputError` from the call that gave it. The previous value stays.
-- A failure found while rendering is thrown from the render: `renderer.render()` in Three, React and Vue, `draw()` in
-  TypeGPU. PixiJS 3D reports it as an uncaught error (the window's `error` event) and keeps rendering, because a throw
-  would end PixiJS's ticker; an explicit `glyph.shape()` throws it to its caller. The failed text draws nothing until
-  its input changes.
+- A failure found while rendering is reported once as an uncaught error (the window's `error` event) and drawing goes
+  on. No render or `draw()` throws it; an explicit `glyph.shape()` throws to its caller. The failed text draws nothing
+  until its input changes.
 - In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react` (`@pmndrs/glyph/pixi3d/react` for `@pixi/react`). In Vue, use `onErrorCaptured`.
 - Nothing retries by itself. After a failed `glyph.init()`, call it again: it also restarts an engine that stopped. In
   React, `GlyphErrorBoundary`'s `reset` does that and loads failed fonts again. In Vue, mounted text appears once

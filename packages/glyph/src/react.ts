@@ -683,7 +683,7 @@ function retainGlyphFrame(store: R3fRootStore, root: ThreeRoot): () => void {
       canvasRootId === undefined || getR3fScheduler === undefined
         ? undefined
         : getR3fScheduler().register(
-            // The render that follows throws whatever preparation found.
+            // The render that follows reports whatever preparation found.
             () => threeRootHost(root).prepareFrame(),
             { id: `@pmndrs/glyph:prepare:${String(nextGlyphFrameJob++)}`, rootId: canvasRootId, before: 'render' },
           );

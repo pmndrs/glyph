@@ -968,7 +968,7 @@ function pixelHasInk(bytes: Uint8Array, pixelIndex: number): boolean {
   return bytes[offset] !== 0 || bytes[offset + 1] !== 0 || bytes[offset + 2] !== 0;
 }
 
-/** The Slug conformance Text's layout; a failed publication throws from the render that found it. */
+/** The Slug conformance Text's layout; a failed publication reaches the page as an uncaught error. */
 function committedLayout(line: Text<typeof slug>): GlyphLayout {
   const layout = line.glyphs();
   if (layout === undefined) throw new Error('Slug conformance Text lost its committed layout');

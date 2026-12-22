@@ -808,7 +808,7 @@ test(
       assert.throws(
         () => renderScene(mounted.scene),
         (error) => error === injected,
-        'the render throws it',
+        'the render reports it',
       );
       assert.equal(mounted.nodes[0].commitState().status, 'pending', 'and the Text was not drawn');
       assert.deepEqual(rendererBytes(mounted), rendererBefore, 'failed publication preserves the in-flight frame');
