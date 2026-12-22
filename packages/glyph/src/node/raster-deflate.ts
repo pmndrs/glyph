@@ -18,20 +18,53 @@ import { asArray, asInteger, requireNonArrayObject } from '../internal/raster-ar
 import type { ResolvedRasterBakePlan } from '../internal/raster-bake-plan.js';
 import { compatibilityFingerprint } from '../internal/raster-identity.js';
 import { validateNativeKtx2 } from '../internal/raster-ktx.js';
+import {
+  SLUG_COMPRESSED_CURVE_CONTAINER,
+  SLUG_COMPRESSED_FORMAT_VERSION,
+  SLUG_COMPRESSED_HEADER_ENCODING,
+  SLUG_COMPRESSED_REFERENCE_ENCODING,
+  SLUG_EXTENSION,
+  SLUG_FORMAT_VERSION,
+  SLUG_GLYPH_RECORD_STRIDE,
+} from '../internal/slug-contract.js';
+import {
+  KHR_DF_CHANNEL_RGBSDA_ALPHA,
+  KHR_DF_CHANNEL_RGBSDA_BLUE,
+  KHR_DF_CHANNEL_RGBSDA_GREEN,
+  KHR_DF_CHANNEL_RGBSDA_RED,
+  VK_FORMAT_R16G16B16A16_SFLOAT,
+} from '../internal/ktx2-constants.js';
 import { DENSE_GLYPH_RECORD_STRIDE } from '../internal/raster-records.js';
 
-/** The named compressions; `compress: true` and a bare `--compress` mean `'default'`, a row filter and zlib. */
+/** The named compressions; `compress: true` and a bare `--compress` mean `'default'`, a filter and zlib. */
 export type Compression = 'default';
 
-const COMPRESSIONS: readonly Compression[] = ['default'];
+export const COMPRESSIONS: readonly Compression[] = ['default'];
+const CURVE_FORMAT = {
+  vkFormat: VK_FORMAT_R16G16B16A16_SFLOAT,
+  typeSize: 2,
+  blockWidth: 1,
+  blockHeight: 1,
+  bytesPerBlock: 8,
+  float16ChannelTypes: [
+    KHR_DF_CHANNEL_RGBSDA_RED,
+    KHR_DF_CHANNEL_RGBSDA_GREEN,
+    KHR_DF_CHANNEL_RGBSDA_BLUE,
+    KHR_DF_CHANNEL_RGBSDA_ALPHA,
+  ],
+} as const;
 /** Bounds `--check`, which inflates a file the caller named: the runtime's own raster-memory limit. */
 const MAX_INFLATED_BYTES = 256 * 1024 * 1024;
+
+export function compressionNamed(name: unknown): Compression | undefined {
+  return COMPRESSIONS.find((compression) => compression === name);
+}
 
 /** Reads the caller's `compress` value once; everything after reads the result. */
 export function normalizeCompression(value: unknown): Compression | undefined {
   if (value === undefined || value === false) return undefined;
   if (value === true) return 'default';
-  const named = COMPRESSIONS.find((compression) => compression === value);
+  const named = compressionNamed(value);
   if (named !== undefined) return named;
   throw new NodeBakeError(
     'UNKNOWN_COMPRESSION',
@@ -76,6 +109,15 @@ const COMPRESSORS: readonly RasterCompressor[] = [
         ];
       }),
       records: [recordPayload(msdf.recordBufferView, DENSE_GLYPH_RECORD_STRIDE)],
+    }),
+  },
+  {
+    extension: SLUG_EXTENSION,
+    version: SLUG_FORMAT_VERSION,
+    compressedVersion: SLUG_COMPRESSED_FORMAT_VERSION,
+    payloads: (slug) => ({
+      pages: asArray(slug.pages, 'pages').map(slugPage),
+      records: [recordPayload(slug.recordBufferView, SLUG_GLYPH_RECORD_STRIDE)],
     }),
   },
 ];
@@ -209,6 +251,56 @@ function texturePage(value: unknown) {
     width: asInteger(page.width, 'width', 1, 16_384),
     height: asInteger(page.height, 'height', 1, 16_384),
   };
+}
+
+/** A Slug page's curve texture, band headers and curve references. */
+function slugPage(value: unknown): readonly Payload[] {
+  const page = requireNonArrayObject(value, 'page');
+  const curve = requireNonArrayObject(page.curve, 'curve');
+  const variant = requireNonArrayObject(asArray(curve.variants, 'variants')[0], 'variant');
+  const width = asInteger(curve.width, 'width', 1, 16_384);
+  const height = asInteger(curve.height, 'height', 1, 16_384);
+  const binary = (entry: unknown, encoding: string, filter: (plain: Uint8Array) => Uint8Array): Payload => {
+    const resource = requireNonArrayObject(entry, 'resource');
+    return {
+      view: viewIndex(requireNonArrayObject(resource.source, 'source').bufferView),
+      filter,
+      declare: () => void (resource.encoding = encoding),
+    };
+  };
+  return [
+    {
+      view: viewIndex(requireNonArrayObject(variant.source, 'source').bufferView),
+      filter: (plain) => filterCurves(validateNativeKtx2(plain, width, height, CURVE_FORMAT)),
+      declare: () => void (variant.container = SLUG_COMPRESSED_CURVE_CONTAINER),
+    },
+    binary(page.headerResource, SLUG_COMPRESSED_HEADER_ENCODING, filterHeaders),
+    binary(page.referenceResource, SLUG_COMPRESSED_REFERENCE_ENCODING, filterReferences),
+  ];
+}
+
+/** Each u16 minus the one two before it, so x follows x and y follows y, then byte-transposed. */
+function filterCurves(plain: Uint8Array): Uint8Array {
+  const values = new Uint16Array(new Uint8Array(plain).buffer);
+  for (let index = values.length - 1; index >= 2; index -= 1) values[index]! -= values[index - 2]!;
+  return splitBytes(new Uint8Array(values.buffer), 2);
+}
+
+/** Each u32 minus the one before it, then byte-transposed. */
+function filterHeaders(plain: Uint8Array): Uint8Array {
+  const values = new Uint32Array(new Uint8Array(plain).buffer);
+  for (let index = values.length - 1; index >= 1; index -= 1) values[index]! -= values[index - 1]!;
+  return splitBytes(new Uint8Array(values.buffer), 4);
+}
+
+/** Each u16 minus the one before it, zigzag-mapped so both signs stay small, then byte-transposed. */
+function filterReferences(plain: Uint8Array): Uint8Array {
+  const values = new Uint16Array(new Uint8Array(plain).buffer);
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const delta = ((values[index]! - (values[index - 1] ?? 0)) << 16) >> 16;
+    values[index] = (delta << 1) ^ (delta >> 15);
+  }
+  return splitBytes(new Uint8Array(values.buffer), 2);
 }
 
 /** Records are byte-transposed by their stride; the raster version alone names that. */

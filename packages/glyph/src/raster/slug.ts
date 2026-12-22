@@ -1,4 +1,5 @@
 import {
+  SLUG_COMPRESSED_FORMAT_VERSION,
   SLUG_EXTENSION,
   SLUG_FORMAT_VERSION,
   SLUG_GLYPH_RECORD_STRIDE,
@@ -13,6 +14,7 @@ import {
   type RasterFormat,
   type RasterFormatId,
 } from '../config/raster-format.js';
+import { registerAdditionalRasterVersion } from '../internal/raster-format-registry.js';
 
 export {
   SLUG_GLYPH_RECORD_STRIDE,
@@ -70,6 +72,7 @@ export const slug: RasterFormat<
   },
   dispose() {},
 });
+registerAdditionalRasterVersion(slug, SLUG_COMPRESSED_FORMAT_VERSION);
 
 import { f32, techniqueProgram, u32 } from '../config/codec-program.js';
 import { id, type CodecBufferId } from '../config/codec.js';

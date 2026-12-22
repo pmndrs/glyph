@@ -44,6 +44,10 @@ import {
 } from '../internal/raster-artifact-validation.js';
 import {
   SLUG_EXTENSION,
+  SLUG_COMPRESSED_CURVE_CONTAINER,
+  SLUG_COMPRESSED_FORMAT_VERSION,
+  SLUG_COMPRESSED_HEADER_ENCODING,
+  SLUG_COMPRESSED_REFERENCE_ENCODING,
   SLUG_FORMAT_VERSION,
   SLUG_GENERATOR_VERSION,
   SLUG_GLYPH_RECORD_STRIDE,
@@ -52,6 +56,7 @@ import {
   slugDescriptorRasterKey,
   type SlugDescriptor,
 } from '../internal/slug-contract.js';
+import { inflateDeltas, inflateRecords, inflateXyDeltas, inflateZigzagDeltas } from '../internal/raster-inflate.js';
 import { compatibilityFingerprint } from '../internal/raster-identity.js';
 
 const CURVE_BYTES_PER_TEXEL = 8;
@@ -134,7 +139,7 @@ export class SlugArtifactValidationError extends GlyphError<'artifact-invalid'> 
   }
 }
 
-/** Validate one fixed V0 Slug companion before registering or uploading it. */
+/** Validate one fixed Slug companion before registering or uploading it. */
 export async function validateSlugArtifact(
   bytes: Uint8Array,
   context: SlugArtifactValidationContext,
@@ -193,8 +198,10 @@ async function validateSlugSemantics(
     ],
   );
   if (schemaIssues.length !== 0) throw new SlugArtifactValidationError(schemaIssues);
+  const compressed = extension.version === SLUG_COMPRESSED_FORMAT_VERSION;
+  const version = compressed ? SLUG_COMPRESSED_FORMAT_VERSION : SLUG_FORMAT_VERSION;
   if (
-    extension.version !== SLUG_FORMAT_VERSION ||
+    extension.version !== version ||
     extension.rasterKey !== context.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -204,7 +211,7 @@ async function validateSlugSemantics(
         rasterKey: context.rasterKey,
         shaping: context.shapingFingerprint as string,
         source: context.sourceFingerprint as string,
-        version: SLUG_FORMAT_VERSION,
+        version,
       })
   ) {
     fail(
@@ -214,7 +221,7 @@ async function validateSlugSemantics(
     );
   }
   if (extension.planeUnitsPerEm !== SLUG_PLANE_UNITS_PER_EM || extension.recordStride !== SLUG_GLYPH_RECORD_STRIDE) {
-    fail('SLUG_CONSTANTS', 'artifact does not match the fixed V0 Slug contract', extensionPath);
+    fail('SLUG_CONSTANTS', 'artifact does not match the fixed Slug contract', extensionPath);
   }
 
   const limits = resolveLimits(context.limits);
@@ -231,7 +238,7 @@ async function validateSlugSemantics(
   );
   claimRasterView(claimedViews, views, recordViewIndex, `${extensionPath}/recordBufferView`, 'Slug');
   const expectedRecordBytes = checkedProduct(context.glyphCount, SLUG_GLYPH_RECORD_STRIDE, `${extensionPath}/records`);
-  if (views[recordViewIndex]?.byteLength !== expectedRecordBytes) {
+  if (!compressed && views[recordViewIndex]?.byteLength !== expectedRecordBytes) {
     fail(
       'RECORD_LENGTH',
       'record view must contain exactly glyphCount × 40 bytes',
@@ -245,15 +252,21 @@ async function validateSlugSemantics(
   for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
     const pagePath = `${extensionPath}/pages/${pageIndex}`;
     const page = requireNonArrayObject(pageValues[pageIndex], pagePath);
-    const validated = await validatePage(page, pagePath, parsed, views, claimedViews, limits);
-    gpuBytes = checkedSum(gpuBytes, pageGpuBytes(validated, pagePath), pagePath);
+    // The declared size is checked before any payload of the page is read or inflated.
+    gpuBytes = checkedSum(gpuBytes, pageGpuBytes(page, pagePath, limits), pagePath);
     if (gpuBytes > limits.maxGpuBytes) {
       fail('GPU_BUDGET', 'Slug pages exceed the configured GPU byte budget', pagePath);
     }
-    pages.push(validated);
+    pages.push(await validatePage(page, pagePath, parsed, views, claimedViews, limits, compressed));
   }
 
-  const records = sliceRasterView(parsed, views[recordViewIndex]!);
+  let records = sliceRasterView(parsed, views[recordViewIndex]!);
+  if (compressed) {
+    records = await inflated(
+      inflateRecords(records, context.glyphCount, SLUG_GLYPH_RECORD_STRIDE, 'Slug'),
+      `${extensionPath}/recordBufferView`,
+    );
+  }
   validateSlugRecords(records, pages, context.glyphCount, extensionPath);
   if (combined) {
     claimOtherRasterExtensionViews(extensions, claimedViews, views.length, SLUG_EXTENSION);
@@ -315,6 +328,7 @@ async function validatePage(
   views: readonly RasterBufferView[],
   claimedViews: Set<number>,
   limits: SlugArtifactValidationLimits,
+  compressed: boolean,
 ): Promise<ValidatedSlugPage> {
   const curve = requireNonArrayObject(page.curve, `${pagePath}/curve`);
   const curveWidth = asInteger(curve.width, `${pagePath}/curve/width`, 1, limits.maxTextureDimension2D);
@@ -324,17 +338,21 @@ async function validatePage(
   }
   const variants = asArray(curve.variants, `${pagePath}/curve/variants`);
   if (variants.length !== 1) {
-    fail('VARIANT_COUNT', 'Slug V0 curve pages must contain exactly one variant', pagePath);
+    fail('VARIANT_COUNT', 'Slug curve pages must contain exactly one variant', pagePath);
   }
   const variantPath = `${pagePath}/curve/variants/0`;
   const variant = requireNonArrayObject(variants[0], variantPath);
   if (
-    variant.container !== 'ktx2' ||
+    variant.container !== (compressed ? SLUG_COMPRESSED_CURVE_CONTAINER : 'ktx2') ||
     variant.gpuFormat !== 'rgba16float' ||
     variant.requiredFeature !== undefined ||
     variant.quality !== 'lossless'
   ) {
-    fail('VARIANT_CONTRACT', 'Slug V0 requires one lossless native RGBA16F KTX2 curve variant', variantPath);
+    fail(
+      'VARIANT_CONTRACT',
+      `this Slug version requires one lossless native RGBA16F ${compressed ? SLUG_COMPRESSED_CURVE_CONTAINER : 'KTX2'} curve variant`,
+      variantPath,
+    );
   }
   const curveSource = requireNonArrayObject(variant.source, `${variantPath}/source`);
   const curveResource = await resolveRasterPageSource(
@@ -345,20 +363,34 @@ async function validatePage(
     claimedViews,
     'Slug curve',
   );
-  validateNativeKtx2(curveResource.bytes, curveWidth, curveHeight, CURVE_FORMAT, variantPath);
+  if (compressed) {
+    const length = curveWidth * curveHeight * CURVE_BYTES_PER_TEXEL;
+    await inflated(inflateXyDeltas(curveResource.bytes, length, 'Slug curve'), variantPath);
+  } else {
+    validateNativeKtx2(curveResource.bytes, curveWidth, curveHeight, CURVE_FORMAT, variantPath);
+  }
 
   const headerWidth = asInteger(page.headerWidth, `${pagePath}/headerWidth`, 1, limits.maxTextureDimension2D);
   const headerHeight = asInteger(page.headerHeight, `${pagePath}/headerHeight`, 1, limits.maxTextureDimension2D);
   const headerCapacity = checkedProduct(headerWidth, headerHeight, `${pagePath}/headers`);
   const headerCount = asInteger(page.headerCount, `${pagePath}/headerCount`, 0, headerCapacity);
-  const headerResource = await resolveBinaryResource(
+  let headerResource = await resolveBinaryResource(
     page.headerResource,
     `${pagePath}/headerResource`,
+    compressed ? SLUG_COMPRESSED_HEADER_ENCODING : undefined,
     parsed,
     views,
     claimedViews,
     'Slug headers',
   );
+  if (compressed) {
+    const length = headerCapacity * HEADER_BYTES_PER_TEXEL;
+    const bytes = await inflated(
+      inflateDeltas(headerResource.bytes, length, 'Slug header'),
+      `${pagePath}/headerResource`,
+    );
+    headerResource = { ...headerResource, bytes };
+  }
   validateIntegerGrid(
     headerResource.bytes,
     headerCapacity,
@@ -376,14 +408,23 @@ async function validatePage(
   );
   const referenceCapacity = checkedProduct(referenceWidth, referenceHeight, `${pagePath}/references`);
   const referenceCount = asInteger(page.referenceCount, `${pagePath}/referenceCount`, 0, referenceCapacity);
-  const referenceResource = await resolveBinaryResource(
+  let referenceResource = await resolveBinaryResource(
     page.referenceResource,
     `${pagePath}/referenceResource`,
+    compressed ? SLUG_COMPRESSED_REFERENCE_ENCODING : undefined,
     parsed,
     views,
     claimedViews,
     'Slug references',
   );
+  if (compressed) {
+    const length = referenceCapacity * REFERENCE_BYTES_PER_TEXEL;
+    const bytes = await inflated(
+      inflateZigzagDeltas(referenceResource.bytes, length, 'Slug reference'),
+      `${pagePath}/referenceResource`,
+    );
+    referenceResource = { ...referenceResource, bytes };
+  }
   validateIntegerGrid(
     referenceResource.bytes,
     referenceCapacity,
@@ -410,12 +451,16 @@ async function validatePage(
 async function resolveBinaryResource(
   value: unknown,
   path: string,
+  encoding: string | undefined,
   parsed: ParsedGlb,
   views: readonly RasterBufferView[],
   claimedViews: Set<number>,
   label: string,
 ): Promise<ResolvedRasterPageSource> {
   const resource = requireNonArrayObject(value, path);
+  if (resource.encoding !== encoding) {
+    fail('RESOURCE_ENCODING', `${label} encoding does not match the raster version`, `${path}/encoding`);
+  }
   const source = requireNonArrayObject(resource.source, `${path}/source`);
   return resolveRasterPageSource(source, path, parsed, views, claimedViews, label);
 }
@@ -468,7 +513,7 @@ function validateSlugRecords(
       fail('RECORD_BAND_COUNT', 'present Slug glyphs must declare both band axes', glyphPath);
     }
     if (view.getUint16(offset + 14, true) !== 0) {
-      fail('RECORD_FLAGS', 'Slug V0 record flags must be zero', glyphPath);
+      fail('RECORD_FLAGS', 'Slug record flags must be zero', glyphPath);
     }
     const curveBase = view.getUint32(offset + 16, true);
     const curveSpan = view.getUint32(offset + 20, true);
@@ -563,17 +608,31 @@ function recordAbsentPayloadIsZero(records: Uint8Array, offset: number): boolean
   return true;
 }
 
-function pageGpuBytes(page: ValidatedSlugPage, path: string): number {
-  const curveBytes = checkedProduct(
-    checkedProduct(page.curveWidth, page.curveHeight, path),
-    CURVE_BYTES_PER_TEXEL,
-    path,
-  );
+function pageGpuBytes(page: Record<string, unknown>, path: string, limits: SlugArtifactValidationLimits): number {
+  const curve = requireNonArrayObject(page.curve, `${path}/curve`);
+  const texels = (owner: Record<string, unknown>, width: string, height: string, at: string): number =>
+    checkedProduct(
+      asInteger(owner[width], `${at}/${width}`, 1, limits.maxTextureDimension2D),
+      asInteger(owner[height], `${at}/${height}`, 1, limits.maxTextureDimension2D),
+      at,
+    );
   return checkedSum(
-    checkedSum(curveBytes, page.headers.bytes.byteLength, path),
-    page.references.bytes.byteLength,
+    checkedSum(
+      checkedProduct(texels(curve, 'width', 'height', `${path}/curve`), CURVE_BYTES_PER_TEXEL, path),
+      checkedProduct(texels(page, 'headerWidth', 'headerHeight', path), HEADER_BYTES_PER_TEXEL, path),
+      path,
+    ),
+    checkedProduct(texels(page, 'referenceWidth', 'referenceHeight', path), REFERENCE_BYTES_PER_TEXEL, path),
     path,
   );
+}
+
+async function inflated(bytes: Promise<Uint8Array>, path: string): Promise<Uint8Array> {
+  try {
+    return await bytes;
+  } catch (error) {
+    return fail('DEFLATE_INVALID', String(error), path);
+  }
 }
 
 function validatedResource(resource: ResolvedRasterPageSource): ValidatedSlugResource {

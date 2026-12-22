@@ -9,7 +9,12 @@ import {
 import type { RasterDecodeFont } from '../../font.js';
 import { jsonArray, jsonObject, nonnegativeSafeInteger, positiveSafeInteger } from '../../internal/raster-atlas.js';
 import { validateNativeKtx2 } from '../../internal/raster-ktx.js';
+import { inflateDeltas, inflateRecords, inflateXyDeltas, inflateZigzagDeltas } from '../../internal/raster-inflate.js';
 import {
+  SLUG_COMPRESSED_CURVE_CONTAINER,
+  SLUG_COMPRESSED_FORMAT_VERSION,
+  SLUG_COMPRESSED_HEADER_ENCODING,
+  SLUG_COMPRESSED_REFERENCE_ENCODING,
   SLUG_EXTENSION,
   SLUG_FORMAT_VERSION,
   SLUG_GLYPH_RECORD_STRIDE,
@@ -30,12 +35,17 @@ export async function decodeSlugData(
   raster: RasterDecodeArtifact,
   signal?: AbortSignal,
 ): Promise<SlugData> {
-  if (raster.kind !== SLUG_KIND || raster.extension !== SLUG_EXTENSION || raster.version !== SLUG_FORMAT_VERSION) {
+  const compressed = raster.version === SLUG_COMPRESSED_FORMAT_VERSION;
+  if (
+    raster.kind !== SLUG_KIND ||
+    raster.extension !== SLUG_EXTENSION ||
+    (!compressed && raster.version !== SLUG_FORMAT_VERSION)
+  ) {
     throw new TypeError('Slug raster is not bound to the supplied font');
   }
   const extension = jsonObject(raster.extensionData, 'Slug extension');
   if (
-    extension.version !== SLUG_FORMAT_VERSION ||
+    extension.version !== raster.version ||
     extension.rasterKey !== raster.rasterKey ||
     extension.fingerprint !==
       compatibilityFingerprint({
@@ -45,14 +55,17 @@ export async function decodeSlugData(
         rasterKey: raster.rasterKey,
         shaping: font.shapingFingerprint,
         source: font.sourceFingerprint,
-        version: SLUG_FORMAT_VERSION,
+        version: raster.version,
       }) ||
     extension.planeUnitsPerEm !== SLUG_PLANE_UNITS_PER_EM ||
     extension.recordStride !== SLUG_GLYPH_RECORD_STRIDE
   ) {
     throw new TypeError('Slug extension does not match the fixed runtime contract');
   }
-  const records = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'Slug recordBufferView'));
+  const recordView = raster.view(nonnegativeSafeInteger(extension.recordBufferView, 'Slug recordBufferView'));
+  const records = compressed
+    ? await inflateRecords(recordView, font.glyphCount, SLUG_GLYPH_RECORD_STRIDE, 'Slug')
+    : recordView;
   if (records.byteLength !== font.glyphCount * SLUG_GLYPH_RECORD_STRIDE) {
     throw new TypeError('Slug record table does not match the registered glyph count');
   }
@@ -60,27 +73,25 @@ export async function decodeSlugData(
   if (pageValues.length === 0 || pageValues.length > 65_535) {
     throw new TypeError('Slug raster must contain 1..=65535 pages');
   }
+  // Every page's declared size is checked against the budget before the first payload is read or inflated.
+  const declarations = pageValues.map((value, index) => readSlugPage(value, index, compressed));
+  declarations.reduce(
+    (total, page) =>
+      checkedBytes(
+        total,
+        page.curveWidth * page.curveHeight * 8 + page.headerCapacity * 4 + page.referenceCapacity * 2,
+      ),
+    0,
+  );
   const pages: SlugPageData[] = [];
-  let retainedBytes = 0;
-  for (let pageIndex = 0; pageIndex < pageValues.length; pageIndex += 1) {
-    const page = await decodeSlugPage(font, raster, pageValues[pageIndex]!, pageIndex, signal);
-    pages.push(page);
-    retainedBytes = checkedBytes(
-      retainedBytes,
-      page.curveBytes.byteLength + page.headerBytes.byteLength + page.referenceBytes.byteLength,
-    );
+  for (const [pageIndex, declaration] of declarations.entries()) {
+    pages.push(await decodeSlugPage(font, raster, declaration, pageIndex, compressed, signal));
   }
   validateSlugRecordTable(records, pages, font.glyphCount);
   return { planeUnitsPerEm: SLUG_PLANE_UNITS_PER_EM, records, pages };
 }
 
-async function decodeSlugPage(
-  font: RasterDecodeFont,
-  raster: RasterDecodeArtifact,
-  value: JsonValue,
-  pageIndex: number,
-  signal?: AbortSignal,
-): Promise<SlugPageData> {
+function readSlugPage(value: JsonValue, pageIndex: number, compressed: boolean) {
   const path = `Slug page ${pageIndex}`;
   const page = jsonObject(value, path);
   const curve = jsonObject(page.curve, `${path} curve`);
@@ -93,47 +104,87 @@ async function decodeSlugPage(
   if (variants.length !== 1) throw new TypeError(`${path} must contain one curve variant`);
   const variant = jsonObject(variants[0], `${path} curve variant`);
   if (
-    variant.container !== 'ktx2' ||
+    variant.container !== (compressed ? SLUG_COMPRESSED_CURVE_CONTAINER : 'ktx2') ||
     variant.gpuFormat !== 'rgba16float' ||
     variant.quality !== 'lossless' ||
     variant.requiredFeature !== undefined
   ) {
     throw new TypeError(`${path} curve does not match the lossless RGBA16F baseline`);
   }
-  const curveContainerBytes = await rasterResourceBytes(raster, variant.source, `${path} curve source`, signal);
-  const curveLevel = validateNativeKtx2(curveContainerBytes, curveWidth, curveHeight, {
-    vkFormat: VK_FORMAT_R16G16B16A16_SFLOAT,
-    typeSize: 2,
-    blockWidth: 1,
-    blockHeight: 1,
-    bytesPerBlock: 8,
-    float16ChannelTypes: [
-      KHR_DF_CHANNEL_RGBSDA_RED,
-      KHR_DF_CHANNEL_RGBSDA_GREEN,
-      KHR_DF_CHANNEL_RGBSDA_BLUE,
-      KHR_DF_CHANNEL_RGBSDA_ALPHA,
-    ],
-  });
-  const curveBytes = curveLevel.slice();
 
   const headerWidth = textureDimension(page.headerWidth, `${path} header width`);
   const headerHeight = textureDimension(page.headerHeight, `${path} header height`);
   const headerCapacity = checkedProduct(headerWidth, headerHeight, `${path} header dimensions`);
   const headerCount = boundedCount(page.headerCount, headerCapacity, `${path} header count`);
   const headerResource = jsonObject(page.headerResource, `${path} header resource`);
-  const headerBytes = (
-    await rasterResourceBytes(raster, headerResource.source, `${path} header source`, signal)
-  ).slice();
-  assertGridLength(headerBytes, headerCapacity, 4, `${path} header`);
+  if (headerResource.encoding !== (compressed ? SLUG_COMPRESSED_HEADER_ENCODING : undefined)) {
+    throw new TypeError(`${path} header encoding does not match the raster version`);
+  }
 
   const referenceWidth = textureDimension(page.referenceWidth, `${path} reference width`);
   const referenceHeight = textureDimension(page.referenceHeight, `${path} reference height`);
   const referenceCapacity = checkedProduct(referenceWidth, referenceHeight, `${path} reference dimensions`);
   const referenceCount = boundedCount(page.referenceCount, referenceCapacity, `${path} reference count`);
   const referenceResource = jsonObject(page.referenceResource, `${path} reference resource`);
-  const referenceBytes = (
-    await rasterResourceBytes(raster, referenceResource.source, `${path} reference source`, signal)
-  ).slice();
+  if (referenceResource.encoding !== (compressed ? SLUG_COMPRESSED_REFERENCE_ENCODING : undefined)) {
+    throw new TypeError(`${path} reference encoding does not match the raster version`);
+  }
+
+  return {
+    curveWidth,
+    curveHeight,
+    curveSource: variant.source,
+    headerCount,
+    headerWidth,
+    headerHeight,
+    headerCapacity,
+    headerSource: headerResource.source,
+    referenceCount,
+    referenceWidth,
+    referenceHeight,
+    referenceCapacity,
+    referenceSource: referenceResource.source,
+  };
+}
+
+async function decodeSlugPage(
+  font: RasterDecodeFont,
+  raster: RasterDecodeArtifact,
+  page: ReturnType<typeof readSlugPage>,
+  pageIndex: number,
+  compressed: boolean,
+  signal?: AbortSignal,
+): Promise<SlugPageData> {
+  const path = `Slug page ${pageIndex}`;
+  const { curveWidth, curveHeight, headerCount, headerWidth, headerHeight, headerCapacity } = page;
+  const { referenceCount, referenceWidth, referenceHeight, referenceCapacity } = page;
+  const curveSource = await rasterResourceBytes(raster, page.curveSource, `${path} curve source`, signal);
+  const curveBytes = compressed
+    ? await inflateXyDeltas(curveSource, curveWidth * curveHeight * 8, `${path} curve`)
+    : validateNativeKtx2(curveSource, curveWidth, curveHeight, {
+        vkFormat: VK_FORMAT_R16G16B16A16_SFLOAT,
+        typeSize: 2,
+        blockWidth: 1,
+        blockHeight: 1,
+        bytesPerBlock: 8,
+        float16ChannelTypes: [
+          KHR_DF_CHANNEL_RGBSDA_RED,
+          KHR_DF_CHANNEL_RGBSDA_GREEN,
+          KHR_DF_CHANNEL_RGBSDA_BLUE,
+          KHR_DF_CHANNEL_RGBSDA_ALPHA,
+        ],
+      }).slice();
+
+  const headerSource = await rasterResourceBytes(raster, page.headerSource, `${path} header source`, signal);
+  const headerBytes = compressed
+    ? await inflateDeltas(headerSource, headerCapacity * 4, `${path} header`)
+    : headerSource.slice();
+  assertGridLength(headerBytes, headerCapacity, 4, `${path} header`);
+
+  const referenceSource = await rasterResourceBytes(raster, page.referenceSource, `${path} reference source`, signal);
+  const referenceBytes = compressed
+    ? await inflateZigzagDeltas(referenceSource, referenceCapacity * 2, `${path} reference`)
+    : referenceSource.slice();
   assertGridLength(referenceBytes, referenceCapacity, 2, `${path} reference`);
 
   return {

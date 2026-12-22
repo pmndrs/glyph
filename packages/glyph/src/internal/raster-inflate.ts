@@ -81,3 +81,32 @@ export async function inflateRowFilteredPage(
   }
   return new Uint8Array(pixels.buffer);
 }
+
+/** u16 values stored as differences from the value two before, so x follows x and y follows y. */
+export async function inflateXyDeltas(bytes: Uint8Array, length: number, label: string): Promise<Uint8Array> {
+  const merged = mergeBytes(await inflateRaster(bytes, length, label), 2);
+  const values = new Uint16Array(merged.buffer);
+  for (let index = 2; index < values.length; index += 1) values[index]! += values[index - 2]!;
+  return merged;
+}
+
+/** u32 values stored as differences from the value before. */
+export async function inflateDeltas(bytes: Uint8Array, length: number, label: string): Promise<Uint8Array> {
+  const merged = mergeBytes(await inflateRaster(bytes, length, label), 4);
+  const values = new Uint32Array(merged.buffer);
+  for (let index = 1; index < values.length; index += 1) values[index]! += values[index - 1]!;
+  return merged;
+}
+
+/** u16 values stored as differences from the value before, zigzag-mapped so both signs stay small. */
+export async function inflateZigzagDeltas(bytes: Uint8Array, length: number, label: string): Promise<Uint8Array> {
+  const merged = mergeBytes(await inflateRaster(bytes, length, label), 2);
+  const values = new Uint16Array(merged.buffer);
+  let previous = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    const mapped = values[index]!;
+    previous += (mapped >>> 1) ^ -(mapped & 1);
+    values[index] = previous;
+  }
+  return merged;
+}
