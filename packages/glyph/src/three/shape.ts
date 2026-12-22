@@ -1,0 +1,50 @@
+import { shapeShader } from '../shaders/tsl/shape.js';
+import type { SvgDocument } from '../shape/svg.js';
+import {
+  SceneShape,
+  SceneShapeGroup,
+  SceneSvg,
+  type ShapeKit,
+  type ShapeProperties,
+  type SvgOptions,
+} from './shape-scene.js';
+
+export { defineShapeMaterial } from './shape-material.js';
+export type { ShapeMaterial, ShapeMaterialContext } from './shape-material.js';
+export type { TslShapeShaderOutput } from '../shaders/shared/shape-tsl.js';
+export type { ShapePaint, ShapeProperties, SvgOptions } from './shape-scene.js';
+
+const kit: ShapeKit<Shape> = { shader: shapeShader, create: (properties) => new Shape(properties) };
+
+/**
+ * A filled and stroked vector path in a Three scene. Path units are the object's units, with the path's y pointing down
+ * as an SVG's does, so a drawing stands upright.
+ *
+ * A Shape draws on its own; inside a {@link ShapeGroup}, any number of shapes share a draw. Changing anything but its
+ * `path`, `material`, or whether it has a fill or stroke at all rewrites 128 bytes.
+ */
+export class Shape extends SceneShape {
+  constructor(properties: ShapeProperties) {
+    super(properties, kit);
+  }
+}
+
+/**
+ * Draws every Shape below it together, in scene order, whatever other objects lie between. Shapes of a higher
+ * `renderOrder` come later; a change of material starts another draw. Groups inside a group add nothing.
+ */
+export class ShapeGroup extends SceneShapeGroup {
+  constructor() {
+    super(kit);
+  }
+}
+
+/**
+ * An SVG document as shapes in one batch, in the document's units with its view box's top-left corner at the origin.
+ * Each painted element is a {@link Shape} to move, restyle or draw on by itself.
+ */
+export class Svg extends SceneSvg<Shape> {
+  constructor(source: string | SvgDocument, options: SvgOptions = {}) {
+    super(source, options, kit);
+  }
+}

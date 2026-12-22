@@ -1,0 +1,278 @@
+/** What a scene of shapes submits, without a renderer: draws, their order, bounds and uploads, and their lifetime. */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { GlyphInputError } from '@pmndrs/glyph';
+import { path } from '@pmndrs/glyph/shape';
+import { defineShapeMaterial, Shape, ShapeGroup, Svg } from '@pmndrs/glyph/three/shape';
+import * as THREE from 'three/webgpu';
+
+const square = path('M0 0H10V10H0Z');
+const draws = (object) => {
+  const found = [];
+  object.traverse((child) => {
+    if (child.name === '@pmndrs/glyph:shape-draw') found.push(child);
+  });
+  return found;
+};
+const instances = (draw) => draw.geometry.instanceCount;
+
+function groupOf(count, properties = () => ({})) {
+  const group = new ShapeGroup();
+  for (let index = 0; index < count; index += 1) {
+    const shape = new Shape({ path: square, ...properties(index) });
+    shape.position.x = index * 20;
+    group.add(shape);
+  }
+  group.updateMatrixWorld();
+  return group;
+}
+
+test('a lone Shape draws by itself, and a group takes the draw over', () => {
+  const shape = new Shape({ path: square });
+  shape.updateMatrixWorld();
+  assert.equal(draws(shape).length, 1);
+  const group = new ShapeGroup();
+  group.add(shape);
+  group.updateMatrixWorld();
+  assert.equal(draws(shape).length, 0);
+  assert.equal(draws(group).length, 1);
+  shape.removeFromParent();
+  shape.updateMatrixWorld();
+  assert.equal(draws(shape).length, 1);
+  shape.dispose();
+  group.dispose();
+});
+
+test('shapes share draws up to a limit, and a material change starts another', () => {
+  const group = groupOf(600);
+  assert.equal(group.draws, 3);
+  assert.deepEqual(draws(group).map(instances), [256, 256, 88]);
+  const special = defineShapeMaterial(({ createDefaultMaterial }) => createDefaultMaterial());
+  const middle = group.children.filter((child) => child instanceof Shape)[100];
+  middle.set({ material: special });
+  group.updateMatrixWorld();
+  assert.deepEqual(draws(group).map(instances), [100, 1, 256, 243]);
+  middle.set({ material: undefined });
+  group.updateMatrixWorld();
+  assert.deepEqual(draws(group).map(instances), [256, 256, 88]);
+  group.dispose();
+});
+
+test('draws of one material share it, so one that comes or goes compiles nothing', () => {
+  const special = defineShapeMaterial(({ createDefaultMaterial }) => createDefaultMaterial());
+  const group = groupOf(300);
+  const [first, second] = draws(group);
+  assert.equal(first.material, second.material);
+  assert.notEqual(first.states, second.states);
+  const middle = group.children.filter((child) => child instanceof Shape)[100];
+  middle.set({ material: special });
+  group.updateMatrixWorld();
+  const [before, own, after] = draws(group).map((draw) => draw.material);
+  assert.equal(before, first.material);
+  assert.equal(after, first.material);
+  assert.notEqual(own, first.material);
+
+  const other = groupOf(1);
+  other.children.find((child) => child instanceof Shape).set({ material: special });
+  other.updateMatrixWorld();
+  assert.equal(draws(other)[0].material, own);
+
+  let released = 0;
+  const [draw] = draws(other);
+  draw.addEventListener('dispose', () => (released += 1));
+  own.addEventListener('dispose', () => assert.fail('the material outlives its draws'));
+  other.dispose();
+  assert.equal(released, 1);
+  group.dispose();
+});
+
+test('each draw bounds its own shapes, strokes included, and a hidden one bounds nothing', () => {
+  const group = groupOf(512, () => ({ stroke: 'red', strokeWidth: 4, strokeJoin: 'round' }));
+  const [first, second] = draws(group);
+  assert.ok(first.geometry.boundingBox.max.x < second.geometry.boundingBox.min.x + 10);
+  assert.ok(first.geometry.boundingBox.min.x <= -2 && first.geometry.boundingBox.max.y >= 2);
+  assert.ok(first.frustumCulled);
+  const shapes = group.children.filter((child) => child instanceof Shape);
+  for (const shape of shapes.slice(256)) shape.visible = false;
+  group.updateMatrixWorld();
+  assert.ok(second.geometry.boundingBox.isEmpty());
+  shapes[0].set({ strokeUnits: 'pixel' });
+  group.updateMatrixWorld();
+  assert.equal(first.frustumCulled, false, 'a stroke measured in pixels has no bound in the scene');
+  group.dispose();
+});
+
+test('only the draw that changed is written again', () => {
+  const group = groupOf(600);
+  const written = draws(group);
+  const versions = () => written.map((draw) => draw.geometry.getAttribute('shapeInstance').version);
+  const before = versions();
+  group.updateMatrixWorld();
+  assert.deepEqual(versions(), before);
+  const shapes = group.children.filter((child) => child instanceof Shape);
+  shapes[300].set({ path: path('M0 0H5V5Z') });
+  group.updateMatrixWorld();
+  assert.deepEqual(
+    versions().map((version, index) => version - before[index]),
+    [0, 1, 0],
+  );
+  shapes[0].set({ fill: 'red' });
+  shapes[0].position.y = 4;
+  group.position.x = 100;
+  group.updateMatrixWorld();
+  assert.deepEqual(
+    versions().map((version, index) => version - before[index]),
+    [0, 1, 0],
+  );
+  group.dispose();
+});
+
+test('setting a shape to what it already is uploads nothing', () => {
+  const group = groupOf(3, () => ({ stroke: 'red', strokeEnd: 1 }));
+  const [shape] = group.children.filter((child) => child instanceof Shape);
+  const uploads = Object.getOwnPropertyDescriptor(THREE.Texture.prototype, 'needsUpdate');
+  let count = 0;
+  Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
+    ...uploads,
+    set(value) {
+      count += 1;
+      uploads.set.call(this, value);
+    },
+  });
+  const uploadsAfter = (properties) => {
+    count = 0;
+    shape.set(properties);
+    group.updateMatrixWorld();
+    return count;
+  };
+  try {
+    assert.equal(uploadsAfter({ strokeEnd: 1, opacity: 1, stroke: 'red', path: shape.path }), 0);
+    assert.equal(uploadsAfter({ strokeEnd: 0.5 }), 1);
+    const fill = new THREE.Color(1, 0, 0);
+    assert.equal(uploadsAfter({ fill }), 1);
+    // The same colour object, changed in place.
+    fill.set(0, 1, 0);
+    assert.equal(uploadsAfter({ fill }), 1);
+  } finally {
+    Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', uploads);
+  }
+  group.dispose();
+});
+
+test('render order sorts shapes and equal orders keep the scene order', () => {
+  const group = new ShapeGroup();
+  const special = [0, 1, 2].map(() => defineShapeMaterial(({ createDefaultMaterial }) => createDefaultMaterial()));
+  for (const [index, renderOrder] of [2, 0, 1].entries()) {
+    const shape = new Shape({ path: square, material: special[index] });
+    shape.renderOrder = renderOrder;
+    shape.position.x = index * 100;
+    group.add(shape);
+  }
+  group.updateMatrixWorld();
+  assert.deepEqual(
+    draws(group).map((draw) => Math.round(draw.geometry.boundingBox.min.x)),
+    [100, 200, 0],
+  );
+  group.dispose();
+});
+
+test('clearing, copying and disposing keep shapes and draws in step', () => {
+  const group = groupOf(3);
+  const copy = group.clone();
+  copy.updateMatrixWorld();
+  assert.equal(copy.children.filter((child) => child instanceof Shape).length, 3);
+  assert.equal(draws(copy).length, 1);
+  assert.notEqual(draws(copy)[0], draws(group)[0]);
+  group.clear();
+  group.updateMatrixWorld();
+  assert.equal(draws(group).length, 0);
+  group.add(new Shape({ path: square }));
+  group.updateMatrixWorld();
+  assert.deepEqual(draws(group).map(instances), [1]);
+  group.dispose();
+  group.dispose();
+  assert.equal(draws(copy)[0].geometry.instanceCount, 3);
+  copy.dispose();
+  const shape = new Shape({ path: square });
+  shape.dispose();
+  assert.throws(() => shape.set({ opacity: 1 }), /disposed/);
+});
+
+test('wrong properties throw where they are written and leave the shape as it was', () => {
+  const shape = new Shape({ path: square, strokeWidth: 3 });
+  assert.throws(() => new Shape({}), GlyphInputError);
+  assert.throws(() => shape.set({ strokeWidth: -1 }), GlyphInputError);
+  assert.throws(() => shape.set({ strokeEnd: NaN }), GlyphInputError);
+  assert.throws(() => shape.set({ strokeDash: [1] }), GlyphInputError);
+  assert.throws(() => shape.set({ colour: 'red' }), GlyphInputError);
+  assert.equal(shape.properties.strokeWidth, 3);
+  shape.set({ strokeWidth: undefined });
+  assert.equal(shape.properties.strokeWidth, 1);
+  shape.dispose();
+});
+
+test('a ray hits the ink of a shape and nothing else of its box', () => {
+  const ring = new Shape({ path: path('M0 0H30V30H0ZM10 10V20H20V10Z') });
+  ring.updateMatrixWorld();
+  const hits = (x, y) =>
+    new THREE.Raycaster(new THREE.Vector3(x, y, 50), new THREE.Vector3(0, 0, -1)).intersectObject(ring, true).length;
+  assert.equal(hits(5, -5), 1);
+  assert.equal(hits(15, -15), 0, 'the hole');
+  assert.equal(hits(5, 5), 0, 'the path runs down from its origin');
+  ring.set({ fill: null, stroke: 'red', strokeWidth: 4 });
+  assert.equal(hits(5, 1), 1);
+  assert.equal(hits(5, -5), 0);
+  ring.dispose();
+});
+
+test('an Svg places its shapes as the document does and finds them by id', () => {
+  const drawing = new Svg(
+    `<svg viewBox="10 10 50 50"><g id="pair" transform="translate(20 30) scale(2)">
+      <rect width="5" height="5"/><rect x="5" width="5" height="5"/></g>
+      <path id="skewed" d="M0 0H9V9Z" transform="skewX(30)"/></svg>`,
+  );
+  drawing.updateMatrixWorld();
+  assert.equal(draws(drawing).length, 1);
+  assert.equal(drawing.byId('pair').length, 2);
+  const [first] = drawing.byId('pair');
+  assert.deepEqual(first.position.toArray(), [10, -20, 0]);
+  assert.deepEqual(first.scale.toArray(), [2, 2, 1]);
+  const [skewed] = drawing.byId('skewed');
+  assert.ok(Math.abs(skewed.matrix.elements[4] + Math.tan(Math.PI / 6)) < 1e-9);
+  skewed.set({ fill: 'red' });
+  const copy = drawing.clone();
+  assert.equal(copy.byId('skewed')[0].properties.fill, 'red');
+  assert.ok(Math.abs(copy.byId('skewed')[0].matrix.elements[4] + Math.tan(Math.PI / 6)) < 1e-9);
+  drawing.dispose();
+  copy.dispose();
+});
+
+test('disposing leaves the scene as it is, so a scene may be disposed while it is walked', () => {
+  const scene = new THREE.Scene();
+  const group = groupOf(3);
+  const lone = new Shape({ path: square });
+  const drawing = new Svg('<svg viewBox="0 0 10 10"><path d="M0 0H10V10H0Z"/></svg>');
+  scene.add(lone, group, drawing);
+  scene.updateMatrixWorld();
+  const [first, second] = group.children.filter((child) => child instanceof Shape);
+  const under = new Shape({ path: square });
+  first.add(under);
+  first.dispose();
+  scene.updateMatrixWorld();
+  assert.equal(first.parent, group);
+  assert.deepEqual(draws(group).map(instances), [3], 'a live shape under a disposed one is still drawn');
+  const ray = new THREE.Raycaster(new THREE.Vector3(5, -5, 10), new THREE.Vector3(0, 0, -1));
+  assert.deepEqual(
+    ray.intersectObject(first, false).map(({ object }) => object),
+    [],
+    'a disposed shape is not hit',
+  );
+  assert.equal(ray.intersectObject(under, false).length, 1);
+
+  scene.traverse((object) => object.dispose?.());
+  scene.updateMatrixWorld();
+  assert.deepEqual(scene.children, [lone, group, drawing]);
+  assert.equal(second.parent, group);
+  assert.equal(draws(scene).length, 0);
+});

@@ -64,6 +64,7 @@ three facts.
 | `./core`                                                                 | renderer-neutral construction helpers for integration config, resources, raster formats, and placement snapshots        | integrators  |
 | `./three`, `./react`, `./vue`, `./typegpu`, `./pixi3d`, `./pixi3d/react` | one integration's application surface (`./vue/*` adds per-format composables)                                           | applications |
 | `./three/typegpu`                                                        | experimental Three integration over the TypeGPU shaders                                                                 | applications |
+| `./shape` and every integration's own `/shape`                           | vector shapes and SVG, with no text engine                                                                              | applications |
 | `./shaders/tsl`, `./shaders/typegpu`                                     | reusable technique shaders, with no engine or scene                                                                     | any host     |
 | `./bake`, `./baker`, `./runtime-bake`, `./bakers/*`                      | font baking: Node/CLI operations, portable baker definitions, the browser bake Worker host, per-format bakers           | build tools  |
 

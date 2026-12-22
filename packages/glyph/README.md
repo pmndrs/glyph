@@ -171,21 +171,87 @@ The [TypeGPU feature tour](https://github.com/pmndrs/glyph/blob/main/apps/typegp
 [PixiJS 3D feature tour](https://github.com/pmndrs/glyph/blob/main/apps/pixi3d-feature-tour/README.md) draw the same panels as the two above, as far as each
 integration reaches.
 
+## Vector shapes and SVG
+
+Shapes are optional: their code loads only from the `/shape` entry points, and they need neither a font nor the Wasm
+engine. Fills use the same exact coverage as Slug text; strokes stay live, so width, dashes, joins and how much of a
+line is drawn animate without rebuilding anything.
+
+```tsx
+import { path } from '@pmndrs/glyph/shape';
+import { Shape, ShapeGroup, Svg } from '@pmndrs/glyph/react/shape';
+
+const heart = path('M12 21C2 14 2 3 8 3C11 3 12 6 12 6C12 6 13 3 16 3C22 3 22 14 12 21Z');
+
+<ShapeGroup>
+  <Shape path={heart} fill="tomato" stroke="white" strokeWidth={0.5} strokeJoin="round" />
+  <Shape path={heart} fill={null} stroke="white" strokeWidth={2} strokeUnits="pixel" strokeEnd={0.5} position-x={30} />
+</ShapeGroup>;
+
+<Svg source={markup} currentColor="white" />;
+```
+
+- `path()` takes SVG path data or a function that draws with a pen: `path((pen) => pen.rect(0, 0, 40, 20, 4))`. It can
+  be measured with `length`, `pointAt()`, `distanceTo()` and `contains()`.
+- Path units are the object's units and y points down, as in SVG, so a drawing stands upright.
+- A `ShapeGroup` draws all shapes below it in scene order, up to 256 to a draw, and Three culls each draw by its bounds.
+- `Svg` makes one `Shape` per painted element; `svg.byId('wheel')` finds them. `parseSvg(source).unsupported` names what
+  a document uses that is not drawn: text, images, filters, masks and style sheets. A gradient draws its first stop.
+- `defineShapeMaterial()` builds a lit or animated material from the shape's nodes. A shape casts a shadow of its own
+  outline when `castShadow` is set.
+
+In Three.js, use the same names from `@pmndrs/glyph/three/shape`, and change a shape with `shape.set({ strokeEnd: 0.5 })`.
+`@pmndrs/glyph/three/typegpu/shape` has those names too and draws with the TypeGPU shader; it is experimental.
+
+In a TypeGPU render pass of your own, WebGPU only:
+
+```ts
+import { createTypeGpuShapes } from '@pmndrs/glyph/typegpu/shape';
+
+const shapes = createTypeGpuShapes({ root, format });
+const line = shapes.createShape({ path: heart, fill: 'tomato', transform: [4, 0, 0, 4, 40, 40] });
+shapes.createSvg(markup);
+
+line.update({ strokeEnd: 0.5 });
+shapes.draw(pass, { width, height });
+```
+
+In PixiJS 3D, a shape and a drawing are nodes, and `material` takes a function for a lit one:
+
+```ts
+import { Pixi3DShape, Pixi3DSvg } from '@pmndrs/glyph/pixi3d/shape';
+import { Material3D } from '@pixi/3d';
+
+const shape = new Pixi3DShape({ path: heart, fill: 'tomato', material: (options) => new Material3D(options) });
+const drawing = new Pixi3DSvg(markup);
+view.root.addChild(shape, drawing);
+
+shape.update({ strokeEnd: 0.5 });
+drawing.shapes[0].update({ fill: 'gold' });
+```
+
+PixiJS 3D shapes cast no shadow and are not culled. `ShapeGroup`, `byId()` and `defineShapeMaterial()` are Three's.
+
 ## Entry points
 
-| Import                                  | Use it for                                                  |
-| --------------------------------------- | ----------------------------------------------------------- |
-| `@pmndrs/glyph`                         | `glyph`, font faces, raster formats, text types and errors. |
-| `@pmndrs/glyph/three`                   | Three.js text, groups and materials.                        |
-| `@pmndrs/glyph/react`                   | React Three Fiber components and hooks.                     |
-| `@pmndrs/glyph/vue`, `/vue/*`           | TresJS components and composables.                          |
-| `@pmndrs/glyph/typegpu`                 | Text in a TypeGPU render pass.                              |
-| `@pmndrs/glyph/three/typegpu`           | Three.js text with TypeGPU shaders.                         |
-| `@pmndrs/glyph/pixi3d`                  | PixiJS 3D text.                                             |
-| `@pmndrs/glyph/bake`                    | `bakeFont()` in Node.                                       |
-| `@pmndrs/glyph/runtime-bake`            | Baking in a browser Worker.                                 |
-| `@pmndrs/glyph/shaders/tsl`, `/typegpu` | The Bitmap, MSDF and Slug shaders alone.                    |
-| `@pmndrs/glyph/core`                    | A renderer integration of your own.                         |
+| Import                                       | Use it for                                                  |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| `@pmndrs/glyph`                              | `glyph`, font faces, raster formats, text types and errors. |
+| `@pmndrs/glyph/three`                        | Three.js text, groups and materials.                        |
+| `@pmndrs/glyph/react`                        | React Three Fiber components and hooks.                     |
+| `@pmndrs/glyph/vue`, `/vue/*`                | TresJS components and composables.                          |
+| `@pmndrs/glyph/shape`                        | Vector paths and SVG parsing.                               |
+| `/three/shape`, `/react/shape`, `/vue/shape` | Vector shapes and SVG drawings.                             |
+| `/three/typegpu/shape`                       | Three.js shapes with the TypeGPU shader.                    |
+| `/typegpu/shape`                             | Shapes in a TypeGPU render pass.                            |
+| `/pixi3d/shape`                              | Shapes as PixiJS 3D nodes.                                  |
+| `@pmndrs/glyph/typegpu`                      | Text in a TypeGPU render pass.                              |
+| `@pmndrs/glyph/three/typegpu`                | Three.js text with TypeGPU shaders.                         |
+| `@pmndrs/glyph/pixi3d`                       | PixiJS 3D text.                                             |
+| `@pmndrs/glyph/bake`                         | `bakeFont()` in Node.                                       |
+| `@pmndrs/glyph/runtime-bake`                 | Baking in a browser Worker.                                 |
+| `@pmndrs/glyph/shaders/tsl`, `/typegpu`      | The Bitmap, MSDF and Slug shaders alone.                    |
+| `@pmndrs/glyph/core`                         | A renderer integration of your own.                         |
 
 ## Peer dependencies
 
