@@ -254,6 +254,10 @@ export interface GlyphErrorBoundaryProps {
  * A failed `glyph.init()` that a text or provider started itself lands here once: re-rendering keeps showing
  * `fallback` without retrying, and `reset` starts one new attempt. An application with its own boundary retries by
  * awaiting `glyph.init()` itself before remounting the subtree.
+ *
+ * `reset` starts no font load itself. A {@link GlyphProvider} inside the boundary declares its `fontFaces` again when it
+ * remounts, which loads them again; any other failed font needs the application's `font.load()`, or the hook's `clear`,
+ * before `reset`.
  */
 export class GlyphErrorBoundary extends Component<
   GlyphErrorBoundaryProps,

@@ -13,8 +13,10 @@ Before, a failed `glyph.init()` that a `Text` or `GlyphProvider` started had no 
 keeps its rejected promise, so a remount threw the same error until the application's own `glyph.init()` succeeded, and
 `GlyphProvider`'s `errorFallback` passes on every error that is not a `GlyphFontError`. The boundary catches every error
 below it, and `reset` forgets a failed default-handle promise before it mounts the children again, so that mount starts
-one new attempt. Re-rendering still starts none. `reset` restarts nothing else: a FontFace whose load failed is handled
-as before. The normal startup path is unchanged.
+one new attempt. Re-rendering still starts none. `reset` starts no font load itself. A
+`GlyphProvider` inside the boundary declares its `fontFaces` again when it remounts, so those load again; a FontFace the
+application owns, a provider outside the boundary and a font hook keep their failure until `font.load()` or the hook's
+`clear`. `/react` differs for a FontFace: its `Text` starts a new load on each render while the face is not loaded. The normal startup path is unchanged.
 
 The class is a copy of `/react`'s, not an import, because `/react` imports React Three Fiber and Three, which this entry
 must not load. The [glyph](../packages/glyph.md) concept, README and 0.2.0 changelog entry name it.

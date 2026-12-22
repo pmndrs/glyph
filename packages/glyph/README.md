@@ -109,7 +109,7 @@ undo stay with your application.
   TypeGPU. PixiJS 3D reports it as an uncaught error (the window's `error` event) and keeps rendering, because a throw
   would end PixiJS's ticker; an explicit `glyph.shape()` throws it to its caller. The failed text draws nothing until
   its input changes.
-- In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react`. In Vue, use `onErrorCaptured`.
+- In React, wrap text in `GlyphErrorBoundary` from `@pmndrs/glyph/react` (`@pmndrs/glyph/pixi3d/react` for `@pixi/react`). In Vue, use `onErrorCaptured`.
 
 ```ts
 import { GlyphInputError } from '@pmndrs/glyph';

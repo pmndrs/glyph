@@ -18,6 +18,7 @@ export const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const defaultHandleName = '@pmndrs/glyph/pixi3d/react:default';
 let defaultHandleValue: Pixi3DHandle | undefined;
 let defaultHandlePromise: Promise<Pixi3DHandle> | undefined;
+/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
 let failedDefaultHandle: Promise<Pixi3DHandle> | undefined;
 let defaultHandleReady:
   | (Promise<Pixi3DHandle> & { readonly status: 'fulfilled'; readonly value: Pixi3DHandle })
