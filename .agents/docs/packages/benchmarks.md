@@ -1177,7 +1177,8 @@ The [benchmark plan](../planning/benchmark-plan.md) owns target admission, corre
 [^slug-outline-research]: The planning concept keeps rejected outline evidence separate from the current benchmark capability contract.
 
 The workflow index also discovers `apps/typegpu-hello-world/scripts`, exposing `typegpu:dev` and `typegpu:live-check`,
-and the four feature tours' `apps/{typegpu,pixi3d,r3f,tres}-feature-tour/scripts`, exposing `<name>:tour:dev` and
+`apps/pixi3d-hello-world/scripts` and `apps/pixi3d-react-hello-world/scripts`, exposing `pixi3d:hello:*` and
+`pixi3d:react-hello:*`, and the four feature tours' `apps/{typegpu,pixi3d,r3f,tres}-feature-tour/scripts`, exposing `<name>:tour:dev` and
 `<name>:tour:live-check` for each; it further indexes `.agents/scripts`, the Open Knowledge Format skill's scripts,
 `.githooks`, `benches/vitexec` and `packages/glyph/scripts`.
 
