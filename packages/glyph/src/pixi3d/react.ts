@@ -33,7 +33,13 @@ import { declareProviderFontFaces, sameProviderFontFaceTable } from '../internal
 import { GlyphFontError } from '../loader.js';
 
 import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
-import { GlyphContext, defaultHandle, emptyFontFaces, type GlyphReactContext } from './react/context.js';
+import {
+  GlyphContext,
+  defaultHandle,
+  emptyFontFaces,
+  forgetFailedDefaultHandle,
+  type GlyphReactContext,
+} from './react/context.js';
 import type {
   Pixi3DFontInput,
   Pixi3DFontRasterOf,
@@ -231,6 +237,54 @@ class GlyphFontErrorBoundary extends Component<GlyphFontErrorBoundaryProps, { re
     if (error === undefined) return this.props.children;
     if (!(error instanceof GlyphFontError)) throw error;
     return typeof this.props.fallback === 'function' ? this.props.fallback(error, this.#dismiss) : this.props.fallback;
+  }
+}
+
+export interface GlyphErrorBoundaryProps {
+  /** What to render instead of the failed subtree: PixiJS elements, or `null`. `reset` mounts the children again. */
+  readonly fallback: ReactNode | ((error: unknown, reset: () => void) => ReactNode);
+  readonly onError?: (error: unknown) => void;
+  readonly children?: ReactNode;
+}
+
+/**
+ * An error boundary to place inside `<Application>`, around {@link Text}. It catches every error of the subtree it
+ * wraps, such as a refused prop, a failed font load or a failed `glyph.init()`, and renders `fallback` in its place.
+ *
+ * A failed `glyph.init()` that a text or provider started itself lands here once: re-rendering keeps showing
+ * `fallback` without retrying, and `reset` starts one new attempt. An application with its own boundary retries by
+ * awaiting `glyph.init()` itself before remounting the subtree.
+ *
+ * `reset` starts no font load itself. A {@link GlyphProvider} inside the boundary declares its `fontFaces` again when it
+ * remounts, which loads them again; any other failed font needs the application's `font.load()`, or the hook's `clear`,
+ * before `reset`.
+ */
+export class GlyphErrorBoundary extends Component<
+  GlyphErrorBoundaryProps,
+  { readonly failure: { error: unknown } | undefined }
+> {
+  override state: { readonly failure: { error: unknown } | undefined } = { failure: undefined };
+
+  readonly #reset = (): void => {
+    // A failed Glyph initialization is retried by the remount this reset starts, once.
+    forgetFailedDefaultHandle();
+    this.setState({ failure: undefined });
+  };
+
+  static getDerivedStateFromError(error: unknown): { readonly failure: { error: unknown } } {
+    return { failure: { error } };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.onError?.(error);
+  }
+
+  override render(): ReactNode {
+    const { failure } = this.state;
+    if (failure === undefined) return this.props.children;
+    return typeof this.props.fallback === 'function'
+      ? this.props.fallback(failure.error, this.#reset)
+      : this.props.fallback;
   }
 }
 

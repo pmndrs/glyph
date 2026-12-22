@@ -710,9 +710,9 @@ that bridge does not create another runtime or an alternate renderer integration
 Glyph initialization shares one attempt: concurrent `glyph.init()` calls receive the same promise, and once it fulfills
 every later call does too. An attempt that rejects is forgotten (#320), so the next explicit call starts a new one with
 its own options; the rejected promise stays rejected and `initialized` stays false. Retries are only ever explicit, so an
-error path cannot loop allocating Wasm memories: the React and Vue default handles keep the rejected default-handle
+error path cannot loop allocating Wasm memories: the React, `@pixi/react` and Vue default handles keep the rejected default-handle
 promise, so components throw it (React, to the error boundary once) or report it once from a watcher (Vue, to
-`onErrorCaptured`) and re-renders start nothing. React's `GlyphErrorBoundary` `reset` forgets it, starting one new
+`onErrorCaptured`) and re-renders start nothing. `GlyphErrorBoundary`'s `reset`, in `/react` and `/pixi3d/react`, forgets it, starting one new
 attempt on remount; any application can instead await `glyph.init()` and remount, since a ready handle takes
 precedence over the rejected promise. `useFont.preload` and Vue's `preloadFont` follow the same rule.
 `GlyphFontErrorBoundary` (a provider's `errorFallback`) handles only `GlyphFontError`, so an initialization failure
@@ -3720,7 +3720,9 @@ root, so a change of root mounts a new holder and text. The text ends with the c
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
 caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
 load stays failed for that face. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
-inside the Application, whose children render in a root of their own.
+inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, a copy of `/react`'s:
+it catches every error below it, and its `reset` remounts the children and forgets a failed default-handle
+initialization, so the remount starts one new `glyph.init()`.
 
 The binding has no publication of its own: a commit that mounts, changes or destroys a text leaves its root dirty, and
 the entry's publication draws it by the next render, or at the end of the commit's task under a renderer that has no
@@ -3752,7 +3754,7 @@ lease lifecycle with `preload` and `clear`, and `Text` with each font kind; `tes
 each kind on `createText` and `update` beside a Three root, a mixed-format stack's fallback draw, and the errors; `tests/package/pixi3d-publication.test.mjs` covers end-of-task
 publication, the registered system on a WebGL and a WebGPU renderer's `prerender` runner, a clean render that does not
 shape, and the reported failure; `pixi3d-culling.test.mjs` covers the stated bounds per format, the material rule,
-`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph. `benchmark:pixi3d-parity` renders 32 scenes
+`boundsPadding` and `cullable`; `pixi3d-lighting.test.mjs` the winding of every quad and `receiveShadow`; `pixi3d-react-default-handle.test.mjs` starts from an uninitialised Glyph, and `pixi3d-react-init-retry.test.mjs` from a failing one that only `GlyphErrorBoundary`'s `reset` retries. `benchmark:pixi3d-parity` renders 32 scenes
 through this renderer on WebGPU and WebGL2, published by `app.render()` alone, and through Three on WebGPU and compares pixels at 8/255, with budgets for
 the intended differences above. The same workflow then runs checks the page judges without Three (`--checks`):
 `culling` moves the camera so texts cross every edge of the view, for eight scenes and for labels a caller's vertex

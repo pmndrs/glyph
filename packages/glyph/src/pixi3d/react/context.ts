@@ -18,6 +18,8 @@ export const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const defaultHandleName = '@pmndrs/glyph/pixi3d/react:default';
 let defaultHandleValue: Pixi3DHandle | undefined;
 let defaultHandlePromise: Promise<Pixi3DHandle> | undefined;
+/** The default-handle promise that rejected, kept so components keep throwing it until an explicit reset. */
+let failedDefaultHandle: Promise<Pixi3DHandle> | undefined;
 let defaultHandleReady:
   | (Promise<Pixi3DHandle> & { readonly status: 'fulfilled'; readonly value: Pixi3DHandle })
   | undefined;
@@ -35,7 +37,7 @@ export function initializedDefaultHandle(): Pixi3DHandle | undefined {
 
 /**
  * The default handle, after `glyph.init()`. A failed initialization keeps its promise, so every render rethrows it
- * until the application's own `glyph.init()` succeeds.
+ * until `forgetFailedDefaultHandle()` or the application's own successful `glyph.init()`.
  */
 export function defaultHandle(): Promise<Pixi3DHandle> {
   const ready = initializedDefaultHandle();
@@ -60,9 +62,19 @@ export function defaultHandle(): Promise<Pixi3DHandle> {
       if (defaultHandlePromise === pending)
         defaultHandleReady = Object.assign(pending, { status: 'fulfilled', value } as const);
     },
-    () => undefined,
+    () => {
+      if (defaultHandlePromise === pending) failedDefaultHandle = pending;
+    },
   );
   return pending;
+}
+
+/** Lets the next render start a new initialization attempt after the default handle's attempt failed. */
+export function forgetFailedDefaultHandle(): void {
+  if (failedDefaultHandle !== undefined && defaultHandlePromise === failedDefaultHandle) {
+    defaultHandlePromise = undefined;
+  }
+  failedDefaultHandle = undefined;
 }
 
 /** The root descendant texts and hooks draw through: the nearest provider's, else the default handle. */

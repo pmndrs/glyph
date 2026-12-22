@@ -13,6 +13,7 @@ import {
 } from '@pmndrs/glyph';
 import { Pixi3DConfig, Pixi3DTextMaterial, type Pixi3DText } from '@pmndrs/glyph/pixi3d';
 import {
+  GlyphErrorBoundary,
   GlyphProvider,
   Text,
   useBitmap,
@@ -73,6 +74,28 @@ function JsxTypeAssertions() {
       {/* @ts-expect-error The ref holds a text of the font's format. */}
       <Text font={body} ref={retained} />
     </GlyphProvider>
+  );
+}
+
+function ErrorBoundaryTypeAssertions() {
+  return (
+    <>
+      <GlyphErrorBoundary
+        onError={(error) => {
+          error satisfies unknown;
+        }}
+        fallback={(error, reset) => {
+          error satisfies unknown;
+          reset satisfies () => void;
+          return null;
+        }}
+      >
+        <Text font={body}>Guarded</Text>
+      </GlyphErrorBoundary>
+      <GlyphErrorBoundary fallback={null} />
+      {/* @ts-expect-error A boundary says what it shows in place of the failed subtree. */}
+      <GlyphErrorBoundary />
+    </>
   );
 }
 
@@ -159,5 +182,6 @@ const properties: Pixi3DReactTextProps<typeof title> = { font: title, children: 
 properties.font = title;
 
 void JsxTypeAssertions;
+void ErrorBoundaryTypeAssertions;
 void ProviderTypeAssertions;
 void HookTypeAssertions;
