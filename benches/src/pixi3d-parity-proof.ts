@@ -909,7 +909,7 @@ async function start(): Promise<Pixi3DParityProof> {
         const red = pure(reference, 0, box);
         const blue = pure(reference, 2, box);
         // The line-through under the glyphs, then the underline over them. Between the two decorations, one glyph
-        // mesh per atlas page the text draws from.
+        // mesh per font resource the text draws from.
         const under = meshes[0];
         const over = meshes.at(-1);
         over!.renderOrder = -1;

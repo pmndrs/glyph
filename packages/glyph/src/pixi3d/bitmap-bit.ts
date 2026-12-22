@@ -17,11 +17,14 @@ export const glyphBitmapBit: ShaderBit = {
     aGlyphUvOrigin: 'float32x2',
     aGlyphUvSize: 'float32x2',
     aGlyphColor: 'float32x4',
+    // x: the atlas page, a layer of the array texture.
+    aGlyphLayer: 'float32x2',
   },
   interStage: {
     vGlyphColor: 'vec4<f32>',
+    vGlyphLayer: 'f32',
   },
-  textures: ['glyphBitmapAtlas'],
+  textures: [{ name: 'glyphBitmapAtlas', type: 'texture_2d_array<f32>' }],
   gpu: {
     header: bitmapWgsl,
     vertex: {
@@ -31,11 +34,12 @@ export const glyphBitmapBit: ShaderBit = {
       end: `
   uv = glyphBitmapAtlasUv(input.aGlyphUvOrigin, input.aGlyphUvSize, input.aUV);
   output.vGlyphColor = input.aGlyphColor;
+  output.vGlyphLayer = input.aGlyphLayer.x;
 `,
     },
     fragment: {
       material: `
-  let glyphPaint = glyphBitmapPaintCoverageOpacity(sampleGlyphBitmapAtlas(input.vUV).r, input.vGlyphColor);
+  let glyphPaint = glyphBitmapPaintCoverageOpacity(sampleGlyphBitmapAtlas(input.vUV, i32(round(input.vGlyphLayer))).r, input.vGlyphColor);
   albedo = input.vGlyphColor.rgb;
   alpha = glyphPaint.y;
 `,
@@ -50,11 +54,12 @@ export const glyphBitmapBit: ShaderBit = {
       end: `
   uv = glyphBitmapAtlasUv(aGlyphUvOrigin, aGlyphUvSize, aUV);
   vGlyphColor = aGlyphColor;
+  vGlyphLayer = aGlyphLayer.x;
 `,
     },
     fragment: {
       material: `
-  vec2 glyphPaint = glyphBitmapPaintCoverageOpacity(sampleGlyphBitmapAtlas(vUV).r, vGlyphColor);
+  vec2 glyphPaint = glyphBitmapPaintCoverageOpacity(sampleGlyphBitmapAtlas(vUV, int(round(vGlyphLayer))).r, vGlyphColor);
   albedo = vGlyphColor.rgb;
   alpha = glyphPaint.y;
 `,

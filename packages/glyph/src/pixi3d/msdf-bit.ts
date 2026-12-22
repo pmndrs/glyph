@@ -26,6 +26,7 @@ export const glyphMsdfBit: ShaderBit = {
     vGlyphOutlineColor: 'vec4<f32>',
     vGlyphShadowColor: 'vec4<f32>',
     vGlyphOutlineWidth: 'f32',
+    vGlyphLayer: 'f32',
   },
   bindings: {
     material: {
@@ -34,7 +35,7 @@ export const glyphMsdfBit: ShaderBit = {
       uGlyphEffectScale: 'vec3<f32>',
     },
   },
-  textures: ['glyphMsdfAtlas'],
+  textures: [{ name: 'glyphMsdfAtlas', type: 'texture_2d_array<f32>' }],
   gpu: {
     header: msdfWgsl,
     vertex: {
@@ -49,6 +50,7 @@ export const glyphMsdfBit: ShaderBit = {
   output.vGlyphOutlineColor = glyphDecorationPaint(vec2<u32>(input.aGlyphEffectColor.x, 0u));
   output.vGlyphShadowColor = glyphDecorationPaint(vec2<u32>(input.aGlyphEffectColor.y, 0u));
   output.vGlyphOutlineWidth = input.aGlyphPage.z * material.uGlyphEffectScale.z;
+  output.vGlyphLayer = input.aGlyphPage.w;
 `,
     },
     fragment: {
@@ -65,8 +67,8 @@ export const glyphMsdfBit: ShaderBit = {
     input.vGlyphUvBounds,
     material.uGlyphAtlasSize,
     material.uGlyphPixelRange,
-    sampleGlyphMsdfAtlas(glyphCoordinates.xy),
-    sampleGlyphMsdfAtlas(glyphCoordinates.zw),
+    sampleGlyphMsdfAtlas(glyphCoordinates.xy, i32(round(input.vGlyphLayer))),
+    sampleGlyphMsdfAtlas(glyphCoordinates.zw, i32(round(input.vGlyphLayer))),
     input.vGlyphFillColor,
     input.vGlyphOutlineColor,
     input.vGlyphOutlineWidth,
@@ -91,6 +93,7 @@ export const glyphMsdfBit: ShaderBit = {
   vGlyphOutlineColor = glyphDecorationPaint(uvec2(aGlyphEffectColor.x, 0u));
   vGlyphShadowColor = glyphDecorationPaint(uvec2(aGlyphEffectColor.y, 0u));
   vGlyphOutlineWidth = aGlyphPage.z * material.uGlyphEffectScale.z;
+  vGlyphLayer = aGlyphPage.w;
 `,
     },
     fragment: {
@@ -109,8 +112,8 @@ export const glyphMsdfBit: ShaderBit = {
     vGlyphUvBounds,
     material.uGlyphAtlasSize,
     material.uGlyphPixelRange,
-    sampleGlyphMsdfAtlas(glyphCoordinates.xy),
-    sampleGlyphMsdfAtlas(glyphCoordinates.zw),
+    sampleGlyphMsdfAtlas(glyphCoordinates.xy, int(round(vGlyphLayer))),
+    sampleGlyphMsdfAtlas(glyphCoordinates.zw, int(round(vGlyphLayer))),
     vGlyphFillColor,
     vGlyphOutlineColor,
     vGlyphOutlineWidth,

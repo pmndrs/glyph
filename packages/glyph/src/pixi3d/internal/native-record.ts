@@ -18,6 +18,7 @@ const glyphAttributes = {
   aGlyphUvOrigin: 'float32x2',
   aGlyphUvSize: 'float32x2',
   aGlyphColor: 'float32x4',
+  aGlyphLayer: 'float32x2',
   aGlyphRect: 'float32x4',
   aGlyphUvRect: 'float32x4',
   aGlyphUvBounds: 'float32x4',
