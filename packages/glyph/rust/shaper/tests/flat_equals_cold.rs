@@ -181,6 +181,49 @@ const ARABIC: &[&str] = &[
     "\n",
 ];
 
+/// Fonts that kern through a legacy `kern` table alone.
+const KERN_TABLE: &[Case] = &[
+    Case {
+        fonts: &["kern-only"],
+        // Text the table can kern flags the whole run; digits alone may not.
+        pieces: &[
+            "AVATAR ",
+            "To",
+            "Ty",
+            "P.",
+            "L'",
+            "11",
+            "1 7",
+            "()",
+            " ",
+            "  ",
+            "the ",
+            "office",
+            "A\u{301}V",
+            "\n",
+        ],
+    },
+    Case {
+        fonts: &["kern-only-synth"],
+        pieces: &[
+            "AVATAR ",
+            "To",
+            "Ty",
+            "P.",
+            "L'",
+            "11",
+            "1 7",
+            "()",
+            " ",
+            "  ",
+            "the ",
+            "office",
+            "A\u{301}V",
+            "\n",
+        ],
+    },
+];
+
 const CASES: &[Case] = &[
     Case {
         fonts: &["amiri"],
@@ -1023,6 +1066,13 @@ fn seeded_edits_equal_a_cold_layout() {
 #[test]
 fn seeded_styled_edits_equal_a_cold_layout() {
     edits_equal_a_cold_layout(CASES, true, 0);
+}
+
+/// The same where kerning comes from a legacy `kern` table.
+#[test]
+fn seeded_kern_table_edits_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(KERN_TABLE, false, 0);
+    edits_equal_a_cold_layout(KERN_TABLE, true, 0);
 }
 
 /// Text that needs several fonts, whose glyphs read several resources through two programs.

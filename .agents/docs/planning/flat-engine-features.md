@@ -41,8 +41,8 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 | Stable glyph ids                                                                                     | all seeded tests: a retained engine takes the same edits, and which ids each glyph and cluster kept are compared after every step; `a_letter_keeps_its_id_when_it_gains_a_mark` | done                                                                     |
 | Publication                                                                                          |                                                                                                                                                                                 | not started; the layout index and the cluster throw `Unsupported::Field` |
 
-Three of the fallback cases use fonts from the fetched adversarial set. They run when
-`GLYPH_ADVERSARIAL_FONTS` names it, and otherwise print that they were skipped.
+Three of the fallback cases, and both cases for a legacy `kern` table, use fonts from the fetched adversarial set. They
+run when `GLYPH_ADVERSARIAL_FONTS` names it, and otherwise print that they were skipped.
 
 ## Not yet exercised
 
