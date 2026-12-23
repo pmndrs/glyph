@@ -14,6 +14,8 @@ import { createFontDeliveryMetrics, loadSourceFont, measuredRuntimeFontBake } fr
 const search = new URLSearchParams(location.search);
 const SIZES = (search.get('sizes') ?? '32,96').split(',').map(Number);
 const GLYPHS = Number(search.get('glyphs') ?? 400);
+/** Code points in hexadecimal, to look at a few glyphs alone. */
+const POINTS = search.get('points')?.split(',');
 const PAGE = 960;
 /** The reference is drawn this much larger and averaged. */
 const FINER = 8;
@@ -48,6 +50,7 @@ try {
   const readable = read.characters.filter(([character, id]) => {
     // The browser draws nothing for a control character.
     if (character < 0x20) return false;
+    if (POINTS !== undefined && !POINTS.includes(character.toString(16))) return false;
     try {
       return read.glyph(id) !== undefined;
     } catch (error) {

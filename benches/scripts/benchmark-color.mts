@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion|emoji|real|axis, --font=<path of a flat color font, for code, emoji and real>, --renderer=three|typegpu|pixi3d for text, emoji and real, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
+/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion|emoji|real|axis, --font=<path of a flat color font, for code, emoji and real>, --points=<hexadecimal code points, for real>, --renderer=three|typegpu|pixi3d for text, emoji and real, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -51,7 +51,7 @@ try {
       const font = option('font');
       if (font !== undefined) query.set('font', '1');
       if (font !== undefined) await page.route('**/local-font', (route) => route.fulfill({ path: font }));
-      for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs', 'shaders', 'renderer'])
+      for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs', 'points', 'shaders', 'renderer'])
         if (option(name) !== undefined) query.set(name, option(name)!);
       await page.goto(`http://127.0.0.1:${address.port}/color-${option('page') ?? 'cost'}.html?${query}`);
       const finished = page.waitForFunction(() => (window as { colorCost?: unknown }).colorCost, undefined, {
