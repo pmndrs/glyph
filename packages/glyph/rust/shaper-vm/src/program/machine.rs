@@ -1,5 +1,6 @@
 //! Runs a plan's operations over a run.
 
+use super::design::round;
 use super::load::{Entry, Op, Program, ABSENT};
 use super::marks;
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
@@ -102,9 +103,9 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
     let advance = |c: char| {
         let glyph = program.glyph_of(c as u32)? as usize & 0xFFFF;
         Some(if horizontal {
-            program.advances[glyph] as i32
+            program.advances[glyph]
         } else {
-            -(program.vertical[glyph].0 as i32)
+            -program.heights[glyph]
         })
     };
     for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
@@ -943,16 +944,17 @@ impl Machine<'_> {
         if value == 0 {
             return false;
         }
-        let [x, y, x_advance, y_advance] = self.program.values[value];
+        let value = &self.program.values[value];
+        let [x, y, x_advance, y_advance] = value.sides;
         let position = &mut self.run.positions[at];
         position.x_offset += x;
         position.y_offset += y;
         if self.horizontal {
             position.x_advance += x_advance;
-            x | y | x_advance != 0
+            value.says[0]
         } else {
             position.y_advance -= y_advance;
-            x | y | y_advance != 0
+            value.says[1]
         }
     }
 
@@ -1076,7 +1078,10 @@ impl Machine<'_> {
                 continue;
             }
             self.run.unsafe_to_break(last, at + 1);
-            let [(entry_x, entry_y), (exit_x, exit_y)] = [entry, exit].map(split);
+            let [(entry_x, entry_y), (exit_x, exit_y)] = [entry, exit].map(|point| {
+                let [x, y] = self.program.points[point as usize].map(round);
+                (x, y)
+            });
             let backward = self.run.backward;
             let positions = &mut self.run.positions;
             let [mut a, mut b] = [last, at].map(|i| positions[i]);
@@ -1272,11 +1277,12 @@ impl Machine<'_> {
             if class >= classes || anchors[row + class] == ABSENT {
                 continue;
             }
-            let [point, anchor] = [points[mark], anchors[row + class]].map(split);
+            let [point, anchor] =
+                [points[mark], anchors[row + class]].map(|p| self.program.points[p as usize]);
             self.run.unsafe_to_break(base, at + 1);
             let position = &mut self.run.positions[at];
-            position.x_offset = anchor.0 - point.0;
-            position.y_offset = anchor.1 - point.1;
+            position.x_offset = round(anchor[0] - point[0]);
+            position.y_offset = round(anchor[1] - point[1]);
             position.link = (base as i32 - at as i32) * 2;
             self.run.attached = true;
             self.run.seek(self.run.write + 1);
@@ -1318,7 +1324,7 @@ impl Machine<'_> {
             let other = self.run.glyphs[second].id & 0xFFFF;
             let entry = self.entry(op, glyph.id & 0xFFFF);
             let value = entry.and_then(|entry| self.pair_value(entry, other));
-            let kern = value.map_or(0, |value| self.program.values[value as usize][0]);
+            let kern = value.map_or(0, |value| self.program.values[value as usize].sides[0]);
             if kern != 0 {
                 if crosses {
                     self.cross(second, kern);
@@ -1435,11 +1441,6 @@ impl Machine<'_> {
             self.space(at, value, value);
         }
     }
-}
-
-/// The coordinates packed in a point.
-fn split(point: u32) -> (i32, i32) {
-    (point as i16 as i32, point as i32 >> 16)
 }
 
 /// The number of the ligature a glyph is, or is on; zero for none.

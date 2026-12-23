@@ -12,6 +12,7 @@
 
 use core::ops::Range;
 
+mod design;
 mod load;
 mod machine;
 mod marks;
@@ -22,6 +23,7 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
+pub use design::Axis;
 pub use load::{fingerprint, Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
@@ -41,6 +43,8 @@ pub enum Error {
     Malformed,
     /// A step went on for longer than any that ends.
     Endless,
+    /// The plan was made for a position where other features apply.
+    Moved,
 }
 
 impl core::fmt::Display for Error {
@@ -50,6 +54,7 @@ impl core::fmt::Display for Error {
             Self::Library => "the font program was compiled for another library",
             Self::Malformed => "the font program is malformed",
             Self::Endless => "a step of the font program does not end",
+            Self::Moved => "the plan was made for another position of the font",
         })
     }
 }
@@ -89,6 +94,9 @@ pub struct Lanes<'a> {
 /// Panics when the text does not have a range for each feature the plan wants one for.
 pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) -> Result<(), Error> {
     assert!(text.ranges.len() == plan.ranged.len());
+    if !plan.serves(program) {
+        return Err(Error::Moved);
+    }
     run.start(text);
     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
         text::load(program, plan, text, run)?;

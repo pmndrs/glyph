@@ -143,7 +143,7 @@ impl<'a> Deltas<'a> {
         out.map(&rows)
     }
 
-    /// `axes d, regions n, regions d, rows d`: axes are `n (tag d, min d, default d, max d,
+    /// `axes d, regions n, regions d, rows d, rows n`: axes are `n (tag d, min d, default d, max d,
     /// segments d, delta row)…`, segments `n (from, to)…`, regions and rows offsets `d…`. A region
     /// is `n (axis, start, peak, end)…` and a row `n (region, delta)…`, deltas being `d` when `n`
     /// has `ROW_WIDE`.
@@ -151,7 +151,10 @@ impl<'a> Deltas<'a> {
         let Ok(fvar) = font.fvar() else {
             return Ok(0);
         };
-        let axes = fvar.axes().or_refuse("an unreadable fvar table")?;
+        // The reference shapes a font whose axes it cannot read as one without any.
+        let Ok(axes) = fvar.axes() else {
+            return Ok(0);
+        };
         let avar = font.avar().ok();
         let mut words = vec![axes.len() as u16];
         for (i, axis) in axes.iter().enumerate() {
@@ -200,6 +203,7 @@ impl<'a> Deltas<'a> {
             let offsets: Vec<u32> = pool.items.iter().map(|i| out.blob(i.clone())).collect();
             push_d(&mut section, out.offsets(&offsets));
         }
+        section.push(self.rows.items.len() as u16);
         Ok(out.blob(section))
     }
 }
@@ -215,7 +219,7 @@ fn delta_index(mapping: Option<&DeltaSetIndexMap>, item: u32) -> Option<DeltaSet
 }
 
 /// Leaves out the repeated caps at -1 and 1 that the segment lookup skips.
-fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
+pub(super) fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
     const ONE: i16 = 0x4000;
     if let [[from, to], next, ..] = pairs {
         if [*from, *to, next[0]] == [-ONE; 3] {

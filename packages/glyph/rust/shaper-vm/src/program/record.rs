@@ -526,19 +526,17 @@ impl Run {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
             let glyph = glyph.glyph() as usize;
-            let advance = program.advances[glyph] as i32;
+            let advance = program.advances[glyph];
             if horizontal {
                 return Position {
                     x_advance: advance,
                     ..Position::default()
                 };
             }
-            let (height, origin) = program.vertical[glyph];
-            let (height, origin) = (height as i32, origin as i32);
             Position {
-                y_advance: -height,
+                y_advance: -program.heights[glyph],
                 x_offset: -(advance / 2),
-                y_offset: -origin,
+                y_offset: -program.origins[glyph],
                 ..Position::default()
             }
         }));

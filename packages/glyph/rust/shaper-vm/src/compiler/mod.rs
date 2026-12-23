@@ -75,6 +75,11 @@ pub fn compile(font: &FontRef, options: Options) -> Result<Vec<u16>> {
 
 /// Compiles one font face and reports how many words each step added.
 pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>, Sizes)> {
+    front(font, options, true)
+}
+
+/// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
+fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u16>, Sizes)> {
     let mut out = Out::new();
     let mut sizes = Sizes::new();
     let mut sections = [0; SECTION_COUNT];
@@ -131,12 +136,14 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     if options.extents {
         sections[S_EXTENTS] = metrics.extents(&mut out);
     }
-    if options.vertical {
+    if options.vertical && with_metrics {
         sections[S_VERTICAL] = metrics.vertical(&mut out)?;
     }
     measure(&out, "extents and vertical");
     if options.variations {
-        sections[S_HVAR] = deltas.advances(&mut out, font, metrics.num_glyphs)?;
+        if with_metrics {
+            sections[S_HVAR] = deltas.advances(&mut out, font, metrics.num_glyphs)?;
+        }
         sections[S_VAR] = deltas.write(&mut out, font)?;
     }
     measure(&out, "variations");

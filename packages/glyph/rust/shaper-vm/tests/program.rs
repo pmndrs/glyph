@@ -31,21 +31,6 @@ fn assert_few_stale(cases: usize, refused: &Refused) {
     assert!(stale <= cases / 1000 + 1, "{stale} stale of {cases}");
 }
 
-fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
-    const WANT_CONCAT: u32 = 0x40;
-    let is = (expected.kern_flagged, actual.kern_flagged) == (Some(true), Some(false));
-    if is {
-        actual.kern_flagged = Some(true);
-        if flags & WANT_CONCAT != 0 {
-            // It kerns too, and marks beyond pairs where it passes over marks.
-            for (actual, expected) in actual.glyphs.iter_mut().zip(&expected.glyphs) {
-                actual.flags |= 2 | expected.flags & 4;
-            }
-        }
-    }
-    is
-}
-
 fn fuzz_program(
     data: &[u8],
     seed: u64,
@@ -233,31 +218,6 @@ fn amiri() {
         panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
     }
     assert_few_stale(tally.cases, &refused);
-}
-
-/// A font with some tables replaced, or removed when there is nothing to put in their place.
-fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {
-    let records = font.table_directory().table_records();
-    let mut tables: BTreeMap<[u8; 4], &[u8]> = records
-        .iter()
-        .filter_map(|r| Some((r.tag().to_be_bytes(), font.table_data(r.tag())?.as_bytes())))
-        .collect();
-    tables.extend(changes.iter().copied());
-    tables.retain(|_, data| !data.is_empty());
-    let mut head = 0x0001_0000u32.to_be_bytes().to_vec();
-    head.extend((tables.len() as u16).to_be_bytes());
-    head.extend([0; 6]);
-    let (mut body, start) = (Vec::new(), 12 + tables.len() * 16);
-    for (tag, data) in tables {
-        head.extend(tag);
-        for number in [0, start + body.len(), data.len()] {
-            head.extend((number as u32).to_be_bytes());
-        }
-        body.extend(data);
-        body.resize(body.len().next_multiple_of(4), 0);
-    }
-    head.extend(body);
-    head
 }
 
 fn big_endian(words: &[u16]) -> Vec<u8> {

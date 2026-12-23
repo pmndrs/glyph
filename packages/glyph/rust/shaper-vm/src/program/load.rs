@@ -1,9 +1,11 @@
 //! Unpacks a program into the tables the machine indexes.
 
+use super::design::{lane, Design, Numbers, Value};
 use super::script::{self, Automaton};
 use super::unicode::Unicode;
 use super::wire::*;
 use super::Error;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -159,7 +161,7 @@ pub(super) struct Style {
     /// Steps, by their place and one more: before normalization, once marks are in order, and once
     /// glyphs have their masks.
     pub steps: [u32; 3],
-    /// Tables, one more than their place: what characters start with that Unicode does not split
+    /// Shared, one more than their place: what characters start with that Unicode does not split
     /// so, or zero for those left whole, and what pairs compose to.
     pub splits: u32,
     pub joins_pairs: u32,
@@ -182,6 +184,8 @@ pub(super) struct System {
     pub features: Vec<u32>,
     /// Operations with the features that switch them on. One without any is a step of the script.
     pub ops: Vec<(u32, Vec<u32>)>,
+    /// The systems that stand in for it in each case of the font's design, if any do.
+    pub others: Vec<u32>,
     /// Glyphs, as sets, that features would replace whatever is around them.
     pub tests: Vec<(u32, Vec<u32>)>,
 }
@@ -206,13 +210,45 @@ pub struct Facts {
     pub height_fallbacks: u8,
 }
 
-/// A loaded font.
+/// A loaded font at one place of its design. A clone shares all that does not depend on the place.
+#[derive(Clone)]
 pub struct Program {
+    pub(super) shared: Arc<Shared>,
+    /// Normalized, 2.14 for each axis; empty at the default position.
+    pub(super) position: Vec<i16>,
+    /// For substitution and positioning, the case of the design that holds, one more than its
+    /// place, or zero.
+    pub(super) cases: [u32; 2],
+    pub(super) advances: Vec<i32>,
+    pub(super) heights: Vec<i32>,
+    /// How far above the line the vertical origin of each glyph is.
+    pub(super) origins: Vec<i32>,
+    /// Metrics of lines, as `Facts` lists them.
+    pub(super) facts: Vec<i32>,
+    pub(super) carets: Vec<i32>,
+    pub(super) values: Vec<Value>,
+    /// Attachment points, the first standing for none.
+    pub(super) points: Vec<[f32; 2]>,
+}
+
+impl core::ops::Deref for Program {
+    type Target = Shared;
+    #[inline(always)]
+    fn deref(&self) -> &Shared {
+        &self.shared
+    }
+}
+
+/// What a font is wherever it is in its design.
+pub struct Shared {
     pub(super) unicode: Unicode,
-    facts: Facts,
+    units_per_em: u16,
+    height_fallbacks: u8,
     /// Ligatures with carets, and where those of each end.
     caret_glyphs: Vec<(u32, u32)>,
-    carets: Vec<u32>,
+    /// Those of the default position, for fonts that can leave it.
+    pub(super) numbers: Numbers,
+    pub(super) design: Design,
     pub(super) upem: i32,
     /// Classes of glyphs that are what their character makes them, or all there are.
     pub(super) classes: usize,
@@ -220,9 +256,6 @@ pub struct Program {
     pub(super) kinds: usize,
     /// The packed glyph (see `Glyph::id`) of each glyph number.
     pub(super) glyphs: Vec<u32>,
-    pub(super) advances: Vec<u32>,
-    /// Vertical advance and origin.
-    pub(super) vertical: Vec<(u32, u32)>,
     /// Boxes of glyphs as `[left, top, width, height]`, for fonts whose marks are placed by
     /// them. Heights are negative.
     pub(super) extents: Vec<[i32; 4]>,
@@ -248,7 +281,6 @@ pub struct Program {
     pub(super) cells: Vec<u16>,
     pub(super) entries: Vec<Entry>,
     pub(super) seconds: Vec<(u16, u16)>,
-    pub(super) values: Vec<[i32; 4]>,
     /// What `PAIR_BOTH` says instead of a value: one for each glyph, the second doubled and one
     /// more when it moves past that glyph.
     pub(super) both: Vec<(u32, u32)>,
@@ -281,49 +313,122 @@ impl Program {
         if r.num() != fingerprint(library) {
             return Err(Error::Library);
         }
-        let mut program = Self::font(r).ok_or(Error::Malformed)?;
+        let mut shared = Shared::font(r).ok_or(Error::Malformed)?;
         let r = &mut Reader {
             bytes: library,
             short: false,
         };
-        program.library(r).ok_or(Error::Malformed)?;
-        Ok(program)
+        shared.library(r).ok_or(Error::Malformed)?;
+        let numbers = if shared.design.is_fixed() {
+            core::mem::take(&mut shared.numbers)
+        } else {
+            shared.numbers.clone()
+        };
+        let Numbers {
+            lanes: [advances, heights, origins, facts, carets],
+            values,
+            points,
+        } = numbers;
+        Ok(Self {
+            shared: Arc::new(shared),
+            position: Vec::new(),
+            cases: [0; 2],
+            advances,
+            heights,
+            origins,
+            facts,
+            carets,
+            values,
+            points,
+        })
     }
 
+    pub fn facts(&self) -> Facts {
+        let at = |i: usize| self.facts[i];
+        Facts {
+            units_per_em: self.units_per_em,
+            ascender: at(0) as i16,
+            descender: at(1) as i16,
+            line_gap: at(2) as i16,
+            cap_height: at(3) as u16,
+            x_height: at(4) as u16,
+            height_fallbacks: self.height_fallbacks,
+        }
+    }
+
+    pub fn glyph_count(&self) -> usize {
+        self.glyphs.len()
+    }
+
+    /// Advance, height, and how far the vertical origin is above the line. The last two are zero
+    /// for a font compiled without them.
+    pub fn metrics(&self, glyph: u16) -> Option<[i32; 3]> {
+        let glyph = glyph as usize;
+        let down = |lane: &[i32]| lane.get(glyph).copied().unwrap_or(0);
+        let advance = *self.advances.get(glyph)?;
+        Some([advance, down(&self.heights), down(&self.origins)])
+    }
+
+    /// Where the font puts carets inside a ligature, ascending from its origin and signed. Empty
+    /// for other glyphs, and where the font does not say.
+    pub fn ligature_carets(&self, glyph: u16) -> impl ExactSizeIterator<Item = i32> + '_ {
+        let at = self
+            .caret_glyphs
+            .binary_search_by_key(&(glyph as u32), |c| c.0);
+        let range = at.map_or(0..0, |at| {
+            let start = at
+                .checked_sub(1)
+                .map_or(0, |before| self.caret_glyphs[before].1);
+            start as usize..self.caret_glyphs[at].1 as usize
+        });
+        let carets = self.carets.get(range).unwrap_or_default();
+        carets.iter().copied()
+    }
+
+    /// Whether vertical runs can be positioned.
+    pub fn has_vertical_metrics(&self) -> bool {
+        !self.heights.is_empty()
+    }
+
+    /// The box of a glyph, where it is known: away from the default position only those of glyphs
+    /// without an outline are.
+    pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
+        let found = self.extents[glyph as usize];
+        let is_known = self.position.is_empty() || found == [0; 4];
+        (found != NO_BOX && is_known).then_some(found)
+    }
+}
+
+impl Shared {
     fn font(r: &mut Reader) -> Option<Self> {
         let count = r.count();
         let classes = r.count();
         let kinds = r.num() as usize;
         let glyphs = (0..count).map(|g| g as u32 | r.num() << 16).collect();
-        let facts = Facts {
-            units_per_em: r.num() as u16,
-            ascender: r.signed() as i16,
-            descender: r.signed() as i16,
-            line_gap: r.signed() as i16,
-            cap_height: r.num() as u16,
-            x_height: r.num() as u16,
-            height_fallbacks: r.num() as u8,
-        };
+        let [units_per_em, height_fallbacks] = [0; 2].map(|_| r.num());
         let n = r.count();
         let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
-        let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
-        let advances = r.deltas(count);
-        let mut vertical = Vec::new();
-        if r.num() != 0 {
-            let heights = r.deltas(count);
-            vertical = heights.into_iter().zip(r.deltas(count)).collect();
+        let carets = caret_glyphs.last().map_or(0, |last| last.1 as usize);
+        let down = if r.num() != 0 { count } else { 0 };
+        // The first point stands for none.
+        let mut numbers = Numbers {
+            points: vec![[0.0; 2]],
+            ..Numbers::default()
+        };
+        for (to, n) in numbers.lanes.iter_mut().zip([count, down, down, 5, carets]) {
+            *to = lane(r.deltas(n));
         }
         let mut program = Self {
             unicode: Unicode::new(),
-            facts,
+            units_per_em: units_per_em as u16,
+            height_fallbacks: height_fallbacks as u8,
             caret_glyphs,
-            carets,
-            upem: facts.units_per_em as i32,
+            numbers,
+            design: Design::default(),
+            upem: units_per_em as i32,
             classes,
             kinds,
             glyphs,
-            advances,
-            vertical,
             extents: extents(r),
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
@@ -340,7 +445,6 @@ impl Program {
             cells: Vec::new(),
             entries: Vec::new(),
             seconds: Vec::new(),
-            values: Vec::new(),
             both: Vec::new(),
             ops: Vec::new(),
             code: Vec::new(),
@@ -410,32 +514,23 @@ impl Program {
             .collect();
         program.kern_table = r.num();
         program.languages(r);
+        let systems = program.systems.len();
+        let mut others = program.systems.iter().flat_map(|system| &system.others);
+        if others.any(|other| *other as usize >= systems) {
+            return None;
+        }
+        let last = program.features.len() * 3;
+        let mut whens = program
+            .systems
+            .iter()
+            .flat_map(|s| &s.ops)
+            .flat_map(|op| &op.1);
+        if whens.any(|when| *when as usize > last) {
+            return None;
+        }
+        program.design = Design::read(r, &program.numbers)?;
         program.settle_characters();
         (!r.short && r.bytes.is_empty()).then_some(program)
-    }
-
-    pub fn facts(&self) -> Facts {
-        self.facts
-    }
-
-    pub fn glyph_count(&self) -> usize {
-        self.glyphs.len()
-    }
-
-    /// Where the font puts carets inside a ligature, ascending from its origin and signed. Empty
-    /// for other glyphs, and where the font does not say.
-    pub fn ligature_carets(&self, glyph: u16) -> impl ExactSizeIterator<Item = i32> + '_ {
-        let at = self
-            .caret_glyphs
-            .binary_search_by_key(&(glyph as u32), |c| c.0);
-        let range = at.map_or(0..0, |at| {
-            let start = at
-                .checked_sub(1)
-                .map_or(0, |before| self.caret_glyphs[before].1);
-            start as usize..self.caret_glyphs[at].1 as usize
-        });
-        let carets = self.carets.get(range).unwrap_or_default();
-        carets.iter().map(|caret| *caret as i32)
     }
 
     fn map(&mut self, c: u32, glyph: u32) {
@@ -516,12 +611,13 @@ impl Program {
         self.seconds
             .iter_mut()
             .for_each(|second| second.1 = r.num() as u16);
-        self.values = vec![[0; 4]; r.count()];
+        let mut values = vec![[0; 4]; r.count()];
         for side in 0..4 {
-            self.values
+            values
                 .iter_mut()
                 .for_each(|value| value[side] = r.signed() as i16 as i32);
         }
+        self.numbers.values = values.into_iter().map(Value::new).collect();
         let n = r.count();
         self.both = r.all(n).into_iter().zip(r.all(n)).collect();
     }
@@ -628,8 +724,8 @@ impl Program {
                         let n = r.count();
                         code.push(n as u32);
                         r.column(n, Shape::Ascending, code);
-                        points(r, n, code);
-                        points(r, n, code);
+                        points(r, n, &mut self.numbers.points, code);
+                        points(r, n, &mut self.numbers.points, code);
                     }
                 }
                 KERN_STATES => {
@@ -675,7 +771,7 @@ impl Program {
                         r.column(marks, Shape::Ascending, code);
                         let classes = r.num() as usize;
                         r.column(marks, Shape::Plain, code);
-                        code.extend(pairs(r, marks));
+                        code.extend(pairs(r, marks, &mut self.numbers.points));
                         let bases = r.count();
                         r.column(bases, Shape::Ascending, code);
                         // One more than the parts of each base, and above it where the points of
@@ -691,7 +787,7 @@ impl Program {
                             end += parts.saturating_sub(1) * classes as u32;
                             *parts |= end << 8;
                         }
-                        points(r, end as usize, code);
+                        points(r, end as usize, &mut self.numbers.points, code);
                         code[head] = (code.len() - head) as u32;
                         code[head + 1] = marks as u32;
                         code[head + 2] = classes as u32;
@@ -748,10 +844,13 @@ impl Program {
                 (slot, r.all(n))
             });
             let tests = tests.collect();
+            let n = r.count();
+            let others = r.all(n);
             self.systems.push(System {
                 features,
                 ops,
                 tests,
+                others,
             });
         }
         for _ in 0..r.count() {
@@ -922,16 +1021,6 @@ impl Program {
         let word = self.sets[set as usize * self.stride + (class >> 5) as usize];
         word >> (class & 31) & 1 != 0
     }
-
-    pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
-        let found = self.extents[glyph as usize];
-        (found != NO_BOX).then_some(found)
-    }
-
-    /// Whether vertical runs can be positioned.
-    pub fn has_vertical_metrics(&self) -> bool {
-        !self.vertical.is_empty()
-    }
 }
 
 /// What tells one library from another.
@@ -958,28 +1047,28 @@ fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
     boxes
 }
 
-/// An absent attachment point. Coordinates are packed in half words and no font reaches the
-/// corner this one packs.
-pub(super) const ABSENT: u32 = 0x8000_8000;
+/// An absent attachment point. Others are named by their places among all.
+pub(super) const ABSENT: u32 = 0;
 
-/// Points as two columns of differences, packed in words.
+/// Points as two columns of differences, and the places they are kept at.
 #[inline(never)]
-fn pairs(r: &mut Reader, n: usize) -> alloc::vec::IntoIter<u32> {
-    let mut points = r.deltas(n);
-    for (x, y) in points.iter_mut().zip(r.deltas(n)) {
-        *x = *x & 0xFFFF | y << 16;
-    }
-    points.into_iter()
+fn pairs(r: &mut Reader, n: usize, all: &mut Vec<[f32; 2]>) -> core::ops::Range<u32> {
+    let first = all.len() as u32;
+    let across = r.deltas(n);
+    let points = across.into_iter().zip(r.deltas(n));
+    all.extend(points.map(|(x, y)| [x, y].map(|v| v as i16 as f32)));
+    first..all.len() as u32
 }
 
 /// Which of a number of points there are, then those.
 #[inline(never)]
-fn points(r: &mut Reader, n: usize, code: &mut Vec<u32>) {
+fn points(r: &mut Reader, n: usize, all: &mut Vec<[f32; 2]>, code: &mut Vec<u32>) {
     let present = r.all(n);
-    let mut points = pairs(r, present.iter().sum::<u32>() as usize);
+    let count = present.iter().filter(|p| **p != 0).count();
+    let mut points = pairs(r, count, all);
     code.extend(present.into_iter().map(|p| {
         if p != 0 {
-            points.next().unwrap_or(0)
+            points.next().unwrap_or(ABSENT)
         } else {
             ABSENT
         }

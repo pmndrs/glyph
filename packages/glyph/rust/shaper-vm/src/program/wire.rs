@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -21,6 +21,15 @@ pub const PAIR_BOTH: u8 = 11;
 /// Subtables of the legacy kern table: pairs, and a machine over states.
 pub const KERN: u8 = 12;
 pub const KERN_STATES: u8 = 13;
+
+// Lanes of numbers that can move with the axes of a font: for each glyph its advance, its height
+// and how far its vertical origin is above the line; metrics of lines; and places of carets.
+pub const ADVANCES: usize = 0;
+pub const HEIGHTS: usize = 1;
+pub const ORIGINS: usize = 2;
+pub const FACTS: usize = 3;
+pub const CARETS: usize = 4;
+pub const LANES: usize = 5;
 
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;

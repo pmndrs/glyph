@@ -811,9 +811,17 @@ const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
 /// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
 /// that `program::compile` refuses for them are compared all the same.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
-    let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
-    let bytes = vm::compiler::program::lower(font, &words).map_err(|e| e.to_string())?;
+    let bytes = lower_program(font, false)?;
     vm::program::Program::new(vm::program::LIBRARY, &bytes).map_err(|e| e.to_string())
+}
+
+/// The bytes of a program, with or without what the font does away from its default position.
+pub fn lower_program(font: &FontRef, variations: bool) -> Result<Vec<u8>, String> {
+    let options = vm::compiler::Options {
+        variations,
+        ..PROGRAM_OPTIONS
+    };
+    vm::compiler::program::lower(font, options).map_err(|e| e.to_string())
 }
 
 pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::program::Plan> {
@@ -880,4 +888,46 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
             })
             .collect(),
     }
+}
+
+/// Whether the reference differs only by having found a kern subtable's glyphs where there are none
+/// any more, which `STALE` in `program.rs` explains. The marks it adds are then added here too.
+pub fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
+    const WANT_CONCAT: u32 = 0x40;
+    let is = (expected.kern_flagged, actual.kern_flagged) == (Some(true), Some(false));
+    if is {
+        actual.kern_flagged = Some(true);
+        if flags & WANT_CONCAT != 0 {
+            // It kerns too, and marks beyond pairs where it passes over marks.
+            for (actual, expected) in actual.glyphs.iter_mut().zip(&expected.glyphs) {
+                actual.flags |= 2 | expected.flags & 4;
+            }
+        }
+    }
+    is
+}
+
+/// A font with some tables replaced, or removed when there is nothing to put in their place.
+pub fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {
+    let records = font.table_directory().table_records();
+    let mut tables: BTreeMap<[u8; 4], &[u8]> = records
+        .iter()
+        .filter_map(|r| Some((r.tag().to_be_bytes(), font.table_data(r.tag())?.as_bytes())))
+        .collect();
+    tables.extend(changes.iter().copied());
+    tables.retain(|_, data| !data.is_empty());
+    let mut head = 0x0001_0000u32.to_be_bytes().to_vec();
+    head.extend((tables.len() as u16).to_be_bytes());
+    head.extend([0; 6]);
+    let (mut body, start) = (Vec::new(), 12 + tables.len() * 16);
+    for (tag, data) in tables {
+        head.extend(tag);
+        for number in [0, start + body.len(), data.len()] {
+            head.extend((number as u32).to_be_bytes());
+        }
+        body.extend(data);
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    head.extend(body);
+    head
 }

@@ -1,5 +1,6 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod design;
 mod facts;
 mod grammar;
 mod ir;
@@ -8,9 +9,10 @@ pub mod library;
 mod scripts;
 mod steps;
 
-use super::{refuse, Result};
+use super::{refuse, OrRefuse, Result};
 use crate::format::*;
 use crate::program::wire::*;
+use design::Design;
 use ir::*;
 use read_fonts::types::Tag;
 use read_fonts::FontRef;
@@ -178,17 +180,19 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             return refuse("a font shaped by Apple Advanced Typography tables");
         }
     }
+    lower(font, options)
+}
+
+/// The same for any font, as if Apple's tables were not there.
+pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     // Boxes are written only where marks are placed by them.
     let options = super::Options {
         extents: true,
         ..options
     };
-    lower(font, &super::compile(font, options)?)
-}
-
-/// Lowers a font from the front end's words, which say nothing of Apple's tables.
-pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
-    let ir = Ir(words);
+    let (words, _) = super::front(font, options, false)?;
+    let ir = Ir(&words);
+    let design = Design::new(font, ir, options.vertical, options.variations)?;
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
@@ -247,6 +251,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     acyclic(&tables, &order)?;
 
     let mut kerning = kern::Kerning::new(glyphs);
+    let mut points = Points::default();
     let mut ops = Out::default();
     let mut triggers: Vec<Vec<Trigger>> = Vec::new();
     let kerns = ir.kerns();
@@ -321,7 +326,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
                     ops.num(table.len() as u32);
                     ops.ascending(table.keys().map(|g| *g as u32));
                     for side in 0..2 {
-                        points(&mut ops, table.values().map(|p| p[side]))?;
+                        points.write(&mut ops, table.values().map(|p| p[side]));
                     }
                 }
             }
@@ -336,6 +341,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
                 for table in tables {
                     marks(
                         &mut ops,
+                        &mut points,
                         table,
                         matches!(lookup.work, Work::MarkLigature(_)),
                     )?;
@@ -442,7 +448,10 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    metrics(ir, &mut out);
+    out.num(design.has_vertical as u32);
+    for lane in 0..LANES {
+        out.deltas(design.lane(lane).iter().copied());
+    }
     extents(ir, &mut out)?;
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
@@ -507,6 +516,10 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     }
     out.num(kern_table);
     systems.write(&mut out, &low.numbers);
+    let values = (0..).zip(&kerning.values.items);
+    let values = values.filter(|(_, value)| value.rows != [0; 4]);
+    let values: Vec<_> = values.map(|(i, value)| (i, value.rows)).collect();
+    design.write(&mut out, &values, &points.varying);
     Ok(out.0)
 }
 
@@ -586,15 +599,14 @@ fn rules_out(ops: &mut Out, rules: &[Rule], low: &mut Lowering, table: usize) ->
     Ok(())
 }
 
-fn marks(ops: &mut Out, table: &Marks, has_parts: bool) -> Result<()> {
+fn marks(ops: &mut Out, points: &mut Points, table: &Marks, has_parts: bool) -> Result<()> {
     ops.num(table.marks.len() as u32);
     ops.ascending(table.marks.keys().map(|g| *g as u32));
     let classes = table.classes as u32;
     ops.num(classes);
     // The class count stands for a mark that never attaches.
     ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
-    ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
-    ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
+    points.keep(ops, table.marks.values().map(|m| m.1));
     ops.num(table.bases.len() as u32);
     ops.ascending(table.bases.keys().map(|g| *g as u32));
     if has_parts {
@@ -605,37 +617,37 @@ fn marks(ops: &mut Out, table: &Marks, has_parts: bool) -> Result<()> {
         }
         ops.all(table.bases.values().map(parts));
     }
-    points(
-        ops,
-        table.bases.values().flatten().flat_map(|b| &b.1).copied(),
-    )
-}
-
-/// Which points there are, and then where.
-fn points(ops: &mut Out, points: impl Iterator<Item = Option<Point>> + Clone) -> Result<()> {
-    let some = || points.clone().flatten();
-    if some().any(|p| p == (i16::MIN, i16::MIN)) {
-        return refuse("an attachment point at the corner that stands for none");
-    }
-    ops.all(points.clone().map(|p| p.is_some() as u32));
-    ops.deltas(some().map(|p| p.0 as i32));
-    ops.deltas(some().map(|p| p.1 as i32));
+    let anchors = table.bases.values().flatten().flat_map(|b| &b.1);
+    points.write(ops, anchors.copied());
     Ok(())
 }
 
-fn metrics(ir: Ir, out: &mut Out) {
-    let glyphs = ir.glyphs() as usize;
-    let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
-    let at = ir.section(S_ADVANCES);
-    let half = ir.w(H_UPEM) as i32 / 2;
-    let advance = |g| if ir.w(at) == 0 { half } else { last(at, g) };
-    out.deltas((0..glyphs).map(advance));
-    let at = ir.section(S_VERTICAL);
-    out.num((at != 0) as u32);
-    if at != 0 {
-        let signed = |at: usize| move |g: usize| last(at, g) as u16 as i16 as i32;
-        out.deltas((0..glyphs).map(signed(at)));
-        out.deltas((0..glyphs).map(signed(at + 1 + ir.w(at) as usize)));
+/// Attachment points, numbered from one in the order they are written.
+#[derive(Default)]
+struct Points {
+    count: u32,
+    /// Those that vary, with the front end's rows of what is added.
+    varying: Vec<(u32, [u16; 2])>,
+}
+
+impl Points {
+    /// Writes where points are.
+    fn keep(&mut self, ops: &mut Out, points: impl Iterator<Item = Point> + Clone) {
+        for side in 0..2 {
+            ops.deltas(points.clone().map(|p| p.at[side] as i32));
+        }
+        for point in points {
+            self.count += 1;
+            if point.rows != [0; 2] {
+                self.varying.push((self.count, point.rows));
+            }
+        }
+    }
+
+    /// Writes which points there are, and then where.
+    fn write(&mut self, ops: &mut Out, points: impl Iterator<Item = Option<Point>> + Clone) {
+        ops.all(points.clone().map(|p| p.is_some() as u32));
+        self.keep(ops, points.flatten());
     }
 }
 
@@ -732,6 +744,8 @@ struct System {
     features: Vec<u16>,
     doing: Vec<Doing>,
     tests: Vec<Test>,
+    /// The systems that stand in for it in each case of the font's design, if any do.
+    others: Vec<usize>,
 }
 
 /// How a script is shaped one way.
@@ -761,6 +775,8 @@ struct Lists<'a> {
     tables: &'a [BTreeMap<u16, Lookup>; 2],
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
+    /// For either table, lists of lookups that stand in for those of features, in each case.
+    cases: [Vec<BTreeMap<u16, usize>>; 2],
     names: Vec<u32>,
     systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
@@ -776,25 +792,56 @@ struct For<'a> {
 }
 
 impl Lists<'_> {
-    /// What a language system does. One the font does not have only takes the script's steps.
+    /// What a language system does, in every case of the font's design.
     fn system(&mut self, table: usize, at: usize, whom: &For) -> Result<usize> {
+        let mut system = self.system_in(None, table, at, whom)?;
+        let mut others = Vec::new();
+        for case in 0..self.cases[table].len() {
+            others.push(self.system_in(Some(case), table, at, whom)?);
+        }
+        if others.iter().any(|other| *other != system) {
+            system.others = others
+                .into_iter()
+                .map(|other| self.systems.add(other))
+                .collect();
+        }
+        Ok(self.systems.add(system))
+    }
+
+    /// What it does in one case. A system the font does not have only takes the script's steps.
+    fn system_in(
+        &mut self,
+        case: Option<usize>,
+        table: usize,
+        at: usize,
+        whom: &For,
+    ) -> Result<System> {
         let ir = self.ir;
+        let case = case.map(|case| &self.cases[table][case]);
+        let list_of = |feature: usize| {
+            let found = self.lists[table].1.get(feature);
+            let (name, list) = found.copied().or_refuse("a feature that is not there")?;
+            let other = case.and_then(|case| case.get(&(feature as u16)));
+            Ok((name, other.copied().unwrap_or(list)))
+        };
         let features = &self.lists[table].1;
         let mut found = BTreeMap::new();
+        let mut required = None;
         if at != 0 {
             if ir.w(at) != u16::MAX {
-                return refuse("a required feature");
+                required = Some(list_of(ir.w(at) as usize)?);
             }
             for i in ir.words(at + 2, ir.w(at + 1) as usize) {
-                let (name, list) = features[*i as usize];
+                let (name, list) = list_of(*i as usize)?;
                 // The first feature of a name counts.
                 found.entry(name).or_insert(list);
             }
         }
         if whom.vertical {
             // Vertical forms are used even where the language does not list them.
-            if let Some((name, list)) = features.iter().find(|f| f.0 == tag(b"vert")) {
-                found.entry(*name).or_insert(*list);
+            if let Some(at) = features.iter().position(|f| f.0 == tag(b"vert")) {
+                let (name, list) = list_of(at)?;
+                found.entry(name).or_insert(list);
             }
         }
         let slot = |name: &u32| self.names.binary_search(name).unwrap() as u16;
@@ -813,6 +860,29 @@ impl Lists<'_> {
                         return refuse("random alternates of a glyph in several subtables");
                     }
                     stages[stage].entry(*lookup).or_default().push(slot(name));
+                    self.used[table].insert(*lookup);
+                }
+            }
+        }
+        if let Some((name, list)) = required {
+            // It runs first, or where the script runs the feature of its name if that takes part.
+            // `Plan::new` says what the places past those of the features stand for.
+            let count = self.names.len() as u16;
+            let late = if table == 0 {
+                whom.stages.stage(name)
+            } else {
+                0
+            };
+            let whens = match late {
+                0 => vec![(0, count * 3)],
+                late => vec![(late, count + slot(&name)), (0, count * 2 + slot(&name))],
+            };
+            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(list) as usize).iter().collect();
+            for lookup in lookups {
+                if self.tables[table].contains_key(lookup) {
+                    for (stage, when) in &whens {
+                        stages[*stage].entry(*lookup).or_default().push(*when);
+                    }
                     self.used[table].insert(*lookup);
                 }
             }
@@ -851,12 +921,13 @@ impl Lists<'_> {
             }
         }
         let features = found.keys().map(slot).collect();
-        Ok(self.systems.add(System {
+        Ok(System {
             table,
             features,
             doing,
             tests,
-        }))
+            others: Vec::new(),
+        })
     }
 
     /// The tag a table lists a script under, and where.
@@ -924,9 +995,6 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
         0 => Default::default(),
         s => (ir.tagged(ir.d(s)), ir.tagged(ir.d(s + 2))),
     });
-    if sections.iter().any(|s| *s != 0 && ir.d(s + 6) != 0) {
-        return refuse("features that vary");
-    }
     let mut names: BTreeSet<u32> = BTreeSet::new();
     names.extend(lists.iter().flat_map(|l| &l.1).map(|f| f.0));
     if names.contains(&tag(b"trak")) {
@@ -934,10 +1002,20 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     }
     let styles = scripts::styles();
     names.extend(styles.iter().flat_map(|style| style.known()));
+    let cases = [S_GSUB, S_GPOS].map(|table| {
+        let cases = design::variations(ir, table).into_iter();
+        cases
+            .map(|(_, at)| {
+                let of = |i: usize| (ir.w(at + 1 + i * 3), ir.d(at + 2 + i * 3));
+                (0..ir.w(at) as usize).map(of).collect()
+            })
+            .collect()
+    });
     let mut lists = Lists {
         ir,
         tables,
         lists,
+        cases,
         names: names.into_iter().collect(),
         systems: Pool::new(),
         used: Default::default(),
@@ -1010,6 +1088,8 @@ impl Systems {
                 out.all([*slot, sets.len() as u32]);
                 out.all(sets.iter().copied());
             }
+            out.num(system.others.len() as u32);
+            out.all(system.others.iter().map(|other| *other as u32));
         }
         out.num(self.setups.len() as u32);
         for setup in &self.setups {

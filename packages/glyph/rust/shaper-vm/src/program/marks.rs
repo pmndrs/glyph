@@ -85,7 +85,7 @@ fn around(
         return;
     };
     // The advance centers marks better than the outline does, and serves empty glyphs too.
-    let advance = program.advances[on.glyph() as usize] as i32;
+    let advance = program.advances[on.glyph() as usize];
     let whole = [0, top + at.y_offset, advance, height];
     let count = parts(program, &on) as i32;
     // Marks are placed from the pen, which has moved past the base already in text that runs on.

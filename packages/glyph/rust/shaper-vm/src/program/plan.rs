@@ -52,6 +52,8 @@ pub(super) const BY_CHANCE: u32 = 255;
 
 pub struct Plan {
     pub(super) direction: Direction,
+    /// The cases of the font's design it was made for.
+    pub(super) cases: [u32; 2],
     /// Whether text without special characters can take the plain path.
     pub(super) is_plain: bool,
     pub(super) rounds: Vec<Round>,
@@ -156,6 +158,12 @@ impl Plan {
         slot.map_or(0, |slot| self.masks[slot].0 & 1 << self.masks[slot].1)
     }
 
+    /// Whether the plan holds where the program is now: other features can apply after
+    /// `Program::set_position`.
+    pub fn serves(&self, program: &Program) -> bool {
+        self.cases == program.cases
+    }
+
     /// `None` when the program does not cover the script (an ISO 15924 tag), or lacks vertical
     /// metrics for a vertical direction. `languages` are OpenType tags, best first.
     pub fn new(
@@ -175,12 +183,18 @@ impl Plan {
         let chosen = [0, 1].map(|table| {
             let (default, others) = &setup.systems[table];
             let of = |tag: &u32| others.iter().find(|o| o.0 == *tag);
-            languages.iter().find_map(of).map_or(*default, |o| o.1) as usize
+            let system = languages.iter().find_map(of).map_or(*default, |o| o.1) as usize;
+            let others = &program.systems[system].others;
+            let case = (program.cases[table] as usize).checked_sub(1);
+            let other = case.and_then(|case| others.get(case));
+            other.map_or(system, |other| *other as usize)
         });
         let systems = chosen.map(|system| &program.systems[system]);
 
         // Features in the order of their names, which is the order mask bits are given out in.
         let mut masks = vec![(0, 0); program.features.len()];
+        // Whether each takes part, even one that the font lacks.
+        let mut takes_part = vec![false; program.features.len()];
         let mut mask = WHOLE;
         let mut free = 4;
         for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
@@ -237,11 +251,15 @@ impl Plan {
             } else {
                 (32 - max.leading_zeros()).min(8)
             };
+            if max == 0 || free + bits >= 31 {
+                continue;
+            }
+            takes_part[slot] = true;
             // What a font can do without operations still holds bits: a range of such a feature
             // changes the bit it shares with others.
             let is_known = (on || found) && says & KNOWN != 0
                 || systems.iter().any(|s| s.features.contains(&(slot as u32)));
-            if max == 0 || free + bits >= 31 || !is_known {
+            if !is_known {
                 continue;
             }
             if shared {
@@ -252,6 +270,12 @@ impl Plan {
                 mask |= default << masks[slot].1 & masks[slot].0;
             }
         }
+        // What a language always does, some of it where a feature takes part or does not.
+        for state in [true, false] {
+            let holds = takes_part.iter().map(|takes_part| *takes_part == state);
+            masks.extend(holds.map(|holds| if holds { (WHOLE, 31) } else { (0, 0) }));
+        }
+        masks.push((WHOLE, 31));
         let named = |tag: &[u8; 4]| {
             let tag = u32::from_be_bytes(*tag);
             let slot = program.features.binary_search(&tag).ok();
@@ -269,6 +293,8 @@ impl Plan {
         };
         for (table, system) in systems.iter().enumerate() {
             rounds.used = 32;
+            // What switches an operation on: a feature by its place; one place for each more to
+            // say while it takes part, and again while it does not; and last, always.
             for (op, slots) in &system.ops {
                 if slots.is_empty() {
                     rounds.script(*op);
@@ -280,7 +306,7 @@ impl Plan {
                         .map(|slot| *slot as usize)
                         .filter(|s| masks[*s].0 != 0)
                 };
-                let says = |slot: usize| style.features[slot];
+                let says = |slot: usize| style.features.get(slot).copied().unwrap_or(ALWAYS);
                 let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {
@@ -343,6 +369,7 @@ impl Plan {
         let is_anchored = first(b"mark") != 0;
         Some(Self {
             direction,
+            cases: program.cases,
             is_plain: direction == Direction::LeftToRight
                 && ranged.iter().all(|r| r.0 == 0)
                 && style.asks & IS_PLAIN != 0,
