@@ -1,7 +1,9 @@
 //! Unpacks a program into the tables the machine indexes.
 
+use super::script::{self, Automaton};
 use super::unicode::Unicode;
 use super::wire::*;
+use super::Error;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -152,15 +154,17 @@ pub(super) struct Entry {
 pub(super) struct Style {
     /// `FORWARD`, `BACKWARD` or `EITHER`.
     pub way: u32,
-    /// What it says of each feature: `WHEN`, `MANUAL` and `KNOWN`.
-    pub features: Vec<u8>,
-    /// Marks that go before others of their class.
-    pub early: Vec<u32>,
-    /// The feature of each form a letter takes, one more than its place.
-    pub forms: Vec<u32>,
-    /// By state and kind of letter: the form of the last letter, that of this one, and the next
-    /// state. Empty when letters do not join.
-    pub joins: Vec<[u32; 3]>,
+    /// `COMPOSES`, `FALLS_BACK` and the like.
+    pub asks: u32,
+    /// Steps, by their place and one more: before normalization, once marks are in order, and once
+    /// glyphs have their masks.
+    pub steps: [u32; 3],
+    /// Tables, one more than their place: what characters start with that Unicode does not split
+    /// so, or zero for those left whole, and what pairs compose to.
+    pub splits: u32,
+    pub joins_pairs: u32,
+    /// What it says of each feature of the font: `WHEN`, `MANUAL` and the like.
+    pub features: Vec<u32>,
 }
 
 /// How a script is shaped across or down.
@@ -168,12 +172,18 @@ pub(super) struct Setup {
     pub style: usize,
     /// For substitution and positioning, the default system and those of languages.
     pub systems: [(u32, Vec<(u32, u32)>); 2],
+    /// Whether positions come from the font's own table.
+    pub positions: bool,
+    /// Which of its tags the font lists the script under: see `PARAMETERS`.
+    pub version: u32,
 }
 
 pub(super) struct System {
     pub features: Vec<u32>,
-    /// Operations with the features that switch them on.
+    /// Operations with the features that switch them on. One without any is a step of the script.
     pub ops: Vec<(u32, Vec<u32>)>,
+    /// Glyphs, as sets, that features would replace whatever is around them.
+    pub tests: Vec<(u32, Vec<u32>)>,
 }
 
 /// Characters a page holds.
@@ -220,6 +230,14 @@ pub struct Program {
     chars: Vec<u32>,
     /// Record properties of the same characters.
     props: Vec<u32>,
+    /// Categories and positions of characters, as words with the category in the low byte, and the
+    /// word of the characters left out.
+    pub(super) categories: Vec<(Runs, u32)>,
+    pub(super) automata: Vec<Automaton>,
+    /// What steps look up.
+    pub(super) tables: Vec<Vec<(u32, u32)>>,
+    /// Where steps start in the code.
+    pub(super) steps: Vec<usize>,
     /// Selector, character, glyph.
     sequences: Vec<[u32; 3]>,
     /// A row of bits over classes for each set.
@@ -245,20 +263,34 @@ pub struct Program {
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
     pub(super) setups: Vec<Setup>,
-    /// Name, and setups across and down.
-    pub(super) scripts: Vec<(u32, [usize; 2])>,
+    /// Name, what steps are told of it, and setups across and down, one more than their places or
+    /// zero for a script the font was compiled without.
+    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 2])>,
 }
 
 impl Program {
-    /// Unpacks a compiled program. `None` when it is of another version or cut short.
-    pub fn new(bytes: &[u8]) -> Option<Self> {
+    /// Unpacks a compiled font, with the library it was compiled for.
+    pub fn new(library: &[u8], bytes: &[u8]) -> Result<Self, Error> {
         let r = &mut Reader {
             bytes,
             short: false,
         };
         if r.num() != VERSION {
-            return None;
+            return Err(Error::Version);
         }
+        if r.num() != fingerprint(library) {
+            return Err(Error::Library);
+        }
+        let mut program = Self::font(r).ok_or(Error::Malformed)?;
+        let r = &mut Reader {
+            bytes: library,
+            short: false,
+        };
+        program.library(r).ok_or(Error::Malformed)?;
+        Ok(program)
+    }
+
+    fn font(r: &mut Reader) -> Option<Self> {
         let count = r.count();
         let classes = r.count();
         let kinds = r.num() as usize;
@@ -296,6 +328,10 @@ impl Program {
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
+            categories: Vec::new(),
+            automata: Vec::new(),
+            tables: Vec::new(),
+            steps: Vec::new(),
             sequences: Vec::new(),
             sets: Vec::new(),
             stride: (classes * kinds).div_ceil(32),
@@ -698,23 +734,6 @@ impl Program {
         let names = r.count();
         self.features = r.all(names);
         for _ in 0..r.count() {
-            let way = r.num();
-            let features = (0..names).map(|_| r.num() as u8).collect();
-            let n = r.count();
-            let early = r.ascending(n);
-            let n = r.count();
-            let forms = r.all(n);
-            let states = if n == 0 { 0 } else { r.count() };
-            let joins = (0..states * KINDS_OF_LETTER).map(|_| [0; 3].map(|_| r.num()));
-            self.styles.push(Style {
-                way,
-                features,
-                early,
-                forms,
-                joins: joins.collect(),
-            });
-        }
-        for _ in 0..r.count() {
             let n = r.count();
             let features = r.ascending(n);
             let ops = (0..r.count()).map(|_| {
@@ -723,21 +742,152 @@ impl Program {
                 (op, r.ascending(n))
             });
             let ops = ops.collect();
-            self.systems.push(System { features, ops });
+            let tests = (0..r.count()).map(|_| {
+                let slot = r.num();
+                let n = r.count();
+                (slot, r.all(n))
+            });
+            let tests = tests.collect();
+            self.systems.push(System {
+                features,
+                ops,
+                tests,
+            });
         }
         for _ in 0..r.count() {
-            let style = r.num() as usize;
+            let [style, version] = [0; 2].map(|_| r.num());
             let systems = [0; 2].map(|_| {
                 let default = r.num();
                 let languages = (0..r.count()).map(|_| (r.num(), r.num()));
                 (default, languages.collect())
             });
-            self.setups.push(Setup { style, systems });
+            self.setups.push(Setup {
+                style: style as usize,
+                version,
+                systems,
+                positions: r.num() != 0,
+            });
         }
         for _ in 0..r.count() {
-            let script = (r.num(), [0; 2].map(|_| r.num() as usize));
-            self.scripts.push(script);
+            let setups = [0; 2].map(|_| r.num() as usize);
+            self.scripts.push((0, [0; PARAMETERS], setups));
         }
+    }
+
+    /// Reads what fonts share: characters' categories, automata, tables and steps, and what the
+    /// scripts ask for.
+    fn library(&mut self, r: &mut Reader) -> Option<()> {
+        for _ in 0..r.count() {
+            let other = r.num();
+            self.categories.push((r.runs(), other));
+        }
+        for _ in 0..r.count() {
+            let n = r.count();
+            let classes = r.all(n).into_iter().map(|c| c as u8).collect();
+            let [columns, n] = [0; 2].map(|_| r.count());
+            self.automata.push(Automaton {
+                classes,
+                columns,
+                entries: r.all(n),
+            });
+        }
+        for _ in 0..r.count() {
+            let n = r.count();
+            let keys = r.ascending(n);
+            self.tables.push(keys.into_iter().zip(r.all(n)).collect());
+        }
+        for _ in 0..r.count() {
+            let n = r.count();
+            let code = r.all(n);
+            self.link(code)?;
+        }
+        for _ in 0..r.count() {
+            let [way, asks] = [0; 2].map(|_| r.num());
+            let steps = [0; 3].map(|_| r.num());
+            let [splits, joins_pairs] = [0; 2].map(|_| r.num());
+            let n = r.count();
+            let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();
+            let of = |name: &u32| {
+                let says = script::find(&says, *name).unwrap_or(ON_REQUEST);
+                // Left to chance only for hosts that ask for it, else on request.
+                let is_left_out = says & RANDOM != 0 && !cfg!(feature = "rand");
+                if is_left_out {
+                    ON_REQUEST
+                } else {
+                    says
+                }
+            };
+            if steps.iter().any(|step| *step as usize > self.steps.len()) {
+                return None;
+            }
+            self.styles.push(Style {
+                way,
+                asks,
+                steps,
+                splits,
+                joins_pairs,
+                features: self.features.iter().map(of).collect(),
+            });
+        }
+        // The font lists its setups in the order the library does the scripts.
+        for script in &mut self.scripts {
+            script.0 = r.num();
+            script.1 = [0; PARAMETERS].map(|_| r.num() as i32);
+        }
+        (!r.short && r.bytes.is_empty()).then_some(())
+    }
+
+    /// Checks the instructions of a step, and has them name features by their places in the font.
+    fn link(&mut self, mut code: Vec<u32>) -> Option<()> {
+        let mut starts = vec![false; code.len()];
+        let mut jumps = Vec::new();
+        let mut at = 0;
+        let mut last = JUMP;
+        while at < code.len() {
+            starts[at] = true;
+            last = code[at];
+            let shape = SHAPES.get(last as usize)?;
+            at += 1;
+            for kind in *shape {
+                let word = *code.get(at)?;
+                let mut names = 0..0;
+                let is_right = match kind {
+                    b'r' => (word as usize) < REGISTERS,
+                    b'v' => word & 1 != 0 || (word as usize >> 1) < REGISTERS,
+                    b'f' => word < FIELDS,
+                    b't' => word < TESTS,
+                    b'a' => (word as usize) < self.automata.len(),
+                    b'l' => (word as usize) < self.tables.len(),
+                    b'n' => {
+                        names = at..at + 1;
+                        true
+                    }
+                    b's' => {
+                        names = at + 1..(at + 1).checked_add(word as usize)?;
+                        true
+                    }
+                    b'g' => {
+                        jumps.push(word as usize);
+                        true
+                    }
+                    _ => true,
+                };
+                if !is_right {
+                    return None;
+                }
+                at = names.end.max(at + 1);
+                for name in code.get_mut(names)? {
+                    let slot = self.features.binary_search(name);
+                    *name = slot.map_or(0, |slot| slot as u32 + 1);
+                }
+            }
+        }
+        if last != END || !jumps.iter().all(|to| starts.get(*to) == Some(&true)) {
+            return None;
+        }
+        self.steps.push(self.code.len());
+        self.code.append(&mut code);
+        Some(())
     }
 
     /// The packed form of a glyph written over another, or over one that counts as `kind`.
@@ -782,6 +932,12 @@ impl Program {
     pub fn has_vertical_metrics(&self) -> bool {
         !self.vertical.is_empty()
     }
+}
+
+/// What tells one library from another.
+pub fn fingerprint(library: &[u8]) -> u32 {
+    let mix = |hash: u32, byte: &u8| (hash ^ *byte as u32).wrapping_mul(0x0100_0193);
+    library.iter().fold(0x811C_9DC5, mix)
 }
 
 const NO_BOX: [i32; 4] = [i32::MIN; 4];

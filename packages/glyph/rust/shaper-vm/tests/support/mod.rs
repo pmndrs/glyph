@@ -813,7 +813,7 @@ const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
     let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
     let bytes = vm::compiler::program::lower(font, &words).map_err(|e| e.to_string())?;
-    vm::program::Program::new(&bytes).ok_or("the program does not load".into())
+    vm::program::Program::new(vm::program::LIBRARY, &bytes).map_err(|e| e.to_string())
 }
 
 pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::program::Plan> {

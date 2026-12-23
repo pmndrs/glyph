@@ -1,0 +1,75 @@
+# What the scripts shaped by syllable have in common.
+
+# Where a record goes in its syllable.
+const REPH = 1
+const LEFT_MATRA = 2
+const BEFORE_BASE = 3
+const BASE = 4
+const AFTER_MAIN = 5
+const BEFORE_SUB = 7
+const BELOW = 8
+const AFTER_SUB = 9
+const POST = 11
+const AFTER_POST = 12
+const SIGN = 13
+const END = 14
+
+const JOINERS = {ZWJ, ZWNJ}
+const MATRAS = {M, MPst}
+const CIRCLE = 0x25CC
+
+# Gives each broken syllable a dotted circle to stand on, after its repha.
+fn insert_circles(broken, repha, category, position) {
+    if flags & NO_DOTTED_CIRCLE || glyph(CIRCLE) < 0 { return }
+    done = 0
+    i = first(0, count, type == broken)
+    while i < count {
+        own = g[i].syllable
+        if own != done && g[i].type == broken {
+            done = own
+            from = i
+            while i < count && g[i].syllable == own && g[i].category == repha { i += 1 }
+            insert(i, from, CIRCLE)
+            g[i].props = 0
+            g[i].category = category
+            g[i].position = position
+            g[i].origin = 0
+        }
+        i += 1
+    }
+}
+
+step syllabic_letters {
+    classify(SYLLABIC_LETTERS)
+}
+
+step forget {
+    forget()
+}
+
+# Two characters that look like one other are told from it by a dotted circle between them.
+step lookalikes {
+    if flags & NO_DOTTED_CIRCLE { return }
+    i = 0
+    while i + 1 < count {
+        a = g[i].char
+        b = g[i + 1].char
+        if traits & IS_DEVANAGARI && a == 0x930 && b == 0x94D && g[i + 2].char == 0x907 {
+            i += 2
+            insert(i, i, CIRCLE)
+            g[i].props = without(g[i].props, CONTINUES)
+            i += 1
+        }
+        found = 0
+        if without(a, 0x17FFF) == 0 && a >> 16 == b >> 16 {
+            pair = ((a & 0x10000) << 15) | ((a & 0x7FFF) << 16) | (b & 0xFFFF)
+            if lookup(LOOKALIKES, pair) == script { found = 1 }
+        }
+        i += 1
+        if found {
+            insert(i, i, CIRCLE)
+            g[i].props = without(g[i].props, CONTINUES)
+            i += 2
+        }
+    }
+}

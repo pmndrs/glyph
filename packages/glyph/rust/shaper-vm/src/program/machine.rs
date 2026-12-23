@@ -4,8 +4,10 @@ use super::load::{Entry, Op, Program, ABSENT};
 use super::marks;
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
+use super::script;
 use super::unicode::*;
 use super::wire::*;
+use super::Error;
 
 /// Glyphs a rule can match, its first included.
 const LONGEST: usize = 64;
@@ -25,6 +27,9 @@ struct Machine<'a> {
     /// Glyphs the running operation passes over.
     skip: u32,
     is_random: bool,
+    /// Whether the running operation stays in the syllable it starts in, and that syllable.
+    per_syllable: bool,
+    within: u32,
     /// Where a rule found its input.
     places: [u32; LONGEST],
     /// What failed rules at the current glyph looked at, where marking it once says the same as
@@ -34,7 +39,7 @@ struct Machine<'a> {
     base: (Option<usize>, usize),
 }
 
-pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
+pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(), Error> {
     let horizontal = matches!(
         plan.direction,
         Direction::LeftToRight | Direction::RightToLeft
@@ -43,8 +48,12 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
     run.kern_table = plan.kerns.then_some(false);
     let mut placed = false;
     for round in &plan.rounds {
+        if round.script != 0 {
+            script::step(program, plan, run, round.script)?;
+            continue;
+        }
         if round.positions && !placed {
-            place(program, run, horizontal);
+            place(program, plan, run, horizontal);
             placed = true;
         }
         let mut machine = Machine {
@@ -57,6 +66,8 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
             in_input: 0,
             skip: 0,
             is_random: false,
+            per_syllable: false,
+            within: 0,
             places: [0; LONGEST],
             looked: NOWHERE,
             base: (None, 0),
@@ -64,16 +75,24 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
         machine.round(round);
     }
     if !placed {
-        place(program, run, horizontal);
+        place(program, plan, run, horizontal);
     }
     settle(program, plan, run, horizontal);
     run.spread_flags();
+    Ok(())
 }
 
-fn place(program: &Program, run: &mut Run, horizontal: bool) {
+fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     run.place_glyphs(program, horizontal);
     if run.has_spaces {
         spaces(program, run, horizontal);
+    }
+    if plan.flattens & FLATTENS_EARLY != 0 && run.has_marks {
+        for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
+            if program.has(MARKS as u32, glyph.class()) {
+                position.flatten(plan.keeps_places && !run.backward);
+            }
+        }
     }
     run.placing = true;
 }
@@ -117,8 +136,8 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     let flattens = hides && run.flags & DROP_IGNORABLES == 0;
     if run.has_marks {
         for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
-            if plan.flat_marks && program.has(MARKS as u32, glyph.class()) {
-                position.flatten(!program.extents.is_empty() && !run.backward);
+            if plan.flattens & FLATTENS_LATE != 0 && program.has(MARKS as u32, glyph.class()) {
+                position.flatten(plan.keeps_places && !run.backward);
             }
             if flattens && glyph.is_ignorable() {
                 (position.x_advance, position.y_advance) = (0, 0);
@@ -195,15 +214,22 @@ impl Machine<'_> {
         // Backwards, since a glyph's bits depend on the one after.
         let mut next = ANY;
         let mixed = self.run.mixed;
-        for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
-            let (start, follow) = self.triggers[glyph.class() as usize];
-            *bits = start & next;
-            seen |= *bits;
-            next = if mixed || glyph.props & IGNORABLE != 0 {
-                ANY
-            } else {
-                follow
-            };
+        if self.run.side.is_empty() {
+            for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
+                let (start, follow) = self.triggers[glyph.class() as usize];
+                *bits = start & next;
+                seen |= *bits;
+                next = if mixed || glyph.props & IGNORABLE != 0 {
+                    ANY
+                } else {
+                    follow
+                };
+            }
+        } else {
+            for number in 0..self.run.glyphs.len() {
+                self.retrigger(number);
+                seen |= self.run.lane[number];
+            }
         }
         for step in &round.steps {
             if seen & step.bits != 0 {
@@ -218,8 +244,13 @@ impl Machine<'_> {
     fn retrigger(&mut self, number: usize) {
         let mut next = ANY;
         if number + 1 < self.run.len() {
-            let glyph = &self.run.glyphs[self.run.place(number + 1)];
-            if !self.run.mixed && glyph.props & IGNORABLE == 0 {
+            let at = self.run.place(number + 1);
+            let glyph = &self.run.glyphs[at];
+            // An operation that stays in a syllable stops at the next whatever it is.
+            let syllable = |at: usize| self.run.side.get(at).map_or(0, |side| side & 255);
+            let ends =
+                !self.run.side.is_empty() && syllable(at) != syllable(self.run.place(number));
+            if !self.run.mixed && !ends && glyph.props & IGNORABLE == 0 {
                 next = self.triggers[glyph.class() as usize].1;
             }
         }
@@ -233,6 +264,8 @@ impl Machine<'_> {
     fn step(&mut self, step: &Step, positions: bool) -> u32 {
         let op = self.program.ops[step.op as usize];
         (self.mask, self.is_random) = (step.mask, step.is_random);
+        self.per_syllable = step.per_syllable && !self.run.side.is_empty();
+        self.within = 0;
         self.skip = op.skip;
         self.base = (None, 0);
         (self.in_context, self.in_input) = if positions {
@@ -253,6 +286,9 @@ impl Machine<'_> {
                 break;
             };
             self.run.seek(self.run.write + skipped);
+            if self.per_syllable {
+                self.within = self.run.side[self.run.read] & 255;
+            }
             if self.run.glyphs[self.run.read].mask & step.mask != 0 && self.apply(&op) {
                 changed = ANY;
             } else {
@@ -309,6 +345,9 @@ impl Machine<'_> {
     fn reverse(&mut self, op: &Op, at: usize) -> bool {
         let program = self.program;
         let glyph = self.run.glyphs[at].id & 0xFFFF;
+        if self.per_syllable {
+            self.within = self.run.side[at] & 255;
+        }
         let mut rule = op.at + 1;
         for _ in 0..program.code[op.at] {
             let code = &program.code[rule..];
@@ -429,6 +468,9 @@ impl Machine<'_> {
                 self.run.has_marks |= program.has(MARKS as u32, new.class());
                 self.run.glyphs[at + i] = new;
             }
+            if let Some(side) = self.run.side.get(self.run.read).copied() {
+                self.run.side[at..at + glyphs.len()].fill(side);
+            }
             self.run.write += glyphs.len();
             self.run.read += 1;
         }
@@ -459,6 +501,12 @@ impl Machine<'_> {
         glyph.props & (IGNORABLE | SUBSTITUTED | in_view) == IGNORABLE
     }
 
+    /// Whether a glyph is in the syllable the running operation stays in, if it does.
+    #[inline(always)]
+    fn is_within(&self, at: usize) -> bool {
+        self.within == 0 || self.run.side[at] & 255 == self.within
+    }
+
     /// The next glyph after a place, when it is in the set or, without one, whatever it is.
     /// Otherwise the end of what had to be looked at.
     #[inline(always)]
@@ -482,7 +530,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches {
+            if glyph.mask & mask != 0 && matches && self.is_within(at) {
                 return Ok(at);
             }
             if !optional {
@@ -510,7 +558,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches {
+            if glyph.mask & mask != 0 && matches && self.is_within(at) {
                 return Ok(at);
             }
             if !optional {
@@ -529,7 +577,7 @@ impl Machine<'_> {
                 continue;
             }
             let optional = Self::is_optional(glyph, self.in_context);
-            if glyph.mask != 0 {
+            if glyph.mask != 0 && self.is_within(at) {
                 return Some((at, optional));
             }
             // Overlapping ranges of a feature can leave a glyph no bit at all, and then no rule
@@ -752,6 +800,9 @@ impl Machine<'_> {
             self.run.seek(place);
             let op = self.program.ops[record[1] as usize];
             self.skip = op.skip;
+            if self.per_syllable {
+                self.within = self.run.side[self.run.read] & 255;
+            }
             let applied = self.apply(&op);
             self.skip = skip;
             let mut grown = self.run.len() as isize - length as isize;

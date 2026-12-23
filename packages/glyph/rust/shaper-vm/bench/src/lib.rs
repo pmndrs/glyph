@@ -65,10 +65,13 @@ mod shaper {
     }
     impl State {
         pub fn new(font: &'static [u8], script: u32, rtl: bool) -> Option<Self> {
-            let words = font.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+            let words = font
+                .chunks_exact(2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]));
             let words: &'static [u16] = Vec::leak(words.collect());
             let font = vm::Font::new(words)?;
-            let script = vm::Script::from_iso15924_tag(vm::Tag::from_be_bytes(script.to_be_bytes()));
+            let script =
+                vm::Script::from_iso15924_tag(vm::Tag::from_be_bytes(script.to_be_bytes()));
             let direction = if rtl {
                 vm::Direction::RightToLeft
             } else {
@@ -118,7 +121,7 @@ mod shaper {
     }
     impl State {
         pub fn new(font: &'static [u8], script: u32, rtl: bool) -> Option<Self> {
-            let program = program::Program::new(font)?;
+            let program = program::Program::new(program::LIBRARY, font).ok()?;
             let direction = if rtl {
                 program::Direction::RightToLeft
             } else {
@@ -141,7 +144,7 @@ mod shaper {
                 flags: FLAGS,
                 level: 1,
             };
-            program::shape(&self.program, &self.plan, &text, &mut self.run);
+            program::shape(&self.program, &self.plan, &text, &mut self.run).unwrap();
             self.run
                 .write(&mut program::Lanes {
                     glyphs: &mut out.glyphs,
@@ -225,7 +228,8 @@ mod shaper {
             self.context.extend(before.map(|u| *u as u32));
             b.set_pre_context_codepoints(&self.context);
             self.context.clear();
-            self.context.extend(text[end..].iter().take(5).map(|u| *u as u32));
+            self.context
+                .extend(text[end..].iter().take(5).map(|u| *u as u32));
             b.set_post_context_codepoints(&self.context);
             b.set_direction(self.direction);
             b.set_script(self.script);
@@ -311,7 +315,8 @@ mod shaper {
             self.context.extend(before.map(|u| *u as u32));
             b.set_pre_context_codepoints(&self.context);
             self.context.clear();
-            self.context.extend(text[end..].iter().take(5).map(|u| *u as u32));
+            self.context
+                .extend(text[end..].iter().take(5).map(|u| *u as u32));
             b.set_post_context_codepoints(&self.context);
             b.set_direction(direction);
             b.set_script(script);

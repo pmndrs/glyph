@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -43,25 +43,33 @@ pub const BACKWARD: u32 = 1;
 pub const EITHER: u32 = 2;
 
 // When a feature is on without being asked for, in the low bits of what a style says of it.
-pub const ON_REQUEST: u8 = 0;
-pub const ALWAYS: u8 = 1;
-pub const HORIZONTAL: u8 = 2;
-pub const VERTICAL: u8 = 3;
+pub const ON_REQUEST: u32 = 0;
+pub const ALWAYS: u32 = 1;
+pub const HORIZONTAL: u32 = 2;
+pub const VERTICAL: u32 = 3;
 /// Only over ranges the shaper finds.
-pub const FOUND: u8 = 4;
-pub const LEFT_TO_RIGHT: u8 = 5;
-pub const RIGHT_TO_LEFT: u8 = 6;
+pub const FOUND: u32 = 4;
+pub const LEFT_TO_RIGHT: u32 = 5;
+pub const RIGHT_TO_LEFT: u32 = 6;
 /// Where a right-to-left character has no mirrored one.
-pub const UNMIRRORED: u8 = 7;
-pub const WHEN: u8 = 7;
+pub const UNMIRRORED: u32 = 7;
+/// Whatever a request says: never, and always.
+pub const NEVER: u32 = 8;
+pub const FORCED: u32 = 9;
+pub const WHEN: u32 = 15;
 /// Its operations stop at a zero-width joiner.
-pub const MANUAL: u8 = 8;
+pub const MANUAL: u32 = 16;
 /// And their contexts at a zero-width non-joiner.
-pub const APART: u8 = 32;
+pub const APART: u32 = 64;
 /// Picks among alternates by chance, unless told which.
-pub const RANDOM: u8 = 64;
+pub const RANDOM: u32 = 128;
 /// Takes part in plans even when the font has no operations for it.
-pub const KNOWN: u8 = 16;
+pub const KNOWN: u32 = 32;
+/// Its operations look no further than the syllable they start in.
+pub const PER_SYLLABLE: u32 = 256;
+
+/// Mask bits of glyphs that carry no other feature.
+pub const WHOLE: u32 = 1 << 31;
 
 // Entries of a kern machine.
 /// The entry does nothing and ends the text.
@@ -90,12 +98,159 @@ pub enum Kind {
     LigatureFiltered = 5,
 }
 
-/// Kinds of letter in a joining table: alone, joining the next one, the last one or both, alaph,
-/// and dalath with rish. One more kind is looked past.
-pub const KINDS_OF_LETTER: usize = 6;
+/// How a character that is looked past joins; see `record::JOINING`.
 pub const JOINS_THROUGH: u32 = 6;
 
 // What a font's kern table is, whatever of it became operations.
 pub const HAS_KERN: u32 = 1;
 /// Some subtable is a machine, and then marks keep their advances.
 pub const HAS_KERN_STATES: u32 = 2;
+/// Some subtable moves glyphs across the line, and then marks are left where they are.
+pub const HAS_KERN_CROSS: u32 = 4;
+
+// Instructions of steps. A word that names a value is a register doubled, or a number in zigzag
+// form doubled and one more. Places to go count words from the start of the step.
+pub const END: u32 = 0;
+pub const JUMP: u32 = 1;
+/// A register and a number too long for a word that names a value.
+pub const LOAD: u32 = 2;
+pub const MOVE: u32 = 3;
+/// A register, a field and a place.
+pub const GET: u32 = 4;
+/// A field, a place and a value.
+pub const PUT: u32 = 5;
+// A register and two values.
+pub const ADD: u32 = 6;
+pub const SUBTRACT: u32 = 7;
+pub const MULTIPLY: u32 = 8;
+/// Rounded towards zero, and zero for a divisor of zero.
+pub const DIVIDE: u32 = 9;
+pub const AND: u32 = 10;
+pub const OR: u32 = 11;
+pub const SHIFT_LEFT: u32 = 12;
+pub const SHIFT_RIGHT: u32 = 13;
+pub const MIN: u32 = 14;
+pub const MAX: u32 = 15;
+/// The first value without the bits of the second.
+pub const WITHOUT: u32 = 16;
+// Two values and where to go.
+pub const IF_EQUAL: u32 = 17;
+pub const IF_OTHER: u32 = 18;
+pub const IF_LESS: u32 = 19;
+pub const IF_AT_MOST: u32 = 20;
+// A value, the two halves of a set, and where to go.
+pub const IF_IN: u32 = 21;
+pub const IF_OUT: u32 = 22;
+/// A register, a range, a field, a test and its two operands. Finds the first place that passes,
+/// or the end of the range.
+pub const FIRST: u32 = 23;
+/// The same for the last, or the place before the range.
+pub const LAST: u32 = 24;
+// Ranges of places, and for the fourth how far to rotate to the left.
+pub const MERGE: u32 = 25;
+pub const MERGE_GRAPHEME: u32 = 26;
+pub const UNSAFE_TO_BREAK: u32 = 27;
+pub const ROTATE: u32 = 28;
+pub const TURN: u32 = 29;
+/// Where to, the place to copy, and the character.
+pub const INSERT: u32 = 30;
+pub const REMOVE: u32 = 31;
+/// Gives every record what a table says of its character: a category and above it a position.
+/// Where there is no table of that number, the category is how the character joins.
+pub const CLASSIFY: u32 = 32;
+/// Runs an automaton over the categories: its number, and the categories before and after the
+/// run or less than zero. See `ACCEPTS`.
+pub const SCAN: u32 = 33;
+/// A number of features by name: a record at position `n` gets the `n`th, counted from one.
+pub const SELECT: u32 = 34;
+/// Drops categories, positions and syllables.
+pub const FORGET: u32 = 35;
+/// A register and a feature by name: its lowest mask bit.
+pub const MASK: u32 = 36;
+/// The same, then three glyphs or less than zero: whether the feature would replace them.
+pub const WOULD: u32 = 37;
+/// A register, a table and a key: what the table says, or less than zero.
+pub const LOOKUP: u32 = 38;
+// A register and a character: its glyph or less than zero, and that glyph's advance.
+pub const GLYPH_OF: u32 = 39;
+pub const ADVANCE_OF: u32 = 40;
+/// A register, the side of the run and how far from it: the character there, or less than zero.
+pub const AROUND: u32 = 41;
+/// A register and a character: its properties.
+pub const PROPERTIES: u32 = 42;
+
+/// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
+/// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is, and
+/// `s`everal names after their count.
+pub const SHAPES: [&[u8]; 43] = [
+    b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
+    b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
+    b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv",
+];
+
+pub const FIND_IN: u32 = 0;
+pub const FIND_OUT: u32 = 1;
+pub const FIND_EQUAL: u32 = 2;
+pub const FIND_OTHER: u32 = 3;
+pub const FIND_BITS: u32 = 4;
+pub const TESTS: u32 = 5;
+
+// Fields of a record.
+pub const CHARACTER: u32 = 0;
+pub const CATEGORY: u32 = 1;
+pub const POSITION_IN: u32 = 2;
+pub const SYLLABLE: u32 = 3;
+pub const ORIGIN: u32 = 4;
+/// The category of what is not a ligature, else less than zero.
+pub const STILL: u32 = 5;
+/// What the automaton called its syllable.
+pub const SYLLABLE_TYPE: u32 = 6;
+pub const FEATURES: u32 = 7;
+pub const PROPS: u32 = 8;
+pub const GLYPH: u32 = 9;
+/// The part of a ligature it belongs to.
+pub const PART: u32 = 10;
+/// The class marks are ordered by.
+pub const ORDER: u32 = 11;
+pub const FIELDS: u32 = 12;
+
+pub const REGISTERS: usize = 64;
+/// Registers after those for the glyph count and the buffer's flags: which of its tags the font
+/// lists the script under, then what the library says of the script.
+pub const PARAMETERS: usize = 4;
+pub const FIRST_FREE: u32 = 3 + PARAMETERS as u32;
+
+/// An automaton reads the category of one record after another. Its entries are words: the next
+/// state, zero where the text cannot go on; labels for this record and for the last one, zero for
+/// none; and these bits.
+///
+/// Labels go to the records' positions. Where an entry accepts, a syllable of the type its label
+/// says may end instead; the longest is taken when the text cannot go on, and the automaton starts
+/// over after it.
+pub const ACCEPTS: u32 = 1 << 24;
+/// This record changed the last one, so the two belong together.
+pub const LINKS: u32 = 1 << 25;
+/// The last record could still have been changed.
+pub const WAITS: u32 = 1 << 26;
+/// This record could have been changed by one before.
+pub const REACHES: u32 = 1 << 27;
+/// The column of categories that are looked past.
+pub const PAST: u32 = 255;
+
+// Bits of what a style asks for.
+/// Characters with glyphs are split all the same: those without marks, and those with.
+pub const SPLITS_ALONE: u32 = 1;
+pub const SPLITS_MARKED: u32 = 2;
+pub const COMPOSES: u32 = 4;
+/// A mark takes no other mark in.
+pub const KEEPS_MARKS_APART: u32 = 8;
+/// Own compositions count only without a `mark` feature.
+pub const UNLESS_ANCHORED: u32 = 16;
+/// Marks lose their advances before glyphs are positioned, or after.
+pub const FLATTENS_EARLY: u32 = 32;
+pub const FLATTENS_LATE: u32 = 64;
+/// Marks and pairs are positioned without the font's help.
+pub const FALLS_BACK: u32 = 128;
+/// Text without special characters needs nothing but its glyphs.
+pub const IS_PLAIN: u32 = 256;

@@ -4,9 +4,10 @@ use super::load::{Program, SPECIAL};
 use super::marks;
 use super::plan::{Direction, Plan};
 use super::record::*;
+use super::script;
 use super::unicode::*;
 use super::wire::*;
-use super::Text;
+use super::{Error, Text};
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;
@@ -54,7 +55,12 @@ fn decode(text: &Text, mut each: impl FnMut(u32, u32)) {
 }
 
 /// Loads any text.
-pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
+pub(super) fn load(
+    program: &Program,
+    plan: &Plan,
+    text: &Text,
+    run: &mut Run,
+) -> Result<(), Error> {
     let unicode = &program.unicode;
     decode(text, |c, cluster| {
         let props = program.props(c);
@@ -67,8 +73,9 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         run.lane.push(c);
     });
     if run.glyphs.is_empty() {
-        return;
+        return Ok(());
     }
+    look_around(text, run);
     let continues = find_graphemes(unicode, run);
     let circle =
         text.around[0].is_empty() && run.flags & (STARTS_TEXT | NO_DOTTED_CIRCLE) == STARTS_TEXT;
@@ -84,7 +91,7 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
     }
     if continues {
         each_grapheme(run, |run, start, end| match run.level {
-            0 | 3 => join_grapheme(run, start, end),
+            0 | 3 => run.merge_grapheme(start, end),
             _ => run.unsafe_to_break(start, end),
         });
     }
@@ -114,6 +121,8 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         run.lane.reverse();
         run.at_once = false;
     }
+    let [prepare, order, pick] = style.steps;
+    script::step(program, plan, run, prepare)?;
     if backward {
         for (c, glyph) in run.lane.iter_mut().zip(&mut run.glyphs) {
             let mirror = if glyph.props & MIRRORED != 0 {
@@ -134,7 +143,7 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
             }
         }
     }
-    normalize(program, &style.early, run);
+    normalize(program, plan, order, run)?;
     if let Some([before, slash, after]) = plan.fraction {
         let masks = if run.backward {
             [after, slash, before]
@@ -143,9 +152,7 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         };
         fractions(run, masks);
     }
-    if !style.joins.is_empty() {
-        join_letters(program, plan, text, run);
-    }
+    script::step(program, plan, run, pick)?;
     // A range can leave a glyph no feature at all. Rules then see it only once it carries a flag,
     // so flags have to be set one rule at a time.
     let ranged = plan.ranged.iter().zip(text.ranges).filter(|r| r.0 .0 != 0);
@@ -169,6 +176,28 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         }
     }
     run.has_ignorables = seen & IGNORABLE != 0;
+    Ok(())
+}
+
+/// Decodes the characters nearest the run.
+fn look_around(text: &Text, run: &mut Run) {
+    for (side, units) in text.around.into_iter().enumerate() {
+        // Five characters are at most ten units, and one more may cut a character in two.
+        let units = if side == 0 {
+            &units[units.len().saturating_sub(2 * REACH + 1)..]
+        } else {
+            &units[..units.len().min(2 * REACH)]
+        };
+        let around = &mut run.around[side];
+        around.clear();
+        around.reserve(2 * REACH + 1);
+        let characters = char::decode_utf16(units.iter().copied());
+        around.extend(characters.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER) as u32));
+        if side == 0 {
+            around.reverse();
+        }
+        around.truncate(REACH);
+    }
 }
 
 /// Whether text of a script that runs right to left is a number or a flag, which do not.
@@ -177,72 +206,6 @@ fn is_number(program: &Program, run: &Run) -> bool {
     let is_digit = |g: &Glyph| g.props & DIGIT != 0;
     (run.glyphs.iter().any(is_digit) || run.lane.iter().any(is_indicator))
         && !run.lane.iter().any(|c| program.unicode.is_letter(*c))
-}
-
-/// Runs a style's joining table over the letters, which gives each the feature of its form.
-fn join_letters(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
-    let joins = &program.styles[plan.style].joins;
-    // The nearest letter on one side.
-    let around = |side: usize| {
-        let units = text.around[side];
-        // Five characters are at most ten units, and one more may cut a character in two.
-        let units = if side == 0 {
-            &units[units.len().saturating_sub(2 * REACH + 1)..]
-        } else {
-            &units[..units.len().min(2 * REACH)]
-        };
-        let mut kinds = [JOINS_THROUGH; REACH];
-        for (i, c) in char::decode_utf16(units.iter().copied()).enumerate() {
-            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
-            let kind = program.props(c as u32) & JOINING;
-            if side == 0 {
-                kinds.rotate_right(1);
-                kinds[0] = kind;
-            } else if i < REACH {
-                kinds[i] = kind;
-            }
-        }
-        kinds.into_iter().find(|kind| *kind != JOINS_THROUGH)
-    };
-    let entry = |state: u32, kind: u32| joins[state as usize * KINDS_OF_LETTER + kind as usize];
-    // Whether the last letter may still change its form.
-    let is_open = |state: u32| (0..KINDS_OF_LETTER as u32).any(|kind| entry(state, kind)[0] != 0);
-    let mut state = around(0).map_or(0, |kind| entry(0, kind)[2]);
-    let mut last: Option<(usize, u32)> = None;
-    let count = run.glyphs.len();
-    for i in 0..count {
-        let kind = run.glyphs[i].props & JOINING;
-        if kind == JOINS_THROUGH {
-            continue;
-        }
-        let [before, form, next] = entry(state, kind);
-        let reaches = kind >= 2;
-        if let Some((at, old)) = last {
-            let mut old = old;
-            if before != 0 {
-                old = before;
-                run.joined(at, i + 1);
-            } else if reaches || is_open(state) {
-                run.unsafe_to_concat(at, i + 1);
-            }
-            run.glyphs[at].mask |= plan.forms[old as usize];
-        } else if reaches {
-            run.unsafe_to_concat(0, i + 1);
-        }
-        last = Some((i, form));
-        state = next;
-    }
-    let Some((at, mut form)) = last else { return };
-    if let Some(kind) = around(1) {
-        let [before, ..] = entry(state, kind);
-        if before != 0 {
-            form = before;
-            run.joined(at, count);
-        } else if is_open(state) {
-            run.unsafe_to_concat(at, count);
-        }
-    }
-    run.glyphs[at].mask |= plan.forms[form as usize];
 }
 
 /// Marks characters that belong with the one before. Marks already are.
@@ -287,16 +250,11 @@ fn each_grapheme(run: &mut Run, mut each: impl FnMut(&mut Run, usize, usize)) {
     }
 }
 
-/// Merges a grapheme's clusters, at the one level that merges nothing else too.
-fn join_grapheme(run: &mut Run, start: usize, end: usize) {
-    let level = core::mem::replace(&mut run.level, 0);
-    run.merge(start, end);
-    run.level = level;
-}
-
 /// Text read from a run and written, changed, to its spare storage.
 struct Rewrite<'a> {
     program: &'a Program,
+    /// The style's own way to split some characters.
+    splits: Option<&'a Vec<(u32, u32)>>,
     run: &'a mut Run,
     at: usize,
 }
@@ -310,6 +268,9 @@ impl Rewrite<'_> {
             ..self.run.glyphs[self.at]
         });
         self.run.spare.1.push(c);
+        if let Some(side) = self.run.side.get(self.at) {
+            self.run.spare.2.push(*side);
+        }
     }
 
     /// Writes the current character and moves on.
@@ -322,7 +283,13 @@ impl Rewrite<'_> {
     /// decomposed as those allow, or as much.
     fn split(&mut self, c: u32, little: bool) -> bool {
         let program = self.program;
-        let Some((first, second)) = program.unicode.split(c) else {
+        let own = self.splits.and_then(|table| script::find(table, c));
+        let halves = match own {
+            Some(0) => None,
+            Some(first) => Some((first, c)),
+            None => program.unicode.split(c),
+        };
+        let Some((first, second)) = halves else {
             return false;
         };
         let id = self.program.glyph_of(second);
@@ -422,12 +389,16 @@ impl Rewrite<'_> {
     }
 }
 
-fn normalize(program: &Program, early: &[u32], run: &mut Run) {
+fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Result<(), Error> {
+    let style = &program.styles[plan.style];
+    let table = |place: u32| program.tables.get((place as usize).wrapping_sub(1));
     let count = run.glyphs.len();
     run.spare.0.clear();
     run.spare.1.clear();
+    run.spare.2.clear();
     let mut text = Rewrite {
         program,
+        splits: table(style.splits),
         run,
         at: 0,
     };
@@ -437,7 +408,7 @@ fn normalize(program: &Program, early: &[u32], run: &mut Run) {
         // Characters up to the last one before a mark stand alone.
         let mark = (text.at + 1..count).find(|i| is_mark(text.run, *i));
         while text.at < mark.map_or(count, |mark| mark - 1) {
-            text.character(true);
+            text.character(plan.asks & SPLITS_ALONE == 0);
         }
         let Some(mark) = mark else { break };
         has_marks = true;
@@ -448,14 +419,19 @@ fn normalize(program: &Program, early: &[u32], run: &mut Run) {
             text.selected(end);
         } else {
             while text.at < end {
-                text.character(false);
+                text.character(plan.asks & SPLITS_MARKED == 0);
             }
         }
     }
     core::mem::swap(&mut run.glyphs, &mut run.spare.0);
     core::mem::swap(&mut run.lane, &mut run.spare.1);
+    // Without sides the two would only trade places, and a warm run grow the other.
+    if !run.side.is_empty() {
+        core::mem::swap(&mut run.side, &mut run.spare.2);
+    }
     if has_marks {
-        order_marks(run, early);
+        order_marks(run);
+        script::step(program, plan, run, order)?;
     }
     // A grapheme joiner that kept no marks apart is as if it were not there.
     for i in 1..run.lane.len().saturating_sub(1) {
@@ -466,10 +442,13 @@ fn normalize(program: &Program, early: &[u32], run: &mut Run) {
             }
         }
     }
-    if has_marks {
-        compose(program, run);
+    if has_marks && plan.asks & COMPOSES != 0 {
+        let counts = plan.asks & UNLESS_ANCHORED == 0 || !plan.is_anchored;
+        let pairs = table(style.joins_pairs).filter(|_| counts);
+        compose(program, pairs, plan.asks & KEEPS_MARKS_APART != 0, run);
     }
     run.has_marks = true;
+    Ok(())
 }
 
 /// A mark's reordering class.
@@ -481,7 +460,7 @@ pub(super) fn class(glyph: &Glyph) -> u32 {
     }
 }
 
-fn order_marks(run: &mut Run, early: &[u32]) {
+fn order_marks(run: &mut Run) {
     let mut start = 0;
     while start < run.glyphs.len() {
         let end = (start..run.glyphs.len()).find(|i| class(&run.glyphs[*i]) == 0);
@@ -494,42 +473,26 @@ fn order_marks(run: &mut Run, early: &[u32]) {
                     .unwrap_or(i);
                 if to < i {
                     run.merge(to, i + 1);
-                    run.glyphs[to..=i].rotate_right(1);
-                    run.lane[to..=i].rotate_right(1);
+                    let turn = |lane: &mut [u32]| lane.rotate_right(1);
+                    run.each_lane(to..i + 1, turn, |glyphs| glyphs.rotate_right(1));
                 }
-            }
-            if !early.is_empty() {
-                early_marks(run, early, start, end);
             }
         }
         start = end + 1;
     }
 }
 
-/// Brings marks a script puts first to the front of `start..end`: of those below the letter, then
-/// of those above it, whichever lead their class.
-fn early_marks(run: &mut Run, early: &[u32], mut start: usize, end: usize) {
-    // Classes the moved marks take, less than any other's here, so that all stay in order.
-    for (old, new) in [(220, 25), (230, 26)] {
-        let from = (start..end).find(|i| class(&run.glyphs[*i]) >= old);
-        let Some(from) = from else { break };
-        let is_early = |i: &usize| class(&run.glyphs[*i]) == old && early.contains(&run.lane[*i]);
-        let to = from + (from..end).take_while(is_early).count();
-        if from == to {
-            continue;
-        }
-        run.merge(start, to);
-        run.glyphs[start..to].rotate_right(to - from);
-        run.lane[start..to].rotate_right(to - from);
-        for glyph in &mut run.glyphs[start..start + to - from] {
-            glyph.props = glyph.props & !(255 << CLASS_SHIFT) | new << CLASS_SHIFT;
-        }
-        start += to - from;
-    }
-}
-
 /// Puts marks back together with their base where the font has a glyph for both.
-fn compose(program: &Program, run: &mut Run) {
+fn compose(program: &Program, own: Option<&Vec<(u32, u32)>>, marks_apart: bool, run: &mut Run) {
+    let join = |first: u32, second: u32| {
+        if marks_apart && program.props(first) & CHARACTER_MARK != 0 {
+            return None;
+        }
+        program.unicode.join(first, second).or_else(|| {
+            let key = (first < 1 << 16 && second < 1 << 16).then_some(first << 16 | second)?;
+            script::find(own?, key)
+        })
+    };
     let mut starter = 0;
     (run.write, run.read) = (1, 1);
     while run.read < run.glyphs.len() {
@@ -538,7 +501,7 @@ fn compose(program: &Program, run: &mut Run) {
         if glyph.props & CHARACTER_MARK != 0
             && (starter == last || class(&run.glyphs[last]) < class(&glyph))
         {
-            let whole = program.unicode.join(run.lane[starter], run.lane[run.read]);
+            let whole = join(run.lane[starter], run.lane[run.read]);
             if let Some((c, id)) = whole.and_then(|c| Some((c, program.glyph_of(c)?))) {
                 run.seek(run.write + 1);
                 if run.level < 2 {

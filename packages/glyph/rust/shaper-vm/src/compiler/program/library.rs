@@ -1,0 +1,454 @@
+//! The library fonts share: what the machine needs to know of scripts and of their characters. It
+//! ships as `program/library.bin`, once a page whatever fonts there are.
+
+use super::grammar;
+use super::scripts::{self, Script, FORMS, TRAITS};
+use super::steps;
+use super::Out;
+use crate::program::wire::*;
+use crate::vm::ot_shaper_indic_table::get_categories;
+use crate::vm::ot_shaper_use_table::hb_use_get_category;
+use crate::vm::ot_shaper_vowel_constraints::CONSTRAINTS;
+use crate::vm::unicode::{CharExt, GeneralCategory};
+use std::sync::OnceLock;
+
+type Names = &'static [(&'static str, u8)];
+
+/// Categories of the Indic, Khmer and Myanmar specifications.
+#[rustfmt::skip]
+const CATEGORIES: Names = &[
+    ("X", 0), ("C", 1), ("V", 2), ("N", 3), ("H", 4), ("ZWNJ", 5), ("ZWJ", 6), ("M", 7), ("SM", 8),
+    ("A", 9), ("PLACEHOLDER", 10), ("DOTTEDCIRCLE", 11), ("RS", 12), ("MPst", 13), ("Repha", 14),
+    ("Ra", 15), ("CM", 16), ("Symbol", 17), ("CS", 18), ("VAbv", 20), ("VBlw", 21), ("VPre", 22),
+    ("VPst", 23), ("Robatic", 25), ("Xgroup", 26), ("Ygroup", 27), ("As", 32), ("MH", 35),
+    ("MR", 36), ("MW", 37), ("MY", 38), ("PT", 39), ("VS", 40), ("ML", 41), ("SMPst", 57),
+];
+
+/// Those of the Universal Shaping Engine, which steps know with `U_` before them.
+#[rustfmt::skip]
+const UNIVERSAL_CATEGORIES: Names = &[
+    ("O", 0), ("B", 1), ("N", 4), ("GB", 5), ("CGJ", 6), ("SUB", 11), ("H", 12), ("HN", 13),
+    ("ZWNJ", 14), ("WJ", 16), ("R", 18), ("S", 19), ("VPre", 22), ("VMPre", 23), ("FAbv", 24),
+    ("FBlw", 25), ("FPst", 26), ("MAbv", 27), ("MBlw", 28), ("MPst", 29), ("MPre", 30),
+    ("CMAbv", 31), ("CMBlw", 32), ("VAbv", 33), ("VBlw", 34), ("VPst", 35), ("VMAbv", 37),
+    ("VMBlw", 38), ("VMPst", 39), ("SMAbv", 41), ("SMBlw", 42), ("CS", 43), ("IS", 44),
+    ("FMAbv", 45), ("FMBlw", 46), ("FMPst", 47), ("Sk", 48), ("G", 49), ("J", 50), ("SB", 51),
+    ("SE", 52), ("HVM", 53), ("HM", 54), ("HR", 55), ("RK", 56),
+];
+
+/// A place past the end of a syllable, for characters without one.
+const NO_POSITION: u32 = 14;
+
+// Grammars. The longest match wins, and of equals the first. `=> n` is a syllable of type `n`.
+
+/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5.
+const INDIC: &str = "
+    modified = ((ZWNJ? RS)? (N N?)?)
+    joiner = (ZWJ | ZWNJ)
+    reph = (Ra H | Repha)
+    sign = (SM | SMPst)
+    consonant = ((C | Ra) ZWJ? modified)
+    matra = (joiner* (M | sign? MPst) N? H?)
+    signs = ((joiner? sign sign? ZWNJ?)? A*)
+    halant = (joiner? H (ZWJ N?)?)
+    tail = ((halant consonant)* CM? (halant | H ZWNJ | matra*) signs)
+    => 0 (Repha | CS)? consonant tail
+    => 1 reph? V modified (ZWJ | tail)
+    => 2 ((Repha | CS)? PLACEHOLDER | reph? DOTTEDCIRCLE) modified tail
+    => 3 Symbol N? signs
+    => 5 SMPst
+    => 4 reph? modified tail
+    => 5 any
+";
+
+/// Types: consonant 0, broken 1, other 2.
+const KHMER: &str = "
+    letter = (C | Ra | V)
+    joiner = (ZWJ | ZWNJ)
+    consonant = (letter (joiner? Robatic)?)
+    signs = (joiner* Xgroup)*
+    vowels = (VPre? signs VBlw? signs (joiner? VAbv)? signs VPst?)
+    tail = (Robatic? (H consonant)* (H | signs vowels signs (H letter)? Ygroup*))
+    => 0 (consonant | PLACEHOLDER | DOTTEDCIRCLE) tail
+    => 1 tail
+    => 2 any
+";
+
+/// Types: consonant 0, punctuation 1, broken 2, other 3. `V` is an independent vowel, `N` the
+/// dot below.
+const MYANMAR: &str = "
+    joiner = (ZWJ | ZWNJ)
+    kinzi = (Ra As H)
+    letter = (C | Ra | V)
+    toned = (A* (N As?)?)
+    medials = (MY? As? MR? ((MW MH? ML? | MH ML? | ML) As?)?)
+    vowels = ((VPre VS?)* VAbv* VBlw* toned)
+    after = (VPst MH? ML? As* VAbv* toned)
+    tones = (SM | SMPst | PT A* N? As?)
+    tail = ((H letter VS?)* (H | As* medials vowels after* tones* joiner?))
+    => 0 (kinzi | CS)? (letter | PLACEHOLDER | DOTTEDCIRCLE) VS? tail
+    => 1 joiner | SMPst
+    => 2 kinzi? VS? tail
+    => 3 any
+";
+
+/// Types: virama 1, sakot 2, standard 3, number joiner 4, numeral 5, symbol 6, hieroglyph 7,
+/// broken 8, other 9.
+const UNIVERSAL: &str = "
+    virama = (H | HVM | IS | Sk)
+    modifiers = (CMAbv* CMBlw* ((virama B | SUB) CMAbv* CMBlw*)*)
+    medials = (MPre? MAbv? MBlw? MPst?)
+    vowels = (VPre* VAbv* VBlw* VPst* | H)
+    vowel_signs = (HVM? VMPre* VMAbv* VMBlw* VMPst*)
+    finals = (FAbv* FBlw* FPst* (FMAbv* FMBlw* | FMPst?))
+    start = ((R | CS)? (B | GB))
+    middle = (modifiers medials vowels vowel_signs (Sk B)*)
+    standard = (middle finals)
+    killed = (modifiers (IS | RK))
+    symbols = (SMAbv+ SMBlw* | SMBlw+)
+    joined = ((HN N)* HN)
+    numbers = (HN N)+
+    tail = (standard | middle Sk | symbols | killed)
+    sign = (G HR? HM? SE*)
+    => 1 start killed ZWNJ?
+    => 2 start middle Sk ZWNJ?
+    => 3 start standard ZWNJ?
+    => 4 N joined ZWNJ?
+    => 5 N numbers? ZWNJ?
+    => 6 (O | GB | SB) tail? ZWNJ?
+    => 7 SB* sign (J SB* sign?)* ZWNJ?
+    => 9 FMPst
+    => 8 R? (tail | joined | numbers) ZWNJ?
+    => 9 any
+";
+
+/// Marks that Arabic puts next to their letter, before others of their class.
+const EARLY: [u32; 14] = [
+    0x654, 0x655, 0x658, 0x6DC, 0x6E3, 0x6E7, 0x6E8, 0x8CA, 0x8CB, 0x8CD, 0x8CE, 0x8CF, 0x8D3,
+    0x8F3,
+];
+
+/// What a dagesh makes of the letters from alef on, above U+FB00.
+const DAGESH: [u32; 27] = [
+    0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0, 0x3E, 0, 0x40,
+    0x41, 0, 0x43, 0x44, 0, 0x46, 0x47, 0x48, 0x49, 0x4A,
+];
+
+/// Other letters and points with a character of their own.
+#[rustfmt::skip]
+const HEBREW: [[u32; 3]; 14] = [
+    [0x5D9, 0x5B4, 0xFB1D], [0x5D9, 0x5B7, 0xFB1F], [0x5D0, 0x5B7, 0xFB2E],
+    [0x5D0, 0x5B8, 0xFB2F], [0x5D5, 0x5B9, 0xFB4B], [0xFB2A, 0x5BC, 0xFB2C],
+    [0xFB2B, 0x5BC, 0xFB2D], [0x5D1, 0x5BF, 0xFB4C], [0x5DB, 0x5BF, 0xFB4D],
+    [0x5E4, 0x5BF, 0xFB4E], [0x5E9, 0x5C1, 0xFB2A], [0xFB49, 0x5C1, 0xFB2C],
+    [0x5E9, 0x5C2, 0xFB2B], [0xFB49, 0x5C2, 0xFB2D],
+];
+
+/// A Thai character, how it is moved (down 1, left 2, both 3, clipped 4), and where fonts of
+/// Windows and of the Mac keep it so.
+#[rustfmt::skip]
+const THAI: [[u32; 4]; 27] = [
+    [0xE48, 1, 0xF70A, 0xF88B], [0xE49, 1, 0xF70B, 0xF88E], [0xE4A, 1, 0xF70C, 0xF891],
+    [0xE4B, 1, 0xF70D, 0xF894], [0xE4C, 1, 0xF70E, 0xF897], [0xE38, 1, 0xF718, 0xF89B],
+    [0xE39, 1, 0xF719, 0xF89C], [0xE3A, 1, 0xF71A, 0xF89D],
+    [0xE48, 3, 0xF705, 0xF88C], [0xE49, 3, 0xF706, 0xF88F], [0xE4A, 3, 0xF707, 0xF892],
+    [0xE4B, 3, 0xF708, 0xF895], [0xE4C, 3, 0xF709, 0xF898],
+    [0xE48, 2, 0xF713, 0xF88A], [0xE49, 2, 0xF714, 0xF88D], [0xE4A, 2, 0xF715, 0xF890],
+    [0xE4B, 2, 0xF716, 0xF893], [0xE4C, 2, 0xF717, 0xF896], [0xE31, 2, 0xF710, 0xF884],
+    [0xE34, 2, 0xF701, 0xF885], [0xE35, 2, 0xF702, 0xF886], [0xE36, 2, 0xF703, 0xF887],
+    [0xE37, 2, 0xF704, 0xF888], [0xE47, 2, 0xF712, 0xF889], [0xE4D, 2, 0xF711, 0xF899],
+    [0xE0D, 4, 0xF70F, 0xF89A], [0xE10, 4, 0xF700, 0xF89E],
+];
+
+// What steps call tables, automata and categories, in the order they are written.
+const CLASSES: [&str; 3] = ["SYLLABIC_LETTERS", "UNIVERSAL_LETTERS", "IN_WORDS"];
+const AUTOMATA: [&str; 5] = [
+    "LETTER_FORMS",
+    "INDIC_SYLLABLES",
+    "KHMER_SYLLABLES",
+    "MYANMAR_SYLLABLES",
+    "UNIVERSAL_SYLLABLES",
+];
+const TABLES: [&str; 7] = [
+    "LOOKALIKES",
+    "EARLY_MARKS",
+    "THAI_MOVED",
+    "HEBREW_PAIRS",
+    "INDIC_SPLITS",
+    "INDIC_PAIRS",
+    "KHMER_SPLITS",
+];
+
+fn sources() -> &'static steps::Library {
+    static SOURCES: OnceLock<steps::Library> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        let mut numbers: Vec<(String, i64)> = vec![("JOINING_TYPES".into(), 255)];
+        for names in [&CLASSES[..], &AUTOMATA, &TABLES] {
+            numbers.extend(
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| (name.to_string(), i as i64)),
+            );
+        }
+        numbers.extend(TRAITS.map(|(name, value)| (name.to_string(), value as i64)));
+        numbers.extend(
+            CATEGORIES
+                .iter()
+                .map(|(name, value)| (name.to_string(), *value as i64)),
+        );
+        let universal = UNIVERSAL_CATEGORIES.iter();
+        numbers.extend(universal.map(|(name, value)| (format!("U_{name}"), *value as i64)));
+        steps::Library::new(numbers)
+    })
+}
+
+/// The number of a step, one more than its place.
+pub(super) fn step(name: &str) -> u32 {
+    let at = sources().names().iter().position(|n| *n == name);
+    at.unwrap_or_else(|| panic!("no step {name}")) as u32 + 1
+}
+
+/// What characters are, by runs, but for those that are `other`.
+fn classes(out: &mut Out, other: u32, of: impl Fn(u32) -> u32) {
+    let mut runs: Vec<[u32; 3]> = Vec::new();
+    for c in 0..0x110000 {
+        let value = of(c);
+        match runs.last_mut() {
+            _ if value == other => {}
+            Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
+            _ => runs.push([c, c, value]),
+        }
+    }
+    out.num(other);
+    out.num(runs.len() as u32);
+    let mut end = 0;
+    for [first, last, _] in &runs {
+        out.num(first - end);
+        end = *last;
+    }
+    out.all(runs.iter().map(|r| r[1] - r[0]));
+    out.all(runs.iter().map(|r| r[2]));
+}
+
+/// Characters that count as part of a word when they come before a syllable. Marks do as well,
+/// but the machine knows those.
+fn is_in_word(c: u32) -> bool {
+    use GeneralCategory as Of;
+    let Some(c) = char::from_u32(c) else {
+        return true;
+    };
+    let of = (c as u32).general_category();
+    of.is_letter() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
+}
+
+struct Automaton {
+    classes: Vec<u32>,
+    columns: usize,
+    entries: Vec<u32>,
+}
+
+/// A grammar as an automaton. A record of a category that is looked past has no column.
+fn syllables(names: Names, rules: &str, past: Option<u8>) -> Automaton {
+    let table = grammar::compile(names, rules);
+    let entry = |next: &u8| {
+        let accepts = match table.accept[*next as usize] {
+            255 => 0,
+            kind => ACCEPTS | (kind as u32) << 8,
+        };
+        *next as u32 | accepts
+    };
+    let mut classes: Vec<u32> = table.classes.iter().map(|c| *c as u32).collect();
+    if let Some(past) = past {
+        classes[past as usize] = PAST;
+    }
+    Automaton {
+        classes,
+        columns: table.columns,
+        entries: table.next.iter().map(entry).collect(),
+    }
+}
+
+/// How letters join. By state and kind of letter (alone, joining the next, the previous, both,
+/// alaph, dalath and rish): the form the last letter turns out to have, this letter's so far, and
+/// the next state.
+fn joining() -> Automaton {
+    let form = |name: &[u8; 4]| FORMS.iter().position(|f| *f == name).unwrap() as u32 + 1;
+    let [isol, fina, fin2, fin3] = [b"isol", b"fina", b"fin2", b"fin3"].map(form);
+    let [medi, med2, init] = [b"medi", b"med2", b"init"].map(form);
+    let alone = (0, 0, 0);
+    // A letter after one that does not join on.
+    let fresh = |alaph| {
+        [
+            alone,
+            (0, isol, 2),
+            (0, isol, 1),
+            (0, isol, 2),
+            alaph,
+            (0, isol, 6),
+        ]
+    };
+    // A letter after one that does, whose own form was `last`.
+    let joined = |last| {
+        let joins = [1, 3, 4, 6].map(|next| (last, fina, next));
+        [alone, (0, isol, 2), joins[0], joins[1], joins[2], joins[3]]
+    };
+    // A letter after alaph, which only takes its middle form now.
+    let alaph = |last| {
+        let [a, b, c] = [1, 2, 6].map(|next| (last, isol, next));
+        [alone, (0, isol, 2), a, b, (last, fin2, 5), c]
+    };
+    let states = [
+        fresh((0, isol, 1)),
+        fresh((0, fin2, 5)),
+        joined(init),
+        joined(medi),
+        alaph(med2),
+        alaph(isol),
+        fresh((0, fin3, 5)),
+    ];
+    let mut entries = vec![0; 6];
+    for state in states {
+        let waits = state.iter().any(|(last, ..)| *last != 0);
+        for (kind, (last, this, next)) in state.into_iter().enumerate() {
+            let mut entry = (next + 1) | this << 8 | last << 16;
+            for (flag, is_set) in [(LINKS, last != 0), (WAITS, waits), (REACHES, kind >= 2)] {
+                entry |= if is_set { flag } else { 0 };
+            }
+            entries.push(entry);
+        }
+    }
+    Automaton {
+        // The seventh kind is looked past.
+        classes: (0..6).collect(),
+        columns: 6,
+        entries,
+    }
+}
+
+fn table(name: &str) -> Vec<(u32, u32)> {
+    let mut all: Vec<(u32, u32)> = match name {
+        "LOOKALIKES" => {
+            let of = |(script, high, pairs): &(crate::Script, u16, &[(u16, u16)])| {
+                assert!(*high < 2 && pairs.iter().all(|p| p.0 < 0x8000));
+                let (high, script) = (
+                    (*high as u32) << 31,
+                    u32::from_be_bytes(script.tag().to_be_bytes()),
+                );
+                let pair = move |p: &(u16, u16)| (high | (p.0 as u32) << 16 | p.1 as u32, script);
+                pairs.iter().map(pair).collect::<Vec<_>>()
+            };
+            CONSTRAINTS.iter().flat_map(of).collect()
+        }
+        "EARLY_MARKS" => EARLY.map(|c| (c, 0)).into(),
+        "THAI_MOVED" => {
+            let of =
+                |[c, by, win, mac]: [u32; 4]| (by << 16 | c, win - 0xF700 | (mac - 0xF800) << 8);
+            THAI.map(of).into()
+        }
+        "HEBREW_PAIRS" => {
+            let dotted = (0x5D0..).zip(DAGESH).filter(|(_, form)| *form != 0);
+            let dotted = dotted.map(|(letter, form)| (letter << 16 | 0x5BC, 0xFB00 | form));
+            dotted
+                .chain(HEBREW.map(|[a, b, c]| (a << 16 | b, c)))
+                .collect()
+        }
+        // Unicode splits these, and fonts want them whole.
+        "INDIC_SPLITS" => [0x931, 0x9DC, 0x9DD, 0xB94].map(|c| (c, 0)).into(),
+        // Unicode does not compose this one.
+        "INDIC_PAIRS" => vec![(0x9AF << 16 | 0x9BC, 0x9DF)],
+        "KHMER_SPLITS" => [0x17BE, 0x17BF, 0x17C0, 0x17C4, 0x17C5]
+            .map(|c| (c, 0x17C1))
+            .into(),
+        _ => unreachable!(),
+    };
+    all.sort();
+    assert!(all.windows(2).all(|w| w[0].0 < w[1].0), "{name}");
+    all
+}
+
+/// Writes the library.
+pub fn write() -> Vec<u8> {
+    let mut out = Out::default();
+    out.num(CLASSES.len() as u32);
+    classes(&mut out, NO_POSITION << 8, |c| {
+        let (category, position) = get_categories(c);
+        category as u32 | (position as u32) << 8
+    });
+    classes(&mut out, 0, |c| hb_use_get_category(c as usize) as u32);
+    classes(&mut out, 0, |c| is_in_word(c) as u32);
+
+    let automata: [Automaton; AUTOMATA.len()] = [
+        joining(),
+        syllables(CATEGORIES, INDIC, None),
+        syllables(CATEGORIES, KHMER, None),
+        syllables(CATEGORIES, MYANMAR, None),
+        // The grapheme joiner.
+        syllables(UNIVERSAL_CATEGORIES, UNIVERSAL, Some(6)),
+    ];
+    out.num(automata.len() as u32);
+    for automaton in automata {
+        out.num(automaton.classes.len() as u32);
+        out.all(automaton.classes);
+        out.all([automaton.columns, automaton.entries.len()].map(|n| n as u32));
+        out.all(automaton.entries);
+    }
+
+    out.num(TABLES.len() as u32);
+    for name in TABLES {
+        let table = table(name);
+        out.num(table.len() as u32);
+        out.ascending(table.iter().map(|e| e.0));
+        out.all(table.iter().map(|e| e.1));
+    }
+
+    let sources = sources();
+    let names = sources.names();
+    out.num(names.len() as u32);
+    for name in &names {
+        let code = sources.compile(name);
+        out.num(code.len() as u32);
+        out.all(code);
+    }
+
+    let place = |name: Option<&str>| {
+        let at = name.map(|name| TABLES.iter().position(|t| *t == name).unwrap() as u32 + 1);
+        at.unwrap_or(0)
+    };
+    let styles = scripts::styles();
+    out.num(styles.len() as u32);
+    for style in styles {
+        out.all([style.way, style.asks()]);
+        out.all(style.steps().map(|name| name.map_or(0, step)));
+        out.all(style.tables().map(place));
+        let says = style.features();
+        out.num(says.len() as u32);
+        out.ascending(says.iter().map(|s| s.0));
+        out.all(says.iter().map(|s| s.1));
+    }
+    for script in scripts::all() {
+        let script: Script = script;
+        out.num(super::tag(script.name));
+        out.all(script.parameters());
+    }
+    out.0
+}
+
+#[cfg(test)]
+mod tests {
+    /// Run with `GLYPH_VM_WRITE_LIBRARY=1` after a change to what the library is made from.
+    #[test]
+    fn the_library_is_current() {
+        let library = super::write();
+        if std::env::var_os("GLYPH_VM_WRITE_LIBRARY").is_some() {
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/program/library.bin");
+            std::fs::write(path, &library).unwrap();
+            println!("{} bytes", library.len());
+            return;
+        }
+        assert!(
+            library == crate::program::LIBRARY,
+            "the library is out of date"
+        );
+    }
+}
