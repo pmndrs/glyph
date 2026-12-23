@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer, type ViteDevServer } from 'vite';
 
 import { ROW_END_OPPOSITE_PIXELS } from '../src/row-end-coverage.ts';
-import { launchProjectChromium } from './support/project-chromium.mts';
+import { launchProjectChromium, webGpuArguments } from './support/project-chromium.mts';
 import { slugOriginalFootprintControl } from './support/slug-footprint-control.mts';
 
 interface RasterProofResult {
@@ -104,21 +104,7 @@ try {
     'Chromium launch',
     launchProjectChromium({
       headless: true,
-      // Chromium documents SwANGLE flags in docs/gpu/swiftshader.md and --use-webgpu-adapter=swiftshader
-      // selects Dawn's fallback adapter (Chromium commit 80eb7960c9f238670b58fc68b87d6a59af5c1241).
-      args: [
-        '--enable-gpu',
-        '--ignore-gpu-blocklist',
-        '--enable-unsafe-webgpu',
-        ...(softwareGpu
-          ? [
-              '--use-gl=angle',
-              '--use-angle=swiftshader',
-              '--enable-unsafe-swiftshader',
-              '--use-webgpu-adapter=swiftshader',
-            ]
-          : []),
-      ],
+      args: webGpuArguments(softwareGpu),
     }),
   );
   for (const expected of composeOnly ? [] : (['webgpu', 'webgl2'] as const)) {

@@ -4,6 +4,22 @@ export const chromiumExecutablePathEnvironmentVariable = 'PMNDRS_GLYPH_CHROMIUM_
 
 type ProjectChromiumLaunchOptions = Omit<LaunchOptions, 'executablePath'>;
 
+/**
+ * Headless WebGPU. `softwareGpu` pins both backends to SwiftShader: Chromium documents the SwANGLE flags in
+ * docs/gpu/swiftshader.md, and --use-webgpu-adapter=swiftshader selects Dawn's fallback adapter (Chromium commit
+ * 80eb7960c9f238670b58fc68b87d6a59af5c1241).
+ */
+export function webGpuArguments(softwareGpu: boolean): string[] {
+  return [
+    '--enable-gpu',
+    '--ignore-gpu-blocklist',
+    '--enable-unsafe-webgpu',
+    ...(softwareGpu
+      ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--use-webgpu-adapter=swiftshader']
+      : []),
+  ];
+}
+
 export function projectChromiumLaunchOptions(
   options: ProjectChromiumLaunchOptions,
   environment: NodeJS.ProcessEnv = process.env,
