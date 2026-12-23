@@ -80,6 +80,9 @@ functions only Apple's tables use return at once.
 | `cea4b24cc` | 11 kinds of actions for 18, and HarfBuzz's allowance no longer counted                                  | 53,573 | 5,540      |
 | `7c0e35de8` | One shape for all actions, single glyphs as a machine, the glyphs that keep a machine from idling a set | 52,044 | 4,190      |
 
+At `349db1723`, with core `89e51a3b8` merged, the runtime has 52,279 bytes; that core has 52,955 with the same script. The
+Apple part was not measured again.
+
 Tried and left out: flags of ranged features worked out at each glyph (26 bytes more), one function for the fields along
 and across the line (87 more), a class for each glyph and each kind (217 more than a remainder).
 
@@ -104,6 +107,10 @@ A separate simulation of the tables, outside the compiler and the VM, looked for
 | TestMORXTwentyfour | One state; its only edge for A to E stays and swaps the glyph for the next of a ring of five       | A, AB, ABCDE after 5 steps              |           |
 | TestMORXFourteen   | State 1 stays and turns the range until A reaches the place read; without A before E it never does | E after 1 step, BE after 2, BCE after 3 | AE, ABCDE |
 
+Machines that keep changing the text stay an error, and HarfBuzz can answer there: in 14 of 5,568 texts of TestMORXFourteen
+(seeds 1 to 8, 600 cases, a build of `3c67a6be7` with the uncommitted box steps), such as "AEAB". Whether its answer
+then depends on an odd or even limit is not known yet.
+
 HarfBuzz's own suite takes any result (`*`) for ABCDE in the first font and for one long text in the second.
 
 ## What HarfBuzz does that is easy to miss
@@ -114,7 +121,9 @@ The compiler follows these. Each was found by a difference in a font or in made 
   place, the first glyph is the marked one. More than 1,024 subtables void the table.
 - An unsound `morx` or `mort` voids the whole table, not only the subtable.
 - A lookup of format 0 ends at the font's number of glyphs, and one of format 10 has no value for substitution.
-- Glyphs that a ligature takes away keep their class for the rest of that pass; those that a map deletes do not.
+- Glyphs that a ligature takes away keep their GDEF class for the rest of that pass; those that a map deletes do not. A
+  state machine reads both as the class of deleted glyphs.
+- Once its allowance is used up, HarfBuzz inserts nothing more. A machine that it leaves out of a text does not end that.
 - The sum of a ligature list goes on after a ligature was stored, and wraps at sixteen bits.
 - `ltag` names languages by prefix, and a setting without a name counts for text without a language.
 
