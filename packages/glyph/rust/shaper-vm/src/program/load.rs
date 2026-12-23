@@ -65,6 +65,20 @@ impl<'a> Reader<'a> {
     fn check(&mut self, is_sound: bool) {
         self.short |= !is_sound;
     }
+    /// A number that has to be less than a limit.
+    #[inline(never)]
+    fn below(&mut self, limit: usize) -> u32 {
+        let n = self.num();
+        self.check((n as usize) < limit);
+        n
+    }
+    /// A column of them.
+    #[inline(never)]
+    fn all_below(&mut self, n: usize, limit: usize) -> Vec<u32> {
+        let all = self.all(n);
+        self.check(all.iter().all(|n| (*n as usize) < limit));
+        all
+    }
     pub fn signed(&mut self) -> i32 {
         let v = self.num();
         (v >> 1) as i32 ^ -((v & 1) as i32)
@@ -540,7 +554,8 @@ impl Shared {
     fn font(&mut self, r: &mut Reader) -> Option<()> {
         let count = r.count();
         self.classes = r.count();
-        self.kinds = r.num() as usize & 2 | 1;
+        self.kinds = r.num() as usize;
+        r.check(matches!(self.kinds, 1 | 3));
         // A deleted glyph can have the class after the last.
         let all = self.classes.checked_mul(self.kinds);
         let all = all.filter(|all| *all < CLASSES)? + 1;
@@ -548,14 +563,11 @@ impl Shared {
         if !(1..=1 << 16).contains(&count) {
             return None;
         }
-        let classes = r.all(count);
-        r.check(classes.iter().all(|c| (*c as usize) < self.classes));
+        let classes = r.all_below(count, self.classes);
         self.glyphs = classes.into_iter().map(|c| c as u16).collect();
-        let put_in = r.num();
-        r.check((put_in as usize) < self.classes);
-        self.put_in = put_in << 16;
-        self.upem = r.num() as u16 as i32;
-        self.height_fallbacks = r.num() as u8;
+        self.put_in = r.below(self.classes) << 16;
+        self.upem = r.below(1 << 16) as i32;
+        self.height_fallbacks = r.below(4) as u8;
         let n = r.count();
         self.caret_glyphs = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
         self.base.facts = r.lane(5);
@@ -755,15 +767,12 @@ impl Shared {
     fn kerning(&mut self, r: &mut Reader) -> Option<Vec<u32>> {
         let classes = r.count();
         let count = self.glyphs.len();
-        self.kern_class = r.all(count).into_iter().map(|c| c as u16).collect();
-        r.check(
-            self.kern_class
-                .iter()
-                .all(|c| (*c as usize) < classes || classes == 0),
-        );
+        let of = r.all_below(count, classes.clamp(1, 1 << 16));
+        self.kern_class = of.into_iter().map(|c| c as u16).collect();
         let maps = r.count();
         let cells = r.table(maps, classes)?;
-        self.columns = r.all(cells).into_iter().map(|c| c as u16).collect();
+        let columns = r.all_below(cells, 1 << 16);
+        self.columns = columns.into_iter().map(|c| c as u16).collect();
         if r.short {
             return None;
         }
@@ -847,9 +856,8 @@ impl Shared {
         // The sets of rules of each `MATCH`, and where each of them starts.
         let mut matching = Vec::new();
         for number in 0..r.count() as u32 {
-            let kind = r.num() as u8;
-            let skip = r.num();
-            r.check(skip < sets);
+            let kind = r.below(LAYOUTS.len()) as u8;
+            let skip = r.below(sets as usize);
             let changes = matches!(kind, SINGLE | ALTERNATE | MULTIPLE | REVERSE);
             r.check(if number < self.rules {
                 kind < KERN && (kind == MATCH || changes == (number < self.substitutions))
@@ -860,6 +868,9 @@ impl Shared {
                 return None;
             }
             let (mut at, mut starts) = (0, 0);
+            if matches!(kind, KERN | MACHINE) {
+                at = r.below((sets as usize) << DOES_SHIFT) as usize;
+            }
             let code = &mut Vec::new();
             let layout = *LAYOUTS.get(kind as usize)?;
             match kind {
@@ -885,11 +896,8 @@ impl Shared {
                     r.check(ends.into_iter().all(|is_sound| is_sound));
                     at = self.store(code)?;
                 }
-                MACHINE => at = r.num() as usize,
+                MACHINE => {}
                 PAIR | PAIR_BOTH | KERN => {
-                    if kind == KERN {
-                        at = r.num() as usize;
-                    }
                     starts = self.starts.len();
                     self.starts.resize(starts + r.table(1, glyphs)?, 0);
                     let limit = if kind == PAIR_BOTH {
@@ -912,8 +920,7 @@ impl Shared {
                         let kind = r.num();
                         code.push(kind);
                         let filtered = kind == Kind::LigatureFiltered as u32;
-                        let filter = if filtered { r.num() } else { 0 };
-                        r.check(filter < sets);
+                        let filter = if filtered { r.below(sets as usize) } else { 0 };
                         code.push(filter);
                         let rules = r.count();
                         code.push(rules as u32);
@@ -980,7 +987,6 @@ impl Shared {
         for number in 0..self.ops.len() {
             if self.ops[number].kind == MACHINE {
                 self.ops[number].starts = self.transducers.len();
-                r.check(self.ops[number].at as u32 >> DOES_SHIFT < sets);
                 let transducer = Transducer::read(r, self.classes, &limits, &mut self.code)?;
                 self.transducers.push(transducer);
             }
@@ -1292,4 +1298,44 @@ fn points(r: &mut Reader, n: usize, all: &mut Vec<[i32; 2]>, before: u32, code: 
             ABSENT
         }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pass over pairs that would look for a set the program does not have.
+    #[test]
+    fn a_kern_pass_names_a_set_there_is() {
+        let read = |set: u32| {
+            let says = [CROSSES | IDLES, set << 1];
+            // No operations of rules, and then one of pairs: no set to skip, what it says, no pairs
+            // and no lists of rules.
+            let bytes = [0, 0, 1, KERN, 0, says[0] as u8 | 128, says[1] as u8, 0, 0];
+            let mut shared = Shared {
+                classes: 1,
+                kinds: 1,
+                ..Shared::default()
+            };
+            shared.operations(&mut Reader::new(&bytes), 3, &[])
+        };
+        assert!(read(2).is_some());
+        assert!(read(3).is_none());
+    }
+
+    /// A range that may be empty can also end before it starts.
+    #[test]
+    fn a_machine_turns_no_empty_range() {
+        let read = |least: u8| {
+            let bytes = [
+                // It changes glyphs, and deleted ones are in the first of one class.
+                0, 0, 1, 0, 1, 2, 0, 0, 1, 0, 0, 0, // No maps.
+                0, 0, // One list, of one action without words.
+                1, 1, FLIP as u8, least, 0, 0,
+            ];
+            Transducer::read(&mut Reader::new(&bytes), 1, &[0; 26], &mut Vec::new())
+        };
+        assert!(read(1).is_some());
+        assert!(read(0).is_none());
+    }
 }

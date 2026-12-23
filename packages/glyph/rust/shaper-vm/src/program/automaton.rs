@@ -238,7 +238,7 @@ impl Transducer {
                 let n = code[at + 3] as usize;
                 let is_sound = match action {
                     NEEDS..=PUSH => true,
-                    FLIP..=FOLD => !moves,
+                    FLIP..=FOLD => !moves && (action, code[at + 1]) != (FLIP, 0),
                     SHIFT => moves,
                     HANG => moves && n == 4,
                     _ => false,
