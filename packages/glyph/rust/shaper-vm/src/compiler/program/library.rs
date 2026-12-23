@@ -563,8 +563,13 @@ impl Linked {
         let of = |name: &str| match name {
             "SYLLABIC_LETTERS" => Runs::new(own, &unicode, NO_POSITION << 8, syllabic_category),
             "UNIVERSAL_LETTERS" => Runs::new(own, &unicode, 0, universal_category),
-            "IN_WORDS" => Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32),
-            _ => Runs::new(own, &unicode, 1, |c| is_stretched_over(c) as u32),
+            // Without a feature for what starts a word this only says where lines can be cut.
+            "IN_WORDS" if named.binary_search(&super::tag(b"init")).is_err() => {
+                Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32)
+            }
+            // Any character at all can be beside these letters.
+            "IN_WORDS" => Runs::new(&Own::all(), &unicode, 0, |c| is_in_word(c) as u32),
+            _ => Runs::new(&Own::all(), &unicode, 1, |c| is_stretched_over(c) as u32),
         };
         let kinds = CLASSES.map(|name| {
             let is_used = classes
