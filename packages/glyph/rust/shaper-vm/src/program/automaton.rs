@@ -441,10 +441,10 @@ impl Acting<'_> {
                     };
                     let glyph = run.glyphs.get(place).map(|glyph| glyph.id & 0xFFFF);
                     let map = &program.code[map as usize..];
+                    if is_marked {
+                        run.unsafe_to_break(self.mark, end);
+                    }
                     if let Some(new) = glyph.and_then(|glyph| find(map, glyph)) {
-                        if is_marked {
-                            run.unsafe_to_break(self.mark, end);
-                        }
                         run.put(program, place, new);
                     }
                 }
