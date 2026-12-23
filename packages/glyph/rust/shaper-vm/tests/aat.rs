@@ -1,10 +1,11 @@
-//! Apple's layout tables: every font on this machine that has them, against HarfRust.
+//! Apple's layout tables: every font on this machine that has them, against HarfBuzz.
 //!
 //! The fonts belong to the system and are read where they are; on a machine without them the tests
 //! that need them have nothing to do.
 
 mod support;
 
+use pmndrs_glyph_harfbuzz_oracle as harfbuzz;
 use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
 use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
@@ -13,6 +14,7 @@ use read_fonts::types::{FixedSize, Tag};
 use read_fonts::{FileRef, FontRef, TableProvider};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use support::*;
 
 fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
@@ -51,7 +53,10 @@ fn files() -> Vec<PathBuf> {
 }
 
 /// Runs a check on every font that `wants` picks, by its name and place in the file.
-fn each_font(wants: impl Fn(&FontRef) -> bool, mut check: impl FnMut(&str, &FontRef)) -> usize {
+fn each_font(
+    wants: impl Fn(&FontRef) -> bool,
+    mut check: impl FnMut(&str, &FontRef, &[u8], u32),
+) -> usize {
     let mut count = 0;
     let mut seen = HashSet::new();
     for path in files() {
@@ -73,7 +78,7 @@ fn each_font(wants: impl Fn(&FontRef) -> bool, mut check: impl FnMut(&str, &Font
             if !seen.insert((file.to_string(), at, head)) {
                 continue;
             }
-            check(&format!("{file}#{at}"), &font);
+            check(&format!("{file}#{at}"), &font, &data, at as u32);
             count += 1;
         }
     }
@@ -95,7 +100,7 @@ fn survey() {
     ];
     let count = each_font(
         |_| true,
-        |name, font| {
+        |name, font, _, _| {
             let combo: Vec<_> = tables
                 .iter()
                 .filter(|tag| has(font, tag))
@@ -301,7 +306,7 @@ fn breaks_are_one_bit() {
     let mut walked = Walked::default();
     let fonts = each_font(
         |font| has(font, b"morx") || has(font, b"kerx"),
-        |name, font| {
+        |name, font, _, _| {
             let chains = aat::substitutions(font).unwrap_or_else(|e| panic!("{name}: {e}"));
             let made = chains.iter().flat_map(|c| &c.substitutions);
             let tables = font
@@ -383,7 +388,7 @@ fn limits() {
     let mut found: BTreeMap<&str, (usize, usize, String)> = BTreeMap::new();
     each_font(
         |font| has(font, b"morx") || has(font, b"kerx"),
-        |name, font| {
+        |name, font, _, _| {
             let glyphs = font.maxp().unwrap().num_glyphs();
             let gdef = font.gdef().ok();
             let classes = gdef.as_ref().and_then(|t| t.glyph_class_def()?.ok());
@@ -554,13 +559,66 @@ fn sentences(inventory: &Inventory) -> Vec<Request> {
 
 thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
 
-/// Compares both shapers on a font with Apple's tables: sentences, then seeded requests.
-fn compare(font: &FontRef, seed: u64, cases: usize) -> Result<Tally, String> {
+/// What does not count as a difference, with how often each came up.
+type Notes = Mutex<BTreeMap<&'static str, usize>>;
+
+/// HarfBuzz's result, with those flags of ours that may differ from its own.
+fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) -> Shaped {
+    let mut request = harfbuzz::Request::new("", r.direction, r.script);
+    request.text = r.text.clone();
+    request.item = r.item.clone();
+    request.language = r.language.map(|t| harfbuzz::language_of(t.to_be_bytes()));
+    let features = r.features.iter();
+    let features = features.map(|f| harfbuzz::Feature::ranged(f.0, f.1, f.2, f.3));
+    request.features = features.collect();
+    request.level = r.level;
+    request.flags = r.flags;
+    let note = |what| *notes.lock().unwrap().entry(what).or_default() += 1;
+    let glyphs = font.shape(&request).into_iter().enumerate().map(|(i, g)| {
+        let mut flags = g.flags;
+        if let Some(ours) = actual.glyphs.get(i) {
+            // It has no other flags.
+            flags |= ours.flags & !3;
+            for (bit, more) in [(1, "more unsafe to break"), (2, "more unsafe to concat")] {
+                if ours.flags & !flags & bit != 0 {
+                    note(more);
+                    flags |= bit;
+                }
+            }
+            if actual.kern_flagged.is_some() && flags & !ours.flags == 2 {
+                // It calls every glyph of a run that goes through `kern` unsafe.
+                note("less unsafe to concat, under `kern`");
+                flags &= !2;
+            }
+        }
+        Glyph {
+            id: g.id,
+            cluster: g.cluster,
+            flags,
+            advance: g.advance,
+            offset: g.offset,
+        }
+    });
+    Shaped {
+        glyphs: glyphs.collect(),
+        kern_flagged: actual.kern_flagged,
+    }
+}
+
+/// Compares the program with HarfBuzz on a font with Apple's tables: sentences, then seeded
+/// requests.
+fn compare(
+    data: &[u8],
+    index: u32,
+    font: &FontRef,
+    [seed, cases]: [u64; 2],
+    notes: &Notes,
+) -> Result<Tally, String> {
     let options = Default::default();
     let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
     let bytes = bytes.map_err(|e| e.to_string())?;
     let compiled = program::Program::new(&bytes).map_err(|e| e.to_string())?;
-    let reference = harfrust::ShaperData::new(font);
+    let reference = harfbuzz::Font::new(data, index)?;
     let mut inventory = Inventory::new(font).with_absent();
     inventory.vertical = true;
     let choices = aat::choices(font).into_iter().map(|choice| choice.tag);
@@ -568,20 +626,21 @@ fn compare(font: &FontRef, seed: u64, cases: usize) -> Result<Tally, String> {
     inventory.features.sort();
     inventory.features.dedup();
     let sentences = sentences(&inventory);
-    run(&inventory, seed, cases, &sentences, |r, _, gap| {
-        let expected = harfrust(&reference.shaper(font).build(), r);
+    run(&inventory, seed, cases as usize, &sentences, |r, _, gap| {
         let Some(plan) = program_plan(&compiled, r) else {
-            // A script that is not finished without passes.
-            let same = Shaped {
-                glyphs: expected.glyphs.clone(),
-                ..expected
+            let what = "skipped, in a script that is not finished";
+            *notes.lock().unwrap().entry(what).or_default() += 1;
+            let nothing = || Shaped {
+                glyphs: Vec::new(),
+                kern_flagged: None,
             };
-            return (expected, same);
+            return (nothing(), nothing());
         };
         RUN.with_borrow_mut(|run| {
             let done = program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run);
             done.unwrap_or_else(|e| panic!("{e}: {r:?}"));
-            (expected, program_shaped(run))
+            let actual = program_shaped(run);
+            (expected(&reference, r, &actual, notes), actual)
         })
     })
 }
@@ -591,15 +650,16 @@ fn compare(font: &FontRef, seed: u64, cases: usize) -> Result<Tally, String> {
 fn fonts_match() {
     let only = std::env::var("AAT_ONLY").unwrap_or_default();
     let seed = number("GLYPH_VM_SEED", 1);
-    let cases = number("GLYPH_VM_CASES", 1000) as usize;
+    let cases = number("GLYPH_VM_CASES", 1000);
+    let notes = Notes::default();
     let (mut total, mut wrong, mut refused) = (Tally::default(), 0, BTreeMap::new());
     let fonts = each_font(
         |font| [b"morx", b"kerx", b"trak"].iter().any(|tag| has(font, tag)),
-        |name, font| {
+        |name, font, data, index| {
             if !name.contains(&only) {
                 return;
             }
-            match compare(font, seed, cases) {
+            match compare(data, index, font, [seed, cases], &notes) {
                 Ok(tally) => {
                     if let Some(first) = &tally.first {
                         wrong += 1;
@@ -633,5 +693,38 @@ fn fonts_match() {
         "{fonts} fonts, {} cases, {} glyphs, {wrong} fonts differ: {:?}",
         total.cases, total.glyphs, total.classes
     );
+    println!("{:?}", notes.lock().unwrap());
     assert!(wrong == 0 && refused.is_empty());
+}
+
+/// Every character between letters: what Unicode says of it is the program's own data. Any font
+/// will do.
+#[test]
+fn characters_match() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = std::fs::read(path).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let compiled = load_program(&font).unwrap();
+    let reference = harfbuzz::Font::new(&data, 0).unwrap();
+    let notes = Notes::default();
+    // Runs of characters that differ in one way.
+    let mut wrong: Vec<(u32, u32, &str)> = Vec::new();
+    for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+        let r = Request::new(&format!("a{c}b"), 0, b"Latn");
+        let plan = program_plan(&compiled, &r).unwrap();
+        let what = RUN.with_borrow_mut(|run| {
+            program::shape(&compiled, &plan, &program_text(&r, &[], 0), run).unwrap();
+            let actual = program_shaped(run);
+            difference(&expected(&reference, &r, &actual, &notes), &actual)
+        });
+        let Some(what) = what else { continue };
+        match wrong.last_mut() {
+            Some(last) if last.1 + 1 == c as u32 && last.2 == what => last.1 += 1,
+            _ => wrong.push((c as u32, c as u32, what)),
+        }
+    }
+    for (first, last, what) in &wrong {
+        println!("{first:X}..={last:X} {what}");
+    }
+    assert!(wrong.is_empty());
 }
