@@ -1212,21 +1212,26 @@ export class ThreeRootHost {
   /**
    * Puts the publication and preparation objects under the bound Scene. Both are appended, which never moves a child a
    * traversal has yet to visit. Removing them shortens the list a traversal may be iterating, so during one they stay
-   * where they are, inert because they are no longer under the bound Scene, and leave once it has returned. Pass
+   * where they are, hidden and inert because they are no longer under the bound Scene, and leave once it has returned. Pass
    * `traversing` when a traversal of the application's own may be running.
    */
   #placeSceneObjects(traversing = false): void {
     const scene = this.#scene ?? null;
     let deferred = false;
     for (const object of [this.#renderObject, this.#prepareObject]) {
-      if (object.parent === scene) continue;
+      if (object.parent === scene) {
+        object.visible = true;
+        continue;
+      }
       if (object.parent !== null) {
         if (traversing || traversedTrees.includes(topmostAncestor(object))) {
+          object.visible = false;
           deferred = true;
           continue;
         }
         object.removeFromParent();
       }
+      object.visible = true;
       scene?.add(object);
     }
     if (!deferred || this.#placementPending) {
