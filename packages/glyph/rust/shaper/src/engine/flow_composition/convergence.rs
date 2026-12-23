@@ -404,12 +404,19 @@ impl FlowLayoutArena {
             .regions
             .get(region_index)
             .ok_or(EngineError::InvalidRequest)?;
+        let estimate = estimated_line_extents(
+            convergence.clusters,
+            convergence.styles,
+            cursor.cluster(),
+            convergence.metrics_for,
+            convergence.first_font_for_stack,
+        )?;
         let drop_cap_cut = match drop_cap {
             Some(cap) => cap.cut_for_band(
                 geometry,
                 candidate.saturating_sub(convergence.thread_line_start),
                 old_line.block_start,
-                old_line.block_start + old_line.height,
+                old_line.block_start + estimate.height(),
             )?,
             None => None,
         };
@@ -431,11 +438,7 @@ impl FlowLayoutArena {
                 region_index,
                 region.record.block_end,
             )?,
-            LineExtents {
-                above: old_line.baseline,
-                below: old_line.height - old_line.baseline,
-                typography: old_line.typography,
-            },
+            estimate,
             drop_cap_cut,
             wrapping_for_flow_thread(geometry, old_line.flow_thread_id)?,
             old_line.align,

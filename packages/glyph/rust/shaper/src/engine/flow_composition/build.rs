@@ -246,16 +246,13 @@ impl FlowLayoutArena {
             && self.lines.len().saturating_sub(thread_line_start) < line_limit
             && block < foot
         {
-            let estimate = extents_for_cluster(
+            let estimate = estimated_line_extents(
                 clusters,
                 styles,
-                cursor
-                    .cluster()
-                    .min(clusters.starts.len().saturating_sub(1)),
+                cursor.cluster(),
                 metrics_for,
                 first_font_for_stack,
             )?;
-            let estimate = positive_extents(estimate, styles, clusters, cursor.cluster())?;
             let composed = self.compose_band(
                 geometry,
                 region_index,
