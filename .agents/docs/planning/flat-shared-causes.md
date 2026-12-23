@@ -67,7 +67,7 @@ cut) needed no change, and it holds for the VM's core too, because it stands aft
 | 7          | flag letters that the font draws across two graphemes: each grapheme owns its glyphs. Same lines and positions        |
 | 2          | Thai: a grapheme that opens with a tone mark published its second character's position, now its start                 |
 | 11         | Devanagari and Bengali positions move by at most 0.00025 px: the edge is safe and is not shaped again                 |
-| 33         | flags inside Devanagari and Bengali graphemes; nothing drawn moves                                                    |
+| 33         | flags and published text positions of the later glyphs of a conjunct: now those of its start. Nothing drawn moves     |
 
 All 161 Bengali lines have HarfBuzz 15.2.0's glyphs and positions when it shapes each line alone; none is too wide, and none
 had room for the next word. Of the old 167 lines, 26 had room.
@@ -79,12 +79,11 @@ emoji 4 of 4, caret 8 of 9 (the rest is C), character wrap 2 of 3 (the rest is D
 Cost: no net source lines, and 19 lines of tests. Brotli: 182 bytes more for both engines together, 282 for flat alone. Edit speed with the Labs benches, 16 comparisons: all
 inconclusive, because the machine was busy. To repeat on a quiet one.
 
-## What the owner has to decide in C
+## C: decided
 
-A caret would stop once inside conjuncts of Tamil, Kannada, Sinhala and Gurmukhi, because Unicode 17 calls them two graphemes.
-Devanagari, Bengali, Gujarati, Telugu, Malayalam, Odia, Khmer and Myanmar stay one (measured with `Intl.Segmenter`). The x
-inside is an even division, so the caret crosses the drawn shape. It replaces the present rule that a conjunct moves as one
-unit. I recommend it: Backspace and selection then use the same boundaries everywhere, and Unicode decides, not our table.
+The owner decided: a caret stop is a grapheme boundary, in every script. Kannada and Gurmukhi conjuncts stay whole, as in Chrome,
+WebKit and TextKit 2; Tamil and Sinhala ones get a stop inside. The difference lies in the data of the grapheme table, which main
+changes (row 11 of `fix/foundations`). Flat takes the table and its tests by merging and then deletes its own stop rules.
 
 ## D: what differs from today's engine on purpose
 
@@ -140,7 +139,7 @@ check, on both shapers.
 
 1. Done: E, by the merge of `fix/foundations`; A and B together.
 2. F and G.
-3. C, once the owner has decided.
+3. C, after the merge of row 11.
 4. D, before step 4: `measure()` and the width modes read the breaks that D changes.
 
 ## Open
