@@ -14,7 +14,8 @@ import { registerThreeRasterProgram, type ThreeRasterMaterialContext } from './r
 export { registerColorFontReader, type ColorFontReader, type ColorFontRequest } from '../color/reader.js';
 export { color, type ColorOptions } from '../raster/color.js';
 
-const fonts = new WeakMap<Uint8Array, ColorFontTextures>();
+/** The fonts that materials draw from, each with how many do. */
+const fonts = new Map<Uint8Array, { readonly font: ColorFontTextures; uses: number }>();
 const tilesOf = new WeakMap<THREE.Renderer, ColorTiles>();
 /** Materials whose shader draws more than glyphs of one outline in one color. */
 const complete = new WeakSet<THREE.Material>();
@@ -30,15 +31,31 @@ function rendererTiles(renderer: THREE.Renderer): ColorTiles {
   return tiles;
 }
 
-function fontTextures({ bytes }: PortableBufferPayload): ColorFontTextures {
-  let font = fonts.get(bytes);
-  if (font === undefined) {
+/** The textures of a font for one more material, until `release`. */
+function holdFont({ bytes }: PortableBufferPayload): { readonly font: ColorFontTextures; release(): void } {
+  let held = fonts.get(bytes);
+  if (held === undefined) {
     const source = colorSetSource(bytes);
     let last = 0;
     for (const glyph of source.glyphs) last = Math.max(last, glyph);
-    fonts.set(bytes, (font = new ColorFontTextures(new ColorGlyphTable(source, last + 1))));
+    held = { font: new ColorFontTextures(new ColorGlyphTable(source, last + 1)), uses: 0 };
+    fonts.set(bytes, held);
   }
-  return font;
+  const own = held;
+  const { font } = own;
+  own.uses += 1;
+  return {
+    font,
+    release() {
+      own.uses -= 1;
+      // A text that takes this one's place in the same task goes on with the font, and the GPU may still read it.
+      setTimeout(() => {
+        if (own.uses > 0 || font.disposed) return;
+        fonts.delete(bytes);
+        font.dispose();
+      });
+    },
+  };
 }
 
 interface Admitted {
@@ -46,12 +63,13 @@ interface Admitted {
   readonly version: number;
   readonly start: number;
   readonly count: number;
+  readonly step: number;
   /** Rows of glyphs that show a tile. */
   readonly tiled: readonly number[];
 }
 
 function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial {
-  const font = fontTextures(context.namedResources.get('set') as PortableBufferPayload);
+  const { font, release } = holdFont(context.namedResources.get('set') as PortableBufferPayload);
   const lane = (name: 'place' | 'color' | 'glyph') => context.namedBuffers.get(name)!.attribute;
   const [places, colors, glyphs] = [lane('place'), lane('color'), lane('glyph')];
   const read = <Type extends 'vec4' | 'uvec2'>(attribute: THREE.StorageInstancedBufferAttribute, type: Type) =>
@@ -86,7 +104,8 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
       admitted?.array !== glyphs.array ||
       admitted.version !== glyphs.version ||
       admitted.start !== start ||
-      admitted.count !== count
+      admitted.count !== count ||
+      admitted.step !== font.glyphs.step
     ) {
       const tiled = new Set<number>();
       const stride = glyphs.itemSize;
@@ -100,7 +119,14 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
         }
         if (!isSingle(program)) othersSeen = true;
       }
-      admitted = { array: glyphs.array, version: glyphs.version, start, count, tiled: [...tiled] };
+      admitted = {
+        array: glyphs.array,
+        version: glyphs.version,
+        start,
+        count,
+        step: font.glyphs.step,
+        tiled: [...tiled],
+      };
       seen.set(object, admitted);
       font.update();
     }
@@ -192,7 +218,12 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
     },
   });
   material.visible = false;
-  material.addEventListener('dispose', () => waiting.delete(material));
+  const onDispose = () => {
+    material.removeEventListener('dispose', onDispose);
+    waiting.delete(material);
+    release();
+  };
+  material.addEventListener('dispose', onDispose);
   return material;
 }
 

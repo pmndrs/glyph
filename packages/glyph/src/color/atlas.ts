@@ -50,7 +50,7 @@ const EVERYWHERE = [-1e30, -1e30, 1e30, 1e30] as const;
 /** Modes under which a source that covers nothing leaves the layer below as it was. */
 const LEAVES_BACKDROP = new Set([2, 3, 4, 8, 9, 11, ...Array.from({ length: 16 }, (_, index) => index + 12)]);
 
-/** A glyph made ready to draw. Its address moves when the atlas is cleared. */
+/** A glyph made ready to draw. Its address holds until the atlas moves. */
 export interface ColorProgram {
   readonly address: number;
   readonly count: number;
@@ -97,7 +97,7 @@ export class ColorAtlas {
   readonly curves: AtlasGrid<Uint32Array<ArrayBuffer>> = new AtlasGrid(4, (length) => new Uint32Array(length));
   /** Changes whenever the grids' contents do: a renderer uploads them again. */
   revision = 0;
-  readonly #source: ColorGlyphSource;
+  #source: ColorGlyphSource;
   readonly #programs = new Map<number, ColorProgram | undefined>();
   readonly #outlines = new Map<number, Outline | undefined>();
 
@@ -114,8 +114,9 @@ export class ColorAtlas {
     return program;
   }
 
-  /** Forgets every glyph, so that those still drawn are encoded again without the rest. */
-  clear(): void {
+  /** Goes to another instance of the font. Only the glyphs asked for from now on take space, so none is ever wasted. */
+  move(source: ColorGlyphSource): void {
+    this.#source = source;
     this.table.used = this.headers.used = this.curves.used = 0;
     this.#programs.clear();
     this.#outlines.clear();

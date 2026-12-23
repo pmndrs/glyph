@@ -300,7 +300,12 @@ export function colorResource(options: PipelineOptions, payload: PortableResourc
       const { place, color, glyph } = colorSchema.buffers;
       const glyphLane = lanes.bytes.get(glyph.id)!;
       const admitted = new Map<string, Admitted>();
+      let admittedStep = font.glyphs.step;
       const admit = (first: number, count: number): Admitted => {
+        if (admittedStep !== font.glyphs.step) {
+          admittedStep = font.glyphs.step;
+          admitted.clear();
+        }
         const key = `${first}:${count}`;
         let found = admitted.get(key);
         if (found === undefined) {

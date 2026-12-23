@@ -64,6 +64,7 @@ export class ColorFontTextures {
   readonly table: GridTexture;
   readonly headers: GridTexture;
   readonly curves: GridTexture;
+  disposed = false;
   #revision = 0;
 
   constructor(glyphs: ColorGlyphTable) {
@@ -83,6 +84,7 @@ export class ColorFontTextures {
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const texture of [this.index, this.rows, this.table, this.headers, this.curves]) texture.dispose();
   }
 }
@@ -157,7 +159,10 @@ export class ColorTiles {
 
   font(font: ColorFontTextures): FontTiles {
     let tiles = this.#fonts.get(font);
-    if (tiles === undefined) this.#fonts.set(font, (tiles = new FontTiles(font)));
+    if (tiles === undefined) {
+      for (const each of this.#fonts.keys()) if (each.disposed) this.#release(each);
+      this.#fonts.set(font, (tiles = new FontTiles(font)));
+    }
     return tiles;
   }
 
@@ -233,9 +238,8 @@ export class ColorTiles {
     this.target.dispose();
   }
 
-  release(font: ColorFontTextures): void {
-    const tiles = this.#fonts.get(font);
-    if (tiles === undefined) return;
+  #release(font: ColorFontTextures): void {
+    const tiles = this.#fonts.get(font)!;
     this.#fonts.delete(font);
     this.#cells.release(tiles);
     tiles.dispose();

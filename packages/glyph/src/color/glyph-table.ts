@@ -23,7 +23,11 @@ export class ColorGlyphTable {
   readonly #empty = new Set<number>();
   /** Whether a glyph with a row is a picture. */
   pictures = false;
-  readonly source: ColorGlyphSource;
+  source: ColorGlyphSource;
+  /** Advances with every {@link move}. */
+  step = 0;
+  /** The step each row was encoded at. */
+  readonly #steps: number[] = [];
 
   constructor(source: ColorGlyphSource, glyphCount: number) {
     this.source = source;
@@ -31,23 +35,45 @@ export class ColorGlyphTable {
     this.index = new Uint32Array(Math.ceil(glyphCount / SHAPE_ATLAS_WIDTH) * SHAPE_ATLAS_WIDTH);
   }
 
+  /**
+   * Goes to another instance of the font: another place on its axes or another palette. Glyphs keep their rows and are
+   * encoded again when they are next asked for, which whoever draws them must do before the next frame.
+   */
+  move(source: ColorGlyphSource): void {
+    this.source = source;
+    this.atlas.move(source);
+    this.#empty.clear();
+    this.step += 1;
+  }
+
   /** The row of a glyph, added the first time it is asked for, or -1 when it draws nothing. */
   row(glyph: number): number {
-    const known = this.index[glyph]!;
-    if (known !== 0) return known - 1;
+    const known = this.index[glyph]! - 1;
+    if (known >= 0 && this.#steps[known] === this.step) return known;
     if (this.#empty.has(glyph)) return -1;
     const program = this.atlas.program(glyph);
     if (program === undefined) {
       this.#empty.add(glyph);
+      // Its row stays its own, and has no extent now.
+      if (known >= 0) this.rows.data.fill(0, known * ROW_TEXELS * TEXEL, (known + 1) * ROW_TEXELS * TEXEL);
+      this.revision += 1;
       return -1;
     }
     const { address, count, flags, bounds, unitsPerEm } = program;
-    this.rows.reserve(ROW_TEXELS);
-    this.rows.append([...bounds, address, count, flags, unitsPerEm]);
-    this.programs.push(program);
-    if (program.image !== undefined) this.pictures = true;
-    this.index[glyph] = this.programs.length;
+    const texels = [...bounds, address, count, flags, unitsPerEm];
     this.revision += 1;
+    if (program.image !== undefined) this.pictures = true;
+    if (known >= 0) {
+      this.rows.data.set(texels, known * ROW_TEXELS * TEXEL);
+      this.programs[known] = program;
+      this.#steps[known] = this.step;
+      return known;
+    }
+    this.rows.reserve(ROW_TEXELS);
+    this.rows.append(texels);
+    this.programs.push(program);
+    this.#steps.push(this.step);
+    this.index[glyph] = this.programs.length;
     return this.programs.length - 1;
   }
 }

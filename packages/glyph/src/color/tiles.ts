@@ -35,11 +35,15 @@ export class TiledFont {
   /** Changes with `places`. */
   revision = 0;
   readonly tiles: (Tile | undefined)[] = [];
+  /** The step of the glyphs that the tiles show, and the pass that first saw it. */
+  step: number;
+  movedIn = -1;
   /** The decoded pictures of rows on their way to a tile. */
   readonly pictures: (ImageBitmap | 'decoding' | undefined)[] = [];
 
   constructor(glyphs: ColorGlyphTable) {
     this.glyphs = glyphs;
+    this.step = glyphs.step;
   }
 
   place(row: number, texel: readonly [number, number, number, number]): void {
@@ -102,6 +106,9 @@ export class TileCells<Font extends TiledFont> {
   /**
    * Marks the tiles of these rows as used by the pass and gives those without one a cell, but for those whose shader
    * or picture is not ready. Returns what has to be drawn into the texture; `track` hears of pictures being decoded.
+   *
+   * In the pass that finds a font moved, its glyphs have no tile and run their layers: while an axis moves, a tile would
+   * be drawn, with all its mipmaps, for one frame.
    */
   use(
     font: Font,
@@ -110,7 +117,15 @@ export class TileCells<Font extends TiledFont> {
     ready: { readonly paints: boolean; readonly pictures: boolean },
     track: (work: Promise<void>) => void,
   ): readonly TilePage[] {
-    const { programs } = font.glyphs;
+    const { programs, step } = font.glyphs;
+    if (font.step !== step) {
+      font.step = step;
+      font.movedIn = pass;
+      for (const [row, tile] of font.tiles.entries()) {
+        if (tile === undefined || isPicture(programs[row]!)) continue;
+        this.#free(tile);
+      }
+    }
     const paints: number[] = [];
     const pictures: number[] = [];
     for (const row of rows) {
@@ -121,7 +136,7 @@ export class TileCells<Font extends TiledFont> {
       else if (font.pictures[row] !== 'decoding') pictures.push(row);
     }
     const drawn: Tile[] = [];
-    for (const row of [...(ready.pictures ? pictures : []), ...(ready.paints ? paints : [])]) {
+    for (const row of [...(ready.pictures ? pictures : []), ...(ready.paints && font.movedIn !== pass ? paints : [])]) {
       const picture = isPicture(programs[row]!);
       const most = picture ? MAX_PICTURE_SIZE : MAX_SIZE;
       let cell = this.#cell(pass, most);
@@ -159,11 +174,15 @@ export class TileCells<Font extends TiledFont> {
       if (tile.used !== pass && (oldest === undefined || tile.used < oldest.used)) oldest = tile;
     }
     if (oldest === undefined || this.size < most) return undefined;
-    oldest.font.tiles[oldest.row] = undefined;
-    oldest.font.release(oldest.row);
-    oldest.font.place(oldest.row, [0, 0, 0, 0]);
-    this.#cells[oldest.cell] = undefined;
+    this.#free(oldest);
     return oldest.cell;
+  }
+
+  #free({ font, row, cell }: Tile): void {
+    font.tiles[row] = undefined;
+    font.release(row);
+    font.place(row, [0, 0, 0, 0]);
+    this.#cells[cell] = undefined;
   }
 
   #grow(most: number, pages: number): boolean {
