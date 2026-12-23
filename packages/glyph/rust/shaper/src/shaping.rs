@@ -181,17 +181,22 @@ impl Font {
 
 fn load(bytes: &[u8]) -> Option<Program> {
     #[cfg(feature = "compiler")]
-    if let Ok(font) = read_fonts::FontRef::new(bytes) {
-        return compiled(&font, bytes);
+    if read_fonts::FontRef::new(bytes).is_ok() {
+        return compiled(bytes);
     }
     Program::new(bytes).ok()
 }
 
-/// Native tools and tests register font files, which the baker would have compiled. Each is
-/// compiled once a process.
+/// Makes the program of a font file, as the baker does.
 #[cfg(feature = "compiler")]
-fn compiled(font: &read_fonts::FontRef<'_>, bytes: &[u8]) -> Option<Program> {
+pub(crate) fn compile_font(bytes: &[u8]) -> Option<Vec<u8>> {
     use pmndrs_glyph_shaper_vm::compiler::{Options, program::compile};
+    compile(&read_fonts::FontRef::new(bytes).ok()?, Options::default()).ok()
+}
+
+/// Native tools and tests register font files. Each is compiled once a process.
+#[cfg(feature = "compiler")]
+fn compiled(bytes: &[u8]) -> Option<Program> {
     use std::{collections::HashMap, sync::Mutex};
     static PROGRAMS: Mutex<Option<HashMap<Vec<u8>, Program>>> = Mutex::new(None);
     let mut programs = PROGRAMS.lock().ok()?;
@@ -199,7 +204,7 @@ fn compiled(font: &read_fonts::FontRef<'_>, bytes: &[u8]) -> Option<Program> {
     if let Some(program) = programs.get(bytes) {
         return Some(program.clone());
     }
-    let program = Program::new(&compile(font, Options::default()).ok()?).ok()?;
+    let program = Program::new(&compile_font(bytes)?).ok()?;
     programs.insert(bytes.to_vec(), program.clone());
     Some(program)
 }
@@ -285,13 +290,7 @@ fn find_plan<'a>(
             return Err(STATUS_INVALID_REQUEST);
         }
         let tags = language.map(language_tags::resolve).unwrap_or_default();
-        let plan = program::Plan::new(
-            program,
-            direction,
-            wanted.script,
-            tags.as_slice(),
-            features,
-        );
+        let plan = program::Plan::new(program, direction, wanted.script, tags.as_slice(), features);
         if plans.len() == MAX_CACHED_PLANS_PER_FONT {
             plans.remove(0);
         }

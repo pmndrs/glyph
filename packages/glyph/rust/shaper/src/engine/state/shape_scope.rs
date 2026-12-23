@@ -127,9 +127,8 @@ impl ParagraphState {
                 );
                 #[cfg(test)]
                 crate::engine::work_attribution::record(|work| {
-                    work.incremental_window_shape_calls += work
-                        .shape_calls
-                        .saturating_sub(before_window.shape_calls);
+                    work.incremental_window_shape_calls +=
+                        work.shape_calls.saturating_sub(before_window.shape_calls);
                     work.incremental_window_shape_utf16_units += work
                         .shape_utf16_units
                         .saturating_sub(before_window.shape_utf16_units);

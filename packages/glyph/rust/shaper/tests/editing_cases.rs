@@ -11,11 +11,6 @@ use editing::{
     Queries, close, down, editing, glyphs, lay_out, lay_out_if_present, library, model, sequences,
     session, try_library, units, up, wrapped,
 };
-use pmndrs_glyph_shaper_vm::{
-    compiler::{Options, program::compile},
-    program::Program,
-};
-use read_fonts::FontRef;
 use pmndrs_glyph_shaper::{
     bidi::DIRECTION_RTL,
     engine::{
@@ -27,6 +22,11 @@ use pmndrs_glyph_shaper::{
         oracle::matrix,
     },
 };
+use pmndrs_glyph_shaper_vm::{
+    compiler::{Options, program::compile},
+    program::Program,
+};
+use read_fonts::FontRef;
 
 const ALIGN_CENTER: u8 = 2;
 const ALIGN_END: u8 = 3;
