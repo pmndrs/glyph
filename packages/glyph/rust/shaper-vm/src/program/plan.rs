@@ -360,7 +360,12 @@ impl Plan {
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
         let ranged = features.iter().filter(|f| !f.is_whole).map(|f| {
             let (mask, shift) = named(&f.tag.to_be_bytes());
-            (mask, f.value << shift & mask)
+            // A last setting for all of the text also takes back the ranges set before.
+            let last = features.iter().rfind(|other| other.tag == f.tag);
+            match last.is_some_and(|last| last.is_whole) {
+                true => (0, 0),
+                false => (mask, f.value << shift & mask),
+            }
         });
         let ranged: Vec<_> = ranged.collect();
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;

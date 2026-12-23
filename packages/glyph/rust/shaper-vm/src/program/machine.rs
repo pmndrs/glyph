@@ -1078,10 +1078,10 @@ impl Machine<'_> {
                 continue;
             }
             self.run.unsafe_to_break(last, at + 1);
-            let [(entry_x, entry_y), (exit_x, exit_y)] = [entry, exit].map(|point| {
-                let [x, y] = self.program.points[point as usize].map(round);
-                (x, y)
-            });
+            let [entry, exit] = [entry, exit].map(|point| self.program.points[point as usize]);
+            let across = self.horizontal as usize;
+            let across = round(entry[across] - exit[across]);
+            let ([entry_x, entry_y], [exit_x, exit_y]) = (entry.map(round), exit.map(round));
             let backward = self.run.backward;
             let positions = &mut self.run.positions;
             let [mut a, mut b] = [last, at].map(|i| positions[i]);
@@ -1109,11 +1109,6 @@ impl Machine<'_> {
                 (at, last, -1)
             };
             self.turn(child, parent);
-            let across = if self.horizontal {
-                entry_y - exit_y
-            } else {
-                entry_x - exit_x
-            };
             let link = (parent as i32 - child as i32) * 2 + 1;
             self.run.positions[child].link = link;
             *self.across(child) = sign * across;

@@ -23,6 +23,8 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
+#[cfg(feature = "compiler")]
+pub(crate) use design::spanned;
 pub use design::Axis;
 pub use load::{fingerprint, Facts, Program};
 pub use plan::{Direction, Feature, Plan};

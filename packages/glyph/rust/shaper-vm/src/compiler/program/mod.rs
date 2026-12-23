@@ -1,11 +1,13 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod cover;
 mod design;
 mod facts;
 mod grammar;
 mod ir;
 mod kern;
 pub mod library;
+mod outline;
 mod scripts;
 mod steps;
 
@@ -47,6 +49,17 @@ impl Out {
         for v in values {
             self.num(v - last);
             last = v;
+        }
+    }
+    /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
+    pub fn fractions(&mut self, values: impl Iterator<Item = f32> + Clone) {
+        let is_whole = |v: f32| v == v as i32 as f32;
+        if values.clone().all(is_whole) {
+            self.num(1);
+            values.for_each(|v| self.signed(v as i32));
+        } else {
+            self.num(0);
+            values.for_each(|v| self.0.extend(v.to_bits().to_le_bytes()));
         }
     }
     /// Any values as signed differences.
@@ -452,7 +465,7 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     for lane in 0..LANES {
         out.deltas(design.lane(lane).iter().copied());
     }
-    extents(ir, &mut out)?;
+    design.write_boxes(&mut out);
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -649,30 +662,6 @@ impl Points {
         ops.all(points.clone().map(|p| p.is_some() as u32));
         self.keep(ops, points.flatten());
     }
-}
-
-/// Glyph boxes, for a font that leaves placing marks to the shaper.
-fn extents(ir: Ir, out: &mut Out) -> Result<()> {
-    let flags = ir.w(H_FLAGS);
-    if ir.section(S_GPOS) != 0 || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
-        out.num(0);
-        return Ok(());
-    }
-    let at = ir.section(S_EXTENTS);
-    if at == 0 {
-        return refuse("a font without positioning, compiled without glyph boxes");
-    }
-    let bounds =
-        |g: usize| -> [i32; 4] { std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32) };
-    let boxes = || (0..ir.glyphs() as usize).map(bounds);
-    let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);
-    out.num(ir.glyphs() as u32);
-    out.all(boxes().map(|b| exists(&b) as u32));
-    let sides: [fn([i32; 4]) -> i32; 4] = [|b| b[0], |b| b[3], |b| b[2] - b[0], |b| b[1] - b[3]];
-    for side in sides {
-        out.deltas(boxes().filter(exists).map(side));
-    }
-    Ok(())
 }
 
 /// Characters as runs of consecutive glyphs, then variation sequences.

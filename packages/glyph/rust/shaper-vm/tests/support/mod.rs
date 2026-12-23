@@ -4,6 +4,7 @@
 mod rest;
 pub use rest::at_rest;
 
+use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +94,42 @@ fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
 
 pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     harfrust_with(shaper, r, None)
+}
+
+/// What HarfBuzz makes of a request, but for flags, which are those of `actual`: builds of HarfBuzz
+/// differ in them, and joining pieces decides whether they are right. Also counts glyphs that lack
+/// a flag HarfBuzz sets, and those with one it does not.
+pub fn harfbuzz(font: &hb::Font, r: &Request, actual: &Shaped) -> (Shaped, [usize; 2]) {
+    let mut request = hb::Request::new("", r.direction, r.script);
+    request.text = r.text.clone();
+    request.item = r.item.clone();
+    request.language = r.language.map(|tag| hb::language_of(tag.to_be_bytes()));
+    let features = r.features.iter();
+    request.features = features
+        .map(|(tag, value, start, end)| hb::Feature::ranged(*tag, *value, *start, *end))
+        .collect();
+    request.level = r.level;
+    request.flags = r.flags;
+    let glyphs = font.shape(&request);
+    let both = glyphs.iter().zip(&actual.glyphs);
+    let flags = both.map(|(e, a)| [e.flags & !a.flags & 3, a.flags & !e.flags & 3]);
+    let flags = flags.fold([0; 2], |[lacks, more], [e, a]| {
+        [lacks + (e != 0) as usize, more + (a != 0) as usize]
+    });
+    let glyphs = glyphs.into_iter().enumerate();
+    let expected = Shaped {
+        kern_flagged: actual.kern_flagged,
+        glyphs: glyphs
+            .map(|(i, g)| Glyph {
+                id: g.id,
+                cluster: g.cluster,
+                flags: actual.glyphs.get(i).map_or(g.flags, |actual| actual.flags),
+                advance: g.advance,
+                offset: g.offset,
+            })
+            .collect(),
+    };
+    (expected, flags)
 }
 
 /// Glyph boxes a host supplies to both shapers, in the engine's layout.

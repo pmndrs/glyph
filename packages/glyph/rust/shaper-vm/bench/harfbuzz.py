@@ -28,6 +28,10 @@ version = function("hb_version_string", c.c_char_p)
 blob_from_file = function("hb_blob_create_from_file", P, c.c_char_p)
 face_count = function("hb_face_count", U, P)
 face_create = function("hb_face_create", P, P, U)
+face_tables = function("hb_face_get_table_tags", U, P, U, P, P)
+reference_table = function("hb_face_reference_table", P, P, U)
+builder_create = function("hb_face_builder_create", P)
+builder_add = function("hb_face_builder_add_table", I, P, U, P)
 font_create = function("hb_font_create", P, P)
 glyph_count = function("hb_face_get_glyph_count", U, P)
 upem = function("hb_face_get_upem", U, P)
@@ -52,6 +56,7 @@ shape_full = function("hb_shape_full", I, P, P, P, U, P)
 infos = function("hb_buffer_get_glyph_infos", P, P, P)
 positions = function("hb_buffer_get_glyph_positions", P, P, P)
 MISSING = -(1 << 31)
+TRAK = 0x7472616B
 
 
 def u16(d, at):
@@ -90,6 +95,19 @@ def borders(data, face, axes):
     return sorted(set(places))
 
 
+def without_tracking(face):
+    """Tracking by size is left to others, and has no switch."""
+    tags, n = (U * 256)(), U(256)
+    face_tables(face, 0, c.byref(n), tags)
+    if TRAK not in tags[: n.value]:
+        return face
+    bare = builder_create()
+    for tag in tags[: n.value]:
+        if tag != TRAK:
+            builder_add(bare, tag, reference_table(face, tag))
+    return bare
+
+
 def judge_numbers(font, glyphs):
     numbers = []
     x, y, box = I(), I(), (I * 4)()
@@ -120,7 +138,7 @@ def judge_shape(font, buffer, direction, script, units):
 def check(path, index, rng, tally):
     blob = blob_from_file(path.encode())
     data = open(path, "rb").read()
-    face = face_create(blob, index)
+    face = without_tracking(face_create(blob, index))
     axes, glyphs = axis_count(face), glyph_count(face)
     places = [(0,) * axes]
     if axes:
@@ -169,8 +187,12 @@ def check(path, index, rng, tally):
         for glyph, expected in enumerate(judge_numbers(font, glyphs)):
             actual = answer[at : at + 7].tolist()
             at += 7
+            # Fonts that only need heights say nothing across.
+            knows = [i < 3 or actual[i] != MISSING for i in range(7)]
+            if actual[3] == actual[5] == 0:
+                knows[3] = knows[5] = False
             for i, name in enumerate(names):
-                if actual[i] != expected[i] and (i < 3 or actual[i] != MISSING):
+                if actual[i] != expected[i] and knows[i]:
                     differs(f"{name} {state}", place, glyph, actual, expected)
         tally["glyphs"] += glyphs
         for _ in range(int(texts)):

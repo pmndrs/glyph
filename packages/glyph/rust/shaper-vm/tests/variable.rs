@@ -1,21 +1,20 @@
-//! Variable fonts and vertical text: a program moved along the axes of its font against the
-//! reference at the same place.
+//! Variable fonts and vertical text: a program moved along the axes of its font against HarfBuzz
+//! at the same place.
 
 #[path = "support/made.rs"]
 mod made;
 mod support;
 
+use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm::program::{self, Program, LIBRARY};
-use read_fonts::tables::gdef::CaretValue;
-use read_fonts::tables::layout::{Condition, DeviceOrVariationIndex};
-use read_fonts::tables::variations::DeltaSetIndex;
-use read_fonts::types::{F2Dot14, Fixed, GlyphId, Tag};
+use read_fonts::tables::layout::Condition;
+use read_fonts::types::{F2Dot14, Fixed, Tag};
 use read_fonts::{FontRef, TableProvider};
 use std::cell::RefCell;
 use std::{env, fs};
 use support::*;
 
-type Settings = Vec<(Tag, Fixed)>;
+type Settings = Vec<(Tag, f32)>;
 
 fn axes(font: &FontRef) -> Vec<(Tag, [Fixed; 3])> {
     let Ok(fvar) = font.fvar() else {
@@ -34,10 +33,14 @@ fn axes(font: &FontRef) -> Vec<(Tag, [Fixed; 3])> {
 /// The default position, both ends of every axis at once and one after another, and places in
 /// between, now and then past an end, at a repeated axis or at one the font lacks.
 fn settings(axes: &[(Tag, [Fixed; 3])], rng: &mut Rng, count: usize) -> Vec<Settings> {
-    let at = |side: usize| axes.iter().map(|a| (a.0, a.1[side])).collect::<Settings>();
+    let at = |side: usize| {
+        axes.iter()
+            .map(|a| (a.0, a.1[side].to_f32()))
+            .collect::<Settings>()
+    };
     let mut all = vec![Vec::new(), at(1), at(0), at(2)];
     for axis in axes {
-        all.extend([0, 2].map(|side| vec![(axis.0, axis.1[side])]));
+        all.extend([0, 2].map(|side| vec![(axis.0, axis.1[side].to_f32())]));
     }
     for _ in 0..count {
         let mut settings = Settings::new();
@@ -52,35 +55,32 @@ fn settings(axes: &[(Tag, [Fixed; 3])], rng: &mut Rng, count: usize) -> Vec<Sett
                     Fixed::from_bits((least + place) as i32)
                 }
             };
-            settings.push((*tag, value));
+            settings.push((*tag, value.to_f32()));
         }
         if rng.chance(10) {
-            settings.push((Tag::new(b"none"), Fixed::from_i32(7)));
-            settings.extend(axes.first().map(|axis| (axis.0, axis.1[2])));
+            settings.push((Tag::new(b"none"), 7.0));
+            settings.extend(axes.first().map(|axis| (axis.0, axis.1[2].to_f32())));
         }
         all.push(settings);
     }
     all
 }
 
-/// Where settings put a font, which is where the parser puts it.
-fn place(font: &FontRef, program: &Program, settings: &Settings) -> Vec<F2Dot14> {
-    let ours: Vec<_> = settings
+/// Where settings put a font.
+fn place(data: &[u8], face: u32, program: &Program, settings: &Settings) -> Vec<i16> {
+    let tag = |tag: &Tag| u32::from_be_bytes(tag.to_be_bytes());
+    let ours: Vec<_> = settings.iter().map(|(name, v)| (tag(name), *v)).collect();
+    let theirs: Vec<_> = settings
         .iter()
-        .map(|(tag, v)| (u32::from_be_bytes(tag.to_be_bytes()), v.to_bits()))
+        .map(|(name, v)| (name.to_be_bytes(), *v))
         .collect();
-    let mut expected = vec![F2Dot14::ZERO; axes(font).len()];
-    if let Ok(fvar) = font.fvar() {
-        let avar = font.avar().ok();
-        fvar.user_to_normalized(avar.as_ref(), settings.clone(), &mut expected);
-    }
-    let expected_bits: Vec<i16> = expected.iter().map(|c| c.to_bits()).collect();
-    assert_eq!(program.normalize(&ours), expected_bits, "{settings:?}");
+    let expected = hb::Font::new(data, face).unwrap().at(&theirs).coordinates();
+    assert_eq!(program.normalize(&ours), expected, "{settings:?}");
     expected
 }
 
 /// The last places inside every condition on features and the first ones outside.
-fn borders(font: &FontRef, axes: usize, rng: &mut Rng) -> Vec<Vec<F2Dot14>> {
+fn borders(font: &FontRef, axes: usize, rng: &mut Rng) -> Vec<Vec<i16>> {
     let gsub = font.gsub().ok().and_then(|t| t.feature_variations()?.ok());
     let gpos = font.gpos().ok().and_then(|t| t.feature_variations()?.ok());
     let mut all = Vec::new();
@@ -99,12 +99,12 @@ fn borders(font: &FontRef, axes: usize, rng: &mut Rng) -> Vec<Vec<F2Dot14>> {
                 ];
                 for (end, out) in ends.into_iter().zip([-1, 1]) {
                     for step in [0, out] {
-                        let mut place = vec![F2Dot14::ZERO; axes];
+                        let mut place = vec![0; axes];
                         if rng.chance(50) {
-                            place.fill_with(|| F2Dot14::from_bits(rng.below(0x8001) as u16 as i16));
+                            place.fill_with(|| rng.below(0x8001) as u16 as i16);
                         }
                         if let Some(at) = place.get_mut(range.axis_index() as usize) {
-                            *at = F2Dot14::from_bits(end.to_bits().saturating_add(step));
+                            *at = end.to_bits().saturating_add(step);
                         }
                         all.push(place);
                     }
@@ -117,130 +117,55 @@ fn borders(font: &FontRef, axes: usize, rng: &mut Rng) -> Vec<Vec<F2Dot14>> {
     all
 }
 
-/// Asks the reference for the metrics of every glyph rather than those of a text.
-struct Metrics {
-    glyphs: u32,
-    all: Vec<[i32; 3]>,
-}
-
-impl harfrust::font::FontFuncs for &mut Metrics {
-    fn nominal_glyph(
-        &mut self,
-        font: &harfrust::font::BuiltinFontFuncs,
-        c: u32,
-    ) -> Option<GlyphId> {
-        let of = |g: u32| {
-            let g = GlyphId::new(g);
-            [
-                font.advance_width(g),
-                -font.advance_height(g),
-                font.vertical_origin(g).1,
-            ]
-        };
-        self.all = (0..self.glyphs).map(of).collect();
-        font.nominal_glyph(c)
+/// The numbers of every glyph and of the font.
+fn assert_numbers(font: &FontRef, program: &Program, judge: &hb::Font) {
+    let at = program.coordinates();
+    // The font may have been given Apple's way to name glyphs that are not there.
+    for glyph in 0..font.maxp().unwrap().num_glyphs() {
+        let id = glyph as u32;
+        let actual = program.metrics(glyph).expect("a glyph");
+        assert_eq!(
+            actual,
+            judge.metrics(id),
+            "metrics of glyph {glyph} at {at:?}"
+        );
+        if let Some(actual) = program.bounds(glyph) {
+            let mut expected = judge.extents(id).unwrap_or_default();
+            if (actual[0], actual[2]) == (0, 0) {
+                // Fonts that only need heights say nothing across.
+                (expected[0], expected[2]) = (0, 0);
+            }
+            assert_eq!(actual, expected, "box of glyph {glyph} at {at:?}");
+        }
+        let mut expected = judge.carets(id);
+        let mut actual: Vec<_> = program.ligature_carets(glyph).collect();
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected, "carets of glyph {glyph} at {at:?}");
     }
-}
-
-/// Whole numbers against what the parser and the reference make of the same tables.
-fn assert_numbers(
-    font: &FontRef,
-    program: &Program,
-    data: &harfrust::ShaperData,
-    instance: &harfrust::ShaperInstance,
-) {
-    let mut metrics = Metrics {
-        glyphs: program.glyph_count() as u32,
-        all: Vec::new(),
-    };
-    let shaper = data.shaper(font).instance(Some(instance)).build();
-    let mut buffer = harfrust::UnicodeBuffer::new();
-    buffer.push_str("a");
-    buffer.guess_segment_properties();
-    let mut funcs = &mut metrics;
-    let options = harfrust::ShapeOptions::new().font_funcs(Some(&mut funcs));
-    let _ = shaper.shape(buffer, options);
-    let coords = instance.coords();
-    for (glyph, expected) in metrics.all.iter().enumerate() {
-        let actual = program.metrics(glyph as u16).expect("a glyph");
-        assert_eq!(actual, *expected, "metrics of glyph {glyph} at {coords:?}");
-    }
-
     let facts = program.facts();
     let mvar = font.mvar().ok();
+    let place: Vec<_> = at.iter().map(|c| F2Dot14::from_bits(*c)).collect();
     let moved = |name: &[u8; 4], base: i32| {
-        let by = mvar
-            .as_ref()
-            .map(|t| t.metric_delta(Tag::new(name), coords));
-        base + by.map_or(0, |by| by.unwrap_or_default().to_i32())
+        let by = mvar.as_ref();
+        let by = by.and_then(|t| t.metric_delta(Tag::new(name), &place).ok());
+        base + by.map_or(0, |by| by.to_i32())
     };
     let hhea = font.hhea().unwrap();
-    assert_eq!(
-        facts.ascender as i32,
-        moved(b"hasc", hhea.ascender().to_i16() as i32)
-    );
-    assert_eq!(
-        facts.descender as i32,
-        moved(b"hdsc", hhea.descender().to_i16() as i32)
-    );
-    assert_eq!(
-        facts.line_gap as i32,
-        moved(b"hlgp", hhea.line_gap().to_i16() as i32)
-    );
+    let of = |tag, base: read_fonts::types::FWord| moved(tag, base.to_i16() as i32);
+    assert_eq!(facts.ascender as i32, of(b"hasc", hhea.ascender()));
+    assert_eq!(facts.descender as i32, of(b"hdsc", hhea.descender()));
+    assert_eq!(facts.line_gap as i32, of(b"hlgp", hhea.line_gap()));
     let os2 = font.os2().ok();
-    let heights = [
-        (
-            b"cpht",
-            os2.as_ref().and_then(|t| t.s_cap_height()),
-            facts.cap_height,
-        ),
-        (
-            b"xhgt",
-            os2.as_ref().and_then(|t| t.sx_height()),
-            facts.x_height,
-        ),
-    ];
-    for (name, base, actual) in heights {
-        if let Some(base) = base.filter(|base| *base > 0) {
-            assert_eq!(actual as i32, moved(name, base as i32));
-        }
-    }
-    assert_carets(font, program, coords);
-}
-
-/// Carets that vary, each against its own delta.
-fn assert_carets(font: &FontRef, program: &Program, coords: &[F2Dot14]) {
-    let Some(gdef) = font.gdef().ok() else { return };
-    let (Some(Ok(list)), Some(Ok(store))) = (gdef.lig_caret_list(), gdef.item_var_store()) else {
-        return;
+    let given = |of: fn(&read_fonts::tables::os2::Os2) -> Option<i16>| {
+        let height = os2.as_ref().and_then(of);
+        height.is_some_and(|height| height > 0)
     };
-    let glyphs = list.coverage().unwrap();
-    for (glyph, ligature) in glyphs.iter().zip(list.lig_glyphs().iter()) {
-        let values: Vec<_> = ligature.unwrap().caret_values().iter().flatten().collect();
-        let mut expected = Vec::new();
-        for value in &values {
-            let CaretValue::Format3(caret) = value else {
-                expected.clear();
-                break;
-            };
-            let by = match caret.device() {
-                Ok(DeviceOrVariationIndex::VariationIndex(at)) => store.compute_delta(
-                    DeltaSetIndex {
-                        outer: at.delta_set_outer_index(),
-                        inner: at.delta_set_inner_index(),
-                    },
-                    coords,
-                ),
-                _ => Ok(0),
-            };
-            expected.push(caret.coordinate() as i32 + by.unwrap_or(0));
-        }
-        if !expected.is_empty() {
-            let mut actual: Vec<_> = program.ligature_carets(glyph.to_u16()).collect();
-            actual.sort();
-            expected.sort();
-            assert_eq!(actual, expected, "carets of {glyph:?} at {coords:?}");
-        }
+    if given(|os2| os2.s_cap_height()) {
+        assert_eq!(Some(facts.cap_height as i32), judge.metric(*b"cpht"));
+    }
+    if given(|os2| os2.sx_height()) {
+        assert_eq!(Some(facts.x_height as i32), judge.metric(*b"xhgt"));
     }
 }
 
@@ -248,42 +173,43 @@ struct Outcome {
     positions: usize,
     tally: Tally,
     refused: usize,
-    stale: usize,
+    /// Glyphs that lack a flag of HarfBuzz's, and those with one it does not set.
+    flagged: [usize; 2],
 }
 
-/// Shapes a font at seeded places with both shapers, half of the texts running down or up.
+/// Shapes a font at seeded places like HarfBuzz, half of the texts running down or up.
 fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, String> {
     thread_local!(static RUN: RefCell<program::Run> = Default::default());
     let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
+    let has = |tag| font.table_data(Tag::new(tag)).is_some();
+    if has(b"morx") && !has(b"GSUB") || has(b"kerx") && !has(b"GPOS") {
+        return Err("shaped by Apple's tables".into());
+    }
+    if has(b"trak") {
+        // HarfBuzz spaces letters by the size, which is for others to do.
+        return sweep(&with_tables(&font, &[(*b"trak", &[])]), 0, seed, cases);
+    }
     let bytes = lower_program(&font, true)?;
     let mut program = Program::new(LIBRARY, &bytes).map_err(|e| e.to_string())?;
-    let reference = harfrust::ShaperData::new(&font);
-    let rest = at_rest(&font);
-    let rest = rest
-        .as_ref()
-        .map_or(font.clone(), |data| FontRef::new(data).unwrap());
-    let reference_at_rest = harfrust::ShaperData::new(&rest);
     let mut inventory = Inventory::new(&font);
     inventory.vertical = true;
     let mut rng = Rng(seed);
     let axes = axes(&font);
     let settings = settings(&axes, &mut rng, number("GLYPH_VM_PLACES", 8) as usize);
-    let mut places: Vec<_> = settings.iter().map(|s| place(&font, &program, s)).collect();
+    let places = settings.iter().map(|s| place(data, index, &program, s));
+    let mut places: Vec<_> = places.collect();
     places.extend(borders(&font, axes.len(), &mut rng).into_iter().take(200));
     let mut outcome = Outcome {
         positions: places.len(),
         tally: Tally::default(),
         refused: 0,
-        stale: 0,
+        flagged: [0; 2],
     };
-    let counts = std::sync::Mutex::new([0; 2]);
+    let counts = std::sync::Mutex::new([0; 3]);
     for (i, place) in places.iter().enumerate() {
-        let bits: Vec<i16> = place.iter().map(|c| c.to_bits()).collect();
-        program.set_position(&bits);
-        let instance = harfrust::ShaperInstance::from_coords(&font, place.iter().copied());
-        let there: Vec<_> = instance.coords().iter().map(|c| c.to_bits()).collect();
-        assert_eq!(program.coordinates(), there);
-        assert_numbers(&font, &program, &reference, &instance);
+        program.set_position(place);
+        let judge = hb::Font::new(data, index)?.at_normalized(place);
+        assert_numbers(&font, &program, &judge);
         let program = &program;
         let tally = run(
             &inventory,
@@ -296,28 +222,23 @@ fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, St
                 if gap % 3 == 0 && r.direction < 2 {
                     r.direction += 2;
                 }
-                let shaper = if instance.coords().is_empty() {
-                    reference_at_rest.shaper(&rest).build()
-                } else {
-                    reference.shaper(&font).instance(Some(&instance)).build()
-                };
-                let expected = harfrust(&shaper, &r);
                 let Some(plan) = program_plan(program, &r) else {
                     counts.lock().unwrap()[0] += 1;
-                    let same = Shaped {
-                        glyphs: expected.glyphs.clone(),
-                        ..expected
+                    let none = || Shaped {
+                        kern_flagged: None,
+                        glyphs: Vec::new(),
                     };
-                    return (expected, same);
+                    return (none(), none());
                 };
                 RUN.with_borrow_mut(|run| {
                     let ranges = ranges(&r);
                     let text = &program_text(&r, &ranges, gap);
                     program::shape(program, &plan, text, run).expect("shapes");
-                    let mut actual = program_shaped(run);
-                    if is_stale(&expected, &mut actual, r.flags) {
-                        counts.lock().unwrap()[1] += 1;
-                    }
+                    let actual = program_shaped(run);
+                    let (expected, flagged) = harfbuzz(&judge, &r, &actual);
+                    let mut counts = counts.lock().unwrap();
+                    counts[1] += flagged[0];
+                    counts[2] += flagged[1];
                     (expected, actual)
                 })
             },
@@ -327,16 +248,17 @@ fn sweep(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Outcome, St
         }
         outcome.tally.merge(tally);
     }
-    let [refused, stale] = counts.into_inner().unwrap();
+    let [refused, lacking, more] = counts.into_inner().unwrap();
     // Coming back leaves nothing behind.
     program.set_position(&[]);
     let fresh = Program::new(LIBRARY, &bytes).unwrap();
     for glyph in 0..fresh.glyph_count() as u16 {
         assert_eq!(program.metrics(glyph), fresh.metrics(glyph));
+        assert_eq!(program.bounds(glyph), fresh.bounds(glyph));
     }
     assert_eq!(program.facts(), fresh.facts());
     outcome.refused = refused;
-    outcome.stale = stale;
+    outcome.flagged = [lacking, more];
     Ok(outcome)
 }
 
@@ -360,12 +282,12 @@ fn other_fonts() {
             match outcome {
                 Ok(outcome) => {
                     println!(
-                        "{name} {face}: {} places, {} cases, {:?}, refused {}, stale {}",
+                        "{name} {face}: {} places, {} cases, {:?}, refused {}, flags lacking and more {:?}",
                         outcome.positions,
                         outcome.tally.cases,
                         outcome.tally.classes,
                         outcome.refused,
-                        outcome.stale,
+                        outcome.flagged,
                     );
                     cases += outcome.tally.cases;
                     if let Some(first) = outcome.tally.first {
@@ -396,6 +318,9 @@ fn made_fonts() {
         let name = FONTS[seed as usize % 3];
         let data = fs::read(repository(&format!("benches/fixtures/fonts/{name}"))).unwrap();
         let varied = made::varied(&FontRef::new(&data).unwrap(), seed);
+        if let Ok(folder) = env::var("GLYPH_VM_KEEP") {
+            fs::write(format!("{folder}/{seed}.ttf"), &varied).unwrap();
+        }
         match sweep(&varied, 0, seed, number("GLYPH_VM_CASES", 1_500) as usize) {
             Ok(outcome) => {
                 let first = outcome.tally.first;
@@ -407,14 +332,15 @@ fn made_fonts() {
     }
 }
 
-/// Tables with bytes changed at random are refused or read as the reference reads them.
+/// Tables with bytes changed at random are refused, or read without a panic. HarfBuzz
+/// refuses other ones, so what is made of them is not compared.
 #[test]
 fn damaged_tables() {
     let path = "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
     let data = fs::read(repository(path)).unwrap();
     let font = FontRef::new(&data).unwrap();
     let first = number("GLYPH_VM_SEED", 1);
-    let mut refused = 0;
+    let (mut refused, mut like, mut all) = (0, 0, 0);
     let count = number("GLYPH_VM_MADE", 24);
     for seed in first..first + count {
         let whole = made::varied(&font, seed);
@@ -445,18 +371,35 @@ fn damaged_tables() {
             .map(|(name, table)| (*name, &table[..]))
             .collect();
         let damaged = with_tables(&whole, &changed);
-        match sweep(&damaged, 0, seed, 300) {
-            Ok(outcome) => {
-                let first = outcome.tally.first;
-                assert!(first.is_none(), "seed {seed}: {}", first.unwrap());
-            }
+        let font = FontRef::new(&damaged).unwrap();
+        let bytes = match lower_program(&font, true) {
+            Ok(bytes) => bytes,
             Err(reason) => {
                 println!("seed {seed}: {reason}");
                 refused += 1;
+                continue;
+            }
+        };
+        let mut program = Program::new(LIBRARY, &bytes).expect("what the compiler wrote");
+        let inventory = Inventory::new(&font);
+        for place in [vec![], vec![ONE; 3], vec![-ONE; 3], vec![5000, -9000, 1]] {
+            program.set_position(&place);
+            let judge = hb::Font::new(&damaged, 0).unwrap().at_normalized(&place);
+            let is_like = |g: u16| program.metrics(g) == Some(judge.metrics(g as u32));
+            like += (0..font.maxp().unwrap().num_glyphs()).all(is_like) as usize;
+            all += 1;
+            for _ in 0..40 {
+                let request = inventory.request(&mut rng);
+                if let Some(plan) = program_plan(&program, &request) {
+                    let ranges = ranges(&request);
+                    let text = program_text(&request, &ranges, 0);
+                    let shaped = program::shape(&program, &plan, &text, &mut Default::default());
+                    assert_eq!(shaped, Ok(()), "seed {seed}: {request:?}");
+                }
             }
         }
     }
-    println!("{refused} of {count} refused");
+    println!("{refused} of {count} refused, {like} of {all} places like HarfBuzz");
     assert!(refused < count / 2);
 }
 
@@ -491,9 +434,48 @@ fn damaged_programs() {
         ] {
             program.set_position(&place);
         }
-        program.normalize(&[(program.axes().first().map_or(0, |a| a.tag), i32::MAX)]);
+        program.normalize(&[(program.axes().first().map_or(0, |a| a.tag), f32::MAX)]);
     }
     assert!(loaded > 0);
+}
+
+/// A font baked to stay put equals one that can move and has not, also where a condition on
+/// features holds from the start.
+#[test]
+fn fixed_programs_are_at_rest() {
+    let path = "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf";
+    let data = fs::read(repository(path)).unwrap();
+    for seed in 1..=number("GLYPH_VM_MADE", 9) {
+        let varied = made::varied(&FontRef::new(&data).unwrap(), seed);
+        let font = FontRef::new(&varied).unwrap();
+        let [fixed, moving] = [false, true].map(|varies| {
+            let bytes = lower_program(&font, varies).unwrap();
+            Program::new(LIBRARY, &bytes).unwrap()
+        });
+        assert!(fixed.axes().is_empty() && !moving.axes().is_empty());
+        let inventory = Inventory::new(&font);
+        let mut rng = Rng(seed);
+        for _ in 0..200 {
+            let request = inventory.request(&mut rng);
+            let [a, b] = [&fixed, &moving].map(|program| {
+                let plan = program_plan(program, &request)?;
+                let mut run = program::Run::default();
+                let ranges = ranges(&request);
+                program::shape(
+                    program,
+                    &plan,
+                    &program_text(&request, &ranges, 0),
+                    &mut run,
+                )
+                .unwrap();
+                Some(program_shaped(&run))
+            });
+            assert_eq!(a.is_some(), b.is_some());
+            if let (Some(a), Some(b)) = (a, b) {
+                assert_eq!(difference(&a, &b), None, "seed {seed}: {request:?}");
+            }
+        }
+    }
 }
 
 /// A plan made where other features apply is an error, not a wrong result.

@@ -78,7 +78,7 @@ fn around(
     let (on, at) = (run.glyphs[base], run.positions[base]);
     let marks = run.glyphs[base + 1..end].iter();
     let marks = marks.zip(&mut run.positions[base + 1..end]);
-    let Some([_, top, _, height]) = program.extents(on.glyph()) else {
+    let Some([_, top, _, height]) = program.bounds(on.glyph()) else {
         for (_, position) in marks.filter(|(g, _)| g.props & NONSPACING != 0) {
             position.flatten(!run.backward);
         }
@@ -86,7 +86,7 @@ fn around(
     };
     // The advance centers marks better than the outline does, and serves empty glyphs too.
     let advance = program.advances[on.glyph() as usize];
-    let whole = [0, top + at.y_offset, advance, height];
+    let whole = [at.x_offset, top + at.y_offset, advance, height];
     let count = parts(program, &on) as i32;
     // Marks are placed from the pen, which has moved past the base already in text that runs on.
     let sign = if run.backward { 1 } else { -1 };
@@ -121,14 +121,14 @@ fn around(
                 (last_part, last_class) = (this, 255);
                 let place = if leftward { count - 1 - this } else { this };
                 part = whole;
-                part[0] = place * advance / count;
+                part[0] += place * advance / count;
                 part[2] = advance / count;
             }
         }
         if class != last_class {
             (last_class, stack) = (class, part);
         }
-        if let Some(mark) = program.extents(mark.glyph()) {
+        if let Some(mark) = program.bounds(mark.glyph()) {
             let double = horizontal.then_some(!run.backward);
             (position.x_offset, position.y_offset) =
                 stack_mark(&mut stack, mark, class, program.upem / 16, double);

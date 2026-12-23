@@ -1,6 +1,6 @@
 //! Unpacks a program into the tables the machine indexes.
 
-use super::design::{lane, Design, Numbers, Value};
+use super::design::{lane, Design, Numbers, Value, NO_BOX};
 use super::script::{self, Automaton};
 use super::unicode::Unicode;
 use super::wire::*;
@@ -75,6 +75,22 @@ impl Reader<'_> {
     }
     pub fn deltas(&mut self, n: usize) -> Vec<u32> {
         self.read(n, Shape::Deltas)
+    }
+    /// Fractions: a mark, and then whole numbers, or the bits of those that are not all whole.
+    pub fn fractions(&mut self, n: usize) -> Option<Vec<f32>> {
+        if n > self.bytes.len() {
+            return None;
+        }
+        if self.num() != 0 {
+            return Some((0..n).map(|_| self.signed() as f32).collect());
+        }
+        let (bits, rest) = self.bytes.split_at_checked(n.checked_mul(4)?)?;
+        self.bytes = rest;
+        let whole = bits.chunks_exact(4);
+        let bits = whole.map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        // Nothing but numbers comes in.
+        bits.map(|b| Some(f32::from_bits(b)).filter(|v| v.is_finite()))
+            .collect()
     }
     /// Runs of characters: starts as gaps from the end before, lengths, and values.
     #[inline(never)]
@@ -229,6 +245,8 @@ pub struct Program {
     pub(super) values: Vec<Value>,
     /// Attachment points, the first standing for none.
     pub(super) points: Vec<[f32; 2]>,
+    /// See `Numbers::boxes`.
+    pub(super) boxes: Vec<[i32; 4]>,
 }
 
 impl core::ops::Deref for Program {
@@ -256,9 +274,6 @@ pub struct Shared {
     pub(super) kinds: usize,
     /// The packed glyph (see `Glyph::id`) of each glyph number.
     pub(super) glyphs: Vec<u32>,
-    /// Boxes of glyphs as `[left, top, width, height]`, for fonts whose marks are placed by
-    /// them. Heights are negative.
-    pub(super) extents: Vec<[i32; 4]>,
     pages: Vec<u16>,
     chars: Vec<u32>,
     /// Record properties of the same characters.
@@ -328,6 +343,7 @@ impl Program {
             lanes: [advances, heights, origins, facts, carets],
             values,
             points,
+            boxes,
         } = numbers;
         Ok(Self {
             position: Vec::new(),
@@ -340,6 +356,7 @@ impl Program {
             carets,
             values,
             points,
+            boxes,
         })
     }
 
@@ -390,18 +407,13 @@ impl Program {
         !self.heights.is_empty()
     }
 
-    /// The box of a glyph, where it is known: away from the default position only those of glyphs
-    /// without an outline are.
-    /// Left, top, width and height of a glyph, the height being negative, for fonts whose marks
-    /// are placed by them.
+    /// Left, top, width and height of a glyph, the height being negative, where it is known: see
+    /// `Numbers::boxes`.
     pub fn bounds(&self, glyph: u16) -> Option<[i32; 4]> {
-        ((glyph as usize) < self.extents.len()).then(|| self.extents(glyph))?
-    }
-
-    pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
-        let found = self.extents[glyph as usize];
-        let is_known = self.position.is_empty() || found == [0; 4];
-        (found != NO_BOX && is_known).then_some(found)
+        self.boxes
+            .get(glyph as usize)
+            .copied()
+            .filter(|b| *b != NO_BOX)
     }
 }
 
@@ -424,6 +436,7 @@ impl Shared {
         for (to, n) in numbers.lanes.iter_mut().zip([count, down, down, 5, carets]) {
             *to = lane(r.deltas(n));
         }
+        numbers.boxes = extents(r);
         let mut program = Self {
             unicode: Unicode::new(),
             units_per_em: units_per_em as u16,
@@ -435,7 +448,6 @@ impl Shared {
             classes,
             kinds,
             glyphs,
-            extents: extents(r),
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
@@ -1035,15 +1047,13 @@ pub fn fingerprint(library: &[u8]) -> u32 {
     library.iter().fold(0x811C_9DC5, mix)
 }
 
-const NO_BOX: [i32; 4] = [i32::MIN; 4];
-
 /// Which glyphs have boxes, then those, side by side.
 #[inline(never)]
 fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
     let n = r.count();
     let mut boxes = vec![NO_BOX; n];
     let present = r.all(n);
-    let count = present.iter().sum::<u32>() as usize;
+    let count = present.iter().filter(|p| **p != 0).count();
     for side in 0..4 {
         let glyphs = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
         for ((extents, _), value) in glyphs.zip(r.deltas(count)) {

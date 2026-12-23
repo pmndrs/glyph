@@ -1,7 +1,7 @@
 //! Variation axes, regions and deltas.
 
 use super::out::{push_d, Map, Out};
-use super::{refuse, OrRefuse, Result};
+use super::{refuse, Result};
 use crate::format::*;
 use read_fonts::tables::variations::{DeltaSetIndex, DeltaSetIndexMap, ItemVariationStore};
 use read_fonts::types::MajorMinor;
@@ -59,6 +59,11 @@ impl<'a> Deltas<'a> {
             Some(store) => self.row(&store, DeltaSetIndex { outer, inner }),
             None => Ok(0),
         }
+    }
+
+    /// A row that adds nothing and yet is there, which tells where text can be broken.
+    pub fn nothing(&mut self) -> Result<u16> {
+        self.rows.add(vec![0, 0])
     }
 
     /// A row that evaluates as the parser would: an unreadable delta set is no delta.

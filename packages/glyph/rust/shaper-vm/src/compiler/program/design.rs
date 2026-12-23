@@ -1,36 +1,44 @@
 //! What moves with the axes of a variable font: the numbers of its glyphs, values and attachment
-//! points, and which features stand in for others.
+//! points, how far glyphs reach, and which features stand in for others.
 //!
-//! Every difference a font gives ends up in one of two kinds of rows. The first are summed to
-//! whole numbers in fixed point, as metrics are, and the second to fractions, as positioning is.
+//! Every difference a font gives ends up in one kind of row, summed as fractions and rounded where
+//! it is used. Metrics and synthetic values follow HarfBuzz.
 
+use super::cover::{cover, Cover};
 use super::ir::Ir;
+use super::outline::{least, negated, Form, Outlines, Place, Tents};
 use super::{Out, Pool};
-use crate::compiler::metrics::Basics;
 use crate::compiler::variations::trimmed;
 use crate::compiler::{refuse, Result};
 use crate::format::*;
+use crate::program::spanned;
 use crate::program::wire::*;
-use read_fonts::tables::glyf::{CompositeGlyphFlags, Glyf, Glyph};
-use read_fonts::tables::gvar::GlyphVariationData;
 use read_fonts::tables::layout::DeviceOrVariationIndex;
-use read_fonts::tables::loca::Loca;
-use read_fonts::tables::variations::{DeltaSetIndex, DeltaSetIndexMap, ItemVariationStore, Tuple};
+use read_fonts::tables::os2::SelectionFlags;
+use read_fonts::tables::variations::{DeltaSetIndex, DeltaSetIndexMap, ItemVariationStore};
 use read_fonts::types::{GlyphId, MajorMinor, Tag};
 use read_fonts::{FontRef, ReadError, TableProvider};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-/// Axis, start, peak and end. A region without any reaches everywhere.
+/// Axis, start, peak and end.
 type Tent = [i16; 4];
-type Region = Vec<Tent>;
-/// A difference for each region.
-type Row = Vec<(usize, i32)>;
+
+/// Part of the design space. Without tents it reaches everywhere.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Region {
+    /// Whether how far it reaches is found in double precision, as that of outlines is.
+    is_fine: bool,
+    tents: Vec<Tent>,
+}
+
+/// What each region adds, as the bits of a fraction, in the order the font lists them.
+type Row = Vec<(usize, u32)>;
 
 /// Regions, and the rows over just those.
 type Block<'a> = (Vec<usize>, Vec<&'a Row>);
 
-/// Rows of one kind. Row zero is no difference.
+/// Row zero is no difference.
 struct Rows(Pool<Row>);
 
 impl Rows {
@@ -66,10 +74,25 @@ impl Rows {
 /// How the numbers of a lane move: see `program::design`.
 #[derive(Default)]
 struct Moves {
-    away: Vec<i32>,
-    shift: u32,
-    /// Times, and the row of every number.
-    passes: Vec<(i32, Vec<usize>)>,
+    is_whole: bool,
+    /// The row of every number.
+    rows: Vec<usize>,
+}
+
+/// What is above the line, below it, and between: metrics a font without vertical ones is set by.
+struct Line {
+    sides: [i32; 2],
+    rows: [usize; 2],
+    gives_heights: bool,
+    gives_origins: bool,
+}
+
+/// The numbers that can be a glyph's least or most along or across the line somewhere, those that
+/// can be the most negated. All are rows, and so is where the glyph starts.
+struct Reach {
+    glyph: u32,
+    start: usize,
+    sides: [Vec<usize>; 4],
 }
 
 /// Glyph metrics at the default position, and how they move.
@@ -79,13 +102,18 @@ pub struct Design {
     /// The row each axis takes from the others, if any.
     leans: Vec<Option<usize>>,
     regions: Pool<Region>,
-    whole: Rows,
-    part: Rows,
+    rows: Rows,
     lanes: [Vec<i32>; LANES],
     moves: [Moves; LANES],
+    line: Line,
+    /// Left, top, width and height of glyphs, where they are known. Empty where nothing asks.
+    boxes: Vec<Option<[i32; 4]>>,
+    reaches: Vec<Reach>,
+    /// Glyphs that are painted.
+    covers: BTreeMap<u32, Cover>,
     /// Rows the front end's stand for.
     front: Vec<usize>,
-    cases: [Vec<Region>; 2],
+    cases: [Vec<Vec<Tent>>; 2],
     pub has_vertical: bool,
 }
 
@@ -115,10 +143,18 @@ impl Design {
             bends: Vec::new(),
             leans: Vec::new(),
             regions: Pool::new(),
-            whole: Rows::new(),
-            part: Rows::new(),
+            rows: Rows::new(),
             lanes: Default::default(),
             moves: Default::default(),
+            line: Line {
+                sides: [0; 2],
+                rows: [0; 2],
+                gives_heights: false,
+                gives_origins: false,
+            },
+            boxes: Vec::new(),
+            reaches: Vec::new(),
+            covers: BTreeMap::new(),
             front: vec![0],
             cases: Default::default(),
             has_vertical: vertical,
@@ -129,10 +165,14 @@ impl Design {
             design.axes(font, fvar.axes().unwrap_or_default());
         }
         let varies = !design.axes.is_empty();
-        design.advances(font, ir, varies)?;
-        if vertical {
-            design.vertical(font, varies)?;
+        design.advances(ir);
+        if varies {
+            design.listed_advances(font, ir);
         }
+        if vertical {
+            design.vertical(font, ir, varies);
+        }
+        design.shapes(font, ir, varies)?;
         design.facts(font, varies)?;
         design.carets(font, varies)?;
         if varies {
@@ -172,37 +212,40 @@ impl Design {
             };
             // Even a row without differences keeps the position within bounds.
             let row = self.store_row(&store, at);
-            self.leans[axis] = row.map(|row| self.part.0.add(row));
+            self.leans[axis] = Some(self.rows.0.add(row));
         }
     }
 
-    /// The row of a delta set that evaluates as the parser would, `None` if it cannot be read.
-    fn store_row(&mut self, store: &ItemVariationStore, at: DeltaSetIndex) -> Option<Row> {
+    /// The row of a delta set. What cannot be read adds nothing.
+    fn store_row(&mut self, store: &ItemVariationStore, at: DeltaSetIndex) -> Row {
         let mut row = Row::new();
-        let Some(data) = store.item_variation_data().get(at.outer as usize) else {
-            return Some(row);
+        let Some(Ok(data)) = store.item_variation_data().get(at.outer as usize) else {
+            return row;
         };
-        let data = data.ok()?;
-        let regions = store.variation_region_list().ok()?;
+        let Ok(regions) = store.variation_region_list() else {
+            return row;
+        };
         let regions = regions.variation_regions();
-        for (i, difference) in data.delta_set(at.inner).enumerate() {
-            let index = data.region_indexes().get(i).map(|index| index.get());
-            let region = regions.get(index? as usize).ok()?;
+        for (difference, index) in data.delta_set(at.inner).zip(data.region_indexes()) {
+            let Ok(region) = regions.get(index.get() as usize) else {
+                continue;
+            };
             if difference == 0 {
                 continue;
             }
             let axes = region.region_axes().iter().enumerate();
-            let tents = axes.filter_map(|(axis, tent)| {
-                let [start, peak, end] =
-                    [tent.start_coord(), tent.peak_coord(), tent.end_coord()].map(|c| c.to_bits());
-                // An axis of these shapes does not restrict the region.
-                let is_open = peak == 0 || start > peak || peak > end || start < 0 && end > 0;
-                (!is_open).then_some([axis as i16, start, peak, end])
+            let tents = axes.filter_map(|(axis, along)| {
+                let along = [along.start_coord(), along.peak_coord(), along.end_coord()]
+                    .map(|c| c.to_bits());
+                tent(axis, along, false)
             });
-            let region = self.regions.add(tents.collect());
-            row.push((region, difference));
+            let region = self.regions.add(Region {
+                is_fine: false,
+                tents: tents.collect(),
+            });
+            row.push((region, (difference as f32).to_bits()));
         }
-        Some(row)
+        row
     }
 
     /// The row of an item in a table of metrics.
@@ -210,25 +253,33 @@ impl Design {
         let at = at.filter(|at| *at != DeltaSetIndex::NO_VARIATION_INDEX);
         let row = match (&source.store, at) {
             (Ok(store), Some(at)) => self.store_row(store, at),
-            _ => None,
+            _ => Row::new(),
         };
-        self.whole_row(row.unwrap_or_default())
+        self.rows.0.add(row)
     }
 
-    /// Whole sums do not depend on the order of the terms.
-    fn whole_row(&mut self, row: Row) -> usize {
-        let mut terms: BTreeMap<usize, i64> = BTreeMap::new();
-        for (region, difference) in &row {
-            *terms.entry(*region).or_default() += *difference as i64;
-        }
-        let merged = terms.iter().filter(|t| *t.1 != 0);
-        let merged: Option<Row> = merged
-            .map(|(region, difference)| Some((*region, i32::try_from(*difference).ok()?)))
-            .collect();
-        self.whole.0.add(merged.unwrap_or(row))
+    /// The row of a number that is `by.base` more as soon as the font moves, and then moves.
+    fn form_row(&mut self, terms: &[Tents], by: &Form) -> usize {
+        let everywhere = (by.base != 0.0).then_some((&[][..], by.base));
+        let terms = terms
+            .iter()
+            .map(|tents| &tents[..])
+            .zip(by.by.iter().copied());
+        let terms = everywhere
+            .into_iter()
+            .chain(terms.filter(|term| term.1 != 0.0));
+        let row = terms.map(|(tents, by)| {
+            let region = Region {
+                is_fine: true,
+                tents: tents.to_vec(),
+            };
+            (self.regions.add(region), by.to_bits())
+        });
+        let row = row.collect();
+        self.rows.0.add(row)
     }
 
-    fn advances(&mut self, font: &FontRef, ir: Ir, varies: bool) -> Result<()> {
+    fn advances(&mut self, ir: Ir) {
         let glyphs = ir.glyphs() as usize;
         let at = ir.section(S_ADVANCES);
         let count = ir.w(at) as usize;
@@ -238,169 +289,299 @@ impl Design {
                 count => ir.w(at + 1 + g.min(count - 1)) as i32,
             })
             .collect();
-        // Without widths to add to, half an em stays what it is.
-        if !varies || count == 0 {
-            return Ok(());
-        }
-        if let Ok(hvar) = font.hvar() {
-            let source = Source {
-                store: hvar.item_variation_store(),
-            };
-            let rows = (0..glyphs as u32)
-                .map(|g| self.metric(&source, places(hvar.advance_width_mapping(), g, true)))
-                .collect();
-            self.moves[ADVANCES].passes = vec![(1, rows)];
-        } else {
-            let sides = self.outlines(font, glyphs)?;
-            self.moves[ADVANCES].passes = vec![
-                (1, sides.iter().map(|s| s[1]).collect()),
-                (-1, sides.iter().map(|s| s[0]).collect()),
-            ];
-        }
-        Ok(())
     }
 
-    fn vertical(&mut self, font: &FontRef, varies: bool) -> Result<()> {
-        let metrics = Basics::new(font);
-        let glyphs = metrics.num_glyphs;
-        (self.lanes[HEIGHTS], self.lanes[ORIGINS]) = metrics.vertical_metrics(glyphs);
-        if !varies {
-            return Ok(());
+    /// Rows of advances the font lists. Without widths to add to, half an em stays what it is.
+    fn listed_advances(&mut self, font: &FontRef, ir: Ir) {
+        let Ok(hvar) = font.hvar() else { return };
+        if ir.w(ir.section(S_ADVANCES)) == 0 {
+            return;
         }
+        let source = Source {
+            store: hvar.item_variation_store(),
+        };
+        let row = |g| self.metric(&source, places(hvar.advance_width_mapping(), g, true));
+        self.moves[ADVANCES].rows = (0..ir.glyphs() as u32).map(row).collect();
+    }
+
+    /// Heights and origins, but for those that come from outlines.
+    fn vertical(&mut self, font: &FontRef, ir: Ir, varies: bool) {
+        let glyphs = 0..ir.glyphs() as u32;
         let vmtx = font.vmtx().ok();
-        let vvar = font.vvar().ok();
-        let has_origins = font.vorg().is_ok();
-        let source = vvar.as_ref().map(|vvar| Source {
-            store: vvar.item_variation_store(),
-        });
-        let sides = match (&vmtx, &vvar) {
-            (Some(_), None) => self.outlines(font, glyphs as usize)?,
-            _ => vec![[0; 4]; glyphs as usize],
-        };
-        let mvar = font.mvar().ok();
-        let [ascender, descender] = [b"hasc", b"hdsc"].map(|name| {
-            let mvar = mvar.as_ref()?;
-            let at = mvar_place(mvar, name)?;
-            Some((mvar.item_variation_store()?, at))
-        });
-        let mut line = |found: Option<(_, DeltaSetIndex)>| match found {
-            Some((store, at)) => self.metric(&Source { store }, Some(at)),
-            None => 0,
-        };
-        let (ascender, descender) = (line(ascender), line(descender));
-        let ascent = metrics.ascent as i32;
-        let line = ascent - metrics.descent as i32;
-        // Half of a difference takes a bit more until the end.
-        let shift = (vmtx.is_none() && !has_origins) as u32;
-        let mut heights = [Vec::new(), Vec::new()];
-        let mut away = Vec::new();
-        let mut origins: [Vec<usize>; 3] = Default::default();
-        for g in 0..glyphs {
-            let id = GlyphId::new(g);
-            let [_, _, top, bottom] = sides[g as usize];
-            let has_height = vmtx.as_ref().is_some_and(|vmtx| vmtx.advance(id).is_some());
-            let mut moves = [0; 2];
-            let (mut bearing, mut origin) = (0, 0);
-            if let (Some(vvar), Some(source)) = (&vvar, &source) {
-                if has_height {
-                    let at = places(vvar.advance_height_mapping(), g, true);
-                    moves[0] = self.metric(source, at);
-                }
-                bearing = self.metric(source, places(vvar.tsb_mapping(), g, false));
-                origin = self.metric(source, places(vvar.v_org_mapping(), g, false));
-            } else if vmtx.is_some() {
-                if has_height {
-                    moves = [bottom, top];
-                }
-                // The reference adds the last of the four points to a top bearing.
-                bearing = bottom;
+        let vorg = font.vorg().ok();
+        self.line(font, ir, varies);
+        self.line.gives_heights = vmtx.is_none();
+        self.line.gives_origins = vorg.is_none() && !(vmtx.is_some() && font.glyf().is_ok());
+        let [above, below] = self.line.sides.map(i32::abs);
+        self.lanes[HEIGHTS] = match &vmtx {
+            None => vec![above + below; glyphs.len()],
+            Some(vmtx) => {
+                let height = |g| vmtx.advance(GlyphId::new(g));
+                let height = |g| height(g).unwrap_or(ir.w(H_UPEM)) as i32;
+                glyphs.clone().map(height).collect()
             }
-            heights
-                .iter_mut()
-                .zip(moves)
-                .for_each(|(rows, row)| rows.push(row));
-            let (base, rows) = if has_origins {
-                (0, [origin, 0, 0])
-            } else if !metrics.is_empty(g) {
-                // Away from the default position boxes are unknown, and the line stands in.
-                (ascent << shift, [ascender, 0, 0])
-            } else if let Some(vmtx) = &vmtx {
-                let bearing_there = vmtx.side_bearing(id).unwrap_or_default() as i32;
-                (bearing_there, [bearing, origin, 0])
-            } else {
-                (line, [0, ascender, descender])
-            };
-            away.push(base);
-            origins
-                .iter_mut()
-                .zip(rows)
-                .for_each(|(rows, row)| rows.push(row));
-        }
-        let [plus, minus] = heights;
-        self.moves[HEIGHTS].passes = vec![(1, plus), (-1, minus)];
-        let [first, second, last] = origins;
-        self.moves[ORIGINS] = Moves {
-            away: if has_origins { Vec::new() } else { away },
-            shift,
-            passes: vec![(1 << shift, first), (1, second), (-1, last)],
         };
+        self.lanes[ORIGINS] = match &vorg {
+            None => vec![0; glyphs.len()],
+            Some(vorg) => {
+                let origin = |g| vorg.vertical_origin_y(GlyphId::new(g)) as i32;
+                glyphs.clone().map(origin).collect()
+            }
+        };
+        let vvar = font.vvar().ok().filter(|_| varies);
+        let Some(vvar) = &vvar else { return };
+        let source = Source {
+            store: vvar.item_variation_store(),
+        };
+        if vmtx.is_some() {
+            let row = |g| self.metric(&source, places(vvar.advance_height_mapping(), g, true));
+            self.moves[HEIGHTS].rows = glyphs.clone().map(row).collect();
+        }
+        if vorg.is_some() {
+            let row = |g| self.metric(&source, places(vvar.v_org_mapping(), g, false));
+            self.moves[ORIGINS] = Moves {
+                is_whole: true,
+                rows: glyphs.map(row).collect(),
+            };
+        }
+    }
+
+    /// The ascender and descender the font asks to be set by.
+    fn line(&mut self, font: &FontRef, ir: Ir, varies: bool) {
+        let os2 = font.os2().ok().filter(|os2| {
+            let asks = SelectionFlags::USE_TYPO_METRICS;
+            os2.fs_selection().contains(asks)
+        });
+        let given = match (os2, font.hhea()) {
+            (Some(os2), _) => [os2.s_typo_ascender(), os2.s_typo_descender()],
+            (_, Ok(hhea)) => [hhea.ascender().to_i16(), hhea.descender().to_i16()],
+            _ => {
+                let em = ir.w(H_UPEM) as i32;
+                let above = (em as f32 * 0.8) as i32;
+                self.line.sides = [above, above - em];
+                return;
+            }
+        };
+        self.line.sides = given.map(|side| side as i32);
+        let Some(mvar) = font.mvar().ok().filter(|_| varies) else {
+            return;
+        };
+        if let Some(store) = mvar.item_variation_store() {
+            let source = Source { store };
+            self.line.rows =
+                [b"hasc", b"hdsc"].map(|name| self.metric(&source, mvar_place(&mvar, name)));
+        }
+    }
+
+    /// What outlines say: how glyphs move where no table does, how far they reach, and where
+    /// their tops are.
+    fn shapes(&mut self, font: &FontRef, ir: Ir, varies: bool) -> Result<()> {
+        let glyphs = ir.glyphs() as u32;
+        let flags = ir.w(H_FLAGS);
+        let places_marks =
+            ir.section(S_GPOS) == 0 && (flags & F_KERN == 0 || flags & F_KERN_CROSS == 0);
+        let centers = self.has_vertical && self.line.gives_origins;
+        if places_marks || centers {
+            let covers = (0..glyphs).filter_map(|g| Some((g, cover(font, g)?)));
+            self.covers = covers.collect();
+            self.boxes = boxes(font, ir, &self.covers)?;
+        }
+        let mut outlines = Outlines::new(font);
+        let has_widths = ir.w(ir.section(S_ADVANCES)) != 0;
+        let finds = |table: bool| table && varies && outlines.is_some();
+        let needs = Needs {
+            advance: finds(has_widths && font.hvar().is_err()),
+            height: finds(self.has_vertical && !self.line.gives_heights && font.vvar().is_err()),
+            origin: self.has_vertical && !self.line.gives_origins && font.vorg().is_err(),
+            along: finds(places_marks),
+            across: finds(places_marks || centers),
+        };
+        for (lane, is_needed) in [
+            (ADVANCES, needs.advance),
+            (HEIGHTS, needs.height),
+            (ORIGINS, needs.origin && varies),
+        ] {
+            if is_needed {
+                self.moves[lane].is_whole = true;
+            }
+        }
+        if let (true, Some(outlines)) = (needs.any(), &mut outlines) {
+            for glyph in 0..glyphs {
+                self.shape(outlines, glyph, &needs, ir.w(H_UPEM) as i32);
+            }
+        }
+        if varies && !self.boxes.is_empty() {
+            self.clips(font);
+        }
+        if centers {
+            let [above, below] = self.line.sides.map(i32::abs);
+            let origin = |shape: &Option<[i32; 4]>| match shape {
+                Some([_, top, _, height]) => top + ((above + below + height) >> 1),
+                None => above,
+            };
+            self.lanes[ORIGINS] = self.boxes.iter().map(origin).collect();
+        }
+        if !places_marks {
+            if !varies {
+                self.boxes.clear();
+            }
+            // Only how high and deep glyphs reach is asked for.
+            for shape in self.boxes.iter_mut().flatten() {
+                (shape[0], shape[2]) = (0, 0);
+            }
+        }
         Ok(())
     }
 
-    /// Rows of the four points that stand for a glyph's sides: left and right along the line, top
-    /// and bottom across it. An outline can leave them to a component.
-    fn outlines(&mut self, font: &FontRef, glyphs: usize) -> Result<Vec<[usize; 4]>> {
-        let mut all = vec![[0; 4]; glyphs];
-        let (Ok(loca), Ok(glyf), Ok(gvar)) = (font.loca(None), font.glyf(), font.gvar()) else {
-            return Ok(all);
+    fn shape(&mut self, outlines: &mut Outlines, glyph: u32, needs: &Needs, em: i32) {
+        let g = glyph as usize;
+        let Some(outline) = outlines.read(glyph, needs.across) else {
+            if needs.advance {
+                self.moves[ADVANCES].rows.push(0);
+            }
+            if needs.height {
+                self.moves[HEIGHTS].rows.push(0);
+            }
+            if needs.origin {
+                self.moves[ORIGINS].rows.push(0);
+                self.lanes[ORIGINS][g] = em;
+            }
+            return;
         };
-        for (glyph, sides) in all.iter_mut().enumerate() {
-            let Some((glyph, points)) = metrics_owner(&loca, &glyf, glyph as u32) else {
-                continue;
-            };
-            let Ok(Some(data)) = gvar.glyph_variation_data(glyph) else {
-                continue;
-            };
-            let rows = self.side_rows(&data, points, gvar.axis_count() as usize);
-            for (row, side) in rows.into_iter().zip(sides) {
-                let most: u64 = row.iter().map(|term| term.1.unsigned_abs() as u64).sum();
-                if most > i16::MAX as u64 {
-                    return refuse("an outline whose sides move by more than 16 bits");
-                }
-                *side = self.whole_row(row);
+        let terms = &outlines.terms;
+        let [left, right, top, bottom] = &outline.sides;
+        if needs.origin {
+            self.lanes[ORIGINS][g] = top.base as i32;
+        }
+        if self.axes.is_empty() {
+            return;
+        }
+        let away = |form: Form, from: i32| Form {
+            base: form.base - from as f32,
+            by: form.by,
+        };
+        for (lane, is_needed, form) in [
+            (ADVANCES, needs.advance, right.minus(left)),
+            (HEIGHTS, needs.height, top.minus(bottom)),
+            (ORIGINS, needs.origin, top.clone()),
+        ] {
+            if is_needed {
+                let row = self.form_row(terms, &away(form, self.lanes[lane][g]));
+                self.moves[lane].rows.push(row);
             }
         }
-        Ok(all)
+        if needs.across {
+            match self.covers.get(&glyph) {
+                None => self.reach(
+                    terms,
+                    glyph,
+                    &outline.sides[0],
+                    &outline.points,
+                    needs.along,
+                ),
+                Some(Cover::Box(..)) => {}
+                Some(Cover::Glyphs(layers)) => {
+                    if let Some(points) = outlines.stack(layers) {
+                        self.reach(
+                            &outlines.terms,
+                            glyph,
+                            &Form::default(),
+                            &points,
+                            needs.along,
+                        );
+                    }
+                }
+            }
+        }
     }
 
-    /// What the tuples of a glyph add to the points after its own `points`.
-    fn side_rows(&mut self, data: &GlyphVariationData, points: usize, axes: usize) -> [Row; 4] {
-        let mut rows: [Row; 4] = Default::default();
-        for tuple in data.tuples() {
-            let peak = tuple.peak();
-            if peak.len() != axes {
-                continue;
-            }
-            let ends = tuple.intermediate_start().zip(tuple.intermediate_end());
-            let tents = (0..axes).filter_map(|axis| {
-                let of = |tuple: &Tuple| tuple.get(axis).unwrap_or_default().to_bits();
-                let peak = of(&peak);
-                let (start, end) = match &ends {
-                    Some((start, end)) => (of(start), of(end)),
-                    None => (peak.min(0), peak.max(0)),
+    /// Boxes that a font gives and varies.
+    fn clips(&mut self, font: &FontRef) {
+        let Ok(colr) = font.colr() else { return };
+        let Some(Ok(store)) = colr.item_variation_store() else {
+            return;
+        };
+        let clips = self.covers.iter().filter_map(|(glyph, cover)| match cover {
+            Cover::Box(sides, Some(first)) => Some((*glyph, *sides, *first)),
+            _ => None,
+        });
+        for (glyph, [left, bottom, right, top], first) in clips.collect::<Vec<_>>() {
+            let mut side = |from: i32, i: u32, sign: f32| {
+                let item = first.wrapping_add(i);
+                let at = match colr.var_index_map() {
+                    Some(map) => map.ok().and_then(|map| map.get(item).ok()),
+                    None => Some(DeltaSetIndex {
+                        outer: (item >> 16) as u16,
+                        inner: item as u16,
+                    }),
                 };
-                (peak != 0).then_some([axis as i16, start, peak, end])
-            });
-            let region = self.regions.add(tents.collect());
-            for delta in tuple.deltas() {
-                match (delta.position as usize).checked_sub(points) {
-                    Some(side @ 0..2) => rows[side].push((region, delta.x_delta)),
-                    Some(side @ 2..4) => rows[side].push((region, delta.y_delta)),
-                    _ => {}
+                let mut row = at.map_or(Row::new(), |at| self.store_row(&store, at));
+                let everywhere = Region {
+                    is_fine: false,
+                    tents: Vec::new(),
+                };
+                row.insert(0, (self.regions.add(everywhere), (from as f32).to_bits()));
+                for (_, by) in &mut row {
+                    *by = (f32::from_bits(*by) * sign).to_bits();
                 }
+                vec![self.rows.0.add(row)]
+            };
+            let sides = [
+                side(left, 0, 1.0),
+                side(right, 2, -1.0),
+                side(bottom, 1, 1.0),
+                side(top, 3, -1.0),
+            ];
+            self.reaches.push(Reach {
+                glyph,
+                start: 0,
+                sides,
+            });
+        }
+        self.reaches.sort_by_key(|reach| reach.glyph);
+    }
+
+    /// Keeps the points that can be the first or last of a glyph along either way.
+    fn reach(&mut self, terms: &[Tents], glyph: u32, start: &Form, points: &[Place], along: bool) {
+        let Some(Some(shape)) = self.boxes.get(glyph as usize) else {
+            return;
+        };
+        let first = least(points.iter().map(|p| &p[0]));
+        let back: Vec<Form> = points.iter().map(|p| negated(&p[0])).collect();
+        let last = least(back.iter());
+        let up: Vec<Form> = points.iter().map(|p| negated(&p[1])).collect();
+        let bottom = least(points.iter().map(|p| &p[1]));
+        let mut sides = [first, last, bottom, least(up.iter())];
+        let is_fixed = start.is_fixed() && sides.iter().flatten().all(Form::is_fixed);
+        if is_fixed {
+            let at = |side: usize| sides[side].first().map(|form| form.base);
+            let there = spanned(start.base, [at(0), at(1), at(2), at(3)], false);
+            if there == *shape || !along && (there[1], there[3]) == (shape[1], shape[3]) {
+                return;
             }
         }
-        rows
+        if !along {
+            // A glyph without width reaches nowhere, so where there is always some, how much it
+            // is does not count.
+            let is_wide = sides[0].iter().any(|first| {
+                let mut wide = sides[1].iter();
+                wide.any(|last| negated(first).minus(last).least() > 0.0)
+            });
+            if is_wide {
+                sides[0].clear();
+                sides[1].clear();
+            }
+        }
+        let sides = sides.map(|side| side.iter().map(|end| self.form_row(terms, end)).collect());
+        let start = match along {
+            true => self.form_row(terms, start),
+            false => 0,
+        };
+        self.reaches.push(Reach {
+            glyph,
+            start,
+            sides,
+        });
     }
 
     /// Metrics of lines, for those the font gives.
@@ -428,7 +609,10 @@ impl Design {
             let at = mvar_place(&mvar, name).filter(|_| is_given);
             rows.push(self.metric(&source, at));
         }
-        self.moves[FACTS].passes = vec![(1, rows)];
+        self.moves[FACTS] = Moves {
+            is_whole: true,
+            rows,
+        };
         Ok(())
     }
 
@@ -453,7 +637,7 @@ impl Design {
             }
         }
         if varies {
-            self.moves[CARETS].passes = vec![(1, rows)];
+            self.moves[CARETS].rows = rows;
         }
         Ok(())
     }
@@ -470,7 +654,10 @@ impl Design {
                 let word = |i: usize| ir.w(at + 1 + i) as i16;
                 let tents =
                     (0..ir.w(at) as usize).map(|i| [0, 1, 2, 3].map(|side| word(i * 4 + side)));
-                self.regions.add(tents.collect())
+                self.regions.add(Region {
+                    is_fine: false,
+                    tents: tents.collect(),
+                })
             })
             .collect();
         let rows = ir.d(section + 5);
@@ -484,9 +671,9 @@ impl Design {
                     3 => ir.d(at + 1) as i32,
                     _ => ir.w(at + 1) as i16 as i32,
                 };
-                (regions[ir.w(at) as usize], difference)
+                (regions[ir.w(at) as usize], (difference as f32).to_bits())
             });
-            let row = self.part.0.add(row.collect());
+            let row = self.rows.0.add(row.collect());
             self.front.push(row);
         }
         Ok(())
@@ -498,6 +685,37 @@ impl Design {
 
     pub fn lane(&self, lane: usize) -> &[i32] {
         &self.lanes[lane]
+    }
+
+    /// Writes the boxes glyphs have at the default position, where anything asks for them.
+    pub fn write_boxes(&self, out: &mut Out) {
+        out.num(self.boxes.len() as u32);
+        out.all(self.boxes.iter().map(|shape| shape.is_some() as u32));
+        for side in 0..4 {
+            out.deltas(self.boxes.iter().flatten().map(|shape| shape[side]));
+        }
+    }
+
+    fn write_reaches(&self, out: &mut Out, places: &[u32]) {
+        let line = &self.line;
+        let gives = [line.gives_heights, line.gives_origins].map(|g| g && self.has_vertical);
+        out.num(gives[0] as u32 | (gives[1] as u32) << 1);
+        for (side, row) in line.sides.iter().zip(line.rows) {
+            out.signed(*side);
+            out.num(places[row]);
+        }
+        out.num(self.reaches.len() as u32);
+        out.ascending(self.reaches.iter().map(|reach| reach.glyph));
+        out.deltas(self.reaches.iter().map(|reach| places[reach.start] as i32));
+        for side in 0..4 {
+            out.all(self.reaches.iter().map(|r| r.sides[side].len() as u32));
+        }
+        let near = |reach: &&Reach| self.covers.contains_key(&reach.glyph);
+        let all = || self.reaches.iter().flat_map(|r| r.sides.iter().flatten());
+        out.num(all().count() as u32);
+        out.deltas(all().map(|row| places[*row] as i32));
+        out.num(self.reaches.iter().filter(near).count() as u32);
+        out.ascending(self.reaches.iter().filter(near).map(|reach| reach.glyph));
     }
 
     /// Writes what the font does away from its default position. `values` and `points` are those
@@ -517,59 +735,52 @@ impl Design {
                 out.deltas(bends.iter().map(|b| b[side] as i32));
             }
         }
-        let (wholes, whole) = self.whole.blocks();
-        let (parts, part) = self.part.blocks();
-        out.all(
-            self.leans
-                .iter()
-                .map(|row| row.map_or(0, |row| parts[row] + 1)),
-        );
+        let (places, blocks) = self.rows.blocks();
+        let lean = |row: &Option<usize>| row.map_or(0, |row| places[row] + 1);
+        out.all(self.leans.iter().map(lean));
         let regions = &self.regions.items;
         out.num(regions.len() as u32);
-        out.all(regions.iter().map(|region| region.len() as u32));
-        out.all(regions.iter().flatten().map(|tent| tent[0] as u16 as u32));
+        let length = |region: &Region| region.tents.len() as u32 * 2 + region.is_fine as u32;
+        out.all(regions.iter().map(length));
+        let tents = || regions.iter().flat_map(|region| &region.tents);
+        out.all(tents().map(|tent| tent[0] as u16 as u32));
         for side in 1..4 {
-            out.deltas(regions.iter().flatten().map(|tent| tent[side] as i32));
+            out.deltas(tents().map(|tent| tent[side] as i32));
         }
-        for blocks in [whole, part] {
-            out.num(blocks.len() as u32);
-            for (regions, rows) in blocks {
-                out.num(regions.len() as u32);
-                out.all(regions.iter().map(|region| *region as u32));
-                out.num(rows.len() as u32);
-                for i in 0..regions.len() {
-                    rows.iter().for_each(|row| out.signed(row[i].1));
-                }
-            }
+        out.num(blocks.len() as u32);
+        for (regions, rows) in blocks {
+            out.num(regions.len() as u32);
+            out.all(regions.iter().map(|region| *region as u32));
+            out.num(rows.len() as u32);
+            let all = || (0..regions.len()).flat_map(|i| rows.iter().map(move |row| row[i].1));
+            out.fractions(all().map(f32::from_bits));
         }
         for moves in &self.moves {
-            out.num(!moves.away.is_empty() as u32);
-            out.deltas(moves.away.iter().copied());
-            out.num(moves.shift);
-            let uses = |rows: &Vec<usize>| -> Vec<(u32, u32)> {
-                let places = rows.iter().map(|row| wholes[*row]);
-                (0..).zip(places).filter(|use_| use_.1 != 0).collect()
-            };
-            let passes = moves.passes.iter().map(|(times, rows)| (times, uses(rows)));
-            let passes: Vec<_> = passes.filter(|pass| !pass.1.is_empty()).collect();
-            out.num(passes.len() as u32);
-            for (times, uses) in passes {
-                out.signed(*times);
-                out.num(uses.len() as u32);
-                out.ascending(uses.iter().map(|u| u.0));
-                out.deltas(uses.iter().map(|u| u.1 as i32));
-            }
+            let moved = (0..).zip(moves.rows.iter().map(|row| places[*row]));
+            let moved: Vec<(u32, u32)> = moved.filter(|use_| use_.1 != 0).collect();
+            out.num(moves.is_whole as u32);
+            out.num(moved.len() as u32);
+            out.ascending(moved.iter().map(|u| u.0));
+            out.deltas(moved.iter().map(|u| u.1 as i32));
         }
-        let row = |row: u16| parts[self.front[row as usize]] as i32;
+        self.write_reaches(out, &places);
+        // One more than the place of a row, or zero where the font names none.
+        let row = |row: u16| match row {
+            0 => 0,
+            row => places[self.front[row as usize]] as i32 + 1,
+        };
         out.num(values.len() as u32);
         out.ascending(values.iter().map(|v| v.0));
         for side in 0..4 {
             out.deltas(values.iter().map(|v| row(v.1[side])));
         }
+        let place = |row: u16| places[self.front[row as usize]] as i32;
+        let points = points.iter().map(|(point, rows)| (point, rows.map(place)));
+        let points: Vec<_> = points.filter(|p| p.1 != [0; 2]).collect();
         out.num(points.len() as u32);
-        out.ascending(points.iter().map(|p| p.0));
+        out.ascending(points.iter().map(|p| *p.0));
         for side in 0..2 {
-            out.deltas(points.iter().map(|p| row(p.1[side])));
+            out.deltas(points.iter().map(|p| p.1[side]));
         }
         for cases in &self.cases {
             out.num(cases.len() as u32);
@@ -585,31 +796,101 @@ impl Design {
     }
 }
 
-/// The glyph whose outline a glyph takes its sides from, and how many points come before them.
-fn metrics_owner(loca: &Loca, glyf: &Glyf, glyph: u32) -> Option<(GlyphId, usize)> {
-    let mut glyph = GlyphId::new(glyph);
-    for _ in 0..=64 {
-        let outline = match loca.get_glyf(glyph, glyf).ok()? {
-            None => return Some((glyph, 0)),
-            Some(Glyph::Simple(outline)) => return Some((glyph, outline.num_points())),
-            Some(Glyph::Composite(outline)) => outline,
-        };
-        let is_owner = CompositeGlyphFlags::USE_MY_METRICS;
-        let parts = || outline.component_glyphs_and_flags();
-        match parts().filter(|part| part.1.contains(is_owner)).last() {
-            Some(part) => glyph = part.0.into(),
-            None => return Some((glyph, parts().count())),
-        }
-    }
-    None
+/// What is to be found in outlines.
+struct Needs {
+    advance: bool,
+    height: bool,
+    origin: bool,
+    along: bool,
+    across: bool,
 }
 
-/// Where a font keeps how one of its metrics varies. Halves the records as the parser does, which
-/// shows in a font that has them out of order.
+impl Needs {
+    fn any(&self) -> bool {
+        self.advance || self.height || self.origin || self.along || self.across
+    }
+}
+
+/// Boxes of glyphs at the default position.
+fn boxes(font: &FontRef, ir: Ir, covers: &BTreeMap<u32, Cover>) -> Result<Vec<Option<[i32; 4]>>> {
+    let at = ir.section(S_EXTENTS);
+    if at == 0 {
+        return refuse("glyphs placed by their boxes, compiled without any");
+    }
+    let hmtx = font.hmtx().ok();
+    let has_outlines = font.glyf().is_ok();
+    let of = |g: u32| {
+        let word = |i: usize| ir.w(at + 1 + g as usize * 4 + i) as i16 as i32;
+        let [x_min, y_min, x_max, y_max] = [0, 1, 2, 3].map(word);
+        if (x_min, x_max) == (i16::MAX as i32, i16::MIN as i32) {
+            return None;
+        }
+        let shape = [
+            x_min,
+            y_max.max(y_min),
+            (x_max - x_min).abs(),
+            -(y_max - y_min).abs(),
+        ];
+        if !has_outlines || shape == [0; 4] {
+            return Some(shape);
+        }
+        // Outlines are drawn from where the metrics say they start.
+        let bearing = hmtx.as_ref().and_then(|t| t.side_bearing(GlyphId::new(g)));
+        let [_, top, width, height] = shape;
+        Some([
+            bearing.map_or(x_min.min(x_max), i32::from),
+            top,
+            width,
+            height,
+        ])
+    };
+    let glyphs = 0..ir.glyphs() as u32;
+    let around = |cover: &Cover| {
+        let layers = match cover {
+            Cover::Glyphs(layers) => layers,
+            Cover::Box([left, bottom, right, top], _) => {
+                return Some([*left, *top, right - left, bottom - top]);
+            }
+        };
+        let all = layers.iter().filter(|layer| glyphs.contains(*layer));
+        let all = all
+            .filter_map(|layer| of(*layer))
+            .filter(|shape| *shape != [0; 4]);
+        let all = all.reduce(|a, b| {
+            let (left, top) = (a[0].min(b[0]), a[1].max(b[1]));
+            let right = (a[0] + a[2]).max(b[0] + b[2]);
+            let bottom = (a[1] + a[3]).min(b[1] + b[3]);
+            [left, top, right - left, bottom - top]
+        });
+        Some(all.unwrap_or_default())
+    };
+    let all = glyphs
+        .clone()
+        .map(|g| covers.get(&g).map_or_else(|| of(g), around));
+    Ok(all.collect())
+}
+
+/// How a region narrows along an axis, `None` for one that does not. A shape that makes no sense
+/// does not either, but in outlines, for `is_fine`, it leaves out the middle. That is written as a
+/// peak there.
+pub fn tent(axis: usize, [start, peak, end]: [i16; 3], is_fine: bool) -> Option<Tent> {
+    let axis = axis as i16;
+    if peak == 0 {
+        None
+    } else if start > peak || peak > end || start < 0 && end > 0 {
+        is_fine.then_some([axis, 0, 0, 0])
+    } else {
+        Some([axis, start, peak, end])
+    }
+}
+
+/// Where a font keeps how one of its metrics varies. The way records are halved shows in a font
+/// that has them out of order.
 fn mvar_place(mvar: &read_fonts::tables::mvar::Mvar, name: &[u8; 4]) -> Option<DeltaSetIndex> {
     let mut records = mvar.value_records();
     loop {
-        let (before, rest) = records.split_at(records.len() / 2);
+        let middle = records.len().checked_sub(1)? / 2;
+        let (before, rest) = records.split_at(middle);
         let (record, after) = rest.split_first()?;
         records = match Tag::new(name).cmp(&record.value_tag()) {
             Ordering::Less => before,
@@ -626,7 +907,7 @@ fn mvar_place(mvar: &read_fonts::tables::mvar::Mvar, name: &[u8; 4]) -> Option<D
 
 /// Axis, least and most of what has to hold in each case. One that never holds asks for the
 /// impossible, so that those after it keep their places.
-fn cases(ir: Ir, table: usize) -> Vec<Region> {
+fn cases(ir: Ir, table: usize) -> Vec<Vec<Tent>> {
     let records = variations(ir, table);
     let of = |(conditions, _): (usize, usize)| match conditions {
         0 => Vec::new(),
@@ -643,7 +924,7 @@ fn cases(ir: Ir, table: usize) -> Vec<Region> {
 
 /// The case that holds at the default position.
 pub fn case_at_rest(ir: Ir, table: usize) -> Option<usize> {
-    let holds = |case: &Region| {
+    let holds = |case: &Vec<Tent>| {
         case.iter()
             .all(|[_, least, most, _]| (*least..=*most).contains(&0))
     };

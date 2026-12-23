@@ -66,14 +66,6 @@ impl<'a> Basics<'a> {
         out.blob(words)
     }
 
-    /// Whether a glyph is known to have no outline.
-    pub fn is_empty(&self, glyph: u32) -> bool {
-        let (Ok(loca), Ok(glyf)) = (self.font.loca(None), self.font.glyf()) else {
-            return false;
-        };
-        matches!(loca.get_glyf(GlyphId::new(glyph), &glyf), Ok(None))
-    }
-
     /// Vertical advances and origins of a number of glyphs.
     pub fn vertical_metrics(&self, count: u32) -> (Vec<i32>, Vec<i32>) {
         let vmtx: Option<Vmtx> = self.font.vmtx().ok();

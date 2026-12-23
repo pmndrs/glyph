@@ -3,9 +3,13 @@
 //! `Program::set_position` finds how far each region of the space reaches once, sums every row of
 //! differences over the regions once, and then writes the numbers that name a row in place. The
 //! machine reads numbers and never knows of any of this.
+//!
+//! All sums are of 32-bit floats in the order of the font, and rounded where they are added, since
+//! that is what the results have to equal.
 
 use super::load::{Program, Reader};
 use super::wire::*;
+use alloc::vec;
 use alloc::vec::Vec;
 
 const ONE: i32 = 1 << 16;
@@ -20,6 +24,7 @@ pub struct Axis {
 }
 
 /// Where a region is along an axis: nothing at zero and beyond its ends, all of it at the peak.
+/// With a peak at zero it is everywhere else.
 struct Tent {
     axis: usize,
     start: i32,
@@ -27,11 +32,46 @@ struct Tent {
     end: i32,
 }
 
+impl Tent {
+    /// How much of the way from an end to the peak a position is, `None` for all of it.
+    fn part(&self, position: &[i16]) -> Option<(i32, i32)> {
+        let at = position.get(self.axis).map_or(0, |at| *at as i32);
+        if at == 0 {
+            Some((0, 1))
+        } else if at == self.peak || self.peak == 0 {
+            None
+        } else if at <= self.start || at >= self.end {
+            Some((0, 1))
+        } else if at < self.peak {
+            Some((at - self.start, self.peak - self.start))
+        } else {
+            Some((self.end - at, self.end - self.peak))
+        }
+    }
+}
+
+struct Region {
+    /// Whether how far it reaches is found in double precision.
+    is_fine: bool,
+    tents: Vec<Tent>,
+}
+
+impl Region {
+    fn reach(&self, position: &[i16]) -> f32 {
+        let parts = self.tents.iter().filter_map(|tent| tent.part(position));
+        if self.is_fine {
+            parts.fold(1.0, |all, (part, whole)| all * (part as f64 / whole as f64)) as f32
+        } else {
+            parts.fold(1.0, |all, (part, whole)| all * (part as f32 / whole as f32))
+        }
+    }
+}
+
 /// Rows of differences over the same regions, one region after another.
 struct Block {
     regions: Vec<u32>,
     rows: usize,
-    differences: Vec<i32>,
+    differences: Vec<f32>,
 }
 
 impl Block {
@@ -40,13 +80,13 @@ impl Block {
         let which = r.all(n);
         let rows = r.count();
         let size = rows.checked_mul(n)?;
-        if size > r.bytes.len() || which.iter().any(|region| *region as usize >= regions) {
+        if which.iter().any(|region| *region as usize >= regions) {
             return None;
         }
         Some(Self {
             regions: which,
             rows,
-            differences: (0..size).map(|_| r.signed()).collect(),
+            differences: r.fractions(size)?,
         })
     }
 }
@@ -68,21 +108,33 @@ fn uses<const N: usize>(r: &mut Reader, count: usize, rows: u32) -> Option<Vec<(
     })
 }
 
-/// Adds multiples of sums to some numbers of a lane.
-struct Pass {
-    times: i32,
+/// How the numbers of a lane move.
+#[derive(Default)]
+struct Moves {
+    /// Whether the number is rounded with what is added to it, or that alone.
+    is_whole: bool,
     /// Number and row.
     uses: Vec<(u32, [u32; 1])>,
 }
 
-/// How the numbers of a lane move.
+/// What is above the line and below it, for fonts that do not say where glyphs go in text down.
 #[derive(Default)]
-struct Moves {
-    /// What they start from away from the default position, when that is something else.
-    away: Vec<i32>,
-    /// Bits dropped at the end.
-    shift: u32,
-    passes: Vec<Pass>,
+struct Line {
+    sides: [(i32, u32); 2],
+    gives_heights: bool,
+    /// Whether glyphs are put with the middle of their boxes at the middle of the line.
+    gives_origins: bool,
+}
+
+/// How far the outlines of some glyphs reach.
+#[derive(Default)]
+struct Reaches {
+    /// Glyph, the row that says where it starts, and where the rows of each of its sides end.
+    glyphs: Vec<(u32, u32, [u32; 4])>,
+    /// Those that are boxed by the nearest whole numbers rather than those around them.
+    near: Vec<u32>,
+    /// Rows. The least of a side is its end; those at the right and the top are negated.
+    ends: Vec<u32>,
 }
 
 /// A part of the space where other operations run.
@@ -96,14 +148,15 @@ struct Case {
 pub(super) struct Design {
     axes: Vec<Axis>,
     /// How positions along each axis are bent: from and to.
-    bends: Vec<Vec<(i32, i32)>>,
+    bends: Vec<Vec<(f32, f32)>>,
     /// One more than the row of what the other axes add to each, or zero.
     leans: Vec<u32>,
-    regions: Vec<Vec<Tent>>,
-    /// Rows summed to whole numbers, and to fractions.
-    blocks: [Vec<Block>; 2],
+    regions: Vec<Region>,
+    blocks: Vec<Block>,
     lanes: [Moves; LANES],
-    /// Number, and a row or zero for each of its sides.
+    line: Line,
+    reaches: Reaches,
+    /// Number, and for each of its sides one more than a row, or zero where the font names none.
     values: Vec<(u32, [u32; 4])>,
     points: Vec<(u32, [u32; 2])>,
     /// For substitution and positioning, the first case that holds counts.
@@ -120,13 +173,13 @@ pub(super) struct Value {
 
 impl Value {
     pub fn new(sides: [i32; 4]) -> Self {
-        Self::moved(sides, [0.0; 4])
+        Self::moved(sides, [None; 4])
     }
-    /// What is added counts even when it rounds to nothing.
-    fn moved(sides: [i32; 4], by: [f32; 4]) -> Self {
-        let says = |i: usize| sides[i] != 0 || by[i] != 0.0;
+    /// What is added counts even when it is nothing.
+    fn moved(sides: [i32; 4], by: [Option<f32>; 4]) -> Self {
+        let says = |i: usize| sides[i] != 0 || by[i].is_some();
         let placed = says(0) || says(1);
-        let side = |i: usize| sides[i].wrapping_add(round(by[i]));
+        let side = |i: usize| sides[i].wrapping_add(by[i].map_or(0, round));
         Self {
             sides: [side(0), side(1), side(2), side(3)],
             says: [placed || says(2), placed || says(3)],
@@ -141,64 +194,116 @@ pub(super) struct Numbers {
     pub lanes: [Vec<i32>; LANES],
     pub values: Vec<Value>,
     pub points: Vec<[f32; 2]>,
+    /// Boxes of glyphs as `[left, top, width, height]`, for fonts whose marks or vertical origins
+    /// are placed by them; for the latter alone the first and third are zero. Heights are negative.
+    pub boxes: Vec<[i32; 4]>,
 }
 
-/// To the nearest whole number, halves away from zero.
-pub(super) fn round(value: f32) -> i32 {
-    let half = if value < 0.0 { -0.5 } else { 0.5 };
-    (value as f64 + half) as i32
-}
+/// Stands for the box of a glyph that has none.
+pub(super) const NO_BOX: [i32; 4] = [i32::MIN; 4];
 
-fn scale(a: i32, b: i32, c: i32) -> i32 {
-    let [x, y, z] = [a, b, c].map(|v| v.unsigned_abs() as u64);
-    let size = match z {
-        0 => i32::MAX,
-        _ => ((x * y + z / 2) / z) as i32,
+/// The box in whole units around the least of each side, or nearest to them for `is_near`, of a
+/// glyph that starts at `start`. Those at the right and the top are negated. Without numbers
+/// across, only the height counts.
+pub fn spanned(start: f32, ends: [Option<f32>; 4], is_near: bool) -> [i32; 4] {
+    let [left, right, bottom, top] = ends;
+    let (Some(bottom), Some(top)) = (bottom, top.map(|v| -v)) else {
+        return [0; 4];
     };
-    if (a < 0) ^ (b < 0) ^ (c < 0) {
-        size.wrapping_neg()
-    } else {
-        size
+    let (left, right) = match (left, right) {
+        (Some(left), Some(right)) => (left - start, -right - start),
+        _ => (0.0, 1.0),
+    };
+    if left >= right || bottom >= top {
+        return [0; 4];
     }
+    let is_known = ends[0].is_some() as i32;
+    let [x, right, y, bottom] = match is_near {
+        true => [left, right, top, bottom].map(round),
+        false => {
+            let above = |value: f32| below(-value as f64).wrapping_neg();
+            [
+                below(left as f64),
+                above(right),
+                above(top),
+                below(bottom as f64),
+            ]
+        }
+    };
+    let width = right.wrapping_sub(x) * is_known;
+    [x * is_known, y, width, bottom.wrapping_sub(y)]
+}
+
+/// The whole number at or below another.
+fn below(value: f64) -> i32 {
+    let whole = value as i32;
+    whole.saturating_sub((whole as f64 > value) as i32)
+}
+
+/// To the nearest whole number, halves up.
+pub(super) fn round(value: f32) -> i32 {
+    below(value as f64 + 0.5)
+}
+
+fn wide(v: i32) -> f32 {
+    v as f32 / ONE as f32
 }
 
 impl Axis {
-    fn normalize(&self, value: i32) -> i32 {
-        let max = self.max.max(self.min);
-        let value = value.clamp(self.min, max);
-        if value == self.default {
-            return 0;
+    /// Between -1 and 1.
+    fn normalize(&self, value: f32) -> f32 {
+        let default = wide(self.default);
+        let (min, max) = (wide(self.min).min(default), wide(self.max).max(default));
+        let value = value.max(min).min(max);
+        if value == default {
+            0.0
+        } else if value < default {
+            (value - default) / (default - min)
+        } else {
+            (value - default) / (max - default)
         }
-        let end = if value < self.default { self.min } else { max };
-        let span = end.saturating_sub(self.default).saturating_abs();
-        scale(value.saturating_sub(self.default), ONE, span).clamp(-ONE, ONE)
     }
 }
 
 /// Follows the straight pieces between the places a font gives.
-fn bend(places: &[(i32, i32)], at: i32) -> i32 {
-    let is_here = |place: &(i32, i32)| place.0 == at;
-    if let Some(first) = places.iter().position(is_here) {
-        let here = &places[first..];
+fn bend(places: &[(f32, f32)], at: f32) -> f32 {
+    let shifted = |(from, to): (f32, f32)| at - from + to;
+    if let [] | [_] = places {
+        return places.first().map_or(at, |only| shifted(*only));
+    }
+    // Some fonts give the ends twice.
+    let mut inner = places;
+    if let [(-1.0, -1.0), rest @ ..] = inner {
+        if rest[0].0 == -1.0 {
+            inner = rest;
+        }
+    }
+    if let [rest @ .., (1.0, 1.0)] = inner {
+        if rest.last().is_some_and(|last| last.0 == 1.0) {
+            inner = rest;
+        }
+    }
+    let is_here = |place: &(f32, f32)| place.0 == at;
+    if let Some(first) = inner.iter().position(is_here) {
+        let here = &inner[first..];
         let here = &here[..here.iter().take_while(|p| is_here(p)).count()];
         let (a, b) = (here[0].1, here[here.len() - 1].1);
         return match here.len() {
             1 => a,
             3 => here[1].1,
-            _ if at < 0 => b,
-            _ if at > 0 => a,
+            _ if at < 0.0 => b,
+            _ if at > 0.0 => a,
             _ if a.abs() < b.abs() => a,
             _ => b,
         };
     }
-    let next = places.iter().position(|place| at < place.0);
-    let shifted = |(from, to): (i32, i32)| at.wrapping_sub(from).wrapping_add(to);
-    match next.unwrap_or(places.len()) {
-        0 => places.first().map_or(at, |first| shifted(*first)),
-        next if next == places.len() => shifted(places[next - 1]),
-        next => {
-            let (a, b) = (places[next - 1], places[next]);
-            a.1.wrapping_add(scale(b.1 - a.1, at - a.0, b.0 - a.0))
+    let next = inner.iter().position(|place| at < place.0);
+    match next {
+        Some(0) => shifted(inner[0]),
+        None => inner.last().map_or(at, |last| shifted(*last)),
+        Some(next) => {
+            let (a, b) = (inner[next - 1], inner[next]);
+            a.1 + (b.1 - a.1) * (at - a.0) / (b.0 - a.0)
         }
     }
 }
@@ -219,23 +324,25 @@ impl Design {
             return Some(design);
         }
         design.space(r, count)?;
-        for blocks in &mut design.blocks {
-            *blocks = (0..r.count())
-                .map(|_| Block::read(r, design.regions.len()))
-                .collect::<Option<_>>()?;
-        }
+        design.blocks = (0..r.count())
+            .map(|_| Block::read(r, design.regions.len()))
+            .collect::<Option<_>>()?;
         // The first row is nothing.
-        let [wholes, parts] = design.blocks.each_ref().map(|blocks| {
-            let rows = blocks.iter().map(|block| block.rows);
-            1 + rows.sum::<usize>() as u32
-        });
+        let rows = design.blocks.iter().map(|block| block.rows);
+        let rows = 1 + rows.sum::<usize>() as u32;
         for (moves, lane) in design.lanes.iter_mut().zip(&numbers.lanes) {
-            *moves = Moves::read(r, lane.len(), wholes)?;
+            *moves = Moves {
+                is_whole: r.num() != 0,
+                uses: uses(r, lane.len(), rows)?,
+            };
         }
-        design.values = uses(r, numbers.values.len(), parts)?;
-        design.points = uses(r, numbers.points.len(), parts)?;
+        design.line(r, rows)?;
+        design.reaches = Reaches::read(r, &numbers.boxes, rows)?;
+        design.values = uses(r, numbers.values.len(), rows + 1)?;
+        design.points = uses(r, numbers.points.len(), rows)?;
         design.cases = [0; 2].map(|_| (0..r.count()).map(|_| Case::read(r)).collect());
-        let is_sound = design.leans.iter().all(|row| *row <= parts);
+        let is_sound = design.leans.iter().all(|row| *row <= rows)
+            && (!design.line.gives_origins || numbers.boxes.len() == numbers.lanes[ORIGINS].len());
         (is_sound && !r.short).then_some(design)
     }
 
@@ -251,7 +358,7 @@ impl Design {
             .collect();
         for _ in 0..count {
             let n = r.count();
-            let wide = |place: u32| (place as i16 as i32) << 2;
+            let wide = |place: u32| place as i16 as f32 / 16384.0;
             let from = r.deltas(n).into_iter().map(wide);
             self.bends
                 .push(from.zip(r.deltas(n).into_iter().map(wide)).collect());
@@ -259,7 +366,7 @@ impl Design {
         self.leans = r.all(count);
         let n = r.count();
         let lengths = r.all(n);
-        let add = |sum: u32, n: &u32| sum.checked_add(*n);
+        let add = |sum: u32, n: &u32| sum.checked_add(*n >> 1);
         let all = lengths.iter().try_fold(0, add)? as usize;
         if all > r.bytes.len() {
             return None;
@@ -274,9 +381,26 @@ impl Design {
         });
         self.regions = lengths
             .iter()
-            .map(|n| tents.by_ref().take(*n as usize).collect())
+            .map(|n| Region {
+                is_fine: n & 1 != 0,
+                tents: tents.by_ref().take(*n as usize >> 1).collect(),
+            })
             .collect();
         Some(())
+    }
+
+    fn line(&mut self, r: &mut Reader, rows: u32) -> Option<()> {
+        let gives = r.num();
+        self.line = Line {
+            gives_heights: gives & 1 != 0,
+            gives_origins: gives & 2 != 0,
+            sides: [0; 2].map(|_| (r.signed(), r.num())),
+        };
+        self.line
+            .sides
+            .iter()
+            .all(|side| side.1 < rows)
+            .then_some(())
     }
 
     /// For substitution and positioning, one more than the first case that holds, or zero.
@@ -287,72 +411,68 @@ impl Design {
         })
     }
 
-    /// How far each region reaches at a position.
-    fn reach(&self, position: &[i16], to: &mut Vec<(i32, f32)>) {
-        to.clear();
-        to.extend(self.regions.iter().map(|tents| {
-            let mut reach = (ONE, 1.0f32);
-            for tent in tents {
-                let at = position.get(tent.axis).map_or(0, |at| *at as i32);
-                if at == tent.peak {
-                    continue;
-                }
-                if at == 0 || at <= tent.start || at >= tent.end {
-                    return (0, 0.0);
-                }
-                let (part, whole) = if at < tent.peak {
-                    (at - tent.start, tent.peak - tent.start)
-                } else {
-                    (tent.end - at, tent.end - tent.peak)
-                };
-                let real = |v: i32| v as f32 / 16384.0;
-                reach = (
-                    scale(reach.0, part << 2, whole << 2),
-                    reach.1 * real(part) / real(whole),
-                );
-            }
-            reach
-        }));
-    }
-
-    fn wholes(&self, reach: &[(i32, f32)], to: &mut Vec<i32>) {
-        let add = |sum: i64, by: i32, reach: (i32, f32)| {
-            sum.wrapping_add((by as i64).wrapping_mul(reach.0 as i64))
-        };
-        let finish = |sum: i64| (sum.wrapping_add(ONE as i64 / 2) >> 16) as i32;
-        sums(&self.blocks[0], reach, to, add, finish);
-    }
-
-    fn parts<T: Default>(&self, reach: &[(i32, f32)], to: &mut Vec<T>, finish: impl Fn(f64) -> T) {
-        let add = |sum: f64, by: i32, reach: (i32, f32)| sum + by as f64 * reach.1 as f64;
-        sums(&self.blocks[1], reach, to, add, finish);
-    }
-}
-
-/// Sums every row over the regions that reach the position, in the order the font lists them.
-fn sums<S: Copy + Default, T: Default>(
-    blocks: &[Block],
-    reach: &[(i32, f32)],
-    to: &mut Vec<T>,
-    add: impl Fn(S, i32, (i32, f32)) -> S,
-    finish: impl Fn(S) -> T,
-) {
-    to.clear();
-    to.push(T::default());
-    let mut sums = Vec::new();
-    for block in blocks {
-        sums.clear();
-        sums.resize(block.rows, S::default());
-        for (i, region) in block.regions.iter().enumerate() {
-            let reach = reach[*region as usize];
-            if reach != (0, 0.0) {
-                let differences = &block.differences[i * block.rows..][..block.rows];
-                for (sum, difference) in sums.iter_mut().zip(differences) {
-                    *sum = add(*sum, *difference, reach);
+    /// Every row summed over the regions that reach a position, in the order the font lists them.
+    fn sums(&self, position: &[i16]) -> Vec<f32> {
+        let reach = self.regions.iter().map(|region| region.reach(position));
+        let reach: Vec<f32> = reach.collect();
+        let rows = self.blocks.iter().map(|block| block.rows);
+        let mut all = vec![0.0; 1 + rows.sum::<usize>()];
+        let mut left = &mut all[1..];
+        for block in &self.blocks {
+            let (sums, rest) = core::mem::take(&mut left).split_at_mut(block.rows);
+            left = rest;
+            let differences = block.differences.chunks_exact(block.rows.max(1));
+            for (region, differences) in block.regions.iter().zip(differences) {
+                let reach = reach[*region as usize];
+                if reach != 0.0 {
+                    for (sum, difference) in sums.iter_mut().zip(differences) {
+                        *sum += reach * difference;
+                    }
                 }
             }
         }
-        to.extend(sums.iter().map(|sum| finish(*sum)));
+        all
+    }
+}
+
+impl Reaches {
+    fn read(r: &mut Reader, boxes: &[[i32; 4]], rows: u32) -> Option<Self> {
+        let n = r.count();
+        let which = r.ascending(n);
+        let starts = r.deltas(n);
+        let counts = [0; 4].map(|_| r.all(n));
+        let all = r.count();
+        let mut end = 0u32;
+        let mut glyphs = Vec::with_capacity(n);
+        for (i, glyph) in which.into_iter().enumerate() {
+            let mut ends = [0; 4];
+            for (to, counts) in ends.iter_mut().zip(&counts) {
+                end = end.checked_add(counts[i])?;
+                *to = end;
+            }
+            glyphs.push((glyph, starts[i], ends));
+        }
+        let ends = r.deltas(all);
+        let near = r.count();
+        let near = r.ascending(near);
+        let is_sound = end as usize == all
+            && glyphs.iter().all(|g| (g.0 as usize) < boxes.len())
+            && ends.iter().chain(&starts).all(|row| *row < rows);
+        is_sound.then_some(Self { glyphs, near, ends })
+    }
+
+    fn apply(&self, sums: &[f32], boxes: &mut [[i32; 4]]) {
+        let mut start = 0;
+        for (glyph, first, ends) in &self.glyphs {
+            let least = ends.map(|end| {
+                let side = &self.ends[start..end as usize];
+                start = end as usize;
+                let at = side.iter().map(|row| sums[*row as usize]);
+                at.reduce(f32::min)
+            });
+            let is_near = self.near.binary_search(glyph).is_ok();
+            boxes[*glyph as usize] = spanned(sums[*first as usize], least, is_near);
+        }
     }
 }
 
@@ -362,30 +482,28 @@ impl Program {
         &self.design.axes
     }
 
-    /// The position that settings of axes in 16.16 ask for, in the order of `axes` and as 2.14.
-    /// The last setting of an axis counts, and an axis without one stays at its default.
-    pub fn normalize(&self, settings: &[(u32, i32)]) -> Vec<i16> {
+    /// The position that settings of axes ask for, in the order of `axes` and as 2.14. The last
+    /// setting of an axis counts, and an axis without one stays at its default.
+    pub fn normalize(&self, settings: &[(u32, f32)]) -> Vec<i16> {
         let design = &self.design;
         let place = |(axis, places): (&Axis, &Vec<_>)| {
             let setting = settings.iter().rev().find(|s| s.0 == axis.tag);
-            bend(places, setting.map_or(0, |s| axis.normalize(s.1)))
+            let place = round(setting.map_or(0.0, |s| axis.normalize(s.1)) * ONE as f32);
+            round(bend(places, wide(place)) * ONE as f32)
         };
         let places = design.axes.iter().zip(&design.bends).map(place);
         let mut places: Vec<i32> = places.collect();
-        let short = |places: &[i32]| places.iter().map(|p| to_short(*p)).collect::<Vec<_>>();
         if design.leans.iter().any(|row| *row != 0) {
-            let (mut reach, mut sums) = (Vec::new(), Vec::new());
-            design.reach(&short(&places), &mut reach);
-            design.parts(&reach, &mut sums, |sum| sum);
+            let rough = |place: &i32| round(*place as f32 / 4.0) as i16;
+            let sums = design.sums(&places.iter().map(rough).collect::<Vec<_>>());
             for (row, place) in design.leans.iter().zip(&mut places) {
                 if let Some(row) = row.checked_sub(1) {
-                    let by = sums[row as usize] * 4.0;
-                    let by = (by + if by >= 0.0 { 0.5 } else { -0.5 }) as i32;
+                    let by = round(sums[row as usize] * 4.0);
                     *place = place.wrapping_add(by).clamp(-ONE, ONE);
                 }
             }
         }
-        short(&places)
+        places.into_iter().map(to_short).collect()
     }
 
     /// Where the font is, 2.14 along each axis; empty at the default position. Whatever else
@@ -404,17 +522,15 @@ impl Program {
         let is_default = position.iter().all(|at| *at == 0);
         self.position.clear();
         self.cases = design.cases_at(position);
-        let mut reach = Vec::new();
-        if is_default {
-            reach.resize(design.regions.len(), (0, 0.0));
-        } else {
+        if !is_default {
             self.position.extend(position);
             self.position.resize(axes, 0);
-            design.reach(position, &mut reach);
         }
-        let (mut whole, mut part) = (Vec::new(), Vec::new());
-        design.wholes(&reach, &mut whole);
-        design.parts(&reach, &mut part, |sum| sum as f32);
+        let sums = design.sums(&self.position);
+        let sums = Sums {
+            all: &sums,
+            is_default,
+        };
         let lanes = [
             &mut self.advances,
             &mut self.heights,
@@ -423,60 +539,87 @@ impl Program {
             &mut self.carets,
         ];
         for ((lane, moves), base) in lanes.into_iter().zip(&design.lanes).zip(&base.lanes) {
-            moves.apply(&whole, is_default, base, lane);
+            moves.apply(&sums, base, lane);
+        }
+        // Nothing advances backwards, and fonts that would have it so stand still.
+        for lane in [&mut self.advances, &mut self.heights] {
+            lane.iter_mut()
+                .for_each(|number| *number = (*number).max(0));
         }
         for (value, rows) in &design.values {
             let value = *value as usize;
-            let by = rows.map(|row| part[row as usize]);
+            let by = rows.map(|row| sums.named(row));
             self.values[value] = Value::moved(base.values[value].sides, by);
         }
         for (point, rows) in &design.points {
             let point = *point as usize;
-            let [by_x, by_y] = rows.map(|row| part[row as usize]);
             let [x, y] = base.points[point];
-            self.points[point] = [x + by_x, y + by_y];
+            let by = rows.map(|row| sums.of(row));
+            self.points[point] = [x + by[0], y + by[1]];
+        }
+        if is_default {
+            self.boxes.copy_from_slice(&base.boxes);
+        } else {
+            design.reaches.apply(sums.all, &mut self.boxes);
+        }
+        self.center(design, &sums);
+    }
+
+    /// Puts glyphs of a font without vertical metrics on the line.
+    fn center(&mut self, design: &Design, sums: &Sums) {
+        let line = &design.line;
+        let [above, below] = line.sides.map(|(side, row)| {
+            let side = round(side as f32 + sums.of(row));
+            side.wrapping_abs()
+        });
+        let line_height = above.wrapping_add(below);
+        if line.gives_heights {
+            self.heights.fill(line_height);
+        }
+        if line.gives_origins {
+            for (origin, shape) in self.origins.iter_mut().zip(&self.boxes) {
+                *origin = match *shape {
+                    NO_BOX => above,
+                    [_, top, _, height] => top.wrapping_add(line_height.wrapping_add(height) >> 1),
+                };
+            }
         }
     }
 }
 
-impl Moves {
-    fn read(r: &mut Reader, count: usize, rows: u32) -> Option<Self> {
-        let away = if r.num() != 0 {
-            lane(r.deltas(count))
+/// What rows come to at a position.
+struct Sums<'a> {
+    all: &'a [f32],
+    is_default: bool,
+}
+
+impl Sums<'_> {
+    fn of(&self, row: u32) -> f32 {
+        if self.is_default {
+            0.0
         } else {
-            Vec::new()
-        };
-        let shift = r.num();
-        let passes = r.count();
-        let pass = |_| {
-            Some(Pass {
-                times: r.signed(),
-                uses: uses(r, count, rows)?,
-            })
-        };
-        let moves = Self {
-            away,
-            shift,
-            passes: (0..passes).map(pass).collect::<Option<_>>()?,
-        };
-        (shift < 32).then_some(moves)
+            self.all[row as usize]
+        }
     }
 
-    /// Writes a lane anew from the sums of rows.
-    fn apply(&self, whole: &[i32], is_default: bool, base: &[i32], lane: &mut [i32]) {
-        if self.passes.is_empty() && self.away.is_empty() {
-            return;
-        }
-        let is_away = !is_default && !self.away.is_empty();
-        lane.copy_from_slice(if is_away { &self.away } else { base });
-        for pass in &self.passes {
-            for (number, [row]) in &pass.uses {
-                let number = &mut lane[*number as usize];
-                *number = number.wrapping_add(pass.times.wrapping_mul(whole[*row as usize]));
-            }
-        }
-        if is_away {
-            lane.iter_mut().for_each(|number| *number >>= self.shift);
+    /// Of one more than a row, or zero for none.
+    fn named(&self, row: u32) -> Option<f32> {
+        let row = row.checked_sub(1).filter(|_| !self.is_default)?;
+        Some(self.all[row as usize])
+    }
+}
+
+impl Moves {
+    /// Writes a lane anew.
+    fn apply(&self, sums: &Sums, base: &[i32], lane: &mut [i32]) {
+        for (number, [row]) in &self.uses {
+            let number = *number as usize;
+            let (from, by) = (base[number], sums.of(*row));
+            lane[number] = if self.is_whole {
+                round(from as f32 + by)
+            } else {
+                from.wrapping_add(round(by))
+            };
         }
     }
 }
