@@ -295,9 +295,11 @@ fn run(
     let compiled = (!words.is_empty()).then(|| vm::Font::new(&words).unwrap());
     let reference_data = harfrust::ShaperData::new(&font);
     let reference = reference_data.shaper(&font).build();
+    // Either a program for every script or, when asked, the one that ships.
+    let every_script = env::var_os("GLYPH_VM_SHIPPED").is_none();
     let own = match moved {
         Some(_) => None,
-        None => Some(load_program(&font)?),
+        None => Some(load_with(&font, every_script)?),
     };
     let program = moved.or(own.as_ref()).ok_or("no program")?;
     let inventory = Inventory::new(&font);

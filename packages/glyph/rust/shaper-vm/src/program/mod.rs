@@ -20,7 +20,7 @@ mod marks;
 mod passes;
 mod plan;
 pub(crate) mod record;
-mod script;
+pub(crate) mod script;
 mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;

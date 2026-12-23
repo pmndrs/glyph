@@ -330,9 +330,8 @@ pub(crate) fn safe_places(r: &Request, glyphs: &[Glyph]) -> Vec<u32> {
 /// - `actual` is there exactly what HarfBuzz gives for the stretch alone, places and clusters too,
 /// - `whole` has fewer dotted circles there, or is what HarfBuzz gives when told to insert none, for
 ///   fonts that join a circle with what follows, and
-/// - the run is at least 16 characters long up to the end of the stretch, as the number needs to wrap,
-///   or from its start on where HarfBuzz turns the run around first: up, and to the left where the
-///   script runs to the right.
+/// - the run is at least 16 characters long up to the end of the stretch, or from its start on, as
+///   the number needs to wrap.
 ///
 /// So nothing passes that HarfBuzz does not give itself. The flags of the result are HarfBuzz's own
 /// everywhere, in a mended stretch those for the stretch alone. The number is that of such stretches.
@@ -380,12 +379,13 @@ pub fn unwrapped(
             shape(&one).first().map(|g| g.id)
         });
         let count = |glyphs: &[Glyph]| glyphs.iter().filter(|g| Some(g.id) == circle).count();
+        // HarfBuzz reads text that runs against its script from the end.
         let before = r.item.start..ends[1] as usize;
         let after = ends[0] as usize..r.item.end;
-        let is_long = |side: std::ops::Range<usize>| {
-            char::decode_utf16(r.text[side].iter().copied()).count() >= 16
-        };
-        let is_long = r.direction != BTT && is_long(before) || is_back && is_long(after);
+        let is_long = [before, after].into_iter().any(|range| {
+            let units = r.text[range].iter().copied();
+            char::decode_utf16(units).count() >= 16
+        });
         if !drawn(&with, &is) || !is_long {
             return None;
         }

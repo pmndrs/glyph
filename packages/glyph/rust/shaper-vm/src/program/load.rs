@@ -99,6 +99,81 @@ impl<'a> Reader<'a> {
         self.column(n, shape, &mut column);
         column
     }
+    /// Appends the tables of an operation, written as `LAYOUTS` says, and checks them against how
+    /// many glyphs, sets and values there are.
+    fn tables(
+        &mut self,
+        layout: &[u8],
+        limits: [u32; 3],
+        may_delete: bool,
+        code: &mut Vec<u32>,
+        all: &mut Vec<[i32; 2]>,
+    ) -> Option<()> {
+        // The column's length, where the last one starts, and where the table does.
+        let (mut n, mut last, mut head) = (0, code.len(), None);
+        for (i, what) in layout.iter().enumerate() {
+            let from = code.len();
+            let mut limit = None;
+            match what {
+                b'N' | b'M' => {
+                    let count = self.count();
+                    n = if *what == b'N' { count } else { n + count };
+                    code.push(count as u32);
+                }
+                b'w' => code.push(self.num()),
+                b'=' => self.column(n, Shape::Plain, code),
+                b'+' => self.column(n, Shape::Ascending, code),
+                b'~' => self.column(n, Shape::Deltas, code),
+                b'E' => {
+                    self.column(n, Shape::Ascending, code);
+                    n = code[from..].last().map_or(0, |end| *end as usize);
+                }
+                b'p' => code.extend(pairs(self, n, all)),
+                b'P' => points(self, n, all, code),
+                b'Q' => {
+                    self.column(n, Shape::Plain, code);
+                    let classes = code[head? + 2] as usize;
+                    n = 0;
+                    for parts in &mut code[from..] {
+                        n += (parts.saturating_sub(1) as usize).checked_mul(classes)?;
+                        if *parts > 255 || n >= 1 << 24 {
+                            return None;
+                        }
+                        *parts |= (n as u32) << 8;
+                    }
+                }
+                b'{' => {
+                    head = Some(from);
+                    code.push(0);
+                }
+                b'a' => n = code[head? + 1] as usize,
+                b'b' => n = code[head? + 3] as usize,
+                b'*' => {
+                    let count = self.count();
+                    code.push(count as u32);
+                    for _ in 0..count {
+                        self.tables(&layout[i + 1..], limits, may_delete, code, all)?;
+                    }
+                    break;
+                }
+                b'g' => limit = Some(limits[0]),
+                b's' => limit = Some(limits[1]),
+                _ => limit = Some(limits[2]),
+            }
+            if self.short {
+                return None;
+            }
+            if let Some(limit) = limit {
+                let is_known = |v: &u32| *v < limit || may_delete && *v == GONE;
+                self.check(code[last..].iter().all(is_known));
+            }
+            last = from;
+        }
+        if let Some(head) = head {
+            code[head] = (code.len() - head) as u32;
+        }
+        Some(())
+    }
     pub fn all(&mut self, n: usize) -> Vec<u32> {
         self.read(n, Shape::Plain)
     }
@@ -324,8 +399,8 @@ pub struct Shared {
     pub(super) automata: Vec<Automaton>,
     /// What steps look up.
     pub(super) tables: Vec<Vec<(u32, u32)>>,
-    /// Where steps start in the code.
-    pub(super) steps: Vec<usize>,
+    /// The words of each step, and the numbers in them.
+    pub(super) steps: Vec<(Vec<u64>, Vec<i32>)>,
     /// Selector, character, glyph.
     sequences: Vec<[u32; 3]>,
     /// A row of bits over classes for each set.
@@ -722,40 +797,13 @@ impl Shared {
                 starts: self.starts.len(),
             };
             let code = &mut self.code;
+            let layout = *LAYOUTS.get(kind as usize)?;
             match kind {
-                SINGLE => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    let to = code.len();
-                    r.column(n, Shape::Deltas, code);
+                _ if !layout.is_empty() => {
                     // Passes delete glyphs too.
-                    let is_pass = number >= self.rules;
-                    let is = |glyph: &u32| are_glyphs(&[*glyph]) || is_pass && *glyph == GONE;
-                    r.check(code[to..].iter().all(is));
-                }
-                ALTERNATE | MULTIPLE => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    // Where the glyphs of each end, counted from the first of all.
-                    r.column(n, Shape::Ascending, code);
-                    let all = if n == 0 {
-                        0
-                    } else {
-                        code[code.len() - 1] as usize
-                    };
-                    let to = code.len();
-                    r.column(all, Shape::Deltas, code);
-                    r.check(are_glyphs(&code[to..]));
-                }
-                POSITION => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    let from = code.len();
-                    r.column(n, Shape::Plain, code);
-                    r.check(code[from..].iter().all(|value| *value < values));
+                    let may_delete = number >= self.rules;
+                    let limits = [glyphs as u32, sets, values];
+                    r.tables(layout, limits, may_delete, code, &mut self.base.points)?;
                 }
                 PAIR | PAIR_BOTH | KERN => {
                     if kind == KERN {
@@ -779,6 +827,7 @@ impl Shared {
                     let count = r.count();
                     let table = code.len();
                     code.resize(table + count, 0);
+                    op.starts = code.len();
                     for set in 0..count {
                         code[table + set] = code.len() as u32;
                         let kind = r.num();
@@ -811,84 +860,9 @@ impl Shared {
                         }
                     }
                 }
-                REVERSE => {
-                    let rules = r.count();
-                    code.push(rules as u32);
-                    for _ in 0..rules {
-                        // `size backs aheads`, sets, then glyphs and what they become.
-                        let head = code.len();
-                        code.push(0);
-                        let around = [0; 2].map(|_| r.count());
-                        code.extend(around.map(|n| n as u32));
-                        r.column(around.iter().sum(), Shape::Plain, code);
-                        r.check(are_sets(&code[head + 3..]));
-                        let n = r.count();
-                        code.push(n as u32);
-                        r.column(n, Shape::Ascending, code);
-                        let to = code.len();
-                        r.column(n, Shape::Deltas, code);
-                        r.check(are_glyphs(&code[to..]));
-                        code[head] = (code.len() - head) as u32;
-                    }
-                }
-                CURSIVE => {
-                    // Which end stays on the line, then tables of `glyphs`, entries and exits.
-                    code.push(r.num());
-                    let tables = r.count();
-                    code.push(tables as u32);
-                    for _ in 0..tables {
-                        let n = r.count();
-                        code.push(n as u32);
-                        r.column(n, Shape::Ascending, code);
-                        points(r, n, &mut self.base.points, code);
-                        points(r, n, &mut self.base.points, code);
-                    }
-                }
-                MACHINE => code.push(r.num()),
-                _ => {
-                    // The set a mark is looked for past.
-                    let past = if kind == MARK_MARK { r.num() } else { 0 };
-                    r.check(past < sets);
-                    code.push(past);
-                    let tables = r.count();
-                    code.push(tables as u32);
-                    for _ in 0..tables {
-                        // `size marks classes bases`, then columns.
-                        let head = code.len();
-                        code.resize(head + 4, 0);
-                        let marks = r.count();
-                        r.column(marks, Shape::Ascending, code);
-                        let classes = r.num() as usize;
-                        r.column(marks, Shape::Plain, code);
-                        code.extend(pairs(r, marks, &mut self.base.points));
-                        let bases = r.count();
-                        r.column(bases, Shape::Ascending, code);
-                        // One more than the parts of each base, and above it where the points of
-                        // its last part end.
-                        let first = code.len();
-                        if kind == MARK_LIGATURE {
-                            r.column(bases, Shape::Plain, code);
-                        } else {
-                            code.resize(first + bases, 2);
-                        }
-                        let mut end = 0;
-                        for parts in &mut code[first..] {
-                            let points = (parts.saturating_sub(1) as usize).checked_mul(classes)?;
-                            end += points;
-                            if *parts > 255 || end >= 1 << 24 {
-                                return None;
-                            }
-                            *parts |= (end as u32) << 8;
-                        }
-                        points(r, end, &mut self.base.points, code);
-                        code[head] = (code.len() - head) as u32;
-                        code[head + 1] = marks as u32;
-                        code[head + 2] = classes as u32;
-                        code[head + 3] = bases as u32;
-                    }
-                }
+                _ => return None,
             }
-            if !matches!(kind, PAIR | PAIR_BOTH | KERN) {
+            if !matches!(kind, PAIR | PAIR_BOTH | KERN | MATCH) {
                 op.starts = 0;
             }
             self.ops.push(op);
@@ -908,6 +882,7 @@ impl Shared {
             if op.kind != MATCH {
                 continue;
             }
+            let sets = op.at..op.starts;
             op.starts = self.starts.len();
             self.starts
                 .resize(op.starts + r.table(self.kinds, self.classes)?, 0);
@@ -923,7 +898,6 @@ impl Shared {
                 }
             }
             // Lists follow a table of their places, each a count and the places of its sets.
-            let sets = op.at;
             op.at = self.code.len();
             let lists = r.count();
             r.check(lists_named <= lists);
@@ -933,7 +907,7 @@ impl Shared {
                 let n = r.count();
                 self.code.push(n as u32);
                 for set in r.ascending(n) {
-                    let set = self.code[sets..op.at].get(set as usize)?;
+                    let set = self.code[sets.clone()].get(set as usize)?;
                     self.code.push(*set);
                 }
             }
@@ -1140,9 +1114,7 @@ impl Shared {
             self.tables.push(keys.into_iter().zip(r.all(n)).collect());
         }
         for _ in 0..r.count() {
-            let n = r.count();
-            let code = r.all(n);
-            self.link(code)?;
+            self.link(r)?;
         }
         for _ in 0..r.count() {
             let [way, asks] = [0; 2].map(|_| r.num());
@@ -1166,57 +1138,84 @@ impl Shared {
         Some(())
     }
 
-    /// Checks the instructions of a step, and has them name features by their places in the font.
-    fn link(&mut self, mut code: Vec<u32>) -> Option<()> {
-        let mut starts = vec![false; code.len()];
-        let mut jumps = Vec::new();
-        let mut at = 0;
-        let mut last = JUMP;
-        while at < code.len() {
-            starts[at] = true;
-            last = code[at];
-            let shape = SHAPES.get(last as usize)?;
-            at += 1;
-            for kind in *shape {
-                let word = *code.get(at)?;
-                let mut names = 0..0;
-                let is_right = match kind {
-                    b'r' => (word as usize) < REGISTERS,
-                    b'v' => word & 1 != 0 || (word as usize >> 1) < REGISTERS,
-                    b'f' => word < FIELDS,
-                    b't' => word < TESTS,
-                    b'o' => (ADD..=WITHOUT).contains(&word),
-                    b'a' => (word as usize) < self.automata.len(),
-                    b'l' => (word as usize) < self.tables.len(),
-                    b'n' => {
-                        names = at..at + 1;
-                        true
-                    }
-                    b's' => {
-                        names = at + 1..(at + 1).checked_add(word as usize)?;
-                        true
-                    }
+    /// Reads the instructions of a step, checks them and puts each in a word: the instruction in the
+    /// lowest byte, then a byte for each operand. Features and places to go have the upper 16 bits.
+    /// A value is a place among the registers and, after them, the step's numbers.
+    ///
+    /// A register is told by how many others were named since it was, and a place to go by how many
+    /// instructions on it is. Features are then named by their places in the font.
+    fn link(&mut self, r: &mut Reader) -> Option<()> {
+        let mut recent: [u32; REGISTERS] = core::array::from_fn(|i| i as u32);
+        let mut register = |since: u32| {
+            let since = since as usize;
+            let register = *recent.get(since)?;
+            recent.copy_within(..since, 1);
+            recent[0] = register;
+            Some(register)
+        };
+        let slot = |name| {
+            let slot = self.features.binary_search(&name);
+            slot.map_or(0, |slot| slot as u32 + 1)
+        };
+        let mut numbers: Vec<i32> = Vec::new();
+        let mut number = |n: i32| {
+            let at = numbers.iter().position(|old| *old == n);
+            let at = at.unwrap_or_else(|| {
+                numbers.push(n);
+                numbers.len() - 1
+            });
+            (REGISTERS + at) as u32
+        };
+        let (mut code, mut starts, mut jumps) = (Vec::new(), Vec::new(), Vec::new());
+        let mut last = LOAD;
+        for _ in 0..r.count() {
+            starts.push(code.len());
+            last = r.num();
+            let (at, mut word, mut shift) = (code.len(), last as u64, 8);
+            code.push(0);
+            for kind in *SHAPES.get(last as usize)? {
+                let given = r.num();
+                let signed = (given >> 1) as i32 ^ -((given & 1) as i32);
+                let operand = match kind {
+                    b'r' => register(given)?,
+                    b'v' if given & 1 == 0 => register(given >> 1)?,
+                    b'v' => number((given >> 2) as i32 ^ -((given >> 1 & 1) as i32)),
+                    b'i' => number(given as i32),
+                    b'n' => slot(given),
                     b'g' => {
-                        jumps.push(word as usize);
-                        true
+                        jumps.push(at);
+                        (starts.len() as i32).wrapping_add(signed) as u32
                     }
-                    _ => true,
+                    b'f' if given >= FIELDS => return None,
+                    b't' if given >= TESTS => return None,
+                    b'a' if given as usize >= self.automata.len() => return None,
+                    b'l' if given as usize >= self.tables.len() => return None,
+                    b'o' if !(ADD..=WITHOUT).contains(&given) => return None,
+                    _ => given,
                 };
-                if !is_right {
-                    return None;
+                if matches!(kind, b'n' | b'g') {
+                    word |= (u16::try_from(operand).ok()? as u64) << 48;
+                } else {
+                    word |= (u8::try_from(operand).ok()? as u64) << shift;
+                    shift += 8;
                 }
-                at = names.end.max(at + 1);
-                for name in code.get_mut(names)? {
-                    let slot = self.features.binary_search(name);
-                    *name = slot.map_or(0, |slot| slot as u32 + 1);
+                if *kind == b's' {
+                    for _ in 0..given {
+                        code.push(slot(r.num()) as u64);
+                    }
                 }
             }
+            code[at] = word;
         }
-        if last != END || !jumps.iter().all(|to| starts.get(*to) == Some(&true)) {
+        // Nothing goes on after these.
+        if r.short || !matches!(last, END | JUMP) {
             return None;
         }
-        self.steps.push(self.code.len());
-        self.code.append(&mut code);
+        for at in jumps {
+            let to = *starts.get((code[at] >> 48) as usize)?;
+            code[at] = code[at] << 16 >> 16 | (u16::try_from(to).ok()? as u64) << 48;
+        }
+        self.steps.push((code, numbers));
         Some(())
     }
 

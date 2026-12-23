@@ -4,6 +4,7 @@
 use super::scripts;
 use super::tag;
 use crate::program::unicode::Unicode;
+use crate::vm::unicode::{CharExt, GeneralCategory};
 use std::collections::BTreeSet;
 
 /// The scripts of characters, from Unicode 18 as HarfBuzz 15.2.0 has it: how many names there are
@@ -83,6 +84,38 @@ pub struct Own {
     names: Option<BTreeSet<[u8; 4]>>,
     /// Runs of the scripts' own characters, common ones and those they borrow.
     characters: Vec<(u32, u32)>,
+    /// Characters the font has, none for all there are.
+    mapped: Option<BTreeSet<u32>>,
+}
+
+/// Spaces, hyphens and a circle that others stand in for.
+const REPLACED: &[(u32, u32)] = &[
+    (0x20, 0x20),
+    (0xA0, 0xA0),
+    (0x2000, 0x200A),
+    (0x2010, 0x2011),
+    (0x202F, 0x202F),
+    (0x205F, 0x205F),
+    (0x25CC, 0x25CC),
+    (0x3000, 0x3000),
+];
+
+/// Whether a character shows that a font is for its script. Digits and punctuation are often there
+/// to go with letters of another.
+fn is_telling(c: u32) -> bool {
+    use GeneralCategory as Of;
+    let of = c.general_category();
+    of != Of::DECIMAL_NUMBER
+        && ![
+            Of::CONNECT_PUNCTUATION,
+            Of::DASH_PUNCTUATION,
+            Of::OPEN_PUNCTUATION,
+            Of::CLOSE_PUNCTUATION,
+            Of::INITIAL_PUNCTUATION,
+            Of::FINAL_PUNCTUATION,
+            Of::OTHER_PUNCTUATION,
+        ]
+        .contains(&of)
 }
 
 impl Own {
@@ -90,6 +123,7 @@ impl Own {
         Self {
             names: None,
             characters: vec![(0, 0x10FFFF)],
+            mapped: None,
         }
     }
 
@@ -101,13 +135,16 @@ impl Own {
         Self {
             names: Some(BTreeSet::new()),
             characters: Vec::new(),
+            mapped: None,
         }
     }
 
     /// The scripts whose characters a font has, and those it lists under a tag.
     pub fn of(mapped: impl Iterator<Item = u32>, listed: &BTreeSet<u32>) -> Self {
         let runs = runs();
-        let mut names: BTreeSet<_> = mapped
+        let mapped: BTreeSet<u32> = mapped.collect();
+        let telling = mapped.iter().copied().filter(|c| is_telling(*c));
+        let mut names: BTreeSet<_> = telling
             .filter_map(|c| {
                 let run = runs[..runs.partition_point(|run| run.0 <= c)].last()?;
                 (c <= run.1).then_some(run.2)
@@ -123,7 +160,24 @@ impl Own {
         if names.contains(b"Mymr") {
             names.insert(*b"Qaag");
         }
-        Self::named(names)
+        Self {
+            mapped: Some(mapped),
+            ..Self::named(names)
+        }
+    }
+
+    /// Whether the font has a character, or parts of it, or it needs no glyph of its own.
+    pub(super) fn shows(&self, unicode: &Unicode, c: u32) -> bool {
+        let Some(mapped) = &self.mapped else {
+            return true;
+        };
+        let is_replaced = |run: &(u32, u32)| (run.0..=run.1).contains(&c);
+        mapped.contains(&c)
+            || c.is_default_ignorable()
+            || REPLACED.iter().any(is_replaced)
+            || unicode.split(c).is_some_and(|(first, second)| {
+                self.shows(unicode, first) && (second == 0 || self.shows(unicode, second))
+            })
     }
 
     /// Text of the scripts with these names alone.
@@ -148,12 +202,18 @@ impl Own {
         Self {
             names: Some(names),
             characters,
+            mapped: None,
         }
     }
 
     pub fn has(&self, name: &[u8; 4]) -> bool {
         let names = self.names.as_ref();
         names.is_none_or(|names| names.contains(name))
+    }
+
+    /// Whether text of its scripts, for this font, has a character.
+    pub fn is_for(&self, c: u32) -> bool {
+        self.writes(c) && self.shows(&Unicode::new(), c)
     }
 
     pub fn writes(&self, c: u32) -> bool {

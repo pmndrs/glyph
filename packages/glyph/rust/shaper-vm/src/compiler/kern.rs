@@ -6,6 +6,7 @@ use crate::format::*;
 use read_fonts::tables::aat::StateTable;
 use read_fonts::tables::kern::{Kern, SubtableKind};
 use read_fonts::types::{GlyphId, GlyphId16};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `n subtable d…`. Where the font `deletes` glyphs, some can be left when it kerns.
@@ -51,7 +52,24 @@ pub(super) fn write(
                     let seconds = rows.entry(pair.left.get().to_u16()).or_default();
                     seconds.insert(pair.right.get().to_u16());
                 }
-                pairs(out, head, &rows, |l, r| t.kerning(l, r))?
+                // A pair can be there more than once, and lists can be out of order. Which one
+                // counts, or none, is up to where the search goes.
+                let search = |left: GlyphId, right: GlyphId| {
+                    let key = (left.to_u32(), right.to_u32());
+                    let (mut low, mut high) = (0, t.pairs().len());
+                    while low < high {
+                        let at = (low + high - 1) / 2;
+                        let pair = &t.pairs()[at];
+                        let found = (pair.left.get().to_u32(), pair.right.get().to_u32());
+                        match key.cmp(&found) {
+                            Ordering::Less => high = at,
+                            Ordering::Greater => low = at + 1,
+                            Ordering::Equal => return Some(pair.value.get() as i32),
+                        }
+                    }
+                    None
+                };
+                pairs(out, head, &rows, search)?
             }
             SubtableKind::Format1(t) => {
                 let own = t.header.offset_data().as_bytes();

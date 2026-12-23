@@ -1,17 +1,19 @@
 //! What the machine needs to know of scripts and of their characters. A font gets the parts its own
 //! scripts use, so that it is a whole program.
 
+use super::evaluate::{evaluate, Bits};
 use super::grammar;
 use super::own::Own;
 use super::scripts::{Style, FORMS, TRAITS};
 use super::steps;
 use super::{Out, Pool};
+use crate::program::unicode::Unicode;
 use crate::program::wire::*;
 use crate::vm::ot_shaper_indic_table::get_categories;
 use crate::vm::ot_shaper_use_table::hb_use_get_category;
 use crate::vm::ot_shaper_vowel_constraints::CONSTRAINTS;
 use crate::vm::unicode::{CharExt, GeneralCategory};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 type Names = &'static [(&'static str, u8)];
@@ -242,27 +244,48 @@ fn syllabic_category(c: u32) -> u32 {
     }
 }
 
-/// What the characters a font's scripts are written with are, by runs, but for those that are
-/// `other`.
-fn runs(out: &mut Out, own: &Own, other: u32, of: impl Fn(u32) -> u32) {
-    let mut runs: Vec<[u32; 3]> = Vec::new();
-    for c in 0..0x110000 {
-        let value = if own.writes(c) { of(c) } else { other };
-        match runs.last_mut() {
-            _ if value == other => {}
-            Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
-            _ => runs.push([c, c, value]),
+/// Characters by runs with what they are, and what all others are.
+struct Runs {
+    other: u32,
+    runs: Vec<[u32; 3]>,
+}
+
+impl Runs {
+    /// Of the characters a font's scripts are written with. Those the font does not have go with
+    /// the ones around them.
+    fn new(own: &Own, unicode: &Unicode, other: u32, of: impl Fn(u32) -> u32) -> Self {
+        let mut runs: Vec<[u32; 3]> = Vec::new();
+        let mut is_open = false;
+        for c in (0..0x110000).filter(|c| own.shows(unicode, *c)) {
+            let value = if own.writes(c) { of(c) } else { other };
+            let last = runs.last_mut().filter(|run| is_open && run[2] == value);
+            is_open = value != other;
+            match last {
+                Some(run) => run[1] = c,
+                None if is_open => runs.push([c, c, value]),
+                None => {}
+            }
         }
+        Self { other, runs }
     }
-    out.num(other);
-    out.num(runs.len() as u32);
-    let mut end = 0;
-    for [first, last, _] in &runs {
-        out.num(first - end);
-        end = *last;
+
+    fn has(&self, category: u8) -> bool {
+        let is = |value: u32| value & 255 == category as u32;
+        is(self.other) || self.runs.iter().any(|run| is(run[2]))
     }
-    out.all(runs.iter().map(|r| r[1] - r[0]));
-    out.all(runs.iter().map(|r| r[2]));
+
+    fn write(&self, out: &mut Out) {
+        let runs = &self.runs;
+        out.num(self.other);
+        out.num(runs.len() as u32);
+        let mut end = 0;
+        for [first, last, _] in runs {
+            out.num(first - end);
+            end = *last;
+        }
+        out.all(runs.iter().map(|r| r[1] - r[0]));
+        out.all(runs.iter().map(|r| r[2]));
+    }
 }
 
 /// Characters that count as part of a word when they come before a syllable.
@@ -322,8 +345,14 @@ impl Automaton {
 /// Text can be cut between two syllables only where the first would not take in the start of the
 /// second. Most would take in a sign, and no sign starts a proper syllable. So what starts with one
 /// `REACHES` back, and a syllable `WAITS` for more only where it would take in something else.
-fn syllables(names: Names, rules: &str, past: Option<u8>, loose: &[u8]) -> Automaton {
-    let table = grammar::compile(names, rules);
+fn syllables(
+    names: Names,
+    rules: &str,
+    past: Option<u8>,
+    loose: &[u8],
+    present: &dyn Fn(u8) -> bool,
+) -> Automaton {
+    let table = grammar::compile(names, rules, present);
     let row = |state: usize| &table.next[state * table.columns..][..table.columns];
     let starts = |class: usize| {
         let alone = table.accept[row(START as usize)[class] as usize];
@@ -456,6 +485,14 @@ fn table(name: &str) -> Vec<(u32, u32)> {
     all
 }
 
+/// What is known of the registers a step starts with.
+pub type Told = [Bits; FIRST_FREE as usize];
+pub const NOTHING: Told = [Bits::NONE; FIRST_FREE as usize];
+
+pub fn join(a: Told, b: Told) -> Told {
+    std::array::from_fn(|i| a[i].join(b[i]))
+}
+
 /// The parts some styles use, numbered for one font.
 pub(super) struct Linked {
     steps: Vec<(&'static str, Vec<u32>)>,
@@ -465,22 +502,30 @@ pub(super) struct Linked {
 }
 
 impl Linked {
-    pub fn new(styles: &[Style]) -> Self {
-        let mut names: BTreeSet<&'static str> = BTreeSet::new();
+    /// `told` is what the steps of each style are told, and `has` whether the font has a feature.
+    pub fn new(styles: &[Style], told: &[Told], has: &dyn Fn(usize, u32) -> bool) -> Self {
+        let mut names: BTreeMap<&'static str, (Told, Vec<usize>)> = BTreeMap::new();
         let mut used = [
             (b'c', BTreeSet::new()),
             (b'a', BTreeSet::new()),
             (b'l', BTreeSet::new()),
         ];
-        for style in styles {
-            names.extend(style.steps().into_iter().flatten());
-            names.extend(style.stages(false, 0).steps.iter().map(|s| s.1));
+        for (at, (style, told)) in styles.iter().zip(told).enumerate() {
+            let steps = style.steps().into_iter().flatten();
+            for name in steps.chain(style.stages(false, 0).steps.iter().map(|s| s.1)) {
+                let (all, users) = names.entry(name).or_insert((*told, Vec::new()));
+                *all = join(*all, *told);
+                users.push(at);
+            }
             let tables = style.tables().into_iter().flatten();
             used[2].1.extend(tables.map(table_number));
         }
         let mut steps: Vec<_> = names
             .iter()
-            .map(|name| (*name, sources().compile(name)))
+            .map(|(name, (told, users))| {
+                let has = |feature| users.iter().any(|style| has(*style, feature));
+                (*name, evaluate(&sources().compile(name), told, &has))
+            })
             .collect();
         for (_, code) in &mut steps {
             for (kind, used) in &mut used {
@@ -505,40 +550,73 @@ impl Linked {
         self.steps.iter().position(|s| s.0 == name).unwrap() as u32 + 1
     }
 
-    pub fn write(&self, out: &mut Out, styles: &[Style], own: &Own) {
+    pub fn write(&self, out: &mut Out, styles: &[Style], own: &Own, named: &[u32]) {
         let [classes, automata, tables] = &self.used;
+        let unicode = Unicode::new();
+        let of = |name: &str| match name {
+            "SYLLABIC_LETTERS" => Runs::new(own, &unicode, NO_POSITION << 8, syllabic_category),
+            "UNIVERSAL_LETTERS" => Runs::new(own, &unicode, 0, universal_category),
+            "IN_WORDS" => Runs::new(own, &unicode, 0, |c| is_in_word(c) as u32),
+            _ => Runs::new(own, &unicode, 1, |c| is_stretched_over(c) as u32),
+        };
+        let kinds = CLASSES.map(|name| {
+            let is_used = classes
+                .1
+                .contains(&(CLASSES.iter().position(|n| *n == name).unwrap() as u32));
+            is_used.then(|| of(name))
+        });
+        let has = |of: usize| {
+            let runs = kinds[of].as_ref();
+            move |category: u8| runs.is_none_or(|runs| runs.has(category))
+        };
+        let (syllabic, universal) = (has(0), has(1));
+        // A step makes grapheme joiners of non-joiners.
+        let universal = |category| universal(category) || category == 6;
         out.num(classes.1.len() as u32);
         for number in &classes.1 {
-            match CLASSES[*number as usize] {
-                "SYLLABIC_LETTERS" => runs(out, own, NO_POSITION << 8, syllabic_category),
-                "UNIVERSAL_LETTERS" => runs(out, own, 0, universal_category),
-                "IN_WORDS" => runs(out, own, 0, |c| is_in_word(c) as u32),
-                _ => runs(out, own, 1, |c| is_stretched_over(c) as u32),
-            }
+            kinds[*number as usize].as_ref().unwrap().write(out);
         }
         out.num(automata.1.len() as u32);
         for number in &automata.1 {
             let automaton = match AUTOMATA[*number as usize] {
                 "LETTER_FORMS" => joining(),
-                "INDIC_SYLLABLES" => syllables(CATEGORIES, INDIC, None, &[4, 5]),
-                "KHMER_SYLLABLES" => syllables(CATEGORIES, KHMER, None, &[1, 2]),
-                "MYANMAR_SYLLABLES" => syllables(CATEGORIES, MYANMAR, None, &[1, 2, 3]),
+                "INDIC_SYLLABLES" => syllables(CATEGORIES, INDIC, None, &[4, 5], &syllabic),
+                "KHMER_SYLLABLES" => syllables(CATEGORIES, KHMER, None, &[1, 2], &syllabic),
+                "MYANMAR_SYLLABLES" => syllables(CATEGORIES, MYANMAR, None, &[1, 2, 3], &syllabic),
                 // The grapheme joiner is looked past.
-                _ => syllables(UNIVERSAL_CATEGORIES, UNIVERSAL, Some(6), &[8, 9]),
+                _ => syllables(
+                    UNIVERSAL_CATEGORIES,
+                    UNIVERSAL,
+                    Some(6),
+                    &[8, 9],
+                    &universal,
+                ),
             };
             automaton.write(out);
         }
         out.num(tables.1.len() as u32);
         for number in &tables.1 {
-            let table = table(TABLES[*number as usize]);
+            let name = TABLES[*number as usize];
+            let mut table = table(name);
+            let shows = |c: u32| own.shows(&unicode, c);
+            table.retain(|(key, value)| match name {
+                "LOOKALIKES" => {
+                    own.has(&value.to_be_bytes())
+                        && shows(key >> 16 & 0x7FFF | key >> 31 << 16)
+                        && shows(key & 0xFFFF | key >> 31 << 16)
+                }
+                "HEBREW_PAIRS" => shows(key >> 16) && shows(key & 0xFFFF),
+                "INDIC_PAIRS" => shows(*value),
+                "THAI_MOVED" => shows(key & 0xFFFF),
+                _ => shows(*key),
+            });
             out.num(table.len() as u32);
             out.ascending(table.iter().map(|e| e.0));
             out.all(table.iter().map(|e| e.1));
         }
         out.num(self.steps.len() as u32);
         for (_, code) in &self.steps {
-            out.num(code.len() as u32);
-            out.all(code.iter().copied());
+            super::evaluate::pack(code, out);
         }
         // One more than their place.
         let place = |name: Option<&str>| {
@@ -554,7 +632,8 @@ impl Linked {
                     .map(|name| name.map_or(0, |name| self.step(name))),
             );
             out.all(style.tables().map(place));
-            let says = style.features();
+            let mut says = style.features();
+            says.retain(|says| named.binary_search(&says.0).is_ok());
             out.num(says.len() as u32);
             out.ascending(says.iter().map(|s| s.0));
             out.all(says.iter().map(|s| s.1));
@@ -595,7 +674,12 @@ mod tests {
         for script in scripts::all() {
             for vertical in [false, true] {
                 let style = script.style(None, vertical);
-                Linked::new(&[style]).write(&mut Out::default(), &[style], &Own::all());
+                Linked::new(&[style], &[NOTHING], &|_, _| true).write(
+                    &mut Out::default(),
+                    &[style],
+                    &Own::all(),
+                    &[],
+                );
             }
         }
     }

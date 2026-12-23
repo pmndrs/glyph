@@ -35,14 +35,27 @@ fn shaped(font: &Program, r: &Request, gap: usize) -> Option<Glyphs> {
     )
 }
 
-/// Leaves only what text of a script is written with.
-fn restrict(request: &mut Request, script: [u8; 4]) {
+/// Whether glyphs are the same, and marked at most where the others are: a program that knows which
+/// characters there are has fewer to be wary of.
+fn is_like(own: &Option<Glyphs>, whole: &Option<Glyphs>) -> bool {
+    let (Some(own), Some(whole)) = (own, whole) else {
+        return own.is_none() && whole.is_none();
+    };
+    let pairs = own.iter().zip(whole);
+    own.len() == whole.len()
+        && pairs
+            .into_iter()
+            .all(|(a, b)| (a.0, a.1, a.3, a.4) == (b.0, b.1, b.3, b.4) && a.2 & !b.2 == 0)
+}
+
+/// Leaves only what text of a script is written with, and the font has.
+fn restrict(request: &mut Request, script: [u8; 4], font: &Own) {
     let text = Own::named([script].into());
     let mut at = 0;
     let all: Vec<_> = char::decode_utf16(request.text.iter().copied()).collect();
     for c in all {
         let units = c.as_ref().map_or(1, |c| c.len_utf16());
-        if c.is_ok_and(|c| !text.writes(c as u32)) {
+        if c.is_ok_and(|c| !(text.writes(c as u32) && font.is_for(c as u32))) {
             request.text[at..at + units].fill(b' ' as u16);
         }
         at += units;
@@ -119,9 +132,9 @@ fn own_scripts_are_whole() {
                 }
             }
             let script = request.script;
-            restrict(&mut request, script);
+            restrict(&mut request, script, &scripts);
             compared += 1;
-            if shaped(&own, &request, gap) != shaped(&whole, &request, gap) {
+            if !is_like(&shaped(&own, &request, gap), &shaped(&whole, &request, gap)) {
                 different += 1;
                 if different < 5 {
                     println!("{path}: {request:?}");

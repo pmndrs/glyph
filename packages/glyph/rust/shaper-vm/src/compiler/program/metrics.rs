@@ -160,7 +160,8 @@ pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
     let boxes: Vec<_> = drawn
         .filter_map(|(g, shape)| Some((boxed.marks.has(g as u16), g, (*shape)?)))
         .collect();
-    let count = boxes.last().map_or(0, |last| last.1 as usize + 1);
+    // Some, where no glyph has a box, says so. A program without the list does not know.
+    let count = boxes.last().map_or(1, |last| last.1 as usize + 1);
     let mut present = vec![0; count];
     for (is_mark, g, _) in &boxes {
         present[*g as usize] = 1 + *is_mark as u32;

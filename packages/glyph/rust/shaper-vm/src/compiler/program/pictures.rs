@@ -66,8 +66,16 @@ impl<'a> Pictures<'a> {
             return None;
         }
         let place = size.location(places.offset_data(), GlyphId::new(glyph));
-        let place = place.ok().filter(|place| matches!(place.format, 17 | 18))?;
-        let BitmapData { metrics, .. } = data.data(&place).ok()?;
+        let place = place.ok()?;
+        // Glyphs of one size have it said once, whatever their pictures are.
+        let metrics = match place.metrics {
+            Some(metrics) => BitmapMetrics::Big(metrics),
+            None if matches!(place.format, 17 | 18) => {
+                let BitmapData { metrics, .. } = data.data(&place).ok()?;
+                metrics
+            }
+            None => return None,
+        };
         let [left, top, width, height] = match metrics {
             BitmapMetrics::Small(m) => {
                 let bearings = [m.bearing_x(), m.bearing_y()].map(i32::from);
