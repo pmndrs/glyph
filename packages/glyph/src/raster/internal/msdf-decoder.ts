@@ -98,7 +98,9 @@ export async function decodeMsdfData(
     validateMsdfPageDirectory(value, index);
     const page = readEmbeddedLosslessAtlasPage(raster, value, `MSDF page ${index}`, 'rgba8unorm');
     if (page.container !== (compressed ? undefined : 'ktx2')) {
-      throw new TypeError(`MSDF page ${index} container does not match the payloadEncoding`);
+      throw new TypeError(
+        `this font declares its compression inconsistently (MSDF page ${index} container against payloadEncoding)`,
+      );
     }
     return page;
   });

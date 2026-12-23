@@ -121,7 +121,9 @@ export async function decodeBitmapData(
       signal?.throwIfAborted();
       const path = `bitmap strike ${strikeIndex} page ${pageIndex}`;
       if (page.container !== (compressed ? undefined : 'ktx2')) {
-        throw new TypeError(`${path} container does not match the payloadEncoding`);
+        throw new TypeError(
+          `this font declares its compression inconsistently (${path} container against payloadEncoding)`,
+        );
       }
       const { width, height } = page;
       const decoded = compressed
