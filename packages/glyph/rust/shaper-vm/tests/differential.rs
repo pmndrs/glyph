@@ -6,7 +6,7 @@
 mod support;
 
 use pmndrs_glyph_shaper_vm::compiler::Options;
-use std::{env, fs, path::Path};
+use std::{fs, path::Path};
 use support::*;
 
 const OPTIONS: Options = Options {
@@ -44,15 +44,14 @@ fn amiri() {
     check("amiri", &path, 60_000, &corpus("amiri-regular"));
 }
 
-/// Shapes extra fonts, printing one line each; used to sweep fonts that cannot be committed.
+/// Shapes `GLYPH_VM_FONTS`, which can be fonts that cannot be committed, or those of the repository.
 #[test]
 fn other_fonts() {
-    let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
-        return;
-    };
+    let (paths, is_list) = listed_fonts();
+    let most = if is_list { 6_000 } else { 600 };
     let mut failed = 0;
     let (mut fonts, mut cases) = (0, 0);
-    for path in paths.split(':') {
+    for path in &paths {
         let data = fs::read(path).unwrap();
         let name = Path::new(path).file_name().unwrap().to_string_lossy();
         let count = match read_fonts::FileRef::new(&data) {
@@ -60,7 +59,7 @@ fn other_fonts() {
             _ => 1,
         };
         for index in 0..count.min(number("GLYPH_VM_FACES", 1) as u32) {
-            let budget = number("GLYPH_VM_CASES", 6_000) as usize;
+            let budget = number("GLYPH_VM_CASES", most) as usize;
             match fuzz(
                 &data,
                 index,
@@ -90,15 +89,15 @@ fn other_fonts() {
     }
     println!("{fonts} fonts, {cases} cases, {failed} fonts differ");
     assert_eq!(failed, 0);
+    assert!(fonts > 0, "every font was refused");
 }
 
 /// Shapes the variable fonts among `GLYPH_VM_FONTS` at seeded instances.
 #[cfg(feature = "variations")]
 #[test]
+#[ignore = "needs variable fonts in GLYPH_VM_FONTS, and the repository has none"]
 fn instances() {
-    let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
-        return;
-    };
+    let paths = std::env::var("GLYPH_VM_FONTS").expect("a list of fonts");
     let (mut fonts, mut cases, mut glyphs, mut failed, mut refused) = (0, 0, 0, 0, 0);
     for path in paths.split(':') {
         let data = fs::read(path).unwrap();

@@ -77,7 +77,7 @@ impl Upright {
         ];
         let flags = lists.iter().filter(|(list, _)| list.is_some());
         out.num(flags.fold(HAS_VERTICAL, |all, (_, flag)| all | flag));
-        self.line.map(|side| out.signed(side));
+        self.line.iter().for_each(|side| out.signed(*side));
         for list in lists.iter().filter_map(|(list, _)| list.as_ref()) {
             mostly_one(list, out);
         }
