@@ -116,19 +116,22 @@ export function previousStableRelease(published: readonly string[], version: str
  * the pull-request budget.
  *
  * STALE: taken from the main run of 21a3b0210 on ubuntu-24.04 with Labs 0.9.0. Labs has since changed how it warms up
- * and batches, so re-measure every entry from the first CI run. `adapters.bench.ts` was never measured.
+ * and batches, so re-measure every entry from the first CI run. `adapters.bench.ts` was never measured, and the 24.2
+ * measured for what are now `batching`, `edit-sized` and `multi-owner` is divided by their case counts.
  */
 const benchMinutes: Readonly<Record<string, number>> = {
   'package/adapter-publication.bench.ts': 1.1,
   'package/adapters.bench.ts': 5,
-  'package/batching.bench.ts': 24.2,
+  'package/batching.bench.ts': 3.7,
   'package/cold.bench.ts': 1,
   'package/common.bench.ts': 1.4,
+  'package/edit-sized.bench.ts': 18.2,
   'package/edit.bench.ts': 3.7,
   'package/framework-publication.bench.ts': 0.5,
   'package/inspection.bench.ts': 1.5,
   'package/layout.bench.ts': 2.3,
   'package/lifecycle.bench.ts': 18.4,
+  'package/multi-owner.bench.ts': 2.3,
   'package/outlines.bench.ts': 1.4,
   'package/prepared-operations.bench.ts': 7.9,
   'package/request-arena.bench.ts': 0.7,
@@ -141,7 +144,7 @@ const unmeasuredBenchMinutes = 5;
 const adaptersBenchFile = 'package/adapters.bench.ts';
 /** A pull request measures its affected files when the comparison fits this, and otherwise `smoke`. */
 export const PULL_REQUEST_BUDGET_MINUTES = 20;
-/** `batching.bench.ts` alone is the longest shard from three shards up, so more runners buy nothing past four. */
+/** Four shards put the longest bench file near the average shard, so more runners buy little. */
 const fullShardCount = 4;
 
 export interface PackageLabsShard {
