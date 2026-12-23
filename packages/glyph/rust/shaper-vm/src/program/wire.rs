@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -35,6 +35,12 @@ pub const BASES: usize = 2;
 pub const AS_BASE: u32 = 0;
 pub const AS_MARK: u32 = 1;
 pub const AS_LIGATURE: u32 = 2;
+
+// Which way text of a style runs.
+pub const FORWARD: u32 = 0;
+pub const BACKWARD: u32 = 1;
+/// Whichever way it is asked to.
+pub const EITHER: u32 = 2;
 
 // When a feature is on without being asked for, in the low bits of what a style says of it.
 pub const ON_REQUEST: u8 = 0;

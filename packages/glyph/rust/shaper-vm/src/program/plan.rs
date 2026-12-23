@@ -283,7 +283,7 @@ impl Plan {
             direction,
             is_plain: direction == Direction::LeftToRight
                 && ranges.is_empty()
-                && !style.is_backward,
+                && style.way != BACKWARD,
             rounds: rounds.all,
             mask,
             fraction: (frac != 0 || numr != 0 && dnom != 0).then_some([

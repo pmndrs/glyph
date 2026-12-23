@@ -95,7 +95,12 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         Direction::TopToBottom => (false, false),
         Direction::BottomToTop => (false, true),
     };
-    run.backward = across && style.is_backward && (backward || !is_number(program, run));
+    run.backward = across
+        && match style.way {
+            FORWARD => false,
+            EITHER => backward,
+            _ => backward || !is_number(program, run),
+        };
     if run.backward != backward {
         // Text is shaped in the direction of its script, or down, whatever is asked for.
         each_grapheme(run, |run, start, end| {

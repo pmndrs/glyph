@@ -11,39 +11,37 @@ pub enum Style {
     Plain,
     /// Plain, but native to right-to-left text.
     Backward,
+    /// Plain, and shaped whichever way it is asked for.
+    Either,
     Arabic,
     Syriac,
 }
 
-/// Scripts without rules of their own that run left to right. They cost a font nothing.
-pub const FORWARD: &[&[u8; 4]] = &[
-    b"Latn", b"Grek", b"Cyrl", b"Zyyy", b"Zinh", b"Zzzz", b"Armn", b"Geor", b"Hani", b"Hira",
-    b"Kana", b"Bopo", b"Cher", b"Copt", b"Ethi", b"Cans", b"Goth", b"Ogam", b"Yiii", b"Dsrt",
-    b"Shaw", b"Osma", b"Brai",
-];
-
-/// Scripts that run right to left, covered where a font has a character of their first block.
-pub const BACKWARD: &[(&[u8; 4], u32, u32, Style)] = &[
-    (b"Arab", 0x600, 0x6FF, Style::Arabic),
-    (b"Syrc", 0x700, 0x74F, Style::Syriac),
-    (b"Thaa", 0x780, 0x7BF, Style::Backward),
-    (b"Samr", 0x800, 0x83F, Style::Backward),
-    (b"Cprt", 0x10800, 0x1083F, Style::Backward),
-    (b"Armi", 0x10840, 0x1085F, Style::Backward),
-    (b"Palm", 0x10860, 0x1087F, Style::Backward),
-    (b"Nbat", 0x10880, 0x108AF, Style::Backward),
-    (b"Hatr", 0x108E0, 0x108FF, Style::Backward),
-    (b"Phnx", 0x10900, 0x1091F, Style::Backward),
-    (b"Lydi", 0x10920, 0x1093F, Style::Backward),
-    (b"Mero", 0x10980, 0x1099F, Style::Backward),
-    (b"Merc", 0x109A0, 0x109FF, Style::Backward),
-    (b"Sarb", 0x10A60, 0x10A7F, Style::Backward),
-    (b"Narb", 0x10A80, 0x10A9F, Style::Backward),
-    (b"Avst", 0x10B00, 0x10B3F, Style::Backward),
-    (b"Prti", 0x10B40, 0x10B5F, Style::Backward),
-    (b"Phli", 0x10B60, 0x10B7F, Style::Backward),
-    (b"Orkh", 0x10C00, 0x10C4F, Style::Backward),
-    (b"Mend", 0x1E800, 0x1E8DF, Style::Backward),
+/// Scripts covered, by their style. A program has all of them whatever characters its font has:
+/// text the font has no glyphs for comes out as missing glyphs, which hosts look for to try
+/// another font.
+pub const SCRIPTS: &[(Style, &[&[u8; 4]])] = &[
+    (
+        Style::Plain,
+        &[
+            b"Latn", b"Grek", b"Cyrl", b"Zyyy", b"Zinh", b"Zzzz", b"Aghb", b"Armn", b"Bamu",
+            b"Bass", b"Bopo", b"Brai", b"Cans", b"Cari", b"Cher", b"Copt", b"Dsrt", b"Elba",
+            b"Ethi", b"Geor", b"Glag", b"Goth", b"Hani", b"Hira", b"Hluw", b"Kana", b"Lina",
+            b"Linb", b"Lisu", b"Lyci", b"Mroo", b"Nshu", b"Ogam", b"Olck", b"Osge", b"Osma",
+            b"Pauc", b"Perm", b"Sgnw", b"Shaw", b"Sora", b"Talu", b"Tang", b"Ugar", b"Vaii",
+            b"Wara", b"Xpeo", b"Xsux", b"Yiii", b"Zmth",
+        ],
+    ),
+    (
+        Style::Backward,
+        &[
+            b"Thaa", b"Samr", b"Cprt", b"Armi", b"Palm", b"Nbat", b"Hatr", b"Phnx", b"Lydi",
+            b"Mero", b"Merc", b"Sarb", b"Narb", b"Avst", b"Prti", b"Phli", b"Orkh", b"Mend",
+        ],
+    ),
+    (Style::Either, &[b"Hung", b"Ital", b"Runr"]),
+    (Style::Arabic, &[b"Arab"]),
+    (Style::Syriac, &[b"Syrc"]),
 ];
 
 const DEFAULTS: &[(&[u8; 4], u8)] = &[
@@ -225,7 +223,11 @@ impl Style {
     }
 
     pub fn write(self, out: &mut Out, names: &[u32]) {
-        out.num((self != Self::Plain) as u32);
+        out.num(match self {
+            Self::Plain => FORWARD,
+            Self::Either => EITHER,
+            _ => BACKWARD,
+        });
         out.all(names.iter().map(|name| self.feature(*name) as u32));
         let early = if self.joins() { EARLY } else { &[] };
         out.num(early.len() as u32);

@@ -150,8 +150,8 @@ pub(super) struct Entry {
 
 /// What kind of shaping a script asks for.
 pub(super) struct Style {
-    /// Whether its text runs right to left.
-    pub is_backward: bool,
+    /// `FORWARD`, `BACKWARD` or `EITHER`.
+    pub way: u32,
     /// What it says of each feature: `WHEN`, `MANUAL` and `KNOWN`.
     pub features: Vec<u8>,
     /// Marks that go before others of their class.
@@ -653,7 +653,7 @@ impl Program {
         let names = r.count();
         self.features = r.all(names);
         for _ in 0..r.count() {
-            let is_backward = r.num() != 0;
+            let way = r.num();
             let features = (0..names).map(|_| r.num() as u8).collect();
             let n = r.count();
             let early = r.ascending(n);
@@ -662,7 +662,7 @@ impl Program {
             let states = if n == 0 { 0 } else { r.count() };
             let joins = (0..states * KINDS_OF_LETTER).map(|_| [0; 3].map(|_| r.num()));
             self.styles.push(Style {
-                is_backward,
+                way,
                 features,
                 early,
                 forms,

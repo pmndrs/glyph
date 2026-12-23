@@ -4,6 +4,7 @@
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use std::{env, fs};
 
 /// SplitMix64.
@@ -296,6 +297,38 @@ pub struct Inventory {
     pub features: Vec<[u8; 4]>,
     pub languages: Vec<Tag>,
     pub vertical: bool,
+    /// The same of scripts the font has no character of.
+    pub absent: Vec<([u8; 4], Vec<char>)>,
+}
+
+/// The script the reference takes a character to be of.
+fn script_of(c: char) -> [u8; 4] {
+    let mut buffer = harfrust::UnicodeBuffer::new();
+    buffer.push_str(c.encode_utf8(&mut [0; 4]));
+    buffer.guess_segment_properties();
+    buffer.script().tag().to_be_bytes()
+}
+
+/// Characters of every script, some of each large one.
+fn every_script() -> &'static BTreeMap<[u8; 4], Vec<char>> {
+    static ALL: OnceLock<BTreeMap<[u8; 4], Vec<char>>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: BTreeMap<_, Vec<char>> = BTreeMap::new();
+        for c in '\0'..=char::MAX {
+            all.entry(script_of(c)).or_default().push(c);
+        }
+        for common in [b"Zzzz", b"Zyyy", b"Zinh"] {
+            all.remove(common);
+        }
+        for chars in all.values_mut() {
+            *chars = chars
+                .iter()
+                .copied()
+                .step_by(1 + chars.len() / 400)
+                .collect();
+        }
+        all
+    })
 }
 
 /// Characters that steer shaping without belonging to a script.
@@ -331,10 +364,7 @@ impl Inventory {
         let mut scripts: BTreeMap<[u8; 4], Vec<char>> = BTreeMap::new();
         let mut common = Vec::new();
         for c in charmap {
-            let mut buffer = harfrust::UnicodeBuffer::new();
-            buffer.push_str(c.encode_utf8(&mut [0; 4]));
-            buffer.guess_segment_properties();
-            let tag = buffer.script().tag().to_be_bytes();
+            let tag = script_of(c);
             if tag == *b"Zzzz" || tag == *b"Zyyy" || tag == *b"Zinh" {
                 common.push(c);
             } else {
@@ -375,12 +405,27 @@ impl Inventory {
             features: features.into_iter().collect(),
             languages: languages.into_iter().collect(),
             vertical: false,
+            absent: Vec::new(),
         }
+    }
+
+    /// Lets requests ask for scripts the font has no character of too.
+    pub fn with_absent(mut self) -> Self {
+        let has = |script: &[u8; 4]| self.scripts.iter().any(|s| s.0 == *script);
+        let absent = every_script().iter().filter(|s| !has(s.0));
+        self.absent = absent.map(|(s, chars)| (*s, chars.clone())).collect();
+        self
     }
 
     /// A seeded request over the font's own characters, features and languages.
     pub fn request(&self, rng: &mut Rng) -> Request {
-        let (script, chars) = rng.pick(&self.scripts).clone();
+        let is_absent = !self.absent.is_empty() && rng.chance(15);
+        let from = if is_absent {
+            &self.absent
+        } else {
+            &self.scripts
+        };
+        let (script, chars) = rng.pick(from).clone();
         // A few characters repeated often reach rules a uniform draw almost never does.
         let window = rng.below(chars.len());
         let stride = 1 + rng.below(3);

@@ -54,7 +54,7 @@ fn fuzz_program(
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     let reference = harfrust::ShaperData::new(&font);
-    let mut inventory = Inventory::new(&font);
+    let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());

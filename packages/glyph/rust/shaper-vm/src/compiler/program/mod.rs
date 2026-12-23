@@ -778,6 +778,8 @@ impl Lists<'_> {
         let own = match iso {
             b"Hira" => *b"kana",
             b"Yiii" => *b"yi  ",
+            b"Vaii" => *b"vai ",
+            b"Zmth" => *b"math",
             _ => iso.map(|b| b.to_ascii_lowercase()),
         };
         let scripts = &self.lists[table].0;
@@ -821,16 +823,10 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
-    let Some(font) = crate::Font::new(ir.0) else {
-        return refuse("words the reference reader does not load");
-    };
-    let mut wanted: Vec<(&[u8; 4], Style)> = Vec::new();
-    wanted.extend(scripts::FORWARD.iter().map(|iso| (*iso, Style::Plain)));
-    for (iso, first, last, style) in scripts::BACKWARD {
-        if (*first..=*last).any(|c| font.nominal_glyph(c).is_some()) {
-            wanted.push((iso, *style));
-        }
-    }
+    let wanted = scripts::SCRIPTS
+        .iter()
+        .flat_map(|(style, names)| names.iter().map(|iso| (*iso, *style)));
+    let wanted: Vec<_> = wanted.collect();
     for (_, style) in &wanted {
         names.extend(style.known());
     }

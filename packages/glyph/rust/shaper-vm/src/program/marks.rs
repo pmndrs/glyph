@@ -5,6 +5,7 @@ use super::machine::{component, ligature, parts};
 use super::plan::Plan;
 use super::record::*;
 use super::text::class;
+use super::wire::BACKWARD;
 
 /// `[left, top, width, height]` with y up, so heights are negative.
 type Box = [i32; 4];
@@ -99,7 +100,7 @@ fn around(
     let leftward = if horizontal {
         run.backward
     } else {
-        program.styles[plan.style].is_backward
+        program.styles[plan.style].way == BACKWARD
     };
     for (mark, position) in marks {
         let class = class(mark);
