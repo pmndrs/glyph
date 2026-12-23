@@ -3,6 +3,7 @@
 use super::cover::cover;
 use super::pictures::Pictures;
 use super::Out;
+use crate::program::wire::{HAS_VERTICAL, LISTS_HEIGHTS, LISTS_ORIGINS};
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cs::CommandSink;
 use read_fonts::tables::glyf::{Component, CompositeGlyphFlags, Glyf, Glyph};
@@ -12,6 +13,7 @@ use read_fonts::tables::os2::SelectionFlags;
 use read_fonts::tables::vmtx::Vmtx;
 use read_fonts::types::{Fixed, GlyphId};
 use read_fonts::{FontRef, TableProvider};
+use std::collections::BTreeMap;
 
 /// Parts of parts of glyphs nested deeper are not followed.
 const MOST_DEPTH: usize = 16;
@@ -23,8 +25,15 @@ pub type Box = [i32; 4];
 pub type Sides = [f32; 4];
 
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
-/// empty.
-pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, real: u32, all: u32, out: &mut Out) {
+/// empty. Written is what cannot be worked out from the line and the boxes, if those are written.
+pub fn vertical(
+    font: &FontRef,
+    shapes: &Shapes,
+    em: i32,
+    [real, all]: [u32; 2],
+    has_boxes: bool,
+    out: &mut Out,
+) {
     let vmtx = font.vmtx().ok();
     let vorg = font.vorg().ok();
     let [above, below] = line(font, em);
@@ -44,8 +53,41 @@ pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, real: u32, all: u32, o
             top + ((above + below + height) >> 1)
         }),
     };
-    out.deltas((0..all).map(height));
-    out.deltas((0..all).map(origin));
+    let centers = vorg.is_none() && (vmtx.is_none() || shapes.outlines.is_none());
+    let lists = [vmtx.is_some(), !(centers && has_boxes)];
+    let flag = |lists, flag| if lists { flag } else { 0 };
+    out.num(HAS_VERTICAL | flag(lists[0], LISTS_HEIGHTS) | flag(lists[1], LISTS_ORIGINS));
+    [above, below].map(|side| out.signed(side));
+    if lists[0] {
+        mostly_one(&(0..all).map(height).collect::<Vec<_>>(), out);
+    }
+    if lists[1] {
+        mostly_one(&(0..all).map(origin).collect::<Vec<_>>(), out);
+    }
+}
+
+/// A column by its most common value and the others, or if that is longer, as differences.
+fn mostly_one(column: &[i32], out: &mut Out) {
+    let mut counts = BTreeMap::new();
+    for value in column {
+        *counts.entry(*value).or_insert(0) += 1;
+    }
+    let most = counts.iter().max_by_key(|c| c.1).map_or(0, |c| *c.0);
+    let others = || column.iter().enumerate().filter(|c| *c.1 != most);
+    let mut short = Out::default();
+    short.num(others().count() as u32 + 1);
+    short.signed(most);
+    short.ascending(others().map(|c| c.0 as u32));
+    short.deltas(others().map(|c| *c.1));
+    let mut long = Out::default();
+    long.num(0);
+    long.deltas(column.iter().copied());
+    let shorter = if short.0.len() < long.0.len() {
+        short
+    } else {
+        long
+    };
+    out.0.extend(shorter.0);
 }
 
 /// How far lines reach above and below the baseline.

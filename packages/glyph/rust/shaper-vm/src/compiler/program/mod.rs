@@ -449,19 +449,21 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     facts::write(font, &mut out)?;
     advances(ir, real as usize, &mut out);
     let shapes = metrics::Shapes::new(font);
-    let has_vertical = ir.section(S_VERTICAL) != 0;
-    out.num(has_vertical as u32);
-    if has_vertical {
-        let em = ir.w(H_UPEM) as i32;
-        metrics::vertical(font, &shapes, em, real as u32, ir.glyphs() as u32, &mut out);
-    }
     let places_marks = systems
         .setups
         .iter()
         .any(|setup| !setup.positions && systems.styles[setup.style].asks() & FALLS_BACK != 0);
     // The boxes of glyphs, for a font that leaves placing marks to the shaper in some script.
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
-    if places_marks && !kerns_across {
+    let has_boxes = places_marks && !kerns_across;
+    if ir.section(S_VERTICAL) != 0 {
+        let count = [real as u32, ir.glyphs() as u32];
+        let em = ir.w(H_UPEM) as i32;
+        metrics::vertical(font, &shapes, em, count, has_boxes, &mut out);
+    } else {
+        out.num(0);
+    }
+    if has_boxes {
         metrics::write_boxes(&shapes, ir.glyphs() as u32, &mut out);
     } else {
         out.num(0);
