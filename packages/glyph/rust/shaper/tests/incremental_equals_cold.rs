@@ -14,7 +14,9 @@ use pmndrs_glyph_shaper::{
         fuzz::incremental_differences,
         lanes::Capture,
         matrix::utf16,
-        model::{Document, Layout, Model, Paragraph, Span, SpanStyle, TextEdit},
+        model::{
+            Document, Exclusion, Layout, Model, Paragraph, Regions, Span, SpanStyle, TextEdit,
+        },
         session::{ALL_VIEWS, Route, Session},
     },
 };
@@ -694,6 +696,53 @@ fn an_edit_elsewhere_keeps_the_placement_of_a_retained_line() {
         ..Model::default()
     };
     let edits = vec![replace(9, 1, "a")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
+
+/// A word broken over three lines beside an exclusion fits on one line above it once a letter in
+/// its last part is narrow, so the edit starts again from the line above the word, not the part.
+#[test]
+fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
+    let model = Model {
+        text: utf16("Wnin Wn n Wn nnn\nn inn nWi iWnn\nWi n\nnnWi iW inii ii Wi "),
+        layout: Layout {
+            width: 200.0,
+            height: 150.0,
+            exclusion: Some(Exclusion {
+                inline_start: 20.0,
+                inline_end: 80.0,
+                block_start: 80.0,
+                block_end: 120.0,
+                polygon: false,
+            }),
+            regions: Regions::Columns { count: 2, gap: 8.0 },
+            ..Layout::default()
+        },
+        spans: [(5, 7), (13, 16), (23, 26), (32, 34), (53, 55)]
+            .into_iter()
+            .zip(2..)
+            .map(|((start, end), id)| Span {
+                id,
+                start,
+                end,
+                style: SpanStyle {
+                    font_size: Some(32.0),
+                    ..SpanStyle::default()
+                },
+            })
+            .collect(),
+        ..Model::default()
+    };
+    let edits = vec![replace(15, 1, "i")];
     let next = edited(&model, &edits);
     assert_changes_equal_cold(
         &["inter"],
