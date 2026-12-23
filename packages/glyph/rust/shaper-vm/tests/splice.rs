@@ -355,6 +355,7 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
                         let shaped = |glyphs| Shaped {
                             glyphs,
                             kern_flagged: None,
+                            skipped: None,
                         };
                         let (a, b) = (shaped(cold.clone()), shaped(spliced));
                         let class = difference(&a, &b).unwrap();

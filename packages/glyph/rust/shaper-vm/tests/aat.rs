@@ -602,6 +602,7 @@ fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) 
     Shaped {
         glyphs: glyphs.collect(),
         kern_flagged: actual.kern_flagged,
+        skipped: None,
     }
 }
 
@@ -614,8 +615,7 @@ fn compare(
     [seed, cases]: [u64; 2],
     notes: &Notes,
 ) -> Result<Tally, String> {
-    let options = Default::default();
-    let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
+    let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(font, PROGRAM_OPTIONS);
     let bytes = bytes.map_err(|e| e.to_string())?;
     let compiled = program::Program::new(&bytes).map_err(|e| e.to_string())?;
     let reference = harfbuzz::Font::new(data, index)?;
@@ -626,31 +626,59 @@ fn compare(
     inventory.features.sort();
     inventory.features.dedup();
     let sentences = sentences(&inventory);
+    let sides = Sides {
+        compiled,
+        reference,
+        maps_end: font.cmap().unwrap().map_codepoint(0xFFFFu32) == Some(GlyphId::new(0xFFFF)),
+    };
     run(&inventory, seed, cases as usize, &sentences, |r, _, gap| {
-        let plan = program_plan(&compiled, r);
+        sides.shape(r, gap, notes)
+    })
+}
+
+/// Why a case with U+FFFF is left out, in a font that maps it to no glyph.
+const LOST: &str = "maps to no glyph";
+/// Scripts that fonts may ask for things in that the program does not have yet.
+const UNFINISHED: &[&str] = &[];
+
+struct Sides<'a> {
+    compiled: program::Program,
+    reference: harfbuzz::Font<'a>,
+    /// Whether the font maps what is no character to no glyph.
+    maps_end: bool,
+}
+
+impl Sides<'_> {
+    /// What HarfBuzz expects, and what the program makes.
+    fn shape(&self, r: &Request, gap: usize, notes: &Notes) -> (Shaped, Shaped) {
+        let Self {
+            compiled,
+            reference,
+            maps_end,
+        } = self;
+        let plan = program_plan(compiled, r);
         // HarfBuzz gives such a glyph back. No font has it.
-        let is_lost = r.text.contains(&0xFFFF)
-            && font.cmap().unwrap().map_codepoint(0xFFFFu32) == Some(GlyphId::new(0xFFFF));
+        let is_lost = *maps_end && r.text.contains(&0xFFFF);
         let Some(plan) = plan.filter(|_| !is_lost) else {
-            let what = if is_lost {
-                "skipped, with a character that has the glyph for none"
+            let why = if is_lost {
+                LOST.to_string()
             } else {
-                "skipped, in a script that is not finished"
+                String::from_utf8_lossy(&r.script).into_owned()
             };
-            *notes.lock().unwrap().entry(what).or_default() += 1;
             let nothing = || Shaped {
                 glyphs: Vec::new(),
                 kern_flagged: None,
+                skipped: Some(why.clone()),
             };
             return (nothing(), nothing());
         };
         RUN.with_borrow_mut(|run| {
-            let done = program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run);
+            let done = program::shape(compiled, &plan, &program_text(r, &ranges(r), gap), run);
             done.unwrap_or_else(|e| panic!("{e}: {r:?}"));
             let actual = program_shaped(run);
-            (expected(&reference, r, &actual, notes), actual)
+            (expected(reference, r, &actual, notes), actual)
         })
-    })
+    }
 }
 
 /// `AAT_ONLY` picks fonts by a part of their file's name.
@@ -702,6 +730,19 @@ fn fonts_match() {
         total.cases, total.glyphs, total.classes
     );
     println!("{:?}", notes.lock().unwrap());
+    let mut is_whole = true;
+    for (name, side) in ["across", "down"].iter().zip(&total.sides) {
+        let skipped: usize = side.skipped.values().sum();
+        println!(
+            "{name}: {} cases, differ {:?}, skipped {skipped} {:?}",
+            side.cases, side.classes, side.skipped
+        );
+        let is_known = |why: &String| why == LOST || UNFINISHED.contains(&why.as_str());
+        is_whole &= side.cases > skipped
+            && skipped * 100 <= side.cases
+            && side.skipped.keys().all(is_known);
+    }
+    assert!(is_whole, "too much was not compared");
     assert!(wrong == 0 && refused.is_empty());
 }
 
@@ -735,4 +776,115 @@ fn characters_match() {
         println!("{first:X}..={last:X} {what}");
     }
     assert!(wrong.is_empty());
+}
+
+/// Tables made up at random, `GLYPH_VM_CASES` fonts of them from `GLYPH_VM_SEED` on.
+#[test]
+fn made_tables_match() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = std::fs::read(path).unwrap();
+    let base = FontRef::new(&data).unwrap();
+    let letters = ['a', 'b', 'c', 'd', 'e', 'f', 'g', '\u{301}'];
+    let charmap = base.cmap().unwrap();
+    let glyph = |c: char| charmap.map_codepoint(c).unwrap().to_u32() as u16;
+    let mut glyphs = letters.map(glyph);
+    glyphs.sort_unstable();
+    // All glyphs 2000 units high, starting 100 units below the origin.
+    let mut upright = vec![0; 36];
+    (upright[1], upright[35]) = (1, 1);
+    let mut heights = vec![7, 208];
+    heights.extend([0, 100].repeat(base.maxp().unwrap().num_glyphs() as usize));
+    let notes = Notes::default();
+    let (mut wrong, mut endless, mut refused) = (0, 0, BTreeMap::<String, usize>::new());
+    let first = number("GLYPH_VM_SEED", 1);
+    let count = number("GLYPH_VM_CASES", 300);
+    let mut classes = BTreeMap::<&str, usize>::new();
+    for seed in first..first + count {
+        let rng = &mut Rng(seed << 20);
+        let mut maker = apple::Maker {
+            rng,
+            glyphs: &glyphs,
+            count: base.maxp().unwrap().num_glyphs(),
+        };
+        let made = maker.tables();
+        let mut changes: Vec<([u8; 4], &[u8])> = [*b"GSUB", *b"GPOS", *b"kern"]
+            .map(|tag| (tag, &[][..]))
+            .into();
+        if rng.chance(50) {
+            changes.push((*b"GDEF", &[]));
+        }
+        changes.extend([(*b"vhea", &upright[..]), (*b"vmtx", &heights[..])]);
+        changes.extend(made.iter().map(|(tag, table)| (*tag, &table[..])));
+        let made_font = with_tables(&base, &changes);
+        let font = FontRef::new(&made_font).unwrap();
+        let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                *refused.entry(e.to_string()).or_default() += 1;
+                continue;
+            }
+        };
+        let sides = Sides {
+            compiled: program::Program::new(&bytes).unwrap(),
+            reference: harfbuzz::Font::new(&made_font, 0).unwrap(),
+            maps_end: false,
+        };
+        for _ in 0..40 {
+            let length = 1 + rng.below(9);
+            let mut text = String::new();
+            for _ in 0..length {
+                text.push(if rng.chance(92) {
+                    *rng.pick(&letters)
+                } else {
+                    *rng.pick(&['z', ' ', '\u{200D}'])
+                });
+            }
+            let mut r = Request::new(&text, rng.below(4) as u8, b"Latn");
+            r.level = rng.below(4) as u8;
+            r.flags = 0x143;
+            if rng.chance(30) {
+                let length = r.text.len();
+                let from = rng.below(length);
+                let to = from + rng.below(length - from + 1);
+                r.features.push((*b"liga", 0, from as u32, to as u32));
+            }
+            let is_endless = RUN.with_borrow_mut(|run| {
+                let plan = program_plan(&sides.compiled, &r).unwrap_or_else(|| panic!("{r:?}"));
+                let ranges = ranges(&r);
+                let text = program_text(&r, &ranges, 0);
+                match program::shape(&sides.compiled, &plan, &text, run) {
+                    Ok(()) => false,
+                    Err(e) => {
+                        assert!(matches!(e, program::Error::Endless), "{e}");
+                        true
+                    }
+                }
+            });
+            if is_endless {
+                endless += 1;
+                continue;
+            }
+            let (expected, actual) = sides.shape(&r, 0, &notes);
+            if let Some(class) = difference(&expected, &actual) {
+                *classes.entry(class).or_default() += 1;
+                wrong += 1;
+                if wrong <= number("GLYPH_VM_SHOW", 1) {
+                    std::fs::write(std::env::temp_dir().join("made.ttf"), &made_font).unwrap();
+                    println!(
+                        "seed {seed}: {class} {:?}\n{r:?} {text:?}\nexpected {:#?}\nactual {:#?}",
+                        made.iter()
+                            .map(|m| String::from_utf8_lossy(&m.0).into_owned())
+                            .collect::<Vec<_>>(),
+                        Rows(&expected.glyphs),
+                        Rows(&actual.glyphs)
+                    );
+                }
+                break;
+            }
+        }
+    }
+    println!("{count} fonts, {wrong} differ {classes:?}, {endless} texts without end, refused {refused:?}");
+    println!("{:?}", notes.lock().unwrap());
+    assert!(wrong == 0);
 }

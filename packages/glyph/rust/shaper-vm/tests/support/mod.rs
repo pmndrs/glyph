@@ -1,6 +1,7 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
+pub mod apple;
 pub mod defects;
 
 use pmndrs_glyph_shaper_vm as vm;
@@ -76,6 +77,8 @@ impl Request {
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
     pub kern_flagged: Option<bool>,
+    /// Why there is nothing to compare.
+    pub skipped: Option<String>,
 }
 
 fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
@@ -182,6 +185,7 @@ pub fn harfrust_with(shaper: &harfrust::Shaper, r: &Request, boxes: Option<Boxes
     let glyphs = out.glyph_infos().iter().zip(out.glyph_positions());
     Shaped {
         kern_flagged: out.kern_table_flagged(),
+        skipped: None,
         glyphs: glyphs
             .map(|(info, pos)| Glyph {
                 id: info.glyph_id,
@@ -250,6 +254,7 @@ pub fn collect(out: &vm::Glyphs) -> Shaped {
     let glyphs = out.infos().iter().zip(out.positions());
     Shaped {
         kern_flagged: out.kern_table_flagged(),
+        skipped: None,
         glyphs: glyphs
             .map(|(info, pos)| Glyph {
                 id: info.glyph_id,
@@ -552,6 +557,16 @@ pub struct Tally {
     pub glyphs: usize,
     pub classes: BTreeMap<&'static str, usize>,
     pub first: Option<String>,
+    /// Texts along a line, then those down a column.
+    pub sides: [Side; 2],
+}
+
+#[derive(Default, Debug)]
+pub struct Side {
+    pub cases: usize,
+    pub classes: BTreeMap<&'static str, usize>,
+    /// Cases nothing was compared for, by the reason.
+    pub skipped: BTreeMap<String, usize>,
 }
 
 impl Tally {
@@ -566,6 +581,15 @@ impl Tally {
         }
         if self.first.is_none() {
             self.first = other.first;
+        }
+        for (side, other) in self.sides.iter_mut().zip(other.sides) {
+            side.cases += other.cases;
+            for (class, n) in other.classes {
+                *side.classes.entry(class).or_default() += n;
+            }
+            for (why, n) in other.skipped {
+                *side.skipped.entry(why).or_default() += n;
+            }
         }
     }
 }
@@ -722,7 +746,14 @@ pub fn run(
                         let (expected, actual) = both(&request, &mut buffer, gap);
                         tally.cases += 1;
                         tally.glyphs += expected.glyphs.len();
+                        let side = &mut tally.sides[(request.direction > 1) as usize];
+                        side.cases += 1;
+                        if let Some(why) = &actual.skipped {
+                            *side.skipped.entry(why.clone()).or_default() += 1;
+                            continue;
+                        }
                         if let Some(class) = difference(&expected, &actual) {
+                            *side.classes.entry(class).or_default() += 1;
                             *tally.classes.entry(class).or_default() += 1;
                             let size = request.text.len();
                             if tally.first.is_none() || size < 6 {
@@ -797,7 +828,7 @@ fn shrink(mut request: Request, mut differs: impl FnMut(&Request) -> bool) -> Re
     }
 }
 
-struct Rows<'a>(&'a [Glyph]);
+pub struct Rows<'a>(pub &'a [Glyph]);
 impl std::fmt::Debug for Rows<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for g in self.0 {
@@ -854,7 +885,7 @@ pub fn corpus(name: &str) -> Vec<Request> {
     requests
 }
 
-const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
+pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     extents: true,
     vertical: true,
     variations: false,
@@ -922,6 +953,7 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
     let glyphs = run.glyphs().iter().zip(run.positions());
     Shaped {
         kern_flagged: run.kern_table(),
+        skipped: None,
         glyphs: glyphs
             .map(|(glyph, position)| Glyph {
                 id: glyph.glyph() as u32,
@@ -932,4 +964,29 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
             })
             .collect(),
     }
+}
+
+/// A font with some tables replaced, or removed when there is nothing to put in their place.
+pub fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {
+    let records = font.table_directory().table_records();
+    let mut tables: BTreeMap<[u8; 4], &[u8]> = records
+        .iter()
+        .filter_map(|r| Some((r.tag().to_be_bytes(), font.table_data(r.tag())?.as_bytes())))
+        .collect();
+    tables.extend(changes.iter().copied());
+    tables.retain(|_, data| !data.is_empty());
+    let mut head = 0x0001_0000u32.to_be_bytes().to_vec();
+    head.extend((tables.len() as u16).to_be_bytes());
+    head.extend([0; 6]);
+    let (mut body, start) = (Vec::new(), 12 + tables.len() * 16);
+    for (tag, data) in tables {
+        head.extend(tag);
+        for number in [0, start + body.len(), data.len()] {
+            head.extend((number as u32).to_be_bytes());
+        }
+        body.extend(data);
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    head.extend(body);
+    head
 }
