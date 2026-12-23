@@ -367,8 +367,9 @@ impl Program {
         let at = |i: usize| self.facts[i];
         Facts {
             units_per_em: self.units_per_em,
-            ascender: at(0) as i16,
-            descender: at(1) as i16,
+            // Some fonts have the wrong sign.
+            ascender: at(0).saturating_abs() as i16,
+            descender: -at(1).saturating_abs() as i16,
             line_gap: at(2) as i16,
             cap_height: at(3) as u16,
             x_height: at(4) as u16,
