@@ -5,6 +5,10 @@ use crate::format::*;
 use crate::program::wire::Kind;
 use crate::vm::set_digest::hb_set_digest_t;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::rc::Rc;
+
+/// A rule with more glyphs after its first never applies: HarfBuzz matches 64 at most.
+const MOST_AFTER_FIRST: usize = 63;
 
 #[derive(Clone, Copy)]
 pub struct Ir<'a>(pub &'a [u16]);
@@ -12,27 +16,83 @@ pub struct Ir<'a>(pub &'a [u16]);
 /// `n (tag, offset)…`
 type Tagged = Vec<(u32, usize)>;
 
-/// Glyphs in a set, one bit each.
-#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
-pub struct Set(pub Vec<u64>);
+/// Glyphs in a set, one bit each, in words from the first that has any. Rules share theirs.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
+pub struct Set {
+    first: usize,
+    words: Rc<Vec<u64>>,
+}
 
 impl Set {
-    pub fn insert(&mut self, g: u16) {
-        let word = g as usize / 64;
-        if self.0.len() <= word {
-            self.0.resize(word + 1, 0);
+    fn new(first: usize, mut words: Vec<u64>) -> Self {
+        // Equal sets are written alike.
+        let end = words.iter().rposition(|w| *w != 0).map_or(0, |at| at + 1);
+        words.truncate(end);
+        let empty = words.iter().take_while(|w| **w == 0).count();
+        words.drain(..empty);
+        Self {
+            first: if end == 0 { 0 } else { first + empty },
+            words: Rc::new(words),
         }
-        self.0[word] |= 1 << (g % 64);
+    }
+    fn word(&self, at: usize) -> u64 {
+        let at = at.checked_sub(self.first);
+        at.and_then(|at| self.words.get(at)).copied().unwrap_or(0)
+    }
+    fn end(&self) -> usize {
+        self.first + self.words.len()
+    }
+    pub fn insert(&mut self, g: u16) {
+        let at = g as usize / 64;
+        if self.is_empty() {
+            self.first = at;
+        }
+        let words = Rc::make_mut(&mut self.words);
+        if at < self.first {
+            words.splice(..0, vec![0; self.first - at]);
+            self.first = at;
+        }
+        let at = at - self.first;
+        words.resize(words.len().max(at + 1), 0);
+        words[at] |= 1 << (g % 64);
     }
     pub fn has(&self, g: u16) -> bool {
-        self.0
-            .get(g as usize / 64)
-            .is_some_and(|w| w >> (g % 64) & 1 != 0)
+        self.word(g as usize / 64) >> (g % 64) & 1 != 0
+    }
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty()
     }
     pub fn of(glyphs: impl IntoIterator<Item = u16>) -> Self {
         let mut set = Self::default();
         glyphs.into_iter().for_each(|g| set.insert(g));
         set
+    }
+    pub fn union<'a>(sets: impl IntoIterator<Item = &'a Self>) -> Self {
+        let mut all = Vec::new();
+        for set in sets {
+            if all.len() < set.end() {
+                all.resize(set.end(), 0);
+            }
+            let own = all[set.first..].iter_mut();
+            own.zip(&*set.words).for_each(|(a, b)| *a |= b);
+        }
+        Self::new(0, all)
+    }
+    pub fn minus(&self, other: &Self) -> Self {
+        let words = (self.first..).zip(&*self.words);
+        let left = words.map(|(at, word)| word & !other.word(at));
+        Self::new(self.first, left.collect())
+    }
+    pub fn meets(&self, other: &Self) -> bool {
+        let mut words = (self.first..).zip(&*self.words);
+        words.any(|(at, word)| word & other.word(at) != 0)
+    }
+    pub fn glyphs(&self) -> impl Iterator<Item = u16> + '_ {
+        let words = (self.first..).zip(&*self.words);
+        words.flat_map(|(at, word)| {
+            let bits = (0..64).filter(move |bit| word >> bit & 1 != 0);
+            bits.map(move |bit| (at * 64 + bit) as u16)
+        })
     }
 }
 
@@ -458,6 +518,10 @@ impl<'a> Ir<'a> {
                     for _ in 0..count {
                         let n = self.w(p + 1) as usize;
                         let input = self.words(p + 2, n).iter();
+                        if n > MOST_AFTER_FIRST {
+                            p += 2 + n;
+                            continue;
+                        }
                         rules.push(Rule {
                             kind: if count > 1 {
                                 Kind::LigatureFiltered
@@ -593,18 +657,21 @@ impl<'a> Ir<'a> {
                         Set::of((0..self.glyphs()).filter(class))
                     })
                     .clone(),
-                _ => self.set(self.d(table + value as usize * 2)),
+                _ => classes
+                    .entry((table, value))
+                    .or_insert_with(|| self.set(self.d(table + value as usize * 2)))
+                    .clone(),
             }
         };
         let map = self.d(at + 2);
         let starts: BTreeMap<u16, Set> = if map == 0 {
             [(0, cover.clone())].into()
         } else {
-            let mut starts: BTreeMap<u16, Set> = BTreeMap::new();
+            let mut starts: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
             for (g, i) in self.map(map) {
-                starts.entry(i).or_default().insert(g);
+                starts.entry(i).or_default().push(g);
             }
-            starts
+            starts.into_iter().map(|(i, g)| (i, Set::of(g))).collect()
         };
         for (index, start) in starts {
             let mut p = self.d(at + 10 + index as usize * 2);
@@ -633,6 +700,9 @@ impl<'a> Ir<'a> {
                 let records = (0..n[3]).map(|i| (self.w(p + i * 2), self.w(p + i * 2 + 1)));
                 let records = records.collect();
                 p += n[3] * 2;
+                if n[1] > MOST_AFTER_FIRST {
+                    continue;
+                }
                 rules.push(Rule {
                     kind: match (op, mode) {
                         (OP_CONTEXT, MODE_COVERAGE) => Kind::Coverage,

@@ -27,7 +27,7 @@ use own::Own;
 use passes::Passes;
 use read_fonts::FontRef;
 use scripts::{Script, Style};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const fn tag(t: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*t)
@@ -156,6 +156,25 @@ pub fn partition(glyphs: u32, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<
     (of.collect(), members)
 }
 
+/// The same, where keys are sets of glyphs.
+fn partition_by<'a>(glyphs: u32, sets: impl Iterator<Item = &'a Set>) -> Vec<u64> {
+    let mut classes = vec![0; glyphs as usize];
+    let mut last = 0;
+    let mut halves = HashMap::new();
+    for set in sets {
+        halves.clear();
+        for g in set.glyphs() {
+            if let Some(class) = classes.get_mut(g as usize) {
+                *class = *halves.entry(*class).or_insert_with(|| {
+                    last += 1;
+                    last
+                });
+            }
+        }
+    }
+    classes
+}
+
 /// Gives the lowest numbers to the classes of some glyphs. Returns how many those are.
 fn number_first(
     glyphs: impl Iterator<Item = u32>,
@@ -199,23 +218,6 @@ pub struct Lowering {
     numbers: [HashMap<u16, u32>; 2],
 }
 
-fn union<'a>(sets: impl IntoIterator<Item = &'a Set>) -> Set {
-    let mut all = Set::default();
-    for set in sets {
-        if all.0.len() < set.0.len() {
-            all.0.resize(set.0.len(), 0);
-        }
-        all.0.iter_mut().zip(&set.0).for_each(|(a, b)| *a |= b);
-    }
-    all
-}
-
-fn minus(a: &Set, b: &Set) -> Set {
-    let mut left = a.clone();
-    left.0.iter_mut().zip(&b.0).for_each(|(a, b)| *a &= !b);
-    left
-}
-
 impl Lowering {
     /// A set that does not depend on the kind of glyph.
     fn group(&self, set: &Set) -> Group {
@@ -256,7 +258,7 @@ impl Lowering {
         let all = Set::of(0..ir.glyphs());
         let when = |on: bool| if on { all.clone() } else { Set::default() };
         let marks = match filter {
-            Some(filter) if flags & 8 == 0 => minus(&all, &filter),
+            Some(filter) if flags & 8 == 0 => all.minus(&filter),
             // These marks have no attachment class to match.
             _ => when(flags & 0xFF08 != 0),
         };
@@ -477,13 +479,14 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             let start = low.with_circle(&start);
             let next = next.map(|next| low.with_circle(&next));
             // A glyph the lookup passes over leaves the next one unknown.
-            let next = next.map(|next| Group(skip.0.iter().map(|s| union([&next, s])).collect()));
+            let next =
+                next.map(|next| Group(skip.0.iter().map(|s| Set::union([&next, s])).collect()));
             Trigger {
-                start: Group(skip.0.iter().map(|s| minus(&start, s)).collect()),
+                start: Group(skip.0.iter().map(|s| start.minus(s)).collect()),
                 next,
             }
         });
-        let starts = |t: &Trigger| t.start.0.iter().flat_map(|s| &s.0).any(|w| *w != 0);
+        let starts = |t: &Trigger| t.start.0.iter().any(|set| !set.is_empty());
         triggers.push(wanted.filter(starts).collect());
     }
     // Passes and subtables of the kern table, whose operations pass over marks.
@@ -533,14 +536,11 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
         }
     }
     keys.extend(&starts);
-    keys.sort_by_key(|s| s.0.clone());
-    keys.dedup();
+    let keys: HashSet<&Set> = keys.into_iter().collect();
     let all = glyphs as u32 + circle.is_some() as u32;
+    let told_apart = partition_by(all, keys.into_iter());
     let (mut classes, mut members) = partition(all, |g| {
-        let mut bits = vec![0; keys.len().div_ceil(64)];
-        for (i, key) in keys.iter().enumerate() {
-            bits[i / 64] |= (key.has(g) as u64) << (i % 64);
-        }
+        let mut bits = vec![told_apart[g as usize]];
         let g = low
             .circle
             .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
@@ -697,11 +697,11 @@ fn rule_triggers(rules: &[Rule], glyphs: u16) -> Vec<(Set, Option<Set>)> {
         Kind::LigatureFiltered => Some(rule.seconds.clone()),
         _ => None,
     };
-    let always = union(rules.iter().filter(|r| next(r).is_none()).map(|r| &r.start));
-    let some = union(rules.iter().filter(|r| next(r).is_some()).map(|r| &r.start));
+    let always = Set::union(rules.iter().filter(|r| next(r).is_none()).map(|r| &r.start));
+    let some = Set::union(rules.iter().filter(|r| next(r).is_some()).map(|r| &r.start));
     let nexts: Vec<Set> = rules.iter().filter_map(next).collect();
-    let some = minus(&some, &always);
-    let nexts = union(&nexts);
+    let some = some.minus(&always);
+    let nexts = Set::union(&nexts);
     let next = (nexts != Set::of(0..glyphs)).then_some(nexts);
     vec![(always, None), (some, next)]
 }
@@ -720,9 +720,6 @@ fn rules_out(ops: &mut Out, rules: &[Rule], low: &mut Lowering, table: usize) ->
         }
         ops.num(set.len() as u32);
         for rule in *set {
-            if rule.input.len() > 63 {
-                return refuse("a rule of more than 64 glyphs");
-            }
             ops.all([&rule.input, &rule.ahead, &rule.back].map(|s| s.len() as u32));
             for operand in rule.input.iter().chain(&rule.ahead).chain(&rule.back) {
                 ops.num(low.add(operand));
@@ -883,7 +880,7 @@ fn follow(mut found: Set, tables: &BTreeMap<u16, Lookup>) -> Set {
     loop {
         let before = pairs.len();
         pairs.retain(|(from, to)| {
-            let reached = from.0.iter().zip(&found.0).any(|(a, b)| a & b != 0);
+            let reached = from.meets(&found);
             if reached {
                 to.iter().for_each(|g| found.insert(*g));
             }
