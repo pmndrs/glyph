@@ -1,0 +1,362 @@
+diff -ruN a/bench/src/lib.rs b/bench/src/lib.rs
+--- a/bench/src/lib.rs	2026-12-22 23:56:33
++++ b/bench/src/lib.rs	2026-12-22 23:56:33
+@@ -141,7 +141,11 @@
+                 flags: FLAGS,
+                 level: 1,
+             };
++            if unsafe { program::LIMIT } == 0xF000_0000 {
++                return program::floor(&self.program, &text, &mut program::Lanes { glyphs: &mut out.glyphs, clusters: &mut out.clusters, flags: &mut out.flags, x_advances: &mut out.x_advances, x_offsets: &mut out.x_offsets, y_offsets: &mut out.y_offsets });
++            }
+             program::shape(&self.program, &self.plan, &text, &mut self.run);
++            if unsafe { program::LIMIT } != u32::MAX { return 0; }
+             self.run
+                 .write(&mut program::Lanes {
+                     glyphs: &mut out.glyphs,
+@@ -274,6 +278,8 @@
+     out: Out,
+ }
+ 
++#[no_mangle]
++pub extern "C" fn limit(n: u32) { unsafe { pmndrs_glyph_shaper_vm::program::LIMIT = n } }
+ #[no_mangle]
+ pub extern "C" fn reserve(bytes: usize) -> *mut u8 {
+     Vec::leak(vec![0u32; bytes.div_ceil(4)]).as_mut_ptr().cast()
+diff -ruN a/examples/analyse.rs b/examples/analyse.rs
+--- a/examples/analyse.rs	1969-12-31 19:00:00
++++ b/examples/analyse.rs	2026-12-22 23:56:33
+@@ -0,0 +1,3 @@
++use pmndrs_glyph_shaper_vm::compiler::{self, program, Options};
++fn main() { for path in std::env::args().skip(1) { let Ok(d) = std::fs::read(&path) else { continue }; let Ok(f) = read_fonts::FontRef::from_index(&d, 0) else { eprintln!("? {path}"); continue };
++ eprintln!("# {path}"); if let Ok(w) = compiler::compile(&f, Options { extents: true, ..Options::default() }) { let _ = program::lower(&f, &w); } } }
+diff -ruN a/examples/prof.rs b/examples/prof.rs
+--- a/examples/prof.rs	1969-12-31 19:00:00
++++ b/examples/prof.rs	2026-12-22 23:56:33
+@@ -0,0 +1,11 @@
++
++use pmndrs_glyph_shaper_vm::program::{self,*};
++fn main(){ let a:Vec<String>=std::env::args().collect(); let p=Program::new(&std::fs::read(&a[1]).unwrap()).unwrap();
++ let t:Vec<u16>=std::fs::read_to_string(&a[2]).unwrap().encode_utf16().collect(); let rtl=a[4]=="1"; let w:usize=a[5].parse().unwrap();
++ let s=u32::from_be_bytes(a[3].as_bytes().try_into().unwrap());
++ let plan=Plan::new(&p,if rtl{Direction::RightToLeft}else{Direction::LeftToRight},s,&[],&[]).unwrap();
++ let labels=plan.labels(&p); println!("{}",labels.join(" "));
++ let mut run=Run::default(); let mut at=0; let mut glyphs=0; while at<t.len(){ let e=(at+w).min(t.len()); program::shape(&p,&plan,&Text{units:[&t[at..e],&[]],first_cluster:at as u32,around:[&t[..at],&t[e..]],ranges:&[],flags:0x140,level:1},&mut run); glyphs+=run.glyphs().len(); at=e;}
++ println!("units {} glyphs {glyphs}",t.len());
++ let c=COUNTS.lock().unwrap(); let (mut b,mut f,mut b8,mut f8,mut hits,mut app,mut st,mut idle,mut rules)=(0,0,0,0,0,0,0,0,0); for x in c.iter(){b+=x.blocks;f+=x.full;b8+=x.blocks8;f8+=x.full8;hits+=x.hits;app+=x.applied;st+=x.steps;rules+=x.rules; if x.applied==0 {idle+=x.steps}} println!("density: blocks of 16 with a candidate {:.1}% of 8 {:.1}%; hits/unit {:.2} applied/unit {:.3} rules/unit {:.2}; steps that change nothing {:.0}%",f as f64*100./b as f64,f8 as f64*100./b8 as f64,hits as f64/t.len() as f64,app as f64/t.len() as f64,rules as f64/t.len() as f64,idle as f64*100./st as f64); for l in &labels { if let Some(i)=l.split('#').nth(1){ let i:usize=i.parse().unwrap(); if let Some(c)=c.get(i){ println!("{l} hits {} applied {} sets {} rules {} deep {} calls {} skipped {}",c.hits,c.applied,c.sets,c.rules,c.deep,c.steps,c.skipped_steps);}}}
++}
+\ No newline at end of file
+diff -ruN a/src/compiler/program/mod.rs b/src/compiler/program/mod.rs
+--- a/src/compiler/program/mod.rs	2026-12-22 23:56:33
++++ b/src/compiler/program/mod.rs	2026-12-22 23:56:33
+@@ -242,11 +242,13 @@
+         }
+     }
+     acyclic(&tables, &order)?;
++    analyse(ir, &props, &low, &tables[0], &systems.used[0]);
+ 
+     let mut kerning = kern::Kerning::new(glyphs);
+     let mut ops = Out::default();
+     let mut triggers: Vec<Vec<Trigger>> = Vec::new();
+     let kerns = ir.kerns();
++    let mut marks_at: Vec<(&str, usize)> = Vec::new();
+     ops.num((order.len() + kerns.len()) as u32);
+     for (table, index) in &order {
+         let lookup = &tables[*table][index];
+@@ -353,6 +355,7 @@
+         });
+         let starts = |t: &Trigger| t.start.0.iter().flat_map(|s| &s.0).any(|w| *w != 0);
+         triggers.push(wanted.filter(starts).collect());
++        marks_at.push((match &lookup.work { Work::Single(_) => "single", Work::Alternate(_) => "alternate", Work::Match(_) => "match", Work::Position(_) => "position", Work::Multiple(_) => "multiple", Work::Reverse(_) => "reverse", Work::Pair(_) => "pair", Work::Cursive(_) => "cursive", _ => "marks" }, ops.0.len()));
+     }
+     // Subtables of the kern table, each an operation that passes over marks.
+     let marks = low.ignored(ir, &props, 8);
+@@ -435,18 +438,28 @@
+         low.kinds as u32,
+     ]);
+     out.all(classes.iter().map(|c| *c as u32));
++    let m = |n: &str, o: &Out| eprintln!("@ {n} {}", o.0.len());
++    m("classes", &out);
+     facts::write(font, &mut out)?;
+     metrics(ir, &mut out);
++    m("advances", &out);
+     extents(ir, &mut out)?;
++    m("extents", &out);
+     charmap(ir, &mut out)?;
++    m("charmap", &out);
+     out.num(low.sets.items.len() as u32);
+     for set in &low.sets.items {
+         let set = listed(set);
+         out.num(set.len() as u32);
+         out.ascending(set);
+     }
++    m("sets", &out);
+     kerning.write(&mut out);
++    m("kerning", &out);
++    let base = out.0.len();
++    for (k, at) in marks_at { eprintln!("@ op:{k} {}", base + at); }
+     out.0.extend(ops.0);
++    m("op:end", &out);
+     // Rules by the class they start at, written now that classes are known.
+     for (table, index) in &order {
+         if let Work::Match(rules) = &tables[*table][index].work {
+@@ -475,6 +488,7 @@
+             }
+         }
+     }
++    m("rule-starts", &out);
+     for wanted in &triggers {
+         out.num(wanted.len() as u32);
+         for trigger in wanted {
+@@ -487,6 +501,7 @@
+             out.ascending(next.unwrap_or_default());
+         }
+     }
++    m("triggers", &out);
+     out.num(kerns.len() as u32);
+     out.all(kerns.iter().map(|k| k.horizontal as u32));
+     let has_states = ir.w(H_FLAGS) & F_KERN_MACHINE != 0;
+@@ -496,6 +511,7 @@
+         (_, true) => HAS_KERN | HAS_KERN_STATES,
+     });
+     systems.write(&mut out, &low.numbers);
++    m("features", &out);
+     Ok(out.0)
+ }
+ 
+@@ -916,4 +932,54 @@
+             out.all(setups.map(|s| s as u32));
+         }
+     }
++}
++
++/// What of a font could run in parallel, for the profile.
++fn analyse(ir: Ir, props: &BTreeMap<u16, u16>, low: &Lowering, lookups: &BTreeMap<u16, Lookup>, used: &BTreeSet<u16>) {
++    // Changes a lookup makes, or None where it changes how many glyphs there are.
++    fn changes(lookups: &BTreeMap<u16, Lookup>, l: &Lookup) -> Option<Vec<(u16, u16)>> {
++        match &l.work {
++            Work::Single(m) => Some(m.iter().map(|p| (*p.0, *p.1)).collect()),
++            Work::Alternate(m) => Some(m.iter().flat_map(|(g, v)| v.iter().map(move |h| (*g, *h))).collect()),
++            Work::Reverse(r) => Some(r.iter().flat_map(|r| r.map.iter().map(|p| (*p.0, *p.1))).collect()),
++            Work::Match(rules) => {
++                let mut all = Vec::new();
++                let mut seen = BTreeSet::new();
++                for r in rules {
++                    let Action::Lookups(n) = &r.action else { return None };
++                    for (_, i) in n { if seen.insert(*i) { all.extend(changes(lookups, &lookups[i])?); } }
++                }
++                Some(all)
++            }
++            _ => None,
++        }
++    }
++    let sets = |l: &Lookup, part: u8| -> Vec<Set> {
++        match &l.work {
++            Work::Match(rules) => { let mut v: Vec<Set> = rules.iter().flat_map(|r| match part { 0 => r.back.clone(), _ => { let mut a = r.input.clone(); a.extend(r.ahead.clone()); a.push(r.start.clone()); a } }).collect(); v.sort_by(|a, b| a.0.cmp(&b.0)); v.dedup(); v }
++            Work::Single(m) => if part == 0 { vec![] } else { vec![Set::of(m.keys().copied())] },
++            Work::Alternate(m) | Work::Multiple(m) => if part == 0 { vec![] } else { vec![Set::of(m.keys().copied())] },
++            _ => vec![Set::of(0..ir.glyphs().min(1))],
++        }
++    };
++    let moves = |c: &[(u16, u16)], s: &[Set]| s.iter().any(|s| c.iter().any(|(g, h)| s.has(*g) != s.has(*h)));
++    let (mut matches, mut free, mut single_input, mut rules_n, mut most) = (0, 0, 0, 0, 0);
++    for l in used.iter().filter_map(|i| lookups.get(i)) {
++        if let Work::Match(rules) = &l.work {
++            matches += 1; rules_n += rules.len(); most = most.max(rules.len());
++            single_input += rules.iter().all(|r| r.input.is_empty()) as usize;
++            if let Some(c) = changes(lookups, l) { free += !moves(&c, &sets(l, 0)) as usize; }
++        }
++    }
++    let list: Vec<&Lookup> = used.iter().filter_map(|i| lookups.get(i)).collect();
++    let (mut pairs, mut safe) = (0, 0);
++    for w in list.windows(2) {
++        if matches!(w[0].work, Work::Reverse(_)) || matches!(w[1].work, Work::Reverse(_)) { continue; }
++        pairs += 1;
++        let (Some(a), Some(b)) = (changes(lookups, w[0]), changes(lookups, w[1])) else { continue };
++        if low.ignored(ir, props, w[0].props) != low.ignored(ir, props, w[1].props) { continue; }
++        // The second also has to leave alone where the first starts, which it does not see again.
++        safe += (!moves(&a, &sets(w[1], 1)) && !moves(&b, &sets(w[0], 0))) as usize;
++    }
++    eprintln!("% lookups {} matches {matches} self-independent {free} single-input {single_input} rules {rules_n} most {most} pairs {pairs} safe {safe}", used.len());
+ }
+diff -ruN a/src/program/machine.rs b/src/program/machine.rs
+--- a/src/program/machine.rs	2026-12-22 23:56:33
++++ b/src/program/machine.rs	2026-12-22 23:56:33
+@@ -41,11 +41,13 @@
+     );
+     run.lane.resize(run.glyphs.len(), 0);
+     run.kern_table = plan.kerns.then_some(false);
++    if super::stop() { return; }
+     let mut placed = false;
+     for round in &plan.rounds {
+         if round.positions && !placed {
+             place(program, run, horizontal);
+             placed = true;
++            if super::stop() { return; }
+         }
+         let mut machine = Machine {
+             program,
+@@ -61,13 +63,16 @@
+             looked: NOWHERE,
+             base: (None, 0),
+         };
+-        machine.round(round);
++        if machine.round(round) { return; }
+     }
+     if !placed {
+         place(program, run, horizontal);
++        if super::stop() { return; }
+     }
+     settle(program, plan, run, horizontal);
++    if super::stop() { return; }
+     run.spread_flags();
++    if super::stop() { return; }
+ }
+ 
+ fn place(program: &Program, run: &mut Run, horizontal: bool) {
+@@ -190,7 +195,7 @@
+ }
+ 
+ impl Machine<'_> {
+-    fn round(&mut self, round: &Round) {
++    fn round(&mut self, round: &Round) -> bool {
+         let mut seen = 0;
+         // Backwards, since a glyph's bits depend on the one after.
+         let mut next = ANY;
+@@ -205,13 +210,26 @@
+                 follow
+             };
+         }
++        if super::stop() { return true; }
+         for step in &round.steps {
++            #[cfg(feature = "compiler")]
++            unsafe { super::STEP = step.op as usize; }
++            super::count(|c| { c.steps += 1; c.skipped_steps += (seen & step.bits == 0) as u64; });
++            #[cfg(feature = "compiler")]
++            {
++                let l = &self.run.lane;
++                let any = |n: usize| l.chunks(n).filter(|b| b.iter().any(|b| b & step.bits != 0)).count() as u64;
++                let (b, b8, t, t8) = (any(16), any(8), l.chunks(16).count() as u64, l.chunks(8).count() as u64);
++                super::count(|c| { c.blocks += t; c.full += b; c.blocks8 += t8; c.full8 += b8; });
++            }
+             if seen & step.bits != 0 {
+                 let changed = self.step(step, round.positions);
+                 // Substitutions can set bits this has not seen; positioning leaves glyphs alone.
+                 seen |= if round.positions { 0 } else { changed };
+             }
++            if super::stop() { return true; }
+         }
++        false
+     }
+ 
+     /// Bits of the glyph with a number, from it and the one after.
+@@ -253,8 +271,10 @@
+                 break;
+             };
+             self.run.seek(self.run.write + skipped);
++            super::count(|c| c.hits += 1);
+             if self.run.glyphs[self.run.read].mask & step.mask != 0 && self.apply(&op) {
+                 changed = ANY;
++                super::count(|c| c.applied += 1);
+             } else {
+                 self.run.seek(self.run.write + 1);
+             }
+@@ -584,6 +604,7 @@
+     }
+ 
+     fn rule_set(&mut self, at: usize) -> bool {
++        super::count(|c| c.sets += 1);
+         let program = self.program;
+         let kind = program.code[at];
+         let mut left = program.code[at + 2];
+@@ -621,6 +642,7 @@
+         let mut applied = false;
+         while left > 0 && !applied {
+             left -= 1;
++            super::count(|c| c.rules += 1);
+             let rule = at;
+             let code = &program.code[rule..];
+             let (input, lookahead) = (code[0] as usize, code[1] as usize);
+@@ -659,6 +681,7 @@
+ 
+     /// Tries one rule: `inputs aheads backs action operands… records…`.
+     fn rule(&mut self, at: usize, kind: u32) -> bool {
++        super::count(|c| c.deep += 1);
+         let program = self.program;
+         let code = &program.code[at..];
+         let [inputs, aheads, backs, action] = [0, 1, 2, 3].map(|i| code[i] as usize);
+diff -ruN a/src/program/mod.rs b/src/program/mod.rs
+--- a/src/program/mod.rs	2026-12-22 23:56:33
++++ b/src/program/mod.rs	2026-12-22 23:56:33
+@@ -11,6 +11,7 @@
+ //! express.
+ 
+ use core::ops::Range;
++use alloc::{string::{String, ToString}, format, vec, vec::Vec};
+ 
+ mod load;
+ mod machine;
+@@ -58,11 +59,64 @@
+ /// Shapes a text into the run. A warm run does not allocate.
+ ///
+ /// Panics when the text does not have a range for each feature the plan wants one for.
++pub static mut LIMIT: u32 = u32::MAX;
++static mut AT: u32 = 0;
++/// Whether to stop at this checkpoint.
++#[inline(always)]
++pub(crate) fn stop() -> bool {
++    unsafe {
++        AT += 1;
++        AT > LIMIT
++    }
++}
++#[derive(Default, Clone, Copy, Debug)]
++pub struct Counts { pub hits: u64, pub masked: u64, pub applied: u64, pub sets: u64, pub rules: u64, pub deep: u64, pub skipped_steps: u64, pub steps: u64, pub idle_steps: u64, pub nexts: u64, pub blocks: u64, pub full: u64, pub blocks8: u64, pub full8: u64 }
++#[cfg(feature = "compiler")]
++pub static COUNTS: std::sync::Mutex<Vec<Counts>> = std::sync::Mutex::new(Vec::new());
++#[cfg(feature = "compiler")]
++pub static mut STEP: usize = 0;
++#[cfg(feature = "compiler")]
++pub fn count(f: impl Fn(&mut Counts)) { unsafe { let mut c = COUNTS.lock().unwrap(); if c.len() <= STEP { c.resize(STEP + 1, Counts::default()); } f(&mut c[STEP]); } }
++#[cfg(not(feature = "compiler"))]
++#[inline(always)]
++pub fn count(_: impl Fn(&mut Counts)) {}
++impl Plan {
++    pub fn labels(&self, program: &Program) -> Vec<String> {
++        let mut all = vec!["load".to_string()];
++        let mut placed = false;
++        for round in &self.rounds {
++            if round.positions && !placed { all.push("place".into()); placed = true; }
++            all.push("fill".into());
++            for step in &round.steps { all.push(format!("op{}#{}", program.ops[step.op as usize].kind, step.op)); }
++        }
++        if !placed { all.push("place".into()); }
++        all.push("settle".into()); all.push("spread".into()); all.push("write".into());
++        all
++    }
++}
+ pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
++    unsafe { AT = 0 };
+     assert!(text.ranges.len() == plan.ranged.len());
+     run.start(text);
++    if stop() { return; }
+     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
+         text::load(program, plan, text, run);
+     }
+     machine::execute(program, plan, run);
++}
++
++/// The least any shaper does: glyphs, advances and the output lanes.
++pub fn floor(program: &Program, text: &Text, lanes: &mut Lanes) -> usize {
++    let units = text.units[0];
++    let n = units.len();
++    let (g, c, f) = (&mut lanes.glyphs[..n], &mut lanes.clusters[..n], &mut lanes.flags[..n]);
++    let (a, x, y) = (&mut lanes.x_advances[..n], &mut lanes.x_offsets[..n], &mut lanes.y_offsets[..n]);
++    for i in 0..n {
++        let id = program.char(units[i] as u32);
++        g[i] = id as u16;
++        a[i] = program.advances[id as usize & 0xFFFF] as i32;
++    }
++    for i in 0..n { c[i] = text.first_cluster + i as u32; }
++    f.fill(0); x.fill(0); y.fill(0);
++    n
+ }

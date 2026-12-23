@@ -113,6 +113,7 @@ Sizes are Brotli unless noted.
 - **AAT is ignored, not refused, by today's shaper and the port.** 116 of 411 local fonts have `morx`, `mort`, `kerx` or
   `trak`. `program::compile` refuses them; the differential calls `lower` directly, since its oracle is built without
   AAT.
+- **Research and experiments:** [shaper VM research](shaper-vm-research/index.md), with a log of every idea tried.
 - **Earlier research:** [shaping compilation research](shaping-compilation-research.md) (semantic operations against
   low-level ones) and [shaping experiments](experiments-shaping-2026-11-22.md). They predate this brief; where they
   disagree, this brief wins.
@@ -136,13 +137,38 @@ If a target is impossible, show which bytes or cycles are irreducible.
 
 ## Order of work
 
-1. Inter Latin, exact, with size and speed. Report.
-2. Remaining general operations: multiple, reverse, cursive, mark-to-ligature, `kern`.
-3. Arabic with Amiri, right to left. Report.
-4. The generic script interpreter: Hebrew, Thai, Hangul, then Indic, Khmer, Myanmar, USE.
-5. Variable fonts, vertical text, AAT.
-6. Remove the port only once the VM is exact on everything the port covers. Until then it stays, as baseline and
-   fallback.
+Set by the owner on 2026-12-22: "Before we over optimize we for sure need completeness and correctness locked in." The
+instruction set is made general first, and every remaining feature is built on it in the plainest correct form. No
+SIMD, caches, fusion or superinstructions until the gate below passes; those ideas wait in the
+[experiment log](shaper-vm-research/experiments.md).
+
+1. Integration gaps: scripts a font lacks, fonts without layout tables, feature ranges, line metrics. Each has a test.
+2. Hebrew, Thai and Lao, Hangul, marks placed without GPOS.
+3. Indic, Khmer, Myanmar, USE. Report.
+4. Remaining lookups: alternates across subtables, `rand`, variation alternates.
+5. Variable fonts at coordinates chosen at run time; vertical text both ways.
+6. AAT: `morx`, `mort`, `kerx`, state machines in `kern`, `ankr`, `trak`. Report.
+
+Remove the port only once the VM is exact on everything the port covers. Until then it stays, as baseline and fallback.
+
+### The gate
+
+All of these on one commit:
+
+- Every script HarfRust shapes, every form of GSUB, GPOS, GDEF and `kern`, variations, vertical text and AAT, with
+  nothing refused that HarfRust shapes, or a short list the owner accepted.
+- No unexplained difference in glyphs, clusters, advances, offsets and flags against the vendored HarfRust over the
+  committed fixtures, at least a million generated cases on the fixture fonts, all 411 local fonts and the system
+  sweep, and real text for each script.
+- Also compared with the current HarfRust release and HarfBuzz, each difference classed as our bug, theirs, or a change
+  of version. A confirmed HarfRust bug is matched, listed, and left for the owner to decide.
+- The public shaping suites run through the VM where licences allow, with results by category.
+- Splicing: an edited run equals a whole reshape in every script, with HarfRust's whole-buffer state listed.
+- Hostile fonts are refused or handled, hostile programs are rejected with clear errors, and fuzzing finds no panic,
+  read out of bounds or endless loop.
+- A bug planted in each instruction is caught.
+- The check for names passes, and scripts added after the freeze add no runtime bytes.
+- A table here of features by test, case count and commit.
 
 The existing differential harness and font corpus judge every step and are not weakened.
 
