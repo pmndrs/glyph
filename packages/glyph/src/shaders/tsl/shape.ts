@@ -21,6 +21,7 @@ import {
   SHAPE_JOIN_ROUND,
   SHAPE_SCREEN_WIDTH,
 } from '../../shape/state.js';
+import { gridLoad, paintColor } from './paint.js';
 import {
   shapeNodes,
   type TslShapeInstance,
@@ -42,7 +43,12 @@ const perpendicular = (v: Node<'vec2'>): Node<'vec2'> => TSL.vec2(v.y.negate(), 
 
 /** The shape shader in TSL. */
 export function shapeShader(instance: TslShapeInstance, resources: TslShapeResources): TslShapeShaderOutput {
-  return shapeNodes(instance, resources, { corner: shapeCorner, coverage: shapeCoverage });
+  return shapeNodes(instance, resources, {
+    corner: shapeCorner,
+    coverage: shapeCoverage,
+    gradient: (address, coordinate, paints, width) =>
+      paintColor(gridLoad(paints, width), address, coordinate, TSL.vec3(0)),
+  });
 }
 
 function shapeCorner(texels: TslShapeTexels, projection: Node<'mat4'>, viewport: Node<'vec2'>): Node<'vec2'> {

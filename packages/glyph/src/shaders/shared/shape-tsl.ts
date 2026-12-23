@@ -4,7 +4,12 @@ import * as THREE from 'three/webgpu';
 import type { DataTexture, Node, TextureNode } from 'three/webgpu';
 
 import { STROKE_RECORD_TEXELS } from '../../shape/encode.js';
-import { SHAPE_CASTS_SHADOW, SHAPE_STATE_TEXELS } from '../../shape/state.js';
+import {
+  SHAPE_CASTS_SHADOW,
+  SHAPE_FILL_GRADIENT,
+  SHAPE_STATE_TEXELS,
+  SHAPE_STROKE_GRADIENT,
+} from '../../shape/state.js';
 
 /** What one draw of shapes binds. Every grid is read with `textureLoad`, so both backends take the same path. */
 export interface TslShapeResources {
@@ -16,6 +21,8 @@ export interface TslShapeResources {
   readonly curves: DataTexture;
   /** Texels per line of those three grids. */
   readonly atlasWidth: number;
+  /** `rgba32float` gradients, on lines as long as those grids'; without it every shape must have one color. */
+  readonly paints?: DataTexture;
   /** `rgba32float` shape states, `SHAPE_STATE_TEXELS` per shape; a node when each draw has states of its own. */
   readonly states: DataTexture | TextureNode;
   readonly statesWidth: number;
@@ -87,6 +94,8 @@ export interface TslShapeProgram {
     coordinate: Node<'vec2'>,
     resources: TslShapeResources,
   ): { readonly coverage: Node<'float'>; readonly distance: Node<'float'> };
+  /** A gradient at a path point: sRGB-encoded and multiplied by its alpha. Inside a `TSL.Fn`. */
+  gradient(address: Node<'int'>, coordinate: Node<'vec2'>, paints: DataTexture, width: number): Node<'vec4'>;
 }
 
 /**
@@ -128,7 +137,7 @@ export function shapeNodes(
   })() as Node<'vec3'>;
 
   const kind = flat(instance.shape);
-  const paint = flat(TSL.select(isStroke, state(4), state(3)));
+  const ink = flat(TSL.select(isStroke, state(4), state(3)));
   const texels: TslShapeTexels = {
     isStroke: kind.bitAnd(TSL.uint(1)).equal(TSL.uint(1)),
     record: record.map(flat) as unknown as TslShapeTexels['record'],
@@ -141,6 +150,25 @@ export function shapeNodes(
     distance.assign(result.distance);
     return result.coverage;
   })() as Node<'float'>;
+
+  const flags = TSL.uint(texels.line.w.add(0.5));
+  const { paints } = resources;
+  const paint =
+    paints === undefined
+      ? ink
+      : (TSL.Fn(() => {
+          const result = TSL.vec4(ink).toVar('shapePaint');
+          const flag = TSL.select(texels.isStroke, TSL.uint(SHAPE_STROKE_GRADIENT), TSL.uint(SHAPE_FILL_GRADIENT));
+          TSL.If(flags.bitAnd(flag).notEqual(TSL.uint(0)), () => {
+            const address = TSL.int(ink.x.add(0.5));
+            const color = program
+              .gradient(address, pathCoordinate, paints, resources.atlasWidth)
+              .toVar('shapeGradient');
+            const straight = color.rgb.div(TSL.max(color.a, 1e-6));
+            result.assign(TSL.vec4(TSL.sRGBTransferEOTF(straight) as unknown as Node<'vec3'>, color.a.mul(ink.a)));
+          });
+          return result;
+        })() as Node<'vec4'>);
 
   // The path plane's normal is the cross product of its axes, which stays right under a non-uniform scale.
   const normal = TSL.cross(
@@ -158,6 +186,6 @@ export function shapeNodes(
     opacity: paint.a.mul(coverage),
     strokeDistance: distance,
     data: flat(state(7)),
-    casts: TSL.uint(texels.line.w.add(0.5)).bitAnd(TSL.uint(SHAPE_CASTS_SHADOW)).notEqual(TSL.uint(0)),
+    casts: flags.bitAnd(TSL.uint(SHAPE_CASTS_SHADOW)).notEqual(TSL.uint(0)),
   };
 }

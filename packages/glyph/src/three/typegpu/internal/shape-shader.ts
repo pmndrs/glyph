@@ -10,6 +10,7 @@ import {
   type TslShapeShaderOutput,
   type TslShapeTexels,
 } from '../../../shaders/shared/shape-tsl.js';
+import { gradientColor, paintTexelSlot } from '../../../shaders/typegpu/paint.js';
 import { shapeCorner, shapeCoverage, TypeGpuShapeRecord } from '../../../shaders/typegpu/shape.js';
 import {
   slugBandCurveTexelSlot,
@@ -68,6 +69,17 @@ const program: TslShapeProgram = {
       }) as Node<'vec2'>
     ).toVar('shapeCoverageAndDistance');
     return { coverage: result.x, distance: result.y };
+  },
+  gradient(address, coordinate, paints, width) {
+    const texels = t3.fromTSL(paints, d.texture2d(d.f32));
+    const paint = tgpu.fn(gradientColor).with(paintTexelSlot, (index) => {
+      'use gpu';
+      return std.textureLoad(texels.$, d.vec2i(index % width, std.intdiv(index, width)), 0);
+    });
+    return t3.toTSL(() => {
+      'use gpu';
+      return paint(t3.fromTSL(address, d.i32).$, t3.fromTSL(coordinate, d.vec2f).$);
+    }) as Node<'vec4'>;
   },
 };
 

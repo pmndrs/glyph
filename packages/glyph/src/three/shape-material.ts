@@ -23,8 +23,9 @@ export interface ShapeMaterial {
  * Defines a material for shapes. Shapes of one definition that follow each other are drawn together, so define it once
  * outside any render function.
  *
- * `create` runs once, when the first shape of the definition is drawn. If it throws, the error is reported to the window's
- * `error` event and those shapes draw nothing; define the material again once whatever it needs is ready.
+ * `create` runs when the first shape of the definition is drawn, and once more for the first that has a gradient. If it
+ * throws, the error is reported to the window's `error` event and those shapes draw nothing; define the material again
+ * once whatever it needs is ready.
  */
 export function defineShapeMaterial(
   create: ShapeMaterial['create'],

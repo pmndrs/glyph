@@ -71,6 +71,32 @@ test('setting a shape to what it already is uploads nothing', () => {
   shapes.dispose();
 });
 
+test('the first gradient compiles a second shader, and one that did not change is not uploaded', () => {
+  const { shapes, frame, modules } = recorded();
+  const shape = shapes.createShape({ path: square });
+  frame();
+  const plain = modules.length;
+  const fill = (color) => ({
+    type: 'linear',
+    from: [0, 0],
+    to: [10, 0],
+    stops: [
+      { offset: 0, color: '#ff0000' },
+      { offset: 1, color },
+    ],
+  });
+  shape.update({ fill: fill('#0000ff') });
+  frame();
+  assert.ok(modules.length > plain);
+  const both = modules.length;
+  shape.update({ fill: fill('#0000ff') });
+  assert.equal(frame().floats.length, 1, 'its style');
+  shape.update({ fill: fill('#00ff00') });
+  assert.equal(frame().floats.length, 2, 'its style and its gradient');
+  assert.equal(modules.length, both);
+  shapes.dispose();
+});
+
 test('wrong options throw where they are written and leave the shape as it was', () => {
   const { shapes } = recorded();
   const shape = shapes.createShape({ path: square });

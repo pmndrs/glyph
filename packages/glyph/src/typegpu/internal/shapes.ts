@@ -9,20 +9,22 @@ import tgpu, {
 } from 'typegpu';
 
 import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
-import { linearColor, type ShapeColorInput } from '../../shape/color.js';
+import { encodedColor, linearColor, type ShapeColorInput } from '../../shape/color.js';
 import { STROKE_RECORD_TEXELS } from '../../shape/encode.js';
-import { SHAPE_STATE_TEXELS } from '../../shape/state.js';
+import { encodeGradient, isGradient, PaintTable, ShapeGradients, type ShapeInk } from '../../shape/gradient.js';
+import { SHAPE_FILL_GRADIENT, SHAPE_STATE_TEXELS } from '../../shape/state.js';
 import {
   changeStyle,
   createStyle,
   drawnParts,
+  hasGradient,
   sameOutlines,
   PLACED_SHAPE_DEFAULTS,
   validatedPlacement,
   writeStyle,
   type PlacedShapeStyle,
-  type ShapeColor,
 } from '../../shape/style.js';
+import { paintTexelSlot, shapeGradientColor } from '../../shaders/typegpu/paint.js';
 import { shapeCorner, shapeCoverage, TypeGpuShapeRecord } from '../../shaders/typegpu/shape.js';
 import {
   slugBandCurveTexelSlot,
@@ -39,21 +41,23 @@ const PLACEMENT_WORDS = 12;
 
 type Resolved = PlacedShapeStyle<ShapeColorInput>;
 
-const NO_COLOR: ShapeColor = { r: 0, g: 0, b: 0 };
+type Part = 'fill' | 'stroke';
+const NO_COLOR: ShapeInk = { r: 0, g: 0, b: 0 };
 
 /** One path drawn by a root of shapes. Create it with the root's `createShape()`. */
 export class TypeGpuShape {
   #renderer: ShapeRenderer | undefined;
   #properties: Resolved;
-  #fill: ShapeColor;
-  #stroke: ShapeColor;
+  readonly #gradients: ShapeGradients;
+  #inks: Readonly<Record<Part, ShapeInk>> = { fill: NO_COLOR, stroke: NO_COLOR };
 
   /** @internal */
   constructor(renderer: ShapeRenderer, options: TypeGpuShapeOptions) {
     this.#properties = validatedPlacement(createStyle<Resolved>(PLACED_SHAPE_DEFAULTS, options));
-    this.#fill = paint('fill', this.#properties);
-    this.#stroke = paint('stroke', this.#properties);
+    this.#gradients = new ShapeGradients(renderer.paints);
+    const paint = this.#readPaint(this.#properties);
     renderer.add(this);
+    paint();
     this.#renderer = renderer;
   }
 
@@ -74,19 +78,39 @@ export class TypeGpuShape {
     if (next === previous) return;
     // A name or CSS function is read through a Canvas 2D, so an unchanged one is not read again; an array may have
     // been changed in place.
-    const kept = (part: 'fill' | 'stroke') => typeof next[part] === 'string' && next[part] === previous[part];
-    const fill = kept('fill') ? this.#fill : paint('fill', next);
-    const stroke = kept('stroke') ? this.#stroke : paint('stroke', next);
+    const paint = this.#readPaint(next, previous);
     // An outline may be refused, so nothing has changed yet.
-    if (sameOutlines(next, previous)) this.#renderer.restyle(this);
+    if (sameOutlines(next, previous)) this.#renderer.restyle(this, next);
     else this.#renderer.reshape(previous, next);
     this.#properties = next;
-    this.#fill = fill;
-    this.#stroke = stroke;
+    paint();
+  }
+
+  /** Reads a style's colors and gradients, which may refuse them; calling the result takes them over. */
+  #readPaint(style: Resolved, previous?: Resolved): () => void {
+    const read = (part: Part): (() => ShapeInk) => {
+      const value = style[part];
+      if (isGradient<ShapeColorInput>(value)) {
+        const words = encodeGradient(value, encodedColor);
+        return () => this.#gradients.set(part, words);
+      }
+      const kept = typeof value === 'string' && value === previous?.[part];
+      const ink = kept ? this.#inks[part] : value === null ? NO_COLOR : linearColor(value);
+      return () => {
+        this.#gradients.clear(part);
+        return ink;
+      };
+    };
+    const [fill, stroke] = [read('fill'), read('stroke')];
+    return () => {
+      this.#inks = { fill: fill(), stroke: stroke() };
+    };
   }
 
   dispose(): void {
-    this.#renderer?.remove(this);
+    if (this.#renderer === undefined) return;
+    this.#renderer.remove(this);
+    this.#gradients.dispose();
     this.#renderer = undefined;
   }
 
@@ -103,18 +127,18 @@ export class TypeGpuShape {
       states,
       offset + PLACEMENT_WORDS,
       this.#properties,
-      this.#fill,
-      this.#stroke,
+      this.#inks.fill,
+      this.#inks.stroke,
       this.#properties.visible,
       false,
     );
   }
 }
 
-function paint(part: 'fill' | 'stroke', properties: Resolved): ShapeColor {
-  const color = properties[part];
-  return color === null ? NO_COLOR : linearColor(color);
-}
+/** Bound beside {@link resources} once a shape has a gradient. */
+const gradients = /* @__PURE__ */ tgpu.bindGroupLayout({
+  paints: { storage: d.arrayOf(d.vec4f), access: 'readonly', visibility: ['fragment'] },
+});
 
 const resources = /* @__PURE__ */ tgpu.bindGroupLayout({
   viewport: { uniform: d.vec2f },
@@ -155,7 +179,12 @@ class GrowingBuffer {
 /** Draws shapes in the order they were added: one instance per fill and per stroke segment, all in one call. */
 export class ShapeRenderer {
   readonly #root: TgpuRoot;
-  readonly #pipeline: TgpuRenderPipeline;
+  readonly #options: TypeGpuShapesOptions;
+  readonly paints: PaintTable = new PaintTable();
+  #pipeline: TgpuRenderPipeline;
+  /** Holds {@link paints} from the first gradient on. */
+  #paints: GrowingBuffer | undefined;
+  #uploadedPaints = -1;
   readonly #viewport: TgpuUniform<d.Vec2f>;
   readonly #atlas = new ShapeAtlas();
   readonly #shapes = new Set<TypeGpuShape>();
@@ -177,7 +206,8 @@ export class ShapeRenderer {
   constructor(options: TypeGpuShapesOptions) {
     const { root } = options;
     this.#root = root;
-    this.#pipeline = createPipeline(options);
+    this.#options = options;
+    this.#pipeline = createPipeline(options, false);
     this.#viewport = root.createUniform(d.vec2f, [1, 1]);
     this.#records = new GrowingBuffer(root, 1024);
     this.#instances = new GrowingBuffer(root, 256);
@@ -187,6 +217,7 @@ export class ShapeRenderer {
   add(shape: TypeGpuShape): void {
     if (this.#disposed) throw new Error('TypeGPU shapes are disposed');
     this.#acquire(shape.properties);
+    this.#expect(shape.properties);
     this.#shapes.add(shape);
     this.#listed = false;
   }
@@ -202,10 +233,12 @@ export class ShapeRenderer {
     // Acquired first, so that a path both use is never without a user.
     this.#acquire(next);
     this.#release(previous);
+    this.#expect(next);
     this.#listed = false;
   }
 
-  restyle(shape: TypeGpuShape): void {
+  restyle(shape: TypeGpuShape, next: Resolved): void {
+    this.#expect(next);
     this.#restyled.add(shape);
   }
 
@@ -223,6 +256,7 @@ export class ShapeRenderer {
     if (!this.#listed || this.#layout !== this.#atlas.layout) this.#list();
     else this.#writeStates();
     if (this.#uploaded !== this.#atlas.revision) this.#uploadAtlas();
+    if (this.#paints !== undefined && this.#uploadedPaints !== this.paints.revision) this.#uploadPaints(this.#paints);
     if (this.#instanceCount === 0) return;
     this.#bound ??= this.#bind();
     recordDraw(this.#root, this.#bound, pass, bindGroups, 0, this.#instanceCount);
@@ -235,9 +269,25 @@ export class ShapeRenderer {
     this.#shapes.clear();
     this.#slots.clear();
     for (const { gpu } of [this.#records, this.#instances, this.#states]) gpu.destroy();
+    this.#paints?.gpu.destroy();
     this.#headers?.destroy();
     this.#curves?.destroy();
     this.#viewport.buffer.destroy();
+  }
+
+  /** Changes to the shader that knows gradients when the first one comes. */
+  #expect(properties: Resolved): void {
+    if (this.#paints !== undefined || !hasGradient(properties)) return;
+    this.#paints = new GrowingBuffer(this.#root, 1024);
+    this.#pipeline = createPipeline(this.#options, true);
+    this.#bound = undefined;
+  }
+
+  #uploadPaints(buffer: GrowingBuffer): void {
+    this.#uploadedPaints = this.paints.revision;
+    const { used, data } = this.paints.grid;
+    if (buffer.reserve(used * 16)) this.#bound = undefined;
+    buffer.write(data, 0, used * 4);
   }
 
   #acquire(properties: Resolved): void {
@@ -324,7 +374,7 @@ export class ShapeRenderer {
   }
 
   #bind(): TgpuRenderPipeline {
-    return this.#pipeline.with(
+    const bound = this.#pipeline.with(
       this.#root.createBindGroup(resources, {
         viewport: this.#viewport,
         instances: this.#instances.gpu,
@@ -334,6 +384,8 @@ export class ShapeRenderer {
         curves: this.#curves!.createView(),
       }),
     );
+    if (this.#paints === undefined) return bound;
+    return bound.with(this.#root.createBindGroup(gradients, { paints: this.#paints.gpu }));
   }
 }
 
@@ -358,7 +410,20 @@ function place(point: d.v2f, across: d.v4f, down: d.v4f, viewport: d.v2f): d.v4f
   return positionTransform.$(d.vec3f(std.dot(across, at), std.dot(down, at), 0), viewport);
 }
 
-function createPipeline(options: TypeGpuShapesOptions): TgpuRenderPipeline {
+/** A color a gradient holds, in the linear light shapes are blended in. */
+function toLinear(encoded: d.v3f): d.v3f {
+  'use gpu';
+  const low = encoded.div(12.92);
+  const high = std.pow(encoded.add(0.055).div(1.055), d.vec3f(2.4));
+  return std.select(high, low, std.le(encoded, d.vec3f(0.04045)));
+}
+
+const paintColor = /* @__PURE__ */ tgpu.fn(shapeGradientColor).with(paintTexelSlot, (index) => {
+  'use gpu';
+  return d.vec4f(gradients.$.paints[index]!);
+});
+
+function createPipeline(options: TypeGpuShapesOptions, painted: boolean): TgpuRenderPipeline {
   const vertex = tgpu.vertexFn({
     in: { index: d.builtin.vertexIndex, instance: d.builtin.instanceIndex },
     out: { position: d.builtin.position, ...varyings },
@@ -407,6 +472,19 @@ function createPipeline(options: TypeGpuShapesOptions): TgpuRenderPipeline {
       others: record.others,
     };
   });
+  const inkSlot = tgpu.slot<(ink: d.v4f, coordinate: d.v2f, flags: number, isStroke: number) => d.v4f>(
+    painted
+      ? (ink, coordinate, flags, isStroke) => {
+          'use gpu';
+          if ((flags & (d.u32(SHAPE_FILL_GRADIENT) << isStroke)) === d.u32(0)) return d.vec4f(ink);
+          const color = paintColor(ink, coordinate);
+          return d.vec4f(toLinear(color.xyz), color.w);
+        }
+      : (ink) => {
+          'use gpu';
+          return d.vec4f(ink);
+        },
+  );
   const fragment = tgpu.fragmentFn({
     in: { position: d.builtin.position, ...varyings },
     out: d.vec4f,
@@ -420,7 +498,8 @@ function createPipeline(options: TypeGpuShapesOptions): TgpuRenderPipeline {
       others: input.others,
     });
     const covered = shapeCoverage(input.coordinate, input.isStroke === 1, record, input.line, input.dash).x;
-    return colorTransform.$(d.vec4f(input.paint.rgb, input.paint.a * covered), input.position);
+    const ink = inkSlot.$(input.paint, input.coordinate, d.u32(input.line.w + 0.5), input.isStroke);
+    return colorTransform.$(d.vec4f(ink.rgb, ink.a * covered), input.position);
   });
   const pipeline = shaderRoot(options)
     .with(slugHeaderWidthAccessor, d.u32(SHAPE_ATLAS_WIDTH))

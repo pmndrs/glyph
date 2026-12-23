@@ -178,6 +178,45 @@ test('wrong options throw where they are written and leave the shape as it was',
   drawing.destroy();
 });
 
+test('a mesh is given another material with its first gradient', () => {
+  const fill = {
+    type: 'linear',
+    from: [0, 0],
+    to: [10, 0],
+    stops: [
+      { offset: 0, color: 'red' },
+      { offset: 1, color: '#0000ff' },
+    ],
+  };
+  let made = 0;
+  const material = (options) => {
+    made += 1;
+    return new Material3D(options);
+  };
+  const shape = new Pixi3DShape({ path: square, opacity: 0.5, material });
+  const plain = shape.material;
+  assert.ok(!('glyphShapePaints' in plain.textures));
+  shape.update({ fill });
+  assert.notEqual(shape.material, plain);
+  assert.ok('glyphShapePaints' in shape.material.textures);
+  assert.equal(shape.material.data.shapeFill[3], 0.5);
+  const address = shape.material.data.shapeFill[0];
+  const kept = shape.material;
+  shape.update({ fill: '#ff0000' });
+  shape.update({ fill, stroke: fill });
+  assert.equal(shape.material, kept);
+  assert.equal(made, 2);
+  const drawing = new Pixi3DSvg(
+    '<svg viewBox="0 0 10 10"><linearGradient id="a"><stop/><stop offset="1" stop-color="red"/></linearGradient><path d="M0 0H10V10Z" fill="url(#a)"/></svg>',
+  );
+  assert.ok('glyphShapePaints' in drawing.material.textures);
+  shape.destroy();
+  const next = new Pixi3DShape({ path: square, fill });
+  assert.ok(next.material.data.shapeFill[0] <= address + 8, 'a place given up is used again');
+  next.destroy();
+  drawing.destroy();
+});
+
 test('a path that encloses nothing draws nothing', () => {
   const shape = new Pixi3DShape({ path: path('M0 0H10') });
   assert.deepEqual([...new Set(shape.geometry.attributes.aPosition.buffer.data)], [0]);

@@ -1,29 +1,32 @@
 import { GlyphInputError } from '../glyph-error.js';
+import { isGradient, type ShapeGradient, type ShapeInk } from './gradient.js';
 import type { ShapeFillRule, ShapePath } from './path.js';
 import {
   SHAPE_CAP_ROUND,
   SHAPE_CAP_SQUARE,
   SHAPE_CASTS_SHADOW,
   SHAPE_EVEN_ODD,
+  SHAPE_FILL_GRADIENT,
   SHAPE_HIDDEN,
   SHAPE_JOIN_MITER,
   SHAPE_JOIN_ROUND,
   SHAPE_SCREEN_WIDTH,
+  SHAPE_STROKE_GRADIENT,
 } from './state.js';
 import { IDENTITY, type ShapeCap, type ShapeJoin, type SvgShape, type SvgTransform } from './svg.js';
 
 export type ShapePart = 'fill' | 'stroke';
 
-/** What a shape draws. `Paint` is what the renderer integration takes for a color. */
-export interface ShapeStyle<Paint> {
+/** What a shape draws. `Color` is what the renderer integration takes for a color. */
+export interface ShapeStyle<Color> {
   readonly path: ShapePath;
   /** Default white; null draws no fill. */
-  readonly fill?: Paint | null;
+  readonly fill?: Color | ShapeGradient<Color> | null;
   readonly fillOpacity?: number;
   /** Default `'nonzero'`. */
   readonly fillRule?: ShapeFillRule;
   /** Default null: no stroke. */
-  readonly stroke?: Paint | null;
+  readonly stroke?: Color | ShapeGradient<Color> | null;
   readonly strokeOpacity?: number;
   /** In path units, or in device pixels when {@link strokeUnits} is `'pixel'`. Default 1. */
   readonly strokeWidth?: number;
@@ -46,10 +49,10 @@ export interface ShapeStyle<Paint> {
 }
 
 /** Every property with its default filled in; the three that may be empty stay so. */
-export type ResolvedShapeStyle<Paint> = Readonly<
-  Required<Omit<ShapeStyle<Paint>, 'fill' | 'stroke' | 'strokeDash'>> & {
-    fill: Paint | null;
-    stroke: Paint | null;
+export type ResolvedShapeStyle<Color> = Readonly<
+  Required<Omit<ShapeStyle<Color>, 'fill' | 'stroke' | 'strokeDash'>> & {
+    fill: Color | ShapeGradient<Color> | null;
+    stroke: Color | ShapeGradient<Color> | null;
     strokeDash: readonly [number, number] | null;
   }
 >;
@@ -80,7 +83,7 @@ export interface ShapePlacement {
   readonly visible?: boolean;
 }
 
-export type PlacedShapeStyle<Paint> = ResolvedShapeStyle<Paint> & Readonly<Required<ShapePlacement>>;
+export type PlacedShapeStyle<Color> = ResolvedShapeStyle<Color> & Readonly<Required<ShapePlacement>>;
 
 export const PLACED_SHAPE_DEFAULTS: Omit<PlacedShapeStyle<string>, 'path'> = {
   ...SHAPE_DEFAULTS,
@@ -179,6 +182,11 @@ export function drawnParts(style: ResolvedShapeStyle<unknown>): ShapePart[] {
   return (['fill', 'stroke'] as const).filter((part) => style[part] !== null);
 }
 
+/** Whether a style paints anything with a gradient. */
+export function hasGradient(style: ResolvedShapeStyle<unknown>): boolean {
+  return isGradient(style.fill) || isGradient(style.stroke);
+}
+
 /** Whether two styles draw the same outlines, however they paint them. */
 export function sameOutlines(left: ResolvedShapeStyle<unknown>, right: ResolvedShapeStyle<unknown>): boolean {
   return (
@@ -204,8 +212,8 @@ export function writeStyle(
   target: Float32Array,
   offset: number,
   style: ResolvedShapeStyle<unknown>,
-  fill: ShapeColor,
-  stroke: ShapeColor,
+  fill: ShapeInk,
+  stroke: ShapeInk,
   visible: boolean,
   castShadow: boolean,
 ): void {
@@ -215,7 +223,9 @@ export function writeStyle(
     (style.strokeUnits === 'pixel' ? SHAPE_SCREEN_WIDTH : 0) |
     (style.fillRule === 'evenodd' ? SHAPE_EVEN_ODD : 0) |
     (visible ? 0 : SHAPE_HIDDEN) |
-    (castShadow ? SHAPE_CASTS_SHADOW : 0);
+    (castShadow ? SHAPE_CASTS_SHADOW : 0) |
+    (fill.gradient === true ? SHAPE_FILL_GRADIENT : 0) |
+    (stroke.gradient === true ? SHAPE_STROKE_GRADIENT : 0);
   // oxfmt-ignore
   target.set([
     fill.r, fill.g, fill.b, (fill.a ?? 1) * style.fillOpacity * style.opacity,

@@ -1,11 +1,13 @@
 /** Shapes as Three objects, with the shader that draws them handed in by the entry that names it. */
 import * as THREE from 'three/webgpu';
 
+import { encodeGradient, isGradient, ShapeGradients, type ShapeGradient, type ShapeInk } from '../shape/gradient.js';
 import type { ShapePath } from '../shape/path.js';
 import {
   changeStyle,
   createStyle,
   drawnParts,
+  hasGradient,
   inkContains,
   sameOutlines,
   SHAPE_DEFAULTS,
@@ -19,10 +21,10 @@ import {
 } from '../shape/style.js';
 import { parseSvg, type SvgDocument } from '../shape/svg.js';
 import type { ShapeMaterial } from './shape-material.js';
-import { atlas, ShapeBatch, syncAtlas, type PlacedShape, type ShapeShader } from './internal/shape-batch.js';
+import { atlas, paints, ShapeBatch, syncAtlas, type PlacedShape, type ShapeShader } from './internal/shape-batch.js';
 
-/** A color, or null to leave the part undrawn. */
-export type ShapePaint = THREE.ColorRepresentation | null;
+/** A color or a gradient, or null to leave the part undrawn. */
+export type ShapePaint = THREE.ColorRepresentation | ShapeGradient<THREE.ColorRepresentation> | null;
 
 export interface ShapeProperties extends ShapeStyle<THREE.ColorRepresentation> {
   /** Four numbers for the shape's material, which reads them as `shader.data`. */
@@ -56,8 +58,9 @@ export class SceneShape extends THREE.Object3D {
   outlines = 0;
   readonly #kit: ShapeKit;
   #properties: Resolved;
-  readonly #fill = new THREE.Color();
-  readonly #stroke = new THREE.Color();
+  readonly #colors = { fill: new THREE.Color(), stroke: new THREE.Color() };
+  readonly #gradients = new ShapeGradients(paints);
+  #inks: { readonly fill: ShapeInk; readonly stroke: ShapeInk } = this.#colors;
   #batch: ShapeBatch | undefined;
   #placed: PlacedShape[] | undefined;
   #disposed = false;
@@ -67,8 +70,9 @@ export class SceneShape extends THREE.Object3D {
     this.name = 'Shape';
     this.#kit = kit;
     this.#properties = createStyle<Resolved>(DEFAULTS, properties);
-    this.#applyPaint();
+    const applyPaint = this.#readPaint(this.#properties);
     atlas.hold(this.path, this.parts);
+    applyPaint();
   }
 
   get path(): ShapePath {
@@ -85,6 +89,7 @@ export class SceneShape extends THREE.Object3D {
     const previous = this.#properties;
     const resolved = changeStyle(previous, DEFAULTS, properties);
     if (resolved === previous) return this;
+    const applyPaint = this.#readPaint(resolved);
     if (resolved.material !== previous.material || !sameOutlines(resolved, previous)) {
       // The new parts are held before the old ones go, so an unchanged path is never encoded twice.
       atlas.hold(resolved.path, drawnParts(resolved));
@@ -92,7 +97,7 @@ export class SceneShape extends THREE.Object3D {
       this.#properties = resolved;
       this.outlines += 1;
     } else this.#properties = resolved;
-    this.#applyPaint();
+    applyPaint();
     this.revision += 1;
     return this;
   }
@@ -100,6 +105,10 @@ export class SceneShape extends THREE.Object3D {
   /** @internal */
   get parts(): readonly ShapePart[] {
     return drawnParts(this.#properties);
+  }
+  /** @internal */
+  get gradients(): boolean {
+    return hasGradient(this.#properties);
   }
   /** @internal A pixel-wide stroke reaches past any bound stated in scene units. */
   get screenWidth(): boolean {
@@ -117,7 +126,8 @@ export class SceneShape extends THREE.Object3D {
       m[2], -m[6], m[10], m[14],
     ], offset);
     const style = this.#properties;
-    writeStyle(target, offset + PLACEMENT_WORDS, style, this.#fill, this.#stroke, visible, this.castShadow);
+    const { fill, stroke } = this.#inks;
+    writeStyle(target, offset + PLACEMENT_WORDS, style, fill, stroke, visible, this.castShadow);
     target.set(style.data, offset + PLACEMENT_WORDS + STYLE_WORDS);
   }
 
@@ -196,6 +206,7 @@ export class SceneShape extends THREE.Object3D {
     this.#batch?.dispose();
     this.#batch = undefined;
     for (const part of this.parts) atlas.release(this.path, part);
+    this.#gradients.dispose();
   }
 
   /** @internal */
@@ -203,11 +214,31 @@ export class SceneShape extends THREE.Object3D {
     return this.#disposed;
   }
 
-  #applyPaint(): void {
-    if (this.#properties.fill !== null) this.#fill.set(this.#properties.fill);
-    if (this.#properties.stroke !== null) this.#stroke.set(this.#properties.stroke);
+  /** Reads a style's colors and gradients, which may refuse them; calling the result takes them over. */
+  #readPaint(style: Resolved): () => void {
+    const paint = (part: ShapePart) => {
+      const value = style[part];
+      if (!isGradient<THREE.ColorRepresentation>(value)) {
+        return () => {
+          this.#gradients.clear(part);
+          return value === null ? this.#colors[part] : this.#colors[part].set(value);
+        };
+      }
+      const words = encodeGradient(value, encodedColor);
+      return () => this.#gradients.set(part, words);
+    };
+    const [fill, stroke] = [paint('fill'), paint('stroke')];
+    return () => {
+      this.#inks = { fill: fill(), stroke: stroke() };
+    };
   }
 }
+
+const read = new THREE.Color();
+const encodedColor = (color: THREE.ColorRepresentation): ShapeInk => {
+  const { r, g, b } = read.set(color).getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+  return { r, g, b };
+};
 
 /** The floats of a shape's state before its style: three rows of its placement. */
 const PLACEMENT_WORDS = 12;

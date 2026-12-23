@@ -73,6 +73,31 @@ test('a prop that did not change leaves what was set by hand', async () => {
   await renderer.unmount();
 });
 
+test('a gradient written anew with every render is the same prop until it changes', async () => {
+  let shape;
+  const scene = (color) =>
+    createElement(Shape, {
+      ref: (object) => void (shape = object ?? shape),
+      path: square,
+      fill: {
+        type: 'linear',
+        from: [0, 0],
+        to: [10, 0],
+        stops: [
+          { offset: 0, color: 'red' },
+          { offset: 1, color },
+        ],
+      },
+    });
+  const renderer = await create(scene('blue'));
+  shape.set({ fill: 'black' });
+  await act(async () => renderer.update(scene('blue')));
+  assert.equal(shape.properties.fill, 'black', 'an animation keeps what it set');
+  await act(async () => renderer.update(scene('lime')));
+  assert.equal(shape.properties.fill.stops[1].color, 'lime');
+  await renderer.unmount();
+});
+
 test('a drawing made again stays where it was among its siblings', async () => {
   let group;
   const source = '<svg><rect width="4" height="4" fill="currentColor"/></svg>';

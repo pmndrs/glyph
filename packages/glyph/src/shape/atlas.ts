@@ -6,7 +6,7 @@ import type { ShapePath } from './path.js';
 export const SHAPE_ATLAS_WIDTH = 1024;
 
 /** The tallest texture every WebGPU device takes. */
-const MAX_LINES = 8192;
+export const MAX_LINES = 8192;
 
 /** Words of a fill record that hold bases into the other grids. */
 const HORIZONTAL_HEADERS = 8;

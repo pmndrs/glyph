@@ -161,6 +161,37 @@ test('setting a shape to what it already is uploads nothing', () => {
   group.dispose();
 });
 
+const across = (color) => ({
+  type: 'linear',
+  from: [0, 0],
+  to: [10, 0],
+  stops: [
+    { offset: 0, color: 'red' },
+    { offset: 1, color },
+  ],
+});
+
+test('the shapes of a draw change to a material of gradients with the first that has one', () => {
+  const group = groupOf(300);
+  const [first, second] = draws(group);
+  const plain = first.material;
+  assert.equal(second.material, plain);
+  const shapes = group.children.filter((child) => child instanceof Shape);
+  shapes[3].set({ fill: across('blue') });
+  group.updateMatrixWorld();
+  assert.equal(group.draws, 2);
+  assert.notEqual(first.material, plain);
+  assert.equal(second.material, plain, 'a draw without gradients keeps the shader it had');
+  const { version } = first.material;
+  shapes[4].set({ stroke: across('lime') });
+  shapes[3].set({ fill: across('teal') });
+  group.updateMatrixWorld();
+  assert.equal(first.material.version, version);
+  assert.throws(() => shapes[4].set({ fill: { ...across('red'), stops: [] } }), GlyphInputError);
+  assert.equal(shapes[4].properties.fill, 0xffffff);
+  group.dispose();
+});
+
 test('a material that cannot be made is reported once, and only its own shapes draw nothing', () => {
   const failure = new Error('material failed');
   let attempts = 0;

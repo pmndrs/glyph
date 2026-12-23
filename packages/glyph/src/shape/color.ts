@@ -20,6 +20,14 @@ export function linearColor(input: ShapeColorInput): ShapeColor {
   return toLinear(digits.map((digit) => Number.parseInt(wide === 2 ? digit : digit + digit, 16)));
 }
 
+/** The sRGB-encoded value of a color, as gradients are stored. */
+export function encodedColor(input: ShapeColorInput): ShapeColor {
+  const { r, g, b, a = 1 } = linearColor(input);
+  const channel = (value: number): number =>
+    value <= 0.003_130_8 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
+  return { r: channel(r), g: channel(g), b: channel(b), a };
+}
+
 function toLinear([r, g, b, a = 255]: ArrayLike<number> & Iterable<number>): ShapeColor {
   const channel = (byte: number): number => (byte <= 10.314_75 ? byte / 3294.6 : ((byte / 255 + 0.055) / 1.055) ** 2.4);
   return { r: channel(r!), g: channel(g!), b: channel(b!), a: a / 255 };
@@ -28,7 +36,10 @@ function toLinear([r, g, b, a = 255]: ArrayLike<number> & Iterable<number>): Sha
 let canvas: OffscreenCanvasRenderingContext2D | null | undefined;
 
 function cssColor(input: string): Uint8ClampedArray {
-  canvas ??= typeof OffscreenCanvas === 'undefined' ? null : new OffscreenCanvas(1, 1).getContext('2d');
+  canvas ??=
+    typeof OffscreenCanvas === 'undefined'
+      ? null
+      : new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
   if (canvas === null) throw new GlyphInputError([], `without a Canvas 2D, write the color "${input}" as #rrggbb`);
   // A string that is no color leaves the one set before it in place.
   canvas.fillStyle = '#000';

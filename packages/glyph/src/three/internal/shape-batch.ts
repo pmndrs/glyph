@@ -2,6 +2,7 @@ import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
 import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
+import { PaintTable } from '../../shape/gradient.js';
 import { STROKE_RECORD_TEXELS } from '../../shape/encode.js';
 import { SHAPE_STATE_TEXELS } from '../../shape/state.js';
 import { reportUncaught } from '../../render-failures.js';
@@ -164,6 +165,8 @@ class ShapeChunk {
   #states: Float32Array<ArrayBuffer>;
   #material: ShapeMaterial | undefined;
   #layers = 0;
+  /** Whether any shape has had a gradient since the draw was given its shapes. */
+  #gradients = false;
   #instances = new Uint32Array(0);
   readonly #shader: ShapeShader;
   #fresh = true;
@@ -176,7 +179,7 @@ class ShapeChunk {
     geometry.setIndex([0, 1, 2, 2, 1, 3]);
     geometry.boundingSphere = sphere;
     geometry.boundingBox = new THREE.Box3();
-    this.mesh = new ShapeDraw(statesTexture(this.#states), geometry, materialOf(undefined, shader));
+    this.mesh = new ShapeDraw(statesTexture(this.#states), geometry, materialOf(undefined, shader, false));
     this.mesh.name = '@pmndrs/glyph:shape-draw';
     this.mesh.matrixAutoUpdate = false;
     // Picking goes through each Shape, which knows its outline.
@@ -210,7 +213,8 @@ class ShapeChunk {
     this.#shapes.length = 0;
     for (let index = start; index < end; index += 1) this.#shapes.push(shapes[index]!.shape);
     this.#listInstances();
-    this.mesh.material = materialOf(material, this.#shader);
+    this.#gradients = this.#shapes.some((shape) => shape.gradients);
+    this.mesh.material = materialOf(material, this.#shader, this.#gradients);
     this.#material = material;
     this.mesh.layers.mask = this.#layers = layers.mask;
     this.#fresh = true;
@@ -286,6 +290,9 @@ class ShapeChunk {
       if (visible) shape.inkBounds(slot.box).applyMatrix4(matrix);
       else slot.box.makeEmpty();
       changed = true;
+      if (!shape.gradients || this.#gradients) continue;
+      this.#gradients = true;
+      this.mesh.material = materialOf(this.#material, this.#shader, true);
     }
     setDrawShadowFlags(this.mesh, flags);
     this.mesh.frustumCulled = culled;
@@ -309,27 +316,36 @@ class ShapeChunk {
 
 /** Every outline any shape shows, shared by all scenes and renderers of the page as Three shares a texture. */
 export const atlas: ShapeAtlas = new ShapeAtlas();
+/** Their gradients, shared alike. */
+export const paints: PaintTable = new PaintTable();
 
 interface AtlasTextures {
   readonly table: THREE.DataTexture;
   readonly headers: THREE.DataTexture;
   readonly curves: THREE.DataTexture;
+  readonly paints: THREE.DataTexture;
 }
 
 let textures: AtlasTextures | undefined;
 let uploaded = -1;
+let uploadedPaints = -1;
 
 function atlasTextures(): AtlasTextures {
   textures ??= {
     table: gridTexture(atlas.table.data, SHAPE_ATLAS_WIDTH, THREE.RGBAFormat, THREE.FloatType),
     headers: gridTexture(atlas.headers.data, SHAPE_ATLAS_WIDTH, THREE.RedIntegerFormat, THREE.UnsignedIntType),
     curves: gridTexture(atlas.curves.data, SHAPE_ATLAS_WIDTH, THREE.RGBAIntegerFormat, THREE.UnsignedIntType),
+    paints: gridTexture(paints.grid.data, SHAPE_ATLAS_WIDTH, THREE.RGBAFormat, THREE.FloatType),
   };
   return textures;
 }
 
-/** Schedules the upload of outlines encoded since the last call. */
+/** Schedules the upload of outlines and gradients encoded since the last call. */
 export function syncAtlas(): void {
+  if (uploadedPaints !== paints.revision) {
+    uploadedPaints = paints.revision;
+    syncGrid(atlasTextures().paints, paints.grid);
+  }
   if (uploaded === atlas.revision) return;
   uploaded = atlas.revision;
   const current = atlasTextures();
@@ -372,23 +388,32 @@ function gridTexture(
   return texture;
 }
 
-const defaultMaterials = new WeakMap<ShapeShader, THREE.NodeMaterial>();
-const definedMaterials = new WeakMap<ShapeShader, WeakMap<ShapeMaterial, THREE.NodeMaterial>>();
+/** The materials of one shader, with gradients or without: the default one, and each definition's. */
+interface Materials {
+  standard?: THREE.NodeMaterial;
+  readonly defined: WeakMap<ShapeMaterial, THREE.NodeMaterial>;
+}
+const materials = new WeakMap<ShapeShader, Record<'plain' | 'gradients', Materials>>();
 
 /**
- * The one Three material of every draw of a definition. Three generates and compiles a shader per material, which takes
+ * The Three material of every draw of a definition: one for draws whose shapes all have one color, whose shader knows
+ * nothing of gradients, and one for the others. Three generates and compiles a shader per material, which takes
  * milliseconds, so a draw that comes or goes must not bring one of its own.
  */
-function materialOf(definition: ShapeMaterial | undefined, shader: ShapeShader): THREE.NodeMaterial {
-  if (definition === undefined) {
-    let made = defaultMaterials.get(shader);
-    if (made === undefined) defaultMaterials.set(shader, (made = createMaterial(undefined, shader)));
-    return made;
+function materialOf(
+  definition: ShapeMaterial | undefined,
+  shader: ShapeShader,
+  gradients: boolean,
+): THREE.NodeMaterial {
+  let kinds = materials.get(shader);
+  if (kinds === undefined) {
+    kinds = { plain: { defined: new WeakMap() }, gradients: { defined: new WeakMap() } };
+    materials.set(shader, kinds);
   }
-  let defined = definedMaterials.get(shader);
-  if (defined === undefined) definedMaterials.set(shader, (defined = new WeakMap()));
-  let made = defined.get(definition);
-  if (made === undefined) defined.set(definition, (made = createDefinedMaterial(definition, shader)));
+  const kind = gradients ? kinds.gradients : kinds.plain;
+  if (definition === undefined) return (kind.standard ??= createMaterial(undefined, shader, gradients));
+  let made = kind.defined.get(definition);
+  if (made === undefined) kind.defined.set(definition, (made = createDefinedMaterial(definition, shader, gradients)));
   return made;
 }
 
@@ -396,9 +421,9 @@ function materialOf(definition: ShapeMaterial | undefined, shader: ShapeShader):
  * A definition whose `create` throws draws nothing. Batches are built inside the Scene's traversal, where a throw would
  * leave Three's renderer drawing into its internal output target, so the exception is reported once instead.
  */
-function createDefinedMaterial(definition: ShapeMaterial, shader: ShapeShader): THREE.NodeMaterial {
+function createDefinedMaterial(definition: ShapeMaterial, shader: ShapeShader, gradients: boolean): THREE.NodeMaterial {
   try {
-    return createMaterial(definition, shader);
+    return createMaterial(definition, shader, gradients);
   } catch (error) {
     reportUncaught(error);
     const nothing = new THREE.NodeMaterial();
@@ -410,17 +435,25 @@ function createDefinedMaterial(definition: ShapeMaterial, shader: ShapeShader): 
 /** What the states of a draw are read through until the first draw is met. */
 let noStates: THREE.DataTexture | undefined;
 
-function createMaterial(material: ShapeMaterial | undefined, shapeShader: ShapeShader): THREE.NodeMaterial {
+function createMaterial(
+  material: ShapeMaterial | undefined,
+  shapeShader: ShapeShader,
+  gradients: boolean,
+): THREE.NodeMaterial {
   noStates ??= statesTexture(new Float32Array(STATE_WORDS));
   const states = TSL.texture(noStates);
   states.onObjectUpdate(({ object }) => {
     if (object instanceof ShapeDraw) states.value = object.states;
   });
   const instance = TSL.attribute('shapeInstance', 'uvec2') as unknown as THREE.Node<'uvec2'>;
+  const { table, headers, curves, paints: colors } = atlasTextures();
   const shader = shapeShader(
     { record: instance.x, shape: instance.y },
     {
-      ...atlasTextures(),
+      table,
+      headers,
+      curves,
+      ...(gradients ? { paints: colors } : {}),
       atlasWidth: SHAPE_ATLAS_WIDTH,
       states,
       statesWidth: STATES_WIDTH,

@@ -3,6 +3,7 @@ import { Buffer, BufferImageSource, BufferUsage, Texture } from 'pixi.js';
 
 import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
 import { encodeStroke, FILL_RECORD_TEXELS, STROKE_RECORD_TEXELS, TEXEL } from '../../shape/encode.js';
+import { PaintTable } from '../../shape/gradient.js';
 import type { ShapePath } from '../../shape/path.js';
 import type { ShapePart } from '../../shape/style.js';
 
@@ -10,10 +11,18 @@ import type { ShapePart } from '../../shape/style.js';
 const atlas = new ShapeAtlas();
 const headers = gridTexture(atlas.headers, 1, 'glyph shape headers');
 const curves = gridTexture(atlas.curves, 4, 'glyph shape curves');
+/** The gradients of every shape. */
+export const paints: PaintTable = new PaintTable();
+const paintTexture = gridTexture(paints.grid, 4, 'glyph shape paints');
 /** The textures a shape's material binds, by the names its bits give them. */
 export const shapeTextures: Readonly<Record<string, Texture>> = {
   glyphShapeHeaders: headers.texture,
   glyphShapeCurves: curves.texture,
+};
+/** Those of a material whose shapes may have gradients. */
+export const gradientTextures: Readonly<Record<string, Texture>> = {
+  ...shapeTextures,
+  glyphShapePaints: paintTexture.texture,
 };
 
 /** Corner and part, then a record: the vertex every outline shares. */
@@ -158,6 +167,16 @@ const materials = new Set<BaseMaterial3D>();
 export function trackMaterial(material: BaseMaterial3D): void {
   materials.add(material);
   material.data['shapeLines'] = [atlas.headers.lines, atlas.curves.lines];
+  if ('glyphShapePaints' in material.textures) material.data['shapePaintLines'] = paints.grid.lines;
+}
+
+let paintRevision = 0;
+
+/** Uploads the gradients if any has changed. */
+export function syncPaints(): void {
+  if (paintRevision === paints.revision) return;
+  paintRevision = paints.revision;
+  if (paintTexture.update(true)) for (const material of materials) trackMaterial(material);
 }
 
 export function untrackMaterial(material: BaseMaterial3D): void {
@@ -198,7 +217,11 @@ function vec4Attributes(buffer: Buffer, names: readonly string[], stride: number
 }
 
 /** A grid of u32 words as rgba8unorm texels, the one format PixiJS 3D's float-sampled material textures keep exact. */
-function gridTexture(grid: AtlasGrid<Uint32Array<ArrayBuffer>>, words: number, label: string) {
+function gridTexture(
+  grid: AtlasGrid<Uint32Array<ArrayBuffer> | Float32Array<ArrayBuffer>>,
+  words: number,
+  label: string,
+) {
   const texelsPerLine = SHAPE_ATLAS_WIDTH * words;
   const source = new BufferImageSource({
     resource: new Uint8Array(grid.data.buffer),

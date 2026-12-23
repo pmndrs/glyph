@@ -1,6 +1,6 @@
 import type { ShaderBit } from '@pixi/3d';
 
-import { shapeFragmentGlsl, shapeGlsl, shapeWgsl } from '../generated/shape-shaders.js';
+import { shapeFragmentGlsl, shapeGlsl, shapePaintGlsl, shapePaintWgsl, shapeWgsl } from '../generated/shape-shaders.js';
 
 const RECORD = ['First', 'Second', 'Third', 'Own', 'Others'];
 /** What a mesh of one shape reads from its material, and a drawing's mesh from its vertices. */
@@ -47,25 +47,35 @@ const GLSL: Dialect = {
 
 /**
  * The bits that turn a material into a shape's: where its corners lie, how much of a pixel it covers, and its color.
- * A pass that asks only where a mesh is, or which of its pixels exist, takes the first or the first two.
+ * A pass that asks only where a mesh is, or which of its pixels exist, takes the first or the first two. With
+ * `gradients` a style's color may be the address of one.
  */
-export function createShapeBits(source: ShapeStyleSource): ShaderBit[] {
+export function createShapeBits(source: ShapeStyleSource, gradients: boolean): ShaderBit[] {
   const inVertices = source === 'vertex';
-  const wgsl = shapeCode(WGSL, inVertices);
-  const glsl = shapeCode(GLSL, inVertices);
+  const wgsl = shapeCode(WGSL, inVertices, gradients);
+  const glsl = shapeCode(GLSL, inVertices, gradients);
+  const kind = gradients ? `${source}:gradients` : source;
   return [
     {
       level: 'shape',
-      name: `pmndrsGlyphShape:${source}`,
+      name: `pmndrsGlyphShape:${kind}`,
       attributes: {
         ...fields('aShape', RECORD, 'float32x4'),
         ...(inVertices ? fields('aShape', ['Basis', 'Origin', ...STYLE], 'float32x4') : {}),
       },
-      bindings: { material: { shapeLines: 'vec2<f32>', ...(inVertices ? {} : fields('shape', STYLE, 'vec4<f32>')) } },
+      bindings: {
+        material: {
+          shapeLines: 'vec2<f32>',
+          ...(gradients ? { shapePaintLines: 'f32' } : {}),
+          ...(inVertices ? {} : fields('shape', STYLE, 'vec4<f32>')),
+        },
+      },
       interStage: { vShapePoint: 'vec3<f32>', ...fields('vShape', varyings(inVertices), 'vec4<u32>') },
-      textures: ['glyphShapeHeaders', 'glyphShapeCurves'],
+      textures: ['glyphShapeHeaders', 'glyphShapeCurves', ...(gradients ? ['glyphShapePaints'] : [])],
       gpu: {
-        header: `var<private> glyphShapeLines: vec2<f32>;\n${shapeWgsl}`,
+        header: `var<private> glyphShapeLines: vec2<f32>;\n${shapeWgsl}${
+          gradients ? `\nvar<private> glyphShapePaintLines: f32;\n${shapePaintWgsl}` : ''
+        }`,
         vertex: { beforeTransform: wgsl.corner, end: wgsl.varyings },
       },
       gl: {
@@ -75,7 +85,7 @@ export function createShapeBits(source: ShapeStyleSource): ShaderBit[] {
     },
     {
       level: 'cutout',
-      name: `pmndrsGlyphShapeCoverage:${source}`,
+      name: `pmndrsGlyphShapeCoverage:${kind}`,
       gpu: { fragment: { material: wgsl.coverage } },
       gl: {
         fragment: {
@@ -84,13 +94,17 @@ export function createShapeBits(source: ShapeStyleSource): ShaderBit[] {
           header: `vec2 glyphShapeLines;
 vec4 sampleGlyphShapeHeadersDirect(vec2 uv);
 vec4 sampleGlyphShapeCurvesDirect(vec2 uv);
-${shapeFragmentGlsl}`,
+${shapeFragmentGlsl}${
+            gradients
+              ? `\nfloat glyphShapePaintLines;\nvec4 sampleGlyphShapePaintsDirect(vec2 uv);\n${shapePaintGlsl}`
+              : ''
+          }`,
           material: glsl.coverage,
         },
       },
     },
     {
-      name: `pmndrsGlyphShapePaint:${source}`,
+      name: `pmndrsGlyphShapePaint:${kind}`,
       gpu: { fragment: { material: wgsl.paint } },
       gl: { fragment: { material: glsl.paint } },
     },
@@ -109,12 +123,19 @@ function varyings(inVertices: boolean): string[] {
 function shapeCode(
   dialect: Dialect,
   inVertices: boolean,
+  gradients: boolean,
 ): Record<'corner' | 'varyings' | 'coverage' | 'paint', string> {
   const { input, output, camera, vec3, vec4, mat4, toBits, fromBits, local } = dialect;
   const given = (name: string): string => (inVertices ? `${input}aShape${name}` : `material.shape${name}`);
   const passed = (name: string): string =>
     inVertices ? `${fromBits}(${input}vShape${name})` : `material.shape${name}`;
-  const painted = `mix(${passed('Fill')}, ${passed('Stroke')}, step(0.5, ${input}vShapePoint.z))`;
+  const ink = `mix(${passed('Fill')}, ${passed('Stroke')}, step(0.5, ${input}vShapePoint.z))`;
+  const painted = gradients ? 'shapePaint' : `(${ink})`;
+  const paint = gradients
+    ? `
+  glyphShapePaintLines = material.shapePaintLines;
+  ${local(vec4, 'shapePaint')} = glyphShapePaint(${ink}, ${passed('Line')}, ${input}vShapePoint.z > 0.5, ${input}vShapePoint.xy);`
+    : '';
   const placement = inVertices
     ? `
   ${local(vec4, 'shapeBasis')} = ${input}aShapeBasis;
@@ -150,7 +171,7 @@ ${varyings(inVertices)
   .map((name) => `  ${output}vShape${name} = ${toBits}(${input}aShape${name});`)
   .join('\n')}
 `,
-    coverage: `
+    coverage: `${paint}
   glyphShapeLines = material.shapeLines;
   ${local('float', 'shapeCovered')} = glyphShapeCoverage(
     ${input}vShapePoint.xy,
@@ -159,10 +180,10 @@ ${varyings(inVertices)
     ${passed('Line')},
     ${passed('Dash')}
   );
-  alpha *= (${painted}).a * shapeCovered;
+  alpha *= ${painted}.a * shapeCovered;
 `,
     paint: `
-  albedo *= decodeColor((${painted}).rgb);
+  albedo *= decodeColor(${painted}.rgb);
 `,
   };
 }

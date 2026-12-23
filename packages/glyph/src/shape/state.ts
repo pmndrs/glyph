@@ -10,3 +10,6 @@ export const SHAPE_SCREEN_WIDTH = 16;
 export const SHAPE_EVEN_ODD = 32;
 export const SHAPE_HIDDEN = 64;
 export const SHAPE_CASTS_SHADOW = 128;
+/** The color's place holds the address of a gradient instead. The stroke's flag is the fill's doubled. */
+export const SHAPE_FILL_GRADIENT = 256;
+export const SHAPE_STROKE_GRADIENT = 512;
