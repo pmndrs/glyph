@@ -81,12 +81,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "pmndrs-glyph-harfbuzz-oracle"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "pmndrs-glyph-shaper-vm"
 version = "0.0.0"
 dependencies = [
  "bitflags",
  "bytemuck",
  "harfrust",
+ "pmndrs-glyph-harfbuzz-oracle",
  "read-fonts",
  "serde_json",
  "smallvec",
