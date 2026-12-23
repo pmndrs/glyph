@@ -1,6 +1,6 @@
 /** The plain TypeGPU renderer of the shape proof: render passes of the page's own. */
 import { path } from '@pmndrs/glyph/shape';
-import { createTypeGpuShapes, type TypeGpuShapes } from '@pmndrs/glyph/typegpu/shape';
+import { createTypeGpuShapes, type TypeGpuShape, type TypeGpuShapes } from '@pmndrs/glyph/typegpu/shape';
 import { Euler, Matrix4, PerspectiveCamera, WebGPUCoordinateSystem } from 'three/webgpu';
 import tgpu, { d, std } from 'typegpu';
 
@@ -28,6 +28,7 @@ export async function createTypeGpuRenderer(): Promise<ShapeProofRenderer> {
       return std.mul(camera.$.matrix, d.vec4f(position, 1));
     },
   });
+  const encoded = createTypeGpuShapes({ root, format: `${FORMAT}-srgb` });
   const cameraGroup = root.createBindGroup(camera, { matrix });
 
   return {
@@ -46,6 +47,17 @@ export async function createTypeGpuRenderer(): Promise<ShapeProofRenderer> {
     async drawSvg(source) {
       const drawing = shapes.createSvg(source);
       const pixels = await capture(shapes);
+      drawing.dispose();
+      return pixels;
+    },
+    blendsLinearly: true,
+    async paint(source, next) {
+      const drawing = typeof source === 'string' ? encoded.createSvg(source) : encoded.createShape(source);
+      let pixels = await capture(encoded, SIZE, undefined, `${FORMAT}-srgb`);
+      if (next !== undefined) {
+        (drawing as TypeGpuShape).update(next);
+        pixels = await capture(encoded, SIZE, undefined, `${FORMAT}-srgb`);
+      }
       drawing.dispose();
       return pixels;
     },
@@ -68,9 +80,10 @@ export async function createTypeGpuRenderer(): Promise<ShapeProofRenderer> {
     drawn: Pick<TypeGpuShapes, 'draw'>,
     size = SIZE,
     record?: (pass: GPURenderPassEncoder) => void,
+    format: GPUTextureFormat = FORMAT,
   ): Promise<Uint8ClampedArray> {
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
-    const target = device.createTexture({ size: [size, size], format: FORMAT, usage });
+    const target = device.createTexture({ size: [size, size], format, usage });
     const bytesPerRow = Math.ceil((size * 4) / 256) * 256;
     const readback = device.createBuffer({
       size: bytesPerRow * size,

@@ -4,6 +4,7 @@
  */
 import { parseSvg, path, type ShapeCap, type ShapeJoin, type ShapePath } from '@pmndrs/glyph/shape';
 
+import { compareGradients } from './shape-proof-gradients.ts';
 import type {
   ShapeCaseResult,
   ShapeProofProperties,
@@ -96,6 +97,7 @@ try {
   const create = RENDERERS[name];
   if (create === undefined) throw new Error(`no shape renderer is called ${name}`);
   const renderer = await create();
+  const gradients = await compareGradients(renderer);
   const cases: ShapeCaseResult[] = [];
   for (const entry of CASES) cases.push(await compare(renderer, entry));
   cases.push(...(await wideStrokes(renderer)));
@@ -105,7 +107,7 @@ try {
   }
   const svg = await compareSvg(renderer);
   const behaviour = { ...(await views(renderer)), ...(await renderer.behaviours()) };
-  const report: ShapeProofReport = { backend, cases, svg, behaviour, errors: renderer.errors };
+  const report: ShapeProofReport = { backend, cases, svg, gradients, behaviour, errors: renderer.errors };
   Object.assign(window, { shapeProof: report });
 } catch (error) {
   Object.assign(window, {

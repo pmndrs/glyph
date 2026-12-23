@@ -1,11 +1,13 @@
-import type { ShapeCap, ShapeJoin, ShapePath } from '@pmndrs/glyph/shape';
+import type { ShapeCap, ShapeGradient, ShapeJoin, ShapePath } from '@pmndrs/glyph/shape';
+
+export type ShapeProofPaint = '#ffffff' | ShapeGradient<string>;
 
 /** The properties every integration's shapes take alike. */
 export interface ShapeProofProperties {
   readonly path: ShapePath;
-  readonly fill?: '#ffffff' | null;
+  readonly fill?: ShapeProofPaint | null;
   readonly fillRule?: 'nonzero' | 'evenodd';
-  readonly stroke?: '#ffffff' | null;
+  readonly stroke?: ShapeProofPaint | null;
   readonly strokeWidth?: number;
   readonly strokeUnits?: 'path' | 'pixel';
   readonly strokeJoin?: ShapeJoin;
@@ -40,6 +42,13 @@ export interface ShapeProofRenderer {
   draw(properties: ShapeProofProperties, view: ShapeProofView): Promise<Uint8ClampedArray>;
   /** An SVG document at one pixel per unit, in a picture as large as the cases'. */
   drawSvg(source: string): Promise<Uint8ClampedArray>;
+  /**
+   * The colors of a shape or an SVG document on black, sRGB-encoded. Given two shapes, one is made, drawn, and changed
+   * into the other before the picture.
+   */
+  paint(source: string | ShapeProofProperties, next?: ShapeProofProperties): Promise<Uint8ClampedArray>;
+  /** Whether translucent colors are blended as linear light. */
+  readonly blendsLinearly: boolean;
   /** What a picture of one shape cannot show: batching, changes, reuse of the atlas. */
   behaviours(): Promise<Record<string, boolean>>;
   /** Errors the GPU reported, filled in as they come. */
@@ -62,6 +71,7 @@ export interface ShapeProofReport {
   readonly backend: 'webgpu' | 'webgl';
   readonly cases: readonly ShapeCaseResult[];
   readonly svg: ShapeCaseResult;
+  readonly gradients: readonly ShapeCaseResult[];
   readonly behaviour: Readonly<Record<string, boolean>>;
   readonly errors: readonly string[];
 }

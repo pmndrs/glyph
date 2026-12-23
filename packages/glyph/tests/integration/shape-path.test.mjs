@@ -6,6 +6,7 @@ import { GlyphInputError } from '@pmndrs/glyph';
 import { parseSvg, path } from '@pmndrs/glyph/shape';
 
 import { SHAPE_ATLAS_WIDTH, ShapeAtlas } from '../../dist/shape/atlas.js';
+import { encodeGradient, PaintTable, ShapeGradients } from '../../dist/shape/gradient.js';
 import { BAND_OFFSET_BITS, encodeFill, encodeStroke } from '../../dist/shape/encode.js';
 
 /** A small seeded generator, so a failing case can be named and run again. */
@@ -252,11 +253,124 @@ test('an SVG document resolves inheritance, transforms, references and paints', 
   assert.deepEqual([tick.stroke, tick.strokeWidth, tick.fill, tick.strokeOpacity], ['red', 4, undefined, 0.5]);
   assert.equal(line.id, 'lines');
   assert.deepEqual([line.strokeDash, line.strokeCap, line.strokeOpacity], [[3, 3], 'round', 0.25]);
-  assert.equal(circle.fill, '#123456');
+  assert.equal(circle.fill, '#123456', 'a gradient of one stop is its color');
   assert.deepEqual([rect.fill, rect.fillRule, rect.nonScalingStroke], ['teal', 'evenodd', true]);
   assert.deepEqual(rect.classNames, ['a', 'b']);
-  assert.deepEqual([...unsupported].sort(), ['gradient', 'text']);
+  assert.deepEqual([...unsupported].sort(), ['text']);
   assert.throws(() => parseSvg('<div/>'), GlyphInputError);
+});
+
+test('an SVG gradient is resolved into the units of the path it paints', () => {
+  const { shapes, unsupported } = parseSvg(
+    `<svg viewBox="0 0 200 100" color="#010203">
+      <linearGradient id="stops"><stop offset=".5" stop-color="currentColor"/><stop offset="20%" stop-color="red" stop-opacity=".5"/></linearGradient>
+      <linearGradient id="box" href="#stops" y2="50%" spreadMethod="reflect" gradientTransform="translate(1 0)"/>
+      <radialGradient id="user" xlink:href="#box" gradientUnits="userSpaceOnUse" cx="50%" r="10" fx="7"/>
+      <linearGradient id="loop" href="#loop2"/><linearGradient id="loop2" href="#loop"/>
+      <linearGradient id="linear" href="#stops" color-interpolation="linearRGB"/>
+      <pattern id="pattern"/>
+      <rect id="a" x="10" y="20" width="40" height="30" fill="url(#box)"/>
+      <rect id="b" x="10" y="20" width="40" height="30" fill="none" stroke="url('#user')"/>
+      <rect id="c" width="4" height="4" fill="url(#loop) red"/>
+      <rect id="d" width="4" height="4" fill="url(#pattern) red"/>
+      <rect id="e" width="4" height="4" fill="url(#none)"/>
+      <rect id="f" width="4" height="4" fill="url(#linear)"/>
+      <path id="g" d="M0 0H9" stroke="url(#box)"/>
+    </svg>`,
+  );
+  const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+  const [a, b, d, g] = ['a', 'b', 'd', 'g'].map((id) => byId.get(id));
+  const stops = [
+    { offset: 0.5, color: '#010203', opacity: 1 },
+    { offset: 0.5, color: 'red', opacity: 0.5 },
+  ];
+  assert.deepEqual(a.fill, {
+    type: 'linear',
+    from: [0, 0],
+    to: [1, 0.5],
+    stops,
+    extend: 'reflect',
+    transform: [40, 0, 0, 30, 50, 20],
+  });
+  assert.deepEqual(b.stroke, {
+    type: 'radial',
+    center: [100, 50],
+    radius: 10,
+    focus: [7, 50],
+    focusRadius: 0,
+    stops,
+    extend: 'reflect',
+    transform: [1, 0, 0, 1, 1, 0],
+  });
+  assert.ok(!byId.has('c'), 'a gradient without stops paints nothing, whatever the fallback');
+  assert.equal(d.fill, 'red');
+  assert.ok(!byId.has('e'));
+  assert.equal(g?.stroke, undefined, 'a box without height has no units');
+  assert.deepEqual([...unsupported].sort(), ['color-interpolation', 'paint that is not in the document', 'pattern']);
+});
+
+const encoded = ([r, g, b, a]) => ({ r, g, b, a });
+const gradient = (colors, more) => ({
+  type: 'linear',
+  from: [0, 0],
+  to: [10, 0],
+  stops: colors.map((color, index) => ({ offset: index / Math.max(colors.length - 1, 1), color })),
+  ...more,
+});
+
+test('a gradient that cannot be read is refused', () => {
+  const [red, blue] = [
+    [1, 0, 0],
+    [0, 0, 1],
+  ];
+  const falling = [
+    { offset: 0.5, color: red },
+    { offset: 0.2, color: blue },
+  ];
+  for (const wrong of [
+    gradient([]),
+    gradient([red, blue], { stops: falling }),
+    gradient([red, blue], { stops: [{ offset: 2, color: red }] }),
+    gradient([red, blue], { type: 'conic' }),
+    gradient([red, blue], { extend: 'mirror' }),
+    gradient([red, blue], { to: [Number.NaN, 0] }),
+    gradient([red, blue], { transform: [1, 0, 0, 1] }),
+    gradient([red, blue], { type: 'radial', center: [0, 0], radius: -1 }),
+  ]) {
+    assert.throws(() => encodeGradient(wrong, encoded), GlyphInputError);
+  }
+  assert.equal(encodeGradient(gradient([red, blue], { to: [0, 0] }), encoded), undefined);
+});
+
+test('the table of gradients writes over one of as many stops and takes back the places given up', () => {
+  const table = new PaintTable();
+  const words = (...colors) => encodeGradient(gradient(colors), encoded);
+  const [red, green, blue] = [
+    [1, 0, 0, 1],
+    [0, 1, 0, 1],
+    [0, 0, 1, 1],
+  ];
+  const [first, second] = [new ShapeGradients(table), new ShapeGradients(table)];
+  const place = first.set('fill', words(red, blue));
+  const other = second.set('stroke', words(green, blue));
+  assert.notEqual(place.r, other.r);
+  const { revision } = table;
+  assert.deepEqual(first.set('fill', words(red, blue)), place);
+  assert.equal(table.revision, revision, 'the same gradient uploads nothing');
+  assert.deepEqual(first.set('fill', words(green, blue)), place);
+  assert.ok(table.revision > revision);
+  const { used } = table.grid;
+  assert.notEqual(first.set('fill', words(red, green, blue)).r, place.r);
+  assert.ok(table.grid.used > used);
+  assert.equal(second.set('fill', words(red, green)).r, place.r, 'the place given up is used again');
+  const full = table.grid.used;
+  for (let turn = 0; turn < 1000; turn += 1) {
+    first.clear('fill');
+    first.set('fill', words(red, [turn / 1000, 0, 0, 1], blue));
+  }
+  first.dispose();
+  new ShapeGradients(table).set('stroke', words(red, green, blue));
+  assert.equal(table.grid.used, full);
 });
 
 test('a use element that reaches itself ends', () => {

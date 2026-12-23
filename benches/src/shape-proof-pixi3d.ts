@@ -45,6 +45,18 @@ export async function createPixi3DRenderer(backend: 'webgpu' | 'webgl'): Promise
       drawing.destroy();
       return pixels;
     },
+    blendsLinearly: false,
+    async paint(source, next) {
+      const drawing = typeof source === 'string' ? new Pixi3DSvg(source) : new Pixi3DShape(source);
+      facing();
+      let pixels = capture(drawing);
+      if (next !== undefined) {
+        (drawing as Pixi3DShape).update(next);
+        pixels = capture(drawing);
+      }
+      drawing.destroy();
+      return pixels;
+    },
     behaviours,
   };
 

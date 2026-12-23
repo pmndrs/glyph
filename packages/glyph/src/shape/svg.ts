@@ -1,4 +1,5 @@
 import { GlyphInputError } from '../glyph-error.js';
+import type { ShapeGradient, ShapeGradientStop } from './gradient.js';
 import { path, type ShapeFillRule, type ShapePath, type ShapePen } from './path.js';
 
 export type ShapeCap = 'butt' | 'round' | 'square';
@@ -13,12 +14,12 @@ export interface SvgShape {
   readonly path: ShapePath;
   /** `[a, b, c, d, e, f]`, as SVG's `matrix()` writes it, from path units to the drawing's. */
   readonly transform: SvgTransform;
-  /** A CSS color, or undefined where nothing is filled. */
-  readonly fill: string | undefined;
+  /** A CSS color, a gradient in path units, or undefined where nothing is filled. */
+  readonly fill: SvgPaint | undefined;
   readonly fillOpacity: number;
   readonly fillRule: ShapeFillRule;
-  /** A CSS color, or undefined where nothing is stroked. */
-  readonly stroke: string | undefined;
+  /** A CSS color, a gradient in path units, or undefined where nothing is stroked. */
+  readonly stroke: SvgPaint | undefined;
   readonly strokeOpacity: number;
   readonly strokeWidth: number;
   /** The stroke keeps its width when the drawing is scaled (`vector-effect: non-scaling-stroke`). */
@@ -30,6 +31,9 @@ export interface SvgShape {
   readonly strokeDash: readonly [number, number] | undefined;
   readonly strokeDashOffset: number;
 }
+
+/** What an SVG shape is painted with: CSS colors, alone or in a gradient. */
+export type SvgPaint = string | ShapeGradient<string>;
 
 export type SvgTransform = readonly [number, number, number, number, number, number];
 
@@ -43,8 +47,8 @@ export interface SvgDocument {
 
 /**
  * Reads the shapes of an SVG document: `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `g`, `use`,
- * `symbol` and nested `svg`, with presentation attributes, inline `style` and `transform`. Text, images, gradients,
- * filters, masks, clip paths and style sheets are not drawn; {@link SvgDocument.unsupported} names those that were met.
+ * `symbol` and nested `svg`, with presentation attributes, inline `style`, `transform`, and linear and radial gradients.
+ * Text, images, patterns, filters, masks, clip paths and style sheets are not drawn; {@link SvgDocument.unsupported} names those that were met.
  * An element with a mistake in it is drawn as far as it goes, as a browser does, and named there too. It needs no DOM,
  * so it also runs in a worker or on a server.
  */
@@ -53,7 +57,8 @@ export function parseSvg(source: string, options: { readonly currentColor?: stri
   if (root === undefined) throw new GlyphInputError(['svg'], 'the source has no <svg> element');
   const ids = new Map<string, Element>();
   const unsupported = new Set<string>();
-  index(root, ids, unsupported);
+  const parents = new Map<Element, Element>();
+  index(root, ids, parents, unsupported);
   const shapes: SvgShape[] = [];
   const box = numbers(root.attributes.get('viewBox') ?? '');
   const viewBox =
@@ -65,7 +70,7 @@ export function parseSvg(source: string, options: { readonly currentColor?: stri
           width: length(root, 'width', 300, { width: 300, height: 150 }),
           height: length(root, 'height', 150, { width: 300, height: 150 }),
         };
-  const walk: Walk = { ids, shapes, unsupported, using: new Set(), used: 0 };
+  const walk: Walk = { ids, parents, shapes, unsupported, using: new Set(), used: 0 };
   const initial: Style = { ...INITIAL, viewport: viewBox, color: options.currentColor ?? BLACK };
   const style = inherit(root, initial, walk);
   const transform = parseTransform(root.attributes.get('transform'));
@@ -81,6 +86,7 @@ interface Element {
 
 interface Walk {
   readonly ids: ReadonlyMap<string, Element>;
+  readonly parents: ReadonlyMap<Element, Element>;
   readonly shapes: SvgShape[];
   readonly unsupported: Set<string>;
   /** The elements being drawn through `use`, which may not reach themselves. */
@@ -217,11 +223,19 @@ function decode(value: string): string {
 }
 
 /** Finds the elements with an `id`, and style sheets wherever they are. */
-function index(element: Element, ids: Map<string, Element>, unsupported: Set<string>): void {
+function index(
+  element: Element,
+  ids: Map<string, Element>,
+  parents: Map<Element, Element>,
+  unsupported: Set<string>,
+): void {
   const id = element.attributes.get('id');
   if (id !== undefined && !ids.has(id)) ids.set(id, element);
   if (element.name === 'style') unsupported.add('style');
-  for (const child of element.children) index(child, ids, unsupported);
+  for (const child of element.children) {
+    parents.set(child, element);
+    index(child, ids, parents, unsupported);
+  }
 }
 
 function inherit(element: Element, parent: Style, walk: Walk): Style {
@@ -263,7 +277,17 @@ function inherit(element: Element, parent: Style, walk: Walk): Style {
   };
 }
 
-const NOT_PAINTED = new Set(['defs', 'title', 'desc', 'metadata', 'symbol', 'style']);
+const NOT_PAINTED = new Set([
+  'defs',
+  'title',
+  'desc',
+  'metadata',
+  'symbol',
+  'style',
+  'linearGradient',
+  'radialGradient',
+  'pattern',
+]);
 
 function draw(element: Element, parent: Style, matrix: SvgTransform, group: string | undefined, walk: Walk): void {
   const { name, attributes } = element;
@@ -372,13 +396,14 @@ function resolveShape(
     walk.unsupported.add(color);
     return undefined;
   };
-  const paint = (name: string, initial: string): string | undefined => {
+  const paint = (name: string, initial: string): { readonly paint: SvgPaint | undefined; readonly opacity: number } => {
     const value = property(name, initial);
-    if (!value.startsWith('url(')) return solid(value);
-    walk.unsupported.add('gradient');
-    // The first stop stands in for a gradient, then the paint's own fallback color.
-    const [, reference, fallback] = /^url\(["']?#([^"')]+)["']?\)\s*(.*)$/.exec(value) ?? [];
-    return solid(firstStop(walk.ids.get(reference ?? ''), walk.ids) ?? (fallback || 'none'));
+    if (!value.startsWith('url(')) return { paint: solid(value), opacity: 1 };
+    const [, reference = '', fallback] = /^url\(["']?#([^"')]+)["']?\)\s*(.*)$/.exec(value) ?? [];
+    const server = walk.ids.get(reference);
+    if (server !== undefined && server.name in GRADIENT_POINTS) return gradientPaint(server, outline, style, walk);
+    walk.unsupported.add(server?.name ?? 'paint that is not in the document');
+    return { paint: solid(fallback || 'none'), opacity: 1 };
   };
   const cap = property('stroke-linecap', 'butt');
   const join = property('stroke-linejoin', 'miter');
@@ -387,16 +412,18 @@ function resolveShape(
   if (dashes.length > 2) walk.unsupported.add('stroke-dasharray of more than two lengths');
   const dash = dashes[0] ?? 0;
   const gap = dashes[1] ?? dash;
+  const fill = element.name === 'line' ? { paint: undefined, opacity: 1 } : paint('fill', BLACK);
+  const stroke = strokeWidth > 0 ? paint('stroke', 'none') : { paint: undefined, opacity: 1 };
   return {
     id,
     classNames: (element.attributes.get('class') ?? '').split(/\s+/).filter(Boolean),
     path: outline,
     transform,
-    fill: element.name === 'line' ? undefined : paint('fill', BLACK),
-    fillOpacity: style.opacity * fraction(style.properties.get('fill-opacity')),
+    fill: fill.paint,
+    fillOpacity: fill.opacity * style.opacity * fraction(style.properties.get('fill-opacity')),
     fillRule: property('fill-rule', 'nonzero') === 'evenodd' ? 'evenodd' : 'nonzero',
-    stroke: strokeWidth > 0 ? paint('stroke', 'none') : undefined,
-    strokeOpacity: style.opacity * fraction(style.properties.get('stroke-opacity')),
+    stroke: stroke.paint,
+    strokeOpacity: stroke.opacity * style.opacity * fraction(style.properties.get('stroke-opacity')),
     strokeWidth,
     nonScalingStroke: property('vector-effect', 'none') === 'non-scaling-stroke',
     strokeCap: cap === 'round' || cap === 'square' ? cap : 'butt',
@@ -407,15 +434,104 @@ function resolveShape(
   };
 }
 
-function firstStop(gradient: Element | undefined, ids: ReadonlyMap<string, Element>, depth = 0): string | undefined {
-  if (gradient === undefined || depth > 8) return undefined;
-  const stop = gradient.children.find((child) => child.name === 'stop');
-  if (stop !== undefined) {
-    const inline = /(?:^|;)\s*stop-color\s*:\s*([^;]+)/.exec(stop.attributes.get('style') ?? '')?.[1];
-    return inline?.trim() ?? stop.attributes.get('stop-color')?.trim() ?? BLACK;
+/** The points of each kind of gradient, and where they lie unless it says. */
+const GRADIENT_POINTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  linearGradient: { x1: '0%', y1: '0%', x2: '100%', y2: '0%' },
+  radialGradient: { cx: '50%', cy: '50%', r: '50%', fr: '0%' },
+};
+
+/** SVG 2, section 14.2: a gradient in the path units of what it paints, or the one color or nothing it comes to. */
+function gradientPaint(
+  gradient: Element,
+  outline: ShapePath,
+  style: Style,
+  walk: Walk,
+): { readonly paint: SvgPaint | undefined; readonly opacity: number } {
+  // What a gradient leaves out, the one it refers to may say.
+  const chain = [gradient];
+  for (let next: Element | undefined = gradient; next !== undefined; ) {
+    const reference: string = next.attributes.get('href') ?? next.attributes.get('xlink:href') ?? '';
+    next = walk.ids.get(reference.trim().replace(/^#/, ''));
+    if (next === undefined || !(next.name in GRADIENT_POINTS) || chain.includes(next)) break;
+    chain.push(next);
   }
-  const reference = gradient.attributes.get('href') ?? gradient.attributes.get('xlink:href');
-  return firstStop(ids.get(reference?.replace(/^#/, '') ?? ''), ids, depth + 1);
+  const attribute = (name: string) => chain.find(({ attributes }) => attributes.has(name))?.attributes.get(name);
+  if (/linearRGB/i.test(inherited(gradient, 'color-interpolation', walk) ?? '')) {
+    walk.unsupported.add('color-interpolation');
+  }
+  const stops = gradientStops(chain, walk);
+  const last = stops.at(-1);
+  const nothing = { paint: undefined, opacity: 1 };
+  if (last === undefined) return nothing;
+  const boxed = attribute('gradientUnits') !== 'userSpaceOnUse';
+  const { x, y, width, height } = outline.bounds;
+  if (boxed && (width === 0 || height === 0)) return nothing;
+  const own = GRADIENT_POINTS[gradient.name]!;
+  const at = (name: string, initial = own[name]!): number => {
+    const { viewport } = style;
+    const whole = ACROSS.has(name) ? viewport.width : DOWN.has(name) ? viewport.height : diagonal(viewport);
+    return relative(attribute(name) ?? initial, 0, boxed ? 1 : whole);
+  };
+  const extend = attribute('spreadMethod') ?? 'pad';
+  const placed = parseTransform(attribute('gradientTransform'));
+  const shared: Pick<ShapeGradient<string>, 'stops' | 'extend' | 'transform'> = {
+    stops,
+    extend: extend === 'repeat' || extend === 'reflect' ? (extend as 'repeat' | 'reflect') : 'pad',
+    transform: boxed ? multiply([width, 0, 0, height, x, y], placed) : placed,
+  };
+  const single = { paint: last.color, opacity: last.opacity ?? 1 };
+  if (stops.length === 1) return single;
+  if (gradient.name === 'linearGradient') {
+    const [from, to] = [[at('x1'), at('y1')] as const, [at('x2'), at('y2')] as const];
+    if (from[0] === to[0] && from[1] === to[1]) return single;
+    return { paint: { type: 'linear', from, to, ...shared }, opacity: 1 };
+  }
+  const [center, radius, focusRadius] = [[at('cx'), at('cy')] as const, at('r'), at('fr')];
+  if (radius < 0 || focusRadius < 0) {
+    walk.unsupported.add('malformed radialGradient');
+    return nothing;
+  }
+  if (radius === 0) return single;
+  const focus = [
+    attribute('fx') === undefined ? center[0] : at('fx', '0'),
+    attribute('fy') === undefined ? center[1] : at('fy', '0'),
+  ] as const;
+  return { paint: { type: 'radial', center, radius, focus, focusRadius, ...shared }, opacity: 1 };
+}
+
+/** The stops of the first gradient of a chain that has any, with offsets that never fall. */
+function gradientStops(chain: readonly Element[], walk: Walk): readonly ShapeGradientStop<string>[] {
+  const stops = chain
+    .map(({ children }) => children.filter(({ name }) => name === 'stop'))
+    .find(({ length: count }) => count > 0);
+  let before = 0;
+  return (stops ?? []).map((stop) => {
+    before = Math.max(before, fraction(stop.attributes.get('offset') ?? '0'));
+    let color = ownValue(stop, 'stop-color') ?? BLACK;
+    if (/^currentcolor$/i.test(color)) color = inherited(stop, 'color', walk) ?? BLACK;
+    if (!COLOR.test(color)) {
+      walk.unsupported.add(color);
+      color = BLACK;
+    }
+    return { offset: before, color, opacity: fraction(ownValue(stop, 'stop-opacity')) };
+  });
+}
+
+/** What an element's inline style, or else its attribute, says of a property. */
+function ownValue({ attributes }: Element, name: string): string | undefined {
+  for (const [, property, value] of (attributes.get('style') ?? '').matchAll(/([\w-]+)\s*:\s*([^;]+)/g)) {
+    if (property === name) return value!.replace(/!\s*important\s*$/i, '').trim();
+  }
+  return attributes.get(name)?.trim();
+}
+
+/** The same of an element or the nearest one around it that says. */
+function inherited(element: Element, name: string, { parents }: Walk): string | undefined {
+  for (let next: Element | undefined = element; next !== undefined; next = parents.get(next)) {
+    const value = ownValue(next, name);
+    if (value !== undefined && !/^(?:inherit|currentcolor)$/i.test(value)) return value;
+  }
+  return undefined;
 }
 
 function elementPath(element: Element, viewport: Viewport, walk: Walk): ShapePath | undefined {
@@ -502,8 +618,8 @@ function relative(value: string | undefined, initial: number, whole: number): nu
   return value?.trim().endsWith('%') === true ? (parsed / 100) * whole : parsed;
 }
 
-const ACROSS = new Set(['x', 'cx', 'rx', 'x1', 'x2', 'width']);
-const DOWN = new Set(['y', 'cy', 'ry', 'y1', 'y2', 'height']);
+const ACROSS = new Set(['x', 'cx', 'fx', 'rx', 'x1', 'x2', 'width']);
+const DOWN = new Set(['y', 'cy', 'fy', 'ry', 'y1', 'y2', 'height']);
 
 const diagonal = ({ width, height }: Viewport): number => Math.hypot(width, height) / Math.SQRT2;
 

@@ -199,8 +199,11 @@ const heart = path('M12 21C2 14 2 3 8 3C11 3 12 6 12 6C12 6 13 3 16 3C22 3 22 14
 - Path units are the object's units and y points down, as in SVG, so a drawing stands upright.
 - A `ShapeGroup` draws all shapes below it in scene order, up to 256 to a draw, and Three culls each draw by its bounds.
 - `Svg` makes one `Shape` per painted element; `svg.byId('wheel')` finds them. `parseSvg(source).unsupported` names what
-  a document uses that is not drawn: text, images, filters, masks and style sheets. A gradient draws its first stop, and
-  a malformed path is drawn up to its mistake.
+  a document uses that is not drawn: text, images, patterns, filters, masks and style sheets. A malformed path is drawn
+  up to its mistake.
+- `fill` and `stroke` take a color or a gradient in path units: `{ type: 'linear', from, to, stops }`,
+  `{ type: 'radial', center, radius, stops }` or `{ type: 'sweep', center, stops }`. Their shader is compiled when the first
+  one is drawn.
 - `shape.inkBounds()` is the box of the ink, to fit a camera before the first frame; `Box3.setFromObject()` finds none
   until then. With on-demand rendering, call `invalidate()` after `shape.set()`.
 - `defineShapeMaterial()` builds a lit or animated material from the shape's nodes. A shape casts a shadow of its own

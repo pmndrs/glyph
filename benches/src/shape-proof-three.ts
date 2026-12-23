@@ -47,6 +47,16 @@ export async function createThreeRenderer(
       drawing.dispose();
       return pixels;
     },
+    blendsLinearly: true,
+    async paint(source, next) {
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      const drawing = typeof source === 'string' ? new Svg(source) : new Shape(source);
+      let pixels = capture(drawing);
+      if (next !== undefined) pixels = capture((drawing as Shape).set(next));
+      drawing.dispose();
+      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+      return pixels;
+    },
     behaviours,
   };
 

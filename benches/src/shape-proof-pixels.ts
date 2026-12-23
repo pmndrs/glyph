@@ -28,12 +28,13 @@ export function difference(name: string, actual: Uint8ClampedArray, expected: Ui
     sum += actual[index]! - expected[index]!;
     ink += expected[index]!;
   }
-  if (search.get('show') === '1' && (search.get('match') === null || new RegExp(search.get('match')!).test(name)))
-    show(name, actual, expected);
+  show(name, actual, expected);
   return { name, worst, wrong, allowed: 2, inkError: sum / Math.max(ink, 1000 * 255) };
 }
 
-function show(name: string, ...images: readonly Uint8ClampedArray[]): void {
+/** Adds pictures to the page when it was asked to show any. */
+export function show(name: string, ...images: readonly Uint8ClampedArray[]): void {
+  if (search.get('show') !== '1' || !new RegExp(search.get('match') ?? '').test(name)) return;
   const size = Math.sqrt(images[0]!.length / 4);
   const row = document.createElement('div');
   row.style.cssText = 'display:inline-block;color:#8f8;font:10px monospace;margin:2px';

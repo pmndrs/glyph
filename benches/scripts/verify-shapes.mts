@@ -68,6 +68,10 @@ try {
             `${passed ? 'ok  ' : 'FAIL'} ${label} ${entry.name}: worst ${entry.worst}, wrong ${entry.wrong}, ink ${ink}`,
           );
         }
+        for (const { name, wrong, worst, allowed } of report.gradients) {
+          if (wrong > allowed) failures += 1;
+          console.log(`${wrong > allowed ? 'FAIL' : 'ok  '} ${label} ${name}: wrong ${wrong}, worst ${worst}`);
+        }
         for (const [name, passed] of Object.entries(report.behaviour)) {
           if (!passed) failures += 1;
           console.log(`${passed ? 'ok  ' : 'FAIL'} ${label} ${name}`);

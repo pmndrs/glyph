@@ -209,10 +209,10 @@ contains itself is refused when the font is baked, and at run time for a font th
 
 ## SVG in OpenType is open
 
-It is not excluded. `parseSvg` reads path data, basic shapes, transforms, fill rules, strokes and solid colors, and
-could write these records when a font is baked. Missing for that:
+It is not excluded. `parseSvg` reads path data, basic shapes, transforms, fill rules, strokes, solid colors and
+gradients, and could write these records when a font is baked. Missing for that:
 
-- gradients, which it now replaces by their first stop and reports, `clipPath`, and `use` with `defs`;
+- `clipPath`;
 - groups with an opacity, which become a `group` trimmed by a solid of that alpha under destination in;
 - strokes, which a record does not hold: they would have to become outlines first;
 - `context-fill`, and palette colors named as `var(--color0, …)`;
