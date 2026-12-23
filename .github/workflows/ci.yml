@@ -363,6 +363,7 @@ jobs:
             packages/glyph/dist/mtsdf-baker.wasm
             packages/glyph/dist/slug-baker.wasm
             packages/glyph/dist/text-shaper.wasm
+            packages/glyph/dist/zstd-decoder.wasm
           if-no-files-found: error
           retention-days: 7
 

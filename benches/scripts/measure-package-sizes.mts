@@ -470,6 +470,11 @@ const entries: SizeEntry[] = [
     true,
   ),
   await measureWasm(
+    'zstd-decoder-wasm',
+    'Zstandard decoder Wasm',
+    new URL('../../packages/glyph/dist/zstd-decoder.wasm', import.meta.url),
+  ),
+  await measureWasm(
     'bitmap-baker-wasm',
     'Bitmap baker Wasm',
     new URL('../../packages/glyph/dist/bitmap-baker.wasm', import.meta.url),
