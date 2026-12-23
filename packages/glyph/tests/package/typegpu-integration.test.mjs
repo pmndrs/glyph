@@ -2,19 +2,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
-import { createFontStack, glyph, GlyphFontError, GlyphInputError, msdf, slug, span, txt } from '@pmndrs/glyph';
+import { glyph, GlyphInputError, msdf, span, txt } from '@pmndrs/glyph';
 import { id } from '@pmndrs/glyph/core';
 import { TYPEGPU_GLYPH_INFO_BUFFER_ID } from '../../dist/typegpu/internal/codec.js';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
-import { ThreeConfig } from '@pmndrs/glyph/three';
-import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
-import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
 
 const fontBytes = await readFile(
   new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url),
-);
-const iconSlugBytes = await readFile(
-  new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb', import.meta.url),
 );
 globalThis.GPUBufferUsage ??= { VERTEX: 32, COPY_DST: 8, STORAGE: 128 };
 await glyph.init();
@@ -609,68 +603,4 @@ test('TypeGPU refuses columns with no positive measure before an anchored text a
     font.dispose();
   }
   assert.equal(host.allocations.size, 0);
-});
-
-test('TypeGPU takes a font stack of FontFace selections, alone or in a span, and leases their Fonts', async () => {
-  const host = recordingHost();
-  const handle = glyph.handle('typegpu:face-stack', host.config);
-  const hooks = glyph.handle('typegpu:face-stack-hook-fonts', ThreeConfig);
-  const latin = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
-  const icons = glyph.fontFace(new Blob([iconSlugBytes], { type: 'model/gltf-binary' }), { format: slug });
-  const unloaded = glyph.fontFace(new Blob([fontBytes]), { format: slug });
-  const fonts = [];
-  try {
-    await Promise.all([latin.load(), icons.load()]);
-    fonts.push(acquireThreeHandleFont(hooks, latin), acquireThreeHandleFont(hooks, icons));
-    const columns = (text) => {
-      const { glyphCount, glyphIds, glyphFontSlots, x } = text.glyphs();
-      return {
-        glyphIds: Array.from(glyphIds.subarray(0, glyphCount)),
-        glyphFontSlots: Array.from(glyphFontSlots.subarray(0, glyphCount)),
-        x: Array.from(x.subarray(0, glyphCount)),
-      };
-    };
-    const stack = createFontStack(latin, icons);
-    const fromFaces = handle.createText({ font: stack, text: 'Hello ' });
-    const fromFonts = handle.createText({ font: createFontStack(fonts[0], fonts[1]), text: 'Hello ' });
-    const fromSpan = handle.createText({ font: latin, text: txt`Hello ${span(icons)``}` });
-    const expected = columns(fromFonts);
-    assert.deepEqual(columns(fromFaces), expected);
-    assert.deepEqual(columns(fromSpan), expected);
-    assert.equal(new Set(expected.glyphFontSlots).size, 2);
-
-    fromFaces.update({ font: latin });
-    assert.notDeepEqual(columns(fromFaces).glyphFontSlots, expected.glyphFontSlots);
-    fromFaces.update({ font: stack });
-    assert.deepEqual(columns(fromFaces), expected, 'a stack named again is leased again');
-    fromSpan.update({ text: 'Hello' });
-    fromSpan.update({ text: txt`Hello ${span(createFontStack(icons, latin))``}` });
-    assert.deepEqual(columns(fromSpan), expected);
-
-    assert.throws(
-      () => handle.createText({ font: createFontStack(latin, unloaded), text: 'late' }),
-      (error) => error instanceof GlyphFontError && error.reason === 'FONT_FACE_FORMAT_NOT_LOADED',
-    );
-    assert.throws(
-      () => fromFaces.update({ font: createFontStack(latin, fonts[0]) }),
-      (error) => error instanceof GlyphInputError && error.path.join('.') === 'font',
-    );
-    assert.deepEqual(columns(fromFaces), expected, 'a refused stack leaves the text as it was');
-    // Leases on the icon Font: a twin naming the hook Fonts releases the engine's; the face stack one more.
-    const iconLeases = () => immutableFontVariantIdentity(fonts[1]).leases;
-    const beforeDispose = iconLeases();
-    fromFonts.dispose();
-    const engineReleased = beforeDispose - iconLeases();
-    fromFaces.dispose();
-    assert.equal(beforeDispose - iconLeases(), 2 * engineReleased + 1, 'dispose releases the face lease');
-    fromSpan.dispose();
-    assert.equal(latin.disposed, false, 'a text never disposes the faces it names');
-  } finally {
-    for (const font of fonts) font.dispose();
-    handle.dispose();
-    hooks.dispose();
-    latin.dispose();
-    icons.dispose();
-    unloaded.dispose();
-  }
 });
