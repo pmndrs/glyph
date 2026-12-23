@@ -193,6 +193,8 @@ export interface CaretQuestions {
    * click does not find the stop either.
    */
   readonly passedJoined?: (() => void) | undefined;
+  /** Pieces of a line may lie over each other, as beside a box narrower than a word: a click there has two answers. */
+  readonly mayOverlap?: boolean;
   /** The same for a joiner between a letter, mark or icon and an emoji (known fault `joiner-emoji-caret`). */
   readonly passedJoiner?: (() => void) | undefined;
 }
@@ -224,7 +226,7 @@ export function checkCarets(
   };
   for (const offset of questions.every ? stops : [choose.pick(stops)]) {
     for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
-      const mayMissHit = passes(offset) !== undefined;
+      const mayMissHit = questions.mayOverlap === true || passes(offset) !== undefined;
       const found = checkCaret(object, stops, passes, offset, affinity, choose, mayMissHit);
       if (found !== null) return found;
     }

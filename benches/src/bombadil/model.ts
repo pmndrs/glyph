@@ -193,40 +193,53 @@ export function sizes(choose: Random, format: Format): Pick<TextModel, 'text' | 
   };
 }
 
-/** Words of several sizes that run through one or two columns, around boxes, beside a drop cap or after an indent. */
+/**
+ * Short words of narrow and wide letters in two sizes, through one or two columns and around boxes, some as wide as the
+ * column, beside a drop cap or after an indent: one other letter moves a word to a line of another width.
+ */
 export function flowing(
   choose: Random,
-  format: Format,
-): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'flow'> {
-  const { layout, ...words } = sizes(choose, format);
-  const columns = 1 + choose.below(2);
-  const inline = 60 + choose.below(140);
-  const regions = Array.from({ length: columns }, (_, index) => {
+  { style }: TextModel,
+): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'style' | 'flow'> {
+  const script = choose.pick(['arabic', 'indic', 'hangul', 'mixed']);
+  let text = '';
+  const spans: SpanModel[] = [];
+  for (let words = 8 + choose.below(10); words > 0; words -= 1) {
+    const start = text.length;
+    text += choose.chance(0.03)
+      ? snippet(choose, script)
+      : Array.from({ length: 1 + choose.below(4) }, () => choose.pick(['i', 'n', 'W'])).join('');
+    if (choose.chance(0.33)) spans.push({ start, end: text.length, style: { fontSize: 32 } });
+    text += choose.chance(0.33) ? '\n' : ' ';
+  }
+  const stops = new Set(boundaries(text));
+  const count = 1 + choose.below(2);
+  const inline = 60 + 10 * choose.below(8);
+  const block = choose.pick([150, 400]);
+  const regions = Array.from({ length: count }, (_, index) => {
     const left = index * (inline + 8);
     const box = (key: string) => {
-      const [x, y] = [left + choose.below(inline / 2), choose.below(160)];
-      const bounds = [x, y, x + 10 + choose.below(inline / 2), y + 20 + choose.below(60)] as const;
-      return {
-        key,
-        shape: { kind: 'rectangle' as const, bounds },
-        wrapSide: choose.pick(['both', 'inline-start', 'inline-end', 'largest'] as const),
-      };
+      const inset = choose.pick([0, 0, 20]);
+      const top = 8 * choose.below(12);
+      const bounds = [left + inset, top, left + inline - inset, top + 10 + 30 * choose.below(3)] as const;
+      const wrapSide = choose.pick(['both', 'both', 'inline-start', 'inline-end', 'largest'] as const);
+      return { key, shape: { kind: 'rectangle' as const, bounds }, wrapSide };
     };
-    const bounds = [left, 0, left + inline, choose.pick([80, 150, 400])] as const;
     return {
       key: `column ${String(index)}`,
-      shape: { kind: 'rectangle' as const, bounds },
-      exclusions: choose.chance(0.8) ? ['a', 'b'].slice(choose.below(2)).map(box) : [],
+      shape: { kind: 'rectangle' as const, bounds: [left, 0, left + inline, block] as const },
+      exclusions: ['a', 'b'].slice(choose.pick([0, 1, 1, 1, 2])).map(box),
     };
   });
   return {
-    ...words,
-    width: columns * (inline + 8) - 8,
+    text,
+    spans: spans.filter(({ start, end }) => stops.has(start) && stops.has(end)),
+    width: count * (inline + 8) - 8,
     layout: {
-      ...layout,
-      ...(choose.chance(0.2) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
-      ...(choose.chance(0.2) ? { dropCap: { lines: 2 + choose.below(2) } } : {}),
+      ...(choose.chance(0.1) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
+      ...(choose.chance(0.1) ? { dropCap: { lines: 2 + choose.below(2) } } : {}),
     },
+    style: { ...(style.color === undefined ? {} : { color: style.color }), fontSize: 16, lineHeight: 1.2 },
     flow: { regions },
   };
 }

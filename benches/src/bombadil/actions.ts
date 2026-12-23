@@ -112,11 +112,19 @@ const ON_TEXT = {
     hasSizes(model) && isShortWords(model)
       ? editWord(world, model)
       : { op: 'set', id: model.id, patch: sizes(world.choose, model.format) },
-  /** The same for a text that runs through columns and around boxes, so that its lines differ in width. */
-  flowing: (world: World, model: TextModel): Op =>
-    model.flow !== undefined && isShortWords(model)
-      ? editWord(world, model)
-      : { op: 'set', id: model.id, patch: flowing(world.choose, model.format) },
+  /** Changes letters of a text that runs through columns and around boxes, or makes it one. */
+  flowing: (world: World, model: TextModel): Op => {
+    if (model.flow === undefined || !isShortWords(model) || world.choose.chance(0.08))
+      return { op: 'set', id: model.id, patch: flowing(world.choose, model) };
+    if (world.choose.chance(0.2)) return editWord(world, model);
+    const { 0: letter, index } = world.choose.pick([...model.text.matchAll(/[inW]|\S/gu)]);
+    const stops = boundaries(model.text);
+    const [start, end] = [
+      stops.findLast((stop) => stop <= index)!,
+      stops.find((stop) => stop >= index + letter.length)!,
+    ];
+    return { op: 'replace', id: model.id, start, end, insert: world.choose.pick(['i', 'n', 'W']) };
+  },
   /** Edits a right-to-left text of one word per line, or makes it one. */
   column: (world: World, model: TextModel): Op =>
     isColumn(model) && model.text.length <= LONGEST_TEXT

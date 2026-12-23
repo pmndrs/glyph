@@ -568,6 +568,7 @@ function checkCarets(): void {
     try {
       const found = judgeCarets(asked, model.text, checking, {
         every: everyCaret,
+        mayOverlap: model.flow !== undefined || model.layout.dropCap !== undefined,
         passedInvisible: known.has('invisible-caret') ? () => void avoids('invisible-caret') : undefined,
         passedJoined: known.has('joined-caret') ? () => void avoids('joined-caret') : undefined,
         passedJoiner: known.has('joiner-emoji-caret') ? () => void avoids('joiner-emoji-caret') : undefined,
