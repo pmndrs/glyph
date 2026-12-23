@@ -188,8 +188,9 @@ impl<'a> Shapes<'a> {
         let outline = |glyph| self.drawn(glyph);
         let painted = self.has_colors.then(|| cover(self.font, glyph, &outline));
         let sides = match painted.flatten() {
-            // The whole units nearest to what is painted, and those around an outline.
-            Some(sides) => sides.map(|v| (v + 0.5).floor()),
+            // The whole units nearest to what is painted, halves away from zero, and those around
+            // an outline.
+            Some(sides) => sides.map(f32::round),
             None => {
                 let [left, bottom, right, top] = self.outline(glyph)?;
                 [left.floor(), bottom.floor(), right.ceil(), top.ceil()]
