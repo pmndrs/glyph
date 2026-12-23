@@ -4,7 +4,7 @@ import type { MsdfOptions } from '../internal/msdf-contract.js';
 import type { SlugOptions } from '../internal/slug-contract.js';
 import { access, mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { RasterBakePlan } from '../bake.js';
@@ -545,7 +545,10 @@ async function bakeDirect(
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'text-bake-'));
   try {
     const staged = options.check || options.glyphMap !== undefined;
-    const output = staged ? join(temporaryDirectory, 'checked.font.glb') : options.output;
+    // The core font names its companions after itself, so a staged bake keeps the published name.
+    const output = staged ? join(temporaryDirectory, basename(options.output)) : options.output;
+    const publishedFile = (file: string): string =>
+      file === output ? options.output : join(dirname(options.output), basename(file));
     let glyphMapBytes: Uint8Array | undefined;
     if (options.glyphMap !== undefined) {
       await assertDistinctInputOutputs(options.input, [options.output, options.glyphMap]);
@@ -561,17 +564,21 @@ async function bakeDirect(
       compression,
     });
     if (options.check) {
-      const [expected, actual] = await Promise.all([readFile(options.output), readFile(output)]);
-      // Compressors differ between Node builds, so compressed payloads are compared by what they decompress to.
-      if (
-        !expected.equals(actual) &&
-        !(compression !== 'none' && (await equalDecompressedArtifacts(expected, actual)))
-      ) {
-        throw new NodeBakeError(
-          'STALE_OUTPUT',
-          'baked font is not byte-identical to the requested output',
-          options.output,
-        );
+      for (const { file } of report.execution.outputs) {
+        const published = publishedFile(file);
+        await assertCheckedFile(published, 'STALE_OUTPUT', 'no font exists at the requested output');
+        const [expected, actual] = await Promise.all([readFile(published), readFile(file)]);
+        // Compressors differ between Node builds, so compressed payloads are compared by what they decompress to.
+        if (
+          !expected.equals(actual) &&
+          !(compression !== 'none' && (await equalDecompressedArtifacts(expected, actual)))
+        ) {
+          throw new NodeBakeError(
+            'STALE_OUTPUT',
+            'baked font is not byte-identical to the requested output',
+            published,
+          );
+        }
       }
       if (options.glyphMap !== undefined && glyphMapBytes !== undefined) {
         const expectedGlyphMap = await readFile(options.glyphMap);
@@ -584,15 +591,15 @@ async function bakeDirect(
         }
       }
     } else if (options.glyphMap !== undefined && glyphMapBytes !== undefined) {
-      const fontBytes = await readFile(output);
+      const fonts = await Promise.all(
+        report.execution.outputs.map(async ({ file }) => ({ bytes: await readFile(file), file: publishedFile(file) })),
+      );
+      await assertDistinctInputOutputs(options.input, [...fonts.map(({ file }) => file), options.glyphMap]);
       const started = performance.now();
-      await publishFilesWithRollback([
-        { bytes: fontBytes, file: options.output },
-        { bytes: glyphMapBytes, file: options.glyphMap },
-      ]);
-      return reportWithPublishedOutput(report, output, options.output, performance.now() - started);
+      await publishFilesWithRollback([...fonts, { bytes: glyphMapBytes, file: options.glyphMap }]);
+      return reportWithPublishedOutput(report, publishedFile, performance.now() - started);
     }
-    return staged ? reportWithPublishedOutput(report, output, options.output, 0) : report;
+    return staged ? reportWithPublishedOutput(report, publishedFile, 0) : report;
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });
   }
@@ -708,8 +715,7 @@ function selectedCodePoint(codePoint: number, ranges: readonly UnicodeRange[] | 
 
 function reportWithPublishedOutput(
   report: NodeFontBakeReport,
-  stagedOutput: string,
-  publishedOutput: string,
+  publishedFile: (stagedFile: string) => string,
   publishDuration: number,
 ): NodeFontBakeReport {
   return {
@@ -721,10 +727,7 @@ function reportWithPublishedOutput(
         write: report.execution.timingsMs.write + publishDuration,
         total: report.execution.timingsMs.total + publishDuration,
       },
-      outputs: report.execution.outputs.map((output) => ({
-        ...output,
-        file: output.file === stagedOutput ? publishedOutput : output.file,
-      })),
+      outputs: report.execution.outputs.map((output) => ({ ...output, file: publishedFile(output.file) })),
     },
   };
 }

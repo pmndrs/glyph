@@ -574,10 +574,26 @@ export async function fontIsUpToDate(request: {
     return { fresh: false, reason: request.split ? 'the font is packed, not split' : 'the font is split, not packed' };
   }
 
+  const artifacts = [existing];
   for (const raster of request.rasters) {
     const entry = directory.find((candidate) => candidate.rasterKey === raster.rasterKey);
     if (entry === undefined) return { fresh: false, reason: `${raster.kind} is not in the font` };
-    const extension = extensions[String(entry.extension)];
+    let extension = extensions[String(entry.extension)];
+    if (request.split) {
+      const name = companionFileName(request.output, raster.kind);
+      if ((entry.source as { uri?: unknown }).uri !== name) {
+        return { fresh: false, reason: `the font names another ${raster.kind} companion` };
+      }
+      try {
+        const companion = await readFile(join(dirname(request.output), name));
+        artifacts.push(companion);
+        extension = (parseGlb(companion).document.extensions as typeof extensions | undefined)?.[
+          String(entry.extension)
+        ];
+      } catch {
+        return { fresh: false, reason: `the ${raster.kind} companion ${name} could not be read` };
+      }
+    }
     const carried = extension?.fingerprint;
     const expected = compatibilityFingerprint({
       glyphCount,
@@ -589,17 +605,17 @@ export async function fontIsUpToDate(request: {
       version: raster.version,
     });
     if (carried !== expected) return { fresh: false, reason: `${raster.kind} was baked by a different contract` };
-    // An embedded raster declares its storage here; a companion declares its own.
     if (
       raster.storage !== undefined &&
-      extension !== undefined &&
-      (extension.payloadEncoding !== raster.storage.payloadEncoding ||
-        extension.compression !== raster.storage.compression)
+      (extension?.payloadEncoding !== raster.storage.payloadEncoding ||
+        extension?.compression !== raster.storage.compression)
     ) {
       return { fresh: false, reason: `${raster.kind} is not stored with compression "${raster.storage.compression}"` };
     }
   }
-  if (!(await payloadsDecompress(existing)))
-    return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  for (const artifact of artifacts) {
+    if (!(await payloadsDecompress(artifact)))
+      return { fresh: false, reason: 'a compressed raster cannot be decompressed' };
+  }
   return { fresh: true, reason: 'every requested raster is already baked from this exact source' };
 }
