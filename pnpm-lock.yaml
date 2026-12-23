@@ -508,6 +508,9 @@ importers:
         specifier: 3.10.0
         version: 3.10.0(react@19.2.8)
     devDependencies:
+      '@antithesishq/bombadil':
+        specifier: 0.9.0
+        version: 0.9.0
       '@babel/core':
         specifier: 8.0.1
         version: 8.0.1
@@ -759,6 +762,10 @@ importers:
         version: 4.1.12(@types/node@24.13.3)(happy-dom@21.0.4)(vite@8.4.0(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13))
 
 packages:
+
+  '@antithesishq/bombadil@0.9.0':
+    resolution: {integrity: sha512-y1AYo/0XdtvEsvRjrffNGDgFPc3+yr0RiAON7aoPkGLUa75bIZqkSYbMCGkvTUOZQlX2t1wXA5nLnFpaQl9X9w==}
+    hasBin: true
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -4575,6 +4582,8 @@ packages:
         optional: true
 
 snapshots:
+
+  '@antithesishq/bombadil@0.9.0': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:

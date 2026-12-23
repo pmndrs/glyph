@@ -36,6 +36,7 @@
     "wouter": "3.10.0"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "0.9.0",
     "@babel/core": "8.0.1",
     "@jridgewell/trace-mapping": "0.3.31",
     "@pmndrs/labs": "0.9.0",
