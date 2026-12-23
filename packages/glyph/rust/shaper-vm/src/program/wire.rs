@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -112,6 +112,15 @@ pub const STEP_CLOSE: u32 = 10;
 pub const STEP_FILL: u32 = 11;
 pub const STEP_GROUP: u32 = 12;
 pub const STEP_JOIN: u32 = 13;
+/// Operations the font did not come with are done only while this is on.
+pub const NEEDED: u32 = 1024;
+
+/// What an operation goes by: a feature by its place; one place for each more to say while it takes
+/// part, and again while it does not; then always; and last, this one, which marks an operation the
+/// font did not come with.
+pub const fn made_up(features: usize) -> usize {
+    features * 3 + 1
+}
 
 /// Mask bits of glyphs that carry no other feature.
 pub const WHOLE: u32 = 1 << 31;
@@ -239,15 +248,17 @@ pub const PAIRED: u32 = 44;
 /// A range, a field, an instruction with two values, and a value: does the instruction to the field
 /// of every record there and the value.
 pub const EACH: u32 = 45;
+/// A record, and how many more of it there are to be after it, 255 at most.
+pub const REPEAT: u32 = 46;
 
 /// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
 /// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is,
 /// `s`everal names after their count, and `o`ne of the instructions with two values.
-pub const SHAPES: [&[u8]; 46] = [
+pub const SHAPES: [&[u8]; 47] = [
     b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
     b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
     b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
-    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv", b"rvlv", b"vvfov",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv", b"rvlv", b"vvfov", b"vv",
 ];
 
 pub const FIND_IN: u32 = 0;
@@ -274,11 +285,18 @@ pub const GLYPH: u32 = 9;
 pub const PART: u32 = 10;
 /// The class marks are ordered by.
 pub const ORDER: u32 = 11;
-pub const FIELDS: u32 = 12;
+/// How far the pen moves for the glyph of a record, how far for the record itself, and how far it is
+/// drawn from the pen. The last two are for steps that run once glyphs have places.
+pub const WIDTH: u32 = 12;
+pub const ADVANCE: u32 = 13;
+pub const OFFSET: u32 = 14;
+pub const FIELDS: u32 = 15;
 
 /// A flag steps see beside those of the buffer: clusters are never merged, and what would have been
 /// is only unsafe to break.
 pub const KEEPS_CLUSTERS: u32 = 1 << 31;
+/// Another: the run is turned around once it is done.
+pub const TURNS_AROUND: u32 = 1 << 30;
 
 pub const REGISTERS: usize = 64;
 /// Registers after those for the glyph count and the buffer's flags: which of its tags the font

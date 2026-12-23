@@ -31,6 +31,7 @@ const MACHINE: &[(&str, i64)] = &[
     ("CONTINUES", bits::CONTINUES as i64),
     ("IGNORABLE", bits::IGNORABLE as i64),
     ("JOINING", bits::JOINING as i64),
+    ("NON_JOINER", bits::NON_JOINER as i64),
     ("SUBSTITUTED", bits::SUBSTITUTED as i64),
     ("LIGATED", bits::LIGATED as i64),
     ("MULTIPLIED", bits::MULTIPLIED as i64),
@@ -38,6 +39,7 @@ const MACHINE: &[(&str, i64)] = &[
     ("OR", OR as i64),
     ("LEAST", MIN as i64),
     ("WITHOUT", WITHOUT as i64),
+    ("TURNS_AROUND", TURNS_AROUND as i64),
     ("KEEPS_CLUSTERS", KEEPS_CLUSTERS as i64),
     ("NO_DOTTED_CIRCLE", bits::NO_DOTTED_CIRCLE as i64),
 ];
@@ -89,7 +91,7 @@ pub struct Library {
 
 const FIELD_NAMES: [&str; FIELDS as usize] = [
     "char", "category", "position", "syllable", "origin", "still", "type", "mask", "props",
-    "glyph", "part", "order",
+    "glyph", "part", "order", "width", "advance", "offset",
 ];
 
 fn field(name: &str) -> u32 {
@@ -813,6 +815,7 @@ impl Code<'_> {
             "select" => SELECT,
             "forget" => FORGET,
             "each" => EACH,
+            "repeat" => REPEAT,
             name => panic!("no function {name}"),
         };
         let operands = self.operands(SHAPES[op as usize], name, arguments);

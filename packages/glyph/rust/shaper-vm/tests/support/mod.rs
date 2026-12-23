@@ -968,14 +968,8 @@ pub fn refusal(font: &FontRef, r: &Request) -> String {
 pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
     let script = String::from_utf8_lossy(&r.script);
     let way = ["to the right", "to the left", "down", "up"][r.direction as usize];
-    let features = font.gsub().ok().and_then(|gsub| gsub.feature_list().ok());
-    let is_stretch =
-        |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
-    let stretches = features.is_some_and(|list| list.feature_records().iter().any(is_stretch));
     if UNFINISHED.contains(&&r.script) {
         Ok(format!("{script} {way}, not finished"))
-    } else if stretches && [b"Arab", b"Syrc"].contains(&&r.script) {
-        Ok(format!("{script} {way}, stretching is not finished"))
     } else {
         Err(format!("{script} {way}, refused"))
     }
@@ -988,7 +982,6 @@ const REFUSED_FONTS: &[&str] = &[
     "a font without head or hhea",
     "a glyph map value of 0xFFFF",
     "a lookup with too many subtable combinations",
-    "a required feature",
     "an unreadable ligature",
     "rules nested more than six deep",
 ];

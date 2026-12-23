@@ -208,10 +208,10 @@ pub(super) struct Style {
     pub way: u32,
     /// `COMPOSES`, `FALLS_BACK` and the like.
     pub asks: u32,
-    /// Steps, by their place and one more: before normalization, once marks are in order, and once
-    /// glyphs have their masks.
-    pub steps: [u32; 3],
-    /// Shared, one more than their place: what characters start with that Unicode does not split
+    /// Steps, by their place and one more: before normalization, once marks are in order, once
+    /// glyphs have their masks, and once they have their places.
+    pub steps: [u32; 4],
+    /// Tables, one more than their place: what characters start with that Unicode does not split
     /// so, or zero for those left whole, and what pairs compose to.
     pub splits: u32,
     pub joins_pairs: u32,
@@ -352,9 +352,9 @@ pub struct Shared {
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
     pub(super) setups: Vec<Setup>,
-    /// Name, what steps are told of it, and setups across and down, one more than their places or
+    /// Name, what steps are told of it, and setups to the right, to the left and down, one more than their places or
     /// zero for a script the font was compiled without.
-    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 2])>,
+    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 3])>,
 }
 
 impl Program {
@@ -971,8 +971,8 @@ impl Shared {
             let classes = r.ascending(n);
             let mut lists_named = 0;
             for (class, list) in classes.into_iter().zip(r.all(n)) {
-                lists_named = lists_named.max(list as usize + 1);
-                let list = u16::try_from(list + 1).ok()?;
+                let list = u16::try_from(list).ok()?.checked_add(1)?;
+                lists_named = lists_named.max(list as usize);
                 for kind in 0..self.kinds {
                     let start = op.starts + kind * self.classes + class as usize;
                     *self.starts.get_mut(start)? = list;
@@ -999,8 +999,7 @@ impl Shared {
 
     /// Whether everything a request can name is there.
     fn is_linked(&self) -> bool {
-        // See `Plan::new` for those past the features.
-        let is_slot = |slot: &u32| *slot as usize <= self.features.len() * 3;
+        let is_slot = |slot: &u32| *slot as usize <= made_up(self.features.len());
         let sets = self.sets.len() / self.stride;
         let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
         let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {
@@ -1020,12 +1019,11 @@ impl Shared {
         };
         let is_system = |system: &System| {
             let is_op = |(op, slots): &(u32, Vec<u32>)| {
-                let limit = if slots.is_empty() {
-                    steps + 1
-                } else {
-                    self.ops.len() as u32
-                };
-                *op < limit && slots.iter().all(is_slot)
+                // One that no feature switches is a step, by its place and one more.
+                if slots.is_empty() {
+                    return (1..=steps).contains(op);
+                }
+                (*op as usize) < self.ops.len() && slots.iter().all(is_slot)
             };
             let is_test = |test: &(u32, Vec<u32>)| test.1.iter().all(|set| (*set as usize) < sets);
             system.ops.iter().all(is_op) && system.tests.iter().all(is_test)
@@ -1101,7 +1099,7 @@ impl Shared {
         for _ in 0..r.count() {
             let name = r.num();
             let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
-            let setups = [0; 2].map(|_| r.num() as usize);
+            let setups = [0; 3].map(|_| r.num() as usize);
             self.scripts.push((name, parameters, setups));
         }
     }
@@ -1128,7 +1126,7 @@ impl Shared {
         }
         for _ in 0..r.count() {
             let [way, asks] = [0; 2].map(|_| r.num());
-            let steps = [0; 3].map(|_| r.num());
+            let steps = [0; 4].map(|_| r.num());
             let [splits, joins_pairs] = [0; 2].map(|_| r.num());
             let n = r.count();
             let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();

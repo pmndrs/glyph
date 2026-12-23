@@ -679,6 +679,103 @@ fn texts_that_were_wrong() {
     }
 }
 
+/// A table whose languages each require some feature, whatever else they list.
+fn requiring(font: &FontRef, name: &[u8; 4], rng: &mut Rng) -> Vec<u8> {
+    let table = font.table_data(Tag::new(name)).unwrap();
+    let mut table = table.as_bytes().to_vec();
+    let word = |table: &[u8], at: usize| u16::from_be_bytes([table[at], table[at + 1]]) as usize;
+    let [scripts, features] = [4, 6].map(|at| word(&table, at));
+    let count = word(&table, features);
+    for script in 0..word(&table, scripts) {
+        let script = scripts + word(&table, scripts + 6 + script * 6);
+        let others = (0..word(&table, script + 2)).map(|i| word(&table, script + 8 + i * 6));
+        let languages: Vec<_> = others.chain([word(&table, script)]).collect();
+        for language in languages.into_iter().filter(|at| *at != 0) {
+            let at = script + language + 2;
+            table[at..at + 2].copy_from_slice(&(rng.below(count) as u16).to_be_bytes());
+        }
+    }
+    table
+}
+
+/// A table of version 1.1 in which other features stand in for some, under conditions of which the
+/// first set never holds and the second does by default.
+fn standing_in(table: &[u8], rng: &mut Rng) -> Vec<u8> {
+    let word = |at: usize| u16::from_be_bytes([table[at], table[at + 1]]) as usize;
+    let long = |at: usize| (at as u32).to_be_bytes();
+    let [scripts, features, lookups] = [4, 6, 8].map(word);
+    let [count, lookup_count] = [features, lookups].map(word);
+    // The head is longer by the place of the variations, where it was not already.
+    let more = if word(2) == 0 { 4 } else { 0 };
+    let moved = [scripts, features, lookups].map(|at| (at + more) as u16);
+    let mut out = big_endian(&[&[1, 1], &moved[..]].concat());
+    out.extend(long(table.len() + more));
+    out.extend(&table[14 - more..]);
+    // One axis; from just above the default, and around it.
+    out.extend(big_endian(&[1, 0, 0, 3]));
+    let sets = [[1, 0x4000], [0xC000, 0x4000], [0, 0]];
+    let set = |ends: [u16; 2]| big_endian(&[1, 0, 6, 1, 0, ends[0], ends[1]]);
+    let mut body = Vec::new();
+    for ends in sets {
+        out.extend(long(32 + body.len()));
+        body.extend(set(ends));
+        out.extend(long(32 + body.len()));
+        let changed: Vec<_> = (0..count).filter(|_| rng.chance(40)).collect();
+        body.extend(big_endian(&[1, 0, changed.len() as u16]));
+        for (i, feature) in changed.iter().enumerate() {
+            body.extend((*feature as u16).to_be_bytes());
+            body.extend(long(6 + changed.len() * 6 + i * 8));
+        }
+        for _ in changed {
+            let lookups = [0; 2].map(|_| rng.below(lookup_count) as u16);
+            body.extend(big_endian(&[0, 2, lookups[0], lookups[1]]));
+        }
+    }
+    out.extend(body);
+    out
+}
+
+/// Conditions on features can hold where a font is without being moved.
+#[test]
+fn features_changed_by_default() {
+    let amiri = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let fonts = [inter_file(), fs::read(amiri).unwrap()];
+    let first = number("GLYPH_VM_SEED", 1);
+    for seed in first..first + number("GLYPH_VM_MADE", 12) {
+        let mut rng = Rng(seed);
+        let data = &fonts[seed as usize % 2];
+        let font = FontRef::new(data).unwrap();
+        let tables = [*b"GSUB", *b"GPOS"].map(|name| {
+            let table = font.table_data(Tag::new(&name)).unwrap();
+            (name, standing_in(table.as_bytes(), &mut rng))
+        });
+        let changes = tables.each_ref().map(|(name, table)| (*name, &table[..]));
+        let changed = with_tables(&font, &changes);
+        let cases = number("GLYPH_VM_CASES", 3_000) as usize;
+        let (tally, _) = fuzz_program(&changed, seed, cases, &[]).unwrap();
+        assert_eq!(tally.first, None, "seed {seed}");
+    }
+}
+
+/// What a language always does runs before the rest, or with the feature of its name.
+#[test]
+fn required_features() {
+    let amiri = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let fonts = [inter_file(), fs::read(amiri).unwrap()];
+    let first = number("GLYPH_VM_SEED", 1);
+    for seed in first..first + number("GLYPH_VM_MADE", 12) {
+        let mut rng = Rng(seed);
+        let data = &fonts[seed as usize % 2];
+        let font = FontRef::new(data).unwrap();
+        let tables = [*b"GSUB", *b"GPOS"].map(|name| (name, requiring(&font, &name, &mut rng)));
+        let changes = tables.each_ref().map(|(name, table)| (*name, &table[..]));
+        let changed = with_tables(&font, &changes);
+        let cases = number("GLYPH_VM_CASES", 3_000) as usize;
+        let (tally, _) = fuzz_program(&changed, seed, cases, &[]).unwrap();
+        assert_eq!(tally.first, None, "seed {seed}");
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }

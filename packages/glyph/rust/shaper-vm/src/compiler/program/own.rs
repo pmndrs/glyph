@@ -115,9 +115,10 @@ impl Own {
             .collect();
         for script in scripts::all() {
             if script.tags().iter().any(|t| listed.contains(&tag(t))) {
-                names.insert(*script.name);
+                names.insert(script.name);
             }
         }
+        names.extend(scripts::others(listed).iter().map(|s| s.name));
         // Fonts with an encoding of their own for Myanmar write it with the same characters.
         if names.contains(b"Mymr") {
             names.insert(*b"Qaag");
@@ -188,8 +189,8 @@ mod tests {
         assert!((0x11301..=0x11303).all(|c| both.writes(c)));
         let hebrew = Own::of([0x5D0, 0x41].into_iter(), &[tag(b"arab")].into());
         let names: Vec<_> = scripts::all()
-            .filter(|s| hebrew.has(s.name))
-            .map(|s| *s.name)
+            .filter(|s| hebrew.has(&s.name))
+            .map(|s| s.name)
             .collect();
         for name in [b"Hebr", b"Latn", b"Arab", b"Zyyy"] {
             assert!(names.contains(name));

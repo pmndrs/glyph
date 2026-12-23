@@ -54,6 +54,11 @@ impl Lookup {
         f.d(self.at + L_DISPATCH)
     }
 
+    fn list(self, f: &hb_font_t, index: u16) -> usize {
+        let lists = f.d(self.at + L_LISTS);
+        lists + f.d(lists + index as usize * 2)
+    }
+
     /// Applies the first matching subtable that covers the current glyph.
     #[inline]
     pub fn apply(self, ctx: &mut hb_ot_apply_context_t) -> Option<()> {
@@ -68,7 +73,7 @@ impl Lookup {
             return None;
         }
         let f = ctx.face;
-        let at = f.d(self.at + L_LISTS) + list as usize;
+        let at = self.list(f, list);
         for i in 0..f.w(at) as usize {
             if apply_subtable(ctx, f.d(at + 1 + i * 2)).is_some() {
                 return Some(());
@@ -82,7 +87,7 @@ impl Lookup {
         if list == MISS {
             return false;
         }
-        let at = f.d(self.at + L_LISTS) + list as usize;
+        let at = self.list(f, list);
         (0..f.w(at) as usize).any(|i| would_apply(f, f.d(at + 1 + i * 2), ctx))
     }
 }

@@ -305,20 +305,6 @@ impl<'a> Font<'a> {
         (found != 0).then_some(extents)
     }
 
-    /// What the font says when a whole number stands for a 64th of a unit.
-    pub fn finely<T>(&self, read: impl FnOnce(&Self) -> T) -> T {
-        let (mut x, mut y) = (0, 0);
-        // SAFETY: the numbers outlive the calls, and this font is used by one thread at a time.
-        unsafe {
-            (self.hb.hb_font_get_scale)(self.font, &mut x, &mut y);
-            (self.hb.hb_font_set_scale)(self.font, x * 64, y * 64);
-        }
-        let found = read(self);
-        // SAFETY: as before.
-        unsafe { (self.hb.hb_font_set_scale)(self.font, x, y) };
-        found
-    }
-
     /// One of the metrics named by the tags of `MVAR`.
     pub fn metric(&self, tag: Tag) -> Option<i32> {
         let mut value = 0;

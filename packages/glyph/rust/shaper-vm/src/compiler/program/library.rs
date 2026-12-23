@@ -166,7 +166,12 @@ const THAI: [[u32; 4]; 27] = [
 ];
 
 // What steps call tables, automata and categories, in the order they are written.
-const CLASSES: [&str; 3] = ["SYLLABIC_LETTERS", "UNIVERSAL_LETTERS", "IN_WORDS"];
+const CLASSES: [&str; 4] = [
+    "SYLLABIC_LETTERS",
+    "UNIVERSAL_LETTERS",
+    "IN_WORDS",
+    "STRETCHED_OVER",
+];
 const AUTOMATA: [&str; 5] = [
     "LETTER_FORMS",
     "INDIC_SYLLABLES",
@@ -268,6 +273,23 @@ fn is_in_word(c: u32) -> bool {
     };
     let of = (c as u32).general_category();
     of.is_letter() || of.is_mark() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
+}
+
+/// Characters that a letter over a whole word stretches over.
+fn is_stretched_over(c: u32) -> bool {
+    use GeneralCategory as Of;
+    let of = c.general_category();
+    let is_number = matches!(
+        of,
+        Of::DECIMAL_NUMBER | Of::LETTER_NUMBER | Of::OTHER_NUMBER
+    );
+    let is_symbol = matches!(
+        of,
+        Of::CURRENCY_SYMBOL | Of::MODIFIER_SYMBOL | Of::MATH_SYMBOL | Of::OTHER_SYMBOL
+    );
+    let is_letter = matches!(of, Of::MODIFIER_LETTER | Of::OTHER_LETTER);
+    let is_other = matches!(of, Of::UNASSIGNED | Of::PRIVATE_USE);
+    is_number || is_symbol || is_letter || is_other || of.is_mark()
 }
 
 /// Edges as next state, flags and operand, by state and then class.
@@ -452,7 +474,7 @@ impl Linked {
         ];
         for style in styles {
             names.extend(style.steps().into_iter().flatten());
-            names.extend(style.stages(false, false).steps.iter().map(|s| s.1));
+            names.extend(style.stages(false, 0).steps.iter().map(|s| s.1));
             let tables = style.tables().into_iter().flatten();
             used[2].1.extend(tables.map(table_number));
         }
@@ -490,7 +512,8 @@ impl Linked {
             match CLASSES[*number as usize] {
                 "SYLLABIC_LETTERS" => runs(out, own, NO_POSITION << 8, syllabic_category),
                 "UNIVERSAL_LETTERS" => runs(out, own, 0, universal_category),
-                _ => runs(out, own, 0, |c| is_in_word(c) as u32),
+                "IN_WORDS" => runs(out, own, 0, |c| is_in_word(c) as u32),
+                _ => runs(out, own, 1, |c| is_stretched_over(c) as u32),
             }
         }
         out.num(automata.1.len() as u32);

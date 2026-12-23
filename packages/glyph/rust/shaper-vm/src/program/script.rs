@@ -12,6 +12,7 @@ use super::record::*;
 use super::text::class;
 use super::wire::*;
 use super::Error;
+use alloc::vec::Vec;
 
 // A record's side: its syllable in the low byte, then its category, its position and a number
 // steps use as they like.
@@ -36,7 +37,8 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
     let mut registers = [0; REGISTERS];
     registers[0] = count as i32;
     let keeps = if run.level > 1 { KEEPS_CLUSTERS } else { 0 };
-    registers[1] = (run.flags | keeps) as i32;
+    let turns = if run.backward { TURNS_AROUND } else { 0 };
+    registers[1] = (run.flags | keeps | turns) as i32;
     registers[2] = plan.version as i32;
     registers[3..][..PARAMETERS].copy_from_slice(&plan.parameters);
     let steps = Steps {
@@ -46,6 +48,13 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
         registers,
     };
     steps.run(&program.code[program.steps[at]..])
+}
+
+/// Puts more of an item after it, if there is one.
+fn repeat<T: Copy>(items: &mut Vec<T>, at: usize, times: usize) {
+    if let Some(item) = items.get(at).copied() {
+        items.splice(at..at, core::iter::repeat_n(item, times));
+    }
 }
 
 /// Whether a number is in a set of those below 64.
@@ -116,6 +125,18 @@ impl Steps<'_> {
             PROPS => glyph.props,
             GLYPH => glyph.id & 0xFFFF,
             PART => component(glyph),
+            WIDTH => self.program.advances[glyph.id as usize & 0xFFFF] as u32,
+            ADVANCE | OFFSET => {
+                let position = self.run.positions.get(at);
+                let of = |p: &Position| {
+                    if field == ADVANCE {
+                        p.x_advance
+                    } else {
+                        p.x_offset
+                    }
+                };
+                return position.map_or(0, of);
+            }
             _ => class(glyph),
         }) as i32
     }
@@ -126,6 +147,17 @@ impl Steps<'_> {
             return;
         };
         let shift = match field {
+            ADVANCE | OFFSET => {
+                if let Some(position) = self.run.positions.get_mut(at) {
+                    *(if field == ADVANCE {
+                        &mut position.x_advance
+                    } else {
+                        &mut position.x_offset
+                    }) = value as i32;
+                }
+                return;
+            }
+            WIDTH => return,
             CHARACTER => return self.run.lane[at] = value,
             FEATURES => return glyph.mask = value,
             PROPS => return glyph.props = value,
@@ -425,6 +457,18 @@ impl Steps<'_> {
                     self.put(word[2], at, compute(word[3], old, value));
                 }
                 5
+            }
+            REPEAT => {
+                let at = self.value(word[0]) as usize;
+                let times = self.value(word[1]).clamp(0, 255) as usize;
+                self.burn(self.run.glyphs.len() + 16 * times);
+                if self.run.work != 0 {
+                    repeat(&mut self.run.glyphs, at, times);
+                    repeat(&mut self.run.side, at, times);
+                    repeat(&mut self.run.positions, at, times);
+                }
+                self.registers[0] = self.run.glyphs.len() as i32;
+                2
             }
             // The loader has checked that there are no others.
             _ => 0,

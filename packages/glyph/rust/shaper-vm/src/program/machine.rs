@@ -91,7 +91,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     if !placed {
         place(program, plan, run, horizontal);
     }
-    settle(program, plan, run, horizontal);
+    settle(program, plan, run, horizontal)?;
     run.spread_flags();
     Ok(())
 }
@@ -166,7 +166,7 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
 }
 
 /// Marks and ignorable characters take no room, and attached glyphs move with what they are on.
-fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Result<(), Error> {
     let hides = run.has_ignorables && run.flags & KEEP_IGNORABLES == 0;
     let flattens = hides && run.flags & DROP_IGNORABLES == 0;
     if run.has_marks {
@@ -194,10 +194,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     if plan.stacks_marks && run.has_marks {
         marks::place(program, plan, run, horizontal);
     }
-    if run.backward {
-        run.glyphs.reverse();
-        run.positions.reverse();
-    }
+    turn_around(run);
     if hides {
         match program.glyph_of(0x20) {
             Some(space) if flattens => {
@@ -206,6 +203,22 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
             }
             _ => run.drop_ignorables(),
         }
+    }
+    let last = program.styles[plan.style].steps[3];
+    if last != 0 {
+        // Steps go through text as it is read.
+        turn_around(run);
+        script::step(program, plan, run, last)?;
+        turn_around(run);
+    }
+    Ok(())
+}
+
+fn turn_around(run: &mut Run) {
+    if run.backward {
+        run.glyphs.reverse();
+        run.positions.reverse();
+        run.side.reverse();
     }
 }
 
@@ -573,7 +586,8 @@ impl Machine<'_> {
         glyph.props & (IGNORABLE | SUBSTITUTED | in_view) == IGNORABLE
     }
 
-    /// Whether a glyph is in the syllable the running operation stays in, if it does.
+    /// Whether a glyph is in the syllable the running operation stays in, if it does. Glyphs
+    /// of others are not looked past, whatever they are.
     #[inline(always)]
     fn is_within(&self, at: usize) -> bool {
         self.within == 0 || self.run.side[at] & 255 == self.within
@@ -594,6 +608,9 @@ impl Machine<'_> {
             let Some(glyph) = self.run.glyphs.get(at) else {
                 return Err(self.run.glyphs.len());
             };
+            if !self.is_within(at) {
+                return Err(at + 1);
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
@@ -602,7 +619,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches && self.is_within(at) {
+            if glyph.mask & mask != 0 && matches {
                 return Ok(at);
             }
             if !optional {
@@ -622,6 +639,9 @@ impl Machine<'_> {
         while at > 0 {
             at -= 1;
             let glyph = &self.run.glyphs[at];
+            if !self.is_within(at) {
+                return Err(at.saturating_sub(1));
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
@@ -630,7 +650,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches && self.is_within(at) {
+            if glyph.mask & mask != 0 && matches {
                 return Ok(at);
             }
             if !optional {
@@ -645,11 +665,14 @@ impl Machine<'_> {
         loop {
             at += 1;
             let glyph = self.run.glyphs.get(at)?;
+            if !self.is_within(at) {
+                return None;
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
             let optional = Self::is_optional(glyph, self.in_context);
-            if glyph.mask != 0 && self.is_within(at) {
+            if glyph.mask != 0 {
                 return Some((at, optional));
             }
             // Overlapping ranges of a feature can leave a glyph no bit at all, and then no rule
@@ -940,24 +963,33 @@ impl Machine<'_> {
         let in_set = |run: &Run, place: u32, set: usize| {
             program.has(set as u32, run.glyphs[place as usize].class())
         };
-        let parts = |glyph: &Glyph| parts(program, glyph);
+        let first_parts = parts(program, &self.run.glyphs[places[0] as usize]);
+        // What one glyph became counts once, with the first of its parts.
+        let parts = |glyph: &Glyph| {
+            if glyph.props & MULTIPLIED != 0 && component(glyph) != 0 {
+                0
+            } else {
+                parts(program, glyph)
+            }
+        };
         // A mark ligature, or marks on a base, leave numbers as they are.
         let rest_are_marks = places[1..].iter().all(|p| in_set(self.run, *p, MARKS));
         let all_marks = rest_are_marks && in_set(self.run, places[0], MARKS);
         let is_ligature = !(all_marks || rest_are_marks && in_set(self.run, places[0], BASES));
         let mut id = 0;
         let first = self.run.glyphs[places[0] as usize];
-        let (mut last_id, mut last_parts) = (ligature(&first), parts(&first));
+        let (mut last_id, mut last_parts) = (ligature(&first), first_parts);
         let mut so_far = last_parts;
         if is_ligature {
             while id == 0 {
                 self.run.serial += 1;
                 id = self.run.serial & 7;
             }
-            let all = places
+            let all = places[1..]
                 .iter()
                 .map(|p| parts(&self.run.glyphs[*p as usize]))
-                .sum::<u32>();
+                .sum::<u32>()
+                + first_parts;
             number(
                 &mut self.run.glyphs[places[0] as usize],
                 id << 5 | 16 | all & 15,
@@ -1105,6 +1137,10 @@ impl Machine<'_> {
             } else if a != b {
                 glyphs[(a < b) as usize].mask |= BREAK | CONCAT;
                 glyphs[(a > b) as usize].mask |= concat >> 5;
+            } else {
+                // Other pairs with the first may have been tried before.
+                glyphs[0].mask |= concat >> 5;
+                glyphs[1].mask |= concat >> 5;
             }
         } else if adjusted {
             self.run.unsafe_to_break(from, second + 1);
@@ -1258,22 +1294,22 @@ impl Machine<'_> {
         let at = run.read;
         let (mut base, mut until) = self.base;
         if until > at {
-            self.base = (None, 0);
-            if kind == MARK_LIGATURE {
-                (base, until) = self.base;
-            }
+            (base, until) = (None, 0);
         }
-        for i in (until.min(at)..at).rev() {
+        for i in (until..at).rev() {
             let glyph = &run.glyphs[i];
             if program.has(MARKS as u32, glyph.class()) || Self::is_optional(glyph, self.in_input) {
                 continue;
             }
             // One the operation is off for ends the search.
             let is_on = glyph.mask & self.mask != 0;
+            let is_part = match kind {
+                MARK_LIGATURE => component(glyph) != 0,
+                _ => self.is_later_part(i),
+            };
             if !is_on
-                || kind == MARK_LIGATURE
                 || glyph.props & MULTIPLIED == 0
-                || !self.is_later_part(i)
+                || !is_part
                 || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok()
             {
                 base = is_on.then_some(i);

@@ -16,8 +16,9 @@ pub mod own;
 mod pictures;
 mod scripts;
 mod steps;
+mod unjoined;
 
-use super::{refuse, OrRefuse, Result};
+use super::{refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
@@ -258,27 +259,58 @@ pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
 }
 
 fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+    // Some conditions on features hold at the default position.
     let (words, _) = super::front(font, options, false)?;
+    let words = &words[..];
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
-    let real = Ir(&words).glyphs();
-    let top = last_glyph(Ir(&words))?;
-    let widened = (top >= real).then(|| {
-        let mut words = words.clone();
+    let real = Ir(words).glyphs();
+    let mut widened = None;
+    // Rules for the glyphs that are added may write others.
+    for round in 0.. {
+        let words = widened.as_deref().unwrap_or(words);
+        let top = last_glyph(Ir(words))?;
+        if top < Ir(words).glyphs() {
+            break;
+        }
+        if round == 16 {
+            return refuse("rules that go on writing glyphs the font does not have");
+        }
+        let mut words = words.to_vec();
         words[H_NUM_GLYPHS] = top + 1;
-        words
-    });
-    let ir = Ir(widened.as_deref().unwrap_or(&words));
+        widened = Some(words);
+    }
+    let ir = Ir(widened.as_deref().unwrap_or(words));
     let varies = options.variations && design::varies(font);
     let props = ir.props();
     let glyphs = ir.glyphs();
-    let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
+    let mut tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
     let characters = characters(ir)?;
     let own = if options.every_script {
         Own::all()
     } else {
         own(ir, &characters)
     };
-    let mut systems = systems(ir, &tables, &own, varies)?;
+    let made_up = if own.has(b"Arab") {
+        let glyph = |c: u32| {
+            let run = characters
+                .0
+                .iter()
+                .find(|r| (r[0]..r[0] + r[1]).contains(&c))?;
+            Some((run[2] + c - run[0]) as u16)
+        };
+        unjoined::lookups(glyphs, glyph)
+    } else {
+        Vec::new()
+    };
+    let made_up = made_up
+        .into_iter()
+        .zip(MADE_UP..)
+        .map(|((name, lookup), index)| {
+            tables[0].insert(index, lookup);
+            (tag(name), index)
+        });
+    let made_up: Vec<_> = made_up.collect();
+    let mut systems = systems(ir, &tables, &own, varies, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -629,6 +661,10 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     let values = values.filter(|(_, value)| value.rows != [0; 4]);
     let values: Vec<_> = values.map(|(i, value)| (i, value.rows)).collect();
     design.write(&mut out, &values, &points.varying);
+    // What the reader refuses is a font that says something this does not foresee.
+    if crate::program::Program::new(&out.0).is_err() {
+        return refuse("a program that does not load");
+    }
     Ok(out.0)
 }
 
@@ -871,7 +907,7 @@ fn boxed_glyphs(
     is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
-        has_marks: mapped.iter().any(|m| is_mark(m.0)),
+        has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
         is_whole: false,
     })
 }
@@ -935,6 +971,9 @@ fn charmap((runs, sequences): &Characters, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
+/// Where lookups are numbered from that the font does not have itself.
+const MADE_UP: u16 = 0xFF00;
+
 /// Lookups with the features that switch each on, or a step of the script by its number.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Doing {
@@ -975,9 +1014,9 @@ struct Systems {
     /// Sets of each system's tests.
     sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Scripts the program has, with their setups across and down, none where it needs what is not
-    /// finished.
-    scripts: Vec<(Script, [Option<usize>; 2])>,
+    /// Scripts the program has, with their setups to the right, to the left and down, none where it
+    /// needs what is not finished.
+    scripts: Vec<(Script, [Option<usize>; 3])>,
 }
 
 struct Lists<'a> {
@@ -990,6 +1029,8 @@ struct Lists<'a> {
     /// For a font that stays at its default position, the case that holds there, if any.
     only: Option<[Option<usize>; 2]>,
     names: Vec<u32>,
+    /// Lookups that stand in for forms the font has no feature for, with their features.
+    made_up: &'a [(u32, u16)],
     systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
 }
@@ -1001,6 +1042,13 @@ struct For<'a> {
     stages: scripts::Stages,
     vertical: bool,
     version: u32,
+}
+
+impl For<'_> {
+    /// Whether forms are made up where the font has none.
+    fn makes_up(&self) -> bool {
+        self.style.kind == scripts::Kind::Arabic && &self.script.name == b"Arab"
+    }
 }
 
 impl Lists<'_> {
@@ -1083,9 +1131,15 @@ impl Lists<'_> {
                 }
             }
         }
+        if table == 0 && whom.makes_up() && !found.keys().any(|name| whom.style.needs(*name)) {
+            for (name, lookup) in self.made_up {
+                let slots = vec![slot(name), made_up(self.names.len()) as u16];
+                stages[whom.stages.stage(tag(b"rlig"))].insert(*lookup, slots);
+                self.used[table].insert(*lookup);
+            }
+        }
         if let Some((name, list)) = required {
             // It runs first, or where the script runs the feature of its name if that takes part.
-            // `Plan::new` says what the places past those of the features stand for.
             let count = self.names.len() as u16;
             let late = if table == 0 {
                 whom.stages.stage(name)
@@ -1161,11 +1215,14 @@ impl Lists<'_> {
         &mut self,
         script: &Script,
         styles: &mut Pool<Style>,
-        vertical: bool,
+        way: usize,
     ) -> Result<Option<Setup>> {
+        let vertical = way == scripts::DOWN;
         let listed = [0, 1].map(|table| self.listed(table, script));
         let names = listed.map(|listed| listed.map(|l| l.0));
-        let style = script.style(names[0], vertical);
+        let mut style = script.style(names[0], vertical);
+        let is_joined = matches!(style.kind, scripts::Kind::Arabic | scripts::Kind::Syriac);
+        style.stretches = is_joined && self.lists[0].1.iter().any(|f| f.0 == tag(b"stch"));
         if !style.is_finished() {
             return Ok(None);
         }
@@ -1180,7 +1237,7 @@ impl Lists<'_> {
         let whom = For {
             script,
             style,
-            stages: style.stages(is_replaced, vertical),
+            stages: style.stages(is_replaced, way),
             vertical,
             version,
         };
@@ -1213,6 +1270,7 @@ fn systems(
     tables: &[BTreeMap<u16, Lookup>; 2],
     own: &Own,
     varies: bool,
+    made_up: &[(u32, u16)],
 ) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = sections.map(|s| match s {
@@ -1224,9 +1282,10 @@ fn systems(
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
+    let listed = lists.iter().flat_map(|l| &l.0).map(|s| s.0).collect();
     names.extend(
         scripts::all()
-            .filter(|script| own.has(script.name))
+            .filter(|script| own.has(&script.name))
             .flat_map(|script| script.style(None, false).known()),
     );
     let cases = [S_GSUB, S_GPOS].map(|table| {
@@ -1245,41 +1304,33 @@ fn systems(
         cases,
         only: (!varies).then(|| [S_GSUB, S_GPOS].map(|table| design::case_at_rest(ir, table))),
         names: names.into_iter().collect(),
+        made_up,
         systems: Pool::new(),
         used: Default::default(),
     };
-    let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
     let mut styles = Pool::new();
     let mut scripts = Vec::new();
     // Scripts that are shaped as common characters are not listed.
     let mut all: Vec<_> = scripts::all()
-        .filter(|script| own.has(script.name))
+        .chain(scripts::others(&listed))
+        .filter(|script| own.has(&script.name))
         .collect();
-    all.sort_by_key(|script| script.name != b"Zyyy");
+    all.sort_by_key(|script| &script.name != b"Zyyy");
     for script in all {
         let is_first = scripts.is_empty();
-        let mut both = [None; 2];
-        for (vertical, place) in both.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &mut styles, vertical == 1)? else {
+        let mut ways = [None; 3];
+        for (way, place) in ways.iter_mut().enumerate() {
+            let Some(setup) = lists.setup(&script, &mut styles, way)? else {
                 continue;
             };
-            // Letters that stretch are not finished either. Only these styles ask for them.
-            let (default, languages) = &setup.tables[0];
-            let mut all = languages.iter().map(|l| l.1).chain([*default]);
-            let has = |s: usize| {
-                stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
-            };
-            let kind = styles.items[setup.style].kind;
-            let stretches =
-                matches!(kind, scripts::Kind::Arabic | scripts::Kind::Syriac) && all.any(has);
-            *place = (!stretches).then(|| setups.add(setup));
+            *place = Some(setups.add(setup));
         }
         let is_same = scripts
             .first()
-            .is_some_and(|first: &(Script, _)| first.1 == both);
+            .is_some_and(|first: &(Script, _)| first.1 == ways);
         if is_first || !is_same {
-            scripts.push((script, both));
+            scripts.push((script, ways));
         }
     }
     Ok(Systems {
@@ -1308,8 +1359,8 @@ impl Systems {
         match names.peek() {
             None => Own::none(),
             // What scripts are left out is shaped as common characters are.
-            Some(name) if own.is_all() || *name == b"Zyyy" => Own::all(),
-            Some(_) => Own::named(names.copied().collect()),
+            Some(name) if own.is_all() || name == b"Zyyy" => Own::all(),
+            Some(_) => Own::named(names.collect()),
         }
     }
 
@@ -1368,7 +1419,7 @@ impl Systems {
         }
         out.num(self.scripts.len() as u32);
         for (script, setups) in &self.scripts {
-            out.num(tag(script.name));
+            out.num(tag(&script.name));
             let styles = setups
                 .iter()
                 .flatten()

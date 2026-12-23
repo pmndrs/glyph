@@ -3,7 +3,8 @@
 use crate::compiler::{refuse, Result};
 use crate::format::*;
 use crate::program::wire::Kind;
-use std::collections::BTreeMap;
+use crate::vm::set_digest::hb_set_digest_t;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Clone, Copy)]
 pub struct Ir<'a>(pub &'a [u16]);
@@ -333,24 +334,25 @@ impl<'a> Ir<'a> {
         // offset does not tell the order, so it is recovered from the lists.
         let lists_at = self.d(record + L_LISTS);
         let mut covers: BTreeMap<usize, Set> = BTreeMap::new();
-        let mut lists: Vec<Vec<usize>> = Vec::new();
+        let mut glyphs: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
         for (g, list) in self.map(self.d(record + L_DISPATCH)) {
-            let at = lists_at + list as usize;
+            glyphs.entry(list).or_default().push(g);
+        }
+        let mut lists: Vec<Vec<usize>> = Vec::new();
+        let mut known: HashSet<Vec<usize>> = HashSet::new();
+        for (index, glyphs) in glyphs {
+            let at = lists_at + self.d(lists_at + index as usize * 2);
             let mut list: Vec<usize> = (0..self.w(at) as usize)
                 .map(|i| self.d(at + 1 + i * 2))
                 .collect();
             // Trying an equal subtable again changes nothing.
-            let mut seen = Vec::new();
-            list.retain(|at| {
-                !seen.contains(at) && {
-                    seen.push(*at);
-                    true
-                }
-            });
+            let mut seen = HashSet::new();
+            list.retain(|at| seen.insert(*at));
             for at in &list {
-                covers.entry(*at).or_default().insert(g);
+                let cover = covers.entry(*at).or_default();
+                glyphs.iter().for_each(|g| cover.insert(*g));
             }
-            if !lists.contains(&list) {
+            if known.insert(list.clone()) {
                 lists.push(list);
             }
         }
@@ -669,28 +671,48 @@ impl<'a> Ir<'a> {
 
 /// The one order that every list agrees with, earliest offset first where lists leave it open.
 fn merge_orders(lists: &[Vec<usize>]) -> Result<Vec<usize>> {
-    let mut lists: Vec<&[usize]> = lists.iter().map(|l| &l[..]).collect();
-    let mut order = Vec::new();
-    loop {
-        lists.retain(|l| !l.is_empty());
-        let free = |at: &usize| lists.iter().all(|l| !l[1..].contains(at));
-        let Some(next) = lists.iter().map(|l| l[0]).filter(free).min() else {
-            return if lists.is_empty() {
-                Ok(order)
-            } else {
-                refuse("subtables in conflicting orders")
-            };
-        };
-        order.push(next);
-        for list in &mut lists {
-            if list[0] == next {
-                *list = &list[1..];
+    // What comes right after each, and how many come right before it.
+    let mut after: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut before: BTreeMap<usize, usize> = BTreeMap::new();
+    for list in lists {
+        for at in list {
+            before.entry(*at).or_default();
+        }
+        for pair in list.windows(2) {
+            if after.entry(pair[0]).or_default().insert(pair[1]) {
+                *before.entry(pair[1]).or_default() += 1;
             }
         }
     }
+    let free = before.iter().filter(|(_, n)| **n == 0);
+    let mut free: BTreeSet<usize> = free.map(|(at, _)| *at).collect();
+    let mut order = Vec::with_capacity(before.len());
+    while let Some(next) = free.pop_first() {
+        order.push(next);
+        for at in after.remove(&next).into_iter().flatten() {
+            let left = before.get_mut(&at).expect("a listed subtable");
+            *left -= 1;
+            if *left == 0 {
+                free.insert(at);
+            }
+        }
+    }
+    if order.len() < before.len() {
+        return refuse("subtables in conflicting orders");
+    }
+    Ok(order)
 }
 
 /// HarfRust's three approximate filters over second glyphs, whose answer is visible in the flags.
+/// Glyphs that HarfBuzz cannot tell from these by its digest of them, as far as a font has any.
+pub fn alike(glyphs: impl IntoIterator<Item = u16>, count: u16) -> Set {
+    let mut digest = hb_set_digest_t::new();
+    glyphs.into_iter().for_each(|g| digest.add(g.into()));
+    let words: Vec<_> = digest.to_words().collect();
+    let digest = Digest(&words);
+    Set::of((0..count).filter(|g| digest.may_have(*g)))
+}
+
 struct Digest<'a>(&'a [u16]);
 
 impl Digest<'_> {

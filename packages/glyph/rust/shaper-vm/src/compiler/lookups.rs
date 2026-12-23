@@ -132,24 +132,26 @@ impl<'a> LookupSource<'a> {
         let mut digest = hb_set_digest_t::new();
         let mut dispatch = Map::new();
         let mut words = Vec::new();
+        let mut starts = Vec::new();
         let mut seen: HashMap<Vec<u32>, u16> = HashMap::new();
         for (glyph, list) in lists {
             digest.add(glyph as u32);
-            let at = match seen.get(&list) {
-                Some(at) => *at,
-                None => {
-                    let at = u16::try_from(words.len())
-                        .ok()
-                        .filter(|at| *at != MISS)
-                        .or_refuse("a lookup with too many subtable combinations")?;
-                    words.push(list.len() as u16);
-                    list.iter().for_each(|d| push_d(&mut words, *d));
-                    seen.insert(list, at);
-                    at
-                }
-            };
-            dispatch.insert(glyph, at);
+            let index = *seen.entry(list).or_insert_with_key(|list| {
+                starts.push(words.len());
+                words.push(list.len() as u16);
+                list.iter().for_each(|d| push_d(&mut words, *d));
+                // No more lists than glyphs, the first of which is glyph 0.
+                (starts.len() - 1) as u16
+            });
+            dispatch.insert(glyph, index);
         }
+        // Where each list starts, then the lists.
+        let mut listed = Vec::with_capacity(starts.len() * 2 + words.len());
+        for start in &starts {
+            push_d(&mut listed, (starts.len() * 2 + start) as u32);
+        }
+        listed.extend(words);
+        let words = listed;
         let nested = compiler.nested;
         let reverse = self.is_subst && self.is_reverse(kind, offsets.first());
         let mut record = Vec::with_capacity(LOOKUP_WORDS);
