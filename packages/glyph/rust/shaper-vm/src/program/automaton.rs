@@ -332,7 +332,7 @@ struct Acting<'a> {
     /// How many places were remembered, and the last of them.
     depth: usize,
     places: [usize; PLACES],
-    /// Whether it did more than remember places.
+    /// Whether it did more than remember places. To put in no glyphs does not count.
     has_acted: bool,
 }
 
@@ -430,7 +430,7 @@ impl Acting<'_> {
             let [action, a, map, more] = [0, 1, 2, 3].map(|i| program.code[at + i]);
             let words = &program.code[at + 4..][..more as usize];
             at += 4 + words.len();
-            self.has_acted |= action > PUSH;
+            self.has_acted |= action > PUSH && (action, more) != (PUT_IN, 0);
             match action {
                 DONE => return,
                 NEEDS if self.is_marked != (a != 0) => return,
