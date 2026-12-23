@@ -53,7 +53,7 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
-  if (process.env.KEEP === undefined) await rm(consumer, { recursive: true, force: true });
+  await rm(consumer, { recursive: true, force: true });
 }
 
 /** Pack Glyph, install the archive beside the workspace's pinned peers, and build the app for production. */
