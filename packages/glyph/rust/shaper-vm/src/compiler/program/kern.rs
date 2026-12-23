@@ -2,7 +2,7 @@
 //! class matrix answers for the rest.
 
 use super::ir::*;
-use super::{partition, union, Out, Pool};
+use super::{partition, Out, Pool};
 use std::collections::BTreeMap;
 
 /// Seconds with values of their own, and one more than the row for all others.
@@ -121,7 +121,7 @@ impl Kerning {
         out.deltas(ids.iter().map(|i| *i as i32));
         (
             Set::of(firsts.keys().copied()),
-            (!open).then(|| union(&seconds)),
+            (!open).then(|| Set::union(&seconds)),
         )
     }
 

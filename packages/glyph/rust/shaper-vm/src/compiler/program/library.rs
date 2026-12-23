@@ -572,6 +572,30 @@ impl Linked {
         let (syllabic, universal) = (has(0), has(1));
         // A step makes grapheme joiners of non-joiners.
         let universal = |category| universal(category) || category == 6;
+        let keys = tables.1.iter().map(|number| {
+            let name = TABLES[*number as usize];
+            let mut table = table(name);
+            let shows = |c: u32| own.shows(&unicode, c);
+            table.retain(|(key, value)| match name {
+                "LOOKALIKES" => {
+                    own.has(&value.to_be_bytes())
+                        && shows(key >> 16 & 0x7FFF | key >> 31 << 16)
+                        && shows(key & 0xFFFF | key >> 31 << 16)
+                }
+                "HEBREW_PAIRS" => shows(key >> 16) && shows(key & 0xFFFF),
+                "INDIC_PAIRS" => shows(*value),
+                "THAI_MOVED" => shows(key & 0xFFFF),
+                _ => shows(*key),
+            });
+            vec![
+                table.iter().map(|e| e.0).into(),
+                table.iter().map(|e| e.1).into(),
+            ]
+        });
+        out.section(
+            crate::program::wire::TABLES,
+            vec![super::Column::Tables(keys.collect())],
+        );
         out.num(classes.1.len() as u32);
         for number in &classes.1 {
             kinds[*number as usize].as_ref().unwrap().write(out);
@@ -594,26 +618,6 @@ impl Linked {
             };
             automaton.write(out);
         }
-        out.num(tables.1.len() as u32);
-        for number in &tables.1 {
-            let name = TABLES[*number as usize];
-            let mut table = table(name);
-            let shows = |c: u32| own.shows(&unicode, c);
-            table.retain(|(key, value)| match name {
-                "LOOKALIKES" => {
-                    own.has(&value.to_be_bytes())
-                        && shows(key >> 16 & 0x7FFF | key >> 31 << 16)
-                        && shows(key & 0xFFFF | key >> 31 << 16)
-                }
-                "HEBREW_PAIRS" => shows(key >> 16) && shows(key & 0xFFFF),
-                "INDIC_PAIRS" => shows(*value),
-                "THAI_MOVED" => shows(key & 0xFFFF),
-                _ => shows(*key),
-            });
-            out.num(table.len() as u32);
-            out.ascending(table.iter().map(|e| e.0));
-            out.all(table.iter().map(|e| e.1));
-        }
         out.num(self.steps.len() as u32);
         for (_, code) in &self.steps {
             super::evaluate::pack(code, out);
@@ -623,21 +627,23 @@ impl Linked {
             let at = name.map(|name| tables.1.binary_search(&table_number(name)).unwrap());
             at.map_or(0, |at| at as u32 + 1)
         };
-        out.num(styles.len() as u32);
-        for style in styles {
-            out.all([style.way, style.asks()]);
-            out.all(
-                style
-                    .steps()
-                    .map(|name| name.map_or(0, |name| self.step(name))),
-            );
-            out.all(style.tables().map(place));
+        let rows = styles.iter().map(|style| {
+            let steps = style.steps();
+            let steps = steps.map(|name| name.map_or(0, |name| self.step(name)));
+            let asks = [style.way, style.asks()].into_iter().chain(steps);
+            asks.chain(style.tables().map(place)).collect::<Vec<_>>()
+        });
+        let mut columns = super::turned(&rows.collect::<Vec<_>>(), 8);
+        let says = styles.iter().map(|style| {
             let mut says = style.features();
             says.retain(|says| named.binary_search(&says.0).is_ok());
-            out.num(says.len() as u32);
-            out.ascending(says.iter().map(|s| s.0));
-            out.all(says.iter().map(|s| s.1));
-        }
+            vec![
+                says.iter().map(|s| s.0).into(),
+                says.iter().map(|s| s.1).into(),
+            ]
+        });
+        columns.push(super::Column::Tables(says.collect()));
+        out.section(STYLES, columns);
     }
 }
 

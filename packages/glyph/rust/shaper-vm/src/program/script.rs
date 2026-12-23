@@ -5,7 +5,7 @@
 //! nothing, and a step that goes on for too long fails the run.
 
 use super::automaton::scan;
-use super::load::Program;
+use super::load::{Program, Table};
 use super::machine::component;
 use super::plan::Plan;
 use super::record::*;
@@ -390,9 +390,9 @@ impl Steps<'_> {
                 self.set(word, does as i32);
             }
             LOOKUP => {
-                let table = self.program.tables.get(word.plain(2) as usize);
+                let table = self.program.keys(word.plain(2) as usize);
                 let key = self.value(word, 3) as u32;
-                let found = table.and_then(|table| find(table, key));
+                let found = table.and_then(|table| table.find(key));
                 self.set(word, found.map_or(-1, |v| v as i32));
             }
             GLYPH_OF => {
@@ -424,10 +424,10 @@ impl Steps<'_> {
                 let count = run.lane.len();
                 let from = (self.value(word, 2).max(0) as usize).min(count);
                 let says = self.value(word, 4) as u32;
-                let table = self.program.tables.get(word.plain(3) as usize);
-                let table = table.map_or(&[][..], |table| table);
-                let half = |entry: Option<&(u32, u32)>| entry.map_or(0, |e| e.0 >> 16 & 0x7FFF);
-                let near = half(table.first())..=half(table.last());
+                let table = self.program.keys(word.plain(3) as usize);
+                let table = table.unwrap_or(Table::EMPTY);
+                let half = |key: Option<&u32>| key.map_or(0, |key| key >> 16 & 0x7FFF);
+                let near = half(table.column(0).first())..=half(table.column(0).last());
                 let passes = |at: &usize| {
                     let a = run.lane[*at];
                     if a & !0x17FFF != 0 || !near.contains(&(a & 0x7FFF)) {
@@ -439,7 +439,7 @@ impl Steps<'_> {
                     };
                     let b = run.lane[next];
                     let key = a >> 16 << 31 | (a & 0x7FFF) << 16 | b & 0xFFFF;
-                    a >> 16 == b >> 16 && find(table, key) == Some(says)
+                    a >> 16 == b >> 16 && table.find(key) == Some(says)
                 };
                 let found = (from..count).find(passes).unwrap_or(count);
                 self.burn(found - from);
@@ -476,17 +476,13 @@ impl Steps<'_> {
         let class = |g: i32| Some(program.glyphs.get(usize::try_from(g).ok()?)? >> 16);
         let classes = glyphs.map(class);
         let length = 2 + classes[2].is_some() as usize;
-        let tests = &program.systems[self.plan.system].tests;
-        tests.iter().filter(|t| t.0 + 1 == slot).any(|(_, sets)| {
+        let tests = program.table_at(self.plan.tests);
+        let own = (0..tests.len()).filter(|test| tests.at(*test, 0) + 1 == slot);
+        own.map(|test| tests.at(test, 1)).any(|sets| {
+            let sets = program.table_at(sets).column(0);
             sets.len() == length
                 && (sets.iter().zip(classes))
                     .all(|(set, class)| class.is_some_and(|class| program.has(*set, class)))
         })
     }
-}
-
-/// What a table of ascending keys says of one.
-pub(super) fn find(table: &[(u32, u32)], key: u32) -> Option<u32> {
-    let at = table.binary_search_by_key(&key, |entry| entry.0).ok()?;
-    Some(table[at].1)
 }

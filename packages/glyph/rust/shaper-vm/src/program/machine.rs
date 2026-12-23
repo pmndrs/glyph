@@ -241,7 +241,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
             _ => run.drop_ignorables(),
         }
     }
-    let last = program.styles[plan.style].steps[3];
+    let last = plan.style.steps[3];
     if last != 0 {
         // Steps go through text as it is read.
         if run.backward {
@@ -379,8 +379,6 @@ impl<'a> Machine<'a> {
                 self.step(step, round.positions);
                 continue;
             }
-            // Every lookup costs the reference something, however little.
-            self.run.charge(self.run.glyphs.len() / 16);
             if masks & step.mask != 0 {
                 self.step(step, round.positions);
             }
@@ -496,12 +494,13 @@ impl<'a> Machine<'a> {
         let program = self.program;
         let crosses = program.code[op.at] & CROSSES != 0;
         let transducer = (op.kind == MACHINE).then(|| &program.transducers[op.starts]);
-        let glyphs = &self.run.glyphs;
-        let is_idle = transducer.is_some_and(|it| it.is_idle(program.code[op.at], glyphs));
         if crosses {
             self.run.beyond_pairs(0, self.run.glyphs.len());
         }
-        if crosses && !is_idle && !core::mem::replace(&mut self.run.crossed, true) {
+        let is_idle =
+            |glyphs: &[Glyph]| transducer.is_some_and(|it| it.is_idle(program.code[op.at], glyphs));
+        if crosses && !self.run.crossed && !is_idle(&self.run.glyphs) {
+            self.run.crossed = true;
             // Every glyph hangs on the one before it in the line.
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
@@ -519,7 +518,6 @@ impl<'a> Machine<'a> {
                 crosses,
                 is_turned,
                 mask: self.mask,
-                is_idle,
             };
             automaton::act(program, transducer, self.run, moves, None);
         } else {
@@ -733,13 +731,6 @@ impl<'a> Machine<'a> {
                 return Err(at + 1);
             }
         }
-    }
-
-    /// Whether pairs are made over a glyph.
-    fn is_passed(&self, at: usize) -> bool {
-        self.run.glyphs.get(at).is_some_and(|glyph| {
-            self.program.has(self.skip, glyph.class()) || Self::is_optional(glyph, self.in_input)
-        })
     }
 
     /// Like `next`, backwards from the gap, or the start of what had to be looked at.
@@ -1509,11 +1500,6 @@ impl<'a> Machine<'a> {
                 continue;
             }
             let next = self.next(at, self.in_input, self.mask, None);
-            if self.is_passed(at + 1) {
-                // Long runs of these cost the reference something.
-                let end = next.unwrap_or_else(|end| end - !self.is_passed(end - 1) as usize);
-                self.run.charge((end - at - 1) / 32);
-            }
             let second = match next {
                 Ok(second) => second,
                 Err(end) => {

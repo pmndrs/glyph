@@ -38,6 +38,15 @@ pub(super) struct Step {
     pub bits: u32,
 }
 
+/// What kind of shaping a script asks for: see `STYLES`.
+pub(super) struct Style {
+    /// `FORWARD`, `BACKWARD` or `EITHER`.
+    pub way: u32,
+    pub steps: [u32; 4],
+    pub splits: u32,
+    pub joins_pairs: u32,
+}
+
 /// Steps that share one filling of the trigger lane, with their bits by class: those of a glyph
 /// that can start one, and of one that can follow.
 pub(super) struct Round {
@@ -64,9 +73,9 @@ pub struct Plan {
     pub(super) unmirrored: u32,
     /// Mask and value of each feature over part of the text, none for what the font does not do.
     pub(super) ranged: Vec<(u32, u32)>,
-    pub(super) style: usize,
-    /// The system substitutions come from.
-    pub(super) system: usize,
+    pub(super) style: Style,
+    /// Where the tests of what features replace are.
+    pub(super) tests: u32,
     /// What steps are told: see `PARAMETERS`.
     pub(super) version: u32,
     pub(super) parameters: [i32; PARAMETERS],
@@ -91,7 +100,7 @@ pub struct Plan {
     pub(super) flattens: u32,
     /// Whether they then stay where they were, over the glyph before.
     pub(super) keeps_places: bool,
-    /// What the style asks for.
+    /// What the style asks for: `COMPOSES`, `FALLS_BACK` and the like.
     pub(super) asks: u32,
     /// Whether the font has a `mark` feature that is on.
     pub(super) is_anchored: bool,
@@ -111,7 +120,8 @@ struct Rounds<'a> {
 impl Rounds<'_> {
     fn add(&mut self, step: Step, positions: bool) {
         let Step { op, mask, .. } = step;
-        let triggers = &self.program.triggers[op as usize];
+        let triggers = self.program.table(TRIGGERS).at(op as usize, 0);
+        let triggers = self.program.table_at(triggers);
         if self.used + triggers.len() > 32 {
             self.used = 0;
             self.all.push(Round {
@@ -128,17 +138,21 @@ impl Rounds<'_> {
         let kind = self.program.ops[op as usize].kind;
         let ends = mask & WHOLE == 0 && matches!(kind, PAIR | PAIR_BOTH);
         let mut bits = 0;
-        for trigger in triggers {
+        for trigger in 0..triggers.len() {
             let bit = 1 << self.used;
             self.used += 1;
             bits |= bit;
-            for class in &trigger.start {
+            let [start, next] = [0, 1].map(|side| {
+                let classes = self.program.table_at(triggers.at(trigger, side));
+                classes.column(0)
+            });
+            for class in start {
                 round.triggers[*class as usize].0 |= bit;
             }
-            for class in &trigger.next {
+            for class in next {
                 round.triggers[*class as usize].1 |= bit;
             }
-            if ends || trigger.next.is_empty() {
+            if ends || next.is_empty() {
                 round.triggers.iter_mut().for_each(|t| t.1 |= bit);
             }
         }
@@ -190,35 +204,58 @@ impl Plan {
         if !horizontal && !program.has_vertical_metrics() {
             return None;
         }
-        let mut listed = program.scripts.iter();
-        let (_, parameters, setups) = listed.find(|s| s.0 == script).or(program.scripts.first())?;
+        let scripts = program.table(SCRIPTS);
+        if scripts.len() == 0 {
+            return None;
+        }
+        // The first stands for those that are not listed.
+        let script = scripts.column(0).iter().position(|name| *name == script);
+        let script = |column: usize| scripts.at(script.unwrap_or(0), column);
         let way = match direction {
             Direction::LeftToRight => 0,
             Direction::RightToLeft => 1,
             _ => 2,
         };
-        let setup = &program.setups[setups[way].checked_sub(1)?];
-        let style = &program.styles[setup.style];
-        let chosen = [0, 1].map(|table| {
-            let (default, others) = &setup.systems[table];
-            let of = |tag: &u32| others.iter().find(|o| o.0 == *tag);
-            let system = languages.iter().find_map(of).map_or(*default, |o| o.1) as usize;
-            let others = &program.systems[system].others;
+        let setup = script(1 + PARAMETERS + way).checked_sub(1)? as usize;
+        let setup = |column: usize| program.table(SETUPS).at(setup, column);
+        let (version, how) = (setup(1), setup(2));
+        let (from, rewrites) = (how & !REWRITES, how & REWRITES != 0);
+        let style = |column: usize| program.table(STYLES).at(setup(0) as usize, column);
+        let asks = style(1);
+        let names = program.table(FEATURE_NAMES).column(0);
+        // What the style says of each feature of the font: `WHEN`, `MANUAL` and the like.
+        let said = program.table_at(style(8));
+        let said = names
+            .iter()
+            .map(|name| said.find(*name).unwrap_or(ON_REQUEST));
+        let said: Vec<u32> = said.collect();
+        let systems = [0, 1].map(|table| {
+            let column = 3 + 2 * table;
+            let others = program.table_at(setup(column + 1));
+            let of = |tag: &u32| others.column(0).iter().position(|other| other == tag);
+            let own = languages.iter().find_map(of);
+            let system = own.map_or(setup(column), |own| others.at(own, 1)) as usize;
+            // Another can stand in for it where the program is in its design.
             let case = (program.cases[table] as usize).checked_sub(1);
-            let other = case.and_then(|case| others.get(case));
-            other.map_or(system, |other| *other as usize)
+            let all = program.table(STANDING_IN + table);
+            let all = (system < all.len()).then(|| program.table_at(all.at(system, 0)).column(0));
+            let other = case.and_then(|case| all?.get(case));
+            let system = other.map_or(system, |other| *other as usize);
+            move |column: usize| program.table(SUBSTITUTING + table).at(system, column)
         });
-        let systems = chosen.map(|system| &program.systems[system]);
+        let listed = systems
+            .each_ref()
+            .map(|system| program.table_at(system(0)).column(0));
 
         // Features in the order of their names, which is the order mask bits are given out in.
-        let mut masks = vec![(0, 0); program.features.len()];
+        let mut masks = vec![(0, 0); names.len()];
         // Features last asked for over the whole text, which leaves no say to ranges before.
-        let mut settled = vec![false; program.features.len()];
+        let mut settled = vec![false; names.len()];
         // Whether each takes part, even one that the font lacks.
-        let mut takes_part = vec![false; program.features.len()];
+        let mut takes_part = vec![false; names.len()];
         let mut mask = WHOLE;
         let mut free = 4;
-        for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
+        for (slot, (tag, says)) in names.iter().zip(&said).enumerate() {
             let when = says & WHEN;
             let on = match when {
                 ALWAYS | FORCED => true,
@@ -286,7 +323,7 @@ impl Plan {
             // What a font can do without operations still holds bits: a range of such a feature
             // changes the bit it shares with others.
             let is_known = (on || found || waits) && says & KNOWN != 0
-                || systems.iter().any(|s| s.features.contains(&(slot as u32)));
+                || listed.iter().any(|listed| listed.contains(&(slot as u32)));
             if !is_known {
                 continue;
             }
@@ -306,7 +343,7 @@ impl Plan {
         masks.push((WHOLE, 31));
         let named = |tag: &[u8; 4]| {
             let tag = u32::from_be_bytes(*tag);
-            let slot = program.features.binary_search(&tag).ok();
+            let slot = names.binary_search(&tag).ok();
             slot.map_or((0, 0), |slot| masks[slot])
         };
         let first = |tag: &[u8; 4]| {
@@ -315,25 +352,31 @@ impl Plan {
         };
 
         // Joined forms are made up only when all of them may be used.
-        let made_up = made_up(program.features.len()) as u32;
+        let made_up = made_up(names.len()) as u32;
         let is_off = |(says, (mask, _)): (&u32, &(u32, u32))| says & NEEDED != 0 && *mask == 0;
-        let makes_up = !style.features.iter().zip(&masks).any(is_off);
+        let makes_up = !said.iter().zip(&masks).any(is_off);
         let mut rounds = Rounds {
             program,
             all: Vec::new(),
             used: FULL,
         };
         for (table, system) in systems.iter().enumerate() {
+            let ops = program.table_at(system(1));
             // What comes next starts a round of its own.
             rounds.used = FULL;
-            if table == 1 && setup.from != FROM_LOOKUPS {
+            if table == 1 && from != FROM_LOOKUPS {
                 break;
             }
-            for (op, slots) in &system.ops {
-                if slots.is_empty() {
-                    rounds.script(*op);
+            for (op, slots) in ops.column(0).iter().zip(ops.column(1)) {
+                let op = if table == 1 {
+                    op + program.substitutions
+                } else if *op < program.substitutions {
+                    *op
+                } else {
+                    rounds.script(op - program.substitutions + 1);
                     continue;
-                }
+                };
+                let slots = program.table_at(*slots).column(0);
                 let is_made_up = slots.last() == Some(&made_up);
                 if is_made_up && !makes_up {
                     continue;
@@ -344,7 +387,7 @@ impl Plan {
                         .map(|slot| *slot as usize)
                         .filter(|s| masks[*s].0 != 0)
                 };
-                let says = |slot: usize| style.features.get(slot).copied().unwrap_or(ALWAYS);
+                let says = |slot: usize| said.get(slot).copied().unwrap_or(ALWAYS);
                 let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {
@@ -363,7 +406,7 @@ impl Plan {
                 let says = first.map_or(0, says);
                 if mask != 0 {
                     let step = Step {
-                        op: *op,
+                        op,
                         mask,
                         stops,
                         is_random: says & RANDOM != 0,
@@ -376,25 +419,27 @@ impl Plan {
         }
         // The legacy table stands in for a kerning feature, even one that is there but turned off.
         let name = if horizontal { b"kern" } else { b"vkrn" };
-        let slot = program.features.binary_search(&u32::from_be_bytes(*name));
-        let has_feature = slot.is_ok_and(|slot| systems[1].features.contains(&(slot as u32)));
-        let falls_back = style.asks & FALLS_BACK != 0;
-        let has_feature = has_feature && setup.from == FROM_LOOKUPS && named(name).0 != 0;
+        let slot = names.binary_search(&u32::from_be_bytes(*name));
+        let has_feature = slot.is_ok_and(|slot| listed[1].contains(&(slot as u32)));
+        let falls_back = asks & FALLS_BACK != 0;
+        let has_feature = has_feature && from == FROM_LOOKUPS && named(name).0 != 0;
         // Passes that place glyphs stand in for the table.
         let has_passes = program.kern_table & HAS_PLACING != 0 && !has_feature;
-        let adds_kerning = has_passes && setup.from == FROM_LOOKUPS;
-        let has_passes = has_passes || setup.from == FROM_PASSES;
+        let adds_kerning = has_passes && from == FROM_LOOKUPS;
+        let has_passes = has_passes || from == FROM_PASSES;
         let has_table = program.kern_table & HAS_KERN != 0;
         let kerns = has_table && falls_back && !has_feature && !has_passes;
-        for (op, _) in program.kerns.iter().filter(|k| k.1 == horizontal && kerns) {
+        let across = program.table(KERNS).column(0).iter();
+        let own = (program.first_kern()..).zip(across);
+        for (op, _) in own.filter(|k| kerns && (*k.1 != 0) == horizontal) {
             let mask = named(name).0;
-            let says = &program.ops[*op as usize];
+            let says = &program.ops[op];
             let is_simple = says.kind == KERN && program.code[says.at] & CROSSES == 0;
             // Beside lookups only pairs along the line count.
-            let is_wanted = is_simple || setup.from != FROM_LOOKUPS;
+            let is_wanted = is_simple || from != FROM_LOOKUPS;
             if is_wanted && (mask != 0 || says.kind == MACHINE) {
                 let step = Step {
-                    op: *op,
+                    op: op as u32,
                     mask,
                     stops: 0,
                     is_random: false,
@@ -409,8 +454,8 @@ impl Plan {
         let ranged = ranged.map(|f| {
             // A last setting for the whole text takes back all ranges before it.
             let last = features.iter().rfind(|other| other.tag == f.tag);
-            let slot = program.features.binary_search(&f.tag).ok();
-            let says = slot.map_or(0, |slot| style.features[slot]);
+            let slot = names.binary_search(&f.tag).ok();
+            let says = slot.map_or(0, |slot| said[slot]);
             let is_taken_back =
                 last.is_some_and(|last| last.is_whole) && says & KEPT_FROM_SOME == 0;
             // And what a script insists on is on throughout.
@@ -422,21 +467,25 @@ impl Plan {
         });
         let ranged: Vec<_> = ranged.collect();
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
-        let keeps_places = setup.from != FROM_LOOKUPS && !has_passes && !crosses;
+        let keeps_places = from != FROM_LOOKUPS && !has_passes && !crosses;
         let has_machine =
             has_passes && !adds_kerning || kerns && program.kern_table & HAS_KERN_STATES != 0;
         let mut ranges = 0..;
-        let choices = features.iter().filter_map(|f| {
+        let asked = features.iter().filter_map(|f| {
             let range = if f.is_whole { None } else { ranges.next() };
             Chosen::new(&program.choices, f.tag, f.value, range)
         });
-        let is_anchored = setup.from != FROM_NOWHERE && first(b"mark") != 0;
+        let language = languages.first().unwrap_or(&0) | LANGUAGE;
+        let own = program.choices.iter().filter(|c| c.tag == language);
+        let own = own.filter_map(|c| Chosen::new(core::slice::from_ref(c), language, 0, None));
+        let choices = own.chain(asked);
+        let is_anchored = from != FROM_NOWHERE && first(b"mark") != 0;
         Some(Self {
             direction,
             cases: program.cases,
             is_plain: direction == Direction::LeftToRight
                 && ranged.iter().all(|r| r.0 == 0)
-                && style.asks & IS_PLAIN != 0,
+                && asks & IS_PLAIN != 0,
             rounds: rounds.all,
             mask,
             fraction: (frac != 0 || numr != 0 && dnom != 0).then_some([
@@ -446,11 +495,16 @@ impl Plan {
             ]),
             unmirrored: first(b"rtlm"),
             ranged,
-            style: setup.style,
+            style: Style {
+                way: style(0),
+                steps: [2, 3, 4, 5].map(style),
+                splits: style(6),
+                joins_pairs: style(7),
+            },
             upright: !horizontal && first(b"vert") == 0,
             chosen: choices.collect(),
-            rewrites: setup.rewrites,
-            from: setup.from,
+            rewrites,
+            from,
             adds_kerning,
             kern_mask: named(name).0,
             kerns,
@@ -458,14 +512,14 @@ impl Plan {
             flattens: if has_machine {
                 0
             } else {
-                style.asks & (FLATTENS_EARLY | FLATTENS_LATE)
+                asks & (FLATTENS_EARLY | FLATTENS_LATE)
             },
-            keeps_places: keeps_places && !setup.rewrites,
-            asks: style.asks,
+            keeps_places: keeps_places && !rewrites,
+            asks,
             is_anchored,
-            system: chosen[0],
-            version: setup.version,
-            parameters: *parameters,
+            tests: systems[0](2),
+            version,
+            parameters: core::array::from_fn(|i| script(1 + i) as i32),
             masks,
         })
     }

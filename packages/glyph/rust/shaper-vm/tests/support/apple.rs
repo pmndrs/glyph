@@ -302,20 +302,7 @@ impl Maker<'_> {
                 let mut glyphs = Bytes::default();
                 (0..8).for_each(|_| glyphs.u16(self.glyph()));
                 self.extended(
-                    &mut |m, state| {
-                        let mut flags = m.bit(0x8000) | m.stay();
-                        let mut at = [END; 2];
-                        for (at, shift) in at.iter_mut().zip([5, 0]) {
-                            if m.rng.chance(35) {
-                                // Now and then some or all are missing.
-                                let range = if m.rng.chance(95) { 6 } else { 40 };
-                                *at = m.rng.below(range) as u16;
-                                flags |= (m.rng.below(3) as u16) << shift;
-                            }
-                        }
-                        flags |= m.bit(0x2000) | m.bit(0x1000) | m.bit(0x800) | m.bit(0x400);
-                        vec![state, flags, at[0], at[1]]
-                    },
+                    &mut |m, state| [vec![state], m.insertion()].concat(),
                     0,
                     &[glyphs],
                     &[],
@@ -323,6 +310,162 @@ impl Maker<'_> {
             }
         };
         (kind, body)
+    }
+
+    /// A state table of the older kind, which counts by bytes, with `parts` after it. An entry is
+    /// told where they are.
+    fn older(
+        &mut self,
+        size: u32,
+        parts: &[Bytes],
+        entry: &mut dyn FnMut(&mut Self, &[u32]) -> Vec<u16>,
+    ) -> Bytes {
+        let (classes, states, of, cells, count) = self.machine();
+        let (first, last) = (self.glyphs[0], *self.glyphs.last().unwrap());
+        let mut place = 8 + 2 * parts.len() as u32;
+        // Lists come first, since the flags have no room for places far on.
+        let places = parts.iter().map(|part| {
+            let at = place.next_multiple_of(4);
+            place = at + part.len();
+            at
+        });
+        let places: Vec<u32> = places.collect();
+        let class_at = place;
+        let array_at = class_at + 4 + (last - first + 1) as u32;
+        let entries_at = (array_at + classes * states).next_multiple_of(2);
+        // It can start in a state that is not the first.
+        let start = array_at + self.rng.below(2) as u32 * classes;
+        let mut out = Bytes::default();
+        let head = [classes, class_at, start, entries_at];
+        head.iter().chain(&places).for_each(|v| out.u16(*v as u16));
+        for part in parts {
+            out.align();
+            out.0.extend(&part.0);
+        }
+        out.u16(first);
+        out.u16(last - first + 1);
+        for glyph in first..=last {
+            let class = of.iter().find(|v| v.0 == glyph);
+            out.u8(class.map_or(1, |v| v.1 as u8));
+        }
+        cells.iter().for_each(|cell| out.u8(*cell as u8));
+        out.0.resize(entries_at as usize, 0);
+        for _ in 0..count {
+            let state = self.rng.below(states as usize) as u32;
+            out.u16((array_at + state * classes) as u16);
+            let words = entry(self, &places);
+            assert_eq!(words.len() as u32 * 2 + 2, size);
+            words.iter().for_each(|word| out.u16(*word));
+        }
+        // Cells may lead past the last state when it starts in the second.
+        (0..classes * 4).for_each(|_| out.u16(0));
+        out
+    }
+
+    fn older_rewriting(&mut self) -> (u32, Bytes) {
+        let kind = super::number("MORX", *self.rng.pick(&[0u64, 1, 2, 4, 5])) as u32;
+        self.inserts |= kind == 5;
+        let (first, last) = (self.glyphs[0], *self.glyphs.last().unwrap());
+        let span = (last - first + 1) as u32;
+        let body = match kind {
+            0 => self.older(4, &[], &mut |m, _| {
+                let flags = m.bit(0x8000) | m.stay() | m.bit(0x2000);
+                vec![flags | m.rng.below(16) as u16]
+            }),
+            1 => {
+                let count = 1 + self.rng.below(3);
+                let mut lists = Bytes::default();
+                for _ in 0..count {
+                    let all = self.glyphs;
+                    let new = self.some(&mut |rng| {
+                        let is_gone = rng.chance(10);
+                        if is_gone {
+                            END as u32
+                        } else {
+                            *rng.pick(all) as u32
+                        }
+                    });
+                    for glyph in first..=last {
+                        let new = new.iter().find(|v| v.0 == glyph);
+                        lists.u16(new.map_or(0, |v| v.1 as u16));
+                    }
+                }
+                self.older(8, &[lists], &mut |m, places| {
+                    let mut words = vec![m.bit(0x8000) | m.stay()];
+                    for _ in 0..2 {
+                        let list = places[0] / 2 + m.rng.below(count) as u32 * span;
+                        let offset = (list as i32 - first as i32) as u16;
+                        words.push(if m.rng.chance(40) { offset } else { 0 });
+                    }
+                    words
+                })
+            }
+            2 => {
+                // Places are the same in every such table: see `older`.
+                let (count, from) = (6, 16);
+                let components_at = from + count * 4;
+                let ligatures_at = components_at + (span * 4).next_multiple_of(4);
+                let mut actions = Bytes::default();
+                for i in 0..count {
+                    let is_last = i + 1 == count || self.rng.chance(40);
+                    // The first list has steps, the second the places they are taken from.
+                    let list = components_at / 2 + if is_last { span } else { 0 };
+                    let offset = (list as i32 - first as i32) as u32 & 0x3FFF_FFFF;
+                    actions.u32(offset | if is_last { 0x8000_0000 } else { 0 });
+                }
+                let mut components = Bytes::default();
+                for base in [0, ligatures_at] {
+                    (0..span)
+                        .for_each(|_| components.u16((base + self.rng.below(4) as u32) as u16));
+                }
+                let mut ligatures = Bytes::default();
+                (0..12).for_each(|_| ligatures.u16(self.glyph()));
+                let parts = [actions, components, ligatures];
+                self.older(4, &parts, &mut |m, places| {
+                    assert_eq!(places, [from, components_at, ligatures_at]);
+                    let flags = m.bit(0x8000) | m.stay();
+                    let list = from + m.rng.below(count as usize) as u32 * 4;
+                    vec![flags | if m.rng.chance(40) { list as u16 } else { 0 }]
+                })
+            }
+            4 => self.replacements(),
+            _ => {
+                let mut glyphs = Bytes::default();
+                (0..8).for_each(|_| glyphs.u16(self.glyph()));
+                self.older(8, &[glyphs], &mut |m, _| m.insertion())
+            }
+        };
+        (kind, body)
+    }
+
+    fn insertion(&mut self) -> Vec<u16> {
+        let mut flags = self.bit(0x8000) | self.stay();
+        let mut at = [END; 2];
+        for (at, shift) in at.iter_mut().zip([5, 0]) {
+            if self.rng.chance(35) {
+                // Now and then some or all are missing.
+                let range = if self.rng.chance(95) { 6 } else { 40 };
+                *at = self.rng.below(range) as u16;
+                flags |= (self.rng.below(3) as u16) << shift;
+            }
+        }
+        flags |= self.bit(0x2000) | self.bit(0x1000) | self.bit(0x800) | self.bit(0x400);
+        vec![flags, at[0], at[1]]
+    }
+
+    /// The names `FEATURES` counts, of which the last is one of no language.
+    pub fn ltag(&mut self) -> Vec<u8> {
+        let mut out = Bytes::default();
+        let names = ["fa", "sr", "zh_Hant"];
+        let _ = [1, 0, names.len() as u32].map(|word| out.u32(word));
+        let mut at = 12 + names.len() * 4;
+        for name in names {
+            out.u16(at as u16);
+            out.u16(name.len() as u16);
+            at += name.len();
+        }
+        names.iter().for_each(|name| out.0.extend(name.bytes()));
+        out.0
     }
 
     fn replacements(&mut self) -> Bytes {
@@ -339,15 +482,18 @@ impl Maker<'_> {
     }
 
     /// A chain of up to four subtables, some under a feature.
-    pub fn morx(&mut self) -> Vec<u8> {
+    pub fn morx(&mut self, is_old: bool) -> Vec<u8> {
         let mut out = Bytes::default();
         let _ = [2, 0].map(|word| out.u16(word));
         out.u32(1);
         let mut subtables = Bytes::default();
         let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
         for i in 0..count {
-            let (kind, body) = self.rewriting();
-            let mut body = body;
+            let (kind, mut body) = if is_old {
+                self.older_rewriting()
+            } else {
+                self.rewriting()
+            };
             body.align();
             let mut coverage = kind;
             for (bit, percent) in [(31, 10), (30, 20), (29, 20), (28, 20)] {
@@ -355,14 +501,40 @@ impl Maker<'_> {
                     coverage |= 1 << bit;
                 }
             }
-            let _ = [12 + body.len(), coverage, 1 << i].map(|word| subtables.u32(word));
+            if is_old {
+                subtables.u16(8 + body.len() as u16);
+                subtables.u16((coverage >> 16 | coverage & 0xFF) as u16);
+            } else {
+                subtables.u32(12 + body.len());
+                subtables.u32(coverage);
+            }
+            subtables.u32(1 << i);
             subtables.0.extend(body.0);
         }
         let flags = self.rng.below(16) as u32 | 1;
         // Ligatures that are common, and what turns them off.
-        let features = [(1, 2, 0b0110, !0), (1, 3, 0, !0b0110u32)];
-        for word in [flags, 16 + 24 + subtables.len(), 2, count] {
-            out.u32(word);
+        let mut features = vec![(1, 2, 0b0110, !0), (1, 3, 0, !0b0110u32)];
+        // Languages switch some too. The last is one the font has no name for.
+        for setting in 1..=4 {
+            if self.rng.chance(30) {
+                let bit = 1 << self.rng.below(4);
+                let turns_on = self.rng.chance(50);
+                features.push(if turns_on {
+                    (39, setting, bit, !0)
+                } else {
+                    (39, setting, 0, !bit)
+                });
+            }
+        }
+        let count = [features.len() as u32, count];
+        let size = features.len() as u32 * 12 + subtables.len();
+        out.u32(flags);
+        if is_old {
+            out.u32(12 + size);
+            count.iter().for_each(|count| out.u16(*count as u16));
+        } else {
+            out.u32(16 + size);
+            count.iter().for_each(|count| out.u32(*count));
         }
         for (kind, setting, on, off) in features {
             out.u16(kind);
@@ -676,8 +848,11 @@ impl Maker<'_> {
     pub fn tables(&mut self) -> Tables {
         let mut all = Vec::new();
         if super::number("MADE", 1 + self.rng.below(3) as u64) & 1 != 0 {
-            all.push((*b"morx", self.morx()));
+            let is_old = super::number("MORT", self.rng.chance(30) as u64) != 0;
+            let tag = if is_old { b"mort" } else { b"morx" };
+            all.push((*tag, self.morx(is_old)));
             all.push((*b"feat", self.feat()));
+            all.push((*b"ltag", self.ltag()));
         }
         if super::number("MADE", 2 << self.rng.below(2) as u64) & 2 != 0 {
             all.push((*b"kerx", self.kerx()));

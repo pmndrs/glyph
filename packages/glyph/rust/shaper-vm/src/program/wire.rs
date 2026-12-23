@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 24;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -58,9 +58,10 @@ pub const TO_LAST: u32 = 3;
 /// - `p` and `P` points, and points that may be absent;
 /// - `Q` one more than the parts of each base, as a number with where its points end above it.
 ///
-/// `g`, `s` and `v` check that what was read last are glyphs, sets or values. `*` reads a count
-/// and then the rest as often. `{` starts a table with its size, and `a` and `b` go back to the
-/// first and third count in it.
+/// Other small letters check that what was read last is below a limit: `g` glyphs, `s` sets, `v`
+/// values, and those of `SECTIONS`. `*` reads a count and then the rest as often. `{` starts a table
+/// with its size, and `a` and `b` go back to the first and third count in it. What is in brackets is
+/// a table for each row, elsewhere, and the column says where.
 pub const LAYOUTS: [&[u8]; 14] = [
     b"N+~g",
     b"N+E~g",
@@ -78,6 +79,49 @@ pub const LAYOUTS: [&[u8]; 14] = [
     b"w",
 ];
 
+/// Sections in the order they are written, as tables of the same kind: a count and columns as long.
+/// With each comes the letter of a limit it sets, to how many rows it has and a number more.
+pub const SECTIONS: [(&[u8], u8, u32); 11] = [
+    (b"N+", b'n', 0),
+    (b"N(N+=)", b'l', 1),
+    (b"N===z=z=z=z=l=l(N+=)", b'y', 0),
+    (b"N(N+)(N=o(N+f))(N=(N=s))", b'c', 0),
+    (b"N(N+)(N=i(N+f))", b'd', 0),
+    (b"N=y===c(N==c)=d(N==d)", b'u', 1),
+    (b"N======u=u=u", b'n', 0),
+    (b"N=", b'n', 0),
+    (b"N(Nt(N+k)(N+k))", b'n', 0),
+    (b"N(N=c)", b'n', 0),
+    (b"N(N=d)", b'n', 0),
+];
+/// Names of features.
+pub const FEATURE_NAMES: usize = 0;
+/// Keys and what they stand for.
+pub const TABLES: usize = 1;
+/// The way text runs, what is asked for, the steps before normalization, once marks are in order,
+/// once glyphs have their masks and once they have their places, then tables: what characters start
+/// with that Unicode does not split so, or zero for those left whole, and what pairs compose to.
+/// Steps and tables are one more than their place. Last, names of features and what is said of each.
+pub const STYLES: usize = 2;
+/// For a language the places of its features, then operations with what switches them on, and tests:
+/// a feature by its place, and sets of glyphs it would replace whatever is around them. Numbers
+/// after the last operation are steps, which nothing has to switch on.
+pub const SUBSTITUTING: usize = 3;
+/// The same without tests, with operations counted from the first that moves glyphs.
+pub const PLACING: usize = 4;
+/// A style, which of its tags the font lists the script under (see `PARAMETERS`), where positions
+/// come from, and for either of the above the default system and those of languages by name.
+pub const SETUPS: usize = 5;
+/// Its name, what steps are told of it, and setups to the right, to the left and down, one more than
+/// their places or zero where the font was compiled without.
+pub const SCRIPTS: usize = 6;
+/// Whether each of the last operations, those of the legacy kern table, is for lines across.
+pub const KERNS: usize = 7;
+/// For each operation where it can start: classes, and those that may follow or none for any.
+pub const TRIGGERS: usize = 8;
+/// For each of `SUBSTITUTING`, and then of `PLACING`, what stands in for it in each case of the
+/// design. Those after the last row have none.
+pub const STANDING_IN: usize = 9;
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
 
@@ -114,6 +158,9 @@ pub const NEVER: u32 = 8;
 pub const FORCED: u32 = 9;
 /// Only by request, and in lines that run down even when the font has no operations for it.
 pub const DOWN_ON_REQUEST: u32 = 10;
+/// With the tag of a language, which has no such bit, the name of what the language itself asks for.
+/// Zero stands for no language.
+pub const LANGUAGE: u32 = 1 << 31;
 pub const WHEN: u32 = 15;
 /// Its operations stop at a zero-width joiner.
 pub const MANUAL: u32 = 16;
@@ -178,41 +225,50 @@ pub const GONE: u32 = 0xFFFF;
 // What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. A
 // place is one among the glyphs written so far. The place an edge starts at is `here`.
 pub const DONE: u32 = 0;
-/// Leaves the rest out unless a place was marked before.
-pub const NEEDS_MARK: u32 = 1;
+/// Leaves the rest out unless a place was marked before, for one, or was not, for zero.
+pub const NEEDS: u32 = 1;
 /// Marks the place the edge started at.
 pub const MARK: u32 = 2;
 /// Ends the marked range after this glyph.
 pub const CLOSE: u32 = 3;
+/// Remembers the place: `ONCE`, `AMONG_FEW` or neither. Of many the last are known.
+pub const PUSH: u32 = 4;
+// Those from here on change glyphs.
 /// Takes glyphs from both ends of the marked range to the other: how many from the start and from
-/// the end, and whether each lot is flipped.
-pub const SWAP: u32 = 4;
+/// the end, two at most, and two bits for each place they go to, from the first on. These say which
+/// it gets of the first two and the last two there were.
+pub const SWAP: u32 = 5;
 /// `AT_MARK` or not, and a map: what a glyph becomes, if the map has it.
-pub const REPLACE: u32 = 5;
+pub const REPLACE: u32 = 6;
 /// Bits as below, a count and glyphs to write beside another.
-pub const PUT_IN: u32 = 6;
-/// Remembers the place, once however often it stays. Of many the last are known.
-pub const PUSH: u32 = 7;
-/// Remembers the place, or forgets all where there are eight.
-pub const PUSH_OR_CLEAR: u32 = 8;
-pub const CLEAR: u32 = 9;
-/// Takes places back and adds up what maps say of the glyphs there: a count doubled, and one more
-/// when the list falls short, then maps doubled, and one more where a sum ends. There the glyph
-/// becomes what the sum stands for, and those remembered after it are deleted.
-pub const FOLD: u32 = 10;
-/// Takes places back and moves the glyphs there: how many places there may be, or they are all
-/// forgotten instead, a count doubled, then distances. An odd one ends the list.
-pub const SHIFT: u32 = 11;
-/// Attaches the glyph to the marked one, so far from it.
-pub const HANG: u32 = 12;
-/// The same with a point of either in one place: maps of points.
-pub const HANG_BY: u32 = 13;
+pub const PUT_IN: u32 = 7;
+/// Takes places back and adds up what maps say of the glyphs there: whether the list falls short,
+/// a map of glyphs by sum, a count, then maps doubled, and one more where a sum ends. There the
+/// glyph becomes what the sum stands for, and those remembered after it are deleted.
+pub const FOLD: u32 = 8;
+// Those from here on move glyphs.
+/// Goes back from the last place and moves the glyphs there: how many places there may be, or they
+/// are all forgotten instead, a count, then distances doubled, and one more for one that ends the
+/// list where there is a glyph. Places are forgotten, but with `KEEPS` it goes around the last
+/// eight, which start out full of the first of all.
+pub const SHIFT: u32 = 9;
+/// Attaches the glyph to the marked one, so far from it, with a point of either in one place: maps
+/// of points. A glyph without a point has it at the origin.
+pub const HANG: u32 = 10;
+
+/// What the words of each action are: number as `i`t is, `s`igned one, `m`ap of glyphs, map of
+/// `p`oints, and after their count several `g`lyphs, `t`erms or `d`istances.
+pub const ACTIONS: [&[u8]; 11] = [
+    b"", b"i", b"", b"", b"i", b"iii", b"im", b"ig", b"imt", b"id", b"sspp",
+];
+
+/// However often it stays.
+pub const ONCE: u32 = 1;
+/// Or forgets all where there are eight.
+pub const AMONG_FEW: u32 = 2;
+pub const KEEPS: u32 = u32::MAX;
 /// A distance across the line that puts a glyph back on it.
 pub const BACK: i32 = -0x8000;
-/// Leaves the rest out once a place is marked.
-pub const NEEDS_NONE: u32 = 14;
-/// Takes so much of the allowance where a place is marked.
-pub const SPEND: u32 = 17;
 
 // The first word of `KERN` and `MACHINE`.
 /// Glyphs move across the line.
@@ -232,19 +288,8 @@ pub const DOWN: u32 = 4;
 /// It reads text that runs forward from its end, and text that runs backward.
 pub const TURNED_FORWARD: u32 = 8;
 pub const TURNED_BACKWARD: u32 = 16;
-
-/// Remembers the place in a ring of eight, which starts out full of the first place.
-pub const NOTE: u32 = 15;
-/// Moves the glyphs at the places in that ring, going back from the last and around: a count
-/// doubled, then distances. Nothing is forgotten.
-pub const RETRACE: u32 = 16;
-
-/// What the words of each action are: number as `i`t is, `s`igned one, `m`ap, map of `p`oints,
-/// several `g`lyphs after their count, and after a doubled count `t`erms or `d`istances.
-pub const ACTIONS: [&[u8]; 18] = [
-    b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"id", b"ss", b"pp", b"", b"",
-    b"d", b"i",
-];
+/// It runs for the glyphs there are, and not for those there were before other passes.
+pub const LOOKS_AGAIN: u32 = 32;
 
 pub const AT_MARK: u32 = 1;
 /// Before the glyph rather than after it.
