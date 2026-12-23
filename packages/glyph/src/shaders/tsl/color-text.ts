@@ -40,9 +40,8 @@ export interface TslColorTextOutput {
  * Glyphs of a color font inside text, one quad each.
  *
  * The shader comes in two sizes, and `complete` says which a material is built with. The small one draws glyphs of one
- * outline in one color at the cost of ordinary text, and leaves out all others. The complete one also draws glyphs of
- * a few single colors from their outlines, and of any other shows the tile, or its layers themselves where a pixel is
- * smaller than a texel of the tile, blending from one to the other over half a mipmap level.
+ * outline in one color at the cost of ordinary text, and leaves out all others. The complete one shows the tile of
+ * any other, or its layers themselves where a pixel is smaller than a texel of the tile, blending from one to the other over half a mipmap level.
  */
 export function colorTextShader(
   instance: TslColorTextInstance,
@@ -119,7 +118,7 @@ export function colorTextShader(
     const written = encodeSrgb(color.rgb).toVar('colorTextOwn');
     const layer = TSL.vec4(0).toVar('colorTextLayer');
     // How much of the glyph's own layers shows, the rest being its tile.
-    const direct = TSL.select(own.y.greaterThan(0), 1, 0).toVar('colorTextDirect');
+    const direct = TSL.select(only.known, 1, 0).toVar('colorTextDirect');
     TSL.If(direct.equal(0), () => {
       const across = dx.mul(place.z).toVar('colorTextAcross');
       const down = dy.mul(place.z).toVar('colorTextDown');
@@ -138,7 +137,7 @@ export function colorTextShader(
         layer.assign(TSL.texture(resources.tiles, uv).grad(across.mul(flip).mul(step), down.mul(flip).mul(step)));
       });
     });
-    const count = TSL.int(TSL.select(direct.greaterThan(0), own.y.abs(), 0)).toVar('colorTextCount');
+    const count = TSL.int(TSL.select(direct.greaterThan(0), own.y, 0)).toVar('colorTextCount');
     const layers = colorGlyph(
       { address: TSL.int(own.x), count, flags: TSL.int(own.z), bounds: box, text: written },
       point,

@@ -60,3 +60,31 @@ instead of 3, though those glyphs use no stack: indexing an array by a variable 
 by branches draw the same picture.
 
 No phone was measured.
+
+## Inside text
+
+`benchmark:color-cost -- --page=code` and `--page=layers`, on the same machine, whose CPU other work kept busy.
+Milliseconds of a pass until the GPU had finished it, medians of nine and seven.
+
+A glyph of one outline in one color, beside the same font drawn in one color by Slug, on a page of 960 by 960 px:
+
+| Glyphs and size  | WebGPU Slug | WebGPU color | WebGL2 Slug | WebGL2 color |
+| ---------------- | ----------- | ------------ | ----------- | ------------ |
+| 2000 at 25 px    | 0.24        | 0.31         | 0.28–0.31   | 0.37         |
+| 8000 at 12.6 px  | 0.47        | 0.64         | 0.60        | 0.80         |
+| 8000, all change | 1.9         | 1.9          | 2.3         | 2.5          |
+
+The rest is some 0.02 ms per thousand glyphs, more texels being read at each corner. The first version ran such glyphs
+through the shader for every glyph and took 1.19 ms where this takes 0.64.
+
+Layers of single colors, drawn from their outlines and from a tile. 2000 glyphs at 16 px and 625 at 64 px:
+
+| Layers | WebGPU 16 px | tile | WebGPU 64 px | tile | WebGL2 16 px | tile | WebGL2 64 px | tile |
+| ------ | ------------ | ---- | ------------ | ---- | ------------ | ---- | ------------ | ---- |
+| 1      | 0.51         | 0.60 | 2.60         | 1.06 | 0.57         | 0.30 | 3.62         | 0.45 |
+| 2      | 1.54         | 0.61 | 2.68         | 1.06 | 1.56         | 0.25 | 3.86         | 0.45 |
+| 4      | 2.27         | 0.61 | 3.39         | 1.06 | 2.29         | 0.25 | 4.59         | 0.45 |
+| 8      | 3.60         | 0.61 | 4.82         | 1.07 | 3.43         | 0.25 | 6.36         | 0.45 |
+
+A tile wins from two layers on. Two stacked quads of ordinary text would cost twice the first row, which is also more
+than a tile. So only a single color is drawn from its outline: it stays sharp, and needs no tile when a theme changes.

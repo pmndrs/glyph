@@ -228,11 +228,11 @@ rest, and a producer cannot tell the difference.
 is one outline in one color. All 6,216 color glyphs of Geist Mono Highlight, each seven solids composited inside an
 outline, fold to one fill.
 
-**Glyphs of up to four single-color layers** are drawn from their outlines by the text shader, sharp at any size. The
-outline and color of a single layer are read once per corner of the quad, as those of ordinary text are.
+**A glyph of one outline in one color** is drawn from its outline by the text shader, sharp at any size. The outline and
+color are read once per corner of the quad, as those of ordinary text are.
 
-**All others show a tile.** A glyph that uses the text's own color among others never has a tile, because one tile
-holds one picture; its commands run on every pixel.
+**All others show a tile.** A tile costs less than two layers do, at any size. A glyph that uses the text's own color
+among others never has one, because one tile holds one picture; its commands run on every pixel.
 
 | Tiles            |                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------ |
@@ -249,10 +249,9 @@ holds one picture; its commands run on every pixel.
 Where a pixel spans a texel or more it shows the tile, trilinear and four times anisotropic. From there to 0.7 of a
 texel it blends into the glyph's commands run directly, and below that only those are seen.
 
-**Compilation.** The text shader compiles with the first color glyph and draws single-color glyphs at once. The shader
-that draws tiles, and the larger text shader that runs commands, compile with `compileAsync` once a glyph needs them.
-Until the first is ready such a glyph is blank and keeps its space; until the second is ready an enlarged glyph shows
-its tile, and one without a tile is blank. `colorGlyphsReady(renderer)` resolves when nothing is compiling.
+**Compilation.** The text shader comes in two sizes. The small one compiles with the first color glyph and draws glyphs of
+one outline in one color at once. The shader that draws tiles, and the text shader that shows them and runs commands,
+compile with `compileAsync` once a glyph needs them. Until both are ready such a glyph is blank and keeps its space. `colorGlyphsReady(renderer)` resolves when nothing is compiling.
 
 ## Cache keys
 
