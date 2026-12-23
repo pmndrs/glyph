@@ -319,6 +319,7 @@ jobs:
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
             packages/glyph/rust/wasm-abi -> target
+            packages/glyph/rust/zstd-decoder -> target
           cache-bin: false
           cache-workspace-crates: false
           cache-on-failure: false
@@ -408,6 +409,7 @@ jobs:
             packages/glyph/rust/slug-core -> target
             packages/glyph/rust/slug-fontations -> target
             packages/glyph/rust/wasm-abi -> target
+            packages/glyph/rust/zstd-decoder -> target
             vendor/harfrust-parity -> target
             vendor/unicode-segmentation -> target
           cache-directories: packages/glyph/rust/target

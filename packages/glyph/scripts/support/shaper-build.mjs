@@ -2,7 +2,7 @@ import { isAbsolute, relative, sep } from 'node:path';
 
 import { reproducibleRustEnvironment } from './reproducible-rust-env.mjs';
 
-// The shipped module's panic handler discards its message and traps, so every byte that formats
+// A shipped module's panic handler discards its message and traps, so every byte that formats
 // one is unobservable. `-Cpanic=immediate-abort` makes each panic site trap in place, and
 // `-Zbuild-std` rebuilds `core` and `alloc` the same way; together they remove the formatting
 // code, the message strings and the source locations. Both are unstable, so this one Cargo
@@ -12,20 +12,36 @@ import { reproducibleRustEnvironment } from './reproducible-rust-env.mjs';
 const immediateAbortRustFlags = ['-Zunstable-options', '-Cpanic=immediate-abort'];
 const rebuiltStandardLibrary = '-Zbuild-std=core,alloc';
 
-export function shaperBuildEnvironment(workspaceRoot, targetDirectory, simd) {
+/** The Zstandard decoder uses this too: 4.3 kB gzip, against 5.1 kB with ordinary panics. */
+export function immediateAbortEnvironment(workspaceRoot, targetDirectory, rustFlags = []) {
   const environment = reproducibleRustEnvironment(workspaceRoot);
   return {
     ...environment,
     CARGO_TARGET_DIR: targetDirectory,
     RUSTC_BOOTSTRAP: '1',
-    CARGO_ENCODED_RUSTFLAGS: [
-      environment.CARGO_ENCODED_RUSTFLAGS,
-      '-C',
-      `target-feature=${simd ? '+simd128' : '-simd128'}`,
-      ...immediateAbortRustFlags,
-    ].join('\u001f'),
+    CARGO_ENCODED_RUSTFLAGS: [environment.CARGO_ENCODED_RUSTFLAGS, ...rustFlags, ...immediateAbortRustFlags].join(
+      '\u001f',
+    ),
   };
 }
+
+export function shaperBuildEnvironment(workspaceRoot, targetDirectory, simd) {
+  return immediateAbortEnvironment(workspaceRoot, targetDirectory, [
+    '-C',
+    `target-feature=${simd ? '+simd128' : '-simd128'}`,
+  ]);
+}
+
+export const zstdDecoderCargoArguments = [
+  'build',
+  '--manifest-path',
+  'rust/zstd-decoder/Cargo.toml',
+  '--target',
+  'wasm32-unknown-unknown',
+  '--release',
+  '--locked',
+  rebuiltStandardLibrary,
+];
 
 export function shaperCargoArguments(simd) {
   return [

@@ -4,7 +4,13 @@ import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } 
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { shaperBuildEnvironment, shaperCargoArguments, shaperOptimizationArguments } from './support/shaper-build.mjs';
+import {
+  immediateAbortEnvironment,
+  shaperBuildEnvironment,
+  shaperCargoArguments,
+  shaperOptimizationArguments,
+  zstdDecoderCargoArguments,
+} from './support/shaper-build.mjs';
 import { captureCommand } from './support/capture-command.mjs';
 import { rewritePublishedSourceMaps } from './support/published-source-maps.mjs';
 import { writeGeneratedTypescriptAbi } from './support/generated-typescript-abi.mjs';
@@ -70,6 +76,7 @@ const mtsdfArtifactTargetDirectory = rustTargetDirectory('mtsdf-baker', 'artifac
 const slugArtifactTargetDirectory = rustTargetDirectory('slug-baker', 'artifact-baker-wasm');
 const bitmapTargetDirectory = rustTargetDirectory('bitmap-baker');
 const fontBakerTargetDirectory = rustTargetDirectory('font-baker');
+const zstdDecoderTargetDirectory = rustTargetDirectory('zstd-decoder');
 const shaperRustEnvironment = withRustTarget(
   shaperBuildEnvironment(workspaceRoot, shaperTargetDirectory, shaperSimd),
   shaperTargetDirectory,
@@ -78,6 +85,10 @@ const mtsdfArtifactRustEnvironment = withRustTarget(rustEnvironment, mtsdfArtifa
 const slugArtifactRustEnvironment = withRustTarget(rustEnvironment, slugArtifactTargetDirectory);
 const bitmapRustEnvironment = withRustTarget(rustEnvironment, bitmapTargetDirectory);
 const fontBakerRustEnvironment = withRustTarget(rustEnvironment, fontBakerTargetDirectory);
+const zstdDecoderRustEnvironment = withRustTarget(
+  immediateAbortEnvironment(workspaceRoot, zstdDecoderTargetDirectory),
+  zstdDecoderTargetDirectory,
+);
 const executable = process.platform === 'win32' ? 'wasm-opt.CMD' : 'wasm-opt';
 const wasmOpt = fileURLToPath(new URL(`../node_modules/.bin/${executable}`, import.meta.url));
 const rustWasm = join(bitmapTargetDirectory, 'wasm32-unknown-unknown/release/pmndrs_glyph_bitmap_baker.wasm');
@@ -90,6 +101,10 @@ const slugWasm = join(slugArtifactTargetDirectory, 'wasm32-unknown-unknown/relea
 const distributedSlugWasm = fileURLToPath(staged('slug-baker.wasm'));
 const fontBakerWasm = join(fontBakerTargetDirectory, 'wasm32-unknown-unknown/release/pmndrs_glyph_font_baker.wasm');
 const distributedFontBakerWasm = fileURLToPath(staged('font-baker.wasm'));
+const zstdDecoderWasm = join(
+  zstdDecoderTargetDirectory,
+  'wasm32-unknown-unknown/release/pmndrs_glyph_zstd_decoder.wasm',
+);
 
 const [bitmapAbiJson, shaperAbiJson, mtsdfAbiJson, slugAbiJson, fontBakerAbiJson] = await Promise.all([
   runCapture('cargo', [
@@ -222,6 +237,7 @@ await run(
   mtsdfArtifactRustEnvironment,
 );
 await run('cargo', shaperCargoArguments(shaperSimd), shaperRustEnvironment);
+await run('cargo', zstdDecoderCargoArguments, zstdDecoderRustEnvironment);
 await run(
   'cargo',
   [
@@ -301,6 +317,15 @@ await run(wasmOpt, [
   fontBakerWasm,
   '-o',
   distributedFontBakerWasm,
+]);
+await run(wasmOpt, [
+  '--enable-bulk-memory',
+  '--enable-nontrapping-float-to-int',
+  '-O3',
+  '-O3',
+  zstdDecoderWasm,
+  '-o',
+  fileURLToPath(staged('zstd-decoder.wasm')),
 ]);
 await Promise.all([
   assertMtsdfArtifactBakerExports(distributedMtsdfWasm, mtsdfAbiJson),
