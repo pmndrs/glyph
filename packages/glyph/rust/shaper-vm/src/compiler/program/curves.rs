@@ -3,7 +3,7 @@
 //! Every coordinate is a number and a multiple of how far each region reaches. So a glyph is drawn
 //! where no region does, and once for each region where that one alone does in full.
 
-use super::outline::{tents_of, Form, Place, Tents};
+use super::outline::{tents_of, Form, Order, Place, Term};
 use read_fonts::ps::cff::blend::BlendState;
 use read_fonts::ps::cff::index::Index;
 use read_fonts::ps::cff::CffFontRef;
@@ -18,7 +18,7 @@ const MOST_REGIONS: usize = 1 << 12;
 pub struct Curves<'a> {
     font: CffFontRef<'a>,
     /// Where each region is.
-    pub regions: Vec<Tents>,
+    pub regions: Vec<Term>,
     /// The font's store, but with an axis for each region, along which that alone is reached.
     apart: Vec<u8>,
 }
@@ -48,7 +48,7 @@ impl<'a> Curves<'a> {
                 by: Vec::new(),
             })
         };
-        let mut points: Vec<Place> = from.iter().map(base).collect();
+        let mut points: Vec<[Form; 2]> = from.iter().map(base).collect();
         for region in 0..at.len() {
             at[region] = F2Dot14::ONE;
             let moved = self.draw(glyph, &at)?;
@@ -59,7 +59,7 @@ impl<'a> Curves<'a> {
                 }
             }
         }
-        Some(points)
+        Some(points.into_iter().map(|p| p.map(Into::into)).collect())
     }
 
     fn draw(&self, glyph: GlyphId, at: &[F2Dot14]) -> Option<Vec<[Fixed; 2]>> {
@@ -84,11 +84,15 @@ impl<'a> Curves<'a> {
     }
 }
 
-fn regions(store: &ItemVariationStore) -> Option<Vec<Tents>> {
+fn regions(store: &ItemVariationStore) -> Option<Vec<Term>> {
     let regions = store.variation_region_list().ok()?.variation_regions();
     let regions = regions
         .iter()
-        .map(|region| Some(tents_of(&region.ok()?)))
+        .map(|region| {
+            let tents = tents_of(&region.ok()?);
+            let order = Order::default();
+            Some(Term { tents, order })
+        })
         .collect::<Option<Vec<_>>>()?;
     (regions.len() <= MOST_REGIONS).then_some(regions)
 }

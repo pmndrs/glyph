@@ -84,6 +84,35 @@ pub const PER_SYLLABLE: u32 = 256;
 /// A step keeps it from some of the glyphs.
 pub const KEPT_FROM_SOME: u32 = 512;
 
+/// What becomes of a number that a row adds to: only what is added is rounded, both are together, or
+/// the row is all of it.
+pub const ROUNDED_ALONE: u32 = 0;
+pub const ROUNDED_TOGETHER: u32 = 1;
+pub const ANEW: u32 = 2;
+
+/// How what was painted apart is put together with what is below it. Any other way keeps both.
+pub const JOIN_BOTH: u32 = 0;
+pub const JOIN_NEITHER: u32 = 1;
+pub const JOIN_ABOVE: u32 = 2;
+pub const JOIN_BELOW: u32 = 3;
+pub const JOIN_SHARED: u32 = 4;
+
+/// Steps of pictures: see `area::Step`.
+pub const STEP_SHIFT: u32 = 0;
+pub const STEP_SCALE: u32 = 1;
+pub const STEP_SCALE_AROUND: u32 = 2;
+pub const STEP_TURN: u32 = 3;
+pub const STEP_TURN_AROUND: u32 = 4;
+pub const STEP_LEAN: u32 = 5;
+pub const STEP_LEAN_AROUND: u32 = 6;
+pub const STEP_MATRIX: u32 = 7;
+pub const STEP_BACK: u32 = 8;
+pub const STEP_OPEN: u32 = 9;
+pub const STEP_CLOSE: u32 = 10;
+pub const STEP_FILL: u32 = 11;
+pub const STEP_GROUP: u32 = 12;
+pub const STEP_JOIN: u32 = 13;
+
 /// Mask bits of glyphs that carry no other feature.
 pub const WHOLE: u32 = 1 << 31;
 

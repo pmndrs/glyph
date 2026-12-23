@@ -1295,8 +1295,9 @@ pub(super) fn centered([above, below]: [i32; 2], shape: [i32; 4]) -> i32 {
     match shape {
         NO_BOX => above,
         [_, top, _, height] => {
-            let room = above.wrapping_add(below).wrapping_add(height);
-            top.wrapping_add(room >> 1)
+            let room = above.saturating_add(below) as i64 + height as i64;
+            let most = i32::MIN as i64..=i32::MAX as i64;
+            (top as i64 + (room >> 1)).clamp(*most.start(), *most.end()) as i32
         }
     }
 }

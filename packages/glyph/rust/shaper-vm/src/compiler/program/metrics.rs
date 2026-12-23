@@ -1,7 +1,7 @@
 //! How far glyphs move the pen, where vertical text hangs them, and how far they reach.
 
 use super::colors::is_sound;
-use super::cover::cover;
+use super::cover::Cover;
 use super::drawn::Pen;
 use super::pictures::Pictures;
 use super::{Out, Set};
@@ -212,10 +212,11 @@ impl<'a> Shapes<'a> {
             return Some(shape);
         }
         let outline = |glyph| self.drawn(glyph);
-        let painted = self.has_colors.then(|| cover(self.font, glyph, &outline));
+        let painted = self.has_colors.then(|| Cover::new(self.font, glyph));
         let sides = match painted.flatten() {
-            // The whole units nearest to what is painted, and those around an outline.
-            Some(sides) => sides.map(|v| (v + 0.5).floor()),
+            // The whole units nearest to what is painted, halves away from zero, and those around
+            // an outline.
+            Some(cover) => cover.sides(&outline).map(|v| v.round()),
             None => {
                 let [left, bottom, right, top] = self.outline(glyph)?;
                 [left.floor(), bottom.floor(), right.ceil(), top.ceil()]

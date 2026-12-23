@@ -7,11 +7,13 @@
 //! All sums are of 32-bit floats in the order of the font, and rounded where they are added, since
 //! that is what the results have to equal.
 
+use super::area::{self, Step};
 use super::load::{centered, Program, Reader};
 use super::wire::*;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::iter::repeat;
+use core::ops::Range;
 
 const ONE: i32 = 1 << 16;
 
@@ -51,39 +53,63 @@ impl Tent {
     }
 }
 
-struct Region {
-    /// Whether it is one of outlines, of which how far it reaches is found in double precision.
-    is_fine: bool,
-    tents: Vec<Tent>,
+enum Region {
+    Tents(Vec<Tent>),
+    /// Reached in full where any of some regions before it is reached.
+    Any(Vec<u32>),
 }
 
 impl Region {
-    fn reach(&self, position: &[i16]) -> f32 {
-        let parts = self.tents.iter().filter_map(|tent| tent.part(position));
-        if self.is_fine {
-            parts.fold(1.0, |all, (part, whole)| all * (part as f64 / whole as f64)) as f32
-        } else {
-            parts.fold(1.0, |all, (part, whole)| all * (part as f32 / whole as f32))
+    /// Without tents, it reaches everywhere.
+    fn is_everywhere(&self) -> bool {
+        matches!(self, Self::Tents(tents) if tents.is_empty())
+    }
+
+    fn reach(&self, position: &[i16], before: &[f32]) -> f32 {
+        match self {
+            Self::Tents(tents) => {
+                let parts = tents.iter().filter_map(|tent| tent.part(position));
+                parts.fold(1.0, |all, (part, whole)| all * (part as f32 / whole as f32))
+            }
+            Self::Any(any) => any.iter().any(|i| before[*i as usize] != 0.0) as i32 as f32,
         }
     }
 }
 
-/// Rows of differences over the same regions, one region after another.
+/// One region of the rows of a block.
+struct Added {
+    region: u32,
+    /// Whether it is added to those right before it first, and with them to the rest.
+    joins: bool,
+    /// Whether it joins only where one that is not late is reached too.
+    is_late: bool,
+}
+
+/// Rows of differences over the same regions, one region after another. Those reached with others
+/// add nothing, so they have no differences.
 struct Block {
-    regions: Vec<u32>,
+    regions: Vec<Added>,
     rows: usize,
     differences: Vec<f32>,
 }
 
 impl Block {
-    fn read(r: &mut Reader, regions: usize) -> Option<Self> {
+    fn read(r: &mut Reader, regions: &[Region]) -> Option<Self> {
         let n = r.count();
-        let which = r.all(n);
+        let which = r.all(n).into_iter();
+        let which: Vec<_> = which
+            .map(|v| Added {
+                region: v >> 2,
+                joins: v & 1 != 0,
+                is_late: v & 2 != 0,
+            })
+            .collect();
         let rows = r.count();
-        let size = rows.checked_mul(n)?;
-        if which.iter().any(|region| *region as usize >= regions) {
-            return None;
+        let mut columns = 0;
+        for added in &which {
+            columns += matches!(regions.get(added.region as usize)?, Region::Tents(_)) as usize;
         }
+        let size = rows.checked_mul(columns)?;
         Some(Self {
             regions: which,
             rows,
@@ -112,8 +138,8 @@ fn uses<const N: usize>(r: &mut Reader, count: usize, rows: u32) -> Option<Vec<(
 /// How the numbers of a lane move.
 #[derive(Default)]
 struct Moves {
-    /// Whether the number is rounded with what is added to it, or that alone.
-    is_whole: bool,
+    /// `ROUNDED_ALONE` and so on.
+    way: u32,
     /// Number and row.
     uses: Vec<(u32, [u32; 1])>,
 }
@@ -131,12 +157,28 @@ pub(super) struct Line {
 /// How far the outlines of some glyphs reach.
 #[derive(Default)]
 struct Reaches {
-    /// Glyph, the row that says where it starts, and where the rows of each of its sides end.
-    glyphs: Vec<(u32, u32, [u32; 4])>,
+    /// Glyphs that reach as far as the first shapes.
+    glyphs: Vec<u32>,
+    /// The row that says where each starts, and the rows of the ends of each of its sides.
+    shapes: Vec<(u32, [Range<u32>; 4])>,
     /// Those that are boxed by the nearest whole numbers rather than those around them.
     near: Vec<u32>,
     /// Rows. The least of a side is its end; those at the right and the top are negated.
     ends: Vec<u32>,
+    /// Glyphs whose boxes are given and move by whole units outward, with a row for each side.
+    given: Vec<(u32, [u32; 4])>,
+    /// Boxes for pictures, as left, bottom, right and top, and rows as those of `given`.
+    frames: Vec<([i32; 4], [u32; 4])>,
+    pictures: Vec<Picture>,
+}
+
+/// A glyph that is put together from shapes. Its numbers are rows. A shape is the place of one, or
+/// of a frame.
+struct Picture {
+    glyph: u32,
+    /// Whether how far it reaches along the line counts too.
+    along: bool,
+    steps: Vec<Step<u32, Result<u32, u32>>>,
 }
 
 /// A part of the space where other operations run.
@@ -155,6 +197,9 @@ pub(super) struct Design {
     leans: Vec<u32>,
     regions: Vec<Region>,
     blocks: Vec<Block>,
+    /// Rows after those of the blocks that add up two before them. What single precision comes to
+    /// depends on the order.
+    joined: Vec<[u32; 2]>,
     lanes: [Moves; LANES],
     line: Line,
     reaches: Reaches,
@@ -220,9 +265,13 @@ pub fn spanned(start: f32, ends: [Option<f32>; 4], is_near: bool) -> [i32; 4] {
     if left >= right || bottom >= top {
         return [0; 4];
     }
-    let is_known = ends[0].is_some() as i32;
-    let [x, right, y, bottom] = match is_near {
-        true => [left, right, top, bottom].map(round),
+    let sides = match is_near {
+        // Here halves go away from zero.
+        true => [left, right, top, bottom].map(|side| match side {
+            _ if side.abs() > 1e9 => side as f64,
+            _ if side < 0.0 => -round(-side) as f64,
+            _ => round(side) as f64,
+        }),
         false => {
             let above = |value: f32| below(-value as f64).wrapping_neg();
             [
@@ -231,10 +280,17 @@ pub fn spanned(start: f32, ends: [Option<f32>; 4], is_near: bool) -> [i32; 4] {
                 above(top),
                 below(bottom as f64),
             ]
+            .map(f64::from)
         }
     };
-    let width = right.wrapping_sub(x) * is_known;
-    [x * is_known, y, width, bottom.wrapping_sub(y)]
+    let [x, right, y, bottom] = sides;
+    let is_known = ends[0].is_some() as i32;
+    [
+        x as i32 * is_known,
+        y as i32,
+        (right - x) as i32 * is_known,
+        (bottom - y) as i32,
+    ]
 }
 
 /// The whole number at or below another.
@@ -331,14 +387,22 @@ impl Design {
         }
         design.space(r, count)?;
         design.blocks = (0..r.count())
-            .map(|_| Block::read(r, design.regions.len()))
+            .map(|_| Block::read(r, &design.regions))
             .collect::<Option<_>>()?;
         // The first row is nothing.
         let rows = design.blocks.iter().map(|block| block.rows);
         let rows = 1 + rows.sum::<usize>() as u32;
+        let n = r.count();
+        let parts = r.deltas(n).into_iter().zip(r.deltas(n));
+        design.joined = parts.map(|(a, b)| [a, b]).collect();
+        let is_before = |(row, parts): (u32, &[u32; 2])| parts.iter().all(|part| *part < row);
+        if !(rows..).zip(&design.joined).all(is_before) {
+            return None;
+        }
+        let rows = rows + design.joined.len() as u32;
         for (moves, lane) in design.lanes.iter_mut().zip(&numbers.lanes) {
             *moves = Moves {
-                is_whole: r.num() != 0,
+                way: r.num(),
                 uses: uses(r, lane.len(), rows)?,
             };
         }
@@ -376,9 +440,14 @@ impl Design {
         self.leans = r.all(count);
         let n = r.count();
         let lengths = r.all(n);
-        let add = |sum: u32, n: &u32| sum.checked_add(*n >> 1);
-        let all = lengths.iter().try_fold(0, add)? as usize;
-        if all > r.bytes.len() {
+        let sum = |of: fn(u32) -> bool| {
+            let lengths = lengths.iter().filter(|n| of(**n & 1)).map(|n| n >> 1);
+            let mut lengths = lengths;
+            lengths.try_fold(0, u32::checked_add)
+        };
+        let all = sum(|is_any| is_any == 0)? as usize;
+        let others = sum(|is_any| is_any != 0)? as usize;
+        if all > r.bytes.len() || others > r.bytes.len() {
             return None;
         }
         let axes = r.all(all);
@@ -389,13 +458,18 @@ impl Design {
             peak: peaks[i] as i16 as i32,
             end: ends[i] as i16 as i32,
         });
-        self.regions = lengths
-            .iter()
-            .map(|n| Region {
-                is_fine: n & 1 != 0,
-                tents: tents.by_ref().take(*n as usize >> 1).collect(),
-            })
-            .collect();
+        let mut others = r.deltas(others).into_iter();
+        for (i, length) in (0..).zip(&lengths) {
+            let n = (length >> 1) as usize;
+            let region = match length & 1 {
+                0 => Region::Tents(tents.by_ref().take(n).collect()),
+                _ => Region::Any(others.by_ref().take(n).collect()),
+            };
+            if matches!(&region, Region::Any(any) if any.iter().any(|before| *before >= i)) {
+                return None;
+            }
+            self.regions.push(region);
+        }
         Some(())
     }
 
@@ -409,65 +483,225 @@ impl Design {
 
     /// Every row summed over the regions that reach a position, in the order the font lists them.
     fn sums(&self, position: &[i16]) -> Vec<f32> {
-        let reach = self.regions.iter().map(|region| region.reach(position));
-        let reach: Vec<f32> = reach.collect();
+        let mut reach = Vec::with_capacity(self.regions.len());
+        for region in &self.regions {
+            reach.push(region.reach(position, &reach));
+        }
         let rows = self.blocks.iter().map(|block| block.rows);
         let mut all = vec![0.0; 1 + rows.sum::<usize>()];
         let mut left = &mut all[1..];
+        let mut parts = Vec::new();
         for block in &self.blocks {
             let (sums, rest) = core::mem::take(&mut left).split_at_mut(block.rows);
             left = rest;
-            let differences = block.differences.chunks_exact(block.rows.max(1));
-            for (region, differences) in block.regions.iter().zip(differences) {
-                let reach = reach[*region as usize];
-                if reach != 0.0 {
-                    for (sum, difference) in sums.iter_mut().zip(differences) {
-                        *sum += reach * difference;
+            let mut differences = block.differences.chunks_exact(block.rows.max(1));
+            parts.clear();
+            parts.resize(block.rows, 0.0);
+            let mut can_join = false;
+            for added in &block.regions {
+                let region = added.region as usize;
+                let reach = reach[region];
+                if let Region::Any(_) = self.regions[region] {
+                    can_join |= reach != 0.0;
+                    continue;
+                }
+                let differences = differences.next().unwrap_or_default();
+                if reach == 0.0 {
+                    continue;
+                }
+                // Nothing joins what a number starts from.
+                let is_base = !added.joins && self.regions[region].is_everywhere();
+                can_join |= !added.is_late && !is_base;
+                let joins = added.joins && can_join;
+                let sums = sums.iter_mut().zip(&mut parts).zip(differences);
+                for ((sum, part), difference) in sums {
+                    if !joins {
+                        *sum += core::mem::take(part);
+                    }
+                    *part += reach * difference;
+                    if is_base {
+                        *sum += core::mem::take(part);
                     }
                 }
             }
+            for (sum, part) in sums.iter_mut().zip(&parts) {
+                *sum += part;
+            }
+        }
+        for [a, b] in &self.joined {
+            all.push(all[*a as usize] + all[*b as usize]);
         }
         all
+    }
+}
+
+/// By how much the sides of a given box move, from the rows of `Reaches::given`.
+fn outward(rows: &[u32; 4], sums: &[f32]) -> [i32; 4] {
+    rows.map(|row| below(sums[row as usize] as f64))
+}
+
+impl Picture {
+    fn read(r: &mut Reader, reaches: &Reaches, boxes: usize, rows: u32) -> Option<Self> {
+        let glyph = r.num();
+        let count = r.count();
+        let steps: Option<Vec<_>> = (0..count).map(|_| Self::step(r, reaches, rows)).collect();
+        let picture = Self {
+            glyph: glyph >> 1,
+            along: glyph & 1 != 0,
+            steps: steps?,
+        };
+        ((picture.glyph as usize) < boxes).then_some(picture)
+    }
+
+    fn step(r: &mut Reader, reaches: &Reaches, rows: u32) -> Option<Step<u32, Result<u32, u32>>> {
+        fn all<const N: usize>(r: &mut Reader) -> [u32; N] {
+            [0; N].map(|_| r.num())
+        }
+        let step = match r.num() {
+            STEP_SHIFT => Step::Shift(all(r)),
+            STEP_SCALE => Step::Scale(all(r)),
+            STEP_SCALE_AROUND => Step::ScaleAround(all(r)),
+            STEP_TURN => Step::Turn(all(r)),
+            STEP_TURN_AROUND => Step::TurnAround(all(r)),
+            STEP_LEAN => Step::Lean(all(r)),
+            STEP_LEAN_AROUND => Step::LeanAround(all(r)),
+            STEP_MATRIX => Step::Matrix(all(r)),
+            STEP_BACK => Step::Back,
+            STEP_OPEN => {
+                let shape = r.num();
+                let (first, end) = match shape & 1 {
+                    // Those of glyphs come first.
+                    0 => (reaches.glyphs.len(), reaches.shapes.len()),
+                    _ => (0, reaches.frames.len()),
+                };
+                let at = first as u32 + (shape >> 1);
+                if at as usize >= end {
+                    return None;
+                }
+                Step::Open(if shape & 1 == 0 { Ok(at) } else { Err(at) })
+            }
+            STEP_CLOSE => Step::Close,
+            STEP_FILL => Step::Fill,
+            STEP_GROUP => Step::Group,
+            STEP_JOIN => Step::Join(r.num()),
+            _ => return None,
+        };
+        let mut is_sound = true;
+        step.with(|row| is_sound &= row < rows, |_| ());
+        is_sound.then_some(step)
     }
 }
 
 impl Reaches {
     fn read(r: &mut Reader, boxes: &[[i32; 4]], rows: u32) -> Option<Self> {
         let n = r.count();
-        let which = r.ascending(n);
+        let glyphs = r.ascending(n);
+        let n = n + r.count();
         let starts = r.deltas(n);
         let counts = [0; 4].map(|_| r.all(n));
         let all = r.count();
         let mut end = 0u32;
-        let mut glyphs = Vec::with_capacity(n);
-        for (i, glyph) in which.into_iter().enumerate() {
-            let mut ends = [0; 4];
-            for (to, counts) in ends.iter_mut().zip(&counts) {
-                end = end.checked_add(counts[i])?;
-                *to = end;
+        let mut shapes = Vec::with_capacity(starts.len());
+        for (i, start) in starts.iter().enumerate() {
+            let mut sides = [0; 4].map(|_| 0..0);
+            for (side, counts) in sides.iter_mut().zip(&counts) {
+                let first = end;
+                end = end.checked_add(*counts.get(i)?)?;
+                *side = first..end;
             }
-            glyphs.push((glyph, starts[i], ends));
+            shapes.push((*start, sides));
         }
         let ends = r.deltas(all);
         let near = r.count();
         let near = r.ascending(near);
+        let given = uses(r, boxes.len(), rows)?;
+        let n = r.count();
+        let sides = [0; 4].map(|_| (r.deltas(n), r.deltas(n)));
         let is_sound = end as usize == all
-            && glyphs.iter().all(|g| (g.0 as usize) < boxes.len())
-            && ends.iter().chain(&starts).all(|row| *row < rows);
-        is_sound.then_some(Self { glyphs, near, ends })
+            && ends.len() == all
+            && shapes.len() >= glyphs.len()
+            && glyphs.iter().all(|glyph| (*glyph as usize) < boxes.len())
+            && ends.iter().chain(&starts).all(|row| *row < rows)
+            && sides
+                .iter()
+                .all(|(_, side)| side.len() == n && side.iter().all(|row| *row < rows));
+        if !is_sound {
+            return None;
+        }
+        let frame = |i: usize| {
+            let base = sides.each_ref().map(|side| side.0[i] as i32);
+            (base, sides.each_ref().map(|side| side.1[i]))
+        };
+        let mut reaches = Self {
+            glyphs,
+            shapes,
+            near,
+            ends,
+            given,
+            frames: (0..n).map(frame).collect(),
+            pictures: Vec::new(),
+        };
+        let pictures = (0..r.count()).map(|_| Picture::read(r, &reaches, boxes.len(), rows));
+        let pictures: Option<Vec<_>> = pictures.collect();
+        reaches.pictures = pictures?;
+        Some(reaches)
     }
 
-    fn apply(&self, sums: &[f32], boxes: &mut [[i32; 4]]) {
-        let mut start = 0;
-        for (glyph, first, ends) in &self.glyphs {
-            let least = ends.map(|end| {
-                let side = &self.ends[start..end as usize];
-                start = end as usize;
-                let at = side.iter().map(|row| sums[*row as usize]);
-                at.reduce(f32::min)
-            });
+    /// Where a shape starts and the least of each of its sides.
+    fn shape(&self, shape: usize, sums: &[f32]) -> (f32, [Option<f32>; 4]) {
+        let (start, sides) = &self.shapes[shape];
+        let least = sides.each_ref().map(|side| {
+            let side = &self.ends[side.start as usize..side.end as usize];
+            let at = side.iter().map(|row| sums[*row as usize]);
+            at.reduce(f32::min)
+        });
+        (sums[*start as usize], least)
+    }
+
+    fn apply(&self, sums: &[f32], base: &[[i32; 4]], boxes: &mut [[i32; 4]]) {
+        for (i, glyph) in self.glyphs.iter().enumerate() {
+            let (start, least) = self.shape(i, sums);
             let is_near = self.near.binary_search(glyph).is_ok();
-            boxes[*glyph as usize] = spanned(sums[*first as usize], least, is_near);
+            boxes[*glyph as usize] = spanned(start, least, is_near);
+        }
+        for (glyph, rows) in &self.given {
+            let by = outward(rows, sums);
+            let [left, top, width, height] = base[*glyph as usize];
+            boxes[*glyph as usize] = [
+                left.wrapping_add(by[0]),
+                top.wrapping_sub(by[3]),
+                width.wrapping_sub(by[1]).wrapping_sub(by[0]),
+                height.wrapping_add(by[2]).wrapping_add(by[3]),
+            ];
+        }
+        let shape = |shape| match shape {
+            Ok(shape) => {
+                let (start, [left, right, bottom, top]) = self.shape(shape as usize, sums);
+                Some([left? - start, bottom?, -right? - start, -top?])
+            }
+            Err(frame) => {
+                let ([left, bottom, right, top], rows) = &self.frames[frame as usize];
+                let by = outward(rows, sums);
+                Some([
+                    left.wrapping_add(by[0]) as f32,
+                    bottom.wrapping_add(by[2]) as f32,
+                    right.wrapping_sub(by[1]) as f32,
+                    top.wrapping_sub(by[3]) as f32,
+                ])
+            }
+        };
+        for picture in &self.pictures {
+            let steps = picture.steps.iter();
+            let steps = steps.map(|step| step.with(|row| sums[row as usize], shape));
+            boxes[picture.glyph as usize] = match area::reach(steps) {
+                Some([left, bottom, right, top]) => {
+                    let sides = [Some(left), Some(-right), Some(bottom), Some(-top)];
+                    let [left, y, width, height] = spanned(0.0, sides, true);
+                    let along = picture.along as i32;
+                    [left * along, y, width * along, height]
+                }
+                None => [0; 4],
+            };
         }
     }
 }
@@ -587,7 +821,7 @@ impl Program {
         if is_origin {
             self.boxes.copy_from_slice(&base.boxes);
         } else {
-            design.reaches.apply(sums.all, &mut self.boxes);
+            design.reaches.apply(sums.all, &base.boxes, &mut self.boxes);
         }
         self.center(design, &everywhere);
     }
@@ -640,10 +874,11 @@ impl Moves {
         for (number, [row]) in &self.uses {
             let number = *number as usize;
             let (from, by) = (base[number], sums.of(*row));
-            lane[number] = if self.is_whole {
-                round(from as f32 + by)
-            } else {
-                from.wrapping_add(round(by))
+            lane[number] = match self.way {
+                _ if sums.is_origin => from,
+                ANEW => round(by),
+                ROUNDED_TOGETHER => round(from as f32 + by),
+                _ => from.wrapping_add(round(by)),
             };
         }
     }

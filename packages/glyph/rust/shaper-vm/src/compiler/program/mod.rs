@@ -9,7 +9,6 @@ mod facts;
 mod grammar;
 mod ir;
 mod kern;
-mod layers;
 mod library;
 mod metrics;
 mod outline;

@@ -12,6 +12,7 @@
 
 use core::ops::Range;
 
+pub(crate) mod area;
 mod automaton;
 mod design;
 mod load;

@@ -1,183 +1,206 @@
-//! How far the paint reaches that a font's color table puts in place of a glyph.
+//! The paint that a font's color table puts in place of a glyph, as steps of a picture.
 //!
 //! Paint covers what the glyphs it goes through leave open, each moved and turned by all that it is
 //! nested in. What paint covers without such a glyph has no end, and a glyph with that is not drawn.
 
 use super::metrics::Sides;
-use core::f32::consts::PI;
-use read_fonts::tables::colr::{ClipBox, Colr, CompositeMode, Paint};
+use crate::program::area::{self, Step};
+use crate::program::wire::*;
+use read_fonts::tables::colr::{Affine2x3, ClipBox, Colr, CompositeMode, Paint, VarAffine2x3};
 use read_fonts::types::{F2Dot14, FWord, GlyphId};
-use read_fonts::FontRef;
-use read_fonts::{ReadError, TableProvider};
-use std::cell::Cell;
+use read_fonts::{FontRef, ReadError, TableProvider};
 
 /// Paint nested deeper, or in more parts, is not followed.
 const MOST_DEPTH: usize = 64;
 const MOST_PARTS: usize = 1 << 16;
 
-#[derive(Clone, Copy)]
-enum Area {
-    Nothing,
-    Within(Sides),
-    Everything,
+/// The item of the store that is none.
+const FIXED: u32 = u32::MAX;
+
+/// A number of the color table, in the units of `area::Step`, and the item that varies it.
+#[derive(Clone, Copy, Debug)]
+pub struct Number {
+    pub base: i32,
+    pub item: Option<u32>,
 }
 
-impl Area {
-    fn new(sides: Sides) -> Self {
-        let [left, bottom, right, top] = sides;
-        if left < right && bottom < top {
-            Self::Within(sides)
-        } else {
-            Self::Nothing
+#[derive(Clone, Copy, Debug)]
+pub enum Shape {
+    Glyph(u32),
+    Given(Given),
+}
+
+/// A box a font gives as left, bottom, right and top, and the first of the items that vary them.
+#[derive(Clone, Copy, Debug)]
+pub struct Given {
+    pub sides: [i16; 4],
+    pub first: Option<u32>,
+}
+
+type Steps = Vec<Step<Number, Shape>>;
+
+/// What the box of a painted glyph comes from.
+pub enum Cover {
+    /// Other glyphs, one on top of another.
+    Glyphs(Vec<u32>),
+    Given(Given),
+    Picture(Steps),
+}
+
+impl Cover {
+    /// Finds what is painted for a glyph, if anything is.
+    pub fn new(font: &FontRef, glyph: u32) -> Option<Self> {
+        let colr = font.colr().ok()?;
+        let id = GlyphId::new(glyph);
+        if let Some(given) = clip(&colr, id) {
+            return Some(Self::Given(given));
         }
-    }
-
-    fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Nothing, _) | (_, Self::Nothing) => Self::Nothing,
-            (Self::Everything, area) | (area, Self::Everything) => area,
-            (Self::Within(a), Self::Within(b)) => Self::new([
-                a[0].max(b[0]),
-                a[1].max(b[1]),
-                a[2].min(b[2]),
-                a[3].min(b[3]),
-            ]),
-        }
-    }
-
-    fn or(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Everything, _) | (_, Self::Everything) => Self::Everything,
-            (Self::Nothing, area) | (area, Self::Nothing) => area,
-            (Self::Within(a), Self::Within(b)) => Self::Within([
-                a[0].min(b[0]),
-                a[1].min(b[1]),
-                a[2].max(b[2]),
-                a[3].max(b[3]),
-            ]),
-        }
-    }
-}
-
-/// `x` goes to `x * m[0] + y * m[2] + m[4]`, and `y` to `x * m[1] + y * m[3] + m[5]`.
-type Matrix = [f32; 6];
-
-const STILL: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
-/// What `inner` does, then `outer`.
-fn after(outer: Matrix, inner: Matrix) -> Matrix {
-    let [a, b, c, d, e, f] = outer;
-    let [xx, yx, xy, yy, x, y] = inner;
-    [
-        a * xx + c * yx,
-        b * xx + d * yx,
-        a * xy + c * yy,
-        b * xy + d * yy,
-        a * x + c * y + e,
-        b * x + d * y + f,
-    ]
-}
-
-fn moved([a, b, c, d, e, f]: Matrix, sides: Sides) -> Sides {
-    let [left, bottom, right, top] = sides;
-    let corners = [(left, bottom), (left, top), (right, bottom), (right, top)];
-    let corners = corners.map(|(x, y)| (e + a * x + c * y, f + b * x + d * y));
-    let nothing = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-    corners.iter().fold(nothing, |all, (x, y)| {
-        [
-            all[0].min(*x),
-            all[1].min(*y),
-            all[2].max(*x),
-            all[3].max(*y),
-        ]
-    })
-}
-
-fn scale(x: F2Dot14, y: F2Dot14) -> Matrix {
-    [x.to_f32(), 0.0, 0.0, y.to_f32(), 0.0, 0.0]
-}
-
-fn rotate(angle: F2Dot14) -> Matrix {
-    let (sin, cos) = (angle.to_f32() * PI).sin_cos();
-    [cos, sin, -sin, cos, 0.0, 0.0]
-}
-
-fn skew(x: F2Dot14, y: F2Dot14) -> Matrix {
-    let [x, y] = [x, y].map(|angle| (angle.to_f32() * PI).tan());
-    [1.0, y, -x, 1.0, 0.0, 0.0]
-}
-
-fn shift(x: FWord, y: FWord) -> Matrix {
-    let [x, y] = [x, y].map(|v| v.to_i16() as f32);
-    [1.0, 0.0, 0.0, 1.0, x, y]
-}
-
-fn around(x: FWord, y: FWord, turn: Matrix) -> Matrix {
-    let there = shift(x, y);
-    let back = [1.0, 0.0, 0.0, 1.0, -there[4], -there[5]];
-    after(after(there, turn), back)
-}
-
-/// Left, bottom, right and top of what is painted for a glyph, or `None` if it is not painted.
-pub fn cover(font: &FontRef, glyph: u32, outline: &dyn Fn(u32) -> Option<Sides>) -> Option<Sides> {
-    let colr = font.colr().ok()?;
-    let id = GlyphId::new(glyph);
-    if let Some(sides) = clip(&colr, id) {
-        return Some(sides);
-    }
-    let brush = Brush {
-        colr: &colr,
-        outline,
-        parts: Cell::new(MOST_PARTS),
-    };
-    let area = if let Ok(Some((paint, _))) = colr.v1_base_glyph(id) {
-        brush.paint(Ok(paint), STILL, Area::Everything, MOST_DEPTH)
-    } else {
-        let layers = colr.v0_base_glyph(id).ok()??;
-        layers.fold(Area::Nothing, |all, layer| match colr.v0_layer(layer) {
-            Ok((glyph, _)) => all.or(brush.shape(glyph.to_u32(), STILL)),
-            Err(_) => all,
+        let Ok(Some((paint, _))) = colr.v1_base_glyph(id) else {
+            let layers = colr.v0_base_glyph(id).ok()??;
+            let layers = layers.filter_map(|layer| Some(colr.v0_layer(layer).ok()?.0.to_u32()));
+            return Some(Self::Glyphs(layers.collect()));
+        };
+        let mut brush = Brush {
+            colr: &colr,
+            steps: Vec::new(),
+            parts: MOST_PARTS,
+        };
+        brush.paint(Ok(paint), MOST_DEPTH);
+        Some(match stacked(&brush.steps) {
+            Some(glyphs) => Self::Glyphs(glyphs),
+            None => Self::Picture(brush.steps),
         })
+    }
+
+    /// Left, bottom, right and top where the font has its default position, for glyphs that reach
+    /// as far as `outline` says.
+    pub fn sides(&self, outline: &dyn Fn(u32) -> Option<Sides>) -> Sides {
+        match self {
+            Self::Given(given) => given.sides.map(f32::from),
+            Self::Glyphs(glyphs) => {
+                let steps = glyphs.iter().flat_map(|glyph| {
+                    let shape = Step::Open(Shape::Glyph(*glyph));
+                    [shape, Step::Fill, Step::Close]
+                });
+                reach(steps, outline)
+            }
+            Self::Picture(steps) => reach(steps.iter().copied(), outline),
+        }
+    }
+}
+
+fn reach(
+    steps: impl Iterator<Item = Step<Number, Shape>>,
+    outline: &dyn Fn(u32) -> Option<Sides>,
+) -> Sides {
+    let shape = |shape| match shape {
+        Shape::Glyph(glyph) => outline(glyph),
+        Shape::Given(given) => Some(given.sides.map(f32::from)),
     };
-    Some(match area {
-        Area::Within(sides) => sides,
-        Area::Nothing | Area::Everything => Sides::default(),
+    area::reach(steps.map(|step| step.with(|number| number.base as f32, shape))).unwrap_or_default()
+}
+
+/// The glyphs of a picture that is nothing but glyphs on top of each other.
+fn stacked(steps: &Steps) -> Option<Vec<u32>> {
+    let mut glyphs = Vec::new();
+    let mut open = None;
+    for step in steps {
+        match (step, open) {
+            (Step::Open(Shape::Glyph(glyph)), None) => open = Some(*glyph),
+            (Step::Fill, Some(glyph)) => {
+                if glyphs.last() != Some(&glyph) {
+                    glyphs.push(glyph);
+                }
+            }
+            (Step::Close, Some(_)) => open = None,
+            (Step::Group | Step::Join(JOIN_BOTH), _) => {}
+            _ => return None,
+        }
+    }
+    Some(glyphs)
+}
+
+fn clip(colr: &Colr, glyph: GlyphId) -> Option<Given> {
+    let (sides, first) = match colr.v1_clip_box(glyph).ok()?? {
+        ClipBox::Format1(clip) => (
+            [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
+            FIXED,
+        ),
+        ClipBox::Format2(clip) => (
+            [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
+            clip.var_index_base(),
+        ),
+    };
+    Some(Given {
+        sides: sides.map(|v| v.to_i16()),
+        first: Some(first).filter(|first| *first != FIXED),
     })
 }
 
-fn clip(colr: &Colr, glyph: GlyphId) -> Option<Sides> {
-    let sides = match colr.v1_clip_box(glyph).ok()?? {
-        ClipBox::Format1(clip) => [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
-        ClipBox::Format2(clip) => [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
-    };
-    Some(sides.map(|v| v.to_i16() as f32))
+/// Numbers in the order of the items that vary them, from the first.
+fn numbers<const N: usize>(all: [i32; N], first: u32) -> [Number; N] {
+    std::array::from_fn(|i| Number {
+        base: all[i],
+        item: Some(first)
+            .filter(|first| *first != FIXED)
+            .map(|first| first.wrapping_add(i as u32)),
+    })
+}
+
+fn part(v: F2Dot14) -> i32 {
+    v.to_bits() as i32
+}
+
+fn unit(v: FWord) -> i32 {
+    v.to_i16() as i32
+}
+
+fn fixed_matrix(m: &Affine2x3) -> [Number; 6] {
+    let all = [m.xx(), m.yx(), m.xy(), m.yy(), m.dx(), m.dy()];
+    numbers(all.map(|v| v.to_bits()), FIXED)
+}
+
+fn varied_matrix(m: &VarAffine2x3) -> [Number; 6] {
+    let all = [m.xx(), m.yx(), m.xy(), m.yy(), m.dx(), m.dy()];
+    numbers(all.map(|v| v.to_bits()), m.var_index_base())
+}
+
+/// The same scale both ways.
+fn uniform([scale, x, y]: [Number; 3]) -> [Number; 4] {
+    [scale, scale, x, y]
 }
 
 struct Brush<'a> {
     colr: &'a Colr<'a>,
-    outline: &'a dyn Fn(u32) -> Option<Sides>,
+    steps: Steps,
     /// How many more parts are followed.
-    parts: Cell<usize>,
+    parts: usize,
 }
 
 impl Brush<'_> {
-    fn shape(&self, glyph: u32, at: Matrix) -> Area {
-        match (self.outline)(glyph) {
-            Some(sides) if sides != Sides::default() => Area::new(moved(at, sides)),
-            _ => Area::Nothing,
-        }
+    fn within(
+        &mut self,
+        first: Step<Number, Shape>,
+        paint: Result<Paint, ReadError>,
+        depth: usize,
+    ) {
+        let last = match first {
+            Step::Open(_) => Step::Close,
+            _ => Step::Back,
+        };
+        self.steps.push(first);
+        self.paint(paint, depth);
+        self.steps.push(last);
     }
 
-    /// What paint covers, seen through `open`.
-    fn paint(&self, paint: Result<Paint, ReadError>, at: Matrix, open: Area, depth: usize) -> Area {
+    fn paint(&mut self, paint: Result<Paint, ReadError>, depth: usize) {
         let (Ok(paint), Some(parts), Some(depth)) =
-            (paint, self.parts.get().checked_sub(1), depth.checked_sub(1))
+            (paint, self.parts.checked_sub(1), depth.checked_sub(1))
         else {
-            return Area::Nothing;
+            return;
         };
-        self.parts.set(parts);
-        let on = |by, paint| self.paint(paint, after(at, by), open, depth);
-        match paint {
+        self.parts = parts;
+        let (turn, inner) = match &paint {
             Paint::Solid(_)
             | Paint::VarSolid(_)
             | Paint::LinearGradient(_)
@@ -185,97 +208,139 @@ impl Brush<'_> {
             | Paint::RadialGradient(_)
             | Paint::VarRadialGradient(_)
             | Paint::SweepGradient(_)
-            | Paint::VarSweepGradient(_) => open,
+            | Paint::VarSweepGradient(_) => return self.steps.push(Step::Fill),
             Paint::ColrLayers(layers) => {
                 let first = layers.first_layer_index() as usize;
-                let layers = first..first + layers.num_layers() as usize;
-                layers.fold(Area::Nothing, |all, layer| {
+                for layer in first..first + layers.num_layers() as usize {
                     let paint = self.colr.v1_layer(layer).map(|layer| layer.0);
-                    all.or(self.paint(paint, at, open, depth))
-                })
-            }
-            Paint::Glyph(shape) => {
-                let open = open.and(self.shape(shape.glyph_id().to_u32(), at));
-                self.paint(shape.paint(), at, open, depth)
+                    self.paint(paint, depth);
+                }
+                return;
             }
             Paint::ColrGlyph(other) => {
                 let id = GlyphId::from(other.glyph_id());
-                let open = match clip(self.colr, id) {
-                    Some(sides) => open.and(Area::new(moved(at, sides))),
-                    None => open,
+                let Ok(Some((paint, _))) = self.colr.v1_base_glyph(id) else {
+                    return;
                 };
-                match self.colr.v1_base_glyph(id) {
-                    Ok(Some((paint, _))) => self.paint(Ok(paint), at, open, depth),
-                    _ => Area::Nothing,
-                }
+                return match clip(self.colr, id) {
+                    Some(given) => self.within(Step::Open(Shape::Given(given)), Ok(paint), depth),
+                    None => self.paint(Ok(paint), depth),
+                };
             }
             Paint::Composite(both) => {
-                let below = self.paint(both.backdrop_paint(), at, open, depth);
-                let above = self.paint(both.source_paint(), at, open, depth);
-                match both.composite_mode() {
-                    CompositeMode::Clear => Area::Nothing,
-                    CompositeMode::Src | CompositeMode::SrcOut => above,
-                    CompositeMode::Dest | CompositeMode::DestOut => below,
-                    CompositeMode::SrcIn | CompositeMode::DestIn => below.and(above),
-                    _ => below.or(above),
-                }
+                self.steps.push(Step::Group);
+                self.paint(both.backdrop_paint(), depth);
+                self.steps.push(Step::Group);
+                self.paint(both.source_paint(), depth);
+                self.steps.push(Step::Join(match both.composite_mode() {
+                    CompositeMode::Clear => JOIN_NEITHER,
+                    CompositeMode::Src | CompositeMode::SrcOut => JOIN_ABOVE,
+                    CompositeMode::Dest | CompositeMode::DestOut => JOIN_BELOW,
+                    CompositeMode::SrcIn | CompositeMode::DestIn => JOIN_SHARED,
+                    _ => JOIN_BOTH,
+                }));
+                return self.steps.push(Step::Join(JOIN_BOTH));
+            }
+            Paint::Glyph(p) => {
+                let shape = Shape::Glyph(p.glyph_id().to_u32());
+                (Step::Open(shape), p.paint())
             }
             Paint::Transform(p) => match p.transform() {
-                Ok(m) => on(
-                    [m.xx(), m.yx(), m.xy(), m.yy(), m.dx(), m.dy()].map(|v| v.to_f32()),
-                    p.paint(),
-                ),
-                Err(_) => Area::Nothing,
+                Ok(m) => (Step::Matrix(fixed_matrix(&m)), p.paint()),
+                Err(_) => return,
             },
             Paint::VarTransform(p) => match p.transform() {
-                Ok(m) => on(
-                    [m.xx(), m.yx(), m.xy(), m.yy(), m.dx(), m.dy()].map(|v| v.to_f32()),
-                    p.paint(),
-                ),
-                Err(_) => Area::Nothing,
+                Ok(m) => (Step::Matrix(varied_matrix(&m)), p.paint()),
+                Err(_) => return,
             },
-            Paint::Translate(p) => on(shift(p.dx(), p.dy()), p.paint()),
-            Paint::VarTranslate(p) => on(shift(p.dx(), p.dy()), p.paint()),
-            Paint::Scale(p) => on(scale(p.scale_x(), p.scale_y()), p.paint()),
-            Paint::VarScale(p) => on(scale(p.scale_x(), p.scale_y()), p.paint()),
+            Paint::Translate(p) => {
+                let by = [p.dx(), p.dy()].map(unit);
+                (Step::Shift(numbers(by, FIXED)), p.paint())
+            }
+            Paint::VarTranslate(p) => {
+                let by = [p.dx(), p.dy()].map(unit);
+                (Step::Shift(numbers(by, p.var_index_base())), p.paint())
+            }
+            Paint::Scale(p) => {
+                let by = [p.scale_x(), p.scale_y()].map(part);
+                (Step::Scale(numbers(by, FIXED)), p.paint())
+            }
+            Paint::VarScale(p) => {
+                let by = [p.scale_x(), p.scale_y()].map(part);
+                (Step::Scale(numbers(by, p.var_index_base())), p.paint())
+            }
             Paint::ScaleAroundCenter(p) => {
-                let by = scale(p.scale_x(), p.scale_y());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let ([x, y], [at_x, at_y]) = (
+                    [p.scale_x(), p.scale_y()].map(part),
+                    [p.center_x(), p.center_y()].map(unit),
+                );
+                let by = numbers([x, y, at_x, at_y], FIXED);
+                (Step::ScaleAround(by), p.paint())
             }
             Paint::VarScaleAroundCenter(p) => {
-                let by = scale(p.scale_x(), p.scale_y());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let ([x, y], [at_x, at_y]) = (
+                    [p.scale_x(), p.scale_y()].map(part),
+                    [p.center_x(), p.center_y()].map(unit),
+                );
+                let by = numbers([x, y, at_x, at_y], p.var_index_base());
+                (Step::ScaleAround(by), p.paint())
             }
-            Paint::ScaleUniform(p) => on(scale(p.scale(), p.scale()), p.paint()),
-            Paint::VarScaleUniform(p) => on(scale(p.scale(), p.scale()), p.paint()),
+            Paint::ScaleUniform(p) => {
+                let [by] = numbers([part(p.scale())], FIXED);
+                (Step::Scale([by; 2]), p.paint())
+            }
+            Paint::VarScaleUniform(p) => {
+                let [by] = numbers([part(p.scale())], p.var_index_base());
+                (Step::Scale([by; 2]), p.paint())
+            }
             Paint::ScaleUniformAroundCenter(p) => {
-                let by = scale(p.scale(), p.scale());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let by = [part(p.scale()), unit(p.center_x()), unit(p.center_y())];
+                (Step::ScaleAround(uniform(numbers(by, FIXED))), p.paint())
             }
             Paint::VarScaleUniformAroundCenter(p) => {
-                let by = scale(p.scale(), p.scale());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let by = [part(p.scale()), unit(p.center_x()), unit(p.center_y())];
+                let by = uniform(numbers(by, p.var_index_base()));
+                (Step::ScaleAround(by), p.paint())
             }
-            Paint::Rotate(p) => on(rotate(p.angle()), p.paint()),
-            Paint::VarRotate(p) => on(rotate(p.angle()), p.paint()),
+            Paint::Rotate(p) => (Step::Turn(numbers([part(p.angle())], FIXED)), p.paint()),
+            Paint::VarRotate(p) => {
+                let by = numbers([part(p.angle())], p.var_index_base());
+                (Step::Turn(by), p.paint())
+            }
             Paint::RotateAroundCenter(p) => {
-                let by = rotate(p.angle());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let by = [part(p.angle()), unit(p.center_x()), unit(p.center_y())];
+                (Step::TurnAround(numbers(by, FIXED)), p.paint())
             }
             Paint::VarRotateAroundCenter(p) => {
-                let by = rotate(p.angle());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let by = [part(p.angle()), unit(p.center_x()), unit(p.center_y())];
+                let by = numbers(by, p.var_index_base());
+                (Step::TurnAround(by), p.paint())
             }
-            Paint::Skew(p) => on(skew(p.x_skew_angle(), p.y_skew_angle()), p.paint()),
-            Paint::VarSkew(p) => on(skew(p.x_skew_angle(), p.y_skew_angle()), p.paint()),
+            Paint::Skew(p) => {
+                let by = [p.x_skew_angle(), p.y_skew_angle()].map(part);
+                (Step::Lean(numbers(by, FIXED)), p.paint())
+            }
+            Paint::VarSkew(p) => {
+                let by = [p.x_skew_angle(), p.y_skew_angle()].map(part);
+                (Step::Lean(numbers(by, p.var_index_base())), p.paint())
+            }
             Paint::SkewAroundCenter(p) => {
-                let by = skew(p.x_skew_angle(), p.y_skew_angle());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let ([x, y], [at_x, at_y]) = (
+                    [p.x_skew_angle(), p.y_skew_angle()].map(part),
+                    [p.center_x(), p.center_y()].map(unit),
+                );
+                let by = numbers([x, y, at_x, at_y], FIXED);
+                (Step::LeanAround(by), p.paint())
             }
             Paint::VarSkewAroundCenter(p) => {
-                let by = skew(p.x_skew_angle(), p.y_skew_angle());
-                on(around(p.center_x(), p.center_y(), by), p.paint())
+                let ([x, y], [at_x, at_y]) = (
+                    [p.x_skew_angle(), p.y_skew_angle()].map(part),
+                    [p.center_x(), p.center_y()].map(unit),
+                );
+                let by = numbers([x, y, at_x, at_y], p.var_index_base());
+                (Step::LeanAround(by), p.paint())
             }
-        }
+        };
+        self.within(turn, inner, depth);
     }
 }
