@@ -242,7 +242,8 @@ impl Passes {
         members: &[u16],
         out: &mut Out,
     ) -> Result<()> {
-        out.all([moves as u32, machine.column(DELETED) as u32]);
+        let says = bits(&[(moves, MOVES), (machine.does.is_some(), IDLES)]);
+        out.all([says, machine.column(DELETED) as u32]);
         out.num(members.len() as u32);
         out.all(members.iter().map(|glyph| machine.column(*glyph) as u32));
         // The first state is where nothing goes on.

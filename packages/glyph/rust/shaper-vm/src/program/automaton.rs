@@ -36,6 +36,8 @@ pub(super) struct Transducer {
     gone: u32,
     /// Whether it moves glyphs, or changes them.
     pub moves: bool,
+    /// Whether HarfBuzz leaves it out of a text it has nothing to do in.
+    idles: bool,
 }
 
 impl Automaton {
@@ -206,7 +208,8 @@ impl Transducer {
         code: &mut Vec<u32>,
     ) -> Option<Self> {
         let is_glyph = |glyph: &u32| (*glyph as usize) < glyphs || *glyph == GONE;
-        let moves = r.num() != 0;
+        let says = r.num();
+        let moves = says & MOVES != 0;
         let gone = r.num();
         let mut automaton = Automaton::read(r)?;
         let is_total = automaton.classes.len() == classes
@@ -275,6 +278,7 @@ impl Transducer {
             automaton,
             gone,
             moves,
+            idles: says & IDLES != 0,
         })
     }
 
@@ -341,7 +345,7 @@ pub(super) fn act(
     mut gate: Option<Gate<'_>>,
 ) {
     let mut acting = Acting {
-        has_acted: run.goes_on,
+        has_acted: run.goes_on || !transducer.idles,
         program,
         run,
         moves,
@@ -391,7 +395,7 @@ pub(super) fn act(
         }
         run.seek(run.write + !stays as usize);
     }
-    // HarfBuzz leaves machines out that have nothing to do in a text. Here they run for their flags.
+    // One that HarfBuzz leaves out of the text runs here for its flags alone.
     run.goes_on &= acting.has_acted;
     run.finish_pass();
     (run.write, run.read) = (0, 0);

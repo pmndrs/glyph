@@ -176,6 +176,9 @@ pub const WHOLE: u32 = 1 << 31;
 /// The number of a deleted glyph, which keeps its record until the run is done with it.
 pub const GONE: u32 = 0xFFFF;
 
+/// The first word of a machine: it moves glyphs, not changes them. `IDLES` can be with it.
+pub const MOVES: u32 = 1;
+
 // What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. Each
 // has four words, itself, a number `a`, a map of glyphs, and a count, and then so many more. A
 // place is one among the glyphs written so far. The place an edge starts at is `here`.
