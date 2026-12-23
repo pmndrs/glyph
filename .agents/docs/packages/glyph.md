@@ -1686,6 +1686,10 @@ filter's inverse. Third-party rasters are left as they are.
 builds to `dist/zstd-decoder.wasm`, and `src/internal/raster-unzstd.ts` fetches it for the first font that declares
 `zstd`, as the shaper is fetched. A failed fetch is forgotten, so the next `load()` tries again. Every payload gets an
 instance of its own, whose memory holds the frame and the output, so that memory goes when the payload is unfiltered.
+Unlike `DecompressionStream`, it runs on the calling thread, so each payload starts in a task of its own and a page can
+draw between them. `loadPackagedWasm()` in `src/internal/compile-wasm-response.ts` loads every Wasm file the package
+ships: it reads from disk in Node, compiles while streaming elsewhere, and decodes a `data:` URL that a bundler inlined
+without a request, which a strict Content Security Policy would refuse.
 With either compression, a damaged payload or a decoder that could not be fetched rejects the load with a
 `GlyphFontError` (`RASTER_DECOMPRESSION`), so a provider's `errorFallback` renders it.
 `tests/fuzz/zstd-decoder-fuzz-smoke.test.mjs` compares it with Node's libzstd on every part of the format.
