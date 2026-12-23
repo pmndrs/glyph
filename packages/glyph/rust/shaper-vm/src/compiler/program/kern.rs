@@ -28,9 +28,11 @@ pub fn adjusts_both(tables: &[(PairTable, bool)]) -> bool {
             || match table {
                 PairTable::Glyphs(sets) => {
                     let mut values = sets.values().flat_map(|s| s.values());
-                    values.any(|v| v.1 != [0; 4])
+                    values.any(|v| v.1 != Value::default())
                 }
-                PairTable::Classes { cells, .. } => cells.iter().flatten().any(|v| v.1 != [0; 4]),
+                PairTable::Classes { cells, .. } => {
+                    cells.iter().flatten().any(|v| v.1 != Value::default())
+                }
             }
     })
 }
@@ -38,7 +40,7 @@ pub fn adjusts_both(tables: &[(PairTable, bool)]) -> bool {
 impl Kerning {
     pub fn new(glyphs: u16) -> Self {
         let mut values = Pool::new();
-        values.add([0; 4]);
+        values.add(Value::default());
         Self {
             glyphs,
             values,
@@ -155,7 +157,7 @@ impl Kerning {
                 self.values
                     .items
                     .iter()
-                    .map(|v| (v[side] << 1 ^ v[side] >> 15) as u16 as u32),
+                    .map(|v| (v.sides[side] << 1 ^ v.sides[side] >> 15) as u16 as u32),
             );
         }
         let both = &self.both.items;

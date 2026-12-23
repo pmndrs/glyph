@@ -1,7 +1,7 @@
 //! The library on this machine.
 
 use crate::request::{
-    compare, mark_disputes, safe_places, unwrapped, Extra, Glyph, Request, BTT, RTL,
+    compare, mark_disputes, safe_places, unwrapped, Extra, Glyph, Request, Tag, BTT, RTL,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -76,8 +76,12 @@ library! {
     hb_ot_layout_has_positioning: fn(Ptr) -> c_int;
     hb_ot_layout_has_glyph_classes: fn(Ptr) -> c_int;
     hb_font_get_var_coords_normalized: fn(Ptr, *mut c_uint) -> *const c_int;
+    hb_font_get_glyph_h_advance: fn(Ptr, u32) -> i32;
     hb_font_get_glyph_v_advance: fn(Ptr, u32) -> i32;
     hb_font_get_glyph_v_origin: fn(Ptr, u32, *mut i32, *mut i32) -> c_int;
+    hb_font_get_glyph_extents: fn(Ptr, u32, *mut [i32; 4]) -> c_int;
+    hb_ot_metrics_get_position: fn(Ptr, u32, *mut i32) -> c_int;
+    hb_ot_layout_get_ligature_carets: fn(Ptr, c_int, u32, c_uint, *mut c_uint, *mut i32) -> c_uint;
     hb_buffer_get_segment_properties: fn(Ptr, *mut Properties);
     hb_shape_plan_create2: fn(Ptr, *const Properties, *const Setting, c_uint, *const c_int, c_uint, *const *const c_char) -> Ptr;
     hb_shape_plan_reference: fn(Ptr) -> Ptr;
@@ -266,14 +270,69 @@ impl<'a> Font<'a> {
         self.without_plans()
     }
 
+    /// Where the font is, as `at_normalized` takes it. Empty for a font never moved.
+    pub fn coordinates(&self) -> Vec<i16> {
+        let mut n = 0;
+        // SAFETY: the array has the length written, and is copied.
+        unsafe {
+            let coords = (self.hb.hb_font_get_var_coords_normalized)(self.font, &mut n);
+            (0..n as usize).map(|i| *coords.add(i) as i16).collect()
+        }
+    }
+
     /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
     pub fn vertical_metrics(&self, glyph: u32) -> [i32; 2] {
         let (mut x, mut y) = (0, 0);
         // SAFETY: the numbers outlive the call.
         unsafe {
             (self.hb.hb_font_get_glyph_v_origin)(self.font, glyph, &mut x, &mut y);
-            [-(self.hb.hb_font_get_glyph_v_advance)(self.font, glyph), y]
+            let down = (self.hb.hb_font_get_glyph_v_advance)(self.font, glyph);
+            [down.wrapping_neg(), y]
         }
+    }
+
+    /// Advance, height, and how far the vertical origin is above the line.
+    pub fn metrics(&self, glyph: u32) -> [i32; 3] {
+        // SAFETY: a call with numbers alone.
+        let advance = unsafe { (self.hb.hb_font_get_glyph_h_advance)(self.font, glyph) };
+        let [height, origin] = self.vertical_metrics(glyph);
+        [advance, height, origin]
+    }
+
+    /// Left, top, width and height, which is negative.
+    pub fn extents(&self, glyph: u32) -> Option<[i32; 4]> {
+        let mut extents = [0; 4];
+        // SAFETY: the structure is these four numbers.
+        let found =
+            unsafe { (self.hb.hb_font_get_glyph_extents)(self.font, glyph, &mut extents) };
+        (found != 0).then_some(extents)
+    }
+
+    /// One of the metrics named by the tags of `MVAR`.
+    pub fn metric(&self, tag: Tag) -> Option<i32> {
+        let mut value = 0;
+        let tag = u32::from_be_bytes(tag);
+        // SAFETY: the number outlives the call.
+        let found = unsafe { (self.hb.hb_ot_metrics_get_position)(self.font, tag, &mut value) };
+        (found != 0).then_some(value)
+    }
+
+    /// Where carets go in a ligature, up to 64 of them.
+    pub fn carets(&self, glyph: u32) -> Vec<i32> {
+        let mut carets = [0; 64];
+        let mut n = carets.len() as c_uint;
+        // SAFETY: the array has the length given; 4 is left to right.
+        unsafe {
+            (self.hb.hb_ot_layout_get_ligature_carets)(
+                self.font,
+                4,
+                glyph,
+                0,
+                &mut n,
+                carets.as_mut_ptr(),
+            )
+        };
+        carets[..n as usize].to_vec()
     }
 
     /// Whether HarfBuzz reads the font's GSUB, its GPOS, and classes from its GDEF.

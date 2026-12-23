@@ -1405,7 +1405,8 @@ pub fn tracking(font: &FontRef) -> [i32; 2] {
         let is_sound = sound::has_tracks(bytes, offset.offset().to_u32() as usize);
         let data = data.transpose().ok().flatten().filter(|_| is_sound);
         let data = data.and_then(|data| track(&data, trak.offset_data(), SIZE));
-        data.unwrap_or(0.0).round() as i32
+        // Halves go up, below zero too.
+        (data.unwrap_or(0.0) + 0.5).floor() as i32
     });
     // Advances down are negative.
     [across, -down]

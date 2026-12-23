@@ -13,6 +13,7 @@
 use core::ops::Range;
 
 mod automaton;
+mod design;
 mod load;
 mod machine;
 mod marks;
@@ -24,6 +25,9 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
+pub use design::Axis;
+#[cfg(feature = "compiler")]
+pub(crate) use design::{combine, round, sin_cos};
 pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
@@ -37,9 +41,11 @@ pub enum Error {
     Malformed,
     /// The text takes more work than any that ends would.
     Endless,
-    /// The text becomes more glyphs than a run may have: 64 for each unit, but at least 65,536 and
+    /// The text becomes more glyphs than a run may have: 64 for each unit, but at least 98,304 and
     /// at most 1,048,576.
     TooLong,
+    /// The plan was made for a position where other features apply.
+    Moved,
 }
 
 impl core::fmt::Display for Error {
@@ -49,6 +55,7 @@ impl core::fmt::Display for Error {
             Self::Malformed => "the font program is malformed",
             Self::Endless => "the font program does not finish with this text",
             Self::TooLong => "the font program makes too many glyphs of this text",
+            Self::Moved => "the plan was made for another position of the font",
         })
     }
 }
@@ -88,6 +95,9 @@ pub struct Lanes<'a> {
 /// Panics when the text does not have a range for each feature the plan wants one for.
 pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) -> Result<(), Error> {
     assert!(text.ranges.len() == plan.ranged.len());
+    if !plan.serves(program) {
+        return Err(Error::Moved);
+    }
     run.start(text);
     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
         text::load(program, plan, text, run)?;

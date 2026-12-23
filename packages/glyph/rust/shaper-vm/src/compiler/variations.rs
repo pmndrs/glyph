@@ -1,7 +1,7 @@
 //! Variation axes, regions and deltas.
 
 use super::out::{push_d, Map, Out};
-use super::{refuse, OrRefuse, Result};
+use super::{refuse, Result};
 use crate::format::*;
 use read_fonts::tables::variations::{DeltaSetIndex, DeltaSetIndexMap, ItemVariationStore};
 use read_fonts::types::MajorMinor;
@@ -61,6 +61,11 @@ impl<'a> Deltas<'a> {
         }
     }
 
+    /// A row that adds nothing and yet is there, which tells where text can be broken.
+    pub fn nothing(&mut self) -> Result<u16> {
+        self.rows.add(vec![0, 0])
+    }
+
     /// A row that evaluates as the parser would: an unreadable delta set is no delta.
     fn row(&mut self, store: &ItemVariationStore, index: DeltaSetIndex) -> Result<u16> {
         Ok(self.read_row(store, index)?.unwrap_or(0))
@@ -97,12 +102,10 @@ impl<'a> Deltas<'a> {
                     coordinates.end_coord(),
                 ]
                 .map(|c| c.to_bits());
-                // An axis of these shapes does not restrict the region.
-                if peak == 0 || start > peak || peak > end || start < 0 && end > 0 {
-                    continue;
+                if let Some(tent) = tent(axis, [start, peak, end]) {
+                    words[0] += 1;
+                    words.extend(tent.map(|side| side as u16));
                 }
-                words[0] += 1;
-                words.extend([axis as u16, start as u16, peak as u16, end as u16]);
             }
             terms.push((self.regions.add(words)?, delta));
         }
@@ -143,7 +146,7 @@ impl<'a> Deltas<'a> {
         out.map(&rows)
     }
 
-    /// `axes d, regions n, regions d, rows d`: axes are `n (tag d, min d, default d, max d,
+    /// `axes d, regions n, regions d, rows d, rows n`: axes are `n (tag d, min d, default d, max d,
     /// segments d, delta row)…`, segments `n (from, to)…`, regions and rows offsets `d…`. A region
     /// is `n (axis, start, peak, end)…` and a row `n (region, delta)…`, deltas being `d` when `n`
     /// has `ROW_WIDE`.
@@ -151,7 +154,10 @@ impl<'a> Deltas<'a> {
         let Ok(fvar) = font.fvar() else {
             return Ok(0);
         };
-        let axes = fvar.axes().or_refuse("an unreadable fvar table")?;
+        // The reference shapes a font whose axes it cannot read as one without any.
+        let Ok(axes) = fvar.axes() else {
+            return Ok(0);
+        };
         let avar = font.avar().ok();
         let mut words = vec![axes.len() as u16];
         for (i, axis) in axes.iter().enumerate() {
@@ -200,6 +206,7 @@ impl<'a> Deltas<'a> {
             let offsets: Vec<u32> = pool.items.iter().map(|i| out.blob(i.clone())).collect();
             push_d(&mut section, out.offsets(&offsets));
         }
+        section.push(self.rows.items.len() as u16);
         Ok(out.blob(section))
     }
 }
@@ -215,7 +222,7 @@ fn delta_index(mapping: Option<&DeltaSetIndexMap>, item: u32) -> Option<DeltaSet
 }
 
 /// Leaves out the repeated caps at -1 and 1 that the segment lookup skips.
-fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
+pub(super) fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
     const ONE: i16 = 0x4000;
     if let [[from, to], next, ..] = pairs {
         if [*from, *to, next[0]] == [-ONE; 3] {
@@ -228,4 +235,17 @@ fn trimmed(mut pairs: &[[i16; 2]]) -> &[[i16; 2]] {
         }
     }
     pairs
+}
+
+/// How a region narrows along an axis, by the axis, start, peak and end, `None` for one that does
+/// not. A shape that makes no sense leaves out the middle, which is written as a peak there.
+pub fn tent(axis: usize, [start, peak, end]: [i16; 3]) -> Option<[i16; 4]> {
+    let axis = axis as i16;
+    if peak == 0 {
+        None
+    } else if start > peak || peak > end || start < 0 && end > 0 {
+        Some([axis, 0, 0, 0])
+    } else {
+        Some([axis, start, peak, end])
+    }
 }

@@ -4,6 +4,8 @@
 //! or between clusters only a simple pair reaches (`engine/state/shape_scope.rs`), and the fresh
 //! shape has to agree to both ends.
 
+#[path = "support/made.rs"]
+mod made;
 mod support;
 
 use pmndrs_glyph_shaper_vm as vm;
@@ -121,10 +123,7 @@ fn holds(old: Run, fresh: Run, (cut, alone): Cut, delta: isize) -> bool {
 struct Shaper<'a> {
     /// Shapes what the program refuses too, which the port has to equal.
     reference: &'a harfrust::Shaper<'a>,
-    font: &'a vm::Font<'a>,
-    plan: vm::Plan,
-    features: Vec<vm::Feature>,
-    buffer: vm::Buffer,
+    port: Option<(&'a vm::Font<'a>, vm::Plan, Vec<vm::Feature>, vm::Buffer)>,
     /// The same font as a shaping program, when that covers it and the script.
     program: Option<(
         &'a vm::program::Program,
@@ -145,9 +144,9 @@ impl Shaper<'_> {
             self.programmed += 1;
             program_shaped(run)
         } else {
-            load(&mut self.buffer, r, gap);
-            let shaped = vm::shape(self.font, &self.plan, &self.features, &mut self.buffer);
-            let out = collect(&shaped.unwrap());
+            let (font, plan, features, buffer) = self.port.as_mut().expect("a shaper");
+            load(buffer, r, gap);
+            let out = collect(&vm::shape(font, plan, features, buffer).unwrap());
             assert_eq!(
                 difference(&harfrust(self.reference, r), &out),
                 None,
@@ -239,6 +238,8 @@ struct Outcome {
     syllabic_mismatches: usize,
     /// Shapes the program made.
     programmed: usize,
+    /// Texts the program refuses, which only the port edits, if the font has not moved.
+    refused: std::collections::BTreeMap<String, usize>,
     units: usize,
     window_units: usize,
     classes: std::collections::BTreeMap<&'static str, usize>,
@@ -274,25 +275,33 @@ fn new_worst(worst: &mut usize, len: usize) -> bool {
     shorter
 }
 
-fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
-    // A face of a collection is named by its number.
-    let (path, index) = match path.rsplit_once('#') {
-        Some((path, index)) => (path, index.parse().unwrap()),
-        None => (path, 0),
-    };
-    let data = fs::read(path).unwrap();
-    let font = FontRef::from_index(&data, index).unwrap();
+/// Edits texts of a font at its default position, or of a program that was moved.
+fn run(
+    data: &[u8],
+    index: u32,
+    moved: Option<&vm::program::Program>,
+    cases: usize,
+    seed: u64,
+) -> Result<Outcome, String> {
+    let font = FontRef::from_index(data, index).unwrap();
     let options = vm::compiler::Options {
         extents: true,
         ..Default::default()
     };
-    let words = vm::compiler::compile(&font, options).map_err(|e| e.to_string())?;
-    let compiled = vm::Font::new(&words).unwrap();
+    let words = match moved {
+        Some(_) => Vec::new(),
+        None => vm::compiler::compile(&font, options).map_err(|e| e.to_string())?,
+    };
+    let compiled = (!words.is_empty()).then(|| vm::Font::new(&words).unwrap());
     let reference_data = harfrust::ShaperData::new(&font);
     let reference = reference_data.shaper(&font).build();
     // Either a program for every script or, when asked, the one that ships.
     let every_script = env::var_os("GLYPH_VM_SHIPPED").is_none();
-    let program = load_with(&font, every_script).ok();
+    let own = match moved {
+        Some(_) => None,
+        None => Some(load_with(&font, every_script)?),
+    };
+    let program = moved.or(own.as_ref()).ok_or("no program")?;
     let inventory = Inventory::new(&font);
     let mut rng = Rng(seed);
     let mut outcome = Outcome::default();
@@ -311,25 +320,26 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
         request.level = 1 - (rng.below(4) == 0) as u8;
         request.direction = is_rtl(&request.script) as u8;
         // Only programs are asked for text that runs down or up.
-        if program.is_some() && !UNFINISHED.contains(&&request.script) && rng.below(4) == 0 {
+        if !UNFINISHED.contains(&&request.script) && rng.below(4) == 0 {
             request.direction = 2 + rng.below(2) as u8;
         }
         request.flags = ENGINE_FLAGS;
         request.item = 0..request.text.len();
-        let (plan, features) = vm_plan(&compiled, &request);
+        let plan = program_plan(program, &request);
+        if plan.is_none() {
+            let why = refusal(&font, &request);
+            *outcome.refused.entry(why).or_default() += 1;
+            if compiled.is_none() {
+                continue;
+            }
+        }
         let mut shaper = Shaper {
             reference: &reference,
-            font: &compiled,
-            plan,
-            features,
-            buffer: vm::Buffer::default(),
-            program: program.as_ref().and_then(|program| {
-                let plan = program_plan(program, &request);
-                if plan.is_none() {
-                    refusal(&font, &request);
-                }
-                Some((program, plan?, vm::program::Run::default()))
+            port: compiled.as_ref().map(|font| {
+                let (plan, features) = vm_plan(font, &request);
+                (font, plan, features, vm::Buffer::default())
             }),
+            program: plan.map(|plan| (program, plan, vm::program::Run::default())),
             shaped: 0,
             programmed: 0,
         };
@@ -421,7 +431,15 @@ fn spliced_windows_equal_cold_shapes() {
         let workers: Vec<_> = chunks
             .map(|chunk| {
                 scope.spawn(move || {
-                    let one = |p: &String| (p.clone(), run(p, cases, 7));
+                    let one = |face: &String| {
+                        // A face of a collection is named by its number.
+                        let (path, index) = match face.rsplit_once('#') {
+                            Some((path, index)) => (path, index.parse().unwrap()),
+                            None => (&face[..], 0),
+                        };
+                        let data = fs::read(path).unwrap();
+                        (face.clone(), run(&data, index, None, cases, 7))
+                    };
                     chunk.iter().map(one).collect::<Vec<_>>()
                 })
             })
@@ -436,6 +454,47 @@ fn spliced_windows_equal_cold_shapes() {
         let outcome = outcome.unwrap();
         println!("{}: {outcome:?}", path.rsplit('/').next().unwrap());
         bad += outcome.mismatches;
+    }
+    assert_eq!(bad, 0, "spliced windows differ from cold shapes");
+}
+
+/// The same for fonts that vary, somewhere in their design spaces and also down the page.
+#[test]
+fn spliced_windows_equal_cold_shapes_when_moved() {
+    let mut fonts: Vec<(String, Vec<u8>)> = Vec::new();
+    for (seed, path) in [
+        "inter-v4.1/Inter-Regular.ttf",
+        "fredoka-issue-216/Fredoka-Regular.ttf",
+        "noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf",
+    ]
+    .into_iter()
+    .cycle()
+    .take(6)
+    .enumerate()
+    {
+        let data = fs::read(repository(&format!("benches/fixtures/fonts/{path}"))).unwrap();
+        let varied = made::varied(&FontRef::new(&data).unwrap(), seed as u64 + 50);
+        fonts.push((format!("{path} {seed}"), varied));
+    }
+    if let Ok(more) = env::var("GLYPH_VM_FONTS") {
+        fonts.extend(more.split(':').map(|p| (p.into(), fs::read(p).unwrap())));
+    }
+    let cases = number("GLYPH_VM_CASES", 2_000) as usize;
+    let mut bad = 0;
+    for (name, data) in &fonts {
+        let font = FontRef::from_index(data, 0).unwrap();
+        let bytes = lower_program(&font, true).unwrap();
+        let mut program = vm::program::Program::new(&bytes).unwrap();
+        let mut rng = Rng(11);
+        for seed in 0..3 {
+            let axes = 0..program.axes().len();
+            let place: Vec<_> = axes.map(|_| rng.below(0x8001) as i32 - 0x4000).collect();
+            let place: Vec<_> = place.into_iter().map(|at| at as i16).collect();
+            program.set_position(&place);
+            let outcome = run(data, 0, Some(&program), cases, seed).unwrap();
+            println!("{name} at {place:?}: {outcome:?}");
+            bad += outcome.mismatches;
+        }
     }
     assert_eq!(bad, 0, "spliced windows differ from cold shapes");
 }

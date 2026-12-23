@@ -1012,6 +1012,128 @@ fn other_fonts() {
     );
 }
 
+/// The places in a text where it may be cut, all of which have to give the same glyphs when it is.
+fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
+    let shape = |item: std::ops::Range<usize>| {
+        let r = Request { item, ..r.clone() };
+        let (plan, ranges) = (program_plan(program, &r).unwrap(), ranges(&r));
+        let mut run = program::Run::default();
+        program::shape(program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+        program_shaped(&run).glyphs
+    };
+    let bare = |glyphs: &[Glyph]| -> Vec<_> {
+        let bare = |g: &Glyph| (g.id, g.cluster, g.advance, g.offset);
+        glyphs.iter().map(bare).collect()
+    };
+    let whole = shape(r.item.clone());
+    let mut held = 0;
+    for i in 1..whole.len() {
+        let at = whole[i].cluster.max(whole[i - 1].cluster);
+        if whole[i].cluster == whole[i - 1].cluster
+            || whole.iter().any(|g| g.cluster == at && g.flags & 1 != 0)
+        {
+            continue;
+        }
+        let mut parts = shape(r.item.start..at as usize);
+        parts.extend(shape(at as usize..r.item.end));
+        if whole[0].cluster >= at {
+            parts.sort_by_key(|g| g.cluster < at);
+        }
+        assert_eq!(bare(&whole), bare(&parts), "{r:?} cut at {at}");
+        held += 1;
+    }
+    held
+}
+
+/// Text asked for against the direction of its script is shaped from its end, and what is around
+/// it stays where it was: the letter at one end joins what is around the other.
+#[test]
+fn letters_against_their_direction_are_not_cut() {
+    let amiri = fs::read(repository(
+        "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
+    ));
+    let program = load_program(&FontRef::new(&amiri.unwrap()).unwrap()).unwrap();
+    for text in ["بو", "لو حأ", "سلام عليكم", "بـب ب"] {
+        for direction in [0, 3] {
+            cuts_that_hold(&program, &Request::new(text, direction, b"Arab"));
+        }
+    }
+    // The way it is written, it can be cut as before.
+    let words = Request::new("سلام عليكم", 1, b"Arab");
+    assert!(cuts_that_hold(&program, &words) > 0);
+}
+
+/// Clusters descend in text shaped from its end, so a ligature meets the text before at its last
+/// part.
+#[test]
+fn text_against_its_direction_is_not_joined() {
+    let font = fs::read(repository(
+        "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
+    ));
+    let program = load_program(&FontRef::new(&font.unwrap()).unwrap()).unwrap();
+    for text in ["कर क्", "क्क क् र", " त् तर", "र्क क् क"]
+    {
+        for direction in [1, 3] {
+            let mut r = Request::new(text, direction, b"Deva");
+            r.level = 0;
+            let (plan, ranges) = (program_plan(&program, &r).unwrap(), ranges(&r));
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+            let whole = program_shaped(&run);
+            for flags in [3, BEYOND] {
+                let wrong = wrong_join(&program, &plan, &r, &whole, None, flags);
+                let at = wrong.map(|(at, _)| at);
+                assert_eq!(at, None, "{r:?} with {flags}");
+            }
+        }
+    }
+}
+
+/// Letters are spaced by size, and signs go with their letter. A sign that moved before its letter
+/// is spaced only where text starts with it.
+#[test]
+fn spacing_by_size_knows_where_text_starts() {
+    let font = fs::read(repository(
+        "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
+    ))
+    .unwrap();
+    let font = FontRef::new(&font).unwrap();
+    // One track, the normal one, by two sizes. Twelve points are halfway between them.
+    let track = |small: i16, large: i16| {
+        let values = [small as u16, large as u16];
+        let head = [1, 0, 0, 12, 0, 0, 1, 2, 0, 28, 0, 0, 256, 36, 10, 0, 14, 0];
+        big_endian(&[&head[..], &values].concat())
+    };
+    // Only fonts that describe their style have tracks.
+    let style = big_endian(&[1, 1, 8, 0, 0, 0, 0, 0, 0, 2]);
+    let spaced = |small, large| {
+        let changes: [(_, &[u8]); 2] = [(*b"trak", &track(small, large)), (*b"STAT", &style)];
+        load_program(&FontRef::new(&with_tables(&font, &changes)).unwrap()).unwrap()
+    };
+    // Halves go up.
+    let spaced = [(38, spaced(38, 38)), (-1, spaced(-2, -1))];
+    let plain = load_program(&font).unwrap();
+    for (text, letters) in [(" जि", 2), ("जि", 2), ("क जि कि", 5), ("कि कि", 4)]
+    {
+        let r = Request::new(text, 0, b"Deva");
+        let width = |program| {
+            let (plan, ranges) = (program_plan(program, &r).unwrap(), ranges(&r));
+            let mut run = program::Run::default();
+            program::shape(program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+            let glyphs = program_shaped(&run).glyphs;
+            glyphs.iter().map(|g| g.advance.0).sum::<i32>()
+        };
+        for (by, spaced) in &spaced {
+            cuts_that_hold(spaced, &r);
+            assert_eq!(
+                width(spaced),
+                width(&plain) + by * letters,
+                "{text} by {by}"
+            );
+        }
+    }
+}
+
 /// What a long text costs grows with its length only, also where steps put glyphs in or take some
 /// out all over it.
 #[test]
@@ -1088,7 +1210,7 @@ fn text_of_too_many_glyphs_is_refused() {
         let done = program::shape(&compiled, &plan, &program_text(&long, &[], 0), &mut run);
         assert_eq!(done, expected, "{count} lookups");
         assert!(
-            run.glyphs().len() <= 64_000 * 17 / 16,
+            run.glyphs().len() <= 98_304 * 17 / 16,
             "{}",
             run.glyphs().len()
         );

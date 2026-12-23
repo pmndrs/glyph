@@ -40,6 +40,7 @@ const MACHINE: &[(&str, i64)] = &[
     ("LEAST", MIN as i64),
     ("WITHOUT", WITHOUT as i64),
     ("TURNS_AROUND", TURNS_AROUND as i64),
+    ("SETS_MORE", SETS_MORE as i64),
     ("KEEPS_CLUSTERS", KEEPS_CLUSTERS as i64),
     ("NO_DOTTED_CIRCLE", bits::NO_DOTTED_CIRCLE as i64),
 ];

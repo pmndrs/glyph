@@ -30,6 +30,16 @@ pub(super) struct Anchors {
 }
 
 impl Anchors {
+    /// A point of a format there is not lies at zero, as HarfBuzz has it. One that is missing or
+    /// outside of the table is none.
+    fn point(&mut self, anchor: Anchor, deltas: &mut Deltas) -> Result<u16> {
+        match anchor {
+            Some(Ok(anchor)) => self.add(&anchor, deltas),
+            Some(Err(ReadError::InvalidFormat(_))) => self.record([0; 4]),
+            _ => Ok(0),
+        }
+    }
+
     fn add(&mut self, anchor: &AnchorTable, deltas: &mut Deltas) -> Result<u16> {
         let mut delta =
             |device: Option<std::result::Result<DeviceOrVariationIndex, ReadError>>| match device {
@@ -38,12 +48,15 @@ impl Anchors {
                 }
                 _ => Ok(0),
             };
-        let record = [
+        self.record([
             anchor.x_coordinate() as u16,
             anchor.y_coordinate() as u16,
             delta(anchor.x_device())?,
             delta(anchor.y_device())?,
-        ];
+        ])
+    }
+
+    fn record(&mut self, record: [u16; 4]) -> Result<u16> {
         if let Some(id) = self.ids.get(&record) {
             return Ok(*id);
         }
@@ -791,11 +804,15 @@ impl Compiler<'_, '_> {
 
     fn device_delta(&mut self, data: &FontData, at: usize) -> Result<u16> {
         let read = |i: usize| data.read_at::<u16>(at + i).ok();
-        match (read(0), read(2), read(4)) {
-            (Some(outer), Some(inner), Some(0x8000)) => self.deltas.add(outer, inner),
-            (_, _, None) if self.deltas.enabled() => refuse("an unreadable device table"),
-            _ => Ok(0),
+        let row = match (read(0), read(2), read(4)) {
+            (Some(outer), Some(inner), Some(0x8000)) => self.deltas.add(outer, inner)?,
+            _ => 0,
+        };
+        // A device counts as an adjustment whatever it says.
+        if row == 0 && self.deltas.enabled() {
+            return self.deltas.nothing();
         }
+        Ok(row)
     }
 
     fn single_position(&mut self, t: &SinglePos, covered: Map) -> Result<Subtable> {
@@ -981,9 +998,7 @@ impl Compiler<'_, '_> {
             if let Some(record) = record {
                 let anchors = [record.entry_anchor(data), record.exit_anchor(data)];
                 for (id, anchor) in pair.iter_mut().zip(anchors) {
-                    if let Some(Ok(anchor)) = anchor {
-                        *id = self.anchors.add(&anchor, self.deltas)?;
-                    }
+                    *id = self.anchors.point(anchor, self.deltas)?;
                 }
             }
             let index = points.iter().position(|p| *p == pair).unwrap_or_else(|| {
@@ -1002,10 +1017,7 @@ impl Compiler<'_, '_> {
 
     fn anchor_row<'a>(&mut self, anchors: impl Iterator<Item = Anchor<'a>>) -> Result<Vec<u16>> {
         anchors
-            .map(|anchor| match anchor {
-                Some(Ok(anchor)) => self.anchors.add(&anchor, self.deltas),
-                _ => Ok(0),
-            })
+            .map(|anchor| self.anchors.point(anchor, self.deltas))
             .collect()
     }
 
@@ -1022,16 +1034,18 @@ impl Compiler<'_, '_> {
         let mut kept: Vec<[u16; 2]> = Vec::new();
         let mut map = Map::new();
         for (g, i) in marks {
-            // A mark without a readable record never attaches: class zero, no anchor.
-            let mut pair = [0; 2];
-            if let Some(array) = &array {
-                if let Some(record) = array.mark_records().get(*i as usize) {
-                    if let Ok(anchor) = record.mark_anchor(array.offset_data()) {
-                        let id = self.anchors.add(&anchor, self.deltas)?;
-                        pair = [record.mark_class(), id];
-                    }
-                }
-            }
+            // Where a mark has no record it is of the first class, and without a point of its own
+            // it hangs by zero.
+            let record = array.as_ref().and_then(|array| {
+                let record = array.mark_records().get(*i as usize)?;
+                Some((record.mark_class(), record.mark_anchor(array.offset_data())))
+            });
+            let (class, anchor) = record.unwrap_or((0, Err(ReadError::NullOffset)));
+            let id = match anchor {
+                Ok(anchor) => self.anchors.add(&anchor, self.deltas)?,
+                Err(_) => self.anchors.record([0; 4])?,
+            };
+            let pair = [class, id];
             let index = kept.iter().position(|k| *k == pair).unwrap_or_else(|| {
                 kept.push(pair);
                 kept.len() - 1

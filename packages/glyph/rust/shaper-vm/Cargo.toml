@@ -59,6 +59,10 @@ name = "program"
 required-features = ["oracle"]
 
 [[test]]
+name = "variable"
+required-features = ["oracle"]
+
+[[test]]
 name = "vertical"
 required-features = ["oracle"]
 
@@ -80,6 +84,14 @@ required-features = ["oracle"]
 
 [[example]]
 name = "compile-font"
+required-features = ["compiler"]
+
+[[example]]
+name = "ask-program"
+required-features = ["compiler"]
+
+[[example]]
+name = "measure-variable"
 required-features = ["compiler"]
 
 [patch.crates-io]

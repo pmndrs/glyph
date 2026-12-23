@@ -166,10 +166,11 @@ A run has two limits, and each has an error of its own.
 - **Work:** 4,096 records looked at for each UTF-16 unit, at least 65,536. Steps, passes and rules draw on it.
   `Error::Endless`. What a real text costs grows with its length alone: `Run` is one array with a gap, and steps insert
   and remove records at the gap.
-- **Glyphs:** 64 for each unit, at least 65,536 and at most 1,048,576. `Error::TooLong`. HarfBuzz allows 512 for each unit.
-  A record takes 44 bytes and arrays can have twice the room they need, so a run takes at most 92 MB, and 5.8 MB where
-  the text has up to 1,024 units. The most measured is 54 MB, in `TestGSUBThree.ttf`. Of the fonts at hand, only
-  `kerx-attachment-overflow.ttf`, made to test HarfBuzz, needs more in some texts.
+- **Glyphs:** 64 for each unit, at least 98,304 and at most 1,048,576. `Error::TooLong`. HarfBuzz allows 512 for each
+  unit or 65,536, but looks only when its buffer grows, and so shapes 65,538. `kerx-attachment-overflow.ttf` needs that:
+  it makes 32,768 glyphs of every soft hyphen. A record takes 44 bytes and arrays can have twice the room they need, so
+  a run takes at most 92 MB, and 8.7 MB where the text has up to 1,536 units. The most measured is 54 MB, in
+  `TestGSUBThree.ttf`.
 - **A state machine that stays:** one that reads the same glyph 65,536 times ends in `Error::Endless` at once.
 
 ### Decisions on requests so far

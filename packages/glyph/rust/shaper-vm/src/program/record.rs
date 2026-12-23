@@ -108,8 +108,8 @@ impl Position {
     /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
     pub(super) fn flatten(&mut self, back: bool) {
         if back {
-            self.x_offset -= self.x_advance;
-            self.y_offset -= self.y_advance;
+            self.x_offset = self.x_offset.saturating_sub(self.x_advance);
+            self.y_offset = self.y_offset.saturating_sub(self.y_advance);
         }
         (self.x_advance, self.y_advance) = (0, 0);
     }
@@ -148,6 +148,9 @@ pub struct Run {
     pub(super) chance: u32,
     /// Whether the glyphs are in the order of right-to-left text until they are done.
     pub(super) backward: bool,
+    /// Whether that is the order from the text's end. What is around the text stays where it was,
+    /// and clusters descend, so rules meet what they never do in text that is cut or joined.
+    pub(super) from_end: bool,
     /// Whether some glyph moves with another.
     pub(super) attached: bool,
     /// Whether the kern table has hung every glyph on its neighbour.
@@ -181,13 +184,13 @@ impl Run {
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
         self.at_once = text.level < 2;
         (self.mixed, self.backward) = (false, false);
-        (self.attached, self.crossed) = (false, false);
+        (self.attached, self.crossed, self.from_end) = (false, false, false);
         self.kern_table = None;
         self.has_gone = false;
         self.goes_on = false;
         let length = text.units[0].len() + text.units[1].len();
         self.work = length.saturating_mul(4096).max(65536);
-        self.most = length.saturating_mul(64).clamp(1 << 16, 1 << 20);
+        self.most = length.saturating_mul(64).clamp(3 << 15, 1 << 20);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 
@@ -666,6 +669,7 @@ impl Run {
         } else {
             0
         };
+        let every = BREAK | CONCAT | self.beyond();
         let tatweel = self.flags & WANT_TATWEEL != 0;
         for cluster in self.glyphs.chunk_by_mut(|a, b| a.cluster == b.cluster) {
             let mut flags = cluster.iter().fold(0, |flags, g| flags | g.mask);
@@ -673,6 +677,10 @@ impl Run {
                 // A stretch goes only where nothing else holds the line together, and does so.
                 flags &= !((flags & BREAK) * BEYOND);
                 flags |= (flags & BEYOND) / BEYOND * (BREAK | CONCAT);
+            }
+            if self.from_end {
+                // Such text is rare, and shaped again as a whole.
+                flags |= every;
             }
             flags &= BREAK | BEYOND | concat;
             cluster.iter_mut().for_each(|g| g.mask = flags);
@@ -684,19 +692,17 @@ impl Run {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
             let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
-            let advance = program.advances[glyph] as i32;
+            let advance = program.advances[glyph];
             if horizontal {
                 return Position {
                     x_advance: advance,
                     ..Position::default()
                 };
             }
-            let (height, origin) = program.vertical[glyph];
-            let (height, origin) = (height as i32, origin as i32);
             Position {
-                y_advance: -height,
+                y_advance: program.numbers.heights[glyph].wrapping_neg(),
                 x_offset: -(advance / 2),
-                y_offset: -origin,
+                y_offset: program.numbers.origins[glyph].wrapping_neg(),
                 ..Position::default()
             }
         }));

@@ -62,6 +62,8 @@ pub(super) const BY_CHANCE: u32 = 255;
 
 pub struct Plan {
     pub(super) direction: Direction,
+    /// The cases of the font's design it was made for.
+    pub(super) cases: [u32; 2],
     /// Whether text without special characters can take the plain path.
     pub(super) is_plain: bool,
     pub(super) rounds: Vec<Round>,
@@ -183,6 +185,12 @@ impl Plan {
         slot.map_or(0, |slot| self.masks[slot].0 & 1 << self.masks[slot].1)
     }
 
+    /// Whether the plan holds where the program is now: other features can apply after
+    /// `Program::set_position`.
+    pub fn serves(&self, program: &Program) -> bool {
+        self.cases == program.cases
+    }
+
     /// `None` when the program does not cover the script (an ISO 15924 tag), or lacks vertical
     /// metrics for a vertical direction. `languages` are OpenType tags, best first.
     pub fn new(
@@ -221,13 +229,19 @@ impl Plan {
             .iter()
             .map(|name| said.find(*name).unwrap_or(ON_REQUEST));
         let said: Vec<u32> = said.collect();
-        let systems = [SUBSTITUTING, PLACING].map(|table| {
-            let column = 3 + 2 * (table - SUBSTITUTING);
+        let systems = [0, 1].map(|table| {
+            let column = 3 + 2 * table;
             let others = program.table_at(setup(column + 1));
             let of = |tag: &u32| others.column(0).iter().position(|other| other == tag);
             let own = languages.iter().find_map(of);
-            let system = own.map_or(setup(column), |own| others.at(own, 1));
-            move |column: usize| program.table(table).at(system as usize, column)
+            let system = own.map_or(setup(column), |own| others.at(own, 1)) as usize;
+            // Another can stand in for it where the program is in its design.
+            let case = (program.cases[table] as usize).checked_sub(1);
+            let all = program.table(STANDING_IN + table);
+            let all = (system < all.len()).then(|| program.table_at(all.at(system, 0)).column(0));
+            let other = case.and_then(|case| all?.get(case));
+            let system = other.map_or(system, |other| *other as usize);
+            move |column: usize| program.table(SUBSTITUTING + table).at(system, column)
         });
         let listed = systems
             .each_ref()
@@ -468,6 +482,7 @@ impl Plan {
         let is_anchored = from != FROM_NOWHERE && first(b"mark") != 0;
         Some(Self {
             direction,
+            cases: program.cases,
             is_plain: direction == Direction::LeftToRight
                 && ranged.iter().all(|r| r.0 == 0)
                 && asks & IS_PLAIN != 0,

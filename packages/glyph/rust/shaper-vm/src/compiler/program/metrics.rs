@@ -1,7 +1,7 @@
 //! How far glyphs move the pen, where vertical text hangs them, and how far they reach.
 
 use super::colors::is_sound;
-use super::cover::cover;
+use super::cover::Cover;
 use super::drawn::Pen;
 use super::pictures::Pictures;
 use super::{Out, Set};
@@ -26,20 +26,27 @@ pub type Box = [i32; 4];
 /// Left, bottom, right and top.
 pub type Sides = [f32; 4];
 
+/// What a font says of vertical text, but for what follows from the line and the boxes of glyphs.
+pub struct Upright {
+    /// How far above the baseline the line starts and ends.
+    pub line: [i32; 2],
+    pub heights: Option<Vec<i32>>,
+    pub origins: Option<Vec<i32>>,
+}
+
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
-/// empty, as deleted ones are. Written is what cannot be worked out from the line and the boxes, if
-/// those are written.
+/// empty, as deleted ones are.
 pub fn vertical(
     font: &FontRef,
     shapes: &Shapes,
     em: i32,
     [real, all]: [u32; 2],
-    boxed: Option<&mut Boxed>,
-    out: &mut Out,
-) {
+    has_boxes: bool,
+) -> Upright {
     let vmtx = font.vmtx().ok();
     let vorg = font.vorg().ok();
-    let [above, below] = line(font, em);
+    let line = line(font, em);
+    let [above, below] = line.map(i32::abs);
     let height = |g| match &vmtx {
         None => above + below,
         Some(_) if g >= real => 0,
@@ -65,56 +72,44 @@ pub fn vertical(
         }),
     };
     let centers = vorg.is_none() && (vmtx.is_none() || shapes.outlines.is_none());
-    let lists = [vmtx.is_some(), !centers || boxed.is_none()];
-    if let Some(boxed) = boxed.filter(|_| centers) {
-        boxed.is_whole = true;
-    }
-    let flag = |lists, flag| if lists { flag } else { 0 };
-    out.num(HAS_VERTICAL | flag(lists[0], LISTS_HEIGHTS) | flag(lists[1], LISTS_ORIGINS));
-    out.signed(above);
-    out.signed(below);
-    if lists[0] {
-        mostly_one(&(0..all).map(height).collect::<Vec<_>>(), out);
-    }
-    if lists[1] {
-        mostly_one(&(0..all).map(origin).collect::<Vec<_>>(), out);
+    Upright {
+        line,
+        heights: vmtx.is_some().then(|| (0..all).map(height).collect()),
+        origins: (!centers || !has_boxes).then(|| (0..all).map(origin).collect()),
     }
 }
 
-/// Glyphs whose boxes marks are placed by.
+/// Glyphs that have a box.
+#[derive(Default)]
 pub struct Boxed {
     pub glyphs: Set,
     /// Those that may be marks, the glyph for missing characters among them.
     pub marks: Set,
     /// Whether the font has characters that are marks.
     pub has_marks: bool,
-    /// Whether all glyphs have theirs written, since vertical text is centered by them.
+    /// Whether all glyphs have one, since vertical text is centered by them.
     pub is_whole: bool,
 }
 
-/// Top and bottom of glyphs, left and width where a mark may ask for them.
-pub fn write_boxes(shapes: &Shapes, count: u32, boxed: &Boxed, out: &mut Out) {
-    let drawn = (0..count).filter(|g| boxed.is_whole || boxed.glyphs.has(*g as u16));
-    let boxes: Vec<_> = drawn
-        .filter_map(|g| Some((boxed.marks.has(g as u16), g, shapes.shape(g)?)))
-        .collect();
-    // Some, where no glyph has a box, says so. A program without the list does not know.
-    let count = boxes.last().map_or(1, |last| last.1 as usize + 1);
-    let mut present = vec![0; count];
-    for (is_mark, g, _) in &boxes {
-        present[*g as usize] = 1 + *is_mark as u32;
+impl Boxed {
+    pub fn has(&self, glyph: u32) -> bool {
+        self.is_whole || self.glyphs.has(glyph as u16)
     }
-    out.num(count as u32);
-    out.all(present);
-    // Glyphs stand on few heights, so these say more than distances from the last glyph.
-    let mut side = |only_marks: bool, of: fn(&Box) -> i32| {
-        let boxes = boxes.iter().filter(|b| b.0 || !only_marks);
-        boxes.for_each(|(.., shape)| out.signed(of(shape)));
-    };
-    side(false, |shape| shape[1]);
-    side(false, |shape| shape[1] + shape[3]);
-    side(true, |shape| shape[0]);
-    side(true, |shape| shape[2]);
+}
+
+impl Upright {
+    pub fn write(&self, out: &mut Out) {
+        let lists = [
+            (&self.heights, LISTS_HEIGHTS),
+            (&self.origins, LISTS_ORIGINS),
+        ];
+        let flags = lists.iter().filter(|(list, _)| list.is_some());
+        out.num(flags.fold(HAS_VERTICAL, |all, (_, flag)| all | flag));
+        self.line.iter().for_each(|side| out.signed(*side));
+        for list in lists.iter().filter_map(|(list, _)| list.as_ref()) {
+            mostly_one(list, out);
+        }
+    }
 }
 
 /// A column by its most common value and the others, or if that is longer, as differences.
@@ -141,7 +136,7 @@ fn mostly_one(column: &[i32], out: &mut Out) {
     out.0.extend(shorter.0);
 }
 
-/// How far lines reach above and below the baseline.
+/// How far above the baseline lines start and end.
 fn line(font: &FontRef, em: i32) -> [i32; 2] {
     let hhea = font.hhea().ok();
     let os2 = font.os2().ok().filter(|os2| {
@@ -153,10 +148,35 @@ fn line(font: &FontRef, em: i32) -> [i32; 2] {
         (_, Some(hhea)) => [hhea.ascender().to_i16(), hhea.descender().to_i16()],
         _ => {
             let above = (em as f32 * 0.8) as i32;
-            return [above, em - above];
+            return [above, above - em];
         }
     };
-    sides.map(|side| (side as i32).abs())
+    sides.map(i32::from)
+}
+
+/// Top and bottom of glyphs, left and right where a mark may ask for them.
+pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
+    let drawn = (0..).zip(boxes);
+    let boxes: Vec<_> = drawn
+        .filter_map(|(g, shape)| Some((boxed.marks.has(g as u16), g, (*shape)?)))
+        .collect();
+    // Some, where no glyph has a box, says so. A program without the list does not know.
+    let count = boxes.last().map_or(1, |last| last.1 as usize + 1);
+    let mut present = vec![0; count];
+    for (is_mark, g, _) in &boxes {
+        present[*g as usize] = 1 + *is_mark as u32;
+    }
+    out.num(count as u32);
+    out.all(present);
+    // Glyphs stand on few heights, so these say more than distances from the last glyph.
+    let mut side = |only_marks: bool, of: fn(&Box) -> i32| {
+        let boxes = boxes.iter().filter(|b| b.0 || !only_marks);
+        boxes.for_each(|(.., shape)| out.signed(of(shape)));
+    };
+    side(false, |shape| shape[1]);
+    side(false, |shape| shape[1].wrapping_add(shape[3]));
+    side(true, |shape| shape[0]);
+    side(true, |shape| shape[0].wrapping_add(shape[2]));
 }
 
 /// Finds the boxes of glyphs.
@@ -191,16 +211,21 @@ impl<'a> Shapes<'a> {
         }
     }
 
+    /// Whether the glyph is as large as a picture of it.
+    pub fn is_picture(&self, glyph: u32) -> bool {
+        self.pictures.shape(glyph).is_some()
+    }
+
     pub fn shape(&self, glyph: u32) -> Option<Box> {
         if let Some(shape) = self.pictures.shape(glyph) {
             return Some(shape);
         }
         let outline = |glyph| self.drawn(glyph);
-        let painted = self.has_colors.then(|| cover(self.font, glyph, &outline));
+        let painted = self.has_colors.then(|| Cover::new(self.font, glyph));
         let sides = match painted.flatten() {
             // The whole units nearest to what is painted, halves away from zero, and those around
             // an outline.
-            Some(sides) => sides.map(f32::round),
+            Some(cover) => cover.sides(&outline).map(|v| v.round()),
             None => {
                 let [left, bottom, right, top] = self.outline(glyph)?;
                 [left.floor(), bottom.floor(), right.ceil(), top.ceil()]

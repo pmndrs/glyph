@@ -124,7 +124,7 @@ pub(super) fn load(
         });
         run.glyphs.reverse();
         run.lane.reverse();
-        run.at_once = false;
+        (run.at_once, run.from_end) = (false, true);
     }
     let [prepare, order, pick, _] = style.steps;
     script::step(program, plan, run, prepare)?;

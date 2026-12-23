@@ -82,11 +82,22 @@ pub fn compile(font: &FontRef, options: Options) -> Result<Vec<u16>> {
 
 /// Compiles one font face and reports how many words each step added.
 pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>, Sizes)> {
-    front(font, options, options.variations)
+    front(font, options, true)
 }
 
-/// Reads a font. With `has_cases` it keeps what stands in for features under conditions.
-fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>, Sizes)> {
+/// What a font says of its glyphs, unless the table is broken or known to be wrong.
+fn definitions<'a>(font: &FontRef<'a>) -> Option<Gdef<'a>> {
+    sound::table(font, b"GDEF", sound::has_gdef)?;
+    let len = |tag: &[u8; 4]| {
+        font.table_data(Tag::new(tag))
+            .map_or(0, |data| data.len() as u32)
+    };
+    let is_wrong = blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS"));
+    font.gdef().ok().filter(|_| !is_wrong)
+}
+
+/// Reads a font. `program` reads metrics that vary, and vertical ones, on its own.
+fn front(font: &FontRef, options: Options, with_metrics: bool) -> Result<(Vec<u16>, Sizes)> {
     let mut out = Out::new();
     let mut sizes = Sizes::new();
     let mut sections = [0; SECTION_COUNT];
@@ -100,14 +111,7 @@ fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>,
     let gsub = font.gsub().ok().filter(|_| has_gsub);
     let has_gpos = sound::table(font, b"GPOS", sound::has_gpos).is_some();
     let gpos = font.gpos().ok().filter(|_| has_gpos);
-    let len = |tag: &[u8; 4]| {
-        font.table_data(Tag::new(tag))
-            .map_or(0, |data| data.len() as u32)
-    };
-    let has_gdef = sound::table(font, b"GDEF", sound::has_gdef).is_some();
-    let gdef = font.gdef().ok().filter(|_| {
-        has_gdef && !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS"))
-    });
+    let gdef = definitions(font);
 
     let store = gdef.as_ref().and_then(|gdef| gdef.item_var_store()?.ok());
     let mut deltas = variations::Deltas::new(store, options.variations);
@@ -123,6 +127,8 @@ fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>,
     flags |= if has_classes { F_GLYPH_CLASSES } else { 0 };
     measure(&out, "gdef");
 
+    // Conditions can hold at the default position too, which a program heeds.
+    let has_cases = options.variations || !with_metrics;
     let mut anchors = lookups::Anchors::default();
     if let Some(gsub) = &gsub {
         flags |= F_GSUB;
@@ -148,12 +154,14 @@ fn front(font: &FontRef, options: Options, has_cases: bool) -> Result<(Vec<u16>,
     if options.extents {
         sections[S_EXTENTS] = metrics.extents(&mut out);
     }
-    if options.vertical {
+    if options.vertical && with_metrics {
         sections[S_VERTICAL] = metrics.vertical(&mut out)?;
     }
     measure(&out, "extents and vertical");
     if options.variations {
-        sections[S_HVAR] = deltas.advances(&mut out, font, metrics.num_glyphs)?;
+        if with_metrics {
+            sections[S_HVAR] = deltas.advances(&mut out, font, metrics.num_glyphs)?;
+        }
         sections[S_VAR] = deltas.write(&mut out, font)?;
     }
     measure(&out, "variations");
