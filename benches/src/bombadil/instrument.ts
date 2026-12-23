@@ -7,6 +7,15 @@ const activity = { wasmCalls: 0, uploads: 0, uploadBytes: 0 };
 let watching = false;
 const errors: string[] = [];
 const gpuErrors: string[] = [];
+/**
+ * Pages of a pool that the host keeps at the size of the largest scene so far. They stay after a release, so
+ * they are not counted; a leak into such a pool is not found here.
+ */
+let isHostPool: ((buffer: GPUBuffer) => boolean) | undefined;
+export function exemptHostPool(matches: (buffer: GPUBuffer) => boolean): void {
+  isHostPool = matches;
+}
+
 const live = { buffers: 0, bufferBytes: 0, textures: 0, textureBytes: 0 };
 /** The engine's memory only: a set would keep the memory of every engine a trap replaced. */
 let engineMemory: WebAssembly.Memory | undefined;
@@ -107,16 +116,19 @@ function watchWebGpu(): void {
   const sizes = new WeakMap<object, number>();
   wrap(GPUDevice.prototype, 'createBuffer', (_device, [descriptor], buffer) => {
     const { size, mappedAtCreation } = descriptor as GPUBufferDescriptor;
-    live.buffers += 1;
-    live.bufferBytes += size;
-    sizes.set(buffer as object, size);
+    if (isHostPool?.(buffer as GPUBuffer) !== true) {
+      live.buffers += 1;
+      live.bufferBytes += size;
+      sizes.set(buffer as object, size);
+    }
     if (mappedAtCreation === true) uploaded(size);
   });
   wrap(GPUBuffer.prototype, 'destroy', (buffer) => {
-    if (destroyed.has(buffer)) return;
+    const size = sizes.get(buffer);
+    if (size === undefined || destroyed.has(buffer)) return;
     destroyed.add(buffer);
     live.buffers -= 1;
-    live.bufferBytes -= sizes.get(buffer) ?? 0;
+    live.bufferBytes -= size;
   });
   wrap(GPUDevice.prototype, 'createTexture', (_device, [descriptor], texture) => {
     const { format, mipLevelCount } = descriptor as GPUTextureDescriptor;

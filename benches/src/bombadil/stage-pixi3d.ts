@@ -4,7 +4,7 @@ import { definePixi3DConfig, Pixi3DTextMaterial } from '@pmndrs/glyph/pixi3d';
 import { Application } from 'pixi.js';
 
 import type { Backend } from './contract';
-import { exemptHostUploads } from './instrument';
+import { exemptHostPool, exemptHostUploads } from './instrument';
 import { attempt, publish, type GlyphText, type StageRenderer } from './stage';
 
 export async function createPixi3DRenderer(canvas: HTMLCanvasElement, backend: Backend): Promise<StageRenderer> {
@@ -30,6 +30,8 @@ export async function createPixi3DRenderer(canvas: HTMLCanvasElement, backend: B
   });
   // PixiJS 3D writes its camera, its globals and the lists of its own culling again in every frame.
   exemptHostUploads(({ usage, label }) => (usage & GPUBufferUsage.UNIFORM) !== 0 || label.startsWith('survivor'));
+  // Its geometry atlas opens another page for a larger scene and reuses it from then on.
+  exemptHostPool(({ label }) => label.startsWith('GeometryAtlas'));
   const pages = new Set<Container3D>();
 
   return {

@@ -259,6 +259,11 @@ function recreate(): void {
   glyph.shape();
   renderer.resize(...firstSize);
   scrollY = 0;
+  // A resize freed what the renderer itself draws into; it is there again after an empty frame, in every count.
+  const empty = createStage();
+  unexpected.push(...empty.draw(scrollY).map(message));
+  empty.dispose();
+  glyph.shape();
   const latest = resources();
   releasedFirst ??= latest;
   publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
