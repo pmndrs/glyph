@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --strict also fails on the known fault of character wrapping.", "writes": "none" } */
+/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --plant=glyphs|advances|places|column|text spoils layouts on purpose. --strict also fails on the known fault of character wrapping.", "writes": "none" } */
 // The browser suite compares an edited text with a fresh one from the same engine, so it cannot see a text that is wrong
 // from the start. This does: it lays texts out through the public API and asks HarfBuzz for the glyphs of every line.
 //
@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
-import { bitmap, createFontStack, glyph, glyphFlags } from '@pmndrs/glyph';
+import { bitmap, createFontStack, glyph, glyphFlags, type GlyphLayoutInspection } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 
 const { values: options } = parseArgs({
@@ -18,6 +18,8 @@ const { values: options } = parseArgs({
   options: {
     bengali: { type: 'string' },
     strict: { type: 'boolean', default: false },
+    // Spoils every tenth layout before it is judged, to show that this kind of fault is caught.
+    plant: { type: 'string' },
     seed: { type: 'string', default: '1' },
     texts: { type: 'string', default: '400' },
     widths: { type: 'string', default: '12' },
@@ -224,6 +226,21 @@ function scriptsOf(text: string): string[] {
 
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
+let laidOut = 0;
+/** A copy of the engine's answer with one planted fault. */
+function plant(view: GlyphLayoutInspection): GlyphLayoutInspection {
+  laidOut += 1;
+  if (options.plant === undefined || laidOut % 10 !== 0) return view;
+  const last = view.glyphCount - 1;
+  if (options.plant === 'glyphs') view.glyphIds[last]! += 1;
+  else if (options.plant === 'advances') view.glyphAdvances[0]! += 0.05;
+  else if (options.plant === 'places') view.y[last]! += 0.05;
+  else if (options.plant === 'column') view.x[0]! -= 1000;
+  else if (options.plant === 'text') view.lineTextStarts[view.lineCount - 1]! += 1;
+  else throw new Error(`no planted fault ${options.plant}`);
+  return view;
+}
+
 function layout(item: Case): { readonly lines: readonly Line[]; readonly faults: Fault[] } {
   const font = stacks.get(item.font)!;
   const object = handle.createText({
@@ -237,7 +254,7 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
     layout: { wrap: item.wrap },
     constraints: { width: { mode: 'exact', size: item.width } },
   });
-  const view = object.glyphs();
+  const view = plant(object.glyphs());
   object.dispose();
   const scripts = scriptsOf(item.text);
   const faults: Fault[] = [];

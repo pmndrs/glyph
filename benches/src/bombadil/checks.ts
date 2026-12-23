@@ -115,6 +115,8 @@ const INVISIBLE_AFTER = /^\p{Default_Ignorable_Code_Point}/u;
 // A grapheme of marks alone, as after a tab, a break, a space or an emoji.
 const MARKS_BEFORE = /(?:^|[^\p{L}\p{M}\u200c\u200d])\p{M}[\p{M}\u200c\u200d]*$/u;
 const MARK_AFTER = /^\p{M}/u;
+const CJK_JOINER_BEFORE = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]\u200d$/u;
+const EMOJI_AFTER = /^\p{Extended_Pictographic}/u;
 
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
@@ -129,6 +131,8 @@ export interface CaretQuestions {
    * click does not find the stop either.
    */
   readonly passedJoined?: (() => void) | undefined;
+  /** The same for a joiner between a CJK letter and an emoji (known fault `joiner-emoji-caret`). */
+  readonly passedJoiner?: (() => void) | undefined;
 }
 
 /** Asks a text about one caret position, or about every one. Returns the first broken answer. */
@@ -146,10 +150,15 @@ export function checkCarets(
     if (questions.passedInvisible !== undefined && (INVISIBLE_BEFORE.test(before) || INVISIBLE_AFTER.test(after))) {
       return questions.passedInvisible;
     }
-    if (questions.passedJoined === undefined || !(MARKS_BEFORE.test(before) || MARK_AFTER.test(after)))
-      return undefined;
+    const joined =
+      CJK_JOINER_BEFORE.test(before) && EMOJI_AFTER.test(after)
+        ? questions.passedJoiner
+        : MARKS_BEFORE.test(before) || MARK_AFTER.test(after)
+          ? questions.passedJoined
+          : undefined;
+    if (joined === undefined) return undefined;
     clusters ??= new Set(object.glyphs().clusters);
-    return clusters.has(stop) ? undefined : questions.passedJoined;
+    return clusters.has(stop) ? undefined : joined;
   };
   for (const offset of questions.every ? stops : [choose.pick(stops)]) {
     for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {

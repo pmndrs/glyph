@@ -13,6 +13,7 @@ for (const [name, file, text, stops] of [
   ['a mark between CJK letters, Inter', 'inter', '字\u200e字', [0, 1, 2, 3]],
   ['a mark between CJK letters, Noto Sans CJK', 'noto-sans-cjk-showcase', '字\u200e字', [0, 1, 2, 3]],
   ['a joiner before an emoji, Inter', 'inter', '\u200d👍', [0, 1, 3]],
+  ['a joiner between a CJK letter and an emoji, Inter', 'inter', '点\u200d👍', [0, 2, 4]],
   ['a mark after a tab, Inter', 'inter', 'a\t\u0301', [0, 1, 2, 3]],
   ['a mark after a tab, Amiri', 'amiri', '\t\u064e', [0, 1, 2]],
   ['a stray virama and joiner, Noto Sans Devanagari', 'noto-sans-devanagari', '\u094d\u200dकि', [0, 2, 4]],

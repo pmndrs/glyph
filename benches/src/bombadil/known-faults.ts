@@ -29,7 +29,12 @@ export const KNOWN_FAULTS = {
   'joined-caret': {
     renderers: EVERY,
     avoids:
-      'a move passed over a caret stop beside a mark without a letter, which the shaper had joined to its neighbour',
+      'a move or a click missed a caret stop beside a mark without a letter, which the shaper had joined to its neighbour',
+  },
+  'joiner-emoji-caret': {
+    renderers: EVERY,
+    avoids:
+      'a move or a click missed the caret stop of a joiner between a CJK letter and an emoji, which the shaper had joined',
   },
   'last-text-kept': {
     renderers: ['three'],

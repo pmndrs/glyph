@@ -461,6 +461,7 @@ function checkCarets(): void {
         every: everyCaret,
         passedInvisible: known.has('invisible-caret') ? () => void avoids('invisible-caret') : undefined,
         passedJoined: known.has('joined-caret') ? () => void avoids('joined-caret') : undefined,
+        passedJoiner: known.has('joiner-emoji-caret') ? () => void avoids('joiner-emoji-caret') : undefined,
       });
       if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
     } catch (error) {
