@@ -32,6 +32,8 @@ upstream-read-fonts = { package = "read-fonts", version = "0.47.0", default-feat
 talc = "=5.0.4"
 
 [profile.release]
+# A tenth smaller than 3, and 3% slower.
+opt-level = 2
 lto = true
 codegen-units = 1
 panic = "abort"

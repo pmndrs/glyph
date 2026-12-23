@@ -87,11 +87,13 @@ impl Switched {
         for (i, choice) in plan.chosen.iter().enumerate() {
             let range = choice.range.map_or(0..u32::MAX, |i| ranges[i].clone());
             if range.start != range.end {
-                let ends = [(range.start, true, i), (range.end, false, i)];
-                self.events.extend(ends);
+                // There are few, and a sort of the library would be a good part of the runtime.
+                for end in [(range.start, true, i), (range.end, false, i)] {
+                    let at = self.events.partition_point(|event| *event < end);
+                    self.events.insert(at, end);
+                }
             }
         }
-        self.events.sort_unstable();
         self.events.push((u32::MAX, false, usize::MAX));
         let mut last = 0;
         for i in 0..self.events.len() {
