@@ -16,7 +16,7 @@ stage run_local repr 16 bf706fb4a8fb5eb6
 stage flow value 35 04366ca4c6fb2e1b
 stage positioned identity 3 9a1887195ba51870
 stage positioned value 13 1c6e6e57a1a0cc03
-stage positioned repr 17 823793885b907f1a
+stage positioned repr 16 cad776bcfb5f3286
 stage public value 13 f225e7e760f331ab
 stage public identity 1 58c3da09c9788ebb
 stage view identity 4 5fc7095c2ce09b24
@@ -31,50 +31,50 @@ stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
 class value 253 b5ad3aa01add6518
 class identity 29 e6b6459bc1a17ac7
-class repr 44 1b33d35f82bb314e
+class repr 43 f1b822fb21678bc5
 class wire 1 82abc0bde92d0e9b
 step 02 delete in a later region
 class value 253 86fd1ee322095e23
 class identity 29 1008648e20c1e4e0
-class repr 44 5110bdce7a71d564
+class repr 43 363094d0c72b4b73
 class wire 1 6b5973be8bbb5f56
 step 03 narrower measure
 class value 253 534abf14773cc780
 class identity 29 4c0d205ff445bc67
-class repr 44 f764932bb6881137
+class repr 43 33948e96f314a71e
 class wire 1 ad63b47a1e30952b
 step 04 shorter regions
 class value 253 17a53ccb898fc19e
 class identity 29 63b0db8dc38bc928
-class repr 44 47473bd5a70f52af
+class repr 43 0f04c3da1edcfb94
 class wire 1 cde4c56b32091b59
 step 05 three columns, wider gap
 class value 253 43d0e4dcc6cdde11
 class identity 29 fe5575c789b2d507
-class repr 44 0635d2c5ec8b6bbe
+class repr 43 8f68a1baaac817a4
 class wire 1 5fcd55cf973452d4
 step 06 one region
 class value 253 ac3fb871cb9f74a4
 class identity 29 28cdbc1e7075c999
-class repr 44 c595afc0df87621a
+class repr 43 83e35fb3c3cc6b1c
 class wire 1 e5634734b17f6444
 step 07 the starting regions
 class value 253 86fd1ee322095e23
 class identity 29 ce502c1a3c12f4d0
-class repr 44 5110bdce7a71d564
+class repr 43 363094d0c72b4b73
 class wire 1 0450d739357202e2
 step 08 regions Single height 200 + delete 5 at 549
 class value 253 8da24758d4d5b0f7
 class identity 29 c2c9a2d2a729b82d
-class repr 44 dd9eedd5dc421600
+class repr 43 74f63ba52a177523
 class wire 1 7c7405ecef31d9e2
 step 09 width 567
 class value 253 0986b92d6a0ad92f
 class identity 29 1b1a6bda2222caf2
-class repr 44 b53d10863c4ad030
+class repr 43 6d508385c26ba087
 class wire 1 8c6e96bd36dcaa66
 step 10 regions Columns { count: 2, gap: 30.0 } height 200
 class value 253 d240bc55ce0edbd0
 class identity 29 82e8b3d5ac50c59f
-class repr 44 4465b2583c54b019
+class repr 43 e83832a7fe25f4ed
 class wire 1 a0dfa4b6bb7f640f

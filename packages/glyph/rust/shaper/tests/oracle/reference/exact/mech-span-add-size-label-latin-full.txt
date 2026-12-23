@@ -10,7 +10,7 @@ stage style value 26 e79601d7c94851d9
 stage shaping_run value 5 9eeb432b2eced77e
 stage inline value 81 0829c09f11f8623a
 stage inline identity 5 7d14e4935d5d60a1
-stage inline repr 21 fdee235d7efe919b
+stage inline repr 20 4f1b53e88933e5b4
 stage public value 13 e54c488c68dd5415
 stage public identity 1 046b9fc2bf660167
 stage view identity 4 3ff5fb1dab08e46c
@@ -23,10 +23,10 @@ stage gpu value 3 727941098af27b9b
 step 01 change the span
 class value 230 7217b0c89f751b04
 class identity 22 d433f148deacb66e
-class repr 41 cf06345d9fbb371f
+class repr 40 78ff7441fd093017
 class wire 1 bce6ff4dc84de82e
 step 02 restore
 class value 230 bd408acc771261da
 class identity 22 6fd369beac8ed568
-class repr 41 fd5125287d60688a
+class repr 40 556f9d3d1b9468a1
 class wire 1 843180644c1c016e

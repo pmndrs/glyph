@@ -16,7 +16,7 @@ stage run_local repr 16 d92d65f32b0780cc
 stage flow value 35 248012e237eacc2f
 stage positioned identity 3 5a37b6fa607b3fa7
 stage positioned value 13 abfdce21d41f57eb
-stage positioned repr 17 165ab1ec15f94051
+stage positioned repr 16 5f2c96a236b56003
 stage public value 13 9527759c29fa33ae
 stage public identity 1 d7c3521f4df4a437
 stage view identity 4 2d1d0d7a1a13ef97
@@ -29,25 +29,25 @@ stage gpu value 3 9cf22d435519e79e
 step 01 letter to digit
 class value 230 50e7a81e0686af02
 class identity 22 55b06e51c8ab050c
-class repr 41 b7c1cc112d056fa7
+class repr 40 33d7e8896d3c1118
 class wire 1 a2aeed4b6e534f5a
 step 02 restore
 class value 230 f80ffca26a175117
 class identity 22 8eb56e5b875f5fde
-class repr 41 2cdd43c5aed175ba
+class repr 40 80c068214340da0c
 class wire 1 54a6dcac54ed3c0a
 step 03 replace 5 at 0 + metrics size 16 spacing 0 line 1.6 word 0 + insert Space (1 units) at 24 + direction 1
 class value 230 204253b67dd4489e
 class identity 22 040babec25858cce
-class repr 41 2d7cf1bceb013733
+class repr 40 d36aeee04a60c9b2
 class wire 1 ccb7408cae647f4f
 step 04 width 157
 class value 230 4bb48da8590711c6
 class identity 22 4c92ceb844c589f2
-class repr 41 977f066673b1a9d7
+class repr 40 84b6724ce77dab45
 class wire 1 0235b44543c644d9
 step 05 align 1 + insert SpacedWord (3 units) at 48 + add span 1..2 + insert Word (6 units) at 17
 class value 230 3064b9635ba02c65
 class identity 22 a5ff204822c4889e
-class repr 41 cedc0979357aac8e
+class repr 40 fcf5c2cb9953da8f
 class wire 1 1dfe66a0a83973b9

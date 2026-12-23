@@ -16,7 +16,7 @@ stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
 stage positioned value 25 d51b89c61a5cb64e
-stage positioned repr 17 3ddec720486957dd
+stage positioned repr 16 37a9df2f5b970abd
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -31,35 +31,35 @@ stage plan identity 7 b65a14036160df65
 step 01 recolour
 class value 225 a49bc0affb333aa5
 class identity 25 60bc7f84740cea65
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 94644a64afc43f2a
 step 02 recolour and width
 class value 225 4a0b410169f4101b
 class identity 25 e0172cdecd215191
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 6889dcc9c8c868ab
 step 03 thicker
 class value 225 03a122ff27529b84
 class identity 25 7d677a3e230706ca
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 d1584aacf6bcb96c
 step 04 double
 class value 225 e076ae7f512d7052
 class identity 25 9297c25bd1fd2b21
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 52d8fd3e7cbf69ca
 step 05 add strikethrough
 class value 225 7c24200329704011
 class identity 25 91eaf1bc35db8630
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 1485eb364e4cb1c5
 step 06 decoration off
 class value 213 6c089c395c21a7a4
 class identity 25 91eaf1bc35db8630
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 092cd7f4e719d47e
 step 07 decoration on with an edit
 class value 225 fd94b807ef6461de
 class identity 25 965de2a56d2a60e9
-class repr 41 7eb6055dccc21aca
+class repr 40 a1248ffa2a0e0c28
 class wire 1 3e3dbf6322cd3e9f

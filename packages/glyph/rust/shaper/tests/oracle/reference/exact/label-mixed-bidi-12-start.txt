@@ -16,7 +16,7 @@ stage run_local repr 16 2ecd30f4cba666dd
 stage flow value 35 02543144895aec8e
 stage positioned identity 3 8e0dc6ba0d510c19
 stage positioned value 13 7f5e948c47bcf2c4
-stage positioned repr 17 aad5cfeb31ca71da
+stage positioned repr 16 f1b6cff062dc3294
 stage public value 13 6c1b9e925910d36a
 stage public identity 1 9be9877f5048ed6b
 stage view identity 4 a57598501ea375b1
@@ -29,15 +29,15 @@ stage gpu value 3 ce8710f6a3444349
 step 01 add span 7..8 + insert Bidi (1 units) at 9 + insert Bidi (1 units) at 0 + delete 4 at 5
 class value 230 a3a16f3758cb02e8
 class identity 22 85ed6d70ce052b0d
-class repr 41 6dab557ab43445a2
+class repr 40 a780a26b1857dcaf
 class wire 1 4eeb7e03e7298f0e
 step 02 max lines 0 + align 2
 class value 230 f9c4cedf5d86da3e
 class identity 22 3dd30d5661a9d547
-class repr 41 bb64179ce21e99af
+class repr 40 2b6873c1b75af0b8
 class wire 1 76df61f9df27aac8
 step 03 direction 0
 class value 210 5b24f1a826346ef6
 class identity 20 4a2bcd9f6c76d645
-class repr 41 bb64179ce21e99af
+class repr 40 2b6873c1b75af0b8
 class wire 1 7488e30c6f964a24

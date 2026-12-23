@@ -92,6 +92,15 @@ pub(crate) struct WordBreakRecord {
     pub space_units: i32,
 }
 
+/// How many clusters end where a line may break, or `None` when at least half of them do.
+pub(crate) fn sparse_break_count(flags: impl ExactSizeIterator<Item = u8>) -> Option<usize> {
+    let clusters = flags.len();
+    let breaks = flags
+        .filter(|flags| flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
+        .count();
+    (breaks * 2 < clusters).then_some(breaks)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WordSidecarMode {
     #[default]
@@ -105,7 +114,6 @@ pub(crate) enum WordSidecarMode {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PlacementCluster {
     pub segment_anchor: u32,
-    pub dense: bool,
     pub numeric_block_ordinal: u32,
     pub block_local_prefix: f64,
     pub block_anchor_inline: f64,

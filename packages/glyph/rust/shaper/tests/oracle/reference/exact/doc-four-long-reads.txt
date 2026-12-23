@@ -16,7 +16,7 @@ stage run_local repr 16 b6b102f6502bb22e
 stage flow value 35 73f1bfc09ab83e5f
 stage positioned identity 3 478076d947424398
 stage positioned value 13 d224fbdd4bb572e1
-stage positioned repr 17 85e9d30aa12610db
+stage positioned repr 16 71f410df7a829e0e
 stage public value 13 a094c87a0f3ef3cd
 stage public identity 1 cb311c1cba93314b
 stage p2:owner value 1 344ba45791786151
@@ -28,13 +28,13 @@ stage p2:style value 26 f85de51ad103fe70
 stage p2:shaping_run value 5 4ad6f1fc29abbc2a
 stage p2:shape value 14 a73f6ace1141c5d2
 stage p2:cluster value 29 814838c86139be7a
-stage p2:cluster identity 4 f689d4e8dfc03055
+stage p2:cluster identity 4 33af715042152be7
 stage p2:cluster repr 11 8dbc672297452ce5
 stage p2:run_local repr 16 b1db3a572394bc1c
 stage p2:flow value 35 af7672d594a11245
-stage p2:positioned identity 3 4a782c8b136b4204
+stage p2:positioned identity 3 a70572515aa2b061
 stage p2:positioned value 13 7868a0e60879b0c3
-stage p2:positioned repr 17 d59fc4d9373b2adc
+stage p2:positioned repr 16 06db8aab014f463b
 stage p2:public value 13 2a6be0a9d14c7212
 stage p2:public identity 1 462bbc75d547a704
 stage p3:owner value 1 39fb75f4abad5a21
@@ -55,7 +55,7 @@ stage p3:boundary value 28 b2b932fc88b2c0ab
 stage p3:boundary identity 1 3b624c746aa29078
 stage p3:positioned identity 4 1a8682911a205463
 stage p3:positioned value 20 a41997775f81c286
-stage p3:positioned repr 37 28c825a115b98bc5
+stage p3:positioned repr 36 97415c4a3748ad4c
 stage p3:public value 13 7116c4514da8751d
 stage p3:public identity 1 e5d7e732b7455bf6
 stage p4:owner value 1 de0ba8b4163ac6bb
@@ -73,7 +73,7 @@ stage p4:run_local repr 16 63cf86ee31a43aaa
 stage p4:flow value 35 2049416aa12b2c03
 stage p4:positioned identity 3 4f2b58ecc01ed8d6
 stage p4:positioned value 13 baa7d71953da8d85
-stage p4:positioned repr 17 8c210f22071deb69
+stage p4:positioned repr 16 d00e1fde3f123d35
 stage p4:public value 13 6fc9f8cf40db7dc6
 stage p4:public identity 1 5a55660de27ede9e
 stage view identity 4 7c2df5b20c13a7fe
@@ -84,61 +84,61 @@ stage p3:view identity 2 50e1ce189416d6bc
 stage p3:view value 20 099c253c9d893c81
 stage p4:view identity 2 95324d148e0bf5d1
 stage p4:view value 20 02afabd07155934e
-stage wire wire 1 ce460ccd42a02b39
-stage gather identity 7 cc25a53272dfb63c
+stage wire wire 1 12f17005f6662816
+stage gather identity 7 1ab52ed0133dec32
 stage gather value 36 94b2a9861795b691
-stage gpu identity 2 3a14348736b20ffc
+stage gpu identity 2 87ca4904a58dabea
 stage gpu value 3 ff5baf207744688a
 stage plan value 23 f7322922f7feb908
 stage plan identity 7 68fc13aebb961467
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
 class value 804 8b81a883b2b9fa08
-class identity 64 9a8acd9bb286dcce
-class repr 193 c4285de950c09da3
+class identity 64 cd91e4e255878d1f
+class repr 189 13e139565122130c
 class cache 5 e7ec200ce8b8908d
-class wire 1 55d8bd791a6212aa
+class wire 1 5ba062a2ddadc1d4
 step 02 edit all four
 class value 804 19c023ab850acbd4
-class identity 64 01f1fb47f9832f9f
-class repr 193 f3c84ed0cecb8904
+class identity 64 01facd0ec5e3f226
+class repr 189 8f4a987739d7b310
 class cache 5 4cb87809ff087c60
-class wire 1 6b1c3af11717640d
+class wire 1 826525014252faf1
 step 03 narrow paragraph 3, edit paragraph 4
 class value 804 697ab76d47b7cf95
-class identity 64 2c32b1f57e99a2b9
-class repr 193 838eb053be71d437
+class identity 64 5fee3c89b6ec1b40
+class repr 189 c925207cbfe9c26c
 class cache 5 72ec9ccf70f4b2d6
-class wire 1 fc8afa4aa28c114c
+class wire 1 3f8f65a288bf79fa
 step 04 move paragraph 1 last
 class value 804 6fc6344c09016a36
-class identity 64 8edac552ff0e2d48
-class repr 193 838eb053be71d437
+class identity 64 4064cbda3547657d
+class repr 189 c925207cbfe9c26c
 class cache 5 72ec9ccf70f4b2d6
-class wire 1 a78cb64cb6b42d8f
+class wire 1 1b817ed813f3af6f
 step 05 rank paragraphs 1 and 4 in a scope
 class value 804 6fc6344c09016a36
-class identity 64 8edac552ff0e2d48
-class repr 193 838eb053be71d437
+class identity 64 4064cbda3547657d
+class repr 189 c925207cbfe9c26c
 class cache 5 72ec9ccf70f4b2d6
-class wire 1 7cadf38803df51dc
+class wire 1 4e30a04e5d884621
 step 06 remove paragraph 3
 class value 598 e1a4045b97c1a703
-class identity 51 627b06d31b8d59c8
-class repr 132 83d9c1bced25e61f
-class wire 1 17f911edd3600232
+class identity 51 74c1bd223277bd86
+class repr 129 0dc89995c7283f7a
+class wire 1 9d90a80179db588b
 step 07 add paragraph 5
 class value 769 92d04f14ab981793
-class identity 62 561b9d6a7a41d9b2
-class repr 176 1b83b8fb14b6d9c4
-class wire 1 03efd2e90b331d14
+class identity 62 719486324c68aba6
+class repr 172 1b4e7593fd06d908
+class wire 1 1447767d2ad7c69e
 step 08 remove 2, add 6, edit 4
 class value 769 73d818e75b4ea4d6
-class identity 62 32a2a02ad96f0951
-class repr 173 aaaf8d6844e10170
-class wire 1 738aa390657bb072
+class identity 62 e1d2fff68558d11c
+class repr 169 03fe4f48397f7eb8
+class wire 1 a273fccf7fdfeb7d
 step 09 nothing changes
 class value 769 83965b0866c68737
-class identity 62 f8d3dc74ebdda387
-class repr 173 aaaf8d6844e10170
-class wire 1 4651b1f5d139b55d
+class identity 62 9aa3cbba1ffc1b44
+class repr 169 03fe4f48397f7eb8
+class wire 1 36f4974bc899f7f5

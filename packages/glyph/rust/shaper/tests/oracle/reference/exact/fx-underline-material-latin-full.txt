@@ -19,7 +19,7 @@ stage boundary value 28 d3dcb213712895b8
 stage boundary identity 1 edf58fbc86f25acf
 stage positioned identity 4 efd4e28be099e202
 stage positioned value 32 c60a503eabb79e17
-stage positioned repr 37 b61c5e19f5d9e847
+stage positioned repr 36 87e63b809d0658b6
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
@@ -34,51 +34,51 @@ stage plan identity 7 b65a14036160df65
 step 01 material on
 class value 300 ed078bc5be67b278
 class identity 31 17fcc71fdd6ce0c7
-class repr 64 424fa008b2a818ab
+class repr 63 7e3eed3c2c4cbbaa
 class cache 5 ab968f21cb7a4012
 class wire 1 6c89a6d2475626f2
 step 02 material swapped
 class value 300 05dc4fe7b9e465d4
 class identity 31 03b2ad1051835559
-class repr 64 424fa008b2a818ab
+class repr 63 7e3eed3c2c4cbbaa
 class cache 5 ab968f21cb7a4012
 class wire 1 d78b9daa894fed5f
 step 03 material and width
 class value 300 cfe6482c665ff13e
 class identity 31 4f4678908e86acb4
-class repr 64 902821f31848b1af
+class repr 63 34f4ba3cbdbaa6ba
 class cache 5 06ed371bbb5668ae
 class wire 1 7e02bdc6ddf4ef35
 step 04 material and edit
 class value 300 ae62e8972c82c430
 class identity 31 88b82ebea7fef8c6
-class repr 64 510a0698eadc87e2
+class repr 63 8ec7a1bf9028cf18
 class cache 5 8939a825104bb0bb
 class wire 1 499d5393d0d355cb
 step 05 material and same-length edit
 class value 300 684a9dbb979cee27
 class identity 31 c0b4415deaa44f0a
-class repr 64 5c721ab68b50cec6
+class repr 63 ddfa6fe67e31a46a
 class cache 5 8939a825104bb0bb
 class wire 1 009d78337a7add44
 step 06 material off
 class value 300 2f61f4af4a608d48
 class identity 31 6ed800afee44b4a2
-class repr 64 5c721ab68b50cec6
+class repr 63 ddfa6fe67e31a46a
 class cache 5 8939a825104bb0bb
 class wire 1 cc4516373fcb49f9
 step 07 insert Bidi (1 units) at 87 + add span 218..231 + delete 2 at 231 + material of the root
 class value 265 8bf36dff272c1dfa
 class identity 29 b03af3c745add53f
-class repr 44 3fa8a815e7f7ddd9
+class repr 43 6daebb4ce24f5d3b
 class wire 1 889ca4a1741b8262
 step 08 material of span 2
 class value 265 8bf36dff272c1dfa
 class identity 29 b03af3c745add53f
-class repr 44 3fa8a815e7f7ddd9
+class repr 43 6daebb4ce24f5d3b
 class wire 1 56e5fde1d1c01334
 step 09 insert HardBreak (1 units) at 0 + width 300.01563 + insert SpacedWord (6 units) at 232
 class value 265 140b159c7c67f167
 class identity 29 564e62ebf2101787
-class repr 44 216a8679a2ccc029
+class repr 43 5fc34ee214bb7298
 class wire 1 7a7e36267d5e6b3d

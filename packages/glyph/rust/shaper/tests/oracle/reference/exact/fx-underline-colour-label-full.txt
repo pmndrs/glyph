@@ -16,7 +16,7 @@ stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
 stage positioned value 25 d51b89c61a5cb64e
-stage positioned repr 17 3ddec720486957dd
+stage positioned repr 16 37a9df2f5b970abd
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -31,50 +31,50 @@ stage plan identity 7 b65a14036160df65
 step 01 recolour
 class value 265 05e735ba04800267
 class identity 29 12da22ea20f067fb
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 e203a62551c39c48
 step 02 recolour and width
 class value 265 80fbf942e5d52ccc
 class identity 29 22e11050c9216f33
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 25e01e0a9607d5f0
 step 03 thicker
 class value 265 f900e5d076a7b9b0
 class identity 29 8ad6a3d5ec8c9965
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 f211e5b0cad4ed6b
 step 04 double
 class value 265 62caf3656a28a2ca
 class identity 29 5c307be37e40a258
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 9466829ad9418d06
 step 05 add strikethrough
 class value 265 ef645fa8cd8894f1
 class identity 29 7841722420bf490f
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 1068b25efbb12518
 step 06 decoration off
 class value 253 2405ec2a7e3d6950
 class identity 29 7841722420bf490f
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 d5947ec456a1bfc7
 step 07 decoration on with an edit
 class value 265 68b97551c4c9b7eb
 class identity 29 126ea1aa35635cd5
-class repr 41 7eb6055dccc21aca
+class repr 40 a1248ffa2a0e0c28
 class wire 1 57f1a8f3068db15e
 step 08 material of the root + decoration of the root
 class value 265 544ef692041dbbce
 class identity 29 a9d9a4d94067e8d2
-class repr 41 7eb6055dccc21aca
+class repr 40 a1248ffa2a0e0c28
 class wire 1 f258d054543d096f
 step 09 flip case at 15 + add span 11..18 + outline of the root
 class value 265 6d112645d027ee06
 class identity 29 e38082776efd3f10
-class repr 41 515ac2bef3e66281
+class repr 40 e7447fe1f896f904
 class wire 1 2ede33927d49f906
 step 10 delete 1 at 18
 class value 265 99740142c18dd045
 class identity 29 844f668364f8fd1c
-class repr 41 676700a91ee0590d
+class repr 40 fad8b7a75a3fdcb1
 class wire 1 f98093f143842fc9

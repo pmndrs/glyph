@@ -281,7 +281,6 @@ impl PositionedGlyphArena {
                 layout_run_index: run_index,
                 placement_handle: None,
                 canonical_revision: run.canonical_revision,
-                identity: PlacementIdentity::StableSource,
                 segment_anchor: clusters.stable_ids[owner_cluster],
                 source_anchor: clusters.stable_ids[owner_cluster],
                 numeric_block_ordinal: block_index

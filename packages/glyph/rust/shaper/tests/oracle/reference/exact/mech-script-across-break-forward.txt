@@ -16,7 +16,7 @@ stage run_local repr 16 d00162c926a61170
 stage flow value 35 f7f5a6ee391dee82
 stage positioned identity 3 5d4060b0ccaafa26
 stage positioned value 13 db6950703ea219aa
-stage positioned repr 17 66adbcc74d57f7f4
+stage positioned repr 16 fa221337676ce8e3
 stage public value 13 f439455f1254edcf
 stage public identity 1 e4c904a53c6f08f5
 stage view identity 4 751dd6842107984e
@@ -29,25 +29,25 @@ stage gpu value 3 54999cde49b46156
 step 01 Cyrillic to Latin
 class value 230 9cd8e0c27fce2201
 class identity 22 dc5f929b8fc7d66d
-class repr 41 54cc9634d3e2b03f
+class repr 40 89f7f48be63cb37d
 class wire 1 eb2d1fbda1444636
 step 02 restore
 class value 230 ca094738c2908597
 class identity 22 04a422a787c524f0
-class repr 41 d1f2aacc5f4e88b1
+class repr 40 53360e9eeb1a7bf3
 class wire 1 0010ad2a4d899bed
 step 03 replace 1 at 0
 class value 230 6a951e6983363354
 class identity 22 60541a09ff934a89
-class repr 41 932959242241fef7
+class repr 40 3e217073de3558e7
 class wire 1 356cb2a4e6b3111e
 step 04 width 247.75
 class value 230 ba30c23b06a1fc0f
 class identity 22 60541a09ff934a89
-class repr 41 932959242241fef7
+class repr 40 3e217073de3558e7
 class wire 1 4c7073a829085822
 step 05 insert HardBreak (1 units) at 6 + delete 5 at 3 + insert SpacedWord (8 units) at 3
 class value 230 6ab81360a6a1ea43
 class identity 22 ea60037e4dc851f2
-class repr 41 0e142ce4420b809d
+class repr 40 2a94f6ca60cd5333
 class wire 1 5339db2e7fea4f29

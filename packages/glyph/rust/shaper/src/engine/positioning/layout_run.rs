@@ -37,7 +37,6 @@ impl ActiveFallbackPlacement {
             }
             && self.direction == next.direction
             && self.placement_cluster.segment_anchor == next.placement_cluster.segment_anchor
-            && self.placement_cluster.dense == next.placement_cluster.dense
             && self.placement_cluster.numeric_block_ordinal
                 == next.placement_cluster.numeric_block_ordinal
             && self.occurrence.translation_inline.to_bits()
@@ -140,7 +139,7 @@ impl PositionedGlyphArena {
                         cluster + 1,
                         clusters,
                         placement_cluster,
-                        (true, direction),
+                        direction,
                         state.cursor,
                         state.baseline,
                     )?;
@@ -193,7 +192,7 @@ impl PositionedGlyphArena {
                     segment_end,
                     clusters,
                     placement_cluster,
-                    (true, direction),
+                    direction,
                     state.cursor,
                     state.baseline,
                 )?;
@@ -231,7 +230,7 @@ impl PositionedGlyphArena {
         overlap_end: usize,
         clusters: &ClusterArena,
         placement_cluster: PlacementCluster,
-        (allow_dense_identity, direction): (bool, u8),
+        direction: u8,
         cursor: f64,
         baseline: f64,
     ) -> Result<PlacementOccurrence, EngineError> {
@@ -262,11 +261,6 @@ impl PositionedGlyphArena {
                 .map_err(|_| EngineError::ResultTooLarge)?,
             placement_handle: None,
             canonical_revision: layout_run.canonical_revision,
-            identity: if allow_dense_identity && placement_cluster.dense {
-                PlacementIdentity::Dense
-            } else {
-                PlacementIdentity::StableSource
-            },
             segment_anchor: placement_cluster.segment_anchor,
             source_anchor: clusters.stable_ids[overlap_start],
             numeric_block_ordinal: placement_cluster.numeric_block_ordinal,

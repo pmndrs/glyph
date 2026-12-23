@@ -10,7 +10,7 @@ stage style value 26 6162228261c3295c
 stage shaping_run value 5 fae5fcf223369d8a
 stage inline value 81 e0d6e787ab0bd06c
 stage inline identity 5 50643ff7dc7e9f95
-stage inline repr 21 b6ccf12bee19b092
+stage inline repr 20 5648a6c8aa940c00
 stage public value 13 656e393da6a92bb6
 stage public identity 1 e4c904a53c6f08f5
 stage view identity 4 3e38aa7f774b2937
@@ -23,15 +23,15 @@ stage gpu value 3 a820b27048d1394c
 step 01 insert HardBreak (1 units) at 0
 class value 230 d728631097d02cb0
 class identity 22 2d66d85eb88cd139
-class repr 41 c92bbf077b1cc71e
+class repr 40 c40d5ff51e8bc0c9
 class wire 1 cbf4b028f36f55f0
 step 02 width 260.01563
 class value 230 2c23534b3b8f7aad
 class identity 22 2d66d85eb88cd139
-class repr 41 c92bbf077b1cc71e
+class repr 40 c40d5ff51e8bc0c9
 class wire 1 473a8c5e5db6b030
 step 03 insert HardBreak (1 units) at 4
 class value 230 53e656479622d1b0
 class identity 22 75a84e663a6c591d
-class repr 41 08d14b35aa709959
+class repr 40 6054d7f2991090e4
 class wire 1 c8ebd7c1a54921c4

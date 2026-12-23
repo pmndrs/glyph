@@ -8,12 +8,6 @@ use super::{
     shaping_state::ShapingRun,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum PlacementIdentity {
-    StableSource,
-    Dense,
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum GlyphSource {
@@ -35,7 +29,6 @@ pub(crate) struct PlacementSegment {
     pub layout_run_index: u32,
     pub placement_handle: Option<PlacementHandle>,
     pub canonical_revision: Option<RunCanonicalRevision>,
-    pub identity: PlacementIdentity,
     pub segment_anchor: u32,
     pub source_anchor: u32,
     pub numeric_block_ordinal: u32,
@@ -172,7 +165,6 @@ impl RetainedRunCorrespondence<'_> {
             || block_end < end
             || numeric.segment_anchor != segment.segment_anchor
             || numeric.numeric_block_ordinal != segment.numeric_block_ordinal
-            || numeric.dense != (segment.identity == PlacementIdentity::Dense)
         {
             #[cfg(test)]
             {
@@ -201,8 +193,6 @@ impl RetainedRunCorrespondence<'_> {
                         );
                 let identity = numeric.segment_anchor != old_numeric.segment_anchor
                     || numeric.segment_anchor != segment.segment_anchor
-                    || numeric.dense != old_numeric.dense
-                    || numeric.dense != (segment.identity == PlacementIdentity::Dense)
                     || numeric.numeric_block_ordinal != segment.numeric_block_ordinal;
                 let prefix = numeric.block_local_prefix != old_numeric.block_local_prefix;
                 let anchor = numeric.block_anchor_inline != old_numeric.block_anchor_inline
@@ -929,7 +919,6 @@ fn same_segment_key(left: PlacementSegment, right: PlacementSegment) -> bool {
         && left.layout_run_owner == right.layout_run_owner
         && left.layout_run_index == right.layout_run_index
         && left.canonical_revision == right.canonical_revision
-        && left.identity == right.identity
         && left.segment_anchor == right.segment_anchor
         && left.numeric_block_ordinal == right.numeric_block_ordinal
         && left.glyph_source == right.glyph_source
@@ -998,7 +987,6 @@ mod tests {
             layout_run_index: 0,
             placement_handle: None,
             canonical_revision: None,
-            identity: PlacementIdentity::StableSource,
             segment_anchor: 1,
             source_anchor: cluster + 1,
             numeric_block_ordinal: 0,

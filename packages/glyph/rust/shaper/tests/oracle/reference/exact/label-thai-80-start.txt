@@ -16,7 +16,7 @@ stage run_local repr 16 97a6c8fb3250404d
 stage flow value 35 e7e498dea7db89e2
 stage positioned identity 3 ea7314b436dadacb
 stage positioned value 13 8a0f13b19b27094f
-stage positioned repr 17 b04dde344b579825
+stage positioned repr 16 6f8ca6ffa90fba88
 stage public value 13 40434ff10c36b4a8
 stage public identity 1 68d4ee1cd07642cc
 stage view identity 4 2aa6f5d399954e72
@@ -29,15 +29,15 @@ stage gpu value 3 ace69c0844d616c6
 step 01 direction 2
 class value 230 894eb5bf7f8169e0
 class identity 22 a708ec8bb3ea8ff6
-class repr 44 c5d55bac016392bb
+class repr 43 16460ccc3442edb5
 class wire 1 5d326666886b41c1
 step 02 insert SpacedWord (192 units) at 43 + insert SpacedWord (11 units) at 0 + width 267 + delete 1 at 179
 class value 230 bea504ff7d5361c3
 class identity 22 6bdbd8e01e8469de
-class repr 44 4af2e554483dbec6
+class repr 43 8a143b55d43af4a0
 class wire 1 d68213acca3c8afa
 step 03 insert Word (4 units) at 141 + insert HardBreak (1 units) at 142
 class value 230 f19bd9f58a951ddc
 class identity 22 d89555d2c9b8c48e
-class repr 44 b44d8b3f7ceb13ec
+class repr 43 8c4e65a17788f78e
 class wire 1 aa23b536b4dda347

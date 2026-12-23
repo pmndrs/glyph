@@ -15,7 +15,7 @@ use super::{
         CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
         LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
-        prepare_run_revision_index,
+        prepare_run_revision_index, sparse_break_count,
     },
     codec_gather::LayoutGlyph,
     flow_composition::{
@@ -32,8 +32,7 @@ use super::{
     },
     placement_slot_arena::PlacementHandle,
     placement_state::{
-        GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementSegment, PlacementState,
-        SegmentTranslation,
+        GlyphSource, LayoutRunOwner, PlacementSegment, PlacementState, SegmentTranslation,
     },
     positioning::{
         PositionedSemanticGlyph, ProjectedRowOwner, ProjectedSourceRow, SourceLineFacts,
@@ -800,14 +799,8 @@ impl InlineLeaf {
         self.placement.clear();
         self.placement.prepare_run_resolution(&[run], &[])?;
         let line_start = self.placement.begin_line();
-        let dense_words = self.clusters.len() == LAYOUT_CHUNK
-            && self
-                .clusters
-                .iter()
-                .filter(|cluster| cluster.flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
-                .count()
-                .saturating_mul(2)
-                >= self.clusters.len();
+        let dense_words =
+            sparse_break_count(self.clusters.iter().map(|cluster| cluster.flags)).is_none();
         let mut hanging_start = self.clusters.len();
         if fragment.line.hung_advance != 0.0 {
             let mut units = 0_i64;
@@ -885,11 +878,6 @@ impl InlineLeaf {
                     layout_run_index: 0,
                     placement_handle: None,
                     canonical_revision: run.canonical_revision,
-                    identity: if dense_words {
-                        PlacementIdentity::Dense
-                    } else {
-                        PlacementIdentity::StableSource
-                    },
                     segment_anchor,
                     source_anchor: self.clusters[start].stable_text_id,
                     numeric_block_ordinal: block_index

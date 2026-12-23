@@ -19,7 +19,7 @@ stage boundary value 28 6ca64c137f9624e1
 stage boundary identity 1 074134b1ae9cb3b7
 stage positioned identity 4 fc3f2d7248968172
 stage positioned value 20 94e11869c737e02a
-stage positioned repr 37 5b4835c13db4e89a
+stage positioned repr 36 b03302434545ac91
 stage public value 13 a9265ea95aa30193
 stage public identity 1 b895d1afb0a00671
 stage view identity 4 de378f04c6d8d977
@@ -32,7 +32,7 @@ stage gpu value 3 00a36b6cf90ea5a4
 step 01 insert Mark (1 units) at 221
 class value 265 567e8bcadf766365
 class identity 24 110e72e5aa5d2aa2
-class repr 64 347943d8edd4b557
+class repr 63 3537c0faf77e684a
 class cache 5 e525eb98a22fc52d
 class wire 1 6ed8ce4d61b2a814
 step 02 add span 197..224 + delete 251 at 0

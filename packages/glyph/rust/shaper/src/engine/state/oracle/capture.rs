@@ -11,7 +11,7 @@ use crate::engine::{
     cluster_state::{BoundaryRunRole, ClusterArena, LayoutRun, LayoutRunSourceKind},
     flow_composition::{FlowFragment, FlowLayoutArena, FlowLine},
     inline_leaf::InlineLeaf,
-    placement_state::{GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementSegment},
+    placement_state::{GlyphSource, LayoutRunOwner, PlacementSegment},
     positioning::{DecorationRecord, PositionedGlyphArena, PositionedSemanticGlyph, SemanticGlyph},
     render_plan::SESSION_PLACEMENT_BUFFER_ID,
     run_local::{NumericBlock, RunLocalArena, RunLocalGlyph},
@@ -836,13 +836,6 @@ fn placement(capture: &mut Capture, prefix: &str, segments: &[PlacementSegment])
             }),
         ),
         ("layout_run_index", column(segments, |s| s.layout_run_index)),
-        (
-            "identity",
-            column(segments, |s| match s.identity {
-                PlacementIdentity::StableSource => 0,
-                PlacementIdentity::Dense => 1,
-            }),
-        ),
         (
             "numeric_block_ordinal",
             column(segments, |s| s.numeric_block_ordinal),

@@ -18,7 +18,7 @@ stage boundary value 28 e602cf9b9f121526
 stage boundary identity 1 0b8574a902a448ef
 stage positioned identity 4 e802147aec808c4a
 stage positioned value 20 2f2d45f7e71256d1
-stage positioned repr 37 19db7119fbc21768
+stage positioned repr 36 5753269edd459684
 stage public value 13 0349aa9ef1038091
 stage public identity 1 2293c033b3923480
 stage view identity 4 c2e6557ee105af5e
@@ -31,15 +31,15 @@ stage gpu value 3 3eb0f6bdd3c160d6
 step 01 width 87 + align 2 + width 54 + max lines 0
 class value 230 ca0d96ccdc3a0c6f
 class identity 22 ae4f9157d6fc0a40
-class repr 41 066d57f7ecc764dd
+class repr 40 a390d97fa619f4ba
 class wire 1 9df6530fdc8bf287
 step 02 add span 8..12 + insert HardBreak (235 units) at 13
 class value 242 ae4e3926f26827ef
 class identity 22 9a2cd48cc21ce75e
-class repr 44 f091cd41f842c826
+class repr 43 f2dd04aaf4d4c32b
 class wire 1 607693940b548b06
 step 03 replace 4 at 267
 class value 242 e9bbd4ee8600c2a7
 class identity 22 8fac99b7a813d408
-class repr 44 0fcd8d96bc2a6580
+class repr 43 89f0aae818e76137
 class wire 1 7e44ecbcdc06c3c4
