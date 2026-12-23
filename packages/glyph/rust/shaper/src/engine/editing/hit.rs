@@ -143,9 +143,6 @@ impl<S: LayoutSource> Editing<S> {
         let x = x.clamp(box_left.min(box_right), box_right.max(box_left));
         let mut nearest = (0, f64::INFINITY);
         for edge in 0..=count {
-            if !line_box.edge_is_stop(edge) {
-                continue;
-            }
             let distance = (x - line_box.edge_x(edge)).abs();
             if distance < nearest.1 {
                 nearest = (edge, distance);
