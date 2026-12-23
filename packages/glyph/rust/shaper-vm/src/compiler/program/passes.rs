@@ -27,7 +27,6 @@ pub struct Passes {
 struct Pass {
     op: u32,
     starts: u32,
-    needs: u32,
     says: u32,
     group: u32,
     bits: u32,
@@ -138,18 +137,8 @@ impl Passes {
             let gone = bits(&[(starts.contains(&DELETED), STARTS_GONE)]);
             (low.add(&Set::of(glyphs)), gone)
         };
-        // One more than the set of glyphs of which it needs one besides, or zero.
-        let need = |low: &mut Lowering, needs: Option<&BTreeSet<u16>>| {
-            let Some(needs) = needs else {
-                return (0, 0);
-            };
-            let glyphs = needs.iter().copied().filter(|glyph| *glyph < self.glyphs);
-            let gone = bits(&[(needs.contains(&DELETED), NEEDS_GONE)]);
-            (low.add(&Set::of(glyphs)) + 1, gone)
-        };
         for (group, pass) in self.rewriting() {
             let (starts, gone) = start(low, &pass.starts);
-            let (needs, needs_gone) = need(low, pass.completes());
             match &pass.rewrite {
                 Rewrite::Each(map) => {
                     ops.all([SINGLE as u32, marks]);
@@ -160,9 +149,7 @@ impl Passes {
             all.rewriting.push(Pass {
                 op: first + all.rewriting.len() as u32,
                 starts,
-                needs,
                 says: gone
-                    | needs_gone
                     | bits(&[
                         (pass.along[0], ACROSS),
                         (pass.along[1], DOWN),
@@ -175,7 +162,6 @@ impl Passes {
         }
         for pass in self.placing() {
             let (starts, gone) = start(low, &pass.starts);
-            let (needs, needs_gone) = need(low, pass.completes());
             let says = MARKS_ALL | bits(&[(pass.crosses, CROSSES)]);
             match &pass.kerning {
                 aat::Kerning::Pairs(pairs) => {
@@ -187,9 +173,7 @@ impl Passes {
             all.placing.push(Pass {
                 op: first + (all.rewriting.len() + all.placing.len()) as u32,
                 starts,
-                needs,
                 says: gone
-                    | needs_gone
                     | bits(&[
                         (pass.horizontal, ACROSS),
                         (!pass.horizontal, DOWN),
@@ -375,7 +359,7 @@ impl Passes {
         for passes in [&lowered.rewriting, &lowered.placing] {
             out.num(passes.len() as u32);
             for pass in passes {
-                out.all([pass.op, pass.starts, pass.needs]);
+                out.all([pass.op, pass.starts]);
                 out.all([pass.says, pass.group, pass.bits]);
             }
         }

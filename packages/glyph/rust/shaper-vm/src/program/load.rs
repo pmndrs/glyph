@@ -897,14 +897,12 @@ impl Program {
         for is_placing in [false, true] {
             let mut list = Vec::new();
             for _ in 0..r.count() {
-                let [op, starts, needs, says, group, bits] = [0; 6].map(|_| r.num());
+                let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
                 let is = |bit: u32| says & bit != 0;
                 list.push(Pass {
                     op: op as usize,
                     starts,
                     starts_gone: is(STARTS_GONE),
-                    needs: needs.checked_sub(1),
-                    needs_gone: is(NEEDS_GONE),
                     along: [is(ACROSS), is(DOWN)],
                     turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
                     group: group as usize,
@@ -915,7 +913,7 @@ impl Program {
                 } else {
                     self.changes(op)
                 };
-                if !is_right || starts.max(needs.saturating_sub(1)) as usize >= sets {
+                if !is_right || starts as usize >= sets {
                     return None;
                 }
             }

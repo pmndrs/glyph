@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 /// Glyphs a rule can match, the first included.
 pub const LONGEST: usize = 64;
@@ -130,8 +130,6 @@ pub const DOWN: u32 = 4;
 /// It reads text that runs forward from its end, and text that runs backward.
 pub const TURNED_FORWARD: u32 = 8;
 pub const TURNED_BACKWARD: u32 = 16;
-/// A deleted glyph is among those it needs besides one that starts it.
-pub const NEEDS_GONE: u32 = 32;
 
 /// Remembers the place in a ring of eight, which starts out full of the first place.
 pub const NOTE: u32 = 15;

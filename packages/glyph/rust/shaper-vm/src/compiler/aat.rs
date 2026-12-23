@@ -123,8 +123,6 @@ pub struct Machine {
     pub points: Vec<Points>,
     /// Glyphs by sum.
     pub sums: Vec<u16>,
-    /// Glyphs at which alone it does anything, if they can be told.
-    pub completes: Option<BTreeSet<u16>>,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
 }
@@ -162,15 +160,6 @@ pub struct Substitution {
     pub starts: BTreeSet<u16>,
 }
 
-impl Substitution {
-    pub fn completes(&self) -> Option<&BTreeSet<u16>> {
-        match &self.rewrite {
-            Rewrite::Machine(machine, _) => machine.completes.as_ref(),
-            Rewrite::Each(_) => None,
-        }
-    }
-}
-
 /// What a request for a feature setting does to a chain's flags.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Switch {
@@ -206,15 +195,6 @@ pub struct Placement {
     pub backward: [bool; 2],
     pub kerning: Kerning,
     pub starts: BTreeSet<u16>,
-}
-
-impl Placement {
-    pub fn completes(&self) -> Option<&BTreeSet<u16>> {
-        match &self.kerning {
-            Kerning::Machine(machine) => machine.completes.as_ref(),
-            Kerning::Pairs(_) => None,
-        }
-    }
 }
 
 // How entries of any extended state table say that they mark a place and that they stay.
@@ -413,7 +393,6 @@ where
     for glyph in &starts {
         class_of.entry(*glyph).or_insert(OUTSIDE);
     }
-    let completes = completers::<T, L>(table, glyphs);
     // A glyph can have the class of the end, whose actions then differ.
     let kinds = class_of
         .iter()
@@ -477,43 +456,7 @@ where
         cells.push(row);
     }
     let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
-    Ok(Machine {
-        completes,
-        ..merge(class_of, &starts, cells)
-    })
-}
-
-/// Glyphs at which a machine acts in some state, as the reference collects them: not where it can
-/// act at the end of the text or at glyphs without a class, nor for tables of very many classes.
-fn completers<T, L: Lower<T>>(table: &ExtendedStateTable<T>, glyphs: u32) -> Option<BTreeSet<u16>>
-where
-    T: FixedSize + bytemuck::AnyBitPattern,
-{
-    if !(4..=512).contains(&table.n_classes) {
-        return None;
-    }
-    let mut classes = BTreeSet::new();
-    let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
-    while let Some(state) = to_do.pop() {
-        for class in 0..table.n_classes as u16 {
-            let entry = table.entry(state, class).ok()?;
-            if L::acts(&entry) {
-                if class <= OUTSIDE {
-                    return None;
-                }
-                classes.insert(class);
-            }
-            if seen.insert(entry.new_state) {
-                to_do.push(entry.new_state);
-            }
-        }
-    }
-    let acts = |class: u16| classes.contains(&class);
-    let mut completes = listed::<u16>(&table.class_table.lookup, glyphs, acts);
-    if acts(GONE) {
-        completes.insert(DELETED);
-    }
-    Some(completes)
+    Ok(merge(class_of, &starts, cells))
 }
 
 /// Joins states that nothing tells apart, then columns.

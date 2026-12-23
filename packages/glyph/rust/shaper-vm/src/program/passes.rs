@@ -18,9 +18,6 @@ pub(super) struct Pass {
     /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
     pub starts: u32,
     pub starts_gone: bool,
-    /// The same of glyphs it needs besides, if it does.
-    pub needs: Option<u32>,
-    pub needs_gone: bool,
     /// Whether it is for lines across and down.
     pub along: [bool; 2],
     /// Whether it reads the run from its end, by whether the text runs backward.
@@ -194,12 +191,8 @@ impl Seen {
         if self.is_short {
             self.look(program, glyphs);
         }
-        let has = |set: u32, with_gone: bool| {
-            let mut words = self.classes.iter().zip(program.row(set));
-            self.gone && with_gone || words.any(|(seen, set)| seen & set != 0)
-        };
-        has(pass.starts, pass.starts_gone)
-            && pass.needs.is_none_or(|needs| has(needs, pass.needs_gone))
+        let mut words = self.classes.iter().zip(program.row(pass.starts));
+        self.gone && pass.starts_gone || words.any(|(seen, set)| seen & set != 0)
     }
 }
 
