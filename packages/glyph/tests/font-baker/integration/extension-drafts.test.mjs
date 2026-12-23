@@ -8,16 +8,19 @@ import draft04Schema from 'ajv/lib/refs/json-schema-draft-04.json' with { type: 
 const extensionRoot = new URL('../../../../../.agents/docs/planning/extensions/', import.meta.url);
 let validateDistanceField;
 let validateSlug;
+let validateBitmap;
 
 before(async () => {
-  const [distanceField, slug, resourceSource, texturePages, textureResourceSchema, binaryResource] = await Promise.all([
-    readSchema('PMNDRS_font_distance_field/schema/glTF.PMNDRS_font_distance_field.schema.json'),
-    readSchema('PMNDRS_font_slug/schema/glTF.PMNDRS_font_slug.schema.json'),
-    readSchema('schema/resourceSource.PMNDRS_font.schema.json'),
-    readSchema('schema/texturePages.PMNDRS_font.schema.json'),
-    readSchema('schema/textureResource.PMNDRS_font.schema.json'),
-    readSchema('schema/binaryResource.PMNDRS_font.schema.json'),
-  ]);
+  const [distanceField, slug, bitmap, resourceSource, texturePages, textureResourceSchema, binaryResource] =
+    await Promise.all([
+      readSchema('PMNDRS_font_distance_field/schema/glTF.PMNDRS_font_distance_field.schema.json'),
+      readSchema('PMNDRS_font_slug/schema/glTF.PMNDRS_font_slug.schema.json'),
+      readSchema('PMNDRS_font_bitmap/schema/glTF.PMNDRS_font_bitmap.schema.json'),
+      readSchema('schema/resourceSource.PMNDRS_font.schema.json'),
+      readSchema('schema/texturePages.PMNDRS_font.schema.json'),
+      readSchema('schema/textureResource.PMNDRS_font.schema.json'),
+      readSchema('schema/binaryResource.PMNDRS_font.schema.json'),
+    ]);
   const ajv = new Ajv({ allErrors: true, schemaId: 'auto' });
   ajv.addMetaSchema(draft04Schema);
   ajv.addSchema({ id: 'glTFProperty.schema.json', type: 'object' });
@@ -31,6 +34,77 @@ before(async () => {
   }
   validateDistanceField = ajv.compile(distanceField);
   validateSlug = ajv.compile(slug);
+  validateBitmap = ajv.compile(bitmap);
+});
+
+const storageSchemas = [
+  {
+    name: 'MTSDF',
+    validator: () => validateDistanceField,
+    specimen: distanceFieldSpecimen,
+    encoding: 'rows-up',
+    variant: (raster) => raster.pages[0].variants[0],
+  },
+  {
+    name: 'Slug',
+    validator: () => validateSlug,
+    specimen: slugSpecimen,
+    encoding: 'delta-split',
+    variant: (raster) => raster.pages[0].curve.variants[0],
+  },
+  {
+    name: 'Bitmap',
+    validator: () => validateBitmap,
+    specimen: bitmapSpecimen,
+    encoding: 'split',
+    variant: (raster) => raster.strikes[0].pages[0].variants[0],
+  },
+];
+
+for (const { name, validator, specimen, encoding, variant } of storageSchemas) {
+  test(`the ${name} schema requires both storage fields and admits only the three written pairs`, () => {
+    const validate = validator();
+    const plain = specimen();
+    const [deflate, zstd] = ['deflate', 'zstd'].map((compression) => {
+      const compressed = { ...specimen(), payloadEncoding: encoding, compression };
+      delete variant(compressed).container;
+      return compressed;
+    });
+    for (const written of [plain, deflate, zstd]) {
+      assertValid(validate, written);
+      assertRequiredFields(validate, written, ['payloadEncoding', 'compression']);
+      assertInvalid(validate, { ...written, payloadEncoding: 'rle' });
+      assertInvalid(validate, { ...written, compression: 'brotli' });
+      const changed = structuredClone(written);
+      if (written === plain) delete variant(changed).container;
+      else variant(changed).container = 'ktx2';
+      assertInvalid(validate, changed);
+    }
+    assertInvalid(validate, { ...plain, payloadEncoding: encoding });
+    for (const compressed of [deflate, zstd]) {
+      assertInvalid(validate, { ...plain, compression: compressed.compression });
+      assertInvalid(validate, { ...compressed, compression: 'none' });
+      assertInvalid(validate, { ...compressed, payloadEncoding: 'ktx2' });
+    }
+  });
+}
+
+test('keeps every packaged raster schema byte-identical to its canonical source', async () => {
+  const packaged = new URL('../../../src/bakers/schemas/', import.meta.url);
+  for (const path of [
+    ...['distance_field', 'slug', 'bitmap'].map(
+      (name) => `PMNDRS_font_${name}/schema/glTF.PMNDRS_font_${name}.schema.json`,
+    ),
+    ...['binaryResource', 'resourceSource', 'texturePages', 'textureResource'].map(
+      (name) => `schema/${name}.PMNDRS_font.schema.json`,
+    ),
+  ]) {
+    assert.deepEqual(
+      await readFile(new URL(path.split('/').at(-1), packaged)),
+      await readFile(new URL(path, extensionRoot)),
+      path,
+    );
+  }
 });
 
 test('compiles and accepts the canonical MTSDF V0 extension shape', () => {
@@ -107,6 +181,8 @@ function distanceFieldSpecimen() {
     rasterKey: '1'.repeat(32),
     fingerprint: '2'.repeat(32),
     encoding: 'mtsdf',
+    payloadEncoding: 'ktx2',
+    compression: 'none',
     emSize: 48,
     pixelRange: 4,
     planeUnitsPerEm: 2048,
@@ -121,6 +197,8 @@ function slugSpecimen() {
     version: 0,
     rasterKey: '3'.repeat(32),
     fingerprint: '2'.repeat(32),
+    payloadEncoding: 'ktx2',
+    compression: 'none',
     planeUnitsPerEm: 2048,
     recordBufferView: 0,
     recordStride: 40,
@@ -135,6 +213,26 @@ function slugSpecimen() {
         referenceWidth: 8,
         referenceHeight: 8,
         referenceResource: { source: { type: 'bufferView', bufferView: 3 } },
+      },
+    ],
+  };
+}
+
+function bitmapSpecimen() {
+  return {
+    version: 0,
+    rasterKey: '4'.repeat(32),
+    fingerprint: '2'.repeat(32),
+    payloadEncoding: 'ktx2',
+    compression: 'none',
+    strikes: [
+      {
+        ppemX: 16,
+        ppemY: 16,
+        planeUnitsPerEm: 16,
+        recordBufferView: 0,
+        recordStride: 20,
+        pages: [textureResource('r8unorm')],
       },
     ],
   };

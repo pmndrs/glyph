@@ -471,7 +471,6 @@ pub(super) fn append_boundary_run_local(
             .map_err(run_local_build_error);
     }
 
-    let fallback_cluster = source_cluster.min(clusters.starts.len().saturating_sub(1));
     let mut glyph = start;
     while glyph < end {
         let shaped_cluster = *arena
@@ -479,8 +478,7 @@ pub(super) fn append_boundary_run_local(
             .clusters
             .get(glyph)
             .ok_or(EngineError::InvalidRequest)?;
-        let cluster = super::boundary_source::grapheme_at(clusters, shaped_cluster)
-            .unwrap_or(fallback_cluster);
+        let cluster = clusters.index_at[shaped_cluster as usize] as usize;
         let style = boundary_cluster_style(styles, clusters, cluster)?;
         writer.begin_cluster().map_err(run_local_build_error)?;
         loop {
@@ -494,10 +492,7 @@ pub(super) fn append_boundary_run_local(
                 extents_for,
             )?;
             glyph += 1;
-            if glyph == end
-                || super::boundary_source::grapheme_at(clusters, arena.shape.clusters[glyph])
-                    != Some(cluster)
-            {
+            if glyph == end || arena.shape.clusters.get(glyph).copied() != Some(shaped_cluster) {
                 break;
             }
         }

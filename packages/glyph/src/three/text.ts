@@ -429,10 +429,11 @@ export class ThreeRootHost {
   /** A Scene named by `attach()` before any traversal discovered it. */
   #attachedScene: THREE.Scene | undefined;
   /**
-   * How many `renderer.render` calls are inside one another on this root's Scene; above zero is a nested pass.
+   * How many `renderer.render` calls are inside one another on each counted Scene; any at all makes a traversal a nested
+   * pass, and a Scene no longer counted takes its own with it.
    * A render is a synchronous call, so the count is only meaningful until the code that began it returns.
    */
-  #renderDepth = 0;
+  readonly #renderDepths = new Map<THREE.Scene, number>();
   #renderDepthExpires = false;
   /**
    * Runs once the call stack that began a render has unwound, when no render can still be in progress. Three
@@ -440,9 +441,10 @@ export class ThreeRootHost {
    */
   readonly #expireRenderDepth = (): void => {
     this.#renderDepthExpires = false;
-    this.#renderDepth = 0;
+    this.#renderDepths.clear();
   };
-  #restoreSceneHooks: (() => void) | undefined;
+  /** The Scenes whose renders are counted, each with what puts its hooks back. */
+  readonly #countedScenes = new Map<THREE.Scene, () => void>();
   /** The private objects wait for a traversal to return before they move to the bound Scene or leave the old one. */
   #placementPending = false;
   /** A layout callback ran since the last point at which every matrix of the Scene was still to be computed. */
@@ -617,9 +619,8 @@ export class ThreeRootHost {
       threeRootHosts.delete(this);
       this.#renderObject.removeEventListener('removed', this.#onTreeChange);
       this.#untrackAll();
-      this.#restoreSceneHooks?.();
-      this.#restoreSceneHooks = undefined;
       this.#scene = undefined;
+      this.#countRenders();
       this.#placeSceneObjects();
     }
   }
@@ -656,11 +657,6 @@ export class ThreeRootHost {
   /** @internal Acquire one mounted immutable Font from this handle's loaded FontFace cache. */
   acquireFont<const Selection extends FontFaceSelection>(selection: Selection): Font<FontFaceRasterOf<Selection>> {
     return this.#fonts.acquire(selection);
-  }
-
-  /** @internal Borrow the store-owned immutable source for a React render snapshot. */
-  fontSource<const Selection extends FontFaceSelection>(selection: Selection): Font<FontFaceRasterOf<Selection>> {
-    return this.#fonts.peek(selection);
   }
 
   /** @internal Read readiness for React without observing or creating a Promise. */
@@ -723,9 +719,8 @@ export class ThreeRootHost {
     if (this.#texts.size !== 0 || this.#binding === undefined) return;
     // Keep the root publisher alive until its queued Rust removals can settle.
     // The empty adapter is reusable; root teardown remains its terminal owner.
-    this.#restoreSceneHooks?.();
-    this.#restoreSceneHooks = undefined;
     this.#scene = undefined;
+    this.#countRenders();
     // An application may be disposing its scene from inside its own `traverse()`, which nothing here can see.
     this.#placeSceneObjects(true);
   }
@@ -1090,6 +1085,7 @@ export class ThreeRootHost {
     if (this.#disposed || (this.#resynchronizing && !sceneTraversal)) return;
     // Left behind in a Scene this root no longer draws into, the publication object waits to leave and publishes nothing.
     if (sceneTraversal && !this.#placedInScene()) return;
+    if (sceneTraversal && (this.#countedScenes.size > 1 || this.#scene!.parent !== null)) this.#countRenders();
     const texts = this.#renderMembers();
     if (this.#reconcileDirty) {
       try {
@@ -1104,7 +1100,7 @@ export class ThreeRootHost {
       }
     }
     // A nested shadow or pass render only needs current transforms; the frame was published by the outer one.
-    if (sceneTraversal && this.#renderDepth > 0) {
+    if (sceneTraversal && (this.#resynchronizing || this.#renderDepths.size !== 0)) {
       try {
         this.#flushTransforms(worldMatricesCurrent, texts);
       } catch (error) {
@@ -1142,12 +1138,12 @@ export class ThreeRootHost {
     this.#renderFailures.defer(error);
   }
 
-  #throwRenderFailures(scene: THREE.Scene): void {
+  #throwRenderFailures(): void {
     try {
       this.#renderFailures.throwFound();
     } catch (error) {
-      if (!frameworkScenes.has(scene)) throw error;
-      reportUncaught(error);
+      for (const scene of this.#countedScenes.keys()) if (frameworkScenes.has(scene)) return reportUncaught(error);
+      throw error;
     }
   }
 
@@ -1194,11 +1190,9 @@ export class ThreeRootHost {
     if (scene === this.#scene && (scene === undefined || this.#renderObject.parent === scene)) return false;
     // Moving the private publication and preparation objects is not a member change.
     const membersDirty = this.#membersDirty;
-    this.#restoreSceneHooks?.();
-    this.#restoreSceneHooks = undefined;
     this.#scene = scene;
     this.#placeSceneObjects();
-    if (scene !== undefined) this.#restoreSceneHooks = this.#countRenders(scene);
+    this.#countRenders();
     this.#membersDirty = membersDirty;
     return scene !== undefined;
   }
@@ -1206,22 +1200,21 @@ export class ThreeRootHost {
   /**
    * Puts the publication and preparation objects under the bound Scene. Both are appended, which never moves a child a
    * traversal has yet to visit. Removing them shortens the list a traversal may be iterating, so during one they stay
-   * where they are, inert because they are no longer under the bound Scene, and leave once it has returned. Pass
-   * `traversing` when a traversal of the application's own may be running.
+   * where they are, hidden and inert, and leave once it has returned. Pass `traversing` when a traversal of the
+   * application's own may be running.
    */
   #placeSceneObjects(traversing = false): void {
     const scene = this.#scene ?? null;
     let deferred = false;
     for (const object of [this.#renderObject, this.#prepareObject]) {
-      if (object.parent === scene) continue;
-      if (object.parent !== null) {
-        if (traversing || traversedTrees.includes(topmostAncestor(object))) {
-          deferred = true;
-          continue;
-        }
+      const displaced = object.parent !== null && object.parent !== scene;
+      const waits = displaced && (traversing || traversedTrees.includes(topmostAncestor(object)));
+      object.visible = !waits;
+      if (waits) deferred = true;
+      else if (object.parent !== scene) {
         object.removeFromParent();
+        scene?.add(object);
       }
-      scene?.add(object);
     }
     if (!deferred || this.#placementPending) {
       this.#placementPending = deferred;
@@ -1265,6 +1258,28 @@ export class ThreeRootHost {
   }
 
   /**
+   * Counts the renders of the bound Scene and of every Scene it is nested in, as an R3F portal's is: Three calls the hooks
+   * of the Scene it renders, and none of those below it.
+   */
+  #countRenders(): void {
+    const scenes = new Set<THREE.Scene>();
+    for (
+      let scene = this.#scene;
+      scene !== undefined;
+      scene = scene.parent === null ? undefined : nearestScene(scene.parent)
+    )
+      scenes.add(scene);
+    for (const [scene, restoreHooks] of this.#countedScenes) {
+      if (scenes.has(scene)) continue;
+      this.#countedScenes.delete(scene);
+      restoreHooks();
+    }
+    for (const scene of scenes) {
+      if (!this.#countedScenes.has(scene)) this.#countedScenes.set(scene, this.#countRendersOf(scene));
+    }
+  }
+
+  /**
    * Counts the renders in progress on a Scene. A renderer traverses the Scene before `onBeforeRender` and runs
    * shadow and pass renders between it and `onAfterRender`, so a traversal seen at depth above zero belongs to
    * a nested render: it synchronizes transforms and neither prepares nor publishes. The outermost
@@ -1283,45 +1298,43 @@ export class ThreeRootHost {
    * allocate it. That includes draws outside this root, such as a `split()` copy, which no root's draws would
    * otherwise name.
    */
-  #countRenders(scene: THREE.Scene): () => void {
-    const before = scene.onBeforeRender;
-    const after = scene.onAfterRender;
-    const host = this;
-    const counted = {
-      onBeforeRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
-        const [renderer, compiled] = parameters;
-        if (compiling(renderer)) {
-          compiled.traverse((object) => trackDrawRenderer(object, renderer));
-        } else {
-          host.#renderDepth += 1;
-          if (!host.#renderDepthExpires) {
-            host.#renderDepthExpires = true;
-            queueMicrotask(host.#expireRenderDepth);
-          }
-        }
-        before.apply(this, parameters);
-      },
-      onAfterRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onAfterRender']>): void {
-        host.#renderDepth = Math.max(0, host.#renderDepth - 1);
-        after.apply(this, parameters);
-        // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#throwRenderFailures(scene);
-      },
-    };
-    scene.onBeforeRender = counted.onBeforeRender;
-    scene.onAfterRender = counted.onAfterRender;
+  #countRendersOf(scene: THREE.Scene): () => void {
+    let counted = sceneRenders.get(scene);
+    if (counted === undefined || !counted.current()) sceneRenders.set(scene, (counted = countSceneRenders(scene)));
+    const { counters } = counted;
+    counters.add(this.#renderCounter);
     return () => {
-      if (scene.onBeforeRender === counted.onBeforeRender) scene.onBeforeRender = before;
-      if (scene.onAfterRender === counted.onAfterRender) scene.onAfterRender = after;
-      host.#renderDepth = 0;
+      counters.delete(this.#renderCounter);
+      this.#renderDepths.delete(scene);
+      if (counters.size !== 0 || !counted.current()) return;
+      counted.restore();
+      sceneRenders.delete(scene);
     };
   }
+
+  readonly #renderCounter: RenderCounter = {
+    begin: (scene) => {
+      this.#renderDepths.set(scene, (this.#renderDepths.get(scene) ?? 0) + 1);
+      if (this.#renderDepthExpires) return;
+      this.#renderDepthExpires = true;
+      queueMicrotask(this.#expireRenderDepth);
+    },
+    end: (scene) => {
+      const depth = (this.#renderDepths.get(scene) ?? 0) - 1;
+      if (depth > 0) this.#renderDepths.set(scene, depth);
+      else this.#renderDepths.delete(scene);
+    },
+    // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
+    throwFound: () => {
+      if (this.#renderDepths.size === 0) this.#throwRenderFailures();
+    },
+  };
 
   /** The front of a traversal: prepare every dirty text and run layout callbacks before any matrix is computed. */
   #prepareTraversal(): void {
     if (this.#disposed || !this.#placedInScene()) return;
     // Visited after the publication object, this traversal has already prepared and published its frame.
-    if (this.#keepPrepareObjectFirst() || this.#renderDepth > 0) return;
+    if (this.#keepPrepareObjectFirst() || this.#resynchronizing || this.#renderDepths.size !== 0) return;
     this.prepareFrame();
     // No matrix of this traversal is computed yet, so whatever the callbacks moved is seen as it goes.
     this.#layoutCallbacksRan = false;
@@ -1348,11 +1361,9 @@ export class ThreeRootHost {
     const scene = this.#scene;
     if (scene === undefined || this.#resynchronizing) return;
     this.#resynchronizing = true;
-    this.#renderDepth += 1;
     try {
       scene.updateMatrixWorld(true);
     } finally {
-      this.#renderDepth -= 1;
       this.#resynchronizing = false;
     }
   }
@@ -1500,7 +1511,7 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   }
 
   set onLayout(value: TextLayoutCallback | undefined) {
-    if (value !== undefined && typeof value !== 'function') throw new TypeError('Text onLayout must be a function');
+    assertLayoutCallback(value);
     const began = this.#onLayout === undefined && value !== undefined;
     this.#onLayout = value;
     this.#binding?.observeLayout(this.#root.member(this), value !== undefined);
@@ -1520,17 +1531,13 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
       throw new TypeError('Three Text must be created by a Glyph Three root');
     }
     host.assertMutationAllowed();
-    assertNoRawSpans(properties, 'Text properties');
     const faces = new TextFontFaceLeases(host.fonts);
     try {
-      const desired = validatingInput([], () =>
-        normalizeDesired(resolveFontFaces(faces, properties) as ResolvedTextProperties<Format>),
-      );
-      validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
+      const { desired, pixelSnapping } = initialTextState(host, faces, properties);
       this.#faces = faces;
       this.#font = properties.font;
       this.#desired = desired;
-      this.#pixelSnapping = normalizePixelSnapping(properties.pixelSnapping);
+      this.#pixelSnapping = pixelSnapping;
       this.#root = host;
       host.register(this);
     } catch (error) {
@@ -1963,6 +1970,42 @@ export class Text<Format extends RasterFormatMetadata> extends THREE.Object3D {
   #assertActive(): void {
     if (this.#disposed) throw new Error('Text has been disposed');
   }
+}
+
+/** What a new Text takes from its properties. The Fonts their FontFaces resolve to are leased through `faces`. */
+function initialTextState<Format extends RasterFormatMetadata>(
+  host: ThreeRootHost,
+  faces: TextFontFaceLeases,
+  properties: StandaloneTextProperties<Format>,
+): Readonly<{ desired: DesiredTextState<Format>; pixelSnapping: boolean }> {
+  assertNoRawSpans(properties, 'Text properties');
+  const desired = validatingInput([], () =>
+    normalizeDesired(resolveFontFaces(faces, properties) as ResolvedTextProperties<Format>),
+  );
+  validatingInput(['text'], () => host.services.assertTextUnits(desired.text));
+  return { desired, pixelSnapping: normalizePixelSnapping(properties.pixelSnapping) };
+}
+
+/**
+ * @internal Throws what constructing a Text from `properties` would throw for them, and keeps nothing. A framework
+ * constructs its objects while it commits, when an error boundary mounting in the same commit cannot catch an error
+ * yet, so its component asks here while it renders.
+ */
+export function assertTextProperties<Format extends RasterFormatMetadata>(
+  host: ThreeRootHost,
+  properties: StandaloneTextProperties<Format>,
+): void {
+  const faces = new TextFontFaceLeases(host.fonts);
+  try {
+    initialTextState(host, faces, properties);
+  } finally {
+    faces.dispose();
+  }
+}
+
+/** @internal */
+export function assertLayoutCallback(value: unknown): void {
+  if (value !== undefined && typeof value !== 'function') throw new TypeError('Text onLayout must be a function');
 }
 
 /** @internal Apply framework state through Three's canonical normalization and report whether it changed. */
@@ -3495,6 +3538,53 @@ function sameDesiredExceptAnchor(
     Object.is(previous.rasterPixelRatio ?? 1, next.rasterPixelRatio ?? 1) &&
     sameConstraintSizes(previous.constraints, next.constraints)
   );
+}
+
+/** What one root learns of the renders of a Scene it counts. */
+interface RenderCounter {
+  readonly begin: (scene: THREE.Scene) => void;
+  readonly end: (scene: THREE.Scene) => void;
+  readonly throwFound: () => void;
+}
+
+interface CountedSceneRenders {
+  readonly counters: Set<RenderCounter>;
+  /** Whether the Scene still has these hooks: an application may have replaced or wrapped them since. */
+  readonly current: () => boolean;
+  readonly restore: () => void;
+}
+
+/** One pair of hooks for each Scene, whichever roots count it: roots come and go in any order. */
+const sceneRenders = new WeakMap<THREE.Scene, CountedSceneRenders>();
+
+function countSceneRenders(scene: THREE.Scene): CountedSceneRenders {
+  const before = scene.onBeforeRender;
+  const after = scene.onAfterRender;
+  const counters = new Set<RenderCounter>();
+  const onBeforeRender = function (this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
+    const [renderer, compiled] = parameters;
+    if (compiling(renderer)) {
+      if (counters.size !== 0) compiled.traverse((object) => trackDrawRenderer(object, renderer));
+    } else {
+      for (const counter of counters) counter.begin(scene);
+    }
+    before.apply(this, parameters);
+  };
+  const onAfterRender = function (this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onAfterRender']>): void {
+    for (const counter of counters) counter.end(scene);
+    after.apply(this, parameters);
+    for (const counter of counters) counter.throwFound();
+  };
+  scene.onBeforeRender = onBeforeRender;
+  scene.onAfterRender = onAfterRender;
+  return {
+    counters,
+    current: () => scene.onBeforeRender === onBeforeRender && scene.onAfterRender === onAfterRender,
+    restore: () => {
+      scene.onBeforeRender = before;
+      scene.onAfterRender = after;
+    },
+  };
 }
 
 /**

@@ -135,6 +135,7 @@ test('the published contract is ESM-only', async () => {
           './slug-baker.wasm',
           './font-baker.wasm',
           './text-shaper.wasm',
+          './zstd-decoder.wasm',
         ].includes(subpath),
         `unexpected non-JavaScript resource export ${subpath}`,
       );
@@ -193,7 +194,11 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.match(runtimeGraph.source, /workerUrl:\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
   assert.match(runtimeGraph.source, /new Worker\(/);
   assert.match(runtimeGraph.source, /type:\s*["'`]module["'`]/);
-  assert.match(runtimeWorker, /await fetch\(/, 'the runtime worker must fetch its baker Wasm');
+  assert.match(
+    runtimeWorker,
+    /["'`]\.\/internal\/compile-wasm-response\.js["'`]/,
+    'the runtime worker must load its baker Wasm through the shared loader',
+  );
   assert.match(
     fontBakerWasmGraph.source,
     /new URL\(["'`]\.\.\/\.\.\/dist\/font-baker\.wasm["'`],\s*import\.meta\.url\)/,
@@ -202,6 +207,21 @@ test('the public FontFace graph hides loader and mutable registration machinery'
   assert.doesNotMatch(
     `${runtimeGraph.source}\n${runtimeWorker}`,
     /(?:node:|font-baker\/validate|compose-bake|discovery|@babel\/|oxc-(?:parser|walker|resolver)|gltf-validator|ktx-parse|ajv)/,
+  );
+  // Runtime bakes write version 0; compression is a Node bake option.
+  const rasterBakerGraph = await readJavaScriptModuleClosure(
+    [
+      'runtime-bake-worker',
+      'runtime-bakers/msdf-worker',
+      'runtime-bakers/slug-worker',
+      'runtime-bakers/bitmap-worker',
+    ].map((name) => new URL(`../../dist/${name}.js`, import.meta.url)),
+  );
+  assert.ok(rasterBakerGraph.paths.every((path) => !path.includes('/dist/node/')));
+  assert.ok(
+    [...rasterBakerGraph.staticImports, ...rasterBakerGraph.dynamicImports].every(
+      (specifier) => !/raster-compress|node:zlib/.test(specifier),
+    ),
   );
   assert.ok((await readFile(new URL('../../dist/font-baker.wasm', import.meta.url))).byteLength > 0);
 });

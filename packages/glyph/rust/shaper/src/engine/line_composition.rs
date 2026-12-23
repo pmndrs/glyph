@@ -4,8 +4,7 @@ use super::{
     EngineError,
     cluster_state::{
         CHUNK_NEGATIVE_ADVANCE, CLUSTER_ALLOWED_BREAK, CLUSTER_BREAK_CORRECTION,
-        CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE,
-        ClusterArena, WordBreakRecord,
+        CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena, WordBreakRecord,
     },
     frame::{WRAP_CHARACTER, WRAP_NONE, WRAP_WORD},
     layout_units::{apply_ratio, scaled_from_layout_units},
@@ -591,7 +590,7 @@ pub(crate) fn layout_next_line(
             last_safe = Some(index);
             last_safe_advance = advance;
         }
-        let required_break = flags & CLUSTER_REQUIRED_BREAK != 0;
+        let hard_break = flags & CLUSTER_HARD_BREAK != 0;
         let next_advance = advance + clusters.advances[index];
         // Declared word-space shrink lends back a fraction of the consumed
         // space sum, admitting the word that would otherwise just overflow;
@@ -609,7 +608,7 @@ pub(crate) fn layout_next_line(
         // The f64 parity twin mirrors the integer path exactly, hanging spaces on the
         // same predicate; see the integer loop for why a space cannot overflow.
         let cluster_is_space = flags & CLUSTER_SPACE != 0;
-        let hanging = if required_break {
+        let hanging = if hard_break {
             trailing_space_pixels
         } else {
             0.0
@@ -628,7 +627,7 @@ pub(crate) fn layout_next_line(
                 selected_advance = last_safe_advance;
             } else {
                 advance = next_advance;
-                if required_break || index + 1 == count {
+                if hard_break || index + 1 == count {
                     selected_end = index + 1;
                     selected_advance = advance;
                     break;
@@ -644,7 +643,7 @@ pub(crate) fn layout_next_line(
         } else {
             0.0
         };
-        if required_break {
+        if hard_break {
             selected_end = index + 1;
             selected_advance = advance;
             break;
@@ -920,12 +919,11 @@ struct ScalarScan {
 
 /// One cluster's contribution to the scan, before the scan adopts it.
 struct ClusterStep {
-    required_break: bool,
+    hard_break: bool,
     next_advance: i64,
     next_space_units: i64,
     next_trailing_space_units: i64,
     word_segment_end: bool,
-    hanging_units: i64,
     tests_overflow: bool,
     base: Base,
 }
@@ -959,7 +957,7 @@ impl ScalarScan {
         }
         let chunk = index / super::cluster_state::LAYOUT_CHUNK;
         let flags_or = clusters.chunk_flags_or[chunk];
-        if flags_or & (CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0 {
+        if flags_or & CLUSTER_HARD_BREAK != 0 {
             return false;
         }
         let next_advance = self
@@ -1038,7 +1036,7 @@ impl ScalarScan {
     fn step(&self, clusters: &ClusterLineFacts<'_>, index: usize, wrap: u8) -> ClusterStep {
         let count = clusters.starts.len();
         let flags = clusters.flags[index];
-        let required_break = flags & CLUSTER_REQUIRED_BREAK != 0;
+        let hard_break = flags & CLUSTER_HARD_BREAK != 0;
         let cluster_advance = clusters.advance_units[index];
         let next_advance = self.advance.saturating_add(cluster_advance);
         let next_space_units = if flags & CLUSTER_SPACE != 0 {
@@ -1055,25 +1053,17 @@ impl ScalarScan {
         let cluster_is_space = flags & CLUSTER_SPACE != 0;
         let next_trailing_space_units = if cluster_is_space {
             self.trailing_space_units.saturating_add(cluster_advance)
-        } else if flags & CLUSTER_HARD_BREAK != 0 {
+        } else if hard_break {
             // A hard-break control does not make the spaces immediately before it
             // interior. They still terminate this line and hang from its measure.
-            // The last cluster of a text is a required break too, but it is visible.
             self.trailing_space_units
         } else {
             0
         };
         let word_segment_end = wrap == WRAP_WORD
-            && (flags & CLUSTER_ALLOWED_BREAK != 0 || required_break || index + 1 == count);
+            && (flags & CLUSTER_ALLOWED_BREAK != 0 || hard_break || index + 1 == count);
         // Word wrap fits completed shaped segments after hanging terminal spaces;
         // character wrap retains its per-cluster overflow test.
-        let hanging_units = if wrap == WRAP_WORD && word_segment_end {
-            next_trailing_space_units
-        } else if required_break {
-            self.trailing_space_units
-        } else {
-            0
-        };
         let tests_overflow = match wrap {
             WRAP_WORD => word_segment_end,
             WRAP_CHARACTER => !cluster_is_space,
@@ -1081,12 +1071,11 @@ impl ScalarScan {
             _ => unreachable!(),
         };
         ClusterStep {
-            required_break,
+            hard_break,
             next_advance,
             next_space_units,
             next_trailing_space_units,
             word_segment_end,
-            hanging_units,
             tests_overflow,
             base: Base::new(next_advance, next_space_units),
         }
@@ -1118,7 +1107,7 @@ impl ScalarScan {
             };
         }
         self.adopt(&step);
-        if step.required_break {
+        if step.hard_break {
             return Ok(ClusterOutcome::Break(
                 index + 1,
                 self.advance,
@@ -1213,7 +1202,7 @@ impl ScalarScan {
         if let Some((end, break_advance, break_charge, false)) = settled {
             return Ok(OverflowBreak::At(end, break_advance, break_charge));
         }
-        if !(step.word_segment_end || step.required_break || index + 1 == clusters.starts.len()) {
+        if !(step.word_segment_end || step.hard_break || index + 1 == clusters.starts.len()) {
             return Ok(OverflowBreak::Continue);
         }
         // With no earlier legal fallback, keep the first complete word intact.
@@ -1234,11 +1223,11 @@ impl ClusterStep {
         wrap: u8,
     ) -> Result<bool, EngineError> {
         if wrap == WRAP_WORD {
-            return fit.overflows(index + 1, self.base, self.hanging_units);
+            return fit.overflows(index + 1, self.base, self.next_trailing_space_units);
         }
         Ok(!fit.within(
             self.next_advance
-                .saturating_sub(self.hanging_units)
+                .saturating_sub(self.next_trailing_space_units)
                 .saturating_sub(apply_ratio(self.next_space_units, fit.word_space_shrink)),
         ))
     }
@@ -1310,9 +1299,7 @@ fn layout_next_word_line_indexed<C: BreakCorrections>(
         }
         base = next;
         selected = Some((index, end));
-        if clusters.flags[end - 1] & (CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK) != 0
-            || end == clusters.starts.len()
-        {
+        if clusters.flags[end - 1] & CLUSTER_HARD_BREAK != 0 || end == clusters.starts.len() {
             break;
         }
     }
@@ -1483,7 +1470,7 @@ mod tests {
             flags.push(CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE);
             if word == 19 {
                 advances.push(0.0);
-                flags.push(CLUSTER_HARD_BREAK | CLUSTER_REQUIRED_BREAK);
+                flags.push(CLUSTER_HARD_BREAK);
             }
         }
         let clusters = make_quantized_clusters(&advances, &flags);
@@ -1518,7 +1505,7 @@ mod tests {
                 &[
                     CLUSTER_SAFE_BEFORE,
                     CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE,
-                    CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK,
+                    CLUSTER_SAFE_BEFORE,
                 ],
             )
         };
@@ -1605,7 +1592,7 @@ mod tests {
         flags[20] |= CLUSTER_SPACE;
         advances[80] = -3.0;
         advances[150] = 0.0;
-        flags[150] = CLUSTER_SAFE_BEFORE | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK;
+        flags[150] = CLUSTER_SAFE_BEFORE | CLUSTER_HARD_BREAK;
         advances[200] = -0.25;
         flags[200] |= CLUSTER_SPACE;
 
@@ -1688,7 +1675,7 @@ mod tests {
             &[
                 0,
                 CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE,
-                CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK | CLUSTER_SAFE_BEFORE,
+                CLUSTER_HARD_BREAK | CLUSTER_SAFE_BEFORE,
             ],
         );
         let lines = fit_all(&clusters, 4.0, WRAP_WORD, 0.0);
@@ -2031,7 +2018,7 @@ mod tests {
             let mut settle = false;
             for index in start..count {
                 let end = index + 1;
-                let required = flagged(index, CLUSTER_REQUIRED_BREAK);
+                let required = flagged(index, CLUSTER_HARD_BREAK);
                 let allowed = flagged(index, CLUSTER_ALLOWED_BREAK);
                 if (allowed || required || end == count)
                     && index > start
@@ -2175,7 +2162,7 @@ mod tests {
             }
             if random.below(40) == 0 {
                 advances.push(0.0);
-                flags.push(CLUSTER_HARD_BREAK | CLUSTER_REQUIRED_BREAK);
+                flags.push(CLUSTER_HARD_BREAK);
             }
         }
         (advances, flags)

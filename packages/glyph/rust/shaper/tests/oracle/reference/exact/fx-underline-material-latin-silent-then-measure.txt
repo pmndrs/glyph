@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 4678f9455ed0b994
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 439f36d3ec38d94b
+stage cluster value 29 7324361e2cdb4172
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 7e5e853c660d5a1c
+stage cluster repr 11 9df7cd678c989ce5
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -32,38 +32,38 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 280 e17b63f1fbf3f787
+class value 280 27df9c1ceebd4f3a
 class identity 29 8eeb278bcfe38018
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
 class wire 1 94644a64afc43f2a
 step 02 material swapped
-class value 280 8569123dd7cb9eb9
+class value 280 d9c0f775db475779
 class identity 29 270f92c11c94316d
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
 class wire 1 6889dcc9c8c868ab
 step 03 material and width
-class value 280 867bf6b97718afb9
+class value 280 5e23c55b1a77b864
 class identity 29 7edbc68d1645763f
-class repr 64 36fcb656a068b62c
+class repr 64 902821f31848b1af
 class cache 5 06ed371bbb5668ae
 class wire 1 da0f1584917146c5
 step 04 material and edit
-class value 280 496a7223b98883a4
+class value 280 c8398819d09429e2
 class identity 29 3fd6d4658ca51597
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 8939a825104bb0bb
 class wire 1 aa13bb6e5e24ef7a
 step 05 material and same-length edit
-class value 280 b7bda86ddab1478e
+class value 280 6b234fbf0b218209
 class identity 29 a30bd2385a093591
-class repr 64 5fa4eb449dac45d6
+class repr 64 5c721ab68b50cec6
 class cache 5 8939a825104bb0bb
 class wire 1 a4bd74e57210c67a
 step 06 material off
-class value 280 9b2e88530eba4e63
+class value 280 97f10d3a5c61561c
 class identity 29 47f0344d42c55e07
-class repr 64 5fa4eb449dac45d6
+class repr 64 5c721ab68b50cec6
 class cache 5 8939a825104bb0bb
 class wire 1 092cd7f4e719d47e

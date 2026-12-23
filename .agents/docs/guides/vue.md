@@ -124,10 +124,13 @@ handle.
   Font leases and default-root reference with the component scope.
 - The Three classes are registered in the Tres catalogue under private names only so the custom renderer can
   construct and dispose them. Applications use the wrapper components; the tags are not public.
-- There is no `error` event. A prop that is not valid input throws a `GlyphInputError` to `onErrorCaptured` and
-  `app.config.errorHandler`, and the component stays mounted with its previous value. A FontFace that fails to load
-  reaches the same handlers once, and the component keeps rendering what it rendered. A failure found while rendering
-  (a refused paragraph, a rejected publication) is reported to the window's `error` event, once, and the loop goes on.
+- There is no `error` event. A prop that is not valid input throws to an `onErrorCaptured` in a component inside the
+  canvas (TresJS renders with an app of its own, so `app.config.errorHandler` never sees it). The component stays
+  mounted with its previous value; one refused on its first mount draws nothing until the prop is corrected. A value
+  throws when it changes, as in a `watch`, and not again however often the component renders with it. A FontFace
+  that fails to load reaches the same handler once, and the component keeps rendering what it rendered. A failure found
+  while rendering (a refused paragraph, a rejected publication) is reported to the window's `error` event, once, and the
+  loop goes on.
 - `@layout="(text, layout) => …"` is the layout callback: the text and what its `measure()` returns, after it is
   first prepared and whenever that summary changes, before the frame that draws it. Only a text with a listener is
   measured every frame. An exception thrown by the handler goes to Vue's error handling like any event handler's.

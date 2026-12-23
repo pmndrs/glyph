@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
+import { Fragment, StrictMode, Suspense, createElement, startTransition, use, useLayoutEffect, useState } from 'react';
 import { peek } from 'suspend-react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
 
-import { GlyphProvider, Text, TextGroup, useFont, useBitmap } from '@pmndrs/glyph/react';
+import { GlyphErrorBoundary, GlyphProvider, Text, TextGroup, useFont, useBitmap } from '@pmndrs/glyph/react';
 import * as THREE from 'three/webgpu';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -130,6 +130,118 @@ test('GlyphProvider reuses equal inline source tables and releases its declarati
     assert.equal(ownedFace.disposed, true, 'the provider must dispose declarations it creates from source forms');
   } finally {
     createdFaces.restore();
+  }
+});
+
+test('a text hidden by its Suspense boundary keeps its root and faces, and is shown again', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const src = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  const format = bitmap({ strikes: [16] });
+  const fixture = await loadFixture();
+  const fontFaces = { Label: { src, format } };
+  let text;
+  const ref = (value) => void (text = value ?? text);
+  function Late({ pending }) {
+    use(pending);
+    return null;
+  }
+  const kept = {
+    'default root': createElement(Text, { font: fixture.font, ref }, 'kept'),
+    'provider with fontFaces': createElement(
+      GlyphProvider,
+      { fontFaces },
+      createElement(Text, { font: 'Label', ref }, 'kept'),
+    ),
+  };
+  try {
+    for (const [name, element] of Object.entries(kept)) {
+      for (const wrapper of [Fragment, StrictMode]) {
+        const where = `${name}, ${wrapper === StrictMode ? 'StrictMode' : 'plain'}`;
+        const gate = Promise.withResolvers();
+        const tree = (late) =>
+          createElement(
+            wrapper,
+            null,
+            createElement(
+              Suspense,
+              { fallback: null },
+              createElement(Fragment, { key: 'kept' }, element),
+              late ? createElement(Late, { key: 'late', pending: gate.promise }) : null,
+            ),
+          );
+        const renderer = await create(tree(false), { frameloop: 'never' });
+        const mounted = text;
+        assert.equal(mounted.disposed, false, where);
+        await renderer.update(tree(true));
+        await act(async () => new Promise((resolve) => setImmediate(resolve)));
+        assert.equal(mounted.disposed, false, `${where}: hidden`);
+        await act(async () => gate.resolve());
+        assert.ok(text === mounted, `${where}: shown again`);
+        mounted.text = 'edited';
+        assert.ok(mounted.measure().glyphCount > 0, where);
+        await renderer.unmount();
+        assert.equal(mounted.disposed, true, `${where}: unmounted`);
+      }
+    }
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('a page still loading leaves its fontFaces and default root to the page that replaces it', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const src = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  const fixture = await loadFixture();
+  const fontFaces = { Label: { src, format: bitmap({ strikes: [16] }) } };
+  const pages = {
+    'provider with fontFaces': (ref, rest) =>
+      createElement(GlyphProvider, { fontFaces }, createElement(Text, { font: 'Label', ref }, 'page'), rest),
+    'default root': (ref, rest) =>
+      createElement(GlyphProvider, { fallback: null }, createElement(Text, { font: fixture.font, ref }, 'page'), rest),
+  };
+  const never = new Promise(() => undefined);
+  function Loading() {
+    use(never);
+    return null;
+  }
+  const show = {};
+  function Slot({ name }) {
+    const [page, setPage] = useState(null);
+    useLayoutEffect(() => void (show[name] = setPage), [name]);
+    return page;
+  }
+  try {
+    for (const [name, page] of Object.entries(pages)) {
+      const errors = [];
+      let settled;
+      const tree = createElement(
+        GlyphErrorBoundary,
+        { onError: (error) => settled(errors.push(error.message)), fallback: null },
+        createElement(Slot, { key: 'old', name: 'old' }),
+        createElement(Slot, { key: 'new', name: 'new' }),
+      );
+      const renderer = await create(tree, { frameloop: 'never' });
+      await act(async () => show.old(page(undefined, createElement(Loading))));
+      let text;
+      // Outside `act`, React runs a commit's passive effects in a later task than its layout effects.
+      globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        await new Promise((resolve) => {
+          settled = resolve;
+          show.old(null);
+          startTransition(() => show.new(page((value) => value && resolve((text = value)))));
+        });
+      } finally {
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+      }
+      await act(async () => undefined);
+      assert.deepEqual(errors, [], name);
+      assert.equal(text.disposed, false, name);
+      assert.ok(text.measure().glyphCount > 0, name);
+      await renderer.unmount();
+    }
+  } finally {
+    fixture.dispose();
   }
 });
 
@@ -326,6 +438,30 @@ test('preload, StrictMode consumers, clear, and remount share one font resource 
     useBitmap.clear(input, options);
     createdFaces.restore();
   }
+});
+
+test('a component keeps the font of its hook when it renders after its handle was disposed', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const handle = glyph.handle('three:react-hook-disposed-handle', ThreeConfig);
+  const source = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  await useBitmap.preload(source, { strikes: [16] });
+  const fonts = [];
+  let render;
+  function Consumer() {
+    const [, setCount] = useState(0);
+    useLayoutEffect(() => void (render = setCount), [setCount]);
+    fonts.push(useBitmap(source, { strikes: [16] }));
+    return null;
+  }
+  const renderer = await create(
+    createElement(GlyphProvider, { handle }, createElement(Suspense, { fallback: null }, createElement(Consumer))),
+    { frameloop: 'never' },
+  );
+  const mounted = fonts.at(-1);
+  handle.dispose();
+  await act(async () => render(1));
+  assert.ok(mounted !== undefined && fonts.at(-1) === mounted);
+  await renderer.unmount();
 });
 
 test('a rejected hook resource stays stable for the error boundary and a later preload can retry', async () => {

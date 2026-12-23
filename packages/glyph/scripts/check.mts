@@ -15,6 +15,7 @@ const rustCrates = [
   'slug-core',
   'slug-fontations',
   'wasm-abi',
+  'zstd-decoder',
 ] as const;
 
 // The parity crate is repository-owned code beside the vendored HarfRust fork. The fork itself keeps upstream's

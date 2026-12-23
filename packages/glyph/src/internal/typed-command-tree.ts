@@ -234,6 +234,8 @@ export class TypedCommandTreeMapper {
 
   source(candidate: PlanCandidate, signal: AbortSignal): BorrowedTypedCommandTree {
     this.#assertActive();
+    // A checkpoint declares every buffer that is live, so a buffer of the plans before it is never bound again.
+    if (candidate.checkpoint) this.#buffers.clear();
     const plan = candidate.plan;
     const state: TypedSourceState = {
       candidate,

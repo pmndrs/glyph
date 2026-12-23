@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import bitmapBaker from '@pmndrs/glyph/bakers/bitmap';
 import msdfBaker from '@pmndrs/glyph/bakers/msdf';
+import slugBaker from '@pmndrs/glyph/bakers/slug';
 import { bitmap, msdf } from '@pmndrs/glyph';
 import { normalizeBitmapOptions, bitmapDescriptor, bitmapRasterKey } from '../../dist/internal/bitmap-contract.js';
 import { normalizeMsdfOptions, msdfDescriptor, msdfRasterKey } from '../../dist/internal/msdf-contract.js';
+import { normalizeSlugOptions, slugDescriptor, slugDescriptorRasterKey } from '../../dist/internal/slug-contract.js';
 import { startRasterBakeWorker } from '../../dist/internal/raster-bake-worker-entry.js';
 import { interShapingFingerprint, interSourceFingerprint, readInterPrepared } from '../support/inter-identity.mjs';
 const sourceFingerprint = '0'.repeat(32);
@@ -301,7 +303,7 @@ test('the raster Worker entry frees its baker result before transferring exact a
   assert.deepEqual(posted.transfer, [bakerBytes.buffer]);
 });
 
-test('Node and serial Worker entry produce identical bounded Bitmap and MSDF artifacts', async (t) => {
+test('Node and serial Worker entry produce identical Bitmap, MSDF and Slug artifacts', async (t) => {
   const { source } = await readInterPrepared();
   const font = {
     source,
@@ -325,6 +327,13 @@ test('Node and serial Worker entry produce identical bounded Bitmap and MSDF art
       descriptor: msdfDescriptor({ coverage: { glyphIds: [43, 44] } }),
       rasterKey: msdfRasterKey({ coverage: { glyphIds: [43, 44] } }),
     },
+    {
+      baker: slugBaker,
+      normalize: normalizeSlugOptions,
+      options: undefined,
+      descriptor: slugDescriptor(),
+      rasterKey: slugDescriptorRasterKey(),
+    },
   ]) {
     const direct = await fixture.baker.bake({
       font,
@@ -332,6 +341,10 @@ test('Node and serial Worker entry produce identical bounded Bitmap and MSDF art
       packaging: { artifact: 'embedded' },
       descriptor: fixture.descriptor,
     });
+    // A runtime bake writes uncompressed data and says so.
+    const json = Buffer.from(direct.artifacts[0].bytes);
+    const extension = JSON.parse(json.subarray(20, 20 + json.readUInt32LE(12))).extensions[fixture.baker.extension];
+    assert.deepEqual([extension.payloadEncoding, extension.compression], ['ktx2', 'none']);
     const worker = await bakeThroughWorker(t, fixture, source);
     assert.equal(worker.ok, true);
     assert.equal(worker.rasterKey, direct.rasterKey);

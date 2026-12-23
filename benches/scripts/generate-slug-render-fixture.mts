@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { gzipSync } from 'node:zlib';
-
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { slugBaker } from '@pmndrs/glyph/bakers/slug';
 
@@ -17,44 +15,44 @@ const fixtures = [
   {
     fontFixture: 'inter',
     input: resolve('fixtures/fonts/inter-v4.1/Inter-Regular.ttf'),
-    output: 'inter-slug.font.glb.gz',
+    output: 'inter-slug.font.glb',
   },
   {
     fontFixture: 'amiri',
     input: resolve('fixtures/fonts/amiri-1.002/Amiri-Regular.ttf'),
-    output: 'amiri-slug.font.glb.gz',
+    output: 'amiri-slug.font.glb',
   },
   {
     fontFixture: 'noto-sans-devanagari',
     input: resolve('fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf'),
-    output: 'noto-sans-devanagari-slug.font.glb.gz',
+    output: 'noto-sans-devanagari-slug.font.glb',
   },
   {
     fontFixture: 'dot-gothic-16',
     input: resolve('fixtures/fonts/dot-gothic-16/DotGothic16-Regular.ttf'),
-    output: 'dot-gothic-16-slug.font.glb.gz',
+    output: 'dot-gothic-16-slug.font.glb',
   },
   {
     fontFixture: 'font-awesome-free-6.7.2',
     input: resolve('fixtures/fonts/font-awesome-free-6.7.2/fa-solid-900.ttf'),
-    output: 'font-awesome-free-6.7.2-slug.font.glb.gz',
+    output: 'font-awesome-free-6.7.2-slug.font.glb',
   },
   {
     fontFixture: 'noto-sans-cjk-showcase',
     input: resolve('fixtures/fonts/noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf'),
-    output: 'noto-sans-cjk-showcase-slug.font.glb.gz',
+    output: 'noto-sans-cjk-showcase-slug.font.glb',
   },
   {
     fontFixture: 'source-serif-4',
     input: resolve('fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf'),
-    output: 'source-serif-4-slug.font.glb.gz',
+    output: 'source-serif-4-slug.font.glb',
     // The rich-text workload sets its emphasis span in small capitals.
     layoutFeatures: ['smcp'],
   },
   {
     fontFixture: 'dancing-script',
     input: resolve('fixtures/fonts/dancing-script-3.000/DancingScript-Regular.otf'),
-    output: 'dancing-script-slug.font.glb.gz',
+    output: 'dancing-script-slug.font.glb',
   },
 ] as const;
 
@@ -80,7 +78,7 @@ try {
   for (const fixture of selectedFixtures) {
     const startedAt = performance.now();
     console.log(`Baking full ${fixture.fontFixture} Slug fixture...`);
-    const bakedOutput = resolve(temporaryDirectory, `${fixture.fontFixture}-slug.font.glb`);
+    const bakedOutput = resolve(temporaryDirectory, fixture.output);
     const report = await bakeFont({
       input: fixture.input,
       output: bakedOutput,
@@ -95,15 +93,13 @@ try {
       ],
     });
     const baked = await readFile(bakedOutput);
-    const compressed = gzipSync(baked, { level: 9 });
     const raster = report.rasters.find(({ kind }) => kind === 'slug');
     if (raster === undefined) throw new Error(`${fixture.fontFixture} bake omitted its Slug report`);
     const artifact = {
       fontFixture: fixture.fontFixture,
       file: fixture.output,
-      transport: 'gzip',
-      uncompressed: { bytes: baked.byteLength, sha256: sha256(baked) },
-      compressed: { bytes: compressed.byteLength, sha256: sha256(compressed) },
+      bytes: baked.byteLength,
+      sha256: sha256(baked),
       raster: {
         kind: raster.kind,
         metadataBytes: raster.metadataBytes,
@@ -121,17 +117,14 @@ try {
     };
     artifacts.push(artifact);
 
-    const compressedOutput = resolve(outputDirectory, fixture.output);
     if (check) {
-      const checkedIn = await readFile(compressedOutput);
-      if (!compressed.equals(checkedIn)) {
+      const checkedIn = await readFile(resolve(outputDirectory, fixture.output));
+      if (!baked.equals(checkedIn)) {
         throw new Error(`${fixture.output} is not byte-identical to a fresh package-owned bake`);
       }
-    } else {
-      await writeFile(resolve(temporaryDirectory, fixture.output), compressed);
     }
     console.log(
-      `Baked ${fixture.fontFixture}: ${raster.pages.length} pages, ${formatBytes(baked.byteLength)} raw, ${formatBytes(compressed.byteLength)} gzip in ${formatDuration(performance.now() - startedAt)}`,
+      `Baked ${fixture.fontFixture}: ${raster.pages.length} pages, ${formatBytes(baked.byteLength)} in ${formatDuration(performance.now() - startedAt)}`,
     );
   }
 

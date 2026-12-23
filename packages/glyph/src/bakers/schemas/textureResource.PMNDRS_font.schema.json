@@ -40,7 +40,7 @@
           },
           "quality": { "type": "string", "enum": ["lossless", "quality-gated"] }
         },
-        "required": ["source", "container", "gpuFormat", "quality"]
+        "required": ["source", "gpuFormat", "quality"]
       }
     }
   },

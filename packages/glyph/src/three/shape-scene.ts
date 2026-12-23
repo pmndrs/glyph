@@ -54,6 +54,8 @@ export class SceneShape extends THREE.Object3D {
   revision = 0;
   /** @internal Counts what makes a draw list its instances again: another path, or a part that appeared. */
   outlines = 0;
+  /** @internal How many shapes of its group were painted before it. */
+  paintOrder = 0;
   readonly #kit: ShapeKit;
   #properties: Resolved;
   readonly #fill = new THREE.Color();
@@ -141,6 +143,10 @@ export class SceneShape extends THREE.Object3D {
     return inkContains(this.#properties, x, -y);
   }
 
+  /**
+   * Hits the fill and the stroke as {@link containsPoint} does. Of the shapes of a group that lie in one plane, the one
+   * painted last is hit first.
+   */
   override raycast(raycaster: THREE.Raycaster, intersects: THREE.Intersection[]): void {
     if (this.#disposed) return;
     inverse.copy(this.matrixWorld).invert();
@@ -153,7 +159,7 @@ export class SceneShape extends THREE.Object3D {
     const worldDistance = raycaster.ray.origin.distanceTo(world);
     if (worldDistance < raycaster.near || worldDistance > raycaster.far) return;
     intersects.push({
-      distance: worldDistance,
+      distance: worldDistance * (1 - this.paintOrder * PAINT_STEP),
       point: world,
       object: this,
       uv: new THREE.Vector2(point.x, -point.y),
@@ -169,6 +175,7 @@ export class SceneShape extends THREE.Object3D {
       if (this.#batch === undefined) {
         this.#batch = new ShapeBatch(this.#kit.shader);
         this.#placed = [{ shape: this, matrix: new THREE.Matrix4(), visible: true }];
+        this.paintOrder = 0;
       }
       keepAttached(this, this.#batch);
     }
@@ -227,6 +234,13 @@ function copyWithoutBatch<Source extends THREE.Object3D>(
   copy(source);
   if (batch !== undefined) keepAttached(source, batch);
 }
+
+/**
+ * How much nearer than the shape painted before it a hit is reported, relative to its distance. Three, React Three Fiber
+ * and TresJS sort hits by distance alone, so shapes in one plane need some to tell the front one. This is far above the
+ * rounding of the distances, and for 10,000 shapes adds up to a millionth of the distance.
+ */
+const PAINT_STEP = 1e-10;
 
 const inverse = new THREE.Matrix4();
 const ray = new THREE.Ray();
@@ -294,6 +308,7 @@ export class SceneShapeGroup extends THREE.Object3D {
     if (this.#list.some(({ shape }) => shape.renderOrder !== 0)) {
       this.#list.sort((left, right) => left.shape.renderOrder - right.shape.renderOrder);
     }
+    for (const [order, { shape }] of this.#list.entries()) shape.paintOrder = order;
     this.#batch.update(this.#list, this);
     syncAtlas();
   }
@@ -363,7 +378,7 @@ export class SceneSvg<Drawn extends SceneShape = SceneShape> extends SceneShapeG
       typeof source === 'string' ? parseSvg(source, currentColor === undefined ? {} : { currentColor }) : source;
     const { x, y } = this.document.viewBox;
     this.shapes = this.document.shapes.map((description) => {
-      const shape = kit.create({ ...svgStyle(description), material });
+      const shape = this.#create({ ...svgStyle(description), material }, kit);
       const [a, b, c, d, e, f] = description.transform;
       // Both the path's y and the document's point down; mirroring both leaves these signs.
       // oxfmt-ignore
@@ -384,6 +399,16 @@ export class SceneSvg<Drawn extends SceneShape = SceneShape> extends SceneShapeG
       this.add(shape);
       return shape;
     });
+  }
+
+  #create(properties: ShapeProperties, kit: ShapeKit<Drawn>): Drawn {
+    try {
+      return kit.create(properties);
+    } catch (error) {
+      // The shapes before this one hold their outlines.
+      this.dispose();
+      throw error;
+    }
   }
 
   override copy(source: this, recursive = true): this {

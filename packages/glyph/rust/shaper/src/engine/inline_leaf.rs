@@ -11,9 +11,9 @@ use crate::{FontGlyphExtents, FontMetrics, unicode::UnicodeAnalysis};
 
 use super::{
     cluster_state::{
-        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SAFE_BEFORE,
-        CLUSTER_SPACE, CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths,
-        LAYOUT_CHUNK, LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE,
+        CanonicalCluster, CanonicalClusterView, CanonicalGlyph, IntrinsicWidths, LAYOUT_CHUNK,
+        LayoutRun, LayoutRunSourceKind, RunCanonicalInput, RunCanonicalSubject,
         assign_stable_glyph_ids_from_view, canonical_revision_for_run, intrinsic_widths_from_facts,
         prepare_run_revision_index,
     },
@@ -464,13 +464,11 @@ impl InlineLeaf {
                 continue;
             }
             if line_break.required {
-                // Unicode emits a required EOT break for every nonempty paragraph. General
-                // retains that flag on the last cluster; only an interior required break
-                // requires its multi-line path.
+                // Unicode emits a required EOT break for every nonempty paragraph. Only an
+                // interior required break requires General's multi-line path.
                 if line_break.position != text.len() as u32 {
                     return Ok(false);
                 }
-                self.clusters[index].flags |= CLUSTER_REQUIRED_BREAK;
                 continue;
             }
             let safe = self
@@ -700,11 +698,10 @@ impl InlineLeaf {
             || region.record.shape != SHAPE_RECTANGLE
             || region.record.writing_mode != WRITING_HORIZONTAL_TB
             || styles[0].style.decoration_flags != 0
-            || self.clusters.iter().enumerate().any(|(index, cluster)| {
-                cluster.flags & CLUSTER_HARD_BREAK != 0
-                    || (index + 1 != self.clusters.len()
-                        && cluster.flags & CLUSTER_REQUIRED_BREAK != 0)
-            })
+            || self
+                .clusters
+                .iter()
+                .any(|cluster| cluster.flags & CLUSTER_HARD_BREAK != 0)
         {
             return Ok(false);
         }
@@ -807,11 +804,7 @@ impl InlineLeaf {
             && self
                 .clusters
                 .iter()
-                .filter(|cluster| {
-                    cluster.flags
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
-                })
+                .filter(|cluster| cluster.flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
                 .count()
                 .saturating_mul(2)
                 >= self.clusters.len();
@@ -860,9 +853,7 @@ impl InlineLeaf {
                 let cluster = self.clusters[cluster_index];
                 cluster_index += 1;
                 if !dense_words
-                    && cluster.flags
-                        & (CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK)
-                        != 0
+                    && cluster.flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0
                     && cluster_index < self.clusters.len()
                 {
                     word_anchor = self.clusters[cluster_index].stable_text_id;

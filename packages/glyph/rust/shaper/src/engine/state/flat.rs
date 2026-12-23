@@ -22,9 +22,7 @@ use core::ops::Range;
 use super::*;
 use crate::{
     engine::{
-        cluster_state::{
-            CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
-        },
+        cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP},
         codec::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
         },
@@ -1698,24 +1696,18 @@ impl FlatParagraph {
         }
         let mut cluster = clusters.start;
         for line_break in self.unicode.line_breaks() {
-            let position = line_break.position + window.analysed_from;
+            let position = (line_break.position + window.analysed_from).min(window.to);
             if position <= window.from {
                 continue;
             }
-            let (position, required) = if position >= window.to {
-                (window.to, window.end_required)
-            } else {
-                (position, line_break.required)
-            };
             while cluster < clusters.end && self.bounds[cluster + 1] < position {
                 cluster += 1;
             }
-            if cluster == clusters.end {
+            if cluster == clusters.end || position as usize == self.text.len() {
                 break;
             }
-            if required {
-                self.flags[cluster] |= CLUSTER_REQUIRED_BREAK;
-            } else if self.bounds[cluster + 1] == position {
+            if self.bounds[cluster + 1] == position && self.flags[cluster] & CLUSTER_HARD_BREAK == 0
+            {
                 self.flags[cluster] |= OPPORTUNITY;
             }
             if position == window.to {

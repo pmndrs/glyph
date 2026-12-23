@@ -9,9 +9,9 @@ stage bidi value 8 ade1ab741d03504f
 stage style value 26 2cfa62768b29af0b
 stage shaping_run value 5 a71f17eefb54d177
 stage shape value 14 13796956b2ef796d
-stage cluster value 29 bcb7c6693cdf3e91
+stage cluster value 29 764aeeeee9609015
 stage cluster identity 4 89c23250adbae4d0
-stage cluster repr 8 3ac80afb5ec669ec
+stage cluster repr 8 77a133f5e3dbbf31
 stage cluster cache 3 942b9ea11340f538
 stage run_local repr 16 505085ec64b365d4
 stage flow value 35 a9841695cd0b5743
@@ -28,20 +28,20 @@ stage gather value 36 b246d5f6b4f45e36
 stage gpu identity 2 760a39ccc1bf6863
 stage gpu value 3 6700935d909c5d96
 step 01 add span 28..43
-class value 242 8433e70737c57689
+class value 242 169effec751936db
 class identity 22 ea374f8e4ee3ac77
-class repr 41 dc4b6a8f019303b1
+class repr 41 31f8c9452e3c8f3e
 class cache 3 942b9ea11340f538
 class wire 1 f896444935d839a4
 step 02 insert Foreign (198 units) at 2
-class value 277 d51fe33da31137c5
-class identity 24 0d39ea610b40a825
-class repr 64 6e8c15a690babe0a
+class value 277 c099641c5a2c1284
+class identity 24 aa4e86e9ddb008db
+class repr 64 13fe3b32fd8a3139
 class cache 5 faef79f581126368
-class wire 1 dc8adb104ed5014a
+class wire 1 83d530ddb487b34c
 step 03 insert HardBreak (1 units) at 205
-class value 242 324a576eed70453a
+class value 242 7b758529dde9d4cc
 class identity 22 cc6fdf702835f10e
-class repr 44 ba4061e2136e7948
+class repr 44 672ec89b62b4b9b0
 class cache 3 1031f2c4b445e150
 class wire 1 98e2a08c7febfc8a

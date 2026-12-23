@@ -1,15 +1,14 @@
 import * as fiber from '@react-three/fiber';
 import { extend, useStore, useThree, type ThreeElement, type ThreeElements } from '@react-three/fiber';
 import {
-  Suspense,
   createElement,
-  createContext,
   forwardRef,
   isValidElement,
   use,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
@@ -20,29 +19,28 @@ import { clear as clearSuspense, preload as preloadSuspense, suspend } from 'sus
 
 import {
   isFontFaceSelection,
-  resolveFontFace,
-  type FontFace,
-  type FontFaceConfig,
   type FontFaceSelection,
   type FontFaceFormat,
-  type FontFaceFormatInput,
   type FontFaceRasterOf,
-  type FontFaceSource,
 } from './font-face.js';
 import { inheritTextSpans, ownTextSpans, type FormattedText, type TextInput } from './formatted-text.js';
 import type { Font } from './font.js';
 import type { ParagraphLayoutSummary } from './layout.js';
-import { glyph } from './glyph.js';
-import { GlyphFontError } from './loader.js';
+import type { GlyphFontError } from './loader.js';
 import { type FontSelectionInput, type FontStack } from './loaded-font.js';
 import { namedFontFaces } from './config/font-face-leases.js';
 import { assertPropertyList, mergePropertyList } from './property-list.js';
-import { applyTextGroupOptions, desiredTextUpdate } from './internal/desired-text.js';
-import { createDefaultHandle } from './internal/default-handle.js';
-import { fontResourceKey } from './internal/font-resource-key.js';
+import { applyTextGroupOptions, desiredTextUpdate, textGroupArguments } from './internal/desired-text.js';
 import { joinFrameRequests } from './internal/frame-requests.js';
-import { declareProviderFontFaces, sameProviderFontFaceTable } from './internal/provider-font-faces.js';
-import { GlyphFontErrorBoundary } from './internal/react-error-boundaries.js';
+import type { ProviderFontFaceDeclaration } from './internal/provider-font-faces.js';
+import {
+  namedFontFace,
+  providerFontFaces,
+  useImmutableProvider,
+  withProviderBoundaries,
+  type DeclaredFontFaces,
+} from './internal/react/provider.js';
+import { neverChanges, Retention } from './internal/react/retention.js';
 import { Attempt } from './internal/retry.js';
 import {
   type Constraints,
@@ -52,16 +50,8 @@ import {
   type TextStyle,
 } from './text-properties.js';
 import type { RasterFormatMetadata } from './config/raster-format.js';
+import { threeHandleFonts, threeHandleRoot, threeRootHandle } from './three/internal/handle-access.js';
 import {
-  acquireThreeHandleFont,
-  isThreeHandleFontLoaded,
-  loadThreeHandleFont,
-  threeHandleFontSource,
-  threeHandleRoot,
-  threeRootHandle,
-} from './three/internal/handle-access.js';
-import {
-  ThreeConfig,
   Text as ThreeText,
   TextGroup as ThreeTextGroup,
   type StandaloneTextProperties,
@@ -71,6 +61,19 @@ import {
   type ThreeTextMaterial,
 } from './three.js';
 import {
+  GlyphHandleContext,
+  assertUsableHandle,
+  assertUsableRoot,
+  defaultGlyphContext,
+  defaultThreeHandle,
+  useSelectedGlyphContext,
+  type DefaultGlyphContextResource,
+  type GlyphReactContext,
+  useHold,
+} from './react/context.js';
+import {
+  assertLayoutCallback,
+  assertTextProperties,
   markFrameworkScene,
   threeRootHost,
   threeTextConstructionToken,
@@ -189,28 +192,6 @@ interface DesiredR3fTextSource {
   readonly style: PropertyList<TextStyle>;
 }
 
-type SelectedHookFontConfig<Format> = Readonly<{ format: FontFaceFormatInput<Format> }>;
-type DefaultHookFontConfig = Readonly<{ format?: FontFaceFormat }>;
-
-type TechniqueOfHookFormat<Format> = Format extends RasterFormatMetadata
-  ? Format
-  : Format extends { readonly raster: infer Technique extends RasterFormatMetadata }
-    ? Technique
-    : RasterFormatMetadata;
-
-/** Generic R3F hook for one source and optional raster-format declaration. */
-export interface UseFont {
-  /** Load and retain one immutable mounted Font lease through the selected R3F handle. */
-  (input: FontFaceSource): Font<RasterFormatMetadata>;
-  <const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Font<TechniqueOfHookFormat<Format>>;
-  /** Start the same stable default-handle Suspense load before a component requests it. */
-  preload(input: FontFaceSource): Promise<void>;
-  preload<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;
-  /** Release a preloaded default-handle resource without invalidating mounted Font leases. */
-  clear(input: FontFaceSource): void;
-  clear<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;
-}
-
 // Named hosts avoid collisions between R3F entry points' factory counters.
 extend({ PmndrsGlyphText: ThreeText, PmndrsGlyphTextGroup: ThreeTextGroup });
 
@@ -224,41 +205,15 @@ interface R3fFrameScheduler {
 // v10 exports its scheduler; v9 has none (and its roots carry no scheduler id). A named import of a missing export
 // fails to link, so the adapter reads it from the namespace, where v9 yields undefined.
 const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
-interface GlyphReactContext {
-  readonly handle: ThreeHandle;
-  readonly root: ThreeRoot;
-  readonly fontFaces: ReadonlyMap<string, FontFace>;
-}
-
-const GlyphHandleContext = createContext<GlyphReactContext | undefined>(undefined);
-const defaultThreeHandleName = '@pmndrs/glyph/react:default';
-const rootIds = new WeakMap<ThreeRoot, number>();
 type R3fRootStore = ReturnType<typeof useStore>;
-interface DefaultGlyphContextResource {
-  readonly context: GlyphReactContext;
-  retain(): () => void;
-  dispose(): void;
-}
-const defaultContexts = new WeakMap<R3fRootStore, DefaultGlyphContextResource>();
-const defaultRootNames = new WeakMap<R3fRootStore, string>();
-const defaultRootFinalizer = new FinalizationRegistry<ThreeRoot>((root) => {
-  try {
-    root.dispose();
-  } catch {
-    // A finalizer is only an abandoned-render safety net; explicit React cleanup owns correctness.
-  }
-});
-const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
+const rootIds = new WeakMap<ThreeRoot, number>();
+const declaredFontFaces: DeclaredFontFaces = new WeakMap();
 let nextHandleId = 1;
-let nextDefaultRootId = 1;
-const defaultThreeHandle = createDefaultHandle(() => glyph.handle(defaultThreeHandleName, ThreeConfig));
 
-export { GlyphErrorBoundary, type GlyphErrorBoundaryProps } from './internal/react-error-boundaries.js';
+export { useFont, type UseFont } from './react/fonts.js';
+export { GlyphErrorBoundary, type GlyphErrorBoundaryProps } from './internal/react/error-boundaries.js';
 
-export type GlyphProviderFontFace =
-  | FontFaceSource
-  | FontFace
-  | Readonly<{ src: FontFaceSource; format?: FontFaceConfig['format'] }>;
+export type GlyphProviderFontFace = ProviderFontFaceDeclaration;
 
 export interface GlyphProviderProps {
   /** Select a Three handle/root, or a named root on R3F's built-in default handle. */
@@ -280,10 +235,7 @@ export function GlyphProvider({
   children,
 }: GlyphProviderProps): ReactElement {
   const store = useStore();
-  const [initial] = useState(() => ({ handle, fontFaces }));
-  if (handle !== initial.handle || !sameProviderFontFaceTable(fontFaces, initial.fontFaces)) {
-    throw new Error('GlyphProvider handle and fontFaces are immutable; remount the provider to replace them');
-  }
+  useImmutableProvider(handle, fontFaces);
   let selection: Readonly<{ handle: ThreeHandle; root: ThreeRoot }>;
   let defaultResource: DefaultGlyphContextResource | undefined;
   if (handle === undefined) {
@@ -298,147 +250,18 @@ export function GlyphProvider({
   }
   assertUsableHandle(selection.handle);
   assertUsableRoot(selection.root);
-  const [faces] = useState(() => providerFontFaces(fontFaces));
+  const [faces] = useState(() => providerFontFaces(declaredFontFaces, fontFaces));
   const [context] = useState<GlyphReactContext>(() =>
     Object.freeze({ handle: selection.handle, root: selection.root, fontFaces: faces.byName }),
   );
-  useLayoutEffect(() => faces.retain(), [faces]);
-  useLayoutEffect(() => defaultResource?.retain(), [defaultResource]);
+  useHold(faces.retain);
+  useHold(defaultResource?.retain);
 
-  let content: ReactNode = createElement(GlyphHandleContext.Provider, { value: context }, children);
-  if (fontFaces !== undefined || fallback !== undefined) {
-    content = createElement(Suspense, { fallback: fallback ?? null }, content);
-  }
-  if (errorFallback !== undefined) {
-    content = createElement(GlyphFontErrorBoundary, { fallback: errorFallback }, content);
-  }
-  return content as ReactElement;
-}
-
-function useSelectedGlyphContext(): GlyphReactContext {
-  const store = useStore();
-  const provided = use(GlyphHandleContext);
-  const handle = provided === undefined ? use(defaultThreeHandle.load()) : undefined;
-  const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
-  useLayoutEffect(() => resource?.retain(), [resource]);
-  if (provided !== undefined) return provided;
-  if (resource === undefined) throw new Error('R3F default Glyph context was not created');
-  return resource.context;
-}
-
-function defaultGlyphContext(store: R3fRootStore, handle: ThreeHandle): DefaultGlyphContextResource {
-  assertUsableHandle(handle);
-  const existing = defaultContexts.get(store);
-  if (existing !== undefined && existing.context.handle === handle && !existing.context.root.disposed) return existing;
-  let rootName = defaultRootNames.get(store);
-  if (rootName === undefined) {
-    rootName = `@pmndrs/glyph/react:root:${nextDefaultRootId}`;
-    nextDefaultRootId += 1;
-    defaultRootNames.set(store, rootName);
-  }
-  const context = Object.freeze({ handle, root: handle(rootName), fontFaces: emptyFontFaces });
-  let references = 0;
-  let releaseRevision = 0;
-  let disposed = false;
-  const resource: DefaultGlyphContextResource = Object.freeze({
-    context,
-    retain(): () => void {
-      if (disposed) throw new Error('R3F cannot retain a disposed default Glyph root');
-      references += 1;
-      releaseRevision += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        references -= 1;
-        if (references !== 0) return;
-        const revision = ++releaseRevision;
-        queueMicrotask(() => {
-          if (references === 0 && releaseRevision === revision) resource.dispose();
-        });
-      };
-    },
-    dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      defaultRootFinalizer.unregister(resource);
-      context.root.dispose();
-    },
+  return withProviderBoundaries(createElement(GlyphHandleContext, { value: context }, children), {
+    fontFaces,
+    fallback,
+    errorFallback,
   });
-  defaultRootFinalizer.register(store, context.root, resource);
-  defaultContexts.set(store, resource);
-  return resource;
-}
-
-interface ProviderFontFaces {
-  readonly byName: ReadonlyMap<string, FontFace>;
-  readonly disposed: boolean;
-  retain(): () => void;
-  dispose(): void;
-}
-
-const emptyProviderFontFaces: ProviderFontFaces = {
-  byName: emptyFontFaces,
-  disposed: false,
-  retain: () => () => undefined,
-  dispose: () => undefined,
-};
-const providerFontFaceCache = new WeakMap<Readonly<Record<string, GlyphProviderFontFace>>, ProviderFontFaces>();
-const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>((owned) => {
-  for (const face of owned) face.dispose();
-});
-
-function providerFontFaces(table: GlyphProviderProps['fontFaces']): ProviderFontFaces {
-  if (table === undefined) return emptyProviderFontFaces;
-  const existing = providerFontFaceCache.get(table);
-  if (existing !== undefined && !existing.disposed) return existing;
-  const resource = createProviderFontFaces(table);
-  providerFontFaceCache.set(table, resource);
-  return resource;
-}
-
-function createProviderFontFaces(table: Readonly<Record<string, GlyphProviderFontFace>>): ProviderFontFaces {
-  const { byName, owned } = declareProviderFontFaces(table);
-  let references = 0;
-  let releaseRevision = 0;
-  let disposed = false;
-  providerFontFaceFinalizer.register(table, owned, byName);
-  const resource: ProviderFontFaces = Object.freeze({
-    byName,
-    get disposed(): boolean {
-      return disposed;
-    },
-    retain(): () => void {
-      if (disposed) throw new Error('GlyphProvider cannot retain disposed fontFaces');
-      references += 1;
-      releaseRevision += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        references -= 1;
-        const revision = ++releaseRevision;
-        queueMicrotask(() => {
-          if (references === 0 && releaseRevision === revision) resource.dispose();
-        });
-      };
-    },
-    dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      providerFontFaceFinalizer.unregister(byName);
-      for (const face of owned) face.dispose();
-    },
-  });
-  return resource;
-}
-
-function assertUsableHandle(handle: ThreeHandle): void {
-  if (handle.disposed) throw new Error('R3F cannot construct Text or TextGroup from a disposed Three handle');
-}
-
-function assertUsableRoot(root: ThreeRoot): void {
-  if (root.disposed) throw new Error('R3F cannot construct Text or TextGroup from a disposed Three root');
 }
 
 function selectReactRoot(selection: ThreeHandle | ThreeRoot): Readonly<{ handle: ThreeHandle; root: ThreeRoot }> {
@@ -536,11 +359,7 @@ function resolveReactTextFont(
 ): FontSelectionInput<RasterFormatMetadata> | FontFaceSelection {
   if (selection === undefined) throw new TypeError('an outer R3F Text requires a font');
   if (typeof selection !== 'string') return selection;
-  const face = context.fontFaces.get(selection) ?? resolveFontFace(selection);
-  if (face === undefined) {
-    throw new GlyphFontError('FONT_FACE_NOT_FOUND', `FontFace ${JSON.stringify(selection)} is not defined`);
-  }
-  return face;
+  return namedFontFace(selection, context.fontFaces);
 }
 
 function collectTextFontFaces(
@@ -620,9 +439,13 @@ function TextObject({
 }): ReactElement {
   const [constructorArguments] = useState<
     [typeof threeTextConstructionToken, StandaloneTextProperties<RasterFormatMetadata>, ThreeRootHost]
-  >(() => [threeTextConstructionToken, desired, threeRootHost(root)]);
+  >(() => {
+    const host = threeRootHost(root);
+    assertTextProperties(host, desired);
+    assertLayoutCallback(onLayout);
+    return [threeTextConstructionToken, desired, host];
+  });
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const invalidate = useThree((state) => state.invalidate);
   const frameStore = useStore();
   useLayoutEffect(() => retainGlyphFrame(frameStore, root), [frameStore, root]);
   const publishObject = useMemo(
@@ -630,11 +453,7 @@ function TextObject({
     [store],
   );
 
-  useLayoutEffect(() => {
-    if (object === undefined) return;
-    markFrameworkScene(object);
-    if (updateTextFromFramework(object, desiredTextUpdate(desired))) invalidate();
-  }, [desired, invalidate, object]);
+  useApplied(object, desired, applyText);
 
   return createElement<ThreeElement<typeof ThreeText>>('pmndrsGlyphText', {
     ...objectProps,
@@ -642,6 +461,33 @@ function TextObject({
     onLayout,
     ref: publishObject,
   });
+}
+
+function applyText(
+  object: ThreeText<RasterFormatMetadata>,
+  desired: DesiredR3fTextProperties<RasterFormatMetadata>,
+): boolean {
+  markFrameworkScene(object);
+  return updateTextFromFramework(object, desiredTextUpdate(desired));
+}
+
+/**
+ * Applies `desired` to `object` in the commit that changed either, and asks for a frame when `apply` changed something.
+ * React runs a layout effect again when it shows a tree it had hidden, and the application may have written to the object
+ * since: what it has already been given is not applied twice.
+ */
+function useApplied<Object, Desired>(
+  object: Object | undefined,
+  desired: Desired,
+  apply: (object: Object, desired: Desired) => boolean,
+): void {
+  const invalidate = useThree((state) => state.invalidate);
+  const applied = useRef<{ readonly object: Object; readonly desired: Desired }>(undefined);
+  useLayoutEffect(() => {
+    if (object === undefined || (applied.current?.object === object && applied.current.desired === desired)) return;
+    if (apply(object, desired)) invalidate();
+    applied.current = { object, desired };
+  }, [apply, desired, invalidate, object]);
 }
 
 interface GlyphFrame {
@@ -742,26 +588,14 @@ function TextGroupObject({
   readonly options: Omit<R3fTextGroupProps, 'ref'>;
   readonly store: ObjectStore<ThreeTextGroup>;
 }): ReactElement {
-  const [constructorArguments] = useState<[typeof threeTextConstructionToken, TextGroupOptions, ThreeRootHost]>(() => [
-    threeTextConstructionToken,
-    {
-      ...(options.renderOrder === undefined ? {} : { renderOrder: options.renderOrder }),
-      ...(options.batching === undefined ? {} : { batching: options.batching }),
-      ...(options.material === undefined ? {} : { material: options.material }),
-      ...(options.pixelSnapping === undefined ? {} : { pixelSnapping: options.pixelSnapping }),
-    },
-    threeRootHost(root),
-  ]);
+  const [constructorArguments] = useState(() => textGroupArguments(threeRootHost(root), options));
   const object = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  const invalidate = useThree((state) => state.invalidate);
   const publishObject = useMemo(() => (value: ThreeTextGroup | null) => store.publish(value ?? undefined), [store]);
   const { batching, material, renderOrder } = options;
 
   // Group presentation is complete desired state owned here, not by r3f prop diffing, so a removed prop resets.
-  useLayoutEffect(() => {
-    if (object === undefined) return;
-    if (applyTextGroupOptions(object, { batching, material, renderOrder })) invalidate();
-  }, [batching, invalidate, material, object, renderOrder]);
+  const desired = useMemo(() => ({ batching, material, renderOrder }), [batching, material, renderOrder]);
+  useApplied(object, desired, applyTextGroupOptions);
 
   return createElement<ThreeElement<typeof ThreeTextGroup>>(
     'pmndrsGlyphTextGroup',
@@ -772,188 +606,6 @@ function TextGroupObject({
     },
     options.children,
   );
-}
-
-interface ReactFontFaceResource {
-  readonly handle: ThreeHandle;
-  readonly face: FontFace;
-  readonly ready: Promise<void>;
-  readonly suspenseKey: ReactFontSuspenseKey;
-  readonly status: 'pending' | 'fulfilled' | 'rejected';
-  readonly load: Attempt<void>;
-  markPendingMount(): void;
-  pinPreload(): void;
-  retain(): () => void;
-  clear(): void;
-}
-
-interface DefaultFontPreload {
-  promise: Promise<void>;
-  resource: ReactFontFaceResource | undefined;
-}
-
-const reactFontFaces = new WeakMap<ThreeHandle, Map<string, ReactFontFaceResource>>();
-const defaultFontPreloads = new Map<string, DefaultFontPreload>();
-const reactFontSuspenseNamespace = '@pmndrs/glyph/react:use-font';
-type ReactFontSuspenseKey = [typeof reactFontSuspenseNamespace, ThreeHandle, Promise<void>];
-
-/** Load through the selected handle while React owns the declaration and mounted immutable Font lease. */
-function useFontHook(input: FontFaceSource): Font<RasterFormatMetadata>;
-function useFontHook<const Format>(
-  input: FontFaceSource,
-  config: SelectedHookFontConfig<Format>,
-): Font<TechniqueOfHookFormat<Format>>;
-function useFontHook(input: FontFaceSource, config: DefaultHookFontConfig = {}): Font<RasterFormatMetadata> {
-  const handle = useSelectedGlyphContext().handle;
-  const resource = reactFontFaceResource(handle, input, config);
-  resource.markPendingMount();
-  if (resource.status !== 'fulfilled') suspend(loadReactFontResource, resource.suspenseKey);
-  const store = useMemo(() => createMountedHookFontStore(resource), [resource]);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-}
-
-function preloadFont(input: FontFaceSource): Promise<void>;
-function preloadFont<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): Promise<void>;
-function preloadFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): Promise<void> {
-  const key = fontResourceKey(input, config.format);
-  const existing = defaultFontPreloads.get(key);
-  if (existing !== undefined) return existing.promise;
-  const preload: DefaultFontPreload = { promise: Promise.resolve(), resource: undefined };
-  preload.promise = defaultThreeHandle
-    .load()
-    .then((handle) => {
-      if (defaultFontPreloads.get(key) !== preload) return;
-      const rejected = reactFontFaces.get(handle)?.get(key);
-      if (rejected?.status === 'rejected') rejected.clear();
-      const resource = reactFontFaceResource(handle, input, config);
-      preload.resource = resource;
-      resource.pinPreload();
-      preloadSuspense(loadReactFontResource, resource.suspenseKey);
-      return resource.ready;
-    })
-    .catch((error: unknown) => {
-      if (defaultFontPreloads.get(key) === preload) defaultFontPreloads.delete(key);
-      throw error;
-    });
-  defaultFontPreloads.set(key, preload);
-  return preload.promise;
-}
-
-function clearFont(input: FontFaceSource): void;
-function clearFont<const Format>(input: FontFaceSource, config: SelectedHookFontConfig<Format>): void;
-function clearFont(input: FontFaceSource, config: DefaultHookFontConfig = {}): void {
-  const key = fontResourceKey(input, config.format);
-  const preload = defaultFontPreloads.get(key);
-  defaultFontPreloads.delete(key);
-  preload?.resource?.clear();
-  const handle = defaultThreeHandle.ready();
-  if (handle !== undefined) reactFontFaces.get(handle)?.get(key)?.clear();
-}
-
-export const useFont: UseFont = Object.assign(useFontHook, { preload: preloadFont, clear: clearFont });
-
-function loadReactFontResource(
-  _namespace: typeof reactFontSuspenseNamespace,
-  _handle: ThreeHandle,
-  ready: Promise<void>,
-): Promise<void> {
-  return ready;
-}
-
-function reactFontFaceResource(
-  handle: ThreeHandle,
-  input: FontFaceSource,
-  config: DefaultHookFontConfig,
-): ReactFontFaceResource {
-  let cache = reactFontFaces.get(handle);
-  if (cache === undefined) {
-    cache = new Map();
-    reactFontFaces.set(handle, cache);
-  }
-  const key = fontResourceKey(input, config.format);
-  const existing = cache.get(key);
-  if (existing?.load.retryRequested === true) existing.clear();
-  else if (existing !== undefined && (!existing.face.disposed || existing.status === 'rejected')) return existing;
-  const face = hookFontFace(input, config);
-  let references = 0;
-  let releaseRevision = 0;
-  let pendingMount = false;
-  let preloadPinned = false;
-  let disposed = false;
-  let status: ReactFontFaceResource['status'] = 'pending';
-  const releaseFace = (): void => {
-    if (!face.disposed) face.dispose();
-  };
-  const ready = loadThreeHandleFont(handle, face).then(
-    () => {
-      status = 'fulfilled';
-    },
-    (error: unknown) => {
-      status = 'rejected';
-      pendingMount = false;
-      preloadPinned = false;
-      const preload = defaultFontPreloads.get(key);
-      if (preload?.resource?.face === face) defaultFontPreloads.delete(key);
-      releaseFace();
-      throw error;
-    },
-  );
-  const suspenseKey: ReactFontSuspenseKey = [reactFontSuspenseNamespace, handle, ready];
-  const disposeIfUnused = (): void => {
-    if (references !== 0 || pendingMount || preloadPinned || disposed) return;
-    disposed = true;
-    if (cache.get(key)?.face === face) cache.delete(key);
-    clearSuspense(suspenseKey);
-    releaseFace();
-  };
-  const resource: ReactFontFaceResource = Object.freeze({
-    handle,
-    face,
-    ready,
-    suspenseKey,
-    load: new Attempt(ready),
-    get status(): ReactFontFaceResource['status'] {
-      return status;
-    },
-    markPendingMount(): void {
-      if (references === 0 && status !== 'rejected') pendingMount = true;
-    },
-    pinPreload(): void {
-      preloadPinned = true;
-    },
-    retain(): () => void {
-      if (disposed) throw new Error('React cannot retain a disposed font resource');
-      references += 1;
-      releaseRevision += 1;
-      pendingMount = false;
-      preloadPinned = false;
-      const preload = defaultFontPreloads.get(key);
-      if (preload?.resource === resource) defaultFontPreloads.delete(key);
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        references -= 1;
-        const revision = ++releaseRevision;
-        queueMicrotask(() => {
-          if (references === 0 && releaseRevision === revision) disposeIfUnused();
-        });
-      };
-    },
-    clear(): void {
-      pendingMount = false;
-      preloadPinned = false;
-      if (cache.get(key)?.face === face) cache.delete(key);
-      clearSuspense(suspenseKey);
-      disposeIfUnused();
-    },
-  });
-  cache.set(key, resource);
-  return resource;
-}
-
-function hookFontFace(input: FontFaceSource, config: DefaultHookFontConfig): FontFace {
-  return config.format === undefined ? glyph.fontFace(input) : glyph.fontFace(input, { format: config.format });
 }
 
 const fontSuspenseNamespace = '@pmndrs/glyph/react:font';
@@ -968,17 +620,18 @@ function useHandleFontFaces(
 ): ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>> {
   // Every missing load starts before the first one suspends, so nested fonts never form a waterfall.
   for (const selection of selections) {
-    if (isThreeHandleFontLoaded(handle, selection)) continue;
+    if (threeHandleFonts(handle).isLoaded(selection)) continue;
     const key = fontSuspenseKey(handle, selection);
     const load = fontLoads.get(key);
     if (load?.retryRequested === true) clearSuspense(key);
     preloadSuspense(loadSuspenseFont, key);
   }
   for (const selection of selections) {
-    if (!isThreeHandleFontLoaded(handle, selection)) suspend(loadSuspenseFont, fontSuspenseKey(handle, selection));
+    if (!threeHandleFonts(handle).isLoaded(selection)) suspend(loadSuspenseFont, fontSuspenseKey(handle, selection));
   }
   const store = useMemo(() => createMountedFontStore(handle, selections), [handle, selections]);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  useHold(store.retain);
+  return useSyncExternalStore(neverChanges, store.getSnapshot, store.getSnapshot);
 }
 
 function loadSuspenseFont(
@@ -986,7 +639,7 @@ function loadSuspenseFont(
   handle: ThreeHandle,
   selection: FontFaceSelection,
 ): Promise<FontFaceSelection> {
-  const load = new Attempt(loadThreeHandleFont(handle, selection));
+  const load = new Attempt(threeHandleFonts(handle).load(selection));
   const key = fontSuspenseKey(handle, selection);
   fontLoads.set(key, load);
   // A loaded font is read from the handle, so only a pending or failed load needs the entry, which nothing else drops.
@@ -1034,82 +687,32 @@ function createObjectStore<Value>(): ObjectStore<Value> {
 }
 
 interface MountedFontStore {
-  readonly subscribe: (listener: () => void) => () => void;
+  readonly retain: () => () => void;
   readonly getSnapshot: () => ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>>;
 }
 
 const emptyLoadedFonts: ReadonlyMap<FontFaceSelection, Font<RasterFormatMetadata>> = new Map();
 const emptyMountedFontStore: MountedFontStore = {
-  subscribe: () => () => undefined,
+  retain: () => () => undefined,
   getSnapshot: () => emptyLoadedFonts,
 };
 
+/** The loaded fonts, and from the mount on the component's own leases of them. */
 function createMountedFontStore(handle: ThreeHandle, selections: readonly FontFaceSelection[]): MountedFontStore {
   if (selections.length === 0) return emptyMountedFontStore;
-  const source = new Map(selections.map((selection) => [selection, threeHandleFontSource(handle, selection)]));
-  let current = source;
-  let mounted: readonly Font<RasterFormatMetadata>[] | undefined;
-  const listeners = new Set<() => void>();
+  const fonts = threeHandleFonts(handle);
+  const source = new Map(selections.map((selection) => [selection, fonts.peek(selection)]));
+  let mounted: Map<FontFaceSelection, Font<RasterFormatMetadata>> | undefined;
+  const retention = new Retention(() => {
+    for (const font of mounted!.values()) font.dispose();
+    mounted = undefined;
+  });
   return {
-    subscribe(listener) {
-      listeners.add(listener);
-      if (mounted === undefined) {
-        const acquired = new Map<FontFaceSelection, Font<RasterFormatMetadata>>();
-        for (const selection of selections) acquired.set(selection, acquireThreeHandleFont(handle, selection));
-        mounted = [...acquired.values()];
-        current = acquired;
-        for (const subscriber of listeners) subscriber();
-      }
-      return () => {
-        if (!listeners.delete(listener) || listeners.size !== 0 || mounted === undefined) return;
-        const released = mounted;
-        mounted = undefined;
-        current = source;
-        for (const font of released) font.dispose();
-      };
+    retain() {
+      mounted ??= new Map(selections.map((selection) => [selection, fonts.acquire(selection)]));
+      return retention.retain();
     },
-    getSnapshot: () => current,
-  };
-}
-
-interface MountedHookFontStore {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly getSnapshot: () => Font<RasterFormatMetadata>;
-}
-
-function createMountedHookFontStore(resource: ReactFontFaceResource): MountedHookFontStore {
-  const source = threeHandleFontSource(resource.handle, resource.face);
-  let current = source;
-  let mounted: Font<RasterFormatMetadata> | undefined;
-  let releaseResource: (() => void) | undefined;
-  const listeners = new Set<() => void>();
-  return {
-    subscribe(listener) {
-      listeners.add(listener);
-      if (mounted === undefined) {
-        releaseResource = resource.retain();
-        try {
-          mounted = acquireThreeHandleFont(resource.handle, resource.face);
-          current = mounted;
-        } catch (error) {
-          releaseResource();
-          releaseResource = undefined;
-          throw error;
-        }
-        for (const subscriber of listeners) subscriber();
-      }
-      return () => {
-        if (!listeners.delete(listener) || listeners.size !== 0 || mounted === undefined) return;
-        const releasedFont = mounted;
-        const releasedResource = releaseResource;
-        mounted = undefined;
-        releaseResource = undefined;
-        current = source;
-        releasedFont.dispose();
-        releasedResource?.();
-      };
-    },
-    getSnapshot: () => current,
+    getSnapshot: () => mounted ?? source,
   };
 }
 

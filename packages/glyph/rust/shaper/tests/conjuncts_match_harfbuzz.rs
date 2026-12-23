@@ -2,10 +2,11 @@
 //! in `blwf`. The Indic shaper asks whether that lookup would apply before it picks the base
 //! consonant; HarfRust 0.12.0 always answered no (harfbuzz/harfrust#482).
 //!
-//! `fonts/NotoSansBengali-Conjuncts.ttf` holds the glyphs of `WORDS`: `hb-subset --text=...
+//! `fonts/NotoSansBengali-Conjuncts.ttf` holds the glyphs of `WORDS` and of one more word: `hb-subset --text=...
 //! --layout-features='*' --layout-scripts='*'` on Noto Sans Bengali 3.011, under the OFL beside it.
 //!
 //! `cargo test --release --features oracle --test conjuncts_match_harfbuzz`
+#![cfg(feature = "oracle")]
 
 use pmndrs_glyph_shaper::engine::oracle::{
     capture::capture,
@@ -23,15 +24,15 @@ const FONT_SIZE: f32 = 16.0;
 const WORDS: [(&str, &[(u32, f32)]); 3] = [
     (
         "\u{9a6}\u{9cd}\u{9ac}\u{9be}\u{9b0}\u{9be}",
-        &[(33, 531.0), (60, 0.0), (12, 266.0), (8, 596.0), (12, 266.0)],
+        &[(35, 531.0), (66, 0.0), (13, 266.0), (8, 596.0), (13, 266.0)],
     ),
     (
         "\u{997}\u{9cd}\u{9b0}\u{9b9}\u{9a3}",
-        &[(27, 695.0), (48, 0.0), (10, 534.0), (4, 620.0)],
+        &[(29, 695.0), (53, 0.0), (11, 534.0), (4, 620.0)],
     ),
     (
         "\u{995}\u{9cd}\u{9b7}\u{9c7}\u{9a4}\u{9cd}\u{9b0}",
-        &[(78, 321.0), (16, 859.0), (19, 662.0)],
+        &[(85, 321.0), (17, 859.0), (21, 662.0)],
     ),
 ];
 const SPACE: (u32, f32) = (1, 260.0);

@@ -3,6 +3,7 @@
 //! has to be drawn.
 //!
 //! `cargo test --release --features oracle --test corrected_edge_graphemes`
+#![cfg(feature = "oracle")]
 
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
@@ -47,8 +48,7 @@ fn drawn_clusters(library: &FontLibrary, text: &[u16], width: f32) -> BTreeSet<u
         .collect()
 }
 
-#[test]
-fn every_cluster_of_a_corrected_line_edge_is_drawn() {
+fn devanagari() -> FontLibrary {
     let font = font_spec("devanagari").expect("a font the oracle names");
     let fonts =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../benches/fixtures/fonts");
@@ -56,6 +56,39 @@ fn every_cluster_of_a_corrected_line_edge_is_drawn() {
     library
         .insert("devanagari", fs::read(fonts.join(font.path)).unwrap())
         .expect("prepare the font");
+    library
+}
+
+/// Another width that breaks the lines at the same places draws the same glyphs, so each keeps its id.
+#[test]
+fn the_glyphs_of_a_line_edge_keep_their_ids_when_the_width_changes() {
+    let library = devanagari();
+    let mut session = Session::new(&library, &[&["devanagari"]]).expect("session");
+    let mut ids = Vec::new();
+    for width in [40.0, 41.0, 40.0] {
+        let model = Model {
+            text: utf16("\u{938}\u{94d}\u{924}\u{930} \u{938}\u{94d}\u{924}\u{930}"),
+            layout: Layout {
+                width,
+                ..Layout::default()
+            },
+            ..Model::default()
+        };
+        let output = session.step(&model, &[], Route::FULL).expect("layout");
+        let layout = capture(&session, &output).expect("capture");
+        assert_eq!(layout.u32_rows("positioned.line.glyph_start").len(), 2);
+        ids.push(layout.u32_rows("positioned.glyph.stable_id"));
+    }
+    // Three glyphs a word and the space between them.
+    assert_eq!(ids[0].len(), 7);
+    assert_eq!(ids[0].iter().collect::<BTreeSet<_>>().len(), 7);
+    assert_eq!(ids[1], ids[0]);
+    assert_eq!(ids[2], ids[0]);
+}
+
+#[test]
+fn every_cluster_of_a_corrected_line_edge_is_drawn() {
+    let library = devanagari();
     let mut rng = Rng::new(1);
     let mut missing = Vec::new();
     for _ in 0..400 {

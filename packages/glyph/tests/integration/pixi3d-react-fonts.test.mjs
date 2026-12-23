@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { gunzipSync } from 'node:zlib';
 import { StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
 
 import { bitmap, createFontStack, glyph, msdf, slug } from '@pmndrs/glyph';
@@ -15,7 +14,7 @@ const { GlyphProvider, Text, useBitmap, useFont, useMsdf, useSlug } = await impo
 
 const bitmapFixture = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const iconSlugFixture = new URL(
-  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz',
+  '../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb',
   import.meta.url,
 );
 const multiFormatFixture = new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url);
@@ -182,13 +181,17 @@ test('useMsdf and useSlug lease their format of one source through a provider ha
       createElement(Text, { key: 'slug', font: slugFont, ref: texts.ref }, 'slug'),
     ];
   }
+  const created = captureCreatedFontFaces();
   const host = await mountPixi(createElement(GlyphProvider, { handle, fallback: null }, createElement(Formats)));
   try {
+    // Wait for what the hooks suspended on: a compressed font takes longer than one `act` to load.
+    await host.settle(Promise.all(created.faces.map((face) => face.load())));
     const [msdfText, slugText] = texts.seen.slice(-2);
     assert.equal(msdfText.font.raster, msdf);
     assert.equal(slugText.font.raster, slug);
     assert.ok(msdfText instanceof Pixi3DText);
   } finally {
+    created.restore();
     await host.unmount();
     useMsdf.clear(input);
     useSlug.clear(input);
@@ -242,7 +245,7 @@ test('a rejected hook resource stays stable for the error boundary and a later p
 test('Text takes a Font, a FontStack, a FontFace and a family name, and swaps between them', async () => {
   const [latin, icon] = await Promise.all([
     loadFont({ baked: { bytes: bitmapBytes } }, bitmap(strikes)),
-    loadFont({ baked: { bytes: gunzipSync(await readFile(iconSlugFixture)) } }, slug),
+    loadFont({ baked: { bytes: await readFile(iconSlugFixture) } }, slug),
   ]);
   const face = glyph.fontFace(new Blob([bitmapBytes]), { family: 'Pixi3DReactFontKinds', format: bitmap(strikes) });
   await face.load();

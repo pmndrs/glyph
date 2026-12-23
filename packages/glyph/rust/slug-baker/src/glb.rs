@@ -134,6 +134,8 @@ pub(crate) fn build_slug_glb(
         "extensions": {
             SLUG_EXTENSION: {
                 "version": 0,
+                "payloadEncoding": "ktx2",
+                "compression": "none",
                 "rasterKey": raster_key,
                 "fingerprint": compatibility,
                 "planeUnitsPerEm": SLUG_PLANE_UNITS_PER_EM,

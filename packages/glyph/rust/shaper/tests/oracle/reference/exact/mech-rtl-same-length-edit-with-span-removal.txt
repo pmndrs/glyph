@@ -9,9 +9,9 @@ stage bidi value 8 1dff00e6e745ec54
 stage style value 26 9f8c1991fde989a3
 stage shaping_run value 5 ac8d0247b4e87685
 stage shape value 14 cdfc6c8d6175a00b
-stage cluster value 29 06d042ad90590f6e
+stage cluster value 29 f84728a401371a78
 stage cluster identity 4 d39c409d12d70809
-stage cluster repr 11 652ad9497a4e19ae
+stage cluster repr 11 9813e0bb253ce3c5
 stage run_local repr 16 7de08c1dd9783e48
 stage flow value 35 ee93641f8477e557
 stage positioned identity 3 e05c524f1df96de3
@@ -27,7 +27,7 @@ stage gather value 36 f7adbc741d315611
 stage gpu identity 2 0fe393ab060a9d91
 stage gpu value 3 2d84f2b48da8f2ef
 step 01 capitalize and remove the span
-class value 230 d79ef2cff3bff0fe
+class value 230 718ff3e816307ec0
 class identity 22 c11de35302f5c92e
-class repr 44 6b3de83cdb5552e8
+class repr 44 f2c98025510d0a95
 class wire 1 f2689c568d55ec98

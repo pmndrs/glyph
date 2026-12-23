@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { createFontStack, glyph, GlyphFontError, GlyphInputError, msdf, slug, span, txt } from '@pmndrs/glyph';
 import { id } from '@pmndrs/glyph/core';
@@ -14,10 +13,8 @@ import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
 const fontBytes = await readFile(
   new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url),
 );
-const iconSlugBytes = gunzipSync(
-  await readFile(
-    new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz', import.meta.url),
-  ),
+const iconSlugBytes = await readFile(
+  new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb', import.meta.url),
 );
 globalThis.GPUBufferUsage ??= { VERTEX: 32, COPY_DST: 8, STORAGE: 128 };
 await glyph.init();

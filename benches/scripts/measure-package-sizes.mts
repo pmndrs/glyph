@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { brotliCompress, brotliCompressSync, constants, gunzipSync, gzip, gzipSync } from 'node:zlib';
+import { brotliCompress, brotliCompressSync, constants, gzip, gzipSync } from 'node:zlib';
 
 import {
   bundleJavaScriptVariants,
@@ -173,18 +173,10 @@ async function measureWasm(id: string, label: string, source: URL): Promise<Meas
   };
 }
 
-async function measureFontAsset(
-  id: string,
-  label: string,
-  source: URL,
-  transport: 'identity' | 'gzip',
-): Promise<MeasuredEntry> {
-  const transferred = await readFile(source);
-  const payload = transport === 'gzip' ? gunzipSync(transferred) : transferred;
+async function measureFontAsset(id: string, label: string, source: URL): Promise<MeasuredEntry> {
+  const payload = await readFile(source);
   const [gzipBytes, brotliBytes] = await Promise.all([
-    transport === 'gzip'
-      ? Promise.resolve(transferred.byteLength)
-      : gzipAsync(payload, { level: 9 }).then((compressed) => compressed.byteLength),
+    gzipAsync(payload, { level: 9 }).then((compressed) => compressed.byteLength),
     brotliCompressAsync(payload, {
       params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
     }).then((compressed) => compressed.byteLength),
@@ -194,7 +186,7 @@ async function measureFontAsset(
     label,
     status: 'measured',
     format: 'font-asset',
-    sha256: sha256(transferred),
+    sha256: sha256(payload),
     rawBytes: payload.byteLength,
     minifiedBytes: payload.byteLength,
     gzipBytes,
@@ -374,37 +366,31 @@ const [interBitmap, interMsdf, interSlug, iconsBitmap, iconsMsdf, iconsSlug] = a
     'font-inter-bitmap-16-32',
     'Inter font · Bitmap',
     new URL('../fixtures/rendering/inter-bitmap-16-32.font.glb', import.meta.url),
-    'identity',
   ),
   measureFontAsset(
     'font-inter-mtsdf',
     'Inter font · MTSDF',
-    new URL('../fixtures/rendering/inter-mtsdf.font.glb.gz', import.meta.url),
-    'gzip',
+    new URL('../fixtures/rendering/inter-mtsdf.font.glb', import.meta.url),
   ),
   measureFontAsset(
     'font-inter-slug',
     'Inter font · Slug',
-    new URL('../fixtures/rendering/inter-slug.font.glb.gz', import.meta.url),
-    'gzip',
+    new URL('../fixtures/rendering/inter-slug.font.glb', import.meta.url),
   ),
   measureFontAsset(
     'font-icons-bitmap-16-32',
     'Font Awesome icons · Bitmap',
     new URL('../fixtures/rendering/font-awesome-free-6.7.2-bitmap-16-32.font.glb', import.meta.url),
-    'identity',
   ),
   measureFontAsset(
     'font-icons-mtsdf',
     'Font Awesome icons · MTSDF',
-    new URL('../fixtures/rendering/font-awesome-free-6.7.2-mtsdf.font.glb.gz', import.meta.url),
-    'gzip',
+    new URL('../fixtures/rendering/font-awesome-free-6.7.2-mtsdf.font.glb', import.meta.url),
   ),
   measureFontAsset(
     'font-icons-slug',
     'Font Awesome icons · Slug',
-    new URL('../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz', import.meta.url),
-    'gzip',
+    new URL('../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb', import.meta.url),
   ),
 ]);
 
@@ -482,6 +468,11 @@ const entries: SizeEntry[] = [
     false,
     true,
     true,
+  ),
+  await measureWasm(
+    'zstd-decoder-wasm',
+    'Zstandard decoder Wasm',
+    new URL('../../packages/glyph/dist/zstd-decoder.wasm', import.meta.url),
   ),
   await measureWasm(
     'bitmap-baker-wasm',

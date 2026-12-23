@@ -5,6 +5,8 @@ import { deriveRasterKey } from './raster-identity.js';
 export const SLUG_KIND = 'slug' as const;
 export const SLUG_EXTENSION = 'PMNDRS_font_slug' as const;
 export const SLUG_FORMAT_VERSION = 0 as const;
+/** Slug `payloadEncoding` of compressed data: curves, headers and references as byte-split deltas; split records. */
+export const SLUG_FILTERED_ENCODING = 'delta-split' as const;
 export const SLUG_GENERATOR_VERSION = '0.0.0' as const;
 export const SLUG_PLANE_UNITS_PER_EM = 2048 as const;
 export const SLUG_GLYPH_RECORD_STRIDE = 40 as const;

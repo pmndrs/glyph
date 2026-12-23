@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 d8e961640812f7a0
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 439f36d3ec38d94b
+stage cluster value 29 7324361e2cdb4172
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 7e5e853c660d5a1c
+stage cluster repr 11 9df7cd678c989ce5
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -32,32 +32,32 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 shadow on
-class value 268 bafce629340085c1
+class value 268 67c161d580d6f7d5
 class identity 29 af1a47f89a3b1685
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
 class wire 1 94644a64afc43f2a
 step 02 moved
-class value 268 40235b0ca797769d
+class value 268 54810e91cd1a2e0d
 class identity 29 7f88bfc3faa48318
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
 class wire 1 6889dcc9c8c868ab
 step 03 recolour and same-length edit
-class value 268 961d539c0c101e56
+class value 268 e146432c75b0e2a4
 class identity 29 a6bfe8e1051786de
-class repr 64 5e8596b9a2799b0e
+class repr 64 e741448f547899c9
 class cache 5 ab968f21cb7a4012
 class wire 1 c28d7c8810bfbd66
 step 04 shadow off and edit
-class value 268 eb19bf9b2adbb2a0
+class value 268 c891b39c6ef7acff
 class identity 29 1fdecbc0fc0d1e88
-class repr 64 25cf857d15f1ed6a
+class repr 64 0f07a36371b8f1d1
 class cache 5 6c222f41092c1a77
 class wire 1 50f6df08c552638f
 step 05 shadow and outline on
-class value 268 b2dd5bc371835dfd
+class value 268 2619cc8c6eedd8d4
 class identity 29 12d173a36db2a0ad
-class repr 64 25cf857d15f1ed6a
+class repr 64 0f07a36371b8f1d1
 class cache 5 6c222f41092c1a77
 class wire 1 1485eb364e4cb1c5

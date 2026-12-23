@@ -67,8 +67,6 @@ pub(crate) struct EditWindow {
     /// The text analysed, which scripts are read from.
     pub analysed_from: u32,
     pub analysed_to: u32,
-    /// Whether the line break at `to` is required.
-    pub end_required: bool,
 }
 
 #[derive(Default)]
@@ -359,7 +357,6 @@ impl UnicodeAnalysis {
             old_to: old_length,
             analysed_from: 0,
             analysed_to: length,
-            end_required: true,
         };
         if old_length != 0 && length != 0 {
             let (from, to) = resync::resync_window(
@@ -380,9 +377,6 @@ impl UnicodeAnalysis {
                     old_to,
                     analysed_from,
                     analysed_to,
-                    end_required: to == length
-                        || resync::restart(resync::Lane::LineBreak, text, to as usize)
-                            == Some(resync::Joint::RequiredBreak),
                 };
             }
         }

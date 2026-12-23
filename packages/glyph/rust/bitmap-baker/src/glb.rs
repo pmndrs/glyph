@@ -88,6 +88,8 @@ pub(crate) fn build_bitmap_glb(
     let logical_binary_length = binary.len();
     let mut extension = json!({
         "version": 0,
+        "payloadEncoding": "ktx2",
+        "compression": "none",
         "rasterKey": raster_key,
         "fingerprint": compatibility,
         "strikes": strike_values,
