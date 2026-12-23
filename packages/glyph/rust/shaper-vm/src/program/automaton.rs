@@ -590,6 +590,7 @@ impl Acting<'_> {
                 run.seek(place(&self.places, self.depth));
                 run.glyphs[run.read].vanish();
                 run.has_gone = true;
+                run.seen.gone = true;
             }
             run.seek(after);
             if run.level < 2 {
