@@ -16,7 +16,9 @@ const loadDecoder = cacheSuccessfulPromise(() =>
  * result: a caller that keeps the bytes copies them.
  */
 export async function unzstdRaster(bytes: Uint8Array, length: number, label: string): Promise<Uint8Array> {
-  const instance = await WebAssembly.instantiate(await loadDecoder(), {});
+  const decoder = await loadDecoder();
+  await nextTask();
+  const instance = await WebAssembly.instantiate(decoder, {});
   const { memory, decode } = instance.exports as {
     readonly memory: WebAssembly.Memory;
     readonly decode: (input: number, inputLength: number, output: number, outputLength: number) => number;
@@ -28,4 +30,19 @@ export async function unzstdRaster(bytes: Uint8Array, length: number, label: str
     throw new TypeError(`invalid compressed ${label}: the Zstandard frame is damaged or does not hold ${length} bytes`);
   }
   return new Uint8Array(memory.buffer, output, length);
+}
+
+/**
+ * Unlike `DecompressionStream`, the decoder runs on the calling thread. A font has many payloads, so each starts in a
+ * task of its own and a page can draw a frame between them. A message, because timers are clamped and throttled.
+ */
+function nextTask(): Promise<void> {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(undefined);
+  });
 }

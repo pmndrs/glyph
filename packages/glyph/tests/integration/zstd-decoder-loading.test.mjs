@@ -6,11 +6,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
+import { constants, zstdCompressSync } from 'node:zlib';
 
 import { bitmap, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
 import { loadPackagedWasm } from '../../dist/internal/compile-wasm-response.js';
+import { unzstdRaster } from '../../dist/internal/raster-unzstd.js';
 
 const inter = fileURLToPath(
   new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
@@ -131,4 +133,20 @@ test('a decoder that a bundler inlined compiles without a request', async (t) =>
     WebAssembly.Module.exports(module).map(({ name }) => name),
     ['memory', 'decode'],
   );
+});
+
+test('other tasks run between the payloads of a font', async () => {
+  const payload = Buffer.alloc(1 << 16, 'glyph');
+  const frame = zstdCompressSync(payload, { params: { [constants.ZSTD_c_checksumFlag]: 1 } });
+  await unzstdRaster(frame, payload.length, 'first, which also loads the decoder');
+  const events = [];
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => events.push('task');
+  for (let index = 0; index < 3; index += 1) {
+    channel.port2.postMessage(index);
+    await unzstdRaster(frame, payload.length, 'page');
+    events.push('payload');
+  }
+  channel.port1.close();
+  assert.deepEqual(events, ['task', 'payload', 'task', 'payload', 'task', 'payload']);
 });
