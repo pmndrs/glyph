@@ -14,3 +14,14 @@ export async function compileWasmResponse(response: Response): Promise<WebAssemb
   }
   return WebAssembly.compile(await response.arrayBuffer());
 }
+
+/** Compiles a Wasm module this package ships: read from disk in Node, fetched anywhere else. */
+export async function loadPackagedWasm(url: URL, label: string): Promise<WebAssembly.Module> {
+  if (url.protocol === 'file:' && typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
+    const fileSystem = process.getBuiltinModule('node:fs') as typeof import('node:fs');
+    return WebAssembly.compile(Uint8Array.from(fileSystem.readFileSync(url)));
+  }
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${label} Wasm request failed with HTTP ${response.status}`);
+  return compileWasmResponse(response);
+}

@@ -1,7 +1,7 @@
 import { GlyphError } from '../glyph-error.js';
 import { textShaperAbi } from '../generated/text-shaper-abi.js';
 import { reportUncaught } from '../render-failures.js';
-import { compileWasmResponse } from './compile-wasm-response.js';
+import { loadPackagedWasm } from './compile-wasm-response.js';
 import { textShaperWasmUrl } from './shaper-wasm-url.js';
 
 /** @internal */
@@ -137,17 +137,7 @@ export interface ShaperModule {
 const RESTART_LIMIT = 16;
 
 export async function compileDefaultWasm(): Promise<WebAssembly.Module> {
-  const url = textShaperWasmUrl();
-  if (url.protocol === 'file:' && typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
-    const fileSystem = process.getBuiltinModule('node:fs') as typeof import('node:fs');
-    const bytes = fileSystem.readFileSync(url);
-    return WebAssembly.compile(Uint8Array.from(bytes));
-  }
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`text shaper Wasm request failed with HTTP ${response.status}`);
-  }
-  return compileWasmResponse(response);
+  return loadPackagedWasm(textShaperWasmUrl(), 'text shaper');
 }
 
 function readExports(instance: WebAssembly.Instance): ShaperExports {
