@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="data:," />
+    <title>Glyph under Bombadil</title>
+    <style>
+      body {
+        margin: 0;
+        background: #222;
+        overflow: hidden;
+      }
+      #view {
+        display: block;
+      }
+      #keyboard {
+        position: fixed;
+        inset: auto 0 0 0;
+        height: 24px;
+      }
+      #gpu {
+        position: fixed;
+        left: -4096px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <textarea id="keyboard" aria-label="Keyboard input"></textarea>
+    <canvas id="gpu"></canvas>
+    <script type="module" src="/src/bombadil/page.ts"></script>
+  </body>
+</html>
