@@ -85,10 +85,10 @@ impl Glyph {
         self.props |= VANISHED | HIDDEN;
     }
     /// Moves to another cluster, whose boundary the old flags say nothing about.
-    fn join(&mut self, cluster: u32, flags: u32) {
+    fn join(&mut self, cluster: u32) {
         if self.cluster != cluster {
             self.cluster = cluster;
-            self.mask = self.mask & !FLAGS | flags & FLAGS;
+            self.mask &= !FLAGS;
         }
     }
 }
@@ -323,37 +323,28 @@ impl Run {
 
     /// Deletes the current record, giving its cluster to a neighbour.
     pub(super) fn delete(&mut self) {
-        let glyph = self.glyphs[self.read];
-        let next = self.glyphs.get(self.read + 1);
-        let is_same = |g: &Glyph| g.cluster == glyph.cluster;
-        // The neighbour starts the cluster now, and what could change that still can. Where a pass
-        // took the glyph away it can be the only one that knows of a break, which the reference
-        // loses.
-        let lost = if glyph.props & VANISHED != 0 {
-            BREAK
-        } else {
-            0
-        };
-        let lost = glyph.mask & (CONCAT | BEYOND | lost);
-        if next.is_some_and(is_same) {
-            self.glyphs[self.read + 1].mask |= lost;
-        } else {
-            let has_next = next.is_some();
-            if let Some(last) = self.write.checked_sub(1) {
-                let old = self.glyphs[last].cluster;
-                if glyph.cluster == old {
-                    self.glyphs[last].mask |= lost;
-                } else if glyph.cluster < old {
-                    let before = self.glyphs[..self.write].iter_mut().rev();
-                    before
-                        .take_while(|g| g.cluster == old)
-                        .for_each(|g| g.join(glyph.cluster, glyph.mask));
-                }
-            } else if has_next {
-                self.merge(self.write, self.write + 2);
+        let cluster = |at: usize| self.glyphs.get(at).map(|glyph| glyph.cluster);
+        let here = cluster(self.read);
+        if here != cluster(self.read + 1) {
+            if self.write == 0 {
+                self.merge(0, self.len().min(2));
+            } else if here < cluster(self.write - 1) {
+                self.merge_grapheme(self.write - 1, self.write + 1);
             }
         }
+        self.leave(self.read, [self.write.saturating_sub(1), self.read + 1]);
         self.read += 1;
+    }
+
+    /// What a record that leaves its cluster knows of it stays with those beside that are left.
+    fn leave(&mut self, place: usize, beside: [usize; 2]) {
+        let glyph = self.glyphs[place];
+        for other in beside {
+            let stays = self.glyphs.get_mut(other);
+            if let Some(other) = stays.filter(|other| other.cluster == glyph.cluster) {
+                other.mask |= glyph.mask & FLAGS;
+            }
+        }
     }
 
     /// Closes the gap at the end of the run.
@@ -399,9 +390,11 @@ impl Run {
                 start -= 1;
             }
         }
+        let beside = [start.saturating_sub(1), end].map(|i| self.place(i));
         for i in start..end {
             let place = self.place(i);
-            self.glyphs[place].join(cluster, 0);
+            self.leave(place, beside);
+            self.glyphs[place].join(cluster);
         }
     }
 

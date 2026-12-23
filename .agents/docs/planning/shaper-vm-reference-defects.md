@@ -60,3 +60,31 @@ The VM is as HarfBuzz in all of these. None has been reported upstream from here
 12. **Whether a feature would apply, in Indic scripts** (`zero_context` in `ot_shaper_indic.rs`, harfrust#606). In
     HarfBuzz, rules with context count for fonts of the old specification and not for those of the new one. The fork
     has it the other way round.
+
+## Where HarfBuzz 15.2.0 itself is wrong
+
+Each of these commands of `hb-shape` ends with "unsafe-to-break test failed". Glyphs are written as number=cluster+advance.
+
+**A cluster loses its break flag when some of its glyphs go to another.** A flag belongs to a cluster but is kept on single
+glyphs. When the marked one moves to another cluster, `hb_buffer_t::set_cluster` clears its flags, and `delete_glyph` drops
+them when the next glyph is of the same cluster. The glyphs that are left keep the cluster's number and have no flag. The VM
+passes the flags on to them.
+
+- Reordering: `hb-shape NotoSansDevanagari.ttf --script=Deva --unicodes=0901,200C,0901 --verify`, the font of
+  `benches/fixtures/fonts`. The whole is `134=0+510|3=0+0|5=0+0|134=1+510|5=1+0`, and nothing says that a break before 1 is
+  unsafe. Cut there, with the other part as context, the parts are `134=0+510|5=0+0` and `134=0+510|3=0+0|5=0+0`.
+- Ligatures: `hb-shape 1c2fb74c1b2aa173262734c1f616148f1648cfd6.ttf --script=Beng --unicodes=0995,09CD,09B0,FE0E --verify`, a font of
+  HarfBuzz's own tests (`test/shape/data/in-house/fonts`). The whole is `7=0+643|1=2+0`. Cut before 2 the parts are `14=0+538`
+  and `3=0+423|1=0+0`.
+
+**A state machine is left out although a glyph of the text starts it.** `collect_initial_glyphs` leaves out glyphs that are not
+in the class table. They have the class "out of bounds", and that can lead out of the first state. The VM does the same, so as
+to give the same glyphs, by the coordinator's decision.
+
+- `hb-shape Ayuthaya.ttf --script=Thai --unicodes=0E4E,0E49,0E0D --verify`, a font of macOS. The whole is `964=0+0|11=0+0|41=2+1248`,
+  but U+0E4E U+0E49 alone is `964=0+0|99=0+0`. Krungthep, Sathu and Silom are the same.
+  Common words show it too, as ไม่ and ก้น. Reported as https://github.com/harfbuzz/harfbuzz/issues/7031.
+
+**Named limit: cluster levels 2 and 3.** Clusters are not in order there, and a flag reaches only the glyphs between the ends of
+what was looked at, not every cluster between their numbers. Breaks can be wrong in both, as NotoSansTamil shows with
+U+0BA8 U+0BA4 U+0BC6 at level 2, before 1. The text engine uses level 1.
