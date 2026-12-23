@@ -66,6 +66,10 @@ name = "compile-font"
 required-features = ["compiler"]
 
 [[example]]
+name = "ask-program"
+required-features = ["compiler"]
+
+[[example]]
 name = "measure-variable"
 required-features = ["compiler"]
 

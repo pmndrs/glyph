@@ -392,6 +392,12 @@ impl Program {
 
     /// The box of a glyph, where it is known: away from the default position only those of glyphs
     /// without an outline are.
+    /// Left, top, width and height of a glyph, the height being negative, for fonts whose marks
+    /// are placed by them.
+    pub fn bounds(&self, glyph: u16) -> Option<[i32; 4]> {
+        ((glyph as usize) < self.extents.len()).then(|| self.extents(glyph))?
+    }
+
     pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
         let found = self.extents[glyph as usize];
         let is_known = self.position.is_empty() || found == [0; 4];
