@@ -5,13 +5,17 @@
 
 use crate::request::{read, write, Glyph, Request};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub struct Frozen {
     /// From the root of the repository.
     pub font: String,
     pub data: Vec<u8>,
+    /// What is expected of each request.
     pub cases: Vec<(Request, Vec<Glyph>)>,
+    /// What HarfBuzz gives where that is something else: see `unwrapped`. By the number of the case.
+    pub mistakes: HashMap<usize, Vec<Glyph>>,
 }
 
 pub fn directory() -> PathBuf {
@@ -61,21 +65,49 @@ fn one(path: &Path) -> Result<Frozen, String> {
             data.len()
         ));
     }
-    let case = |v: Value| Some((Request::from_json(&v)?, read(v["glyphs"].as_str()?)?));
+    let mut mistakes = HashMap::new();
+    let mut case = |i: usize, v: Value| {
+        if let Some(glyphs) = v["harfbuzz"].as_str() {
+            mistakes.insert(i, read(glyphs)?);
+        }
+        Some((Request::from_json(&v)?, read(v["glyphs"].as_str()?)?))
+    };
     let cases = lines
-        .map(|v| case(v?).ok_or("an unreadable line".to_string()))
+        .enumerate()
+        .map(|(i, v)| case(i, v?).ok_or("an unreadable line".to_string()))
         .collect::<Result<_, _>>()?;
-    Ok(Frozen { font, data, cases })
+    Ok(Frozen {
+        font,
+        data,
+        cases,
+        mistakes,
+    })
 }
 
-/// Writes one file. `font` is from the root of the repository.
-pub fn save(font: &str, data: &[u8], cases: &[(Request, Vec<Glyph>)]) -> std::io::Result<()> {
+/// Writes one file. `font` is from the root of the repository. Refuses another build than Homebrew's.
+pub fn save(
+    font: &str,
+    data: &[u8],
+    cases: &[(Request, Vec<Glyph>, Option<Vec<Glyph>>)],
+) -> std::io::Result<()> {
+    assert!(
+        crate::is_expected_build(),
+        "flags of {} are not the ones expected",
+        crate::library_path()
+    );
+    assert!(
+        std::env::var("HARFBUZZ_FAST").is_ok(),
+        "HARFBUZZ_FAST names no build to mark flags with"
+    );
     let name = Path::new(font).file_stem().unwrap().to_string_lossy();
     let mut text =
-        json!({ "harfbuzz": crate::VERSION, "font": font, "hash": hash(data) }).to_string() + "\n";
-    for (request, glyphs) in cases {
+        json!({ "harfbuzz": crate::VERSION, "library": crate::library_path(), "font": font, "hash": hash(data) }).to_string() + "\n";
+    for (request, glyphs, mended) in cases {
         let mut line = request.to_json();
-        line["glyphs"] = write(glyphs).into();
+        line["glyphs"] = write(mended.as_ref().unwrap_or(glyphs)).into();
+        if mended.is_some() {
+            line["harfbuzz"] = write(glyphs).into();
+        }
         text += &format!("{line}\n");
     }
     std::fs::write(directory().join(format!("{name}.jsonl")), text)

@@ -1,6 +1,8 @@
 //! The library on this machine.
 
-use crate::request::{Glyph, Request};
+use crate::request::{
+    compare, mark_disputes, safe_places, unwrapped, Extra, Glyph, Request, BTT, RTL,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
@@ -113,25 +115,50 @@ struct Variation {
     value: f32,
 }
 
+/// The file the results come from. Record it with them: safety flags depend on how HarfBuzz was
+/// built, and those of Homebrew's build are the ones expected.
+pub fn library_path() -> String {
+    std::env::var("HARFBUZZ_LIBRARY").unwrap_or(PATH.into())
+}
+
+/// Whether that is Homebrew's build.
+pub fn is_expected_build() -> bool {
+    library_path() == PATH
+}
+
 /// The library, or why it cannot be used. Another version than `VERSION` is refused.
 pub fn library() -> Result<&'static Library, String> {
     static LIBRARY: OnceLock<Result<Library, String>> = OnceLock::new();
-    let load = || {
-        let path = std::env::var("HARFBUZZ_LIBRARY").unwrap_or(PATH.into());
-        let hb = open(&path)?;
-        // SAFETY: a string that lives as long as the library.
-        let version = unsafe { CStr::from_ptr((hb.hb_version_string)()) }.to_string_lossy();
-        if version != VERSION {
-            return Err(format!(
-                "{path} is HarfBuzz {version}, and the tests expect {VERSION}"
-            ));
-        }
-        Ok(hb)
-    };
-    LIBRARY.get_or_init(load).as_ref().map_err(String::clone)
+    LIBRARY
+        .get_or_init(|| load(library_path()))
+        .as_ref()
+        .map_err(String::clone)
 }
 
-/// A buffer for each thread.
+/// The same release built for speed, when `HARFBUZZ_FAST` names one.
+fn fast() -> Option<&'static Library> {
+    static LIBRARY: OnceLock<Option<Library>> = OnceLock::new();
+    let open = || {
+        std::env::var("HARFBUZZ_FAST")
+            .ok()
+            .map(|path| load(path).unwrap())
+    };
+    LIBRARY.get_or_init(open).as_ref()
+}
+
+fn load(path: String) -> Result<Library, String> {
+    let hb = open(&path)?;
+    // SAFETY: a string that lives as long as the library.
+    let version = unsafe { CStr::from_ptr((hb.hb_version_string)()) }.to_string_lossy();
+    if version != VERSION {
+        return Err(format!(
+            "{path} is HarfBuzz {version}, and the tests expect {VERSION}"
+        ));
+    }
+    Ok(hb)
+}
+
+/// A buffer for each thread and library.
 struct Buffer(Ptr, &'static Library);
 impl Drop for Buffer {
     fn drop(&mut self) {
@@ -139,7 +166,7 @@ impl Drop for Buffer {
         unsafe { (self.1.hb_buffer_destroy)(self.0) }
     }
 }
-thread_local!(static BUFFER: RefCell<Option<Buffer>> = const { RefCell::new(None) });
+thread_local!(static BUFFERS: RefCell<Vec<Buffer>> = const { RefCell::new(Vec::new()) });
 
 /// All a plan depends on besides the font: a feature's range counts only as whole or not.
 #[derive(PartialEq, Eq, Hash)]
@@ -160,6 +187,8 @@ pub struct Font<'a> {
     /// `hb_shape` keeps all plans in a list and searches it from the start, which takes longer than
     /// shaping after some thousand combinations of features.
     plans: Mutex<HashMap<Key, Ptr>>,
+    /// The font again in the build for speed, to mark the flags it does not set.
+    fast: Option<Box<Font<'a>>>,
     _data: PhantomData<&'a [u8]>,
 }
 
@@ -170,7 +199,14 @@ unsafe impl Sync for Font<'_> {}
 
 impl<'a> Font<'a> {
     pub fn new(data: &'a [u8], index: u32) -> Result<Self, String> {
-        let hb = library()?;
+        let mut font = Self::with(library()?, data, index)?;
+        if let Some(hb) = fast() {
+            font.fast = Some(Box::new(Self::with(hb, data, index)?));
+        }
+        Ok(font)
+    }
+
+    fn with(hb: &'static Library, data: &'a [u8], index: u32) -> Result<Self, String> {
         let size = c_uint::try_from(data.len()).map_err(|e| e.to_string())?;
         // SAFETY: the data is borrowed for as long as the font lives, and only read; each object
         // keeps what it is made of.
@@ -186,6 +222,7 @@ impl<'a> Font<'a> {
                 hb,
                 font,
                 plans: Default::default(),
+                fast: None,
                 _data: PhantomData,
             };
             if index >= faces {
@@ -196,7 +233,8 @@ impl<'a> Font<'a> {
     }
 
     /// Axis values as people write them, such as `(*b"wght", 650.0)`; others stay at the default.
-    pub fn at(self, axes: &[([u8; 4], f32)]) -> Self {
+    pub fn at(mut self, axes: &[([u8; 4], f32)]) -> Self {
+        self.fast = self.fast.take().map(|f| Box::new(f.at(axes)));
         let of = |(tag, value): &([u8; 4], f32)| Variation {
             tag: u32::from_be_bytes(*tag),
             value: *value,
@@ -208,7 +246,8 @@ impl<'a> Font<'a> {
     }
 
     /// Normalized positions in 2.14, one for each axis in the font's order, after `avar`.
-    pub fn at_normalized(self, coords: &[i16]) -> Self {
+    pub fn at_normalized(mut self, coords: &[i16]) -> Self {
+        self.fast = self.fast.take().map(|f| Box::new(f.at_normalized(coords)));
         let coords: Vec<_> = coords.iter().map(|c| *c as c_int).collect();
         // SAFETY: as above.
         unsafe {
@@ -232,7 +271,16 @@ impl<'a> Font<'a> {
         self
     }
 
+    /// With `HARFBUZZ_FAST`, unsafe-to-concat flags the build for speed does not set are marked.
     pub fn shape(&self, r: &Request) -> Vec<Glyph> {
+        let mut glyphs = self.shape_once(r);
+        if let Some(fast) = &self.fast {
+            mark_disputes(&mut glyphs, &fast.shape_once(r));
+        }
+        glyphs
+    }
+
+    fn shape_once(&self, r: &Request) -> Vec<Glyph> {
         assert!(
             r.item.start <= r.item.end && r.item.end <= r.text.len(),
             "the run is outside the text"
@@ -262,11 +310,14 @@ impl<'a> Font<'a> {
                 .map(|f| (f.tag, f.value, (f.start, f.end) == (0, c_uint::MAX)))
                 .collect(),
         };
-        BUFFER.with_borrow_mut(|buffer| {
-            // SAFETY: creates a buffer that this thread alone uses.
-            let buffer = buffer
-                .get_or_insert_with(|| Buffer(unsafe { (hb.hb_buffer_create)() }, hb))
-                .0;
+        BUFFERS.with_borrow_mut(|buffers| {
+            let known = buffers.iter().position(|b| std::ptr::eq(b.1, hb));
+            let at = known.unwrap_or_else(|| {
+                // SAFETY: creates a buffer that this thread alone uses.
+                buffers.push(Buffer(unsafe { (hb.hb_buffer_create)() }, hb));
+                buffers.len() - 1
+            });
+            let buffer = buffers[at].0;
             // SAFETY: lengths are those of the slices, which outlive the calls. What is read back
             // belongs to the buffer and is copied before the buffer changes.
             unsafe {
@@ -303,7 +354,8 @@ impl<'a> Font<'a> {
                         Glyph {
                             id: info.codepoint,
                             cluster: info.cluster,
-                            flags: info.mask & (Glyph::UNSAFE_TO_BREAK | Glyph::UNSAFE_TO_CONCAT),
+                            // All flags HarfBuzz defines: the third is for stretching.
+                            flags: info.mask & 7,
                             advance: (position.x_advance, position.y_advance),
                             offset: (position.x_offset, position.y_offset),
                         }
@@ -311,6 +363,38 @@ impl<'a> Font<'a> {
                     .collect()
             }
         })
+    }
+
+    /// Whether a result is what it should be: `compare`, but for the circles of `unwrapped`.
+    pub fn check(&self, r: &Request, actual: &[Glyph]) -> Result<Extra, String> {
+        let expected = self.shape(r);
+        compare(&expected, actual).or_else(|e| {
+            let better = unwrapped(r, &expected, actual, |r| self.shape(r));
+            let (expected, circles) = better.ok_or(e)?;
+            let extra = compare(&expected, actual)?;
+            Ok(Extra { circles, ..extra })
+        })
+    }
+
+    /// The result with the circles of `unwrapped`, if HarfBuzz leaves any out here.
+    pub fn mended(&self, r: &Request) -> Option<Vec<Glyph>> {
+        let whole = self.shape(r);
+        let is_back = r.direction == RTL || r.direction == BTT;
+        let mut in_order = whole.clone();
+        if is_back {
+            in_order.reverse();
+        }
+        let mut cuts = safe_places(r, &in_order);
+        if is_back {
+            cuts.reverse();
+        }
+        let mut joined = Vec::new();
+        for ends in cuts.windows(2) {
+            let mut part = r.clone();
+            part.item = ends[0].min(ends[1]) as usize..ends[0].max(ends[1]) as usize;
+            joined.extend(self.shape(&part));
+        }
+        unwrapped(r, &whole, &joined, |r| self.shape(r)).map(|m| m.0)
     }
 
     /// A reference to the plan, which the caller gives back.

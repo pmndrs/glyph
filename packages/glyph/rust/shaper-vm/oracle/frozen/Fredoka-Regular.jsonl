@@ -1,4 +1,4 @@
-{"font":"benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf","harfbuzz":"15.2.0","hash":"8b94e6034a11184d"}
+{"font":"benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf","harfbuzz":"15.2.0","hash":"8b94e6034a11184d","library":"/opt/homebrew/Cellar/harfbuzz/15.2.0/lib/libharfbuzz.0.dylib"}
 {"dir":"ltr","features":[["ccmp",2,0,1],["ccmp",1],["liga",2]],"glyphs":"67=0+574#2","script":"Latn","text":"å"}
 {"dir":"rtl","features":[["ordn",3],["ccmp",1,1,3],["sups",2,3,6]],"glyphs":"167=6+442#2|173=5+575#2|189=4+710#2|183=3+732#2|153=2+646#2|188=1+732#0|163=0+620#0","script":"Hebr","text":"םשּטשתףּנ"}
 {"dir":"rtl","glyphs":"208=5+254#2|293=3@183,-39+0#2|290=3@175,-39+0#2|135=3+646#2|300=0@129,-39+0#2|298=0@98,75+0#2|150=0+442#2","script":"Hebr","text":"זׇֿאֵָ "}
