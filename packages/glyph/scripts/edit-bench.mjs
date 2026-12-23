@@ -1,7 +1,8 @@
 /* @workflow {
   "name": "glyph:edit-bench",
   "summary": "Time cumulative edits and a width sweep of one paragraph through the raw engine, interleaving shaper builds.",
-  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus and repeated --wasm label=path; a label starting with flat drives the flat paragraph."
+  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus and repeated --wasm label=path; a label starting with flat drives the flat paragraph.",
+  "writes": "Nothing."
 } */
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
