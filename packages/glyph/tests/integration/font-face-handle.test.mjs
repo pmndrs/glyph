@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
 import { Scene } from 'three/webgpu';
 
 import {
@@ -40,10 +39,8 @@ const bytes = await readFile(fontUrl);
 const multiFormatBytes = await readFile(
   new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url),
 );
-const iconSlugBytes = gunzipSync(
-  await readFile(
-    new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz', import.meta.url),
-  ),
+const iconSlugBytes = await readFile(
+  new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb', import.meta.url),
 );
 const globe = '\uf0ac';
 const portableCapabilities = Object.freeze({

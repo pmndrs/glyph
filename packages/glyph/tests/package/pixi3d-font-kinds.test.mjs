@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
 
 import { Mesh3D } from '@pixi/3d';
 import { bitmap, createFontStack, glyph, msdf, slug } from '@pmndrs/glyph';
@@ -16,10 +15,8 @@ import { loadFont } from '../../dist/loader.js';
 const bitmapBytes = await readFile(
   new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
 );
-const iconSlugBytes = gunzipSync(
-  await readFile(
-    new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz', import.meta.url),
-  ),
+const iconSlugBytes = await readFile(
+  new URL('../../../../benches/fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb', import.meta.url),
 );
 const shaperWasm = new URL('../../dist/text-shaper.wasm', import.meta.url);
 

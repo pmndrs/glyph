@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { gunzipSync } from 'node:zlib';
 
 import { bitmap, glyph, msdf, slug } from '@pmndrs/glyph';
 import { defineTextMaterial, defineThreeConfig } from '@pmndrs/glyph/three';
@@ -11,7 +10,7 @@ import { vec3 } from 'three/tsl';
 import { loadFont } from '../../dist/loader.js';
 
 const bitmapFontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
-const slugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb.gz', import.meta.url);
+const slugFontUrl = new URL('../../../../benches/fixtures/rendering/inter-slug.font.glb', import.meta.url);
 const multiTechniqueFontUrl = new URL('../../../../apps/r3f-hello-world/assets/inter-latin.font.glb', import.meta.url);
 let nextHandle = 1;
 
@@ -135,7 +134,7 @@ for (const transformMode of ['indexed', 'direct']) {
 test('MSDF effects and Slug fringes are inside the bound of a draw crossing the view edge', async (t) => {
   const three = await cullingHandle(t, 'indexed');
   const [msdfFont] = await loadFont({ baked: { bytes: await readFile(multiTechniqueFontUrl) } }, [msdf]);
-  const slugFont = await loadFont({ baked: { bytes: gunzipSync(await readFile(slugFontUrl)) } }, slug);
+  const slugFont = await loadFont({ baked: { bytes: await readFile(slugFontUrl) } }, slug);
   t.after(() => {
     msdfFont.dispose();
     slugFont.dispose();

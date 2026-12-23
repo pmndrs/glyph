@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createGunzip } from 'node:zlib';
 
 import { describe, expect, it } from 'vitest';
 import { MSDF_EM_SIZE, MSDF_PIXEL_RANGE } from '@pmndrs/glyph/core';
@@ -102,13 +101,10 @@ describe('checked raster fixture manifests', () => {
   it.each(mtsdfManifest.artifacts)('authenticates MTSDF artifact $fontFixture and its page total', async (artifact) => {
     const fixtureId = checkedFixtureId(artifact.fontFixture);
     const identity = fixtureIdentities[fixtureId];
-    const compressed = await readFile(new URL(`rendering/${artifact.file}`, fixtureRoot));
-    expect(compressed.byteLength).toBe(artifact.compressed.bytes);
-    expect(sha256(compressed)).toBe(artifact.compressed.sha256);
-    const expanded = await authenticateGzipGlb(compressed);
-    expect(expanded.bytes).toBe(artifact.uncompressed.bytes);
-    expect(expanded.sha256).toBe(artifact.uncompressed.sha256);
-    const document = glbDocument(expanded.jsonPrefix, artifact.file);
+    const bytes = await readFile(new URL(`rendering/${artifact.file}`, fixtureRoot));
+    expect(bytes.byteLength).toBe(artifact.bytes);
+    expect(sha256(bytes)).toBe(artifact.sha256);
+    const document = glbDocument(glbJsonPrefix(bytes), artifact.file);
     await expectCompleteFont(document, identity, fixtureId);
     const raster = objectProperty(
       objectProperty(document, 'extensions', artifact.file),
@@ -186,33 +182,6 @@ function preparedSourceFingerprint(directory: string, layoutFeatures?: readonly 
     preparedFingerprints.set(directory, fingerprint);
   }
   return fingerprint;
-}
-
-async function authenticateGzipGlb(
-  compressed: Uint8Array,
-): Promise<{ readonly bytes: number; readonly sha256: string; readonly jsonPrefix: Buffer }> {
-  const gunzip = createGunzip();
-  gunzip.end(compressed);
-  const hash = createHash('sha256');
-  let bytes = 0;
-  let prefix = Buffer.alloc(0);
-  let requiredPrefixBytes = 20;
-  for await (const chunkValue of gunzip) {
-    const chunk = Buffer.from(chunkValue);
-    hash.update(chunk);
-    bytes += chunk.byteLength;
-    let chunkOffset = 0;
-    while (chunkOffset < chunk.byteLength && prefix.byteLength < requiredPrefixBytes) {
-      const copyBytes = Math.min(chunk.byteLength - chunkOffset, requiredPrefixBytes - prefix.byteLength);
-      prefix = Buffer.concat([prefix, chunk.subarray(chunkOffset, chunkOffset + copyBytes)]);
-      chunkOffset += copyBytes;
-      if (prefix.byteLength >= 20 && requiredPrefixBytes === 20) {
-        requiredPrefixBytes = checkedJsonPrefixLength(prefix);
-      }
-    }
-  }
-  if (prefix.byteLength !== requiredPrefixBytes) throw new Error('gzip GLB ended before JSON chunk');
-  return { bytes, sha256: hash.digest('hex'), jsonPrefix: prefix };
 }
 
 function glbJsonPrefix(bytes: Buffer): Buffer {

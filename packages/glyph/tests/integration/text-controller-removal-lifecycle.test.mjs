@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after, before } from 'node:test';
-import { gunzipSync } from 'node:zlib';
 
 import { glyph, msdf } from '@pmndrs/glyph';
 import {
@@ -14,7 +13,7 @@ import {
   msdfCodec,
 } from '@pmndrs/glyph/core';
 
-const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-mtsdf.font.glb.gz', import.meta.url);
+const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-mtsdf.font.glb', import.meta.url);
 const capabilitySet = Object.freeze({
   capabilities: Object.freeze(['alias-vec2', 'alias-vec4', 'ordered-direct']),
   maxBufferBytes: 16 * 1024 * 1024,
@@ -94,7 +93,7 @@ let font;
 before(async () => {
   await glyph.init();
   handle = glyph.handle('test:removal-lifecycle', defineHeadlessConfig());
-  face = glyph.fontFace(new Blob([gunzipSync(await readFile(fontUrl))], { type: 'model/gltf-binary' }), {
+  face = glyph.fontFace(new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' }), {
     family: 'RemovalLifecycle',
     format: msdf,
   });
