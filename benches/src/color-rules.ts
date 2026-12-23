@@ -8,6 +8,7 @@ import { colorGlyphRecord } from '@pmndrs/glyph/color';
 import { BROWSER_IS_WRONG, CASES } from './color-cases.ts';
 import { difference } from './color-compare.ts';
 import { canvasPixels, ColorDrawing } from './color-draw.ts';
+import { TypeGpuColorDrawing } from './color-draw-typegpu.ts';
 import { colorFont, drawWithFont } from './color-font.ts';
 import { OUTLINES } from './color-fixtures.ts';
 
@@ -31,11 +32,14 @@ const probe = (pixels: Uint8Array, x: number, y: number) => {
 try {
   const names = Object.keys(CASES);
   const glyphs = Object.values(CASES);
-  const drawing = new ColorDrawing(
-    { glyph: (index) => colorGlyphRecord(glyphs[index]!), outline: (key) => path(OUTLINES[key]!).segments },
-    glyphs.length,
-    search.get('backend') === 'webgl',
-  );
+  const source = {
+    glyph: (index: number) => colorGlyphRecord(glyphs[index]!),
+    outline: (key: number) => path(OUTLINES[key]!).segments,
+  };
+  const drawing =
+    search.get('shaders') === 'typegpu'
+      ? new TypeGpuColorDrawing(source, glyphs.length)
+      : new ColorDrawing(source, glyphs.length, search.get('backend') === 'webgl');
   await drawing.init();
   const face = new FontFace('Proof', colorFont(glyphs, OUTLINES));
   await face.load();

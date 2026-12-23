@@ -23,11 +23,12 @@ function paintTexel(index: /* i32 */ number): d.v4f {
   return paintTexelSlot.$(index);
 }
 
-function stopColor(texel: d.v4f): d.v4f {
+function stopColor(texel: d.v4f, text: d.v3f): d.v4f {
   'use gpu';
   const red = std.floor(texel.y / PAINT_CHANNEL_RANGE);
   const green = texel.y - red * PAINT_CHANNEL_RANGE;
-  return d.vec4f(red / (PAINT_CHANNEL_RANGE - 1), green / (PAINT_CHANNEL_RANGE - 1), texel.z, texel.w);
+  const own = d.vec3f(red / (PAINT_CHANNEL_RANGE - 1), green / (PAINT_CHANNEL_RANGE - 1), texel.z);
+  return d.vec4f(std.select(own, text, texel.y < 0), texel.w);
 }
 
 /** The angle of a point about the origin in turns. By `atan`, since TypeGPU writes no `atan2` in GLSL. */
@@ -63,12 +64,18 @@ function radialPosition(local: d.v2f, circles: d.v4f): d.v2f {
   return d.vec2f(inner, std.select(d.f32(0), d.f32(1), start + growth * inner >= 0));
 }
 
+/** The color of a gradient without stops of the text's color, as {@link textGradientColor} has it. */
+export function gradientColor(address: /* i32 */ number, point: d.v2f): d.v4f {
+  'use gpu';
+  return textGradientColor(address, point, d.vec3f(0));
+}
+
 /**
- * The color of a gradient without stops of the text's color at a point of the plane it was encoded for: sRGB-encoded
- * and multiplied by its alpha. Takes no derivatives, so any control flow will do.
+ * The color of a gradient at a point of the plane it was encoded for, where some stops may be of the text's color:
+ * sRGB-encoded and multiplied by its alpha. Takes no derivatives, so any control flow will do.
  * @note Uses {@link paintTexelSlot}.
  */
-export function gradientColor(address: /* i32 */ number, point: d.v2f): d.v4f {
+export function textGradientColor(address: /* i32 */ number, point: d.v2f, text: d.v3f): d.v4f {
   'use gpu';
   const head = paintTexel(address);
   const matrix = paintTexel(address + 1);
@@ -105,8 +112,8 @@ export function gradientColor(address: /* i32 */ number, point: d.v2f): d.v4f {
     before = d.vec4f(after);
   }
   const share = std.clamp((t - before.x) / std.max(after.x - before.x, 1e-9), 0, 1);
-  const from = stopColor(before);
-  const to = stopColor(after);
+  const from = stopColor(before, text);
+  const to = stopColor(after, text);
   if ((bits & d.u32(PAINT_PREMULTIPLIED)) !== d.u32(0)) {
     return std.mix(d.vec4f(from.xyz.mul(from.w), from.w), d.vec4f(to.xyz.mul(to.w), to.w), share);
   }

@@ -81,6 +81,14 @@
       "source": "./src/shaders/typegpu/index.ts",
       "import": "./dist/shaders/typegpu/index.js"
     },
+    "./shaders/typegpu/color": {
+      "types": {
+        "source": "./src/shaders/typegpu/color.ts",
+        "default": "./dist/shaders/typegpu/color.d.ts"
+      },
+      "source": "./src/shaders/typegpu/color.ts",
+      "import": "./dist/shaders/typegpu/color.js"
+    },
     "./shaders/typegpu/internal/*": null,
     "./shaders/typegpu/slug/internal/*": null,
     "./three": {
