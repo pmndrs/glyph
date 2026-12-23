@@ -416,7 +416,7 @@ impl Style {
 
     /// Whether the machine can do all it asks for.
     pub fn is_finished(self) -> bool {
-        !matches!(self.kind, Kind::Khmer | Kind::Myanmar | Kind::Zawgyi)
+        !matches!(self.kind, Kind::Zawgyi)
     }
 
     /// What it says of each feature it names.

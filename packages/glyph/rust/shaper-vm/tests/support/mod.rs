@@ -914,7 +914,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
 }
 
 /// Scripts no program has steps for yet. No other request may be refused.
-pub const UNFINISHED: [&[u8; 4]; 3] = [b"Khmr", b"Mymr", b"Qaag"];
+pub const UNFINISHED: [&[u8; 4]; 1] = [b"Qaag"];
 
 /// What a refused request is counted under. It fails for one that should have been shaped.
 pub fn refusal(font: &FontRef, r: &Request) -> String {

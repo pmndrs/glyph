@@ -341,7 +341,10 @@ impl Plan {
         let ranged = ranged.map(|f| {
             // A last setting for the whole text takes back all ranges before it.
             let last = features.iter().rfind(|other| other.tag == f.tag);
-            if last.is_some_and(|last| last.is_whole) {
+            // And what a script insists on is on throughout.
+            let slot = program.features.binary_search(&f.tag);
+            let is_forced = slot.is_ok_and(|slot| style.features[slot] & WHEN == FORCED);
+            if is_forced || last.is_some_and(|last| last.is_whole) {
                 return (0, 0);
             }
             let (mask, shift) = named(&f.tag.to_be_bytes());
