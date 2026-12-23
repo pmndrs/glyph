@@ -73,7 +73,7 @@ fresh under random edits. Today's engine is no reference for these texts.
 ### One rule for both wrap modes
 
 Under character wrap a plain Latin `"A V A V"` at 14 px also starts at 0, 1, 4 and 5 today, without any Arabic: edges are
-corrected only under word wrap. The rule (read, not built): **a line may end where the opportunity flag is set, and an unsafe
+corrected only under word wrap. The rule (approved, not built): **a line may end where the opportunity flag is set, and an unsafe
 place is corrected, never refused.** The mode only decides who sets the flag: Unicode's line breaks under word wrap, every
 grapheme boundary under character wrap, nobody under none, which then is a line without a width limit.
 
@@ -85,6 +85,7 @@ grapheme boundary under character wrap, nobody under none, which then is a line 
 - One more intended difference: character wrap may then break inside a kerned pair or a ligature, each side shaped for its own
   line, where today it moves to the nearest safe place. In joined Arabic each side takes its unjoined end, as HarfBuzz shapes a
   line alone.
+- To show when built: one picture of a ligature cut by character wrap.
 - To measure: character wrap asks for more corrections, one for each unsafe place it tries.
 
 Picture: `/Volumes/Depot/Developer/glyph-scratch/show/mixed-text-breaks/a-v-arabic.png`. Its third part is HarfBuzz's
