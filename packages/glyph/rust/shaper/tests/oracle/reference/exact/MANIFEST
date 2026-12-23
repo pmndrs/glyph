@@ -548,7 +548,7 @@ fec63f634db5b375 para-hebrew-start
 db84764337bfde34 para-latin-center
 695ed9102c1d65f1 para-latin-end
 50469563fcab1f4c para-latin-justify
-b5ebbc916658ed08 para-latin-start
+210b7a98e077cc71 para-latin-start
 d723405aead2401b para-mixed-bidi-center
 341dd70ba0a6f185 para-mixed-bidi-end
 27a7a3d5f089c09b para-mixed-bidi-justify
@@ -603,4 +603,4 @@ d757785e8f3f5ea2 rg-columns-2-latin-silent-then-measure
 8597398766bc7ef4 rg-columns-3-justify-latin-silent
 cd897a2c1648bd88 rg-columns-3-justify-latin-silent-then-measure
 90bfe088da2d6744 rg-columns-3-paragraph-latin-full
-77cf5d491b623b8f set
+67da4011390439d9 set

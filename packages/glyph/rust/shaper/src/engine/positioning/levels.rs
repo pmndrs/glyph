@@ -2,11 +2,6 @@
 
 use super::*;
 
-pub(in crate::engine) fn is_trivially_ltr(bidi: &BidiAnalysis, runs: &[ShapingRun]) -> bool {
-    bidi.levels.iter().all(|level| level & 1 == 0)
-        && runs.iter().all(|run| !run.style.bidi_override)
-}
-
 pub(super) fn prepare_line_levels(
     target: &mut Vec<u8>,
     bidi: &BidiAnalysis,

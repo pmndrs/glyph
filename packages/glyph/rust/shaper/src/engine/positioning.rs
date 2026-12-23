@@ -45,8 +45,8 @@ mod pen;
 mod retained_proof;
 mod segments;
 use boundary_runs::*;
+pub(super) use levels::paragraph_level_at;
 use levels::*;
-pub(super) use levels::{is_trivially_ltr, paragraph_level_at};
 pub(crate) use line_match::flow_positioning_equivalent;
 #[cfg(test)]
 use line_match::*;
