@@ -735,11 +735,12 @@ export const Text: TextComponent = defineComponent({
         const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
         if (publication?.key !== key) {
           // Keep args stable while mounted. Pending fonts retain this publication and its host object.
-          attempt([root, accepted], () => {
+          const tried = attempt([root, accepted], () => {
             const host = threeRootHost(root);
             assertTextProperties(host, accepted);
             publication = { key, args: [threeTextConstructionToken, accepted, host] };
           });
+          if (!tried) return null;
         }
       }
       if (publication === undefined) return null;
@@ -869,9 +870,10 @@ export const TextGroup: TextGroupComponent = defineComponent({
       assertUsableRoot(root);
       const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
       if (publication?.key !== key) {
-        attempt(inputs(), () => {
+        const tried = attempt(inputs(), () => {
           publication = Object.freeze({ key, args: textGroupArguments(threeRootHost(root), props) });
         });
+        if (!tried) return null;
       }
       if (publication === undefined) return null;
       const { key: _key, ref: _ref, ...passThrough } = attrs;

@@ -84,6 +84,8 @@ export function textGroupArguments(
 
 /** Apply committed group props to the retained Three group; returns whether anything changed and a frame is due. */
 export function applyTextGroupOptions(group: TextGroup, options: DesiredTextGroupOptions): boolean {
+  const renderOrder = options.renderOrder ?? 0;
+  if (!Number.isFinite(renderOrder)) throw new RangeError('TextGroup renderOrder must be finite');
   let changed = false;
   const batching = options.batching ?? 'auto';
   if (group.batching !== batching) {
@@ -94,7 +96,6 @@ export function applyTextGroupOptions(group: TextGroup, options: DesiredTextGrou
     group.material = options.material;
     changed = true;
   }
-  const renderOrder = options.renderOrder ?? 0;
   if (group.renderOrder !== renderOrder) {
     group.renderOrder = renderOrder;
     changed = true;

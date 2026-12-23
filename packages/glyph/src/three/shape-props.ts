@@ -78,6 +78,6 @@ export function svgArguments(
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
-  if (!Array.isArray(left) || !Array.isArray(right)) return left === right;
-  return left.length === right.length && left.every((value, index) => value === right[index]);
+  if (!Array.isArray(left) || !Array.isArray(right)) return Object.is(left, right);
+  return left.length === right.length && left.every((value, index) => Object.is(value, right[index]));
 }

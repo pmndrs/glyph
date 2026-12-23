@@ -1,7 +1,13 @@
 // The frame is two steps: prepare (with layout callbacks) at the front of the traversal, publish at
 // its end. These tests pin what each integration adds around that: which text a mid-traversal setter
 // holds back, what a nested render does, how a canvas is asked for a frame, and where errors surface.
-import { crossingsOf, lastCallArguments, trapCallsWhen } from '../support/wasm-crossings.mjs';
+import {
+  crossingsOf,
+  lastCallArguments,
+  refuseSynchronousInstances,
+  trapCallsWhen,
+  trapNextCall,
+} from '../support/wasm-crossings.mjs';
 import { mountTres, nextTick } from '../support/vue-tres-host.mjs';
 
 import assert from 'node:assert/strict';
@@ -14,11 +20,11 @@ import { ThreeConfig } from '@pmndrs/glyph/three';
 import { GlyphProvider, Text as VueText, TextGroup as VueTextGroup } from '@pmndrs/glyph/vue';
 import * as THREE from 'three/webgpu';
 import { loadFont } from '../../dist/loader.js';
-import { adapterFont } from '../support/adapter-behavior.mjs';
+import { adapterFont, adapterIconFont } from '../support/adapter-behavior.mjs';
 import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
-import { assertVueFirstMountError, assertVueUpdateError } from '../support/vue-first-mount-errors.mjs';
+import { assertVueFirstMountError, assertVueUpdateError, Guard } from '../support/vue-first-mount-errors.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFontBytes = await readFile(
@@ -348,9 +354,84 @@ test('Vue: an invalid value throws once, however often a text or group renders w
     await assertVueUpdateError(text, { textStyle: { fontSize: -1 } }, /^Text style fontSize must be /);
     await assertVueUpdateError(text, { rasterPixelRatio: -1 }, /rasterPixelRatio/);
     await assertVueUpdateError(group, { batching: 'none' }, /^TextGroup batching must be /);
+    await assertVueUpdateError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);
   } finally {
     adapter.dispose();
   }
+});
+
+test('Vue: an invalid value given with a new pixelSnapping never brings an older text back', async () => {
+  const adapter = await adapterFont();
+  try {
+    await adapter.face.load();
+    const props = shallowRef({ textStyle: { fontSize: 10 } });
+    const caught = [];
+    let component;
+    const host = await mountTres(() =>
+      h(Guard, { onCaught: (error) => caught.push(error) }, () =>
+        h(VueText, { font: adapter.face, ...props.value, ref: (value) => void (component = value) }, () => 'label'),
+      ),
+    );
+    const render = async (next) => {
+      props.value = next;
+      await nextTick();
+      return component?.instance?.style.fontSize;
+    };
+    assert.equal(await render({ textStyle: { fontSize: 20 } }), 20);
+    const invalid = { textStyle: { fontSize: -1 }, pixelSnapping: true };
+    assert.equal(await render(invalid), undefined);
+    assert.equal(await render({ ...invalid, name: 'again' }), undefined);
+    assert.equal(caught.length, 1);
+    assert.equal(await render({ textStyle: { fontSize: 20 }, pixelSnapping: true }), 20);
+    await host.unmount();
+  } finally {
+    adapter.dispose();
+  }
+});
+
+test('Vue: an update that a stopped engine refused is applied by the next render after glyph.init()', async (t) => {
+  const adapter = await adapterFont();
+  const icons = await adapterIconFont();
+  const handle = glyph.handle('vue:stopped-engine', ThreeConfig);
+  const instantiate = WebAssembly.instantiate;
+  // The restart that fails in the background is reported.
+  globalThis.reportError = () => undefined;
+  t.after(() => {
+    delete globalThis.reportError;
+    WebAssembly.instantiate = instantiate;
+    refuseSynchronousInstances(false);
+    handle.dispose();
+    adapter.dispose();
+    icons.dispose();
+  });
+  await Promise.all([adapter.face.load(), icons.face.load()]);
+  const props = shallowRef({ font: adapter.face, label: 'a' });
+  const caught = [];
+  let component;
+  const host = await mountTres(() =>
+    h(GlyphProvider, { handle }, () =>
+      h(Guard, { onCaught: (error) => caught.push(error.message) }, () => {
+        const { label, ...rest } = props.value;
+        return h(VueText, { ...rest, ref: (value) => void (component = value) }, () => label);
+      }),
+    ),
+  );
+  const probe = handle.createText({ font: adapter.face, text: 'probe' });
+  WebAssembly.instantiate = () => Promise.reject(new RangeError('out of memory'));
+  refuseSynchronousInstances(true);
+  trapNextCall(/measure_paragraph|prepare_batch/);
+  assert.throws(() => probe.measure());
+  await new Promise((resolve) => setImmediate(resolve));
+  props.value = { font: icons.face, label: 'b' };
+  await nextTick();
+  assert.equal(caught.length, 1);
+  assert.match(caught[0], /await glyph\.init\(\)/);
+  WebAssembly.instantiate = instantiate;
+  await glyph.init();
+  props.value = { ...props.value, name: 'again' };
+  await nextTick();
+  assert.equal(component.instance.text, 'b');
+  await host.unmount();
 });
 
 test('Vue: a canvas render reports a failure instead of throwing it into the loop', () =>

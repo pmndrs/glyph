@@ -107,9 +107,13 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
       if (instance.value === undefined || given === undefined) return;
       const changed = changedProperties(applied, given);
       if (changed === undefined) return;
-      applied = given;
-      instance.value.set(changed);
-      invalidate();
+      const shape = instance.value;
+      const next = given;
+      attempt([next], () => {
+        shape.set(changed);
+        applied = next;
+        invalidate();
+      });
     });
     return () => {
       const next = givenProperties(props);

@@ -114,10 +114,30 @@ test('an invalid value throws once, however often a shape renders with it', asyn
   await assertVueUpdateError((props) => h(Shape, { path: square, ...props }), { strokeWidth: -1 }, /^strokeWidth must/);
   await assertVueUpdateError(
     (props) => h(Shape, { path: square, ...props }),
+    { strokeWidth: Number.NaN },
+    /^strokeWidth/,
+  );
+  await assertVueUpdateError(
+    (props) => h(Shape, { path: square, ...props }),
     { strokeDash: [-1, 2] },
     /^strokeDash takes/,
   );
   await assertVueUpdateError((props) => h(Svg, { ...svg, ...props }), { source: '<div/>' }, /^the source has no <svg>/);
+});
+
+test('a valid value that arrived with an invalid one is applied when that one is corrected', async () => {
+  const props = shallowRef({ strokeWidth: 1, fill: 'blue' });
+  let component;
+  const host = await mountTres(() =>
+    h(Guard, () => h(Shape, { path: square, ...props.value, ref: (value) => void (component = value) })),
+  );
+  props.value = { strokeWidth: -1, fill: 'red' };
+  await nextTick();
+  props.value = { strokeWidth: 2, fill: 'red' };
+  await nextTick();
+  const { strokeWidth, fill } = component.instance.properties;
+  assert.deepEqual([strokeWidth, fill], [2, 'red']);
+  await host.unmount();
 });
 
 test('an Svg keeps its drawing when its next source cannot be drawn, and parses each once', async (context) => {
