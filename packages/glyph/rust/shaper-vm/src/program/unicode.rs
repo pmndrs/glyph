@@ -22,6 +22,7 @@ struct Pair {
     second: u32,
 }
 
+#[derive(Default)]
 pub(crate) struct Unicode {
     /// Marks with their reordering class doubled, and one more where they take no space.
     marks: Runs,

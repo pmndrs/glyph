@@ -89,10 +89,8 @@ for (const [name, font, text, script, rtl] of workloads.filter((workload) => onl
   });
   for (const window of WINDOWS) {
     const sums = arms.map((a) => a.exports.checksum(a.bench, window) >>> 0);
-    // Another release of HarfRust may shape a little differently.
-    const same = sums.filter((_, index) => names[index] !== 'upstream');
-    if (same[0] !== undefined && sums.some((sum) => sum !== same[0]) && new Set(same).size === 1)
-      console.log(`${name} ${window}: upstream shapes differently`);
+    // HarfRust sets fewer flags, and another release may shape a little differently.
+    const same = sums.filter((_, index) => !/^(harfrust|upstream)/.test(names[index]));
     if (new Set(same).size > 1) throw new Error(`${name} ${window}: outputs differ ${sums}`);
     for (const a of arms) {
       let repeat = 1;

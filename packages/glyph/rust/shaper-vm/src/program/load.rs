@@ -140,6 +140,7 @@ struct Range {
     value: u32,
 }
 
+#[derive(Default)]
 pub(super) struct Runs(Vec<Range>);
 
 impl Runs {
@@ -231,7 +232,7 @@ pub(super) const SPECIAL: u32 = 1 << 31;
 pub(super) const MISSING: u32 = u32::MAX;
 
 /// Metrics of a font in its units, as its `hhea` and `OS/2` tables give them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Facts {
     pub units_per_em: u16,
     pub ascender: i16,
@@ -244,6 +245,7 @@ pub struct Facts {
 }
 
 /// A loaded font.
+#[derive(Default)]
 pub struct Program {
     pub(super) unicode: Unicode,
     facts: Facts,
@@ -325,25 +327,35 @@ impl Program {
         if r.num() != VERSION {
             return Err(Error::Version);
         }
-        Self::font(r).ok_or(Error::Malformed)
+        // Filled in place, so that what is dropped when it cannot be used is dropped in one place.
+        let mut program = Self::default();
+        match program.font(r) {
+            Some(()) => Ok(program),
+            None => Err(Error::Malformed),
+        }
     }
 
-    fn font(r: &mut Reader) -> Option<Self> {
+    #[inline(never)]
+    fn font(&mut self, r: &mut Reader) -> Option<()> {
         let count = r.count();
-        let classes = r.count();
-        let kinds = r.num() as usize;
+        self.classes = r.count();
+        self.kinds = r.num() as usize;
         // A deleted glyph can have the class after the last.
-        let all = classes.checked_mul(kinds).filter(|all| *all < CLASSES)? + 1;
+        let all = self.classes.checked_mul(self.kinds);
+        let all = all.filter(|all| *all < CLASSES)? + 1;
+        self.stride = all.div_ceil(32);
         if !(1..=1 << 16).contains(&count) {
             return None;
         }
-        let of = r.all(count);
-        r.check(of.iter().all(|class| (*class as usize) < classes));
+        self.glyphs = r.all(count);
+        for (g, packed) in (0u32..).zip(&mut self.glyphs) {
+            r.check((*packed as usize) < self.classes);
+            *packed = g | *packed << 16;
+        }
         let put_in = r.num();
-        r.check((put_in as usize) < classes);
-        let numbered = (0u32..).zip(of);
-        let glyphs = numbered.map(|(g, class)| g | class << 16).collect();
-        let facts = Facts {
+        r.check((put_in as usize) < self.classes);
+        self.put_in = put_in << 16;
+        self.facts = Facts {
             units_per_em: r.num() as u16,
             ascender: r.signed() as i16,
             descender: r.signed() as i16,
@@ -352,67 +364,24 @@ impl Program {
             x_height: r.num() as u16,
             height_fallbacks: r.num() as u8,
         };
+        self.upem = self.facts.units_per_em as i32;
         let n = r.count();
-        let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
-        let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
+        self.caret_glyphs = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
+        let carets = self.caret_glyphs.last().map_or(0, |last| last.1 as usize);
+        self.carets = r.deltas(carets);
         // Deleted glyphs have metrics too, the last.
-        let advances = r.deltas(count + 1);
+        self.advances = r.deltas(count + 1);
         let upright = Upright::read(r, count + 1);
-        let extents = extents(r);
-        if r.short || extents.len() > count {
+        self.extents = extents(r);
+        if r.short || self.extents.len() > count {
             return None;
         }
-        let vertical = upright.map_or(Vec::new(), |upright| upright.place(count + 1, &extents));
-        let mut program = Self {
-            unicode: Unicode::new(),
-            facts,
-            caret_glyphs,
-            carets,
-            upem: facts.units_per_em as i32,
-            classes,
-            kinds,
-            glyphs,
-            put_in: put_in << 16,
-            advances,
-            vertical,
-            extents,
-            pages: vec![0; CHARACTERS as usize / PAGE],
-            chars: vec![MISSING; PAGE],
-            props: Vec::new(),
-            categories: Vec::new(),
-            automata: Vec::new(),
-            tables: Vec::new(),
-            steps: Vec::new(),
-            sequences: Vec::new(),
-            sets: Vec::new(),
-            stride: all.div_ceil(32),
-            kern_class: Vec::new(),
-            columns: Vec::new(),
-            cells: Vec::new(),
-            entries: Vec::new(),
-            seconds: Vec::new(),
-            values: Vec::new(),
-            both: Vec::new(),
-            ops: Vec::new(),
-            code: Vec::new(),
-            starts: Vec::new(),
-            triggers: Vec::new(),
-            kerns: Vec::new(),
-            substitutions: 0,
-            rules: 0,
-            kern_table: 0,
-            transducers: Vec::new(),
-            rewriting: Vec::new(),
-            placing: Vec::new(),
-            choices: Vec::new(),
-            groups: Vec::new(),
-            tracking: [0; 2],
-            features: Vec::new(),
-            styles: Vec::new(),
-            systems: Vec::new(),
-            setups: Vec::new(),
-            scripts: Vec::new(),
-        };
+        if let Some(upright) = upright {
+            self.vertical = upright.place(count + 1, &self.extents);
+        }
+        self.unicode = Unicode::new();
+        self.pages = vec![0; CHARACTERS as usize / PAGE];
+        self.chars = vec![MISSING; PAGE];
         let mut runs = Vec::new();
         let n = r.count();
         let mut end = 0u32;
@@ -430,20 +399,19 @@ impl Program {
                 return None;
             }
             for _ in 0..n {
-                let glyph_of = *program.glyphs.get(glyph as usize)?;
+                let glyph_of = *self.glyphs.get(glyph as usize)?;
                 r.check(((glyph_of >> 16) as usize) < MAPPED_CLASSES);
-                program.map(end, glyph_of);
+                self.map(end, glyph_of);
                 end += 1;
                 glyph += 1;
             }
         }
         for _ in 0..r.count() {
-            program
-                .sequences
-                .push([r.num(), r.num(), *program.glyphs.get(r.num() as usize)?]);
+            self.sequences
+                .push([r.num(), r.num(), *self.glyphs.get(r.num() as usize)?]);
         }
         let sets = r.count();
-        program.sets = vec![0; r.table(sets, program.stride)?];
+        self.sets = vec![0; r.table(sets, self.stride)?];
         r.check(sets > BASES);
         for set in 0..sets {
             let n = r.count();
@@ -451,12 +419,12 @@ impl Program {
                 if class as usize >= all {
                     return None;
                 }
-                program.sets[set * program.stride + class as usize / 32] |= 1 << (class % 32);
+                self.sets[set * self.stride + class as usize / 32] |= 1 << (class % 32);
             }
         }
-        let most = program.kerning(r)?;
-        program.operations(r, sets as u32, &most)?;
-        for _ in 0..program.ops.len() {
+        let most = self.kerning(r)?;
+        self.operations(r, sets as u32, &most)?;
+        for _ in 0..self.ops.len() {
             let triggers = (0..r.count()).map(|_| {
                 let n = r.count();
                 let start = r.ascending(n);
@@ -473,25 +441,25 @@ impl Program {
             };
             // A round has a bit for each.
             r.check(triggers.len() <= 32 && triggers.iter().all(is_known));
-            program.triggers.push(triggers);
+            self.triggers.push(triggers);
         }
         // They come last.
         let kerns = r.count();
-        let first = program.ops.len().checked_sub(kerns)? as u32;
-        r.check(first >= program.rules && (first..).take(kerns).all(|op| program.places(op)));
-        program.kerns = (first..)
+        let first = self.ops.len().checked_sub(kerns)? as u32;
+        r.check(first >= self.rules && (first..).take(kerns).all(|op| self.places(op)));
+        self.kerns = (first..)
             .zip(r.all(kerns))
             .map(|(op, across)| (op, across != 0))
             .collect();
-        program.kern_table = r.num();
-        program.passes(r)?;
-        program.languages(r);
-        program.behaviour(r)?;
-        if r.short || !r.bytes.is_empty() || !program.is_linked() {
+        self.kern_table = r.num();
+        self.passes(r)?;
+        self.languages(r);
+        self.behaviour(r)?;
+        if r.short || !r.bytes.is_empty() || !self.is_linked() {
             return None;
         }
-        program.settle_characters();
-        Some(program)
+        self.settle_characters();
+        Some(())
     }
 
     pub fn facts(&self) -> Facts {
