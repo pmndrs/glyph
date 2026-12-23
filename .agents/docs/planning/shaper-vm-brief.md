@@ -76,6 +76,114 @@ A faster or smaller port does not count, even if it beats every number below.
 - **Loading:** a small core first, with script data and rarer operations loaded when a font or text needs them.
 - **Unbaked fonts:** the compiler runs in an optional worker and produces the same format.
 
+## Instruction set and extension points
+
+As of the commit that added this section. Constants are in `src/program/wire.rs`, which wins where this disagrees.
+
+### What ships
+
+- **The machine**, `src/program`, in wasm. It knows no script and no feature.
+- **The library**, `library.bin`, once a page: character categories, automata, lookup tables, steps, styles and scripts.
+  It is made by `compiler/program/library.rs` from data there and from `compiler/program/steps/*.step`. After changing
+  either, run `GLYPH_VM_WRITE_LIBRARY=1 cargo test --release --features oracle --lib the_library`.
+- **The font program**, one per font: `Program::new(LIBRARY, bytes)`. It carries the library's fingerprint, and another
+  library is an error. All loading and shaping errors are `program::Error`; nothing falls back.
+
+Both are streams of LEB128 numbers. `Out` writes them (`num`, `signed`, `all`, `ascending`, `deltas`) and `Reader`
+reads them back in the same order (`num`, `count`, `all`, `ascending`, `deltas`, `runs`). `count` refuses a length
+longer than what is left, so no length can ask for more memory than the file has bytes.
+
+### Font sections, in order
+
+Version, library fingerprint; glyph count, glyph classes and how often they repeat; class of each glyph; facts (em, line
+metrics, carets); advances; vertical advances and origins; glyph boxes; character map; variation sequences; glyph
+sets; kerning; operations; rules by class; triggers; the legacy `kern` table; features; systems; setups; scripts.
+
+**To add a section**, write it in `compiler/program/mod.rs::lower` and read it in `load.rs::Program::font` at the same
+place, before `features`, starting with a count so that a font without it costs one byte. Raise `VERSION`. There is no
+support for older versions.
+
+### Operations
+
+One pass over the run each, with the set of glyphs it passes over and _triggers_: which classes can start it and which
+can follow. A position no trigger allows is never visited.
+
+| Operation                                            | Operands after the set passed over                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `SINGLE`                                             | glyphs, what each becomes                                                                               |
+| `ALTERNATE`, `MULTIPLE`                              | glyphs, lengths, lists; one of the list by feature value, or all of it                                  |
+| `MATCH`                                              | rule sets: input, lookahead and backtrack as glyph sets, then a ligature or operations to run at places |
+| `REVERSE`                                            | rules of backtrack, lookahead, glyphs and what each becomes, from the end                               |
+| `POSITION`                                           | glyphs, value of each                                                                                   |
+| `PAIR`, `PAIR_BOTH`, `KERN`                          | first glyphs and their row of values by second class, with exceptions                                   |
+| `CURSIVE`, `MARK_BASE`, `MARK_LIGATURE`, `MARK_MARK` | glyphs, attachment classes, points                                                                      |
+| `KERN_STATES`                                        | glyph classes, entries of an automaton with values; to be replaced, below                               |
+
+These names still follow the font tables they came from. They are to be renamed or merged by what they do before the
+gate; do not add more of their kind.
+
+### Steps
+
+Small programs that run between operations, over any records of the run. `SHAPES` in `wire.rs` gives the operands of all
+43 instructions and `script.rs` runs them.
+
+| Group     | Instructions                                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------------------------- |
+| Control   | `END`, `JUMP`, `IF_EQUAL`, `IF_OTHER`, `IF_LESS`, `IF_AT_MOST`, `IF_IN`, `IF_OUT`                              |
+| Values    | `LOAD`, `MOVE`, `ADD` to `WITHOUT` (arithmetic, bits, minimum, maximum)                                        |
+| Records   | `GET`, `PUT` of a field; `FIRST`, `LAST` place in a range whose field passes a test                            |
+| Changes   | `ROTATE`, `TURN`, `INSERT`, `REMOVE`, `MERGE`, `MERGE_GRAPHEME`, `UNSAFE_TO_BREAK`                             |
+| Labels    | `CLASSIFY` by a category table, `SCAN` with an automaton, `SELECT` features by label, `FORGET`                 |
+| Questions | `MASK`, `WOULD` a feature apply, `LOOKUP` in a table, `GLYPH_OF`, `ADVANCE_OF`, `AROUND` the run, `PROPERTIES` |
+
+They are written in the language of `compiler/program/steps.rs`. Loading checks every operand and jump. A step that
+runs for too long is `Error::Endless`.
+
+### Automata
+
+One table layout for every state machine, those of the library and those of a font:
+
+- a class for each symbol (character category or glyph), `PAST` for one that is looked past;
+- a cell for each state and class, which is the number of an edge; equal edges are stored once;
+- edges of three words: next state (0 is dead, 1 the start), flags, and one operand.
+
+Flags common to all: `STAY` reads the same symbol again, `CUTS` makes the place before it unsafe to break. `SCAN` adds
+`ACCEPTS`, `LINKS`, `WAITS` and `REACHES`, and its operand is two labels. A font's machine takes the operand as the place
+of an action list. `SCAN` today packs an edge in its cell; it moves to this layout in the next commit, with the
+shared loader `load.rs::automaton`.
+
+### Decisions on requests so far
+
+1. **`KERN_STATES` becomes a general `MACHINE` operation**, with a stack of places, an accumulator and action lists. Built
+   on the `aat` branch, as a new file `src/program/automaton.rs`. Actions are named for what they do to records.
+2. **`SCAN` stays separate** and shares the layout, the loader and the check.
+3. **One work budget for a run**, drawn on by operations, steps and machines, in the core. Running out is
+   `Error::Endless`. Texts that reach HarfRust's own limit are listed, not imitated.
+4. **A deleted record** is one with glyph `0xFFFF` and a class of its own that is in no set, so no trigger or rule sees it
+   and normal text pays nothing. Only fonts whose operations delete late have the class. It is dropped after positioning.
+5. **A gate by cluster range** is a list of ranges on a plan's step, looked at once a pass and not per record.
+
+### Numbers that depend on the axis position
+
+The rules for the `variable` branch, which builds this. Nothing here exists yet.
+
+- A number in a program is its value at the default position. A _variation section_ lists the lanes that vary (advances,
+  origins, pair values, points, metrics) and for each of their numbers a delta set, or none.
+- `Program::set_position(&mut self, coordinates)` evaluates the regions once and rewrites those lanes in place from the
+  defaults and deltas, rounding each number as HarfRust does. The machine never sees coordinates, so shaping at any
+  position costs what the default does. No earlier position is kept. Two positions at once are two programs.
+- Rules that depend on position are conditions on a system: systems are listed per condition, and `Plan::new` picks by the
+  program's position. A plan made at a position that picks otherwise is an error when used, not a wrong result.
+
+### What may be called
+
+- **Compiler:** `Out`, `Pool`, `partition`, `Lowering::add` and `ignored` for glyph sets, `Trigger`, `Set`. A new operation
+  returns its triggers from `lower` as the others do.
+- **Runtime:** in `record.rs`, `Run::{seek, open, delete, finish_pass, merge, unsafe_to_break, unsafe_to_concat}` while
+  substituting, `Run::positions` after. Do not write flags directly.
+- **Changes to `src/program`** come to the core as a described need or a small commit. They must name no format, script
+  or feature, and cost text that does not use them nothing measurable.
+
 ## Compatibility target
 
 All GSUB and GPOS lookups, GDEF, every form of legacy `kern`, vertical text, feature ranges, every HarfRust script
@@ -171,6 +279,18 @@ All of these on one commit:
   64, uses cold, warm and reused buffers, and places glyphs at ids near powers of two.
 - Class maps, class kerning and syllable machines are checked completely for each compiled font.
 - Joining and every syllable grammar run on one automaton instruction.
+- Each of these with real text and fonts:
+  - **CJK:** large glyph sets, `vert`, `vrt2`, variation sequences, `halt`, `vhal`, `palt`, `chws` and their like, Hangul in
+    every form of jamo, `locl` for Japanese, Korean, Simplified and Traditional Chinese. One Japanese and one Korean
+    font's compiled size is reported early.
+  - **Vertical text** both ways: `vhea`, `vmtx`, `VORG`, `VVAR`, upright and rotated runs as the caller splits them, and
+    made-up values where a font has none.
+  - **Emoji:** joined sequences, skin tones, keycaps, flags by indicator and by tag, both presentation selectors,
+    sequences a font supports in part, and metrics of colour fonts without outlines.
+  - **Ligatures:** standard, discretionary, contextual, required, across marks, with carets, and the long chains of
+    code fonts.
+  - **Variable fonts:** any position without baking again, `avar` 1 and 2 as far as HarfRust has them, `HVAR`, `VVAR`,
+    `MVAR`, and variations in GSUB and GPOS.
 - Places where HarfRust's limits on work and nesting change its output are matched or listed.
 - The check for names passes, and scripts added after the freeze add no runtime bytes.
 - A table here of features by test, case count and commit.

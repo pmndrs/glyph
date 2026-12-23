@@ -1,5 +1,6 @@
 //! From characters to the first glyphs: clusters, direction, normalization and feature masks.
 
+use alloc::vec::Vec;
 use super::load::{Program, SPECIAL};
 use super::marks;
 use super::plan::{Direction, Plan};
