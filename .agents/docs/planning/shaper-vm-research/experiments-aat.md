@@ -60,6 +60,11 @@ Joins, splices and broken input were run with the checks tool of `spike/shaper-v
   cases, 41 other, all in TestMORXTwentyfour, which never ends. Two files of those 93 have no `head` or `hhea` and are refused.
   The three texts of `kerx-attachment-overflow.ttf` that made too many glyphs are right now.
 - The comparison script of the checks: PASS. 0 texts worse, 0 of 1,236,735 joins wrong, 0 of HarfBuzz's own tests wrong.
+- Broken programs and fonts with overflow checks on: 34 faces with 400 cases of each kind, six large ones with 200. No panic of
+  a release build, no hang. One multiplication overflows, in `follow` of the core, with an advance of `i32::MIN` (Oriya MN,
+  program 194). One text of 17 units grew past 65,536 glyphs, a limit of the older copy of the checks; the core now allows 98,304.
+- `901def539` merges core `9ebaa456d`, which has 59,115 bytes; merged they have 58,452. Everything above but the broken
+  programs, HarfBuzz's 93 files and the speeds ran again there, with the same results.
 - One splice of vertical Bengali was wrong at `a4c4877d9`. The merge took it away: the core no longer cuts text that is shaped
   against the direction of its script.
 
