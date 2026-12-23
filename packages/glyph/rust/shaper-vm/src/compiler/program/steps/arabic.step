@@ -1,0 +1,169 @@
+# Joining scripts: the form each letter takes, and the order
+# Unicode's TR53 gives their marks.
+
+const LOOKED_PAST = 6
+
+# How the nearest letter on a side of the run joins, looked for in five characters.
+fn join_outside(side, how) {
+    how = -1
+    at = 0
+    while how < 0 && at < 5 {
+        c = around(side, at)
+        if c < 0 { return }
+        how = properties(c) & JOINING
+        if how == LOOKED_PAST { how = -1 }
+        at += 1
+    }
+}
+
+# Numbers the form of each letter in its position.
+fn join_letters() {
+    classify(JOINING_TYPES)
+    join_outside(0, before)
+    join_outside(1, after)
+    scan(LETTER_FORMS, before, after)
+}
+
+fn give_forms() {
+    select(isol, fina, fin2, fin3, medi, med2, init)
+}
+
+step arabic_forms {
+    join_letters()
+    give_forms()
+    forget()
+}
+
+# Marks of a class that come first go before all others, under a class that sorts so.
+fn bring_forward(start, i, end, class, early) {
+    while i < end && g[i].order < class { i += 1 }
+    if i == end || g[i].order > class { return }
+    j = i
+    while j < end && g[j].order == class && lookup(EARLY_MARKS, g[j].char) >= 0 { j += 1 }
+    if j == i { return }
+    merge(start, j)
+    rotate(start, j, i - start)
+    stop = start + j - i
+    for k in start..stop { g[k].order = early }
+    start = stop
+    i = j
+}
+
+const MOST_MARKS = 32
+
+step arabic_marks {
+    end = 0
+    loop {
+        start = first(end, count, order != 0)
+        if start >= count { return }
+        end = first(start, count, order == 0)
+        if end - start <= MOST_MARKS {
+            i = start
+            bring_forward(start, i, end, 220, 25)
+            bring_forward(start, i, end, 230, 26)
+        }
+    }
+}
+
+# What records are to letters that stretch: part of the word they stretch over, or one of their own
+# pieces.
+const OVER = 1
+const KEPT = 2
+const REPEATED = 3
+
+step stretched_forms {
+    join_letters()
+    give_forms()
+    classify(STRETCHED_OVER)
+}
+
+# Every other piece can be repeated.
+step find_pieces {
+    if mask(stch) == 0 { return }
+    for i in 0..count {
+        if (g[i].props & MULTIPLIED) != 0 {
+            g[i].category = KEPT
+            if (g[i].part & 1) != 0 { g[i].category = REPEATED }
+        }
+    }
+}
+
+const MOST_PIECES = 256
+
+# How many times more to repeat pieces, by how much these then overlap, and what is left on both
+# sides together.
+fn fit(left, wide, all, repeated, more, overlap) {
+    more = 0
+    overlap = 0
+    if left > wide && wide > 0 { more = left / wide - 1 }
+    short = left - wide * (more + 1)
+    if short <= 0 { left = 0 - short }
+    if short > 0 && repeated > 0 {
+        more += 1
+        excess = (more + 1) * wide - left
+        if excess > 0 {
+            overlap = excess / (more * repeated)
+            left = 0
+        }
+    }
+    most = 0
+    if repeated > 0 && all < MOST_PIECES { most = (MOST_PIECES - all) / repeated }
+    more = min(more, most)
+}
+
+step stretch {
+    turns = flags & TURNS_AROUND
+    at = 0
+    loop {
+        start = first(at, count, category in {KEPT, REPEATED})
+        if start >= count { return }
+        end = first(start, count, category not in {KEPT, REPEATED})
+        left = 0
+        wide = 0
+        repeated = 0
+        for i in start..end {
+            if g[i].category == REPEATED {
+                wide += g[i].width
+                repeated += 1
+            } else {
+                left -= g[i].width
+            }
+        }
+        at = end
+        while at < count {
+            ignored = g[at].props & (IGNORABLE | SUBSTITUTED)
+            if g[at].category in {KEPT, REPEATED} { break }
+            if ignored != IGNORABLE && g[at].category != OVER { break }
+            left += g[at].advance
+            at += 1
+        }
+        unsafe_to_break(start, at)
+        # Another text might go on with the word.
+        unsafe_to_concat(start, min(at + 1, count))
+        fit(left, wide, end - start, repeated, more, overlap)
+        x = left / 2
+        if turns == 0 { x = 0 - x }
+        i = start
+        while i < end {
+            times = 1
+            if g[i].category == REPEATED { times += more }
+            width = g[i].width
+            g[i].advance = 0
+            repeat(i, times - 1)
+            end += times - 1
+            at += times - 1
+            for n in 0..times {
+                if turns != 0 {
+                    x -= width
+                    if n > 0 { x += overlap }
+                }
+                g[i].offset = x
+                if turns == 0 {
+                    x += width
+                    if n > 0 { x -= overlap }
+                }
+                i += 1
+            }
+        }
+    }
+}

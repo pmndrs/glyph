@@ -1,0 +1,108 @@
+[package]
+name = "pmndrs-glyph-shaper-vm"
+description = "Compiled-font shaper VM for pmndrs/glyph"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "MIT"
+repository = "https://github.com/pmndrs/glyph"
+
+[lib]
+doctest = false
+
+[features]
+default = ["syllabic"]
+# Shapers that work by syllable: Indic, Khmer, Myanmar and the universal shaper. Without it a plan
+# for their scripts is refused.
+syllabic = []
+# Font compiler. Native tools and the baker worker only; never part of the runtime.
+compiler = ["dep:read-fonts"]
+# Variation deltas and FeatureVariations at runtime coordinates.
+variations = []
+# Seeded choice for the `rand` feature.
+rand = []
+# morx, kerx, ankr and trak state machines.
+aat = []
+# HarfRust as the reference for the differential tests: as shipped, and with the capabilities the
+# shipped shaper compiles out.
+oracle = ["compiler", "dep:harfrust"]
+oracle-aat = ["oracle", "harfrust/aat"]
+oracle-full = ["oracle", "variations", "aat", "rand", "harfrust/variations", "harfrust/aat", "harfrust/rand"]
+
+[dependencies]
+bitflags = "2"
+bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }
+smallvec = "1.14"
+read-fonts = { version = "0.41.0", default-features = false, features = ["libm"], optional = true }
+harfrust = { version = "0.12.0", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+read-fonts = { version = "0.41.0", default-features = false, features = ["libm"] }
+serde_json = "1"
+# HarfBuzz 15.2.0 is what every test expects. See `oracle/README.md`.
+pmndrs-glyph-harfbuzz-oracle = { path = "oracle" }
+
+[[test]]
+name = "same"
+required-features = ["oracle"]
+
+[[test]]
+name = "differential"
+required-features = ["oracle"]
+
+[[test]]
+name = "splice"
+required-features = ["oracle"]
+
+[[test]]
+name = "program"
+required-features = ["oracle"]
+
+[[test]]
+name = "variable"
+required-features = ["oracle"]
+
+[[test]]
+name = "vertical"
+required-features = ["oracle"]
+
+[[test]]
+name = "allocation"
+required-features = ["oracle"]
+
+[[test]]
+name = "aat"
+required-features = ["oracle-aat"]
+
+[[test]]
+name = "sound"
+required-features = ["oracle"]
+
+[[test]]
+name = "hostile"
+required-features = ["oracle"]
+
+[[example]]
+name = "compile-font"
+required-features = ["compiler"]
+
+[[example]]
+name = "ask-program"
+required-features = ["compiler"]
+
+[[example]]
+name = "measure-variable"
+required-features = ["compiler"]
+
+[patch.crates-io]
+harfrust = { path = "../../../../vendor/harfrust" }
+
+[profile.release]
+# A tenth smaller than 3, and 3% slower.
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 2

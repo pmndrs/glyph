@@ -40,7 +40,7 @@ pub type DecomposeFn =
 pub type ComposeFn =
     fn(&hb_ot_shape_normalize_context_t, Codepoint, Codepoint) -> Option<Codepoint>;
 
-pub const DEFAULT_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
+pub static DEFAULT_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
     collect_features: None,
     override_features: None,
     create_data: None,

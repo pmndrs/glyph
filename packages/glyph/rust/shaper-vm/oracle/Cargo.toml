@@ -1,0 +1,15 @@
+[package]
+name = "pmndrs-glyph-harfbuzz-oracle"
+description = "HarfBuzz 15.2.0 as the expectation of the shaping tests: the local library, and frozen results"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.97.1"
+license = "MIT"
+publish = false
+
+[lib]
+doctest = false
+
+# For development only: never a normal dependency of a crate that ships.
+[dependencies]
+serde_json = "1"

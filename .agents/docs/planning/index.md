@@ -47,6 +47,7 @@
 - [Retained text assignment and incremental invalidation](retained-text-assignment.md) — historical retained-assignment and rope plan, Xi/Rope Science and SWAR research, and Labs/cold-oracle gates; its held rope waves merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
 - [Dense stages and local edits](segment-indexed-layout.md) — the layout refactor merged in #325, with its [build log](segment-indexed-layout-build-log.md).
 
+- [Shaper VM research](shaper-vm-research/index.md) — sources on font engines, parallel matching, bytecode VMs and Wasm SIMD, with the log of every experiment.
 - [Shaping compilation and execution research](shaping-compilation-research.md) — closed-corpus baking, semantic bytecode, per-font CPU/Wasm specialization, and WebGPU execution research.
 - [Language-aware font units and physical bitmap strikes](language-and-strike-bundles.md) — coverage-first language delivery, CJK units, DPR selection, and independent strike residency.
 - [Responsive editorial flow and mixed-raster composition](editorial-flow-layout.md) — research motivation, Pretext comparison, and benchmark concept for post-v1 editorial flow; implementation is owned by the fragment-relative reflow plan.

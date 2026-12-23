@@ -1,0 +1,1218 @@
+//! The shaping program against the same judge as the VM: `support` generates and compares, this
+//! only supplies the other shaper.
+
+mod support;
+
+use pmndrs_glyph_harfbuzz_oracle as oracle;
+use pmndrs_glyph_shaper_vm::program;
+use read_fonts::tables::gdef::CaretValue;
+use read_fonts::tables::glyf::Glyph as Outline;
+use read_fonts::types::{GlyphId, Tag};
+use read_fonts::{FontRef, TableProvider};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::{env, fs};
+use support::*;
+
+/// Refused requests by reason, which are not compared.
+type Refused = BTreeMap<String, usize>;
+
+const BEYOND: u32 = 4;
+
+/// Glyphs marked where the reference marks nothing. Many of its places are wrong to join at.
+const MORE_BREAKS: &str = "glyphs more unsafe to break";
+const MORE_CONCATS: &str = "glyphs more unsafe to concatenate";
+
+/// What HarfBuzz makes of a request. Of the flags, only what this shaper alone says is taken from
+/// its own result: `joined_wrong` checks that.
+fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
+    let feature = |f: &([u8; 4], u32, u32, u32)| oracle::Feature::ranged(f.0, f.1, f.2, f.3);
+    let request = oracle::Request {
+        text: r.text.clone(),
+        item: r.item.clone(),
+        direction: r.direction,
+        script: r.script,
+        language: r.language.map(|l| oracle::language_of(l.to_be_bytes())),
+        features: r.features.iter().map(feature).collect(),
+        level: r.level,
+        flags: r.flags,
+    };
+    let glyphs = font.shape(&request);
+    let mut expected = given(&glyphs, actual);
+    if r.flags & 0x180 == 0x100 {
+        for (e, a) in expected.glyphs.iter_mut().zip(&actual.glyphs) {
+            e.flags = e.flags & 3 | a.flags & BEYOND;
+        }
+    }
+    if shortfall(&expected, actual).is_some() {
+        // HarfBuzz takes some syllables for one far away and leaves their circles out. What it
+        // calls unsafe to concatenate depends on them too, so there only the join check counts.
+        let mut glyphs = plain(actual);
+        glyphs.iter_mut().for_each(|g| g.flags |= 2);
+        if font
+            .check(&request, &glyphs)
+            .is_ok_and(|extra| extra.circles != 0)
+        {
+            return actual.clone();
+        }
+    }
+    expected
+}
+
+fn plain(shaped: &Shaped) -> Vec<oracle::Glyph> {
+    let glyph = |g: &Glyph| oracle::Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    };
+    shaped.glyphs.iter().map(glyph).collect()
+}
+
+fn given(glyphs: &[oracle::Glyph], actual: &Shaped) -> Shaped {
+    let glyph = |g: &oracle::Glyph| Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    };
+    Shaped {
+        glyphs: glyphs.iter().map(glyph).collect(),
+        kern_flagged: actual.kern_flagged,
+        skipped: None,
+    }
+}
+
+fn fuzz_program(
+    data: &[u8],
+    seed: u64,
+    cases: usize,
+    extra: &[Request],
+) -> Result<(Tally, Refused), String> {
+    // The first font of a collection stands for the others.
+    let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
+    let compiled = load_program(&font)?;
+    assert_facts(&font, &compiled);
+    let reference = oracle::Font::new(data, 0)?;
+    let mut inventory = Inventory::new(&font).with_absent();
+    inventory.vertical = true;
+    let refused = Mutex::new(Refused::new());
+    let more = [Mutex::new(0), Mutex::new(0)];
+    thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
+    let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
+        let Some(plan) = program_plan(&compiled, r) else {
+            *refused
+                .lock()
+                .unwrap()
+                .entry(refusal(&font, r))
+                .or_default() += 1;
+            let nothing = || Shaped {
+                glyphs: Vec::new(),
+                kern_flagged: None,
+                skipped: None,
+            };
+            return (nothing(), nothing());
+        };
+        RUN.with_borrow_mut(|run| {
+            program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run)
+                .expect("shapes");
+            let actual = program_shaped(run);
+            let mut expected = harfbuzz(&reference, r, &actual);
+            if shortfall(&expected, &actual).is_none() {
+                let mut wider = [0; 2];
+                for (e, a) in expected.glyphs.iter_mut().zip(&actual.glyphs) {
+                    wider[0] += (a.flags & !e.flags & 1 != 0) as usize;
+                    wider[1] += (a.flags & !e.flags & 2 != 0) as usize;
+                    e.flags |= a.flags & 7;
+                }
+                *more[0].lock().unwrap() += wider[0];
+                *more[1].lock().unwrap() += wider[1];
+                if let Some(wrong) = joined_wrong(&compiled, &plan, r, &actual, gap) {
+                    return wrong;
+                }
+            }
+            (expected, actual)
+        })
+    })?;
+    let [breaks, concats] = more.map(|n| n.into_inner().unwrap());
+    for (what, n) in [(MORE_BREAKS, breaks), (MORE_CONCATS, concats)] {
+        if n != 0 {
+            refused.lock().unwrap().insert(what.into(), n);
+        }
+    }
+    Ok((tally, refused.into_inner().unwrap()))
+}
+
+/// Takes a text apart at two places the program calls safe, joins what is before the one and after
+/// the other, and compares that with the shape of such a text. What is wrong is given with flag 8.
+fn joined_wrong(
+    program: &program::Program,
+    plan: &program::Plan,
+    r: &Request,
+    whole: &Shaped,
+    chance: usize,
+) -> Option<(Shaped, Shaped)> {
+    const WHOLE: (u32, u32) = (0, u32::MAX);
+    let is_whole = r.item == (0..r.text.len()) && r.features.iter().all(|f| (f.2, f.3) == WHOLE);
+    if !is_whole || r.level != 0 || r.flags & 0x40 == 0 {
+        return None;
+    }
+    let all = r.text.len() <= 12;
+    let find = |r: &Request, whole: &Shaped, chance| {
+        let beyond = || wrong_join(program, plan, r, whole, chance, BEYOND);
+        let wrong = wrong_join(program, plan, r, whole, chance, 3);
+        if r.flags & 0x180 == 0x100 {
+            wrong.or_else(beyond)
+        } else {
+            wrong
+        }
+    };
+    let mut wrong = find(r, whole, (!all).then_some(chance))?;
+    // The shortest text that is still wrong, taking away one unit after another.
+    let mut shortest = r.clone();
+    let mut at = 0;
+    while at < shortest.text.len() {
+        let mut shorter = shortest.clone();
+        shorter.text.remove(at);
+        shorter.item = 0..shorter.text.len();
+        let mut run = program::Run::default();
+        let text = program_text(&shorter, &[], 0);
+        program::shape(program, plan, &text, &mut run).expect("shapes");
+        match find(&shorter, &program_shaped(&run), None) {
+            Some(found) => (wrong, shortest, at) = (found, shorter, 0),
+            None => at += 1,
+        }
+    }
+    let ((i, j), wrong) = wrong;
+    let hex = |units: &[u16]| units.iter().map(|u| format!("{u:x} ")).collect::<String>();
+    let short = |shaped: &Shaped| -> String {
+        let one = |g: &Glyph| format!("{}@{}{:?}{:?} ", g.id, g.cluster, g.advance, g.offset);
+        shaped.glyphs.iter().map(one).collect()
+    };
+    let script = String::from_utf8_lossy(&r.script);
+    println!(
+        "JOIN {script} {} [{}] 0..{i} and {j}.. {:?}\n  whole  {}\n  joined {}",
+        r.direction,
+        hex(&shortest.text).trim_end(),
+        r.features,
+        short(&wrong.0),
+        short(&wrong.1)
+    );
+    Some(wrong)
+}
+
+/// The first two places wrong to join at of some, or of all, with the shape of the text and what
+/// joining gives. Where only `BEYOND` is not set, the two glyphs that meet can move.
+#[allow(clippy::type_complexity)]
+fn wrong_join(
+    program: &program::Program,
+    plan: &program::Plan,
+    r: &Request,
+    whole: &Shaped,
+    chance: Option<usize>,
+    unsafe_flags: u32,
+) -> Option<((usize, usize), (Shaped, Shaped))> {
+    let backward = r.direction == 1 || r.direction == 3;
+    let in_order = |shaped: &Shaped| {
+        let mut glyphs = shaped.glyphs.clone();
+        if backward {
+            glyphs.reverse();
+        }
+        glyphs
+    };
+    let glyphs = in_order(whole);
+    // Clusters that ascend, as they do at this level.
+    let starts = 1..glyphs.len();
+    let safe: Vec<usize> = starts
+        .filter(|i| {
+            glyphs[*i].cluster != glyphs[i - 1].cluster && glyphs[*i].flags & unsafe_flags == 0
+        })
+        .collect();
+    let n = safe.len();
+    let all = (0..n * n).map(|at| (safe[at / n], safe[at % n]));
+    let some = chance.map_or((0, n * n), |chance| (chance * 7, 6));
+    for (a, b) in all.skip(some.0 % (n * n).max(1)).take(some.1) {
+        let [i, j] = [a, b].map(|at| glyphs[at].cluster as usize);
+        let cut = |unit: &u16| (0xD800..0xDC00).contains(unit);
+        // HarfBuzz numbers syllables from 1 to 15 over and over, and a broken one that has the
+        // number of the broken one before it gets no dotted circle. No flag can say that.
+        let is_indic = r.text.iter().any(|c| (0x900..0xD80).contains(c));
+        let is_long = is_indic && i + r.text.len() - j > 14;
+        if i == j || is_long || cut(&r.text[i - 1]) {
+            continue;
+        }
+        let text = [&r.text[..i], &r.text[j..]].concat();
+        let request = Request {
+            item: 0..text.len(),
+            text,
+            ..r.clone()
+        };
+        let mut run = program::Run::default();
+        program::shape(program, plan, &program_text(&request, &[], 0), &mut run).expect("shapes");
+        let mut expected = in_order(&program_shaped(&run));
+        let moved = glyphs[b..].iter().map(|g| Glyph {
+            cluster: g.cluster + i as u32 - j as u32,
+            ..*g
+        });
+        let mut actual: Vec<_> = glyphs[..a].iter().copied().chain(moved).collect();
+        expected
+            .iter_mut()
+            .chain(&mut actual)
+            .for_each(|g| g.flags = 8);
+        if unsafe_flags == BEYOND && expected.len() == actual.len() {
+            for at in [a - 1, a] {
+                if let (Some(e), Some(a)) = (expected.get(at), actual.get_mut(at)) {
+                    (a.advance, a.offset) = (e.advance, e.offset);
+                }
+            }
+        }
+        if expected != actual {
+            let shaped = |glyphs| Shaped {
+                glyphs,
+                kern_flagged: None,
+                skipped: None,
+            };
+            return Some(((i, j), (shaped(expected), shaped(actual))));
+        }
+    }
+    None
+}
+
+/// Long lines of what people type, punctuation and digits first: the judge's own texts are short
+/// and spread over all characters, so they seldom run many rules in one pass.
+fn typed(seed: u64, count: usize) -> Vec<Request> {
+    const PIECES: &[&str] = &[
+        "->",
+        "-->",
+        "<-",
+        "<->",
+        "=>",
+        "->>",
+        "x",
+        "X",
+        "*",
+        "2x3",
+        "10:30",
+        "(A)",
+        "a(b)",
+        "A-B",
+        "a-b",
+        "[X]",
+        "{Y}",
+        "1/2",
+        "12\u{2044}345",
+        "@A",
+        "A@",
+        "+",
+        "-",
+        "=",
+        ":",
+        "::",
+        "!=",
+        "<=",
+        "...",
+        "\"",
+        "'",
+        "\u{2019}",
+        "e\u{301}",
+        "A\u{30A}\u{323}",
+        "fi",
+        "ffl",
+        "AVATAR",
+        "To",
+        "Wa",
+        " ",
+        " ",
+        " ",
+        "the",
+        "Quick",
+        "9",
+        "0",
+        "#1",
+        "\u{200D}",
+        "\u{AD}",
+        "\u{2013}",
+        "&",
+        "|",
+        "_",
+        "i\u{308}",
+        "\u{25CC}\u{301}",
+        "\u{1D400}",
+        "\u{FE0F}",
+        "/",
+        "\\",
+        "S/M",
+        "T:",
+        "\u{B7}",
+        "\u{2022}A",
+    ];
+    let mut rng = Rng(seed);
+    (0..count)
+        .map(|i| {
+            let mut line = String::new();
+            for _ in 0..1 + rng.below(if i % 8 == 0 { 900 } else { 40 }) {
+                line.push_str(rng.pick(PIECES));
+            }
+            let mut request = Request::new(&line, *rng.pick(&[0, 0, 0, 1, 2, 3]), b"Latn");
+            request.level = rng.below(4) as u8;
+            if rng.chance(40) {
+                let tags = [
+                    *b"frac", *b"dlig", *b"case", *b"ss03", *b"calt", *b"kern", *b"tnum", *b"ordn",
+                    *b"aalt",
+                ];
+                request
+                    .features
+                    .push((*rng.pick(&tags), rng.below(3) as u32, 0, u32::MAX));
+            }
+            request
+        })
+        .collect()
+}
+
+#[test]
+fn inter_typed() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let lines = typed(
+        number("GLYPH_VM_SEED", 1),
+        number("GLYPH_VM_CASES", 60_000) as usize / 10,
+    );
+    let (tally, _) = fuzz_program(&fs::read(path).unwrap(), 1, 0, &lines).unwrap();
+    println!(
+        "typed: {} cases, {} glyphs, {:?}",
+        tally.cases, tally.glyphs, tally.classes
+    );
+    assert!(
+        tally.first.is_none(),
+        "{} differ: {}",
+        tally.mismatches(),
+        tally.first.unwrap()
+    );
+}
+
+/// What HarfBuzz made of the repository's fonts, recorded for machines without it.
+#[test]
+fn recorded() {
+    let mut extra = 0;
+    let mut refused = 0;
+    for file in oracle::frozen::all().unwrap() {
+        let program = load_program(&FontRef::new(&file.data).unwrap()).unwrap();
+        for (i, (request, expected)) in file.cases.iter().enumerate() {
+            let language = request.language.as_ref().map(|language| {
+                let tag = language.strip_prefix("x-hbot-").expect("an OpenType tag");
+                read_fonts::types::Tag::from_u32(u32::from_str_radix(tag, 16).unwrap())
+            });
+            let r = Request {
+                text: request.text.clone(),
+                item: request.item.clone(),
+                direction: request.direction,
+                script: request.script,
+                language,
+                features: request
+                    .features
+                    .iter()
+                    .map(|f| (f.tag, f.value, f.start, f.end))
+                    .collect(),
+                level: request.level,
+                flags: request.flags,
+            };
+            let Some(plan) = program_plan(&program, &r) else {
+                refusal(&FontRef::new(&file.data).unwrap(), &r);
+                refused += 1;
+                continue;
+            };
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &ranges(&r), 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let actual = plain(&actual);
+            match oracle::compare(expected, &actual) {
+                Ok(more) => extra += more.to_break + more.to_concat,
+                Err(wrong) => panic!("{} {i}: {request:?}\n{wrong}", file.font),
+            }
+        }
+    }
+    println!("{extra} glyphs more unsafe, {refused} refused");
+}
+
+#[test]
+fn inter() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let cases = number("GLYPH_VM_CASES", 60_000) as usize;
+    let seed = number("GLYPH_VM_SEED", 1);
+    let (tally, refused) = fuzz_program(
+        &fs::read(path).unwrap(),
+        seed,
+        cases,
+        &corpus("inter-regular"),
+    )
+    .unwrap();
+    println!(
+        "inter: {} cases, {} glyphs, {:?}, refused {refused:?}",
+        tally.cases, tally.glyphs, tally.classes
+    );
+    if !tally.samples.is_empty() {
+        let samples: Vec<_> = tally.samples.into_values().collect();
+        panic!(
+            "differs: {}",
+            samples.join(
+                "
+"
+            )
+        );
+    }
+}
+
+#[test]
+fn amiri() {
+    let path = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let cases = number("GLYPH_VM_CASES", 60_000) as usize;
+    let seed = number("GLYPH_VM_SEED", 1);
+    let texts = corpus("amiri-regular");
+    let (tally, refused) = fuzz_program(&fs::read(path).unwrap(), seed, cases, &texts).unwrap();
+    println!(
+        "amiri: {} cases, {} glyphs, {:?}, refused {refused:?}",
+        tally.cases, tally.glyphs, tally.classes
+    );
+    if !tally.samples.is_empty() {
+        let samples: Vec<_> = tally.samples.into_values().collect();
+        panic!(
+            "differs: {}",
+            samples.join(
+                "
+"
+            )
+        );
+    }
+}
+
+/// A font that attaches marks keeps Hebrew letters and points apart, but not if it only attaches those
+/// of other scripts, which HarfBuzz leaves unused for Hebrew.
+#[test]
+fn hebrew_without_positions_of_its_own() {
+    let path = "benches/fixtures/fonts/fredoka-issue-216/Fredoka-Regular.ttf";
+    let data = fs::read(repository(path)).unwrap();
+    let font = FontRef::new(&data).unwrap();
+    let mut table = font
+        .table_data(Tag::new(b"GPOS"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let at = table.windows(4).position(|tag| tag == b"hebr").unwrap();
+    table[at..at + 4].copy_from_slice(b"hebq");
+    let changed = with_tables(&font, &[(*b"GPOS", &table)]);
+    let text = Request::new("\u{FB2E}\u{05B8}", 1, b"Hebr");
+    let (tally, _) = fuzz_program(&changed, 1, 2_000, &[text]).unwrap();
+    assert_eq!(tally.first, None);
+}
+
+/// Old and broken fonts: characters mapped to glyph 0, which are missing; segments that overlap;
+/// and symbols of which the font says that they are really Arabic ones. All text is as if Latin, since
+/// this is not about how letters join.
+#[test]
+fn character_maps_out_of_the_ordinary() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let one = |platform, encoding, map: &[u8]| {
+        [&big_endian(&[0, 1, platform, encoding, 0, 12]), map].concat()
+    };
+    // Everything but one letter has a glyph of its own.
+    let bytes = (0..=255).map(|c| if c == b'e' { 0 } else { c });
+    let bytes = [big_endian(&[0, 262, 0]), bytes.collect()].concat();
+    // Ends, a gap, starts, what is added, and no lists of glyphs.
+    let segments = |ends: [u16; 5], starts: [u16; 5], from: u16| {
+        let head = [4, 56, 0, 10, 0, 0, 0];
+        let more = [10, 20, 30, 40].map(|by: u16| by.wrapping_sub(from));
+        let words = [&head, &ends[..], &[0], &starts, &more, &[1], &[0; 5]];
+        big_endian(&words.concat())
+    };
+    let ends = [0x20, 0x5A, 0x65, 0x7A, 0xFFFF];
+    let overlapping = segments(ends, [0x20, 0x41, 0x43, 0x44, 0xFFFF], 0);
+    let symbols = |from: u16| {
+        let [ends, starts] = [
+            [0x3A, 0x5F, 0x80, 0xE0, 0xFFFF - from],
+            [0x20, 0x40, 0x60, 0x81, 0xFFFF - from],
+        ];
+        let private = |sides: [u16; 5]| sides.map(|c| from + c);
+        one(3, 0, &segments(private(ends), private(starts), from))
+    };
+    let mut old = font.table_data(Tag::new(b"OS/2")).unwrap().as_bytes()[..78].to_vec();
+    old[..2].fill(0);
+    let texts = [
+        Request::new("The Zebra, each.", 0, b"Latn"),
+        Request::new(
+            "\u{628}\u{64E}\u{627} \u{644}\u{627}\u{654}\u{661}",
+            1,
+            b"Latn",
+        ),
+    ];
+    for (map, page) in [
+        (one(1, 0, &bytes), 0),
+        (one(3, 1, &overlapping), 0),
+        (symbols(0xF000), 0),
+        (symbols(0xF100), 0xB2),
+        (symbols(0xF200), 0xB3),
+        (symbols(0), 0xDE),
+    ] {
+        old[62] = page;
+        let changed = with_tables(&font, &[(*b"cmap", &map), (*b"OS/2", &old)]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let mut run = program::Run::default();
+        let mut finds_any = false;
+        for r in &texts {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            finds_any |= actual.glyphs.iter().any(|glyph| glyph.id != 0);
+            let expected = harfbuzz(&reference, r, &actual);
+            let details = || format!("{page:X}: {:?}, not {:?}", actual.glyphs, expected.glyphs);
+            assert_eq!(shortfall(&expected, &actual), None, "{}", details());
+        }
+        assert!(finds_any, "{page:X}");
+    }
+}
+
+/// Two pictures of Noto's color font, with plain fills in place of gradients. The font they are from was
+/// made to a draft: its table ends early, so that the last place it names is read from its lists and
+/// lies outside of it. HarfBuzz then takes the glyphs by their outlines.
+#[test]
+fn colors_that_are_broken_anywhere_count_for_nothing() {
+    let data = include_bytes!("../oracle/fonts/painted.ttf");
+    let font = FontRef::new(data).unwrap();
+    let mut draft = font
+        .table_data(Tag::new(b"COLR"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    draft[30..34].copy_from_slice(&0x20000u32.to_be_bytes());
+    let draft = with_tables(&font, &[(*b"COLR", &draft)]);
+    // What layers say of their own boxes does not matter either way.
+    let mut stale = font
+        .table_data(Tag::new(b"glyf"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let loca = font.loca(None).unwrap();
+    for at in (3..loca.len()).filter_map(|glyph| loca.get_raw(glyph)) {
+        if let Some(top) = stale.get_mut(at as usize + 8..at as usize + 10) {
+            top.copy_from_slice(&2000i16.to_be_bytes());
+        }
+    }
+    let stale = with_tables(&font, &[(*b"glyf", &stale)]);
+    let texts = [
+        Request::new("\u{1F9D4}", 2, b"Zyyy"),
+        Request::new("\u{1F3FB}\u{301}", 0, b"Zyyy"),
+    ];
+    for (data, places) in [
+        (&data[..], [-1128, 1056]),
+        (&stale, [-1128, 1056]),
+        (&draft, [-1126, 1088]),
+    ] {
+        let compiled = load_program(&FontRef::new(data).unwrap()).unwrap();
+        let reference = oracle::Font::new(data, 0).unwrap();
+        let mut run = program::Run::default();
+        for (r, place) in texts.iter().zip(places) {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let expected = harfbuzz(&reference, r, &actual);
+            assert_eq!(shortfall(&expected, &actual), None);
+            assert_eq!(actual.glyphs.last().unwrap().offset.1, place);
+        }
+    }
+}
+
+/// A font without characters draws all of them as missing ones, whose marks still go by its box.
+#[test]
+fn marks_go_by_the_missing_glyph_of_a_font_without_characters() {
+    let data = inter_file();
+    let none = big_endian(&[
+        0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 0, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0,
+    ]);
+    let data = with_tables(
+        &FontRef::new(&data).unwrap(),
+        &[(*b"cmap", &none), (*b"GPOS", &[]), (*b"GDEF", &[])],
+    );
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for direction in [0, 1, 2] {
+        let r = Request::new("e\u{301}\u{323}", direction, b"Latn");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        assert_eq!(shortfall(&expected, &actual), None, "direction {direction}");
+    }
+}
+
+/// Texts that once came out otherwise than in HarfBuzz.
+#[test]
+fn texts_that_were_wrong() {
+    let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
+    let texts: [&str; 4] = [
+        // A reph after several matras and a halant.
+        "\u{930}\u{94D}\u{930}\u{942}\u{942}\u{94D}",
+        "\u{930}\u{94D}\u{930}\u{93F}\u{942}\u{942}\u{942}\u{94D}",
+        // What is ignored after two letters kept apart by a circle.
+        "\u{90F}\u{947}\u{2060}",
+        "\u{90F}\u{947}\u{200B}\u{AD}\u{905}",
+    ];
+    let data = fs::read(repository(&format!("benches/fixtures/fonts/{devanagari}"))).unwrap();
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for text in texts {
+        let r = Request::new(text, 0, b"Deva");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        let details = || format!("{:?}, not {:?}", actual.glyphs, expected.glyphs);
+        assert_eq!(
+            shortfall(&expected, &actual),
+            None,
+            "{text:?}: {}",
+            details()
+        );
+    }
+}
+
+/// A table whose languages each require some feature, whatever else they list.
+fn requiring(font: &FontRef, name: &[u8; 4], rng: &mut Rng) -> Vec<u8> {
+    let table = font.table_data(Tag::new(name)).unwrap();
+    let mut table = table.as_bytes().to_vec();
+    let word = |table: &[u8], at: usize| u16::from_be_bytes([table[at], table[at + 1]]) as usize;
+    let [scripts, features] = [4, 6].map(|at| word(&table, at));
+    let count = word(&table, features);
+    for script in 0..word(&table, scripts) {
+        let script = scripts + word(&table, scripts + 6 + script * 6);
+        let others = (0..word(&table, script + 2)).map(|i| word(&table, script + 8 + i * 6));
+        let languages: Vec<_> = others.chain([word(&table, script)]).collect();
+        for language in languages.into_iter().filter(|at| *at != 0) {
+            let at = script + language + 2;
+            table[at..at + 2].copy_from_slice(&(rng.below(count) as u16).to_be_bytes());
+        }
+    }
+    table
+}
+
+/// A table of version 1.1 in which other features stand in for some, under conditions of which the
+/// first set never holds and the second does by default.
+fn standing_in(table: &[u8], rng: &mut Rng) -> Vec<u8> {
+    let word = |at: usize| u16::from_be_bytes([table[at], table[at + 1]]) as usize;
+    let long = |at: usize| (at as u32).to_be_bytes();
+    let [scripts, features, lookups] = [4, 6, 8].map(word);
+    let [count, lookup_count] = [features, lookups].map(word);
+    // The head is longer by the place of the variations, where it was not already.
+    let more = if word(2) == 0 { 4 } else { 0 };
+    let moved = [scripts, features, lookups].map(|at| (at + more) as u16);
+    let mut out = big_endian(&[&[1, 1], &moved[..]].concat());
+    out.extend(long(table.len() + more));
+    out.extend(&table[14 - more..]);
+    // One axis; from just above the default, and around it.
+    out.extend(big_endian(&[1, 0, 0, 3]));
+    let sets = [[1, 0x4000], [0xC000, 0x4000], [0, 0]];
+    let set = |ends: [u16; 2]| big_endian(&[1, 0, 6, 1, 0, ends[0], ends[1]]);
+    let mut body = Vec::new();
+    for ends in sets {
+        out.extend(long(32 + body.len()));
+        body.extend(set(ends));
+        out.extend(long(32 + body.len()));
+        let changed: Vec<_> = (0..count).filter(|_| rng.chance(40)).collect();
+        body.extend(big_endian(&[1, 0, changed.len() as u16]));
+        for (i, feature) in changed.iter().enumerate() {
+            body.extend((*feature as u16).to_be_bytes());
+            body.extend(long(6 + changed.len() * 6 + i * 8));
+        }
+        for _ in changed {
+            let lookups = [0; 2].map(|_| rng.below(lookup_count) as u16);
+            body.extend(big_endian(&[0, 2, lookups[0], lookups[1]]));
+        }
+    }
+    out.extend(body);
+    out
+}
+
+/// Conditions on features can hold where a font is without being moved.
+#[test]
+fn features_changed_by_default() {
+    let amiri = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let fonts = [inter_file(), fs::read(amiri).unwrap()];
+    let first = number("GLYPH_VM_SEED", 1);
+    for seed in first..first + number("GLYPH_VM_MADE", 12) {
+        let mut rng = Rng(seed);
+        let data = &fonts[seed as usize % 2];
+        let font = FontRef::new(data).unwrap();
+        let tables = [*b"GSUB", *b"GPOS"].map(|name| {
+            let table = font.table_data(Tag::new(&name)).unwrap();
+            (name, standing_in(table.as_bytes(), &mut rng))
+        });
+        let changes = tables.each_ref().map(|(name, table)| (*name, &table[..]));
+        let changed = with_tables(&font, &changes);
+        let cases = number("GLYPH_VM_CASES", 3_000) as usize;
+        let (tally, _) = fuzz_program(&changed, seed, cases, &[]).unwrap();
+        assert_eq!(tally.first, None, "seed {seed}");
+    }
+}
+
+/// What a language always does runs before the rest, or with the feature of its name.
+#[test]
+fn required_features() {
+    let amiri = repository("benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf");
+    let fonts = [inter_file(), fs::read(amiri).unwrap()];
+    let first = number("GLYPH_VM_SEED", 1);
+    for seed in first..first + number("GLYPH_VM_MADE", 12) {
+        let mut rng = Rng(seed);
+        let data = &fonts[seed as usize % 2];
+        let font = FontRef::new(data).unwrap();
+        let tables = [*b"GSUB", *b"GPOS"].map(|name| (name, requiring(&font, &name, &mut rng)));
+        let changes = tables.each_ref().map(|(name, table)| (*name, &table[..]));
+        let changed = with_tables(&font, &changes);
+        let cases = number("GLYPH_VM_CASES", 3_000) as usize;
+        let (tally, _) = fuzz_program(&changed, seed, cases, &[]).unwrap();
+        assert_eq!(tally.first, None, "seed {seed}");
+    }
+}
+
+fn big_endian(words: &[u16]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_be_bytes()).collect()
+}
+
+fn inter_file() -> Vec<u8> {
+    fs::read(repository(
+        "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf",
+    ))
+    .unwrap()
+}
+
+/// Line metrics and ligature carets are what the engine reads from the SFNT itself.
+fn assert_facts(font: &FontRef, program: &program::Program) {
+    let (head, hhea, os2) = (font.head().unwrap(), font.hhea().unwrap(), font.os2().ok());
+    let height = |height: Option<i16>| height.filter(|h| *h > 0).map(|h| h as u16);
+    let cap = height(os2.as_ref().and_then(|t| t.s_cap_height()));
+    let x = height(os2.as_ref().and_then(|t| t.sx_height()));
+    let em = head.units_per_em();
+    let expected = program::Facts {
+        units_per_em: em,
+        ascender: hhea.ascender().to_i16(),
+        descender: hhea.descender().to_i16(),
+        line_gap: hhea.line_gap().to_i16(),
+        cap_height: cap.unwrap_or(((em as u32 * 66 + 50) / 100) as u16),
+        x_height: x.unwrap_or(em / 2),
+        height_fallbacks: cap.is_none() as u8 | (x.is_none() as u8) << 1,
+    };
+    assert_eq!(program.facts(), expected);
+    let glyphs = font.maxp().unwrap().num_glyphs();
+    // More where rules write glyphs the font does not have.
+    assert!(program.glyph_count() >= glyphs as usize);
+    let list = font.gdef().ok().and_then(|t| t.lig_caret_list()?.ok());
+    for glyph in 0..glyphs {
+        let expected = list.as_ref().and_then(|list| {
+            let index = list.coverage().ok()?.get(GlyphId::from(glyph))?;
+            let ligature = list.lig_glyphs().get(index as usize).ok()?;
+            let mut places = Vec::new();
+            for caret in ligature.caret_values().iter() {
+                places.push(match caret.ok()? {
+                    CaretValue::Format1(caret) => caret.coordinate() as i32,
+                    CaretValue::Format3(caret) => caret.coordinate() as i32,
+                    CaretValue::Format2(caret) => {
+                        let (loca, glyf) = (font.loca(None).ok()?, font.glyf().ok()?);
+                        let outline = loca.get_glyf(glyph.into(), &glyf).ok()??;
+                        let Outline::Simple(outline) = outline else {
+                            return None;
+                        };
+                        let point = caret.caret_value_point_index() as usize;
+                        outline.points().nth(point)?.x as i32
+                    }
+                });
+            }
+            places.sort();
+            Some(places)
+        });
+        let carets: Vec<_> = program.ligature_carets(glyph).collect();
+        assert_eq!(carets, expected.unwrap_or_default(), "glyph {glyph}");
+    }
+}
+
+/// No local font puts a caret at a point of its outline.
+#[test]
+fn carets_at_points_are_resolved() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let a = font.cmap().unwrap().map_codepoint('a').unwrap();
+    let glyf = font.glyf().unwrap();
+    let outline = font.loca(None).unwrap().get_glyf(a, &glyf).unwrap();
+    let Some(Outline::Simple(outline)) = outline else {
+        panic!("not a simple glyph");
+    };
+    let point = outline.points().nth(3).unwrap().x as i32;
+    #[rustfmt::skip]
+    let gdef = big_endian(&[
+        1, 0, 0, 0, 12, 0,
+        // The caret list, the glyphs it covers, and the carets of the one there is.
+        6, 1, 12, 1, 1, a.to_u32() as u16, 2, 6, 10, 2, 3, 1, 5000,
+    ]);
+    let data = with_tables(&font, &[(*b"GDEF", &gdef)]);
+    let font = FontRef::new(&data).unwrap();
+    let program = load_program(&font).unwrap();
+    assert_facts(&font, &program);
+    let carets: Vec<_> = program.ligature_carets(a.to_u32() as u16).collect();
+    assert_eq!(carets, [point, 5000]);
+}
+
+/// When no rule of a set applies, what they looked at reaches as far as the last rule that got
+/// past the next glyph, whichever rule failed first. Kerning in real fonts hides that.
+#[test]
+fn rules_that_fail_mark_what_they_saw() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, c, d] =
+        ['a', 'b', 'c', 'd'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let tag = |t: &[u8; 4]| {
+        [
+            u16::from_be_bytes([t[0], t[1]]),
+            u16::from_be_bytes([t[2], t[3]]),
+        ]
+    };
+    let ([d0, d1], [c0, c1]) = (tag(b"DFLT"), tag(b"calt"));
+    #[rustfmt::skip]
+    let gsub = big_endian(&[
+        1, 0, 10, 30, 44,
+        // The script list, its script and its language system.
+        1, d0, d1, 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature list and its feature.
+        1, c0, c1, 8, 0, 1, 0,
+        // The lookup list, its lookup of rules, and their subtable.
+        1, 4, 5, 0, 1, 8, 1, 8, 1, 14, 1, 1, a,
+        // `a b d d` and `a c d d`, neither of which does anything.
+        2, 6, 16, 4, 0, b, d, d, 4, 0, c, d, d,
+    ]);
+    let none: &[u8] = &[];
+    let data = with_tables(
+        &font,
+        &[(*b"GSUB", &gsub), (*b"GPOS", none), (*b"kern", none)],
+    );
+    let request = Request::new("acaaxab", 0, b"Latn");
+    let font = FontRef::new(&data).unwrap();
+    let expected = harfrust(
+        &harfrust::ShaperData::new(&font).shaper(&font).build(),
+        &request,
+    );
+    let flags: Vec<_> = expected.glyphs.iter().map(|g| g.flags & 2).collect();
+    assert_eq!(flags[..3], [2; 3], "the reference does not run the rules");
+    let (tally, _) = fuzz_program(&data, 1, 6_000, &[request]).unwrap();
+    assert!(tally.first.is_none(), "{}", tally.first.unwrap());
+}
+
+/// Rules and ligatures of 64 glyphs apply, and those of more never do.
+#[test]
+fn rules_of_more_than_64_glyphs_never_apply() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b] = ['a', 'b'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    #[rustfmt::skip]
+    let head = [
+        1, 0, 10, 30, 44,
+        // The script list, its script and its language system.
+        1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature list and its feature, of the first lookup.
+        1, half(*b"ca"), half(*b"lt"), 8, 0, 1, 0,
+    ];
+    let texts = [40, 64, 65, 140].map(|n| Request::new(&"a".repeat(n), 0, b"Latn"));
+    for (length, is_ligature) in [(64, false), (65, false), (64, true), (65, true)] {
+        let others = vec![a; length as usize - 1];
+        // A lookup of one rule for `a`; the second lookup, which the rule names, makes it `b`.
+        let kind = if is_ligature { 4 } else { 5 };
+        let mut first = vec![kind, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 1, 4];
+        if is_ligature {
+            first.extend([&[b, length][..], &others].concat());
+        } else {
+            first.extend([&[length, 1][..], &others, &[0, 1]].concat());
+        }
+        let second = [1, 0, 1, 8, 1, 6, b.wrapping_sub(a), 1, 1, a];
+        let lookups = [2, 6, 6 + first.len() as u16 * 2];
+        let gsub = big_endian(&[&head[..], &lookups, &first, &second].concat());
+        let changed = with_tables(&font, &[(*b"GSUB", &gsub)]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let reference = oracle::Font::new(&changed, 0).unwrap();
+        let mut run = program::Run::default();
+        let mut applies = false;
+        for r in &texts {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            applies |= actual.glyphs.iter().any(|glyph| glyph.id == b as u32);
+            let expected = harfbuzz(&reference, r, &actual);
+            let details = || format!("{:?}, not {:?}", actual.glyphs, expected.glyphs);
+            assert_eq!(shortfall(&expected, &actual), None, "{}", details());
+        }
+        assert_eq!(applies, length == 64, "{length} {is_ligature}");
+    }
+}
+
+/// Shapes `GLYPH_VM_FONTS`, or the fonts of the repository, printing which fonts and scripts are
+/// refused, and failing if one should not be. Fonts with Apple's tables are compared without them,
+/// as the reference here is built, and listed apart: `aat` compares them with those.
+#[test]
+fn other_fonts() {
+    let (paths, is_list) = listed_fonts();
+    let most = if is_list { 6_000 } else { 600 };
+    let (mut failed, mut unexpected) = (0, 0);
+    let (mut cases, mut all_refused) = (0, Refused::new());
+    for path in &paths {
+        let name = path.rsplit('/').next().unwrap();
+        let mut data = fs::read(path).unwrap();
+        // Tables to leave out, so that scripts a font covers without listing them are tried too.
+        if let Ok(without) = env::var("GLYPH_VM_WITHOUT") {
+            let names = without.split(',').map(|t| t.as_bytes().try_into().unwrap());
+            let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
+            data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
+        }
+        match fuzz_program(
+            &data,
+            number("GLYPH_VM_SEED", 1),
+            number("GLYPH_VM_CASES", most) as usize,
+            &[],
+        ) {
+            Ok((tally, refused)) => {
+                println!(
+                    "{name}: {} cases, {:?}, refused {refused:?}",
+                    tally.cases, tally.classes
+                );
+                cases += tally.cases;
+                for (reason, count) in refused {
+                    *all_refused.entry(reason).or_default() += count;
+                }
+                if !tally.samples.is_empty() {
+                    failed += 1;
+                    if failed <= number("GLYPH_VM_SHOW", 3) {
+                        tally
+                            .samples
+                            .values()
+                            .for_each(|sample| println!("{sample}"));
+                    }
+                }
+            }
+            Err(reason) => {
+                println!("{name}: REFUSED {reason}");
+                unexpected += !(is_list && may_refuse(&reason)) as usize;
+            }
+        }
+    }
+    println!("all fonts: {cases} cases, refused {all_refused:?}");
+    assert_eq!(
+        (failed, unexpected),
+        (0, 0),
+        "fonts that differ, or are refused"
+    );
+}
+
+/// The places in a text where it may be cut, all of which have to give the same glyphs when it is.
+fn cuts_that_hold(program: &program::Program, r: &Request) -> usize {
+    let shape = |item: std::ops::Range<usize>| {
+        let r = Request { item, ..r.clone() };
+        let (plan, ranges) = (program_plan(program, &r).unwrap(), ranges(&r));
+        let mut run = program::Run::default();
+        program::shape(program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+        program_shaped(&run).glyphs
+    };
+    let bare = |glyphs: &[Glyph]| -> Vec<_> {
+        let bare = |g: &Glyph| (g.id, g.cluster, g.advance, g.offset);
+        glyphs.iter().map(bare).collect()
+    };
+    let whole = shape(r.item.clone());
+    let mut held = 0;
+    for i in 1..whole.len() {
+        let at = whole[i].cluster.max(whole[i - 1].cluster);
+        if whole[i].cluster == whole[i - 1].cluster
+            || whole.iter().any(|g| g.cluster == at && g.flags & 1 != 0)
+        {
+            continue;
+        }
+        let mut parts = shape(r.item.start..at as usize);
+        parts.extend(shape(at as usize..r.item.end));
+        if whole[0].cluster >= at {
+            parts.sort_by_key(|g| g.cluster < at);
+        }
+        assert_eq!(bare(&whole), bare(&parts), "{r:?} cut at {at}");
+        held += 1;
+    }
+    held
+}
+
+/// Text asked for against the direction of its script is shaped from its end, and what is around
+/// it stays where it was: the letter at one end joins what is around the other.
+#[test]
+fn letters_against_their_direction_are_not_cut() {
+    let amiri = fs::read(repository(
+        "benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf",
+    ));
+    let program = load_program(&FontRef::new(&amiri.unwrap()).unwrap()).unwrap();
+    for text in ["بو", "لو حأ", "سلام عليكم", "بـب ب"] {
+        for direction in [0, 3] {
+            cuts_that_hold(&program, &Request::new(text, direction, b"Arab"));
+        }
+    }
+    // The way it is written, it can be cut as before.
+    let words = Request::new("سلام عليكم", 1, b"Arab");
+    assert!(cuts_that_hold(&program, &words) > 0);
+}
+
+/// Clusters descend in text shaped from its end, so a ligature meets the text before at its last
+/// part.
+#[test]
+fn text_against_its_direction_is_not_joined() {
+    let font = fs::read(repository(
+        "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
+    ));
+    let program = load_program(&FontRef::new(&font.unwrap()).unwrap()).unwrap();
+    for text in ["कर क्", "क्क क् र", " त् तर", "र्क क् क"]
+    {
+        for direction in [1, 3] {
+            let mut r = Request::new(text, direction, b"Deva");
+            r.level = 0;
+            let (plan, ranges) = (program_plan(&program, &r).unwrap(), ranges(&r));
+            let mut run = program::Run::default();
+            program::shape(&program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+            let whole = program_shaped(&run);
+            for flags in [3, BEYOND] {
+                let wrong = wrong_join(&program, &plan, &r, &whole, None, flags);
+                let at = wrong.map(|(at, _)| at);
+                assert_eq!(at, None, "{r:?} with {flags}");
+            }
+        }
+    }
+}
+
+/// Letters are spaced by size, and signs go with their letter. A sign that moved before its letter
+/// is spaced only where text starts with it.
+#[test]
+fn spacing_by_size_knows_where_text_starts() {
+    let font = fs::read(repository(
+        "benches/fixtures/fonts/noto-sans-devanagari/NotoSansDevanagari.ttf",
+    ))
+    .unwrap();
+    let font = FontRef::new(&font).unwrap();
+    // One track, the normal one, by two sizes. Twelve points are halfway between them.
+    let track = |small: i16, large: i16| {
+        let values = [small as u16, large as u16];
+        let head = [1, 0, 0, 12, 0, 0, 1, 2, 0, 28, 0, 0, 256, 36, 10, 0, 14, 0];
+        big_endian(&[&head[..], &values].concat())
+    };
+    // Only fonts that describe their style have tracks.
+    let style = big_endian(&[1, 1, 8, 0, 0, 0, 0, 0, 0, 2]);
+    let spaced = |small, large| {
+        let changes: [(_, &[u8]); 2] = [(*b"trak", &track(small, large)), (*b"STAT", &style)];
+        load_program(&FontRef::new(&with_tables(&font, &changes)).unwrap()).unwrap()
+    };
+    // Halves go up.
+    let spaced = [(38, spaced(38, 38)), (-1, spaced(-2, -1))];
+    let plain = load_program(&font).unwrap();
+    for (text, letters) in [(" जि", 2), ("जि", 2), ("क जि कि", 5), ("कि कि", 4)]
+    {
+        let r = Request::new(text, 0, b"Deva");
+        let width = |program| {
+            let (plan, ranges) = (program_plan(program, &r).unwrap(), ranges(&r));
+            let mut run = program::Run::default();
+            program::shape(program, &plan, &program_text(&r, &ranges, 0), &mut run).unwrap();
+            let glyphs = program_shaped(&run).glyphs;
+            glyphs.iter().map(|g| g.advance.0).sum::<i32>()
+        };
+        for (by, spaced) in &spaced {
+            cuts_that_hold(spaced, &r);
+            assert_eq!(
+                width(spaced),
+                width(&plain) + by * letters,
+                "{text} by {by}"
+            );
+        }
+    }
+}
+
+/// What a long text costs grows with its length only, also where steps put glyphs in or take some
+/// out all over it.
+#[test]
+fn work_grows_with_the_text_alone() {
+    let system = "/System/Library/Fonts/Supplemental";
+    let mut run = program::Run::default();
+    let cases: [(&str, &[u8; 4], u8, &str); 5] = [
+        (
+            "NotoSansBatak-Regular.ttf",
+            b"Batk",
+            0,
+            "\u{1BC2}\u{1BC2}\u{1BEE}\u{1BF2} ",
+        ),
+        (
+            "NotoSansModi-Regular.ttf",
+            b"Modi",
+            0,
+            "\u{11640} \u{11630}",
+        ),
+        (
+            "NotoSansSyriac-Regular.ttf",
+            b"Syrc",
+            1,
+            "\u{70F}\u{710}\u{712}\u{713} ",
+        ),
+        ("Khmer MN.ttc", b"Khmr", 0, "\u{17C1} \u{1780}\u{17D2}"),
+        ("Tahoma.ttf", b"Thai", 0, "\u{E01}\u{E48}\u{E33}"),
+    ];
+    for (name, script, direction, piece) in cases {
+        let Ok(font) = std::fs::read(format!("{system}/{name}")) else {
+            println!("{name} is not here");
+            continue;
+        };
+        let compiled = load_program(&FontRef::from_index(&font, 0).unwrap()).unwrap();
+        let mut spent = |units: usize| {
+            let text: String = piece.chars().cycle().take(units).collect();
+            let r = Request::new(&text, direction, script);
+            let plan = program_plan(&compiled, &r).unwrap();
+            let done = program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run);
+            assert_eq!(done, Ok(()), "{name}, {units} characters");
+            (r.text.len() * 4096 - run.work_left()) as f64 / r.text.len() as f64
+        };
+        let (short, long) = (spent(5_000), spent(320_000));
+        println!("{name}: {short:.1} for each unit, {long:.1} in a long text");
+        assert!(long < short * 1.5 + 32.0, "{name}: {short} becomes {long}");
+    }
+}
+
+/// Text that a font makes longer and longer ends in an error of its own.
+#[test]
+fn text_of_too_many_glyphs_is_refused() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let a = font.cmap().unwrap().map_codepoint('a').unwrap().to_u32() as u16;
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    let long = Request::new(&"a".repeat(1200), 0, b"Latn");
+    // Every lookup makes 132 glyphs of each, as Noto Sans Duployan does of U+1BC18.
+    for (count, expected) in [(1, Ok(())), (3, Err(program::Error::TooLong))] {
+        #[rustfmt::skip]
+        let mut gsub = vec![
+            1, 0, 10, 30, 42 + count * 2,
+            1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+            1, half(*b"ca"), half(*b"lt"), 8, 0, count,
+        ];
+        gsub.extend(0..count);
+        gsub.push(count);
+        let lookup = [&[2, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 132][..], &[a; 132]].concat();
+        gsub.extend((0..count).map(|i| 2 + count * 2 + i * lookup.len() as u16 * 2));
+        (0..count).for_each(|_| gsub.extend(&lookup));
+        let changed = with_tables(&font, &[(*b"GSUB", &big_endian(&gsub))]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let plan = program_plan(&compiled, &long).unwrap();
+        let mut run = program::Run::default();
+        let done = program::shape(&compiled, &plan, &program_text(&long, &[], 0), &mut run);
+        assert_eq!(done, expected, "{count} lookups");
+        assert!(
+            run.glyphs().len() <= 1200 * 256 * 17 / 16,
+            "{}",
+            run.glyphs().len()
+        );
+    }
+}

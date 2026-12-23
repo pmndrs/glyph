@@ -1,0 +1,470 @@
+# The nine scripts of the Indic specifications: finds each syllable's base, puts what surrounds it
+# in the order fonts expect, and moves left matras, reph and pre-base ra once forms are known.
+
+# Vowels, placeholders and circles stand where consonants do.
+const CONSONANTS = {C, CS, Ra, CM, V, PLACEHOLDER, DOTTEDCIRCLE}
+const BROKEN = 4
+# One letter and perhaps a nukta, a matra or halant and a sign: most syllables, and there is little to do for them.
+const PLAIN = 6
+
+const IN_WORD = 1
+const FOLLOWS_WORD = 2
+
+step indic_letters {
+    # Whether a record is part of a word goes in the bits that said how it joins, and whether the
+    # character before the text is.
+    follows = 0
+    c = around(0, 0)
+    if c >= 0 {
+        insert(0, 0, c)
+        classify(IN_WORDS)
+        if g[0].category { follows = FOLLOWS_WORD }
+        remove(0, 1)
+    }
+    classify(IN_WORDS)
+    each(0, count, props, WITHOUT, JOINING)
+    each(0, count, props, OR, follows)
+    i = first(0, count, category != 0)
+    while i < count {
+        end = first(i, count, category == 0)
+        each(i, end, props, OR, IN_WORD)
+        i = first(end, count, category != 0)
+    }
+    classify(SYLLABIC_LETTERS)
+}
+
+step indic_syllables {
+    scan(INDIC_SYLLABLES, -1, -1)
+    cut_long()
+}
+
+# Whether a consonant has a form below or after the base. Fonts list it on either side of the
+# virama.
+fn place_consonant(i, virama) {
+    c = g[i].glyph
+    if would(blwf, virama, c) || would(blwf, c, virama)
+        || would(vatu, virama, c) || would(vatu, c, virama) {
+        g[i].position = BELOW
+        return
+    }
+    if would(pstf, virama, c) || would(pstf, c, virama)
+        || would(pref, virama, c) || would(pref, c, virama) {
+        g[i].position = POST
+    }
+}
+
+step indic_arrange {
+    old = 1
+    if version == 2 { old = 0 }
+    virama = glyph(halant)
+    forms = mask(blwf) | mask(abvf) | mask(pstf)
+    before = mask(half)
+    if old == 0 && traits & BELOW_BEFORE { before |= mask(blwf) }
+    # A circle counts as part of a word.
+    insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
+    start = first(0, count, type in {0, 1, 2, BROKEN, PLAIN})
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        # A circle may have made one too long again.
+        if end < count && g[end].syllable == g[start].syllable {
+            piece = start
+            cut(piece)
+        }
+        plain = 0
+        if g[start].type == PLAIN {
+            if old == 0 && (end - start < 3
+                || (mask(pref) == 0 && g[end - 1].position != BEFORE_SUB)) {
+                plain = 1
+            }
+        }
+        if plain {
+            g[start].position = BASE
+            i = start + 1
+            while i < end && g[i].category in {N, H} {
+                g[i].position = BASE
+                i += 1
+            }
+            if i < end && g[i].position == LEFT_MATRA {
+                rotate(start, i + 1, i - start)
+                each(start, end, syllable, WITHOUT, PLAIN)
+                g[start].mask |= before
+                start += 1
+                merge(start, i + 1)
+            }
+        } else {
+            if g[start].type == PLAIN { each(start, end, syllable, WITHOUT, PLAIN) }
+            if virama >= 0 {
+                for i in start..end {
+                    if g[i].position == BASE { place_consonant(i, virama) }
+                }
+            }
+            find_base(start, end, base)
+            place_all(start, end, base, old)
+            sort_syllable(start, end, base, old)
+            pick_forms(start, end, base, old, before)
+            start = base
+        }
+        each(start + 1, end, mask, OR, forms)
+        start = first(end, count, type in {0, 1, 2, BROKEN, PLAIN})
+    }
+}
+
+fn find_base(start, end, base) {
+    # In Kannada ra, halant, joiner stands for ra, joiner, halant.
+    if traits & IS_KANNADA && start + 3 <= end && g[start].still == Ra
+        && g[start + 1].still == H && g[start + 2].still == ZWJ {
+        merge(start + 1, start + 3)
+        rotate(start + 1, start + 3, 1)
+    }
+    base = end
+    has_reph = 0
+    limit = start
+    if mask(rphf) && start + 3 <= end
+        && ((traits & REPH_IMPLICIT && g[start + 2].still not in JOINERS)
+            || (traits & REPH_EXPLICIT && g[start + 2].category == ZWJ)) {
+        a = g[start].glyph
+        b = g[start + 1].glyph
+        if would(rphf, a, b)
+            || (traits & REPH_EXPLICIT && would(rphf, a, b, g[start + 2].glyph)) {
+            limit = first(limit + 2, end, still not in JOINERS)
+            base = start
+            has_reph = 1
+        }
+    } else if traits & REPH_ENCODED && g[start].category == Repha {
+        limit = first(limit + 1, end, still not in JOINERS)
+        base = start
+        has_reph = 1
+    }
+    # The last consonant without a form below or after the base, or the first there is.
+    i = end
+    below = 0
+    loop {
+        i -= 1
+        if g[i].still in CONSONANTS {
+            p = g[i].position
+            base = i
+            if p != BELOW && (p != POST || below) { break }
+            if p == BELOW { below = 1 }
+        } else if start < i && g[i].category == ZWJ && g[i - 1].category == H {
+            # A joiner after a halant asks for a half form.
+            break
+        }
+        if i <= limit { break }
+    }
+    # A ra that is the only consonant is the base.
+    if has_reph && base == start && limit - base <= 2 { has_reph = 0 }
+    each(start, base, position, LEAST, BEFORE_BASE)
+    if base < end { g[base].position = BASE }
+    if has_reph { g[start].position = REPH }
+}
+
+fn place_all(start, end, base, old) {
+    if old {
+        # The first halant after the base goes after the last consonant.
+        i = first(base + 1, end, category == H)
+        if i < end {
+            j = end - 1
+            while j > i && g[j].still not in CONSONANTS
+                && not (traits & IS_KANNADA && g[j].category == H) {
+                j -= 1
+            }
+            if j > i && g[j].category != H { rotate(i, j + 1, 1) }
+        }
+    }
+    # Signs go where what is before them does.
+    owner = 0
+    for i in start..end {
+        c = g[i].category
+        if c in {ZWJ, ZWNJ, N, RS, CM, H} {
+            g[i].position = owner
+            if c == H && owner == LEFT_MATRA {
+                # But a halant does not go with a left matra.
+                j = last(start, i, position != LEFT_MATRA)
+                if j >= start { g[i].position = g[j].position }
+            }
+        } else if g[i].position != SIGN {
+            if c == MPst && i > start && g[i - 1].category == SM {
+                g[i - 1].position = g[i].position
+            }
+            owner = g[i].position
+        }
+    }
+    # Consonants after the base own what is between them and the last consonant or matra.
+    owner = base
+    for i in base + 1..end {
+        if g[i].still in CONSONANTS {
+            for j in owner + 1..i {
+                if g[j].position < SIGN { g[j].position = g[i].position }
+            }
+            owner = i
+        } else if g[i].category in MATRAS {
+            owner = i
+        }
+    }
+}
+
+const MOVED = 255
+
+fn sort_syllable(start, end, base, old) {
+    for i in start..end { g[i].origin = i - start }
+    for i in start + 1..end {
+        p = g[i].position
+        j = i
+        while j > start && g[j - 1].position > p { j -= 1 }
+        rotate(j, i + 1, i - j)
+    }
+    base = first(start, end, position == BASE)
+    # Left matras come out in reverse, each with its signs after it.
+    left = first(start, base, position == LEFT_MATRA)
+    right = last(start, base, position == LEFT_MATRA)
+    if left < right {
+        reverse(left, right + 1)
+        i = left
+        for j in left..right + 1 {
+            if g[j].category in MATRAS {
+                reverse(i, j + 1)
+                i = j + 1
+            }
+        }
+    }
+    if old || end - start > 127 {
+        merge(base, end)
+        return
+    }
+    # Whatever changed places from the base on shares a cluster.
+    for i in base..end {
+        if g[i].origin != MOVED {
+            low = i
+            high = i
+            j = start + g[i].origin
+            while j != i {
+                low = min(low, j)
+                high = max(high, j)
+                k = start + g[j].origin
+                g[j].origin = MOVED
+                j = k
+            }
+            merge(max(base, low), high + 1)
+        }
+    }
+}
+
+fn pick_forms(start, end, base, old, before) {
+    i = start
+    while i < end && g[i].position == REPH {
+        g[i].mask |= mask(rphf)
+        i += 1
+    }
+    each(start, base, mask, OR, before)
+    if old && traits & IS_DEVANAGARI {
+        # A ra can hang below half forms too, but not where it is asked to be an eyelash.
+        for i in start..base - 1 {
+            if g[i].category == Ra && g[i + 1].category == H
+                && (i + 2 == base || g[i + 2].category != ZWJ) {
+                g[i].mask |= mask(blwf)
+                g[i + 1].mask |= mask(blwf)
+            }
+        }
+    }
+    if mask(pref) && base + 2 < end {
+        for i in base + 1..end - 1 {
+            if would(pref, g[i].glyph, g[i + 1].glyph) {
+                g[i].mask |= mask(pref)
+                g[i + 1].mask |= mask(pref)
+                break
+            }
+        }
+    }
+    # A non-joiner turns half forms before it off.
+    i = first(start + 1, end, still == ZWNJ)
+    while i < end {
+        j = i
+        loop {
+            j -= 1
+            g[j].mask = without(g[j].mask, mask(half))
+            if j <= start || g[j].still in CONSONANTS { break }
+        }
+        i = first(i + 1, end, still == ZWNJ)
+    }
+}
+
+# Whether a record is a ligature and nothing else.
+fn is_formed(i, is) {
+    is = 0
+    if (g[i].props & (LIGATED | MULTIPLIED)) == LIGATED { is = 1 }
+}
+
+step indic_settle {
+    virama = glyph(halant)
+    if virama >= 0 {
+        # A halant that was made into others and back is one still.
+        i = first(0, count, glyph == virama)
+        while i < count {
+            if g[i].props & LIGATED && g[i].props & MULTIPLIED {
+                g[i].category = H
+                g[i].props = without(g[i].props, LIGATED | MULTIPLIED)
+            }
+            i = first(i + 1, count, glyph == virama)
+        }
+    }
+    # Nothing moves in plain syllables, nor in what is no syllable, unless a feature for forms
+    # before the base says so.
+    skipped = 0
+    if mask(pref) == 0 { skipped = 1 }
+    start = 0
+    if skipped { start = first(0, count, type not in {5, PLAIN}) }
+    while start < count {
+        end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
+        prebase = mask(pref)
+        settle_base(start, end, base, prebase)
+        settle_matras(start, end, base)
+        settle_reph(start, end, base)
+        if prebase { settle_prebase(start, end, base) }
+        if g[start].position == LEFT_MATRA {
+            before = g[start - 1].props & IN_WORD
+            if start == 0 { before = g[0].props & FOLLOWS_WORD }
+            if before == 0 {
+                g[start].mask |= mask(init)
+                unsafe_to_concat(start - 1, start + 1)
+            } else {
+                unsafe_to_break(start - 1, start + 1)
+            }
+        }
+        start = end
+        if skipped { start = first(start, count, type not in {5, PLAIN}) }
+    }
+}
+
+fn settle_base(start, end, base, prebase) {
+    base = first(start, end, position not in {0, REPH, LEFT_MATRA, BEFORE_BASE})
+    if base < end {
+        if prebase {
+            i = first(base + 1, end, mask & prebase)
+            is_formed(i, formed)
+            if i < end && not (g[i].props & SUBSTITUTED && formed != 0) {
+                # It could have gone before the base but has no form for that: the base is here.
+                base = first(i, end, still != H)
+                if base < end { g[base].position = BASE }
+                prebase = 0
+            }
+        }
+        if traits & IS_MALAYALAM && base < end {
+            # Forms below the base that were not made are bases.
+            i = base + 1
+            while i < end {
+                i = first(i, end, still not in JOINERS)
+                if i == end || g[i].still != H { break }
+                i = first(i + 1, end, still not in JOINERS)
+                if i < end && g[i].still in CONSONANTS && g[i].position == BELOW {
+                    base = i
+                    g[base].position = BASE
+                }
+                i += 1
+            }
+        }
+        if start < base && base < end && g[base].position > BASE { base -= 1 }
+    }
+    if base == end && start < base && g[base - 1].still == ZWJ { base -= 1 }
+    if base < end {
+        while start < base && g[base].still in {N, H} { base -= 1 }
+    }
+}
+
+const STOPS_MATRA = {M, MPst, H}
+
+fn settle_matras(start, end, base) {
+    if start + 1 >= end || start >= base { return }
+    to = base - 1
+    if base == end { to = base - 2 }
+    if (traits & NO_HALVES) == 0 {
+        # After the last halant, unless a joiner follows that or it is the matra's own.
+        loop {
+            to = last(start + 1, to + 1, still in STOPS_MATRA)
+            if g[to].still != H || g[to].position == LEFT_MATRA {
+                to = start
+                break
+            }
+            if to + 1 < end && g[to + 1].category == ZWJ && to > start {
+                to -= 1
+            } else {
+                break
+            }
+        }
+    }
+    if start < to && g[to].position != LEFT_MATRA {
+        for i in start..to down {
+            if g[i].position == LEFT_MATRA {
+                if i < base && base <= to { base -= 1 }
+                rotate(i, to + 1, 1)
+                merge(to, min(end, base + 1))
+                to -= 1
+            }
+        }
+    } else {
+        i = first(start, base, position == LEFT_MATRA)
+        if i < base { merge(i, min(end, base + 1)) }
+    }
+}
+
+# After the first halant before the base and its joiner, if there is one.
+fn after_halant(start, base, to, found) {
+    found = 0
+    to = first(start + 1, base, still == H)
+    if to < base {
+        found = 1
+        if to + 1 < base && g[to + 1].still in JOINERS { to += 1 }
+    }
+}
+
+fn find_reph_place(start, end, base, to) {
+    after_halant(start, base, to, found)
+    if found { return }
+    if reph_place == AFTER_MAIN {
+        to = base
+        while to + 1 < end && g[to + 1].position <= AFTER_MAIN { to += 1 }
+        if to < end { return }
+    }
+    if reph_place == AFTER_SUB {
+        to = base
+        while to + 1 < end && g[to + 1].position not in {POST, AFTER_POST, SIGN} { to += 1 }
+        if to < end { return }
+    }
+    # The end of the syllable, but before a halant that follows a matra. With more of them it goes less
+    # far back than there are matras, since the place moves while they are counted.
+    to = last(start + 1, end, position != SIGN)
+    if g[to].still == H {
+        i = base + 1
+        while i < to {
+            if g[i].category in MATRAS { to -= 1 }
+            i += 1
+        }
+    }
+}
+
+fn settle_reph(start, end, base) {
+    if start + 1 >= end || g[start].position != REPH { return }
+    # A reph of several characters moves once it is formed, and one of its own unless it is.
+    is_formed(start, formed)
+    own = 0
+    if g[start].category == Repha { own = 1 }
+    if own == formed { return }
+    find_reph_place(start, end, base, to)
+    merge(start, to + 1)
+    rotate(start, to + 1, 1)
+    if start < base && base <= to { base -= 1 }
+}
+
+fn settle_prebase(start, end, base) {
+    if base + 1 >= end { return }
+    i = first(base + 1, end, mask & mask(pref))
+    if i >= end { return }
+    is_formed(i, formed)
+    if formed == 0 { return }
+    to = base
+    if (traits & NO_HALVES) == 0 {
+        to = last(start, base, still in STOPS_MATRA) + 1
+    }
+    if to > start && g[to - 1].still == H && to < end && g[to].still in JOINERS { to += 1 }
+    merge(to, i + 1)
+    rotate(to, i + 1, i - to)
+}

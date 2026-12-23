@@ -1,0 +1,133 @@
+# What the scripts shaped by syllable have in common.
+
+# Where a record goes in its syllable.
+const REPH = 1
+const LEFT_MATRA = 2
+const BEFORE_BASE = 3
+const BASE = 4
+const AFTER_MAIN = 5
+const BEFORE_SUB = 7
+const BELOW = 8
+const AFTER_SUB = 9
+const POST = 11
+const AFTER_POST = 12
+const SIGN = 13
+const END = 14
+
+const JOINERS = {ZWJ, ZWNJ}
+const MATRAS = {M, MPst}
+const CIRCLE = 0x25CC
+
+# Syllables longer than this are arranged in pieces.
+const LONGEST = 64
+
+# Numbers the pieces of syllables that are too long. One that is has two records so far apart.
+fn cut_long() {
+    i = LONGEST / 2
+    while i < count {
+        if g[i].syllable == g[i - LONGEST / 2].syllable {
+            start = 0
+            while start < count {
+                end = first(start, count, syllable != g[start].syllable)
+                if end - start > LONGEST { cut(start) }
+                start = end
+            }
+            return
+        }
+        i += LONGEST / 2
+    }
+}
+
+# Every piece but the last gets a number that neither its neighbors nor the syllable before have.
+# Text is not to be cut between them.
+fn cut(start) {
+    end = first(start, count, syllable != g[start].syllable)
+    merge(start, end)
+    before = 0
+    if start { before = g[start - 1].syllable / 16 }
+    own = g[start].syllable / 16
+    one = 1
+    while one == before || one == own { one += 1 }
+    other = one + 1
+    while other == before || other == own { other += 1 }
+    kind = g[start].type
+    while end - start > LONGEST {
+        for i in start..start + LONGEST { g[i].syllable = one * 16 + kind }
+        next = other
+        other = one
+        one = next
+        start += LONGEST
+    }
+}
+
+# Gives each broken syllable a dotted circle to stand on, after its repha.
+fn insert_circles(broken, repha, category, position, props) {
+    if flags & NO_DOTTED_CIRCLE || glyph(CIRCLE) < 0 { return }
+    done = 0
+    i = first(0, count, type == broken)
+    while i < count {
+        own = g[i].syllable
+        if own != done && g[i].type == broken {
+            done = own
+            from = i
+            while i < count && g[i].syllable == own && g[i].category == repha { i += 1 }
+            insert(i, from, CIRCLE)
+            g[i].props = props
+            g[i].category = category
+            g[i].position = position
+            g[i].origin = 0
+        }
+        # Numbers of syllables come round again, so one is only compared with its neighbor.
+        if g[i].type != broken { done = 0 }
+        i += 1
+    }
+}
+
+step syllabic_letters {
+    classify(SYLLABIC_LETTERS)
+}
+
+step forget {
+    forget()
+}
+
+# Two characters that look like one other are told from it by a dotted circle between them.
+step lookalikes {
+    if flags & NO_DOTTED_CIRCLE { return }
+    i = paired(0, LOOKALIKES, script)
+    while i < count {
+        next = i
+        seen(next)
+        # In Devanagari ra and a halant look like another letter only before i.
+        if g[next].char != 0x94D {
+            part(i, next)
+            next += 1
+        } else {
+            last = next
+            seen(last)
+            if g[last].char == 0x907 {
+                part(i, last)
+                next = last + 1
+            }
+        }
+        # What a circle was put before starts no other pair.
+        i = paired(next, LOOKALIKES, script)
+    }
+}
+
+# Moves to the next character that is not to be ignored.
+fn seen(i) {
+    i += 1
+    while i < count && g[i].props & IGNORABLE { i += 1 }
+}
+
+# Puts a circle before the record at a place, which moves on with it. What is ignored after the two is
+# not to be cut from them either.
+fn part(from, i) {
+    insert(i, i, CIRCLE)
+    g[i].props = 0
+    i += 1
+    end = i
+    seen(end)
+    unsafe_to_break(from, end)
+}
