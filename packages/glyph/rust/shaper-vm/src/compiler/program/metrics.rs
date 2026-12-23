@@ -1,6 +1,6 @@
 //! How far glyphs move the pen, where vertical text hangs them, and how far they reach.
 
-use super::cover::{cover, Cover};
+use super::cover::cover;
 use super::pictures::Pictures;
 use super::Out;
 use read_fonts::ps::cff::CffFontRef;
@@ -20,7 +20,7 @@ const MOST_DEPTH: usize = 16;
 pub type Box = [i32; 4];
 
 /// Left, bottom, right and top.
-type Sides = [f32; 4];
+pub type Sides = [f32; 4];
 
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
 /// empty.
@@ -109,29 +109,17 @@ impl<'a> Shapes<'a> {
         if let Some(shape) = self.pictures.shape(glyph) {
             return Some(shape);
         }
-        let cover = self.has_colors.then(|| cover(self.font, glyph)).flatten();
-        let sides = match cover {
-            // The whole units around an outline.
+        let outline = |glyph| self.outline(glyph);
+        let painted = self.has_colors.then(|| cover(self.font, glyph, &outline));
+        let sides = match painted.flatten() {
+            // The whole units nearest to what is painted, and those around an outline.
+            Some(sides) => sides.map(|v| (v + 0.5).floor()),
             None => {
                 let [left, bottom, right, top] = self.outline(glyph)?;
-                [left.floor(), bottom.floor(), right.ceil(), top.ceil()].map(|v| v as i32)
-            }
-            Some(Cover::Box(sides)) => sides,
-            // Those nearest to what is painted.
-            Some(Cover::Glyphs(layers)) => {
-                let all = layers.iter().filter_map(|layer| self.outline(*layer));
-                let all = all.filter(|sides| *sides != [0.0; 4]).reduce(|a, b| {
-                    [
-                        a[0].min(b[0]),
-                        a[1].min(b[1]),
-                        a[2].max(b[2]),
-                        a[3].max(b[3]),
-                    ]
-                });
-                all.unwrap_or_default().map(|v| (v + 0.5).floor() as i32)
+                [left.floor(), bottom.floor(), right.ceil(), top.ceil()]
             }
         };
-        let [left, bottom, right, top] = sides;
+        let [left, bottom, right, top] = sides.map(|v| v as i32);
         Some([left, top, right - left, bottom - top])
     }
 
