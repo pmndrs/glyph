@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion|emoji, --font=<path of a flat color font, for code and emoji>, --renderer=three|typegpu for text and emoji, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
+/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion|emoji|real, --font=<path of a flat color font, for code, emoji and real>, --renderer=three|typegpu for text, emoji and real, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -19,6 +19,7 @@ const server = await createServer({
       'color-first.html',
       'color-motion.html',
       'color-emoji.html',
+      'color-real.html',
     ],
   },
   server: { host: '127.0.0.1', port: 0 },

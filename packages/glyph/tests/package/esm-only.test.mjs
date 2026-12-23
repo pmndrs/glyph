@@ -59,6 +59,9 @@ test('the published contract is ESM-only', async () => {
     './three/typegpu/shape',
     './typegpu/shape',
     './pixi3d/shape',
+    './three/color',
+    './typegpu/color',
+    './pixi3d/color',
     './react/shape',
     './core',
     './vue',
@@ -297,6 +300,40 @@ test('each shape entry loads one shader language', async () => {
     pixi3d.paths.every((path) => !path.includes('/dist/shaders/')),
     'the PixiJS 3D shapes ship resolved shader strings',
   );
+});
+
+test('color fonts load only from the color entries, each with one shader language', async () => {
+  const modules = async (entry) => readJavaScriptModuleClosure([new URL(`../../dist/${entry}`, import.meta.url)]);
+  for (const entry of [
+    'index.js',
+    'core.js',
+    'three.js',
+    'three/typegpu.js',
+    'react/index.js',
+    'vue.js',
+    'typegpu.js',
+    'pixi3d.js',
+    'three/shape.js',
+    'typegpu/shape.js',
+    'pixi3d/shape.js',
+  ]) {
+    assert.deepEqual(
+      (await modules(entry)).paths.filter((path) =>
+        /\/dist\/(?!shape\/)(?:.*\/)?color(?:\/|(?:-[a-z]+)*\.js$)/.test(path),
+      ),
+      [],
+      `${entry} must not load the color modules`,
+    );
+  }
+  for (const [entry, foreign] of [
+    ['three/color.js', /^(?:typegpu|@typegpu|pixi\.js|@pixi)/],
+    ['typegpu/color.js', /^(?:three|@typegpu\/three|pixi\.js|@pixi)/],
+    ['pixi3d/color.js', /^(?:three|typegpu|@typegpu)/],
+  ]) {
+    for (const specifier of (await modules(entry)).staticImports) {
+      assert.doesNotMatch(specifier, foreign, `${entry} must not import ${specifier}`);
+    }
+  }
 });
 
 test('only the PixiJS 3D entry loads PixiJS', async () => {

@@ -163,7 +163,8 @@ try {
         all.length === 1 &&
         others.length === 0 &&
         again.length === 1 &&
-        failures.length === 1,
+        // Three of the four texts show the damaged one.
+        failures.length === (host.fontEndsWithText === true ? 3 : 1),
       few,
       all: all.length,
       others,

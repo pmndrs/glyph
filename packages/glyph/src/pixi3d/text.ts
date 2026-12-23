@@ -38,6 +38,7 @@ import {
 } from '../loaded-font.js';
 import { GlyphFontError } from '../loader.js';
 import { bitmap } from '../raster/bitmap.js';
+import type { color } from '../raster/color.js';
 import { msdf } from '../raster/msdf.js';
 import { slug } from '../raster/slug.js';
 import { Box, Container3D, type Destroy3DOptions, Mesh3D } from '@pixi/3d';
@@ -51,10 +52,8 @@ import type { Pixi3DBindings, Pixi3DRootBoundary } from './internal/bindings.js'
 import { requestPublication } from './internal/publication.js';
 import { isPixi3DTextMaterial, type Pixi3DTextMaterial } from './material.js';
 
-type Pixi3DFontFace = FontFaceSelection<
-  typeof bitmap | typeof msdf | typeof slug | RasterFormatRequest<typeof bitmap | typeof msdf | typeof slug> | undefined
->;
-type Pixi3DRasterFormat = typeof bitmap | typeof msdf | typeof slug;
+type Pixi3DRasterFormat = typeof bitmap | typeof msdf | typeof slug | typeof color;
+type Pixi3DFontFace = FontFaceSelection<Pixi3DRasterFormat | RasterFormatRequest<Pixi3DRasterFormat> | undefined>;
 /** A FontFace selection, or a font stack mixing them with Fonts; each face resolves to a Font from the handle. */
 export type Pixi3DFontSelection =
   | Pixi3DFontFace

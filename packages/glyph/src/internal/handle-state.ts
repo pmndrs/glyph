@@ -432,6 +432,13 @@ export class GlyphHandleState {
     return this.#bindFont(font);
   }
 
+  #assertCodec(raster: RasterFormatMetadata): void {
+    const techniqueId = this.#wireIdentities.technique(raster);
+    if ([...this.#installedCodecs].some((codec) => !codec.disposed && codec.techniqueIds.has(techniqueId))) return;
+    const hint = 'import the module that draws this format in this renderer before making the handle';
+    throw new TypeError(`Glyph handle state has no installed codec for "${raster.id}"; ${hint}`);
+  }
+
   #bindFont<Format extends RasterFormatMetadata>(font: Font<Format>): HandleFontBindingImpl<Format> {
     this.#assertActive();
     if (this.#bindEngineFont === undefined) {
@@ -439,10 +446,7 @@ export class GlyphHandleState {
     }
     const engineBinding = this.#bindEngineFont(font);
     try {
-      const techniqueId = this.#wireIdentities.technique(font.raster);
-      if (![...this.#installedCodecs].some((codec) => !codec.disposed && codec.techniqueIds.has(techniqueId))) {
-        throw new TypeError(`Glyph handle state has no installed codec for "${font.raster.id}"`);
-      }
+      this.#assertCodec(font.raster);
       const existing = this.#retainedFontBindings.get(engineBinding.identity);
       if (existing !== undefined && !existing.disposed) {
         engineBinding.dispose();
@@ -486,10 +490,7 @@ export class GlyphHandleState {
     this.#assertActive();
     const fonts = immutableFontStackFonts(stack);
     for (const font of fonts) {
-      const techniqueId = this.#wireIdentities.technique(font.raster);
-      if (![...this.#installedCodecs].some((codec) => !codec.disposed && codec.techniqueIds.has(techniqueId))) {
-        throw new TypeError(`Glyph handle state has no installed codec for "${font.raster.id}"`);
-      }
+      this.#assertCodec(font.raster);
     }
     const existing = this.#retainedFontStacks.get(stack);
     if (existing !== undefined && !existing.disposed) {

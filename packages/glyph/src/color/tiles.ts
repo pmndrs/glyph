@@ -13,7 +13,7 @@ const MAX_SIZE = 2048;
 const MAX_PICTURE_SIZE = 4096;
 const PAGE_TILES = (MAX_PICTURE_SIZE / TILE_SIZE) ** 2;
 /** Four times as many pictures as Unicode has emoji, in 1.4 GB. A device holds at least 256 pages if it has the memory. */
-const MAX_PAGES = 16;
+export const MAX_PAGES = 16;
 /** How many pictures are resized on one canvas, 2048 texels square. */
 const SHEET_PICTURES = 256;
 const SHEET_COLUMNS = 16;
@@ -179,7 +179,7 @@ export class TileCells<Font extends TiledFont> {
     const pictures: PictureCopy[] = [];
     for (const { row, cell } of tiles) {
       const program = font.glyphs.programs[row]!;
-      const { corner, scale, area } = placement(program, cell % PAGE_TILES);
+      const { corner, scale, area } = tilePlacement(program, cellOrigin(cell % PAGE_TILES));
       const [left, top] = corner.map((texel) => (Math.floor(texel / TILE_SIZE) * TILE_SIZE * 2) / size - 1);
       const across = (TILE_SIZE * 2) / size;
       font.place(row, [corner[0]!, corner[1]!, scale, page + 1]);
@@ -220,12 +220,12 @@ export interface PictureSheet {
 }
 
 /** The sheets of these pictures, each painted when it is asked for, and the decoded pictures let go. */
-export function* pictureSheets(pictures: readonly PictureCopy[]): Generator<PictureSheet> {
+export function* pictureSheets(pictures: readonly PictureCopy[], readable = false): Generator<PictureSheet> {
   for (let first = 0; first < pictures.length; first += SHEET_PICTURES) {
     const copies = pictures.slice(first, first + SHEET_PICTURES);
     const columns = Math.min(copies.length, SHEET_COLUMNS);
     const canvas = new OffscreenCanvas(columns * TILE_SIZE, Math.ceil(copies.length / columns) * TILE_SIZE);
-    const context = canvas.getContext('2d')!;
+    const context = canvas.getContext('2d', { willReadFrequently: readable })!;
     context.imageSmoothingQuality = 'high';
     const instances = new Float32Array(copies.length * 8);
     for (const [index, { place, picture, width, height, mirrored }] of copies.entries()) {
@@ -251,10 +251,17 @@ function cellOrigin(cell: number): readonly [number, number] {
   return [(below % (side * 2)) * TILE_SIZE, (side + Math.floor(below / (side * 2))) * TILE_SIZE];
 }
 
-function placement({ bounds }: ColorProgram, cell: number) {
+/** How a glyph lies in the tile whose upper left texel is `[x, y]`. */
+export function tilePlacement(
+  { bounds }: ColorProgram,
+  [x, y]: readonly [number, number],
+): {
+  readonly corner: readonly [number, number];
+  readonly scale: number;
+  readonly area: readonly [number, number, number, number];
+} {
   const [xMin, yMin, xMax, yMax] = bounds;
   const scale = (TILE_SIZE - TILE_MARGIN * 2) / Math.max(xMax - xMin, yMax - yMin, 1e-6);
-  const [x, y] = cellOrigin(cell);
   const margin = TILE_MARGIN / scale;
   return {
     corner: [x + TILE_MARGIN, y + TILE_MARGIN],

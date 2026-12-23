@@ -299,6 +299,14 @@
       "source": "./src/typegpu/color.ts",
       "import": "./dist/typegpu/color.js"
     },
+    "./pixi3d/color": {
+      "types": {
+        "source": "./src/pixi3d/color.ts",
+        "default": "./dist/pixi3d/color.d.ts"
+      },
+      "source": "./src/pixi3d/color.ts",
+      "import": "./dist/pixi3d/color.js"
+    },
     "./typegpu/shape": {
       "types": {
         "source": "./src/typegpu/shape.ts",

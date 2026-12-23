@@ -54,7 +54,13 @@ function turned(matrix: d.v4f, vector: d.v2f): d.v2f {
   return matrix.xy.mul(vector.x).add(matrix.zw.mul(vector.y));
 }
 
-const unpackHalves = /* @__PURE__ */ tgpu.fn([d.u32], d.vec2f)((word) => std.unpack2x16unorm(word));
+const unpackHalves = /* @__PURE__ */ tgpu.fn(
+  [d.u32],
+  d.vec2f,
+)((word) =>
+  // Written out, as TypeGPU has no GLSL name for `unpack2x16unorm`.
+  d.vec2f(d.f32(word & d.u32(0xffff)), d.f32(word >>> d.u32(16))).div(65535),
+);
 const referenceOffset = /* @__PURE__ */ tgpu.fn([d.u32], d.u32)((header) => header & d.u32(REFERENCE_MASK));
 const curveCount = /* @__PURE__ */ tgpu.fn([d.u32], d.u32)((header) => header >>> d.u32(BAND_OFFSET_BITS));
 
@@ -392,7 +398,21 @@ export function colorTextFragment(
   point: d.v2f,
   dx: d.v2f,
   dy: d.v2f,
-  tilesSize: /* f32 */ number,
+  tilesSize: d.v2f,
+): d.v4f {
+  'use gpu';
+  const color = colorTextEncoded(row, d.vec4f(encodeSrgb(text.xyz), text.w), point, dx, dy, tilesSize);
+  return d.vec4f(decodeSrgb(color.xyz), color.w);
+}
+
+/** {@link colorTextFragment} with the text's color and the result still encoded, for a host with its own encoding. */
+export function colorTextEncoded(
+  row: d.InferGPU<typeof TypeGpuColorRow>,
+  text: d.v4f,
+  point: d.v2f,
+  dx: d.v2f,
+  dy: d.v2f,
+  tilesSize: d.v2f,
 ): d.v4f {
   'use gpu';
   const place = row.place;
@@ -427,11 +447,11 @@ export function colorTextFragment(
       count: d.i32(row.program.y),
       flags,
       bounds: row.bounds,
-      text: encodeSrgb(text.xyz),
+      text: text.xyz,
     });
     layer = std.mix(layer, colorGlyph(glyph, point, dx, dy), direct);
   }
-  return d.vec4f(decodeSrgb(straight(layer)), layer.w * text.w);
+  return d.vec4f(straight(layer), layer.w * text.w);
 }
 
 function encodeSrgb(linear: d.v3f): d.v3f {

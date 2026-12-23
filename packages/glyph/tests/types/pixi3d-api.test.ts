@@ -13,6 +13,7 @@ import {
   TextOffsetError,
   type TextPosition,
 } from '@pmndrs/glyph/pixi3d';
+import { color } from '@pmndrs/glyph/pixi3d/color';
 import { TextOffsetError as ThreeTextOffsetError } from '@pmndrs/glyph/three';
 
 const handle: Pixi3DHandle = glyph.handle('pixi3d:typed', Pixi3DConfig);
@@ -54,6 +55,9 @@ const latinFace = glyph.fontFace('/fonts/Inter.font.glb', { format: msdf });
 const faceStack = createFontStack(latinFace, font);
 const stacked = handle.createText({ font: faceStack, text: txt`Hello ${span(faceStack)`icons`}` });
 stacked.font satisfies typeof faceStack;
+// A color font draws in the config made after its module was imported.
+const emojiFace = glyph.fontFace('/fonts/Emoji.ttf', { format: color });
+handle.createText({ font: createFontStack(latinFace, emojiFace), text: 'Hello' });
 // A span may name any one of the stack's formats.
 handle.createText({ font: faceStack, text: txt`Hello ${span(font)`icon`}` });
 stacked.font = createFontStack(font, latinFace);

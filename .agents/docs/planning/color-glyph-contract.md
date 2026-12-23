@@ -150,7 +150,8 @@ in, 6 destination in, 7 source out, 8 destination out, 9 source atop, 10 destina
 
 Segments have the layout of `ShapePath.segments`: start, control and end point, a line having its control at the
 midpoint. Contours follow each other without a mark and each is closed by its own last segment. Cubics are converted by
-the producer. A key names one outline of the font, normally its glyph id, and `0xffffffff` names none. Equal keys of one
+the producer. An outline is moved so that its box starts at the left side bearing `hmtx` gives the glyph, as FreeType and
+Chromium do, layer by layer. A key names one outline of the font, normally its glyph id, and `0xffffffff` names none. Equal keys of one
 font at one place on its axes have equal curves. A producer keeps the key of an outline that a moved axis leaves alone,
 so that its curves are not sent again.
 
@@ -268,6 +269,15 @@ texel it blends into the glyph's commands run directly, and below that only thos
 has compiled in the background, and ordinary text beside it is drawn from the first frame. There are two: a small one for
 glyphs of one outline in one color, which is ready first, and one that shows tiles and runs commands.
 `colorGlyphsReady(renderer)` resolves when nothing is compiling.
+
+**Other renderers.** This describes Three.js. TypeGPU does the same with the same tile cache. PixiJS 3D differs:
+
+- A glyph of several layers has no tile there. Its commands run on every pixel, which draws the same picture and costs more.
+- Text there keeps its meshes and never says when it is seen, so pictures stay as long as their font: 32 to a row in a
+  texture 4096 texels wide, up to the same 16 pages. The texture belongs to the font, not to the renderer, and a copy in
+  memory is kept for its growth and for other renderers.
+- It encodes its output by a gamma of 2.2, so a font's colors are decoded by the same and come out as the font states
+  them. The text's own color is off by up to 8 of 255 in the darkest colors, as it is for ordinary text there.
 
 ## Cache keys
 

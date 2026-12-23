@@ -76,7 +76,8 @@ export function definePixi3DConfig(config: Pixi3DConfigOptions = {}): Pixi3DGlyp
       return resourceLease(resource, () => {
         if (resource.format === 'pmndrs.bitmap') resource.bitmap.dispose();
         else if (resource.format === 'pmndrs.msdf') resource.msdf.dispose();
-        else resource.slug.dispose();
+        else if (resource.format === 'pmndrs.slug') resource.slug.dispose();
+        else resource.source.dispose();
       });
     },
     renderer: ({ defaultRenderer }) => {

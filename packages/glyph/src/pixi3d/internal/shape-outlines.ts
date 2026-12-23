@@ -1,11 +1,12 @@
 import { Geometry3D, Box, type BaseMaterial3D } from '@pixi/3d';
-import { Buffer, BufferImageSource, BufferUsage, Texture } from 'pixi.js';
+import { Buffer, BufferUsage, type Texture } from 'pixi.js';
 
-import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
+import { ShapeAtlas } from '../../shape/atlas.js';
 import { encodeStroke, FILL_RECORD_TEXELS, STROKE_RECORD_TEXELS, TEXEL } from '../../shape/encode.js';
 import { PaintTable } from '../../shape/gradient.js';
 import type { ShapePath } from '../../shape/path.js';
 import type { ShapePart } from '../../shape/style.js';
+import { gridTexture } from './grid-texture.js';
 
 /** The curves every fill draws from. Stroke records hold all a stroke needs, so they live in vertices alone. */
 const atlas = new ShapeAtlas();
@@ -214,39 +215,4 @@ function vec4Attributes(buffer: Buffer, names: readonly string[], stride: number
       { buffer, format: 'float32x4' as const, stride: stride * 4, offset: (start + index * 4) * 4 },
     ]),
   );
-}
-
-/** A grid of u32 words as rgba8unorm texels, the one format PixiJS 3D's float-sampled material textures keep exact. */
-function gridTexture(
-  grid: AtlasGrid<Uint32Array<ArrayBuffer> | Float32Array<ArrayBuffer>>,
-  words: number,
-  label: string,
-) {
-  const texelsPerLine = SHAPE_ATLAS_WIDTH * words;
-  const source = new BufferImageSource({
-    resource: new Uint8Array(grid.data.buffer),
-    width: texelsPerLine,
-    height: grid.lines,
-    format: 'rgba8unorm',
-    scaleMode: 'nearest',
-    autoGenerateMipmaps: false,
-    alphaMode: 'no-premultiply-alpha',
-    label,
-  });
-  let uploaded = 0;
-  return {
-    texture: new Texture({ source, label }),
-    /** Uploads what is new; true when the texture now has more lines. */
-    update(whole: boolean): boolean {
-      const start = whole ? 0 : uploaded;
-      uploaded = grid.used;
-      const grown = source.height !== grid.lines;
-      if (grown) {
-        source.resource = new Uint8Array(grid.data.buffer);
-        source.resize(texelsPerLine, grid.lines);
-      }
-      if (grown || start < grid.used) source.update(start * words, grid.used * words);
-      return grown;
-    },
-  };
 }

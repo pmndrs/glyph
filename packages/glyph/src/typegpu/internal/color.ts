@@ -218,7 +218,7 @@ function completePipeline(options: PipelineOptions, info: boolean): TgpuRenderPi
       input.point,
       dx,
       dy,
-      d.f32(std.textureDimensions(tilePage.$.tiles).x),
+      d.vec2f(std.textureDimensions(tilePage.$.tiles).xy),
     );
     return colorTransform.$(color, input.position);
   });

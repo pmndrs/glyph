@@ -4,7 +4,7 @@ import type { Texture } from 'pixi.js';
 export type Pixi3DTextMaterialValue = number | readonly number[];
 export type Pixi3DTextMaterialData = Readonly<Record<string, Pixi3DTextMaterialValue>>;
 
-export type Pixi3DTextMaterialFormat = 'pmndrs.bitmap' | 'pmndrs.msdf' | 'pmndrs.slug';
+export type Pixi3DTextMaterialFormat = 'pmndrs.bitmap' | 'pmndrs.msdf' | 'pmndrs.slug' | 'pmndrs.color';
 
 /** Renderer-owned inputs required by a PixiJS 3D text material factory. */
 export interface Pixi3DTextMaterialContext {

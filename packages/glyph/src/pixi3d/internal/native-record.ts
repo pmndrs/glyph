@@ -30,6 +30,10 @@ const glyphAttributes = {
   aGlyphBandCounts: 'uint32x4',
   aGlyphEffect: 'float32x2',
   aGlyphInfo: 'float32x4',
+  aGlyphMatrix: 'float32x4',
+  aGlyphPlaced: 'float32x4',
+  aGlyphOutline: 'float32x4',
+  aGlyphProgram: 'float32x4',
 } as const;
 const integer = (type: string): boolean => type.startsWith('uint');
 const width = (type: string): number => Number(type.at(-1));

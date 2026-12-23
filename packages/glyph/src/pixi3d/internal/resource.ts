@@ -8,6 +8,7 @@ import { msdfBakedPages } from '../../raster/msdf.js';
 import { SLUG_RESIDENT_BAND_CURVE_WIDTH, SlugBandResidency } from '../../raster/internal/slug-residency.js';
 import { BufferImageSource, Texture } from 'pixi.js';
 import type { BitmapFilter } from '../../raster/bitmap.js';
+import { rasterRegistry, type RecordSource } from './raster-registry.js';
 
 /** One Bitmap strike set: every page in one array texture, so a span draws from any page in one mesh. */
 export class Pixi3DBitmapResource {
@@ -245,10 +246,18 @@ export interface Pixi3DSlugResolvedResource {
   readonly slug: Pixi3DSlugResource;
 }
 
+/** A font of a format that a module of its own brings. */
+export interface Pixi3DRegisteredResolvedResource {
+  readonly format: 'registered';
+  readonly name: string;
+  readonly source: RecordSource;
+}
+
 export type Pixi3DResolvedResource =
   | Pixi3DBitmapResolvedResource
   | Pixi3DMsdfResolvedResource
-  | Pixi3DSlugResolvedResource;
+  | Pixi3DSlugResolvedResource
+  | Pixi3DRegisteredResolvedResource;
 
 export function resolveRasterResource(
   format: string,
@@ -264,6 +273,10 @@ export function resolveRasterResource(
   }
   if (format === 'pmndrs.slug' && payload.kind === 'group') {
     return Object.freeze({ format, name, slug: new Pixi3DSlugResource(payload) });
+  }
+  const registered = rasterRegistry.get(format);
+  if (registered !== undefined) {
+    return Object.freeze({ format: 'registered', name, source: registered.createResource(payload) });
   }
   throw new TypeError(`Pixi3D renderer cannot resolve ${format}/${payload.kind}`);
 }

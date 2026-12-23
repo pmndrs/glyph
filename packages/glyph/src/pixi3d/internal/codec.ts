@@ -6,6 +6,7 @@ import { defineCodecBuffers } from '../../config/schema.js';
 import { bitmapCodec, bitmapSchema } from '../../raster/bitmap.js';
 import { msdfCodec, msdfSchema } from '../../raster/msdf.js';
 import { slugCodec, slugSchema } from '../../raster/slug.js';
+import { rasterRegistry } from './raster-registry.js';
 
 const PIXI3D_STABLE_GLYPH_BUFFER_ID: CodecBufferId = id.buffer('glyph-pixi3d/stable-glyph');
 const PIXI3D_PLACEMENT_SLOT_BUFFER_ID: CodecBufferId = id.buffer('glyph-pixi3d/placement-slot');
@@ -55,6 +56,13 @@ export function pixi3dCodecDescriptor(ids: CodecIdFactory, glyphInfo = false): C
     wholeBufferThresholdBasisPoints: 7_500,
   });
   const system = glyphInfo ? { ...pixi3dSystemBuffers, ...pixi3dGlyphInfoBuffers } : pixi3dSystemBuffers;
+  const options = {
+    namespace: 'pixi3d',
+    system,
+    capabilitySet: pixi3dCodecCapabilitySet,
+    transformMode: 'direct',
+    ids,
+  } as const;
   return Object.freeze({
     capabilitySets: [pixi3dCodecCapabilitySet],
     programs: [
@@ -64,27 +72,10 @@ export function pixi3dCodecDescriptor(ids: CodecIdFactory, glyphInfo = false): C
         transformMode: 'direct',
         system: { stableGlyphId: pixi3dSystemBuffers.stableGlyphId },
       }),
-      createRasterCodecProgram(bitmapCodec, {
-        namespace: 'pixi3d',
-        system,
-        capabilitySet: pixi3dCodecCapabilitySet,
-        transformMode: 'direct',
-        ids,
-      }),
-      createRasterCodecProgram(msdfCodec, {
-        namespace: 'pixi3d',
-        system,
-        capabilitySet: pixi3dCodecCapabilitySet,
-        transformMode: 'direct',
-        ids,
-      }),
-      createRasterCodecProgram(slugCodec, {
-        namespace: 'pixi3d',
-        system,
-        capabilitySet: pixi3dCodecCapabilitySet,
-        transformMode: 'direct',
-        ids,
-      }),
+      createRasterCodecProgram(bitmapCodec, options),
+      createRasterCodecProgram(msdfCodec, options),
+      createRasterCodecProgram(slugCodec, options),
+      ...Array.from(rasterRegistry.values(), ({ compile }) => compile(options)),
     ],
   });
 }

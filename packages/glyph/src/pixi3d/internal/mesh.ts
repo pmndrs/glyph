@@ -49,7 +49,7 @@ export interface RetainedPixi3DBuffer {
 }
 
 /** The lanes one draw span reads, and the session placement table its placement slots index. */
-interface SpanLanes {
+export interface SpanLanes {
   readonly bindings: readonly Pixi3DBufferBinding[];
   readonly retained: ReadonlyMap<Pixi3DBufferBinding, RetainedPixi3DBuffer>;
   readonly placementTable: RetainedPixi3DBuffer;
@@ -59,14 +59,14 @@ interface SpanLanes {
 type Quad = readonly [number, number, number, number];
 
 /** One glyph instance: its per-record shader inputs, its placed quad in paragraph space, and its span ordinal. */
-interface GlyphRecord {
+export interface GlyphRecord {
   readonly fields: readonly NativeGlyphField[];
   readonly quad: Quad;
   readonly ordinal: number;
 }
 
 /** What every mesh of one atlas needs besides its records. */
-interface PageDraw {
+export interface PageDraw {
   readonly format: Pixi3DTextMaterialFormat;
   /** Shared material identity: compatible draws of the same atlas lease one material. */
   readonly scope: object;
@@ -109,7 +109,9 @@ export function createRasterMeshes(
       ? bitmapRecords(resource.bitmap, lanes, recordIndex, recordCount, pixelSnapping)
       : resource.format === 'pmndrs.msdf'
         ? msdfRecords(resource.msdf, lanes, recordIndex, recordCount)
-        : slugRecords(resource.slug, lanes, recordIndex, recordCount);
+        : resource.format === 'pmndrs.slug'
+          ? slugRecords(resource.slug, lanes, recordIndex, recordCount)
+          : resource.source.records(lanes, recordIndex, recordCount);
   if (material?.extraBits.some((bit) => bit.attributes?.aGlyphInfo !== undefined) === true) {
     appendGlyphInfo(pages, lanes, recordIndex);
   }
@@ -541,7 +543,7 @@ function placement(lanes: SpanLanes, index: number): [number, number] {
   return f32x(lanes.placementTable.bytes, u32(lanes.placementSlot.bytes, index), 2);
 }
 
-function placedOrigin(lanes: SpanLanes, index: number, origin: readonly [number, number]): [number, number] {
+export function placedOrigin(lanes: SpanLanes, index: number, origin: readonly [number, number]): [number, number] {
   const [x, y] = placement(lanes, index);
   return [origin[0] + x, origin[1] + y];
 }
@@ -551,7 +553,7 @@ function placedRect(lanes: SpanLanes, index: number, rect: Quad): [number, numbe
   return [x, y, rect[2], rect[3]];
 }
 
-function lane(
+export function lane(
   lanes: SpanLanes,
   id: CodecBufferId,
   scalarType: 'f32' | 'u32',
@@ -580,13 +582,13 @@ function codecBuffer(
   return result;
 }
 
-function f32x(bytes: Uint8Array, index: number, width: 2): [number, number];
-function f32x(bytes: Uint8Array, index: number, width: 4): [number, number, number, number];
-function f32x(bytes: Uint8Array, index: number, width: 2 | 4): number[] {
+export function f32x(bytes: Uint8Array, index: number, width: 2): [number, number];
+export function f32x(bytes: Uint8Array, index: number, width: 4): [number, number, number, number];
+export function f32x(bytes: Uint8Array, index: number, width: 2 | 4): number[] {
   return words(bytes, index, width, (view, offset) => view.getFloat32(offset, true));
 }
 
-function u32x(bytes: Uint8Array, index: number, width: 2): number[] {
+export function u32x(bytes: Uint8Array, index: number, width: 2): number[] {
   return words(bytes, index, width, (view, offset) => view.getUint32(offset, true));
 }
 
