@@ -84,6 +84,36 @@ export function drawGlyph(index: number, origin: d.v2f): void {
   'use gpu';
   drawnGlyph.$ = GlyphInfo({ index, origin });
 }
+/** The size that `draw()` is given, uploaded only when it is another than the last. */
+export class Viewport {
+  readonly uniform: TgpuUniform<d.Vec2f>;
+  #width = 1;
+  #height = 1;
+
+  constructor(root: TgpuRoot) {
+    this.uniform = root.createUniform(d.vec2f, [1, 1]);
+  }
+
+  resize(width: number, height: number): void {
+    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+      throw new RangeError('TypeGPU viewport width and height must be positive and finite');
+    }
+    if (width === this.#width && height === this.#height) return;
+    this.uniform.write([width, height]);
+    this.#width = width;
+    this.#height = height;
+  }
+
+  dispose(): void {
+    this.uniform.buffer.destroy();
+  }
+}
+/** Floats of one placement row: where it starts and, with `glyphInfo: true`, how many glyphs come before it. */
+export function placementRowFloats(options: PipelineOptions): 2 | 4 {
+  return publishesGlyphInfo(options) ? 4 : 2;
+}
+/** Whether placement rows take two entries of the table, as `placementRowFloats` says. */
+const countedPlacements = tgpu.slot(false);
 export function publishesGlyphInfo(options: PipelineOptions): boolean {
   return options.glyphInfo === true;
 }
@@ -107,7 +137,10 @@ function colorCall(options: PipelineOptions): ColorCall {
 }
 /** The root to create a program's pipeline from, with the config's `transformPosition` and `transformColor`. */
 export function shaderRoot(options: PipelineOptions): WithBinding {
-  return options.root.with(positionTransform, positionCall(options)).with(colorTransform, colorCall(options));
+  return options.root
+    .with(countedPlacements, publishesGlyphInfo(options))
+    .with(positionTransform, positionCall(options))
+    .with(colorTransform, colorCall(options));
 }
 
 export function corner(index: number): d.v2f {
@@ -156,6 +189,8 @@ export interface TextFunctions {
 export interface SceneFunctions extends TextFunctions {
   /** An instance's origin moved by its paragraph placement. */
   placedOrigin(origin: d.v2f, instance: number): d.v2f;
+  /** The layout index of a glyph, from the index in its record. For programs of a config with `glyphInfo: true`. */
+  glyphIndex(index: number, instance: number): number;
 }
 export function textFunctions(layout: TextLayout): TextFunctions {
   return {
@@ -178,7 +213,12 @@ export function sceneFunctions(layout: SceneLayout): SceneFunctions {
     ...textFunctions(layout),
     placedOrigin: (origin: d.v2f, instance: number): d.v2f => {
       'use gpu';
+      if (countedPlacements.$) return origin.add(layout.$.placements[layout.$.placementSlots[instance]! * 2]!);
       return origin.add(layout.$.placements[layout.$.placementSlots[instance]!]!);
+    },
+    glyphIndex: (index: number, instance: number): number => {
+      'use gpu';
+      return d.u32(index + layout.$.placements[layout.$.placementSlots[instance]! * 2 + 1]!.x);
     },
   };
 }

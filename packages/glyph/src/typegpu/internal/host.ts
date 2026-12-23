@@ -1,10 +1,15 @@
 /// <reference types="@webgpu/types" />
-import type { TgpuUniform, TgpuBindGroup, TgpuRenderPass } from 'typegpu';
-import { d } from 'typegpu';
+import type { TgpuBindGroup, TgpuRenderPass } from 'typegpu';
 import type { CodecBufferId, GlyphBufferInput, GlyphDrawBuffers, GlyphDrawInput, GlyphOwned } from '../../index.js';
 import type { TypeGpuConfigOptions } from '../config.js';
 import { decorationResource } from './decoration.js';
-import type { BatchDrawBinding, TextLanes, TypeGpuResource } from './pipeline.js';
+import {
+  placementRowFloats,
+  Viewport,
+  type BatchDrawBinding,
+  type TextLanes,
+  type TypeGpuResource,
+} from './pipeline.js';
 import { TYPEGPU_PLACEMENT_SLOT_BUFFER_ID, TYPEGPU_TRANSFORM_INDEX_BUFFER_ID } from './codec.js';
 import { LANES_READ_ON_CPU } from './resources.js';
 
@@ -41,6 +46,8 @@ export interface TypeGpuBuffer extends GlyphOwned {
   readonly gpu: GPUBuffer;
   /** A copy of the rows, for a lane whose contents decide on the CPU what a draw needs, such as its glyphs. */
   readonly bytes?: Uint8Array;
+  /** The floats of a placement row as it is written, when the shaders read rows of another width. */
+  readonly publishedRowFloats?: number;
 }
 
 /** What the TypeGPU parts draw: one stretch of rows. Neighbours that bind the same are recorded as one draw call. */
@@ -64,7 +71,7 @@ const SINGLE_UPLOADS = 16;
 export class TypeGpuHost {
   readonly options: TypeGpuConfigOptions;
   readonly #decorations: TypeGpuResource<TextLanes>;
-  readonly #viewport: TgpuUniform<d.Vec2f>;
+  readonly #viewport: Viewport;
   #draws: readonly TypeGpuDrawRange[] = [];
   #calls: readonly DrawCall[] = [];
   #callsChanged = false;
@@ -83,11 +90,14 @@ export class TypeGpuHost {
   constructor(options: TypeGpuConfigOptions) {
     this.options = options;
     this.#decorations = decorationResource(options);
-    this.#viewport = options.root.createUniform(d.vec2f, [1, 1]);
+    this.#viewport = new Viewport(options.root);
     this.#table = this.#createTable(this.#offsets.byteLength);
   }
 
-  createBuffer({ declaration, byteLength }: GlyphBufferInput): TypeGpuBuffer {
+  createBuffer({ declaration, byteLength, vectorWidth }: GlyphBufferInput): TypeGpuBuffer {
+    const rowFloats = placementRowFloats(this.options);
+    // The engine decides the width of a placement row by its programs, and the shaders by `glyphInfo`.
+    const resized = declaration.kind === 'placement' && vectorWidth !== rowFloats;
     // A vertex stage indexes the placement table, the placement slots and the transform indices itself. It steps
     // through every other lane.
     const indexed =
@@ -95,20 +105,36 @@ export class TypeGpuHost {
       declaration.value.id === TYPEGPU_PLACEMENT_SLOT_BUFFER_ID ||
       declaration.value.id === TYPEGPU_TRANSFORM_INDEX_BUFFER_ID;
     const gpu = this.options.root.device.createBuffer({
-      size: Math.max(4, byteLength),
+      size: Math.max(4, resized ? (byteLength / vectorWidth) * rowFloats : byteLength),
       usage: (indexed ? GPUBufferUsage.STORAGE : GPUBufferUsage.VERTEX) | GPUBufferUsage.COPY_DST,
     });
     const dispose = (): void => gpu.destroy();
+    if (resized) return { gpu, publishedRowFloats: vectorWidth, dispose };
     return declaration.kind === 'codec' && LANES_READ_ON_CPU.has(declaration.value.id)
       ? { gpu, bytes: new Uint8Array(byteLength), dispose }
       : { gpu, dispose };
   }
 
-  write({ gpu, bytes: copy }: TypeGpuBuffer, byteOffset: number, bytes: Uint8Array): void {
+  write({ gpu, bytes: copy, publishedRowFloats }: TypeGpuBuffer, byteOffset: number, bytes: Uint8Array): void {
+    if (publishedRowFloats !== undefined) {
+      this.#writePlacements(gpu, byteOffset, bytes, publishedRowFloats);
+      return;
+    }
     this.options.root.device.queue.writeBuffer(gpu, byteOffset, bytes as Uint8Array<ArrayBuffer>);
     if (copy === undefined) return;
     copy.set(bytes, byteOffset);
     this.#written.add(copy);
+  }
+
+  /** Writes whole placement rows in the width that the shaders read; a count they read and nobody sent is zero. */
+  #writePlacements(gpu: GPUBuffer, byteOffset: number, bytes: Uint8Array, published: number): void {
+    const rowFloats = placementRowFloats(this.options);
+    const source = new Float32Array(bytes.slice().buffer);
+    const rows = new Float32Array((source.length / published) * rowFloats);
+    for (let from = 0, to = 0; from < source.length; from += published, to += rowFloats) {
+      rows.set(source.subarray(from, from + Math.min(published, rowFloats)), to);
+    }
+    this.options.root.device.queue.writeBuffer(gpu, (byteOffset / published) * rowFloats, rows);
   }
 
   order(draws: readonly TypeGpuDrawRange[]): void {
@@ -147,10 +173,7 @@ export class TypeGpuHost {
     bindGroups: readonly TgpuBindGroup[],
   ): void {
     if (this.#disposed) throw new Error('TypeGPU root is disposed');
-    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
-      throw new RangeError('TypeGPU viewport width and height must be positive and finite');
-    }
-    this.#viewport.write([width, height]);
+    this.#viewport.resize(width, height);
     this.#uploadMoved();
     for (const { binding, variant, first, count, pixelSnapping } of this.#calls) {
       binding.draw(pass, bindGroups, variant, first, count, pixelSnapping);
@@ -164,7 +187,7 @@ export class TypeGpuHost {
     this.#calls = [];
     this.#moved.clear();
     this.#table.destroy();
-    this.#viewport.buffer.destroy();
+    this.#viewport.dispose();
   }
 
   /** Consecutive ranges over the same bindings, variant and snapping whose rows touch become one instanced draw. */
@@ -208,7 +231,7 @@ export class TypeGpuHost {
       gpu.set(id, lane.gpu);
       if (lane.bytes !== undefined) bytes.set(id, lane.bytes);
     }
-    const lanes: TextLanes = { buffers: gpu, bytes, transformTable: this.#table, viewport: this.#viewport };
+    const lanes: TextLanes = { buffers: gpu, bytes, transformTable: this.#table, viewport: this.#viewport.uniform };
     if (resource === undefined) binding = this.#decorations.bind(lanes);
     else {
       if (buffers.placements === undefined)

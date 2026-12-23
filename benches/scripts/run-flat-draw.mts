@@ -1,5 +1,5 @@
-/* @workflow { "name": "benchmark:flat-draw", "summary": "Compare what Three draws from the flat engine and from the retained one, step by step, for bitmap, MTSDF and Slug on WebGPU and WebGL2.", "requirements": "Built Glyph runtime, the baked showcase fixtures, a shaper module built with the flat feature, and project Chromium with WebGPU and WebGL2.", "writes": "No repository files." } */
-/* usage: run-flat-draw.mts <text-shaper.wasm built with the flat feature> [another one for the retained engine] */
+/* @workflow { "name": "benchmark:flat-draw", "summary": "Compare what Three (WebGPU and WebGL2) and TypeGPU draw from the flat engine and from the retained one, step by step, for bitmap, MTSDF and Slug.", "requirements": "Built Glyph runtime, the baked showcase fixtures, a shaper module built with the flat feature, and project Chromium with WebGPU and WebGL2.", "writes": "No repository files." } */
+/* usage: run-flat-draw.mts <text-shaper.wasm built with the flat feature> [another one, also with it, for the retained engine] */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -39,7 +39,7 @@ try {
     args: ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'],
   });
   for (const raster of ['bitmap', 'mtsdf', 'slug']) {
-    for (const backend of ['webgpu', 'webgl2']) {
+    for (const backend of ['webgpu', 'webgl2', 'typegpu']) {
       // The pages share one context, and so the frames that the first keeps for the second.
       const context = await browser.newContext();
       const prove = async (module: Buffer, reference: string): Promise<Result> => {
@@ -49,17 +49,21 @@ try {
         );
         const errors: string[] = [];
         page.on('pageerror', (error) => errors.push(error.message));
+        const crashed = new Promise<never>((_resolve, reject) => {
+          page.on('crash', () => reject(new Error('the page crashed')));
+        });
+        crashed.catch(() => {});
         page.on('console', (message) => {
           if (message.type() === 'error') errors.push(message.text());
         });
         const query = `raster=${raster}&backend=${backend}${reference}`;
         await page.goto(`http://127.0.0.1:${String(address.port)}/flat-draw.html?${query}`);
-        const result: Result = await page
+        const proven = page
           .waitForFunction(() => 'flatDrawReady' in window)
-          .then(() => page.evaluate(() => (window as unknown as { flatDrawReady: Promise<never> }).flatDrawReady))
-          .catch((error: unknown) => {
-            throw new Error(`${raster} on ${backend}: ${String(error)} ${errors.join(' | ')}`);
-          });
+          .then(() => page.evaluate(() => (window as unknown as { flatDrawReady: Promise<never> }).flatDrawReady));
+        const result: Result = await Promise.race([proven, crashed]).catch((error: unknown) => {
+          throw new Error(`${raster} on ${backend}: ${String(error)} ${errors.join(' | ')}`);
+        });
         if (errors.length > 0) throw new Error(`${raster} on ${backend}: ${errors.join(' | ')}`);
         if (result.backend !== backend) throw new Error(`requested ${backend}, rendered ${result.backend}`);
         await page.close();

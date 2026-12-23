@@ -6,6 +6,7 @@ import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { createFontStack, glyph, GlyphFontError, GlyphInputError, msdf, slug, span, txt } from '@pmndrs/glyph';
 import { id } from '@pmndrs/glyph/core';
 import { TYPEGPU_GLYPH_INFO_BUFFER_ID } from '../../dist/typegpu/internal/codec.js';
+import { TypeGpuHost } from '../../dist/typegpu/internal/host.js';
 import { defineTypeGpuConfig } from '@pmndrs/glyph/typegpu';
 import { ThreeConfig } from '@pmndrs/glyph/three';
 import { acquireThreeHandleFont } from '../../dist/three/internal/handle-access.js';
@@ -101,6 +102,30 @@ test('a TypeGPU config publishes glyph info lanes only when it is created with g
     );
   }
   assert.throws(() => defineTypeGpuConfig({ root, format: 'rgba8unorm', glyphInfo: 1 }), /glyphInfo must be a boolean/);
+});
+
+test('placement rows reach the shaders in the width that glyphInfo reads, whichever width the engine sends', () => {
+  const rows = { 2: [1, 2, 3, 4, 5, 6], 4: [1, 2, 10, 0, 3, 4, 20, 0, 5, 6, 30, 0] };
+  const table = (glyphInfo, vectorWidth) => {
+    const host = new TypeGpuHost({ root: recordingHost().root, format: 'rgba8unorm', glyphInfo });
+    const sent = new Float32Array(rows[vectorWidth]);
+    const buffer = host.createBuffer({
+      declaration: { kind: 'placement' },
+      scalarType: 'f32',
+      vectorWidth,
+      byteLength: sent.byteLength,
+    });
+    host.write(buffer, 0, new Uint8Array(sent.buffer));
+    // The last row again, alone, as an edit writes it.
+    const changed = sent.slice(-vectorWidth);
+    changed[0] = 50;
+    host.write(buffer, sent.byteLength - changed.byteLength, new Uint8Array(changed.buffer));
+    return [...new Float32Array(buffer.gpu.bytes.buffer)];
+  };
+  assert.deepEqual(table(false, 2), [1, 2, 3, 4, 50, 6]);
+  assert.deepEqual(table(false, 4), [1, 2, 3, 4, 50, 6]);
+  assert.deepEqual(table(true, 2), [1, 2, 0, 0, 3, 4, 0, 0, 50, 6, 0, 0]);
+  assert.deepEqual(table(true, 4), [1, 2, 10, 0, 3, 4, 20, 0, 50, 6, 30, 0]);
 });
 
 function renderedState(draws) {
@@ -274,6 +299,30 @@ test('TypeGPU device parts are called for what changed and no more', async () =>
     font.dispose();
   }
   assert.equal(host.owned.size, 0);
+});
+
+test('a TypeGPU frame that nothing changed uploads nothing', async () => {
+  const host = recordingHost();
+  const handle = glyph.handle('typegpu:idle', host.config);
+  const font = glyph.fontFace(new Blob([fontBytes]), { format: msdf });
+  const frame = (width) => {
+    host.uploads.length = 0;
+    host.stats.viewportWrites = 0;
+    glyph.shape();
+    handle.draw({}, { width, height: 240 });
+    return { rows: host.uploads.length, viewport: host.stats.viewportWrites };
+  };
+  try {
+    await font.load();
+    handle.createText({ font, text: 'idle', position: [1, 2] });
+    assert.ok(frame(640).rows > 0);
+    assert.deepEqual(frame(640), { rows: 0, viewport: 0 });
+    assert.deepEqual(frame(320), { rows: 0, viewport: 1 }, 'a resize uploads the size');
+    assert.deepEqual(frame(320), { rows: 0, viewport: 0 });
+  } finally {
+    handle.dispose();
+    font.dispose();
+  }
 });
 
 test('TypeGPU roots consume real engine output, retain idle draws and isolate named roots', async () => {

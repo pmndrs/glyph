@@ -1,12 +1,4 @@
-import tgpu, {
-  d,
-  std,
-  type TgpuBindGroup,
-  type TgpuRenderPass,
-  type TgpuRenderPipeline,
-  type TgpuRoot,
-  type TgpuUniform,
-} from 'typegpu';
+import tgpu, { d, std, type TgpuBindGroup, type TgpuRenderPass, type TgpuRenderPipeline, type TgpuRoot } from 'typegpu';
 
 import { ShapeAtlas, SHAPE_ATLAS_WIDTH, type AtlasGrid } from '../../shape/atlas.js';
 import { linearColor, type ShapeColorInput } from '../../shape/color.js';
@@ -31,7 +23,7 @@ import {
   slugHeaderWidthAccessor,
 } from '../../shaders/typegpu/slug/slug-texture.js';
 import type { TypeGpuShapeOptions, TypeGpuShapesOptions } from '../shape.js';
-import { colorTransform, corner, positionTransform, recordDraw, shaderRoot, target } from './pipeline.js';
+import { colorTransform, corner, positionTransform, recordDraw, shaderRoot, target, Viewport } from './pipeline.js';
 
 const STATE_WORDS = SHAPE_STATE_TEXELS * 4;
 /** The floats of a state before its style: three rows of its placement. */
@@ -156,7 +148,7 @@ class GrowingBuffer {
 export class ShapeRenderer {
   readonly #root: TgpuRoot;
   readonly #pipeline: TgpuRenderPipeline;
-  readonly #viewport: TgpuUniform<d.Vec2f>;
+  readonly #viewport: Viewport;
   readonly #atlas = new ShapeAtlas();
   readonly #shapes = new Set<TypeGpuShape>();
   readonly #restyled = new Set<TypeGpuShape>();
@@ -178,7 +170,7 @@ export class ShapeRenderer {
     const { root } = options;
     this.#root = root;
     this.#pipeline = createPipeline(options);
-    this.#viewport = root.createUniform(d.vec2f, [1, 1]);
+    this.#viewport = new Viewport(root);
     this.#records = new GrowingBuffer(root, 1024);
     this.#instances = new GrowingBuffer(root, 256);
     this.#states = new GrowingBuffer(root, STATE_WORDS * 16);
@@ -216,10 +208,7 @@ export class ShapeRenderer {
     bindGroups: readonly TgpuBindGroup[],
   ): void {
     if (this.#disposed) throw new Error('TypeGPU shapes are disposed');
-    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
-      throw new RangeError('TypeGPU viewport width and height must be positive and finite');
-    }
-    this.#viewport.write([width, height]);
+    this.#viewport.resize(width, height);
     if (!this.#listed || this.#layout !== this.#atlas.layout) this.#list();
     else this.#writeStates();
     if (this.#uploaded !== this.#atlas.revision) this.#uploadAtlas();
@@ -237,7 +226,7 @@ export class ShapeRenderer {
     for (const { gpu } of [this.#records, this.#instances, this.#states]) gpu.destroy();
     this.#headers?.destroy();
     this.#curves?.destroy();
-    this.#viewport.buffer.destroy();
+    this.#viewport.dispose();
   }
 
   #acquire(properties: Resolved): void {
@@ -326,7 +315,7 @@ export class ShapeRenderer {
   #bind(): TgpuRenderPipeline {
     return this.#pipeline.with(
       this.#root.createBindGroup(resources, {
-        viewport: this.#viewport,
+        viewport: this.#viewport.uniform,
         instances: this.#instances.gpu,
         records: this.#records.gpu,
         states: this.#states.gpu,

@@ -21,7 +21,11 @@ function recorded(options = {}) {
   const frame = () => {
     writes.length = draws.length = 0;
     shapes.draw(pass, size);
-    return { draws: [...draws], floats: writes.filter(({ words }) => words instanceof Float32Array) };
+    return {
+      draws: [...draws],
+      uploads: writes.length,
+      floats: writes.filter(({ words }) => words instanceof Float32Array),
+    };
   };
   return { shapes, frame, modules, pass, root };
 }
@@ -37,6 +41,13 @@ test('every shape is an instance or more of one draw', () => {
   line.dispose();
   assert.deepEqual(frame().draws, [1]);
   assert.equal(modules.length, 1);
+});
+
+test('a frame that nothing changed uploads nothing', () => {
+  const { shapes, frame } = recorded();
+  shapes.createShape({ path: square });
+  assert.ok(frame().uploads > 0);
+  assert.equal(frame().uploads, 0);
 });
 
 test('a change of style writes its own state and nothing else', () => {

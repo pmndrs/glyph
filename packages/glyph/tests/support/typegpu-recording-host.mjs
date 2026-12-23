@@ -22,6 +22,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
     preparations: 0,
     publications: 0,
     transformWrites: 0,
+    viewportWrites: 0,
     /** Calls of each device part. */
     calls: { resource: 0, buffer: 0, write: 0, transform: 0, draw: 0, order: 0, finish: 0 },
     /** The device part that throws when it is called next, if any. */
@@ -56,6 +57,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
         buffer: buffer(8),
         value: [0, 0],
         write(value) {
+          stats.viewportWrites++;
           this.value = [...value];
         },
       };
@@ -133,7 +135,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
       },
     },
   };
-  function recordingResource() {
+  function recordingResource(_host, { payload }) {
     return {
       dispose() {},
       // MSDF and bitmap draws are batched: one draw covers consecutive Texts. It is recorded as one entry per
@@ -155,7 +157,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
               let end = start + 1;
               while (end < first + count && indices.getUint32(end * 4, true) === record) end++;
               recorded.push(
-                recordedDraw(buffers, placementTable, viewport, start, end - start, [
+                recordedDraw(payload, buffers, placementTable, viewport, start, end - start, [
                   table.getFloat32(record * 8, true),
                   table.getFloat32(record * 8 + 4, true),
                 ]),
@@ -167,7 +169,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
       },
     };
   }
-  function recordedDraw(buffers, placementTable, viewport, start, count, position) {
+  function recordedDraw(payload, buffers, placementTable, viewport, start, count, position) {
     const placementSlots = buffers.get(TYPEGPU_PLACEMENT_SLOT_BUFFER_ID).bytes.slice(start * 4, (start + count) * 4);
     const placementTableBytes = placementTable.bytes.slice();
     const slotView = new DataView(placementSlots.buffer, placementSlots.byteOffset, placementSlots.byteLength);
@@ -177,6 +179,7 @@ export function recordingHost(rasterSchema = msdfSchema) {
       placementTableBytes.byteLength,
     );
     return {
+      payload,
       // Compare raster inputs, not lifecycle-specific stable glyph identities.
       buffers: Object.values(rasterSchema.buffers).map((declaration) => {
         const stride = declaration.lanes.length * 4;
@@ -194,5 +197,5 @@ export function recordingHost(rasterSchema = msdfSchema) {
       count,
     };
   }
-  return { config, allocations, recorded, uploads, owned, stats };
+  return { config, root, allocations, recorded, uploads, owned, stats };
 }

@@ -167,7 +167,7 @@ function bitmapResource(options: PipelineOptions, payload: PortableResource): Ty
         'use gpu';
         const unit = corner(input.index);
         if (info) {
-          const inputIndex = d.u32((input as typeof input & GlyphInput).glyphInfo.z);
+          const inputIndex = textScene.glyphIndex((input as typeof input & GlyphInput).glyphInfo.z, input.instance);
           const inputOrigin = (input as typeof input & GlyphInput).glyphInfo.xy;
           const offset = textScene.textOffset(input.instance);
           const glyphOrigin = textScene.placedOrigin(inputOrigin, input.instance).add(offset);
@@ -304,7 +304,7 @@ function slugResource(
     })((input) => {
       'use gpu';
       if (info) {
-        const inputIndex = d.u32((input as typeof input & GlyphInput).glyphInfo.z);
+        const inputIndex = slugScene.glyphIndex((input as typeof input & GlyphInput).glyphInfo.z, input.instance);
         const inputOrigin = (input as typeof input & GlyphInput).glyphInfo.xy;
         drawGlyph(
           inputIndex,
@@ -336,7 +336,7 @@ function slugResource(
         slugScene.viewportSize(),
       );
       if (info) {
-        const inputIndex = d.u32((input as typeof input & GlyphInput).glyphInfo.z);
+        const inputIndex = slugScene.glyphIndex((input as typeof input & GlyphInput).glyphInfo.z, input.instance);
         const inputOrigin = (input as typeof input & GlyphInput).glyphInfo.xy;
         return {
           position: slugScene.projectText(d.vec3f(local.add(dilated.xy), 0), offset),

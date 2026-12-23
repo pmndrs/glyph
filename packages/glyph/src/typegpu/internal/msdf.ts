@@ -323,7 +323,7 @@ const glyphInfoLayout = tgpu.vertexLayout(d.disarrayOf(d.float32x4), 'instance')
 function drawnGlyphOrigin(instance: number, info: d.v4f): d.v2f {
   'use gpu';
   const placed = scene.placedOrigin(info.xy, instance).add(scene.textOffset(instance));
-  drawGlyph(d.u32(info.z), placed);
+  drawGlyph(scene.glyphIndex(info.z, instance), placed);
   return placed;
 }
 const plainGlyphVertex = tgpu.vertexFn({
@@ -339,7 +339,7 @@ const plainGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphInfo.z),
+    glyphIndex: scene.glyphIndex(input.glyphInfo.z, input.instance),
     glyphOrigin,
   };
 });
@@ -365,7 +365,7 @@ const outlineGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphInfo.z),
+    glyphIndex: scene.glyphIndex(input.glyphInfo.z, input.instance),
     glyphOrigin,
     outline: glyph.outline,
     width: glyph.width,
@@ -393,7 +393,7 @@ const shadowGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphInfo.z),
+    glyphIndex: scene.glyphIndex(input.glyphInfo.z, input.instance),
     glyphOrigin,
     shadowUv: glyph.shadowUv,
     shadow: glyph.shadow,
@@ -422,7 +422,7 @@ const bothGlyphVertex = tgpu.vertexFn({
     bounds: glyph.bounds,
     color: input.color,
     layer: glyph.layer,
-    glyphIndex: d.u32(input.glyphInfo.z),
+    glyphIndex: scene.glyphIndex(input.glyphInfo.z, input.instance),
     glyphOrigin,
     outline: glyph.outline,
     width: glyph.width,

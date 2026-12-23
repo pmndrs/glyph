@@ -1,10 +1,14 @@
-import type { Font, RasterFormatMetadata } from '@pmndrs/glyph';
-import { defineTextMaterial, type ThreeRoot } from '@pmndrs/glyph/three';
+import type { bitmap, Constraints, Font, msdf, RasterFormatMetadata, slug, TextStyle } from '@pmndrs/glyph';
+import { defineTextMaterial } from '@pmndrs/glyph/three';
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
+import tgpu, { d } from 'typegpu';
 
 import { loadBenchmarkFontAsset, type BenchmarkFontAsset } from './workloads/font-assets';
 import type { BenchmarkFontFixture } from './benchmark/font-fixtures';
+
+/** Three on either of its backends, or the TypeGPU renderer. */
+type Backend = 'webgpu' | 'webgl2' | 'typegpu';
 
 /** One step of a scene, drawn by both engines. */
 export interface FlatDrawStep {
@@ -21,7 +25,7 @@ export interface FlatDrawStep {
 }
 
 export interface FlatDrawResult {
-  readonly backend: 'webgpu' | 'webgl2';
+  readonly backend: Backend;
   readonly steps: readonly FlatDrawStep[];
   /** Publications the flat engine made. */
   readonly published: number;
@@ -41,7 +45,11 @@ interface FlatExports {
   pmndrs_glyph_flat_stand_in_count(): number;
 }
 
-type Change = Partial<Pick<Parameters<ThreeRoot['createText']>[0], 'text' | 'style' | 'constraints'>>;
+interface Change {
+  readonly text?: string;
+  readonly style?: TextStyle;
+  readonly constraints?: Constraints;
+}
 
 interface Scene {
   readonly name: string;
@@ -85,8 +93,14 @@ const backing = captureEngine();
 const reference = query.get('reference');
 window.flatDrawReady = prove(
   (query.get('raster') ?? 'bitmap') as BenchmarkFontAsset['technique'],
-  query.get('backend') === 'webgl2',
+  (query.get('backend') ?? 'webgpu') as Backend,
 );
+
+/**
+ * Where TypeGPU draws the text. GPUs round a corner to 1/256 pixel. The engines' sums differ by up to 1/16384 pixel, so a
+ * corner halfway between two such steps, as some are at (16.31, 10.17), moves its whole glyph by a step.
+ */
+const TYPEGPU_POSITION: readonly [number, number] = [16.3105, 10.1705];
 
 /** Paints a glyph by its index and origin, so that a wrong one shows. */
 const paintedByInfo = defineTextMaterial((context) => {
@@ -118,11 +132,16 @@ function edits(name: string, font: BenchmarkFontFixture, phrase: string, typed: 
   };
 }
 
-/** Draws every scene and step with the retained engine and again with the flat one. */
-async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boolean): Promise<FlatDrawResult> {
+/** Draws a scene and each of its changes in a root of its own. */
+interface Painter {
+  readonly backend: Backend;
+  draw(scene: Scene, font: Font<RasterFormatMetadata>, glyphInfo: boolean, name: string): Promise<Uint8Array[]>;
+  dispose(): void;
+}
+
+async function threePainter(forceWebGL: boolean): Promise<Painter> {
   // Imported late, so that the module's exports are captured first.
   const { createBenchmarkThreeRoot, disposeBenchmarkThreeRoot } = await import('./three-root');
-  const engine = await backing;
   const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!;
   const renderer = new THREE.WebGPURenderer({
     canvas,
@@ -142,35 +161,139 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
   renderer.setRenderTarget(target);
   const camera = new THREE.OrthographicCamera(-WIDTH / 2, WIDTH / 2, HEIGHT / 2, -HEIGHT / 2, 0.1, 10);
   camera.position.set(0.31, 0.17, 1);
+  return {
+    backend: renderer.backend instanceof THREE.WebGLBackend ? 'webgl2' : 'webgpu',
+    async draw(scene, font, glyphInfo, name) {
+      const root = createBenchmarkThreeRoot(name, { glyphInfo });
+      try {
+        const world = new THREE.Scene();
+        const text = root.createText({
+          font,
+          text: scene.text,
+          style: { fontSize: SIZE, color: '#ffffff' },
+          constraints: { width: { mode: 'exact', size: 480 } },
+          ...(glyphInfo ? { material: paintedByInfo } : {}),
+        });
+        text.position.set(-240, 150, 0);
+        world.add(text);
+        const frames: Uint8Array[] = [];
+        for (const change of [{}, ...scene.changes]) {
+          Object.assign(text, change);
+          await renderer.renderAsync(world, camera);
+          frames.push((await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT)) as Uint8Array);
+        }
+        return frames;
+      } finally {
+        disposeBenchmarkThreeRoot(root);
+      }
+    },
+    dispose() {
+      target.dispose();
+      renderer.dispose();
+    },
+  };
+}
 
+async function typeGpuPainter(): Promise<Painter> {
+  const { createFontStack, glyph } = await import('@pmndrs/glyph');
+  const { defineTypeGpuConfig } = await import('@pmndrs/glyph/typegpu');
+  await glyph.init();
+  const adapter = await navigator.gpu.requestAdapter();
+  if (adapter === null) throw new Error('the flat draw proof needs a WebGPU adapter');
+  const device = await adapter.requestDevice();
+  const invalid: string[] = [];
+  device.addEventListener('uncapturederror', ({ error }) => invalid.push(error.message));
+  const format = 'rgba8unorm';
+  const root = tgpu.initFromDevice({ device });
+  const plain = glyph.handle('flat-draw:typegpu', defineTypeGpuConfig({ root, format }));
+  const painted = glyph.handle(
+    'flat-draw:typegpu:info',
+    defineTypeGpuConfig({
+      root,
+      format,
+      glyphInfo: true,
+      transformColor: (color, _position, glyphIndex, glyphOrigin) => {
+        'use gpu';
+        const index = d.f32((glyphIndex % 255) + 1) / 255;
+        return d.vec4f(index, glyphOrigin.x / WIDTH, glyphOrigin.y / HEIGHT, color.a);
+      },
+    }),
+  );
+  const target = device.createTexture({
+    size: [WIDTH, HEIGHT],
+    format,
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  });
+  // 512 four-byte pixels make a row that WebGPU can copy without padding.
+  const readback = device.createBuffer({
+    size: WIDTH * HEIGHT * 4,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  return {
+    backend: 'typegpu',
+    async draw(scene, font, glyphInfo, name) {
+      const drawn = (glyphInfo ? painted : plain)(name);
+      const text = drawn.createText({
+        font: createFontStack(font as Font<typeof bitmap | typeof msdf | typeof slug>),
+        text: scene.text,
+        style: { fontSize: SIZE, color: '#ffffff' },
+        constraints: { width: { mode: 'exact', size: 480 } },
+        position: TYPEGPU_POSITION,
+      });
+      try {
+        const frames: Uint8Array[] = [];
+        for (const change of [{}, ...scene.changes]) {
+          text.update(change);
+          glyph.shape();
+          const encoder = device.createCommandEncoder();
+          const pass = encoder.beginRenderPass({
+            colorAttachments: [
+              { view: target.createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' },
+            ],
+          });
+          drawn.draw(pass, { width: WIDTH, height: HEIGHT });
+          pass.end();
+          encoder.copyTextureToBuffer({ texture: target }, { buffer: readback, bytesPerRow: WIDTH * 4 }, [
+            WIDTH,
+            HEIGHT,
+          ]);
+          device.queue.submit([encoder.finish()]);
+          await readback.mapAsync(GPUMapMode.READ);
+          frames.push(new Uint8Array(readback.getMappedRange()).slice());
+          readback.unmap();
+          if (invalid.length !== 0) throw new Error(`TypeGPU drew an invalid frame: ${invalid.join(' | ')}`);
+        }
+        return frames;
+      } finally {
+        text.dispose();
+        drawn.dispose();
+      }
+    },
+    dispose() {
+      plain.dispose();
+      painted.dispose();
+      target.destroy();
+      readback.destroy();
+      device.destroy();
+    },
+  };
+}
+
+/** Draws every scene and step with the retained engine and again with the flat one. */
+async function prove(technique: BenchmarkFontAsset['technique'], backend: Backend): Promise<FlatDrawResult> {
+  const painter = await (backend === 'typegpu' ? typeGpuPainter() : threePainter(backend === 'webgl2'));
   const draw = async (
     scene: Scene,
     font: Font<RasterFormatMetadata>,
     glyphInfo: boolean,
     flat: boolean,
   ): Promise<Uint8Array[]> => {
+    // Loading a font is what makes the engine.
+    const engine = await backing;
     engine.pmndrs_glyph_flat_stand_in(flat ? 1 : 0);
-    const root = createBenchmarkThreeRoot(`flat-draw-${scene.name}-${String(flat)}`, { glyphInfo });
     try {
-      const world = new THREE.Scene();
-      const text = root.createText({
-        font,
-        text: scene.text,
-        style: { fontSize: SIZE, color: '#ffffff' },
-        constraints: { width: { mode: 'exact', size: 480 } },
-        ...(glyphInfo ? { material: paintedByInfo } : {}),
-      });
-      text.position.set(-240, 150, 0);
-      world.add(text);
-      const frames: Uint8Array[] = [];
-      for (const change of [{}, ...scene.changes]) {
-        Object.assign(text, change);
-        await renderer.renderAsync(world, camera);
-        frames.push((await renderer.readRenderTargetPixelsAsync(target, 0, 0, WIDTH, HEIGHT)) as Uint8Array);
-      }
-      return frames;
+      return await painter.draw(scene, font, glyphInfo, `flat-draw-${scene.name}-${String(flat)}`);
     } finally {
-      disposeBenchmarkThreeRoot(root);
       engine.pmndrs_glyph_flat_stand_in(0);
     }
   };
@@ -189,7 +312,7 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
           : { technique, fixture: scene.font, delivery: 'baked' },
       );
       for (const glyphInfo of [false, true]) {
-        const place = `/${technique}/${String(forceWebGL)}/${scene.name}/${String(glyphInfo)}`;
+        const place = `/${technique}/${backend}/${scene.name}/${String(glyphInfo)}`;
         const retained = reference === 'load' ? await keptFrames(place) : await draw(scene, loaded, glyphInfo, false);
         if (reference === 'save') {
           await keepFrames(place, retained);
@@ -213,13 +336,12 @@ async function prove(technique: BenchmarkFontAsset['technique'], forceWebGL: boo
       }
     }
     return {
-      backend: renderer.backend instanceof THREE.WebGLBackend ? 'webgl2' : 'webgpu',
+      backend: painter.backend,
       steps,
-      published: engine.pmndrs_glyph_flat_stand_in_count(),
+      published: (await backing).pmndrs_glyph_flat_stand_in_count(),
     };
   } finally {
-    target.dispose();
-    renderer.dispose();
+    painter.dispose();
   }
 }
 
