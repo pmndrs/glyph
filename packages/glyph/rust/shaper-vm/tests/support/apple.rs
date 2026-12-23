@@ -224,7 +224,7 @@ impl Maker<'_> {
     }
 
     fn rewriting(&mut self) -> (u32, Bytes) {
-        let kind = *self.rng.pick(&[0, 1, 2, 4, 5]);
+        let kind = super::number("MORX", *self.rng.pick(&[0u64, 1, 2, 4, 5])) as u32;
         let body = match kind {
             0 => self.extended(
                 &mut |m, state| {
@@ -338,7 +338,7 @@ impl Maker<'_> {
         [2, 0].map(|word| out.u16(word));
         out.u32(1);
         let mut subtables = Bytes::default();
-        let count = 1 + self.rng.below(4) as u32;
+        let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
         for i in 0..count {
             let (kind, body) = self.rewriting();
             let mut body = body;
@@ -383,7 +383,7 @@ impl Maker<'_> {
     }
 
     fn placing(&mut self, crosses: bool) -> (u32, Bytes) {
-        let kind = *self.rng.pick(&[0, 1, 1, 2, 4, 4, 4, 6]);
+        let kind = super::number("KERX", *self.rng.pick(&[0u64, 1, 1, 2, 4, 4, 4, 6])) as u32;
         let body = match kind {
             0 => {
                 let pairs = self.ordered_pairs();
@@ -423,7 +423,7 @@ impl Maker<'_> {
                             if acts { m.rng.below(count) as u16 } else { END },
                         ]
                     },
-                    12,
+                    0,
                     &[values],
                     &[],
                 )
@@ -464,12 +464,12 @@ impl Maker<'_> {
                             if acts { m.rng.below(count) as u16 } else { END },
                         ]
                     },
-                    12,
+                    0,
                     &[],
                     &[0],
                 );
                 out.align();
-                let word = how << 30 | (out.len() + 12);
+                let word = how << 30 | out.len();
                 out.0[16..20].copy_from_slice(&word.to_be_bytes());
                 out.0.extend(data.0);
                 out
@@ -516,7 +516,7 @@ impl Maker<'_> {
     pub fn kerx(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
         [2, 0].map(|word| out.u16(word));
-        let count = 1 + self.rng.below(4) as u32;
+        let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
         out.u32(count);
         for _ in 0..count {
             let crosses = self.rng.chance(35);
@@ -557,7 +557,7 @@ impl Maker<'_> {
     /// The older table, in the layout of Apple's.
     pub fn kern(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
-        let count = 1 + self.rng.below(4) as u32;
+        let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
         [0x10000, count].map(|word| out.u32(word));
         for _ in 0..count {
             let crosses = self.rng.chance(35);
@@ -580,7 +580,7 @@ impl Maker<'_> {
     fn old_placing(&mut self, crosses: bool) -> (u16, Bytes) {
         let (first, last) = (self.glyphs[0], *self.glyphs.last().unwrap());
         let span = last - first + 1;
-        let kind = *self.rng.pick(&[0, 1, 1, 1, 2, 3]);
+        let kind = super::number("KERN", *self.rng.pick(&[0u64, 1, 1, 1, 2, 3])) as u16;
         let mut out = Bytes::default();
         match kind {
             0 => {
@@ -669,16 +669,16 @@ impl Maker<'_> {
 
     pub fn tables(&mut self) -> Tables {
         let mut all = Vec::new();
-        if self.rng.chance(70) {
+        if super::number("MADE", 1 + self.rng.below(3) as u64) & 1 != 0 {
             all.push((*b"morx", self.morx()));
             all.push((*b"feat", self.feat()));
         }
-        if self.rng.chance(60) {
+        if super::number("MADE", 2 << self.rng.below(2) as u64) & 2 != 0 {
             all.push((*b"kerx", self.kerx()));
             if self.rng.chance(85) {
                 all.push((*b"ankr", self.ankr()));
             }
-        } else {
+        } else if super::number("MADE", 4) & 4 != 0 {
             all.push((*b"kern", self.kern()));
         }
         all

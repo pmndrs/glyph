@@ -131,6 +131,7 @@ pub fn harfbuzz(path: &str, r: &Request) -> Option<Shaped> {
         }
     });
     Some(Shaped {
+        skipped: None,
         glyphs: glyphs.collect(),
         kern_flagged: None,
     })

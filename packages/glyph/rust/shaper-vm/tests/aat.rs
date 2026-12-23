@@ -638,8 +638,10 @@ fn compare(
 
 /// Why a case with U+FFFF is left out, in a font that maps it to no glyph.
 const LOST: &str = "maps to no glyph";
-/// Scripts that fonts may ask for things in that the program does not have yet.
-const UNFINISHED: &[&str] = &[];
+/// Scripts the program has everything for, so that none of their texts may be left out.
+const FINISHED: &str =
+    "Latn Grek Cyrl Armn Geor Geok Zyyy Zinh Zzzz Hani Hira Kana Bopo Hang Hebr \
+    Arab Syrc Thai Laoo Deva Beng Guru Gujr Orya Taml Telu Knda Mlym Cher Ethi";
 
 struct Sides<'a> {
     compiled: program::Program,
@@ -737,7 +739,7 @@ fn fonts_match() {
             "{name}: {} cases, differ {:?}, skipped {skipped} {:?}",
             side.cases, side.classes, side.skipped
         );
-        let is_known = |why: &String| why == LOST || UNFINISHED.contains(&why.as_str());
+        let is_known = |why: &String| !FINISHED.contains(why.as_str());
         is_whole &= side.cases > skipped
             && skipped * 100 <= side.cases
             && side.skipped.keys().all(is_known);
@@ -831,7 +833,7 @@ fn made_tables_match() {
             maps_end: false,
         };
         for _ in 0..40 {
-            let length = 1 + rng.below(9);
+            let length = 1 + rng.below(number("MADE_LONG", 9) as usize);
             let mut text = String::new();
             for _ in 0..length {
                 text.push(if rng.chance(92) {

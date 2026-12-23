@@ -110,7 +110,10 @@ fn places_glyphs_like_harfbuzz() {
             .map(|name| repository(&format!("benches/fixtures/fonts/{name}")))
             .collect(),
     };
-    let (seed, cases) = (number("GLYPH_VM_SEED", 1), number("GLYPH_VM_CASES", 100) as usize);
+    let (seed, cases) = (
+        number("GLYPH_VM_SEED", 1),
+        number("GLYPH_VM_CASES", 100) as usize,
+    );
     let (next, total) = (AtomicUsize::new(0), Mutex::new([0; 5]));
     let work = || {
         while let Some(face) = faces.get(next.fetch_add(1, Ordering::Relaxed)) {

@@ -16,7 +16,7 @@ use read_fonts::tables::feat::FeatureName;
 use read_fonts::tables::trak::TrackData;
 use read_fonts::tables::{kerx, morx};
 use read_fonts::types::{BigEndian, FixedSize, GlyphId, Tag};
-use read_fonts::{FontData, FontRef, TableProvider};
+use read_fonts::{FontData, FontReadWithArgs, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
@@ -324,8 +324,33 @@ fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
 
 /// What a lookup says of every glyph.
 fn values(lookup: &LookupU16) -> Map {
-    let all = (0..=DELETED).filter_map(|glyph| Some((glyph, lookup.value(glyph).ok()?)));
+    let all = (0..=DELETED).filter_map(|glyph| Some((glyph, value(lookup, glyph)?)));
     all.collect()
+}
+
+/// What a lookup says of a glyph: nothing where its values can have any width, which HarfBuzz
+/// reads only for some distances. It does count the glyphs of such a lookup as listed.
+fn value(lookup: &LookupU16, glyph: u16) -> Option<u16> {
+    let ends_list = |words: &[u16]| words.iter().all(|word| *word == DELETED);
+    // The number of the deleted glyph also ends lists, and then has no value.
+    let is_end = glyph == DELETED
+        && match &lookup.lookup {
+            Lookup::Format2(l) => {
+                let last = l.segments::<u16>().ok().and_then(|all| all.last());
+                last.is_some_and(|s| ends_list(&[s.first_glyph.get(), s.last_glyph.get()]))
+            }
+            Lookup::Format4(l) => {
+                let last = l.segments().last();
+                last.is_some_and(|s| ends_list(&[s.first_glyph(), s.last_glyph()]))
+            }
+            Lookup::Format6(l) => {
+                let last = l.entries::<u16>().ok().and_then(|all| all.last());
+                last.is_some_and(|entry| ends_list(&[entry.glyph.get()]))
+            }
+            _ => false,
+        };
+    let is_known = !matches!(lookup.lookup, Lookup::Format10(_));
+    (is_known && !is_end).then(|| lookup.value(glyph).ok())?
 }
 
 fn numbers<K: Eq + Hash + Clone>(keys: impl Iterator<Item = K>) -> (Vec<usize>, Vec<K>) {
@@ -362,6 +387,9 @@ where
     let mut starts = listed::<u16>(&table.class_table.lookup, glyphs, begins);
     if begins(GONE) {
         starts.insert(DELETED);
+    }
+    for glyph in &starts {
+        class_of.entry(*glyph).or_insert(OUTSIDE);
     }
     let completes = completers::<T, L>(table, glyphs);
     // A glyph can have the class of the end, whose actions then differ.
@@ -817,11 +845,15 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
         return Ok(Vec::new());
     };
     let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
+    let bytes = font.table_data(Tag::new(b"morx")).unwrap_or_default();
     let mut chains = Vec::new();
+    let mut end = 8;
     for chain in table.chains().iter() {
         let Ok(chain) = chain else {
             continue;
         };
+        let mut start = end + 16 + chain.features().len() * 12;
+        end += chain.chain_length() as usize;
         let switches = chain.features().iter().map(|f| Switch {
             kind: f.feature_type(),
             setting: f.feature_settings(),
@@ -833,7 +865,11 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
             let Ok(subtable) = subtable else {
                 continue;
             };
-            let Ok(kind) = subtable.kind() else {
+            // Fonts read past the ends of their subtables, up to that of the table.
+            let data = bytes.split_off(start + 12).unwrap_or_default();
+            start += subtable.length() as usize;
+            let kind = morx::SubtableKind::read_with_args(data, &subtable.coverage());
+            let Ok(kind) = kind else {
                 continue;
             };
             let (rewrite, starts) = rewrite(&kind, glyphs)?;
@@ -985,20 +1021,37 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
     };
     let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
     let ankr = font.ankr().ok();
+    let bytes = font.table_data(Tag::new(b"kerx")).unwrap_or_default();
+    let (mut start, mut left) = (8, table.n_tables());
     let mut all = Vec::new();
     for subtable in table.subtables().iter() {
         let Ok(subtable) = subtable else {
             continue;
         };
-        if subtable.is_variable() {
-            continue;
-        }
-        let kind = subtable.kind();
-        let kerning = match &kind {
+        let size = subtable.length() as usize;
+        // Only the last one may read past its end, up to that of the table.
+        left -= 1;
+        let whole = bytes.split_off(start).unwrap_or_default();
+        let whole = if left == 0 {
+            whole
+        } else {
+            whole.slice(..size).unwrap_or_default()
+        };
+        start += size;
+        let tuples = subtable.tuple_count();
+        let data = whole.split_off(12).unwrap_or_default();
+        let kind = kerx::SubtableKind::read_with_args(data, &(subtable.coverage(), tuples));
+        let mut kerning = match &kind {
             // An unreadable subtable lists no glyphs, so it is never reached.
             Err(_) => continue,
-            Ok(kind) => kerning(kind, subtable.tuple_count(), ankr.as_ref(), glyphs)?,
+            Ok(kind) => kerning(kind, whole, tuples, ankr.as_ref(), glyphs)?,
         };
+        // Pairs are for text read forward; a list for the other way is there and does nothing.
+        if let Kerning::Pairs(pairs) = &mut kerning {
+            if subtable.process_direction() {
+                pairs.cells.iter_mut().flatten().for_each(|cell| *cell = 0);
+            }
+        }
         let starts = match &kerning {
             Kerning::Pairs(pairs) => pairs.rows.keys().copied().collect(),
             Kerning::Machine(machine) => starts_of(machine),
@@ -1016,12 +1069,23 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
 
 fn kerning(
     kind: &kerx::SubtableKind,
+    whole: FontData,
     tuples: u32,
     ankr: Option<&Ankr>,
     glyphs: u32,
 ) -> Result<Kerning> {
     use kerx::SubtableKind::*;
     let of = GlyphId::new;
+    // With tuples a distance says where in the subtable its own are, of which the first is that of
+    // the font as it is.
+    let settled = |value: i32| {
+        let is_there = |at: &usize| at.checked_add(tuples as usize * 2) <= Some(whole.len());
+        match usize::try_from(value).ok().filter(is_there) {
+            _ if tuples == 0 => value,
+            Some(at) => whole.read_at::<i16>(at).unwrap_or(0) as i32,
+            None => 0,
+        }
+    };
     Ok(match kind {
         Format0(table) => {
             let side =
@@ -1036,7 +1100,8 @@ fn kerning(
             );
             for pair in table.pairs() {
                 let (left, right) = (pair.left(), pair.right());
-                let value = table.kerning(left.into(), right.into()).unwrap_or(0);
+                let value = table.kerning(left.into(), right.into());
+                let value = settled(value.unwrap_or(0));
                 let row = pairs.rows[&left.to_u16()] as usize;
                 pairs.cells[row][pairs.columns[&right.to_u16()] as usize] = value;
             }
@@ -1044,8 +1109,8 @@ fn kerning(
         }
         Format2(table) => {
             let [rows, columns] = [&table.left_offset_table, &table.right_offset_table];
-            let row = |glyph: u16| rows.value(glyph).unwrap_or(0) as u32;
-            let column = |glyph: u16| columns.value(glyph).unwrap_or(0) as u32;
+            let row = |glyph: u16| value(rows, glyph).unwrap_or(0) as u32;
+            let column = |glyph: u16| value(columns, glyph).unwrap_or(0) as u32;
             Kerning::Pairs(pairs(
                 all_listed::<u16>(&rows.lookup, glyphs),
                 all_listed::<u16>(&columns.lookup, glyphs),
@@ -1054,7 +1119,7 @@ fn kerning(
                 // that for its number.
                 &|a, b| {
                     let at = (row(a) + column(b)) as usize / 2;
-                    Some(table.array.get(at)?.get() as i32)
+                    Some(settled(table.array.get(at)?.get() as i32))
                 },
             ))
         }
