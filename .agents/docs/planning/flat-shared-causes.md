@@ -117,6 +117,14 @@ check, on both shapers.
 ## Open
 
 - A and B need proof that the VM equals HarfBuzz at cluster level 1, joins and splices included, over the checks agent's fonts.
-- The experiment with A and B (three fault tests and all references) is still building. References may change where character
-  wrap now breaks; each such change will be listed.
+- The trial of A and B has run, without the shaper fix of F. Letter before joiner and emoji: 4 of 4. Caret: 8 of 9, the rest is
+  C. Character wrap: 2 of 3, the rest is D (`कहिन्दीक`: HarfBuzz calls the place before `हि` unsafe). Two of 940 random edit runs
+  differ from a fresh layout; one by a dotted circle, the other probably too. Repeat with F.
+- Of its 194 changed references, 138 only carry other text positions, flags or ids; 34 change break safety inside the engine; 11
+  move positions by at most 0.00025 px; 3 only change the old engine's storage. Eight change what a reader or a caller sees: six
+  with flags in a row (each flag is its own cluster), one missing glyph that becomes a letter, one Bengali paragraph with 161
+  lines instead of 167. List: `/Volumes/Depot/Developer/glyph-scratch/flat/ab/level1-references.md`.
+- The old engine folds the flag in a third place, `inline_leaf.rs:433`, which the trial missed. That probably explains (not yet tried) the 3 storage cases
+  and 3 Thai ones.
+- To decide: at level 1 the text position a published glyph carries can lie inside a grapheme, for example at a vowel sign.
 - No timing yet for any of this: it waits for the labs benches.
