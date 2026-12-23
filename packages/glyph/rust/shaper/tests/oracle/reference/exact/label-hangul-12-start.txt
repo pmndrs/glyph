@@ -1,37 +1,47 @@
 # glyph layout oracle reference v1
 case label-hangul-12-start
 step cold
-stage owner value 1 07e27e8ffd8af189
+stage owner value 1 c7f92b4235467a6a
 stage text value 1 c14e428fdd715711
 stage text identity 1 757d47e9af3f50f6
 stage unicode value 6 3860be95db0c34cc
 stage bidi value 8 17c4b6e8c8406dfa
 stage style value 26 f926eb4599fd65a6
 stage shaping_run value 5 9cae4526833a7b94
-stage inline value 81 34cd6af76d5391e9
-stage inline identity 5 d595136897e85aa1
-stage inline repr 20 44ef5aa2e49695a0
-stage public value 13 9c0df96eeb02ca29
+stage shape value 14 b8d6796dd4dc52cc
+stage cluster value 29 feb475432bdfb182
+stage cluster identity 4 18b3ef52045b01f2
+stage cluster repr 8 85e5d123cfe00a3a
+stage cluster cache 3 44e62dbf31c9577d
+stage run_local repr 16 01a056cd1b70f265
+stage flow value 35 b01c1dc0832cb1b8
+stage positioned identity 3 2d552b271f206424
+stage positioned value 13 6f89ffe2024a771d
+stage positioned repr 16 fa8d13ae361e9088
+stage public value 13 d1302444ecfd422e
 stage public identity 1 9516520da7dd0005
 stage view identity 4 9ff97a10525f924e
-stage view value 40 dcabcbfb7659cd12
-stage wire wire 1 cd40eaddad7eb5e4
+stage view value 40 fbf3b725392b7843
+stage wire wire 1 4831c375e43f8332
 stage gather identity 7 aa9769cffa83e921
-stage gather value 36 1a00d03c5966813c
-stage gpu identity 2 39561195e857f4a0
-stage gpu value 3 ce0262c36be7d930
+stage gather value 36 fc96a468985f3432
+stage gpu identity 2 4420a5476630ba41
+stage gpu value 3 c5fcf6b1613f2eb1
 step 01 insert Word (2 units) at 2
-class value 220 de098e557e338da7
-class identity 20 e914b0474ddf0657
-class repr 20 fbbffa958cbd7874
-class wire 1 563aa42ca8fed19d
+class value 230 b2f66b00b4f548d2
+class identity 22 33b2b743f205a8ef
+class repr 40 628c7c6f3241af43
+class cache 3 39b2bf927059bfcb
+class wire 1 1c98da20d50fa110
 step 02 width 227 + replace 5 at 0
-class value 220 31c23569c17761dc
-class identity 20 0f2384ba0dc21d4e
-class repr 20 d72d605eca09a0d8
-class wire 1 35069528ab3a003f
+class value 230 ef180269e6072798
+class identity 22 f484c171bc76e67e
+class repr 40 458377efd97ee51f
+class cache 3 44e62dbf31c9577d
+class wire 1 02ae65e17715ed8d
 step 03 width 227.01563
-class value 220 647103f919d0da24
-class identity 20 0f2384ba0dc21d4e
-class repr 20 d72d605eca09a0d8
-class wire 1 68f363db5b9d9585
+class value 230 9c896bdcd06ad084
+class identity 22 f484c171bc76e67e
+class repr 40 458377efd97ee51f
+class cache 3 44e62dbf31c9577d
+class wire 1 83184718e635a84a

@@ -8,36 +8,40 @@ stage unicode value 6 b6ac218e2d16be0d
 stage bidi value 8 b939aa84943e016b
 stage style value 26 c6d0f53c9f25597b
 stage shaping_run value 5 e8f681f5ee0df194
-stage shape value 14 135eb11f96751c11
-stage cluster value 29 76c4024b7648922f
+stage shape value 14 586e5bc6c29611a5
+stage cluster value 29 c6006d8c14c8f982
 stage cluster identity 4 4ed27cab3bd8e9e2
-stage cluster repr 11 032e725464195486
-stage run_local repr 16 6bccd2d6d7d7605c
-stage flow value 35 8d94f24602a69b39
+stage cluster repr 11 3c99b9fd041d0359
+stage cluster cache 3 a09a70d46e724943
+stage run_local repr 16 71eb57bf756ee783
+stage flow value 35 96ec958dbc539a60
 stage positioned identity 3 14fc4b639a28189e
-stage positioned value 13 50acb2aab1d3a728
-stage positioned repr 16 92598ef814bac8e4
-stage public value 13 50f566398fbedba5
+stage positioned value 13 201d1ff411711a38
+stage positioned repr 16 208a18e9771979fe
+stage public value 13 88f87e290eafe50c
 stage public identity 1 eb3dfc6bf37f9400
 stage view identity 4 3d886ea4fd5d68c5
-stage view value 40 173ab431f8d9562b
-stage wire wire 1 fc35492b65694f42
+stage view value 40 04225827713d8fd5
+stage wire wire 1 d5ef29c0fbc0895a
 stage gather identity 7 a1e7363acbba5ad1
-stage gather value 36 e86bdbe9b11f5b47
-stage gpu identity 2 c2bc3f4cfd9cf630
-stage gpu value 3 ffc9d8a30dbfc849
+stage gather value 36 f4e8ea6608cdc7cd
+stage gpu identity 2 b2c4c000750b1867
+stage gpu value 3 c2fdf4b2a3b9f99e
 step 01 width 267
-class value 230 45cb5f7a406ac02c
-class identity 22 398fe89d40d6c0cd
-class repr 43 8f9e08875db5aadf
-class wire 1 17bea9f0d8592547
+class value 230 b232437c5f926524
+class identity 22 7cf863df8887bea6
+class repr 43 e1d191c4df19446f
+class cache 5 446a31c1964067f2
+class wire 1 10b7231d51d23442
 step 02 replace 5 at 32 + delete 2 at 38
-class value 230 df08df7cc2662f97
-class identity 22 1a8c3dbc64e88788
-class repr 40 4432fa661ae0db02
-class wire 1 2d2f462efe74c5e4
+class value 230 e3094933f617b1b0
+class identity 22 c612ab8d70c6433c
+class repr 40 c57320602c9df5ec
+class cache 5 c7f4397b590b4860
+class wire 1 3e58edee428898fb
 step 03 insert Foreign (6 units) at 35 + align 2 + add span 39..42 + delete 2 at 42
-class value 230 2965c3fd8b5adea3
-class identity 22 3a8971f6c6c41110
-class repr 43 5f875ecc44c2cec9
-class wire 1 c174ad63b9bdfd51
+class value 230 a37eaf09447c6b44
+class identity 22 c97cd2fab878aafa
+class repr 43 684f6bff7cda4ebc
+class cache 3 41953b21885a1f44
+class wire 1 f9cd7894a59d37b5
