@@ -26,6 +26,11 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a move passed over the caret stop beside a character no font draws, such as a joiner or a direction mark',
   },
+  'joined-caret': {
+    renderers: EVERY,
+    avoids:
+      'a move passed over a caret stop beside a mark without a letter, which the shaper had joined to its neighbour',
+  },
   'last-text-kept': {
     renderers: ['three'],
     loop: 'render',
@@ -43,10 +48,18 @@ export const KNOWN_FAULTS = {
 } as const satisfies Record<string, Known>;
 export type KnownFault = keyof typeof KNOWN_FAULTS;
 
-export const knownFaultsOf = (renderer: RendererName, backend: Backend, loop: 'shape' | 'render'): KnownFault[] =>
+export const knownFaultsOf = (
+  renderer: RendererName,
+  backend: Backend,
+  loop: 'shape' | 'render',
+  only?: readonly string[],
+): KnownFault[] =>
   (Object.keys(KNOWN_FAULTS) as KnownFault[]).filter((name) => {
     const fault: Known = KNOWN_FAULTS[name];
     return (
-      fault.renderers.includes(renderer) && (fault.backend ?? backend) === backend && (fault.loop ?? loop) === loop
+      (only === undefined || only.includes(name)) &&
+      fault.renderers.includes(renderer) &&
+      (fault.backend ?? backend) === backend &&
+      (fault.loop ?? loop) === loop
     );
   });

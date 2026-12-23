@@ -1,0 +1,564 @@
+/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --strict also fails on the known fault of character wrapping.", "writes": "none" } */
+// The browser suite compares an edited text with a fresh one from the same engine, so it cannot see a text that is wrong
+// from the start. This does: it lays texts out through the public API and asks HarfBuzz for the glyphs of every line.
+//
+// What is independent of the engine: the split into scripts, the glyphs, their advances and offsets, the order of the
+// runs, and the place of every glyph on its line. What is taken from the engine: which text a line holds, and the bidi
+// level and the font of each character.
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { gunzipSync } from 'node:zlib';
+
+import { bitmap, createFontStack, glyph, glyphFlags } from '@pmndrs/glyph';
+import { ThreeConfig } from '@pmndrs/glyph/three';
+
+const { values: options } = parseArgs({
+  args: process.argv.slice(2).filter((argument) => argument !== '--'),
+  options: {
+    bengali: { type: 'string' },
+    strict: { type: 'boolean', default: false },
+    seed: { type: 'string', default: '1' },
+    texts: { type: 'string', default: '400' },
+    widths: { type: 'string', default: '12' },
+    only: { type: 'string' },
+    show: { type: 'string', default: '3' },
+    // One text, instead of the generated ones.
+    text: { type: 'string' },
+    font: { type: 'string' },
+    width: { type: 'string' },
+    direction: { type: 'string', default: 'ltr' },
+    wrap: { type: 'string', default: 'word' },
+    language: { type: 'string' },
+  },
+});
+
+/** Without `--strict`, faults of character-wrap.test.mjs are counted, and do not fail the check. */
+const strict = options.strict;
+let knownGroups = 0;
+/** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
+const PLACE_ROUNDING = 0.02;
+/** How far a glyph may stand out of the column, for the same reason. */
+const COLUMN_ROUNDING = 0.05;
+const SIZE = 16;
+
+type FaceName = keyof typeof SOURCES;
+const SOURCES = {
+  inter: 'inter-v4.1/Inter-Regular.ttf',
+  'source-serif-4': 'source-serif-4.005/SourceSerif4-Regular.ttf',
+  'dancing-script': 'dancing-script-3.000/DancingScript-Regular.otf',
+  'dot-gothic-16': 'dot-gothic-16/DotGothic16-Regular.ttf',
+  amiri: 'amiri-1.002/Amiri-Regular.ttf',
+  'noto-sans-devanagari': 'noto-sans-devanagari/NotoSansDevanagari.ttf',
+  'noto-sans-cjk-showcase': 'noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
+  'noto-sans-bengali': '',
+} as const;
+
+const WORDS = {
+  latin: [
+    'AVATAR',
+    'To',
+    'office',
+    'fjord',
+    'Straße',
+    'résumé',
+    'e\u0301te\u0301',
+    'Việt',
+    'a',
+    'b',
+    'x²',
+    '“Quote”',
+    'well-known',
+    '(12.5%)',
+    'Ty.',
+  ],
+  greek: ['Ελλάδα', 'ΑΥΤΟ', 'ἀρχή', 'λόγος', 'Τ'],
+  cyrillic: ['Привет', 'ГУТА', 'ёлка', 'объём', 'Й'],
+  arabic: ['السلام', 'لا', 'مُحَمَّد', 'إله', 'العربية', 'بب', 'و', 'كتاب،', '١٢٣', 'لله', 'مـد'],
+  devanagari: ['नमस्ते', 'हिन्दी', 'क्षत्रिय', 'स्तर', 'विद्या', 'र्कि', 'श्री', 'क', 'कि।', 'क्\u200dष', '१२३'],
+  bengali: ['স্তবক', 'ক্ষেত্র', 'গ্রহণ', 'দ্বারা', 'বাংলা', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি।', 'অক্ষর', '১২৩'],
+  japanese: ['日本語の', 'テキスト、', '段落。', '「改行」', 'は', 'ガ', '空白なし'],
+} as const;
+type Script = keyof typeof WORDS;
+
+/** What each font is asked to shape: every script it has. The stack holds all of them, for mixed texts. */
+const FONTS: Readonly<Record<FaceName, readonly Script[]>> = {
+  inter: ['latin', 'greek', 'cyrillic'],
+  'source-serif-4': ['latin', 'greek', 'cyrillic'],
+  'dancing-script': ['latin'],
+  'dot-gothic-16': ['latin', 'greek', 'cyrillic', 'japanese'],
+  amiri: ['arabic', 'latin'],
+  'noto-sans-devanagari': ['devanagari'],
+  'noto-sans-cjk-showcase': ['japanese'],
+  'noto-sans-bengali': ['bengali'],
+};
+const LANGUAGES: Partial<Record<Script, readonly string[]>> = {
+  arabic: ['ar', 'ur'],
+  devanagari: ['hi', 'mr'],
+  bengali: ['bn'],
+  japanese: ['ja'],
+  latin: ['en', 'tr'],
+  cyrillic: ['ru', 'sr'],
+};
+
+interface Case {
+  readonly font: string;
+  readonly text: string;
+  readonly width: number;
+  readonly direction: 'ltr' | 'rtl' | 'auto';
+  readonly wrap: 'word' | 'character';
+  readonly language?: string | undefined;
+}
+interface Run {
+  readonly key: string;
+  readonly text: string;
+}
+/** A run's glyphs in the order they are drawn: id, advance and offset in font units. */
+type Shaped = readonly (readonly [id: number, advance: number, dx: number, dy: number])[];
+interface Line {
+  readonly text: string;
+  readonly runs: readonly Run[];
+  readonly ids: readonly number[];
+  readonly x: readonly number[];
+  readonly y: readonly number[];
+  readonly advances: readonly number[];
+  /** Which glyphs are spaces that hang at the end: nothing of them shows, and the engine may keep their kerning. */
+  readonly hanging: readonly boolean[];
+  readonly baseline: number;
+}
+interface Fault {
+  readonly kind: 'glyphs' | 'advances' | 'places' | 'column' | 'text';
+  readonly line: string;
+  readonly detail: string;
+}
+
+// --- The engine's side ---
+
+const fontFile = (name: FaceName): string =>
+  name === 'noto-sans-bengali'
+    ? options.bengali!
+    : new URL(`../fixtures/fonts/${SOURCES[name]}`, import.meta.url).pathname;
+const names = (Object.keys(SOURCES) as FaceName[]).filter(
+  (name) => name !== 'noto-sans-bengali' || options.bengali !== undefined,
+);
+const format = bitmap({ strikes: [16, 32] });
+async function load(name: FaceName) {
+  const directory = name === 'noto-sans-bengali' ? '../bombadil/fixtures' : '../fixtures/rendering';
+  const at = (suffix: string) =>
+    readFile(new URL(`${directory}/${name}-bitmap-16-32.font.glb${suffix}`, import.meta.url));
+  const bytes = await at('.gz').catch(() => at(''));
+  const face = glyph.fontFace(new Blob([bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes]), {
+    format,
+  });
+  await face.load();
+  return face;
+}
+await glyph.init();
+const faces = new Map(await Promise.all(names.map(async (name) => [name, await load(name)] as const)));
+const unitsPerEm = new Map<FaceName, number>();
+for (const name of names) {
+  const bytes = await readFile(fontFile(name));
+  const tables = bytes.readUInt16BE(4);
+  for (let at = 12; at < 12 + tables * 16; at += 16) {
+    if (bytes.toString('latin1', at, at + 4) === 'head')
+      unitsPerEm.set(name, bytes.readUInt16BE(bytes.readUInt32BE(at + 8) + 18));
+  }
+}
+const MIXED = 'every font';
+const stacks = new Map<string, ReturnType<typeof createFontStack>>();
+for (const name of [...names, MIXED]) {
+  const order = name === MIXED ? names : [name as FaceName];
+  const [first, ...rest] = order.map((entry) => faces.get(entry)!);
+  stacks.set(name, createFontStack(first!, ...rest));
+}
+const handle = glyph.handle('wrapped lines', ThreeConfig);
+/** Which font a glyph's font handle is, learned from a text that has only that font. */
+const nameOf = new Map<number, FaceName>();
+for (const name of names) {
+  const object = handle.createText({ font: stacks.get(name)!, text: ' ' });
+  const view = object.glyphs();
+  nameOf.set(view.fontHandles[view.glyphFontSlots[0]!]!, name);
+  object.dispose();
+}
+
+const SCRIPTS = ['Latn', 'Grek', 'Cyrl', 'Arab', 'Deva', 'Beng', 'Hira', 'Kana', 'Hani', 'Hang'] as const;
+const scriptOf = SCRIPTS.map(
+  (tag) => [tag, new RegExp(`\\p{sc=${tag}}`, 'u'), new RegExp(`\\p{scx=${tag}}`, 'u')] as const,
+);
+const generic = /^[\p{scx=Zyyy}\p{scx=Zinh}]$/u;
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+
+/** The script of every UTF-16 unit: UAX #24, by grapheme; common ones follow what is before them, else what is after. */
+function scriptsOf(text: string): string[] {
+  const units: string[] = [];
+  const clusters = [...graphemes.segment(text)].map(({ segment, index }) => {
+    const characters = [...segment];
+    const own = characters.map((c) => scriptOf.find(([, is]) => is.test(c))?.[0]).find((tag) => tag !== undefined);
+    const accepts = (tag: string): boolean =>
+      characters.every((c) => generic.test(c) || scriptOf.some(([other, , may]) => other === tag && may.test(c)));
+    return { index, length: segment.length, script: own, accepts };
+  });
+  for (const order of [clusters, clusters.toReversed()]) {
+    let context: string | undefined;
+    const own = order.map(({ script }) => script);
+    for (const [at, cluster] of order.entries()) {
+      if (own[at] !== undefined) context = own[at];
+      else if (context !== undefined && cluster.accepts(context)) cluster.script = context as (typeof SCRIPTS)[number];
+    }
+  }
+  for (const { index, length, script } of clusters)
+    units.fill(script ?? 'Zyyy', (units.length = index + length) - length);
+  return units;
+}
+
+const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
+
+function layout(item: Case): { readonly lines: readonly Line[]; readonly faults: Fault[] } {
+  const font = stacks.get(item.font)!;
+  const object = handle.createText({
+    font,
+    text: item.text,
+    style: {
+      fontSize: SIZE,
+      direction: item.direction,
+      ...(item.language === undefined ? {} : { language: item.language }),
+    },
+    layout: { wrap: item.wrap },
+    constraints: { width: { mode: 'exact', size: item.width } },
+  });
+  const view = object.glyphs();
+  object.dispose();
+  const scripts = scriptsOf(item.text);
+  const faults: Fault[] = [];
+  const lines: Line[] = [];
+  let covered = 0;
+  for (let row = 0; row < view.lineCount; row += 1) {
+    const [start, end] = [view.lineTextStarts[row]!, view.lineTextEnds[row]!];
+    const [from, count] = [view.lineGlyphStarts[row]!, view.lineGlyphCounts[row]!];
+    const text = item.text.slice(start, end);
+    if (/\S/u.test(item.text.slice(covered, start)) || start < covered) {
+      faults.push({
+        kind: 'text',
+        line: text,
+        detail: `the line starts at ${String(start)}, the one before ends at ${String(covered)}`,
+      });
+    }
+    covered = end;
+    const drawn = Array.from({ length: count }, (_, at) => from + at);
+    const logical = drawn.toSorted((a, b) => view.clusters[a]! - view.clusters[b]!);
+    // The level and the font of a character are those of the glyph that holds it, or of its neighbour when none does.
+    const runs: { start: number; end: number; level: number; slot: number; script: string }[] = [];
+    let at = 0;
+    for (let unit = start; unit < end; unit += 1) {
+      if (HARD_BREAK.test(item.text[unit]!) || logical.length === 0) continue;
+      while (at + 1 < logical.length && view.clusters[logical[at + 1]!]! <= unit) at += 1;
+      const [level, slot] = [view.glyphBidiLevels[logical[at]!]!, view.glyphFontSlots[logical[at]!]!];
+      const last = runs.at(-1);
+      if (last?.end === unit && last.level === level && last.slot === slot && last.script === scripts[unit])
+        last.end += 1;
+      else runs.push({ start: unit, end: unit + 1, level, slot, script: scripts[unit]! });
+    }
+    // UAX #9 L2: from the highest level to the lowest odd one, reverse every sequence at that level or above.
+    for (let level = Math.max(0, ...runs.map((run) => run.level)); level > 0; level -= 1) {
+      for (let first = 0; first < runs.length; first += 1) {
+        if (runs[first]!.level < level) continue;
+        let last = first;
+        while (last + 1 < runs.length && runs[last + 1]!.level >= level) last += 1;
+        runs.splice(first, last - first + 1, ...runs.slice(first, last + 1).toReversed());
+        first = last;
+      }
+    }
+    lines.push({
+      text,
+      runs: runs.map((run) => {
+        // Only Arabic letters look at the text around a run, and a space stops them.
+        const joins = run.script === 'Arab';
+        const before = joins ? item.text.slice(Math.max(start, run.start - 5), run.start) : '';
+        const after = joins ? item.text.slice(run.end, Math.min(end, run.end + 5)) : '';
+        return {
+          key: JSON.stringify([
+            nameOf.get(view.fontHandles[run.slot]!)!,
+            run.script,
+            run.level % 2 === 1 ? 'rtl' : 'ltr',
+            item.language ?? '',
+            /\s$/u.test(before) ? '' : before,
+            /^\s/u.test(after) ? '' : after,
+          ]),
+          text: item.text.slice(run.start, run.end),
+        };
+      }),
+      ids: drawn.map((index) => view.glyphIds[index]!),
+      x: drawn.map((index) => view.x[index]!),
+      y: drawn.map((index) => view.y[index]!),
+      advances: drawn.map((index) => view.glyphAdvances[index]!),
+      hanging: drawn.map((index) => view.clusters[index]! >= start + text.trimEnd().length),
+      baseline: view.lineBaselines[row]!,
+    });
+    // One word may be wider than the column, and where lines break between letters, letters no break may part: the
+    // engine breaks only where the shaper calls it safe. Anything else must fit.
+    const content = text.trim();
+    const unsafe = new Set(
+      logical
+        .filter((index) => (view.glyphFlags[index]! & glyphFlags.unsafeToBreak) !== 0)
+        .map((index) => view.clusters[index]!),
+    );
+    const clusters = new Set(logical.map((index) => view.clusters[index]!));
+    const lead = start + text.length - text.trimStart().length;
+    const breaks = [...graphemes.segment(content)].filter(
+      (group) => group.index > 0 && clusters.has(lead + group.index) && !unsafe.has(lead + group.index),
+    );
+    if (item.wrap === 'word' ? /\s/u.test(content) : breaks.length > 0) {
+      const outside = drawn.filter(
+        (index) =>
+          // A space that hangs is allowed outside, also where the font has none and draws a box.
+          view.clusters[index]! < start + text.trimEnd().length &&
+          view.glyphInkWidths[index]! > 0 &&
+          (view.x[index]! < -COLUMN_ROUNDING ||
+            view.x[index]! + view.glyphAdvances[index]! > item.width + COLUMN_ROUNDING),
+      );
+      if (outside.length > 0) {
+        // Known fault `wide-letter-group`: every break the line could take is before a group with more clusters than one.
+        const wide = (first: number, length: number): boolean =>
+          Array.from({ length: length - 1 }, (_, unit) => first + 1 + unit).some((unit) => clusters.has(unit));
+        const known =
+          item.wrap === 'character' &&
+          !strict &&
+          breaks.every((group) => wide(lead + group.index, group.segment.length));
+        if (known) {
+          knownGroups += 1;
+          continue;
+        }
+        const worst = outside.map(
+          (index) =>
+            `${String(view.glyphIds[index])} at ${view.x[index]!.toFixed(2)}+${view.glyphAdvances[index]!.toFixed(2)}`,
+        );
+        faults.push({ kind: 'column', line: text, detail: `outside 0..${String(item.width)}: ${worst.join(', ')}` });
+      }
+    }
+  }
+  if (/\S/u.test(item.text.slice(covered))) {
+    faults.push({ kind: 'text', line: '', detail: `no line holds the text from ${String(covered)}` });
+  }
+  return { lines, faults };
+}
+
+// --- HarfBuzz's side ---
+
+const codePoints = (text: string): string => [...text].map((c) => c.codePointAt(0)!.toString(16)).join(',');
+const shaped = new Map<string, Shaped>();
+let processes = 0;
+
+/** Shapes every run not yet known, with one process for each font, script, direction, language and context. */
+function shapeAll(runs: Iterable<Run>): void {
+  const groups = new Map<string, Set<string>>();
+  for (const { key, text } of runs) {
+    if (!shaped.has(key + text)) groups.set(key, (groups.get(key) ?? new Set()).add(text));
+  }
+  for (const [key, texts] of groups) {
+    const [name, script, direction, language, before, after] = JSON.parse(key) as [
+      FaceName,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    processes += 1;
+    const output = execFileSync(
+      'hb-shape',
+      [
+        ...[fontFile(name), '--no-glyph-names', '--no-clusters', `--direction=${direction}`, `--script=${script}`],
+        `--language=${language === '' ? 'und' : language}`,
+        ...(before === '' ? [] : [`--unicodes-before=${codePoints(before)}`]),
+        ...(after === '' ? [] : [`--unicodes-after=${codePoints(after)}`]),
+        '--text-file=-',
+      ],
+      { input: [...texts].join('\n'), encoding: 'utf8', maxBuffer: 1 << 28 },
+    );
+    const lines = output.trimEnd().split('\n');
+    if (lines.length !== texts.size)
+      throw new Error(`hb-shape answered ${String(lines.length)} of ${String(texts.size)}`);
+    for (const [at, text] of [...texts].entries()) {
+      const body = lines[at]!.slice(1, -1);
+      const glyphs =
+        body === ''
+          ? []
+          : body.split('|').map((entry) => {
+              const match = /^(\d+)(?:@(-?\d+),(-?\d+))?\+(-?\d+)$/u.exec(entry);
+              if (match === null) throw new Error(`hb-shape said ${entry}`);
+              return [Number(match[1]), Number(match[4]), Number(match[2] ?? 0), Number(match[3] ?? 0)] as const;
+            });
+      shaped.set(key + text, glyphs);
+    }
+  }
+}
+
+function compare(line: Line): Fault | undefined {
+  const expected = line.runs.flatMap(({ key, text }) => {
+    const scale = SIZE / unitsPerEm.get((JSON.parse(key) as [FaceName])[0])!;
+    return shaped
+      .get(key + text)!
+      .map(([id, advance, dx, dy]) => ({ id, advance: advance * scale, dx: dx * scale, dy: dy * scale }));
+  });
+  const ids = expected.map(({ id }) => id);
+  if (String(ids) !== String(line.ids)) {
+    return { kind: 'glyphs', line: line.text, detail: `drawn ${line.ids.join()} — HarfBuzz ${ids.join()}` };
+  }
+  // The pen starts where the first glyph that shows puts it.
+  const first = line.hanging.indexOf(false);
+  let pen = 0;
+  if (first !== -1) {
+    pen = line.x[first]! - expected[first]!.dx;
+    for (let at = 0; at < first; at += 1) pen -= line.advances[at]!;
+  }
+  for (const [at, { id, advance, dx, dy }] of expected.entries()) {
+    const what = `glyph ${String(id)} (${String(at)})`;
+    if (line.hanging[at] === true) {
+      pen += line.advances[at]!;
+      continue;
+    }
+    if (Math.abs(advance - line.advances[at]!) > PLACE_ROUNDING) {
+      const detail = `${what}: ${line.advances[at]!.toFixed(3)} — HarfBuzz ${advance.toFixed(3)}`;
+      return { kind: 'advances', line: line.text, detail };
+    }
+    const [x, y] = [pen + dx, line.baseline - dy];
+    if (Math.abs(x - line.x[at]!) > PLACE_ROUNDING || Math.abs(y - line.y[at]!) > PLACE_ROUNDING) {
+      const is = `${line.x[at]!.toFixed(3)},${line.y[at]!.toFixed(3)}`;
+      return { kind: 'places', line: line.text, detail: `${what} at ${is} — HarfBuzz ${x.toFixed(3)},${y.toFixed(3)}` };
+    }
+    pen += advance;
+  }
+  return undefined;
+}
+
+function check(cases: readonly Case[]): {
+  readonly lines: number;
+  readonly glyphs: number;
+  readonly faults: (Fault & { item: Case })[];
+} {
+  const layouts = cases.map((item) => ({ item, ...layout(item) }));
+  shapeAll(layouts.flatMap(({ lines }) => lines.flatMap(({ runs }) => runs)));
+  const faults = layouts.flatMap(({ item, lines, faults: own }) =>
+    [...own, ...lines.map(compare).filter((fault) => fault !== undefined)].map((fault) => ({ ...fault, item })),
+  );
+  const lines = layouts.flatMap((entry) => entry.lines);
+  return { lines: lines.length, glyphs: lines.reduce((sum, { ids }) => sum + ids.length, 0), faults };
+}
+
+/** Takes graphemes away while the same kind of fault stays, so that what is printed is small. */
+function reduce(fault: Fault & { item: Case }): Fault & { item: Case } {
+  let best = fault;
+  for (let size = Math.ceil(best.item.text.length / 2); size >= 1; ) {
+    const parts = [...graphemes.segment(best.item.text)].map(({ segment }) => segment);
+    let smaller: typeof best | undefined;
+    for (let at = 0; at < parts.length && smaller === undefined; at += 1) {
+      const text = [...parts.slice(0, at), ...parts.slice(at + size)].join('');
+      if (text === '' || text === best.item.text) continue;
+      smaller = check([{ ...best.item, text }]).faults.find(({ kind }) => kind === fault.kind);
+    }
+    if (smaller !== undefined) best = smaller;
+    else size = size === 1 ? 0 : Math.floor(size / 2);
+  }
+  return best;
+}
+
+// --- The texts ---
+
+let state = Number(options.seed) >>> 0;
+function random(below: number): number {
+  state = (state + 0x6d2b79f5) >>> 0;
+  let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+  mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+  return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
+}
+const pick = <Value,>(values: readonly Value[]): Value => values[random(values.length)]!;
+
+function* generate(font: string, scripts: readonly Script[]): Generator<Case> {
+  const widths = Number(options.widths);
+  for (let index = 0; index < Number(options.texts); index += 1) {
+    const words = Array.from({ length: 1 + random(6) }, () => pick(WORDS[pick(scripts)]));
+    let text = words[0]!;
+    for (const word of words.slice(1)) text += pick([' ', ' ', ' ', ' ', '  ', '\n', ' \n', '']) + word;
+    text += pick(['', '', '', ' ', '\n', ' \n']);
+    const script = pick(scripts);
+    const base = {
+      font,
+      text,
+      direction: pick(['ltr', 'rtl', 'auto'] as const),
+      wrap: pick(['word', 'word', 'character'] as const),
+      language: random(3) === 0 ? pick(LANGUAGES[script] ?? ['en']) : undefined,
+    };
+    // Widths of whole and part pixels, up to about the width of the text on one line.
+    for (let at = 0; at < widths; at += 1) yield { ...base, width: 8 + random(Math.max(1, text.length * 9 * 4)) / 4 };
+  }
+}
+
+const quote = (text: string): string =>
+  JSON.stringify(text).replaceAll(
+    /\p{Default_Ignorable_Code_Point}|\p{Script=Inherited}/gu,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+const describe = ({ item, kind, line, detail }: Fault & { item: Case }): string =>
+  `     ${kind}: ${quote(item.text)}, ${item.font}, width ${String(item.width)}, ${item.direction}, wrap ${item.wrap}${item.language === undefined ? '' : `, ${item.language}`}\n` +
+  `       line ${quote(line)}: ${detail}`;
+
+process.stdout.write(
+  `${execFileSync('hb-shape', ['--version'], { encoding: 'utf8' }).split('\n')[0]!}, seed ${options.seed}\n`,
+);
+let failed = false;
+const sets: [name: string, cases: Case[]][] =
+  options.text === undefined
+    ? [
+        ...names.map((name): [string, Case[]] => [name, [...generate(name, FONTS[name])]]),
+        [
+          MIXED,
+          [
+            ...generate(
+              MIXED,
+              (Object.keys(WORDS) as Script[]).filter((s) => s !== 'bengali' || names.includes('noto-sans-bengali')),
+            ),
+          ],
+        ],
+      ]
+    : [
+        [
+          options.font ?? MIXED,
+          [
+            {
+              font: options.font ?? MIXED,
+              text: JSON.parse(`"${options.text}"`) as string,
+              width: Number(options.width ?? 100),
+              direction: options.direction as Case['direction'],
+              wrap: options.wrap as Case['wrap'],
+              language: options.language,
+            },
+          ],
+        ],
+      ];
+for (const [name, cases] of sets) {
+  if (options.only !== undefined && !name.includes(options.only)) continue;
+  const { lines, glyphs, faults } = check(cases);
+  const kinds = Map.groupBy(faults, ({ kind }) => kind);
+  const counts = [...kinds].map(([kind, found]) => `${String(found.length)} ${kind}`).join(', ');
+  process.stdout.write(
+    `${faults.length === 0 ? 'ok  ' : 'FAIL'} ${name}: ${String(cases.length)} layouts, ${String(lines)} lines, ${String(glyphs)} glyphs; ${counts === '' ? 'no difference' : counts}\n`,
+  );
+  failed ||= faults.length > 0;
+  for (const found of kinds.values()) {
+    const reduced = new Map<string, string>();
+    for (const fault of found.toSorted((a, b) => a.item.text.length - b.item.text.length)) {
+      if (reduced.size >= Number(options.show)) break;
+      const small = options.text === undefined ? reduce(fault) : fault;
+      reduced.set(small.line, describe(small));
+    }
+    process.stdout.write(`${[...reduced.values()].join('\n')}\n`);
+  }
+}
+process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
+handle.dispose();
+if (knownGroups > 0) {
+  process.stdout.write(
+    `known fault wide-letter-group, ${String(knownGroups)} times: a letter group stood out of its column\n`,
+  );
+}
+process.exitCode = failed ? 1 : 0;

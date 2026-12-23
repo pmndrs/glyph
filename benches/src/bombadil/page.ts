@@ -460,6 +460,7 @@ function checkCarets(): void {
       const found = judgeCarets(asked, model.text, checking, {
         every: everyCaret,
         passedInvisible: known.has('invisible-caret') ? () => void avoids('invisible-caret') : undefined,
+        passedJoined: known.has('joined-caret') ? () => void avoids('joined-caret') : undefined,
       });
       if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
     } catch (error) {

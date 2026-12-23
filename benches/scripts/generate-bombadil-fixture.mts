@@ -1,6 +1,7 @@
 /* @workflow { "name": "benchmark:bombadil-fixture", "summary": "Bake the fonts only the Bombadil suite needs: a small Arabic one for MSDF and a Bengali one.", "requirements": "Built @pmndrs/glyph and HarfBuzz's hb-subset on PATH. --bengali=<ttf> bakes the Bengali font from a static Noto Sans Bengali, which is not in the repository; without it only the Arabic font is baked.", "writes": "benches/bombadil/fixtures/*.font.glb.gz" } */
 // The MSDF bake of the whole Amiri has 84 MB, more than `glyph.fontFace()` loads. The small one keeps the Arabic
-// letters, marks and digits the suite types, and through `hb-subset` every joined form and ligature those can shape to.
+// letters, marks and digits the suite types, and through `hb-subset` every joined form and ligature those can shape to. Glyph ids stay
+// those of the whole font, so that HarfBuzz can be asked about it.
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,7 +30,12 @@ const temporary = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-bombadil-fixture-')
 
 async function generate(font: string, unicodes: string, name: string, kinds: readonly (keyof typeof BAKES)[]) {
   const subset = join(temporary, `${name}.ttf`);
-  await promisify(execFile)('hb-subset', [resolve(font), `--unicodes=${unicodes}`, `--output-file=${subset}`]);
+  await promisify(execFile)('hb-subset', [
+    resolve(font),
+    `--unicodes=${unicodes}`,
+    '--retain-gids',
+    `--output-file=${subset}`,
+  ]);
   for (const kind of kinds) {
     const baked = join(temporary, `${name}-${kind}.font.glb`);
     await bakeFont({ input: subset, output: baked, font: { fontFaceIndex: 0 }, rasters: [BAKES[kind]] });

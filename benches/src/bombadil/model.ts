@@ -64,12 +64,15 @@ export function paintSpan(model: TextModel, start: number, end: number, style: T
 }
 
 const JAPANESE = '文字組版では、空白なしでも自然に改行します。句読点の位置を保ちながら段落が伸びていきます。';
+// Vowel signs without a letter: the shaper draws a dotted circle under each.
+const STRAY_DEVANAGARI = ['\u093f', ' \u093e', ' \u0947\u0902 '];
+const STRAY_BENGALI = ['\u09bf', ' \u09be', ' \u09c7 '];
 const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
   latin: ['office affine', 'To. AV Wa', 'e\u0301a\u0308', 'fi', 'x', ' ', 'word ', 'soft\u00adhyphen', '1/2 (a)', '\n'],
   arabic: ['السلام عليكم', 'لا إله', 'مُحَمَّد', 'ب', 'كتاب\u200cها', '١٢٣', '، '],
-  indic: ['नमस्ते दुनिया', 'क्षत्रिय', 'हिन्दी', 'र्कि', '\u094d', 'क', '। '],
+  indic: ['नमस्ते दुनिया', 'क्षत्रिय', 'हिन्दी', 'र्कि', '\u094d', 'क', '। ', ...STRAY_DEVANAGARI],
   // Conjuncts, a reph, a vowel sign that goes before its letters, and a virama alone.
-  bengali: ['অক্ষর', 'স্তবক', 'ক্ষেত্র', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি', '\u09cd', '।'],
+  bengali: ['অক্ষর', 'স্তবক', 'ক্ষেত্র', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি', '\u09cd', '।', ...STRAY_BENGALI],
   cjk: [JAPANESE, '空白', '、', '。', 'が'],
   emoji: ['👩‍👩‍👧‍👦', '👍🏽', '🇫🇷🇩🇪', '❤️', '1️⃣', '\u200d', '\uf005 \uf015'],
   mixed: ['abc السلام 123 def', 'क abc 文字 العربية!', '\u200fabc\u200e', '(אבג) [x]', '\t', '\u2067abc\u2069'],
@@ -80,7 +83,10 @@ export const snippet = (choose: Random, script: string = choose.pick(SCRIPTS)): 
   choose.pick(SNIPPETS[script]!);
 
 export function paste(choose: Random): string {
-  return Array.from({ length: 3 + choose.below(12) }, () => snippet(choose)).join(choose.pick(['', ' ', ' ']));
+  // A paste of one script is one long run for the shaper, where an edit can reach far.
+  const script = choose.chance(0.4) ? choose.pick(SCRIPTS) : undefined;
+  const parts = Array.from({ length: 3 + choose.below(script === undefined ? 12 : 30) }, () => snippet(choose, script));
+  return parts.join(choose.pick(['', ' ', ' ']));
 }
 
 const COLORS = ['#ffffff', '#ff8040', '#80c0ff', '#60e080', '#ffd16680'];

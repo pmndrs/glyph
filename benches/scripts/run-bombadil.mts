@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. Each run prints which known faults of src/bombadil/known-faults.ts it avoided and how often; --strict avoids none, and --mode=long requires it unless --known is given. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
+/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. Each run prints which known faults of src/bombadil/known-faults.ts it avoided and how often; --strict avoids none, --known=<names> only those, and --mode=long requires one of them. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
@@ -28,8 +28,9 @@ const option = (name: string): string | undefined =>
 const mode = option('mode') ?? 'short';
 const seed = Number(option('seed') ?? Date.now() % 1_000_000);
 const strict = process.argv.includes('--strict');
-if (mode === 'long' && !strict && !process.argv.includes('--known')) {
-  throw new Error('a release run needs --strict; --known runs long while avoiding the known faults');
+const only = option('known')?.split(',');
+if (mode === 'long' && !strict && only === undefined) {
+  throw new Error('a release run needs --strict; --known=<names> runs long while avoiding those known faults');
 }
 const out = resolve(option('out') ?? '.cache/bombadil');
 const benches = fileURLToPath(new URL('..', import.meta.url));
@@ -114,7 +115,7 @@ async function test(run: Run, page: ServedPage): Promise<Outcome> {
       seed: String(seed),
       loop: run.loop ?? 'shape',
       fault: run.fault ?? '',
-      known: strict ? '' : knownFaultsOf(run.renderer, run.backend, run.loop ?? 'shape').join(','),
+      known: strict ? '' : knownFaultsOf(run.renderer, run.backend, run.loop ?? 'shape', only).join(','),
       log: '1',
     });
     const child = spawn(

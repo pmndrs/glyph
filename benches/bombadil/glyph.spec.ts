@@ -79,6 +79,7 @@ const typing = actions(() =>
         { TypeText: { text: { Regexp: '[a-zA-Z ,.]{1,8}' } } },
         { TypeText: { text: { Regexp: '[\u0627-\u063a\u0641-\u064a ]{1,6}' } } },
         { TypeText: { text: { Regexp: '[\u0905-\u0939][\u093e-\u094d]?[\u0915-\u0939]' } } },
+        { TypeText: { text: { Regexp: '[\u093e-\u094c]{1,2}' } } },
         { TypeText: { text: { Regexp: '[\u0995-\u09a8](\u09cd[\u09a4-\u09a8])?[\u09be-\u09c3]?' } } },
         {
           TypeText: {

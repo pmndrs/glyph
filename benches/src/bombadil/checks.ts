@@ -112,33 +112,45 @@ const AFFINITIES = ['downstream', 'upstream'] as const;
 const INVISIBLE_BEFORE = /\p{Default_Ignorable_Code_Point}$/u;
 const INVISIBLE_AFTER = /^\p{Default_Ignorable_Code_Point}/u;
 
+// A grapheme of marks alone, as after a tab, a break, a space or an emoji.
+const MARKS_BEFORE = /(?:^|[^\p{L}\p{M}\u200c\u200d])\p{M}[\p{M}\u200c\u200d]*$/u;
+const MARK_AFTER = /^\p{M}/u;
+
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
   readonly every: boolean;
   /**
-   * Accepts that a move passes over a stop beside a character no font draws, and is told each time (known fault
-   * `invisible-caret`).
+   * Accepts that a step passes over a stop beside a character no font draws, and is told each time (known fault
+   * `invisible-caret`). Every other question is still asked there.
    */
   readonly passedInvisible?: (() => void) | undefined;
+  /** The same beside a mark without a letter, only where the shaper joined both sides (known fault `joined-caret`). */
+  readonly passedJoined?: (() => void) | undefined;
 }
 
 /** Asks a text about one caret position, or about every one. Returns the first broken answer. */
 export function checkCarets(
-  object: Queries,
+  object: Queries & { glyphs(): GlyphLayoutInspection },
   text: string,
   choose: Random,
-  { every, passedInvisible }: CaretQuestions,
+  questions: CaretQuestions,
 ): string | null {
   const stops = boundaries(text);
-  const certain =
-    passedInvisible !== undefined
-      ? stops.filter((stop) => !INVISIBLE_BEFORE.test(text.slice(0, stop)) && !INVISIBLE_AFTER.test(text.slice(stop)))
-      : stops;
-  if (certain.length === 0) return null;
-  const offsets = every ? certain : [choose.pick(certain)];
-  for (const offset of offsets) {
-    for (const affinity of every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
-      const found = checkCaret(object, stops, certain, offset, affinity, choose, passedInvisible);
+  let clusters: ReadonlySet<number> | undefined;
+  /** Who is told when a step passes over a stop, or undefined when none may. */
+  const passes = (stop: number): (() => void) | undefined => {
+    const [before, after] = [text.slice(0, stop), text.slice(stop)];
+    if (questions.passedInvisible !== undefined && (INVISIBLE_BEFORE.test(before) || INVISIBLE_AFTER.test(after))) {
+      return questions.passedInvisible;
+    }
+    if (questions.passedJoined === undefined || !(MARKS_BEFORE.test(before) || MARK_AFTER.test(after)))
+      return undefined;
+    clusters ??= new Set(object.glyphs().clusters);
+    return clusters.has(stop) ? undefined : questions.passedJoined;
+  };
+  for (const offset of questions.every ? stops : [choose.pick(stops)]) {
+    for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
+      const found = checkCaret(object, stops, passes, offset, affinity, choose);
       if (found !== null) return found;
     }
   }
@@ -148,11 +160,10 @@ export function checkCarets(
 function checkCaret(
   object: Queries,
   stops: readonly number[],
-  certain: readonly number[],
+  passes: (stop: number) => (() => void) | undefined,
   offset: number,
   affinity: (typeof AFFINITIES)[number],
   choose: Random,
-  passedInvisible: (() => void) | undefined,
 ): string | null {
   const position = { offset, affinity } as const;
   const at = `${affinity} ${String(offset)}`;
@@ -160,14 +171,23 @@ function checkCaret(
   if (![caret.rect.x, caret.rect.y, caret.rect.height].every(Number.isFinite)) return `caret ${at} is not finite`;
 
   const next = object.move(position, 'forward', 'grapheme').position.offset;
-  // With nothing skipped, `certain` holds every stop, and the next one is the only right answer.
-  const furthest = certain.find((stop) => stop > offset) ?? stops.at(-1)!;
-  const expected = stops.includes(next) && next <= furthest && (next > offset || offset === stops.at(-1));
-  if (!expected) return `forward from ${at} is ${String(next)}, not ${String(furthest)}`;
-  if (next !== (stops.find((stop) => stop > offset) ?? offset)) passedInvisible?.();
+  const nearest = stops.find((stop) => stop > offset) ?? offset;
+  if (next !== nearest) {
+    const passed = stops.filter((stop) => stop > offset && stop < next).map(passes);
+    if (!stops.includes(next) || next < offset || passed.length === 0 || passed.includes(undefined)) {
+      return `forward from ${at} is ${String(next)}, not ${String(nearest)}`;
+    }
+    passed[0]!();
+  }
   if (next !== offset) {
     const back = object.move({ offset: next, affinity: 'downstream' }, 'backward', 'grapheme').position.offset;
-    if (back !== offset) return `forward and back from ${at} is ${String(back)}`;
+    if (back !== offset) {
+      const passed = stops.filter((stop) => stop > back && stop <= offset).map(passes);
+      if (!stops.includes(back) || back > offset || passed.includes(undefined)) {
+        return `forward and back from ${at} is ${String(back)}`;
+      }
+      passed[0]!();
+    }
   }
 
   for (const direction of ['left', 'right', 'up', 'down', 'forward', 'backward'] as const) {

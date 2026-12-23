@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:bombadil-replay", "summary": "Repeat or shorten a logged Bombadil run in the project Chromium without Bombadil, or drive the page from a seed alone.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --log=<file.jsonl> replays the frames of a log; without it --actions=<n> named actions are chosen from --seed=<n>. --renderer=three|typegpu|pixi3d, --backend=webgpu|webgl2, --formats=slug,bitmap,msdf --loop=shape|render and --fault=<name> as for benchmark:bombadil. --strict stops avoiding the known faults of known-faults.ts. --keep-going replays the whole log and reports every frame. --shrink removes frames and operations while the run still breaks the same property.", "writes": "The built page and, with --shrink, <log>.min.jsonl, under --out=<dir> (default .cache/bombadil)." } */
+/* @workflow { "name": "benchmark:bombadil-replay", "summary": "Repeat or shorten a logged Bombadil run in the project Chromium without Bombadil, or drive the page from a seed alone.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --log=<file.jsonl> replays the frames of a log; without it --actions=<n> named actions are chosen from --seed=<n>. --renderer=three|typegpu|pixi3d, --backend=webgpu|webgl2, --formats=slug,bitmap,msdf --loop=shape|render and --fault=<name> as for benchmark:bombadil. --strict stops avoiding the known faults of known-faults.ts, and --known=<names> avoids only those. --keep-going replays the whole log and reports every frame. --shrink removes frames and operations while the run still breaks the same property.", "writes": "The built page and, with --shrink, <log>.min.jsonl, under --out=<dir> (default .cache/bombadil)." } */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright';
@@ -31,6 +31,7 @@ const known = process.argv.includes('--strict')
       (option('renderer') ?? 'three') as RendererName,
       (option('backend') ?? 'webgpu') as Backend,
       option('loop') === 'render' ? 'render' : 'shape',
+      option('known')?.split(','),
     );
 pageQuery.set('known', known.join(','));
 
