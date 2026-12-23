@@ -268,6 +268,74 @@ mod shaper {
     }
 }
 
+#[cfg(feature = "upstream")]
+mod shaper {
+    use super::*;
+    use upstream as hr;
+
+    pub struct State {
+        font: hr::ShaperFont<'static, 'static>,
+        plan: hr::ShapePlan,
+        buffer: hr::Buffer,
+        context: Vec<u32>,
+    }
+    impl State {
+        pub fn new(sfnt: &'static [u8], script: u32, rtl: bool) -> Option<Self> {
+            let font: &'static hr::Font = Box::leak(Box::new(hr::Font::new(sfnt.to_vec(), 0)?));
+            let direction = if rtl {
+                hr::Direction::RightToLeft
+            } else {
+                hr::Direction::LeftToRight
+            };
+            let script =
+                hr::Script::from_iso15924_tag(hr::Tag::from_be_bytes(script.to_be_bytes()));
+            let plan = hr::ShapePlan::new(font, direction, script, None, &[]);
+            let mut buffer = hr::Buffer::new();
+            buffer.set_direction(direction);
+            buffer.set_script(script);
+            Some(Self {
+                font: hr::ShaperFont::new(font),
+                plan,
+                buffer,
+                context: Vec::with_capacity(5),
+            })
+        }
+        #[inline(never)]
+        pub fn shape(&mut self, text: &[u16], start: usize, end: usize, out: &mut Out) -> usize {
+            let (direction, script) = (self.plan.direction(), self.plan.script());
+            let b = &mut self.buffer;
+            b.reset();
+            b.push_utf16(&text[start..end], start as u32);
+            self.context.clear();
+            let before = text[..start].iter().rev().take(5);
+            self.context.extend(before.map(|u| *u as u32));
+            b.set_pre_context_codepoints(&self.context);
+            self.context.clear();
+            self.context.extend(text[end..].iter().take(5).map(|u| *u as u32));
+            b.set_post_context_codepoints(&self.context);
+            b.set_direction(direction);
+            b.set_script(script);
+            b.set_cluster_level(hr::ClusterLevel::MonotoneCharacters);
+            b.set_flags(hr::BufferFlags::from_bits_retain(FLAGS));
+            let options = hr::ShapeOptions::new().plan(Some(&self.plan));
+            if hr::shape(&self.font, b, options).is_err() {
+                return 0;
+            }
+            let n = b.len();
+            let rows = b.glyph_infos().iter().zip(b.glyph_positions());
+            for (i, (info, pos)) in rows.enumerate() {
+                out.glyphs[i] = info.glyph_id as u16;
+                out.clusters[i] = info.cluster;
+                out.flags[i] = info.flags().to_bits() as u8;
+                out.x_advances[i] = pos.x_advance;
+                out.x_offsets[i] = pos.x_offset;
+                out.y_offsets[i] = pos.y_offset;
+            }
+            n
+        }
+    }
+}
+
 struct Bench {
     state: shaper::State,
     text: &'static [u16],

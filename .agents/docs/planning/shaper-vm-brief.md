@@ -46,6 +46,16 @@ It ships in 0.3.0 if it works out. Not wanted: CRDT, multiplayer, edit history.
    covers.
 7. Programs are untrusted. They are checked when loaded, so that none reads out of bounds or runs forever, and one of
    another format version is refused with an error.
+8. No big tables. A font ships the smallest description of its behaviour, as instructions. Data that only makes matching
+   faster (bit rows, dense class matrices, trigger lanes) is never shipped: it is derived when the program loads, or
+   built for the classes and rules a text uses, and its memory and build time are reported. A single 8-unit edit on a
+   freshly loaded font must not get slower for it.
+9. Only irreducible data stays data: the font's own numbers (glyph map, advances, kerning values, anchors) and Unicode
+   facts that cannot be computed. The compiler keeps looking for structure there: runs and constant offsets, class rules
+   for glyph lists, kerning as class pairs with exceptions and shared rows, shared anchors, and one parameterised
+   instruction for a family of rules that differ in one class.
+10. A baked font does not grow for speed without Justin's agreement. Bytes of instructions, of numbers and of the rest
+    are reported for Inter, Amiri and a Devanagari font, raw and compressed.
 
 A faster or smaller port does not count, even if it beats every number below.
 

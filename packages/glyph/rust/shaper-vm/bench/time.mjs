@@ -26,6 +26,20 @@ const ascii = () => {
   }
   return text.slice(0, LENGTH);
 };
+// Frames of an animated picture drawn in characters: neighbours are alike, and no stretch repeats.
+const animation = () => {
+  const ramp = ' .:-=+*#%@';
+  let text = '';
+  for (let at = 0; at < LENGTH; at += 1) {
+    const [x, y, time] = [at % 80, Math.floor(at / 80) % 36, Math.floor(at / 2_880)];
+    const light =
+      Math.sin(x * 0.17 + time * 1.3) +
+      Math.sin(y * 0.31 - time * 0.7) +
+      Math.sin(Math.hypot(x - 37, y * 2 - 31) * 0.23);
+    text += ramp[Math.min(9, Math.floor(((light + 3) / 6) * 10))];
+  }
+  return text;
+};
 const prose = () =>
   read('.agents/docs/planning/shaping-compilation-research.md')
     .toString()
@@ -44,6 +58,7 @@ const amiri = { sfnt: read(`${fonts}amiri-1.002/Amiri-Regular.ttf`), vm: readFil
 if (process.argv[5]) amiri.program = readFileSync(process.argv[5]);
 const workloads = [
   ['inter ascii frame', inter, cycle(ascii()), 0x4c61746e, 0],
+  ['inter animation', inter, animation(), 0x4c61746e, 0],
   ['inter prose', inter, cycle(prose()), 0x4c61746e, 0],
   ['amiri prose', amiri, cycle(arabic()), 0x41726162, 1],
 ];
@@ -65,7 +80,7 @@ for (const [name, font, text, script, rtl] of workloads.filter((workload) => onl
       new Uint8Array(exports.memory.buffer).set(bytes, at);
       return at;
     };
-    const data = /^(harfrust|simple)/.test(arm) ? font.sfnt : /^program/.test(arm) ? font.program : font.vm;
+    const data = /^(harfrust|simple|upstream)/.test(arm) ? font.sfnt : /^program/.test(arm) ? font.program : font.vm;
     const units = new Uint8Array(Uint16Array.from(text, (c) => c.charCodeAt(0)).buffer);
     const [f, t] = [put(data), put(units)];
     const bench = exports.open(f, data.length, t, text.length, script, rtl);
@@ -74,7 +89,11 @@ for (const [name, font, text, script, rtl] of workloads.filter((workload) => onl
   });
   for (const window of WINDOWS) {
     const sums = arms.map((a) => a.exports.checksum(a.bench, window) >>> 0);
-    if (new Set(sums).size !== 1) throw new Error(`${name} ${window}: outputs differ ${sums}`);
+    // Another release of HarfRust may shape a little differently.
+    const same = sums.filter((_, index) => names[index] !== 'upstream');
+    if (same[0] !== undefined && sums.some((sum) => sum !== same[0]) && new Set(same).size === 1)
+      console.log(`${name} ${window}: upstream shapes differently`);
+    if (new Set(same).size > 1) throw new Error(`${name} ${window}: outputs differ ${sums}`);
     for (const a of arms) {
       let repeat = 1;
       for (;;) {
