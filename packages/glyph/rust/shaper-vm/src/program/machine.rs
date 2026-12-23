@@ -582,9 +582,8 @@ impl<'a> Machine<'a> {
         let glyph = self.run.glyphs[self.run.read];
         match op.kind {
             MATCH => return self.rules(op),
-            MARK_BASE | MARK_MARK | MARK_LIGATURE => return self.mark(op),
+            ATTACH => return self.attach(op),
             PAIR_BOTH => return self.pair(op, true),
-            CURSIVE => return self.join(op),
             // Neither can be asked for by a rule.
             REVERSE | KERN | MACHINE => return false,
             _ => {}
@@ -1267,86 +1266,48 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// Joins the current glyph to the one before it at the points the font gives both.
+    /// Moves the current glyph and the one before it along the line so that their points meet, and
+    /// one of the two across it.
     #[inline(never)]
-    fn join(&mut self, op: &Op) -> bool {
-        let program = self.program;
-        let at = self.run.read;
-        let ends_on_line = program.code[op.at] != 0;
-        let mut table = op.at + 2;
-        for _ in 0..program.code[op.at + 1] {
-            let n = program.code[table] as usize;
-            let code = &program.code[table + 1..][..3 * n];
-            table += 1 + 3 * n;
-            let covered = &code[..n];
-            let place = |glyph: &Glyph| covered.binary_search(&(glyph.id & 0xFFFF)).ok();
-            let entry = place(&self.run.glyphs[at]).map_or(ABSENT, |i| code[n + i]);
-            if entry == ABSENT {
-                continue;
-            }
-            let last = match self.previous(at, self.in_input, self.mask, None) {
-                Ok(last) => last,
-                Err(start) => {
-                    self.run.unsafe_to_concat(start, at + 1);
-                    continue;
-                }
-            };
-            let Some(i) = place(&self.run.glyphs[last]) else {
-                self.run.unsafe_to_concat(last, at + 1);
-                continue;
-            };
-            let exit = code[2 * n + i];
-            if exit == ABSENT {
-                self.run.unsafe_to_concat(last, at + 1);
-                continue;
-            }
-            self.run.unsafe_to_break(last, at + 1);
-            let [(entry_x, entry_y), (exit_x, exit_y)] = [entry, exit].map(split);
-            let backward = self.run.backward;
-            let positions = &mut self.run.positions;
-            let [mut a, mut b] = [last, at].map(|i| positions[i]);
-            if !self.horizontal {
-                a.y_advance = exit_y + a.y_offset;
-                let cut = entry_y + b.y_offset;
-                b.y_advance -= cut;
-                b.y_offset -= cut;
-            } else if backward {
-                let cut = exit_x + a.x_offset;
-                a.x_advance -= cut;
-                a.x_offset -= cut;
-                b.x_advance = entry_x + b.x_offset;
-            } else {
-                a.x_advance = exit_x + a.x_offset;
-                let cut = entry_x + b.x_offset;
-                b.x_advance -= cut;
-                b.x_offset -= cut;
-            }
-            (positions[last], positions[at]) = (a, b);
-            // One of the two moves across the line to meet the other.
-            let (child, parent, sign) = if ends_on_line {
-                (last, at, 1)
-            } else {
-                (at, last, -1)
-            };
-            self.turn(child, parent);
-            let across = if self.horizontal {
-                entry_y - exit_y
-            } else {
-                entry_x - exit_x
-            };
-            let link = (parent as i32 - child as i32) * 2 + 1;
-            self.run.positions[child].link = link;
-            *self.across(child) = sign * across;
-            if self.run.positions[parent].link >> 1 == -(link >> 1) {
-                // The parent hung on the child: now it is the other way round.
-                self.run.positions[parent].link &= 1;
-                *self.across(parent) = 0;
-            }
-            self.run.attached = true;
-            self.run.seek(self.run.write + 1);
-            return true;
+    fn meet(&mut self, [last, at]: [usize; 2], entry: (i32, i32), exit: (i32, i32), ends: bool) {
+        let ((entry_x, entry_y), (exit_x, exit_y)) = (entry, exit);
+        let backward = self.run.backward;
+        let positions = &mut self.run.positions;
+        let [mut a, mut b] = [last, at].map(|i| positions[i]);
+        if !self.horizontal {
+            a.y_advance = exit_y + a.y_offset;
+            let cut = entry_y + b.y_offset;
+            b.y_advance -= cut;
+            b.y_offset -= cut;
+        } else if backward {
+            let cut = exit_x + a.x_offset;
+            a.x_advance -= cut;
+            a.x_offset -= cut;
+            b.x_advance = entry_x + b.x_offset;
+        } else {
+            a.x_advance = exit_x + a.x_offset;
+            let cut = entry_x + b.x_offset;
+            b.x_advance -= cut;
+            b.x_offset -= cut;
         }
-        false
+        (positions[last], positions[at]) = (a, b);
+        // One of the two moves across the line to meet the other.
+        let (child, parent, sign) = if ends { (last, at, 1) } else { (at, last, -1) };
+        self.turn(child, parent);
+        let across = if self.horizontal {
+            entry_y - exit_y
+        } else {
+            entry_x - exit_x
+        };
+        let link = (parent as i32 - child as i32) * 2 + 1;
+        self.run.positions[child].link = link;
+        *self.across(child) = sign * across;
+        if self.run.positions[parent].link >> 1 == -(link >> 1) {
+            // The parent hung on the child: now it is the other way round.
+            self.run.positions[parent].link &= 1;
+            *self.across(parent) = 0;
+        }
+        self.run.attached = true;
     }
 
     /// The offset of a glyph across the line.
@@ -1379,7 +1340,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The nearest glyph before the current one that is no mark.
-    fn find_base(&mut self, kind: u8, covered: &[u32]) -> Option<usize> {
+    fn find_base(&mut self, to: u32, covered: &[u32]) -> Option<usize> {
         let run = &*self.run;
         let program = self.program;
         let at = run.read;
@@ -1394,8 +1355,8 @@ impl<'a> Machine<'a> {
             }
             // One the operation is off for ends the search.
             let is_on = glyph.mask & self.mask != 0;
-            let is_part = match kind {
-                MARK_LIGATURE => component(glyph) != 0,
+            let is_part = match to {
+                TO_PART => component(glyph) != 0,
                 _ => self.is_later_part(i),
             };
             if !is_on
@@ -1427,9 +1388,9 @@ impl<'a> Machine<'a> {
 
     /// The mark before the current one, when both are on the same part of the same glyph, or
     /// where to look from.
-    fn find_mark(&mut self, op: &Op) -> Result<usize, usize> {
+    fn find_mark(&mut self, past: u32) -> Result<usize, usize> {
         let at = self.run.read;
-        let skip = core::mem::replace(&mut self.skip, self.program.code[op.at]);
+        let skip = core::mem::replace(&mut self.skip, past);
         let found = self.previous(at, self.in_input, self.mask, None);
         self.skip = skip;
         let other = found?;
@@ -1447,13 +1408,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Attaches the current mark to a base, a part of a ligature or a mark before it.
+    /// Attaches the current glyph to one before it, by the first table with points for both.
     #[inline(never)]
-    fn mark(&mut self, op: &Op) -> bool {
+    fn attach(&mut self, op: &Op) -> bool {
         let program = self.program;
         let at = self.run.read;
-        let mut table = op.at + 2;
-        for _ in 0..program.code[op.at + 1] {
+        let [to, says, tables] = [0, 1, 2].map(|i| program.code[op.at + i]);
+        let mut table = op.at + 3;
+        for _ in 0..tables {
             let code = &program.code[table..];
             table += code[0] as usize;
             let [marks, classes, bases] = [1, 2, 3].map(|i| code[i] as usize);
@@ -1466,10 +1428,10 @@ impl<'a> Machine<'a> {
             let (points, rest) = rest.split_at(marks);
             let (covered, rest) = rest.split_at(bases);
             let (parts, anchors) = rest.split_at(bases);
-            let base = if op.kind == MARK_MARK {
-                self.find_mark(op)
-            } else {
-                self.find_base(op.kind, covered).ok_or(0)
+            let base = match to {
+                TO_BASE | TO_PART => self.find_base(to, covered).ok_or(0),
+                TO_MARK => self.find_mark(says),
+                _ => self.previous(at, self.in_input, self.mask, None),
             };
             let base = match base {
                 Ok(base) => base,
@@ -1487,7 +1449,7 @@ impl<'a> Machine<'a> {
                 continue;
             };
             let mut before_end = 1;
-            if op.kind == MARK_LIGATURE {
+            if to == TO_PART {
                 let [base, mark] = [base, at].map(|i| &self.run.glyphs[i]);
                 let part = component(mark);
                 if ligature(base) != 0 && ligature(base) == ligature(mark) && part > 0 {
@@ -1502,10 +1464,14 @@ impl<'a> Machine<'a> {
             }
             let [point, anchor] = [points[mark], anchors[row + class]].map(split);
             self.run.unsafe_to_break(base, at + 1);
-            let offset = (anchor.0 - point.0, anchor.1 - point.1);
-            let ahead = base as i32 - at as i32;
-            let horizontal = self.horizontal;
-            self.run.hang([at, base], ahead, offset, false, horizontal);
+            if to < TO_LAST {
+                let offset = (anchor.0 - point.0, anchor.1 - point.1);
+                let ahead = base as i32 - at as i32;
+                let horizontal = self.horizontal;
+                self.run.hang([at, base], ahead, offset, false, horizontal);
+            } else {
+                self.meet([base, at], point, anchor, says != 0);
+            }
             self.run.seek(self.run.write + 1);
             return true;
         }

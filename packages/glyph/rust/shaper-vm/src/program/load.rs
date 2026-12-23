@@ -96,6 +96,80 @@ impl<'a> Reader<'a> {
         self.column(n, shape, &mut column);
         column
     }
+    /// Appends the tables of an operation, written as `LAYOUTS` says, and checks them against how
+    /// many glyphs, sets and values there are.
+    fn tables(
+        &mut self,
+        layout: &[u8],
+        limits: [u32; 3],
+        may_delete: bool,
+        code: &mut Vec<u32>,
+    ) -> Option<()> {
+        // The column's length, where the last one starts, and where the table does.
+        let (mut n, mut last, mut head) = (0, code.len(), None);
+        for (i, what) in layout.iter().enumerate() {
+            let from = code.len();
+            let mut limit = None;
+            match what {
+                b'N' | b'M' => {
+                    let count = self.count();
+                    n = if *what == b'N' { count } else { n + count };
+                    code.push(count as u32);
+                }
+                b'w' => code.push(self.num()),
+                b'=' => self.column(n, Shape::Plain, code),
+                b'+' => self.column(n, Shape::Ascending, code),
+                b'~' => self.column(n, Shape::Deltas, code),
+                b'E' => {
+                    self.column(n, Shape::Ascending, code);
+                    n = code[from..].last().map_or(0, |end| *end as usize);
+                }
+                b'p' => code.extend(pairs(self, n)),
+                b'P' => points(self, n, code),
+                b'Q' => {
+                    self.column(n, Shape::Plain, code);
+                    let classes = code[head? + 2] as usize;
+                    n = 0;
+                    for parts in &mut code[from..] {
+                        n += (parts.saturating_sub(1) as usize).checked_mul(classes)?;
+                        if *parts > 255 || n >= 1 << 24 {
+                            return None;
+                        }
+                        *parts |= (n as u32) << 8;
+                    }
+                }
+                b'{' => {
+                    head = Some(from);
+                    code.push(0);
+                }
+                b'a' => n = code[head? + 1] as usize,
+                b'b' => n = code[head? + 3] as usize,
+                b'*' => {
+                    let count = self.count();
+                    code.push(count as u32);
+                    for _ in 0..count {
+                        self.tables(&layout[i + 1..], limits, may_delete, code)?;
+                    }
+                    break;
+                }
+                b'g' => limit = Some(limits[0]),
+                b's' => limit = Some(limits[1]),
+                _ => limit = Some(limits[2]),
+            }
+            if self.short {
+                return None;
+            }
+            if let Some(limit) = limit {
+                let is_known = |v: &u32| *v < limit || may_delete && *v == GONE;
+                self.check(code[last..].iter().all(is_known));
+            }
+            last = from;
+        }
+        if let Some(head) = head {
+            code[head] = (code.len() - head) as u32;
+        }
+        Some(())
+    }
     pub fn all(&mut self, n: usize) -> Vec<u32> {
         self.read(n, Shape::Plain)
     }
@@ -629,40 +703,12 @@ impl Program {
                 starts: self.starts.len(),
             };
             let code = &mut self.code;
+            let layout = *LAYOUTS.get(kind as usize)?;
             match kind {
-                SINGLE => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    let to = code.len();
-                    r.column(n, Shape::Deltas, code);
+                _ if !layout.is_empty() => {
                     // Passes delete glyphs too.
-                    let is_pass = number >= self.rules;
-                    let is = |glyph: &u32| are_glyphs(&[*glyph]) || is_pass && *glyph == GONE;
-                    r.check(code[to..].iter().all(is));
-                }
-                ALTERNATE | MULTIPLE => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    // Where the glyphs of each end, counted from the first of all.
-                    r.column(n, Shape::Ascending, code);
-                    let all = if n == 0 {
-                        0
-                    } else {
-                        code[code.len() - 1] as usize
-                    };
-                    let to = code.len();
-                    r.column(all, Shape::Deltas, code);
-                    r.check(are_glyphs(&code[to..]));
-                }
-                POSITION => {
-                    let n = r.count();
-                    code.push(n as u32);
-                    r.column(n, Shape::Ascending, code);
-                    let from = code.len();
-                    r.column(n, Shape::Plain, code);
-                    r.check(code[from..].iter().all(|value| *value < values));
+                    let may_delete = number >= self.rules;
+                    r.tables(layout, [glyphs as u32, sets, values], may_delete, code)?;
                 }
                 PAIR | PAIR_BOTH | KERN => {
                     if kind == KERN {
@@ -718,82 +764,7 @@ impl Program {
                         }
                     }
                 }
-                REVERSE => {
-                    let rules = r.count();
-                    code.push(rules as u32);
-                    for _ in 0..rules {
-                        // `size backs aheads`, sets, then glyphs and what they become.
-                        let head = code.len();
-                        code.push(0);
-                        let around = [0; 2].map(|_| r.count());
-                        code.extend(around.map(|n| n as u32));
-                        r.column(around.iter().sum(), Shape::Plain, code);
-                        r.check(are_sets(&code[head + 3..]));
-                        let n = r.count();
-                        code.push(n as u32);
-                        r.column(n, Shape::Ascending, code);
-                        let to = code.len();
-                        r.column(n, Shape::Deltas, code);
-                        r.check(are_glyphs(&code[to..]));
-                        code[head] = (code.len() - head) as u32;
-                    }
-                }
-                CURSIVE => {
-                    // Which end stays on the line, then tables of `glyphs`, entries and exits.
-                    code.push(r.num());
-                    let tables = r.count();
-                    code.push(tables as u32);
-                    for _ in 0..tables {
-                        let n = r.count();
-                        code.push(n as u32);
-                        r.column(n, Shape::Ascending, code);
-                        points(r, n, code);
-                        points(r, n, code);
-                    }
-                }
-                MACHINE => code.push(r.num()),
-                _ => {
-                    // The set a mark is looked for past.
-                    let past = if kind == MARK_MARK { r.num() } else { 0 };
-                    r.check(past < sets);
-                    code.push(past);
-                    let tables = r.count();
-                    code.push(tables as u32);
-                    for _ in 0..tables {
-                        // `size marks classes bases`, then columns.
-                        let head = code.len();
-                        code.resize(head + 4, 0);
-                        let marks = r.count();
-                        r.column(marks, Shape::Ascending, code);
-                        let classes = r.num() as usize;
-                        r.column(marks, Shape::Plain, code);
-                        code.extend(pairs(r, marks));
-                        let bases = r.count();
-                        r.column(bases, Shape::Ascending, code);
-                        // One more than the parts of each base, and above it where the points of
-                        // its last part end.
-                        let first = code.len();
-                        if kind == MARK_LIGATURE {
-                            r.column(bases, Shape::Plain, code);
-                        } else {
-                            code.resize(first + bases, 2);
-                        }
-                        let mut end = 0;
-                        for parts in &mut code[first..] {
-                            let points = (parts.saturating_sub(1) as usize).checked_mul(classes)?;
-                            end += points;
-                            if *parts > 255 || end >= 1 << 24 {
-                                return None;
-                            }
-                            *parts |= (end as u32) << 8;
-                        }
-                        points(r, end, code);
-                        code[head] = (code.len() - head) as u32;
-                        code[head + 1] = marks as u32;
-                        code[head + 2] = classes as u32;
-                        code[head + 3] = bases as u32;
-                    }
-                }
+                _ => return None,
             }
             if !matches!(kind, PAIR | PAIR_BOTH | KERN) {
                 op.starts = 0;

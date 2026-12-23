@@ -353,10 +353,9 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             Work::Reverse(_) => REVERSE,
             Work::Pair(tables) if kern::adjusts_both(tables) => PAIR_BOTH,
             Work::Pair(_) => PAIR,
-            Work::Cursive(_) => CURSIVE,
-            Work::MarkLigature(_) => MARK_LIGATURE,
-            Work::MarkBase(_) => MARK_BASE,
-            Work::MarkMark(_) => MARK_MARK,
+            Work::Cursive(_) | Work::MarkBase(_) | Work::MarkLigature(_) | Work::MarkMark(_) => {
+                ATTACH
+            }
         } as u32);
         ops.num(low.sets.add(skip.clone()) as u32);
         match &lookup.work {
@@ -397,37 +396,24 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
                 }
             }
             Work::Cursive(tables) => {
-                let entering = |t: &BTreeMap<u16, [Option<Point>; 2]>| {
-                    let entering = t.iter().filter(|p| p.1[0].is_some());
-                    entering.map(|p| *p.0).collect::<Vec<_>>()
-                };
-                wanted = any(Set::of(tables.iter().flat_map(entering)));
+                // Glyphs with an entry come to those with an exit.
+                let tables: Vec<Marks> = tables.iter().map(joined).collect();
+                wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
                 // Whether the line is anchored at the last glyph.
-                ops.num(lookup.props & 1);
-                ops.num(tables.len() as u32);
-                for table in tables {
-                    ops.num(table.len() as u32);
-                    ops.ascending(table.keys().map(|g| *g as u32));
-                    for side in 0..2 {
-                        points(&mut ops, table.values().map(|p| p[side]))?;
-                    }
-                }
+                attach(&mut ops, &tables, [TO_LAST, lookup.props & 1])?;
             }
             Work::MarkBase(tables) | Work::MarkMark(tables) | Work::MarkLigature(tables) => {
                 wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
-                if matches!(lookup.work, Work::MarkMark(_)) {
-                    // Another mark is looked for past the marks filtered out only.
-                    let filtered = low.ignored(ir, &props, lookup.props & !0xE);
-                    ops.num(low.sets.add(filtered) as u32);
-                }
-                ops.num(tables.len() as u32);
-                for table in tables {
-                    marks(
-                        &mut ops,
-                        table,
-                        matches!(lookup.work, Work::MarkLigature(_)),
-                    )?;
-                }
+                let to = match lookup.work {
+                    Work::MarkBase(_) => [TO_BASE, 0],
+                    Work::MarkLigature(_) => [TO_PART, 0],
+                    _ => {
+                        // Another mark is looked for past the marks filtered out only.
+                        let filtered = low.ignored(ir, &props, lookup.props & !0xE);
+                        [TO_MARK, low.sets.add(filtered) as u32]
+                    }
+                };
+                attach(&mut ops, tables, to)?;
             }
             Work::Match(rules) => {
                 wanted = rule_triggers(rules, glyphs);
@@ -699,37 +685,46 @@ fn rules_out(ops: &mut Out, rules: &[Rule], low: &mut Lowering, table: usize) ->
     Ok(())
 }
 
-fn marks(ops: &mut Out, table: &Marks, has_parts: bool) -> Result<()> {
-    ops.num(table.marks.len() as u32);
-    ops.ascending(table.marks.keys().map(|g| *g as u32));
-    let classes = table.classes as u32;
-    ops.num(classes);
-    // The class count stands for a mark that never attaches.
-    ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
-    ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
-    ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
-    ops.num(table.bases.len() as u32);
-    ops.ascending(table.bases.keys().map(|g| *g as u32));
-    if has_parts {
+/// Entry points as those of marks, all of one class, and exits as those of bases of one part.
+fn joined(table: &BTreeMap<u16, [Option<Point>; 2]>) -> Marks {
+    let side = |side: usize| {
+        let points = table.iter();
+        points.filter_map(move |(glyph, points)| Some((*glyph, points[side]?)))
+    };
+    Marks {
+        classes: 1,
+        marks: side(0).map(|(g, point)| (g, (0, point))).collect(),
+        bases: side(1)
+            .map(|(g, point)| (g, Some((1, vec![Some(point)]))))
+            .collect(),
+    }
+}
+
+fn attach(ops: &mut Out, tables: &[Marks], to: [u32; 2]) -> Result<()> {
+    ops.all(to);
+    ops.num(tables.len() as u32);
+    for table in tables {
+        let classes = table.classes as u32;
+        ops.all([table.marks.len() as u32, classes, table.bases.len() as u32]);
+        ops.ascending(table.marks.keys().map(|g| *g as u32));
+        // The class count stands for a mark that never attaches.
+        ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
+        ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
+        ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
+        ops.ascending(table.bases.keys().map(|g| *g as u32));
         // One more than the parts there are, zero for a base that attaches nothing.
         let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(0, |b| b.0 as u32 + 1);
         if table.bases.values().any(|b| parts(b) > 255) {
             return refuse("a ligature of more than 254 parts");
         }
         ops.all(table.bases.values().map(parts));
+        let all = table.bases.values().flatten().flat_map(|base| &base.1);
+        if all.clone().count() >= 1 << 24 {
+            return refuse("more than 16 million attachment points");
+        }
+        points(ops, all.copied())?;
     }
-    let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(1, |b| b.0 as usize);
-    let parts: usize = table.bases.values().map(parts).sum();
-    if parts * table.classes >= 1 << 24 {
-        return refuse("more than 16 million attachment points");
-    }
-    // A base without parts to say so of has none of its points.
-    let none = vec![None; if has_parts { 0 } else { table.classes as usize }];
-    let of = table.bases.values().flat_map(|base| match base {
-        Some(base) => &base.1,
-        None => &none,
-    });
-    points(ops, of.copied())
+    Ok(())
 }
 
 /// Which points there are, and then where.

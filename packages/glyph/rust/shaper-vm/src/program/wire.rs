@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 18;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -14,10 +14,8 @@ pub const ALTERNATE: u8 = 1;
 pub const MATCH: u8 = 2;
 pub const POSITION: u8 = 3;
 pub const PAIR: u8 = 4;
-pub const MARK_BASE: u8 = 5;
-pub const MARK_MARK: u8 = 6;
-pub const MARK_LIGATURE: u8 = 7;
-pub const CURSIVE: u8 = 8;
+/// Moves a glyph so that a point of it meets one of a glyph before it: see `TO_BASE`.
+pub const ATTACH: u8 = 5;
 pub const MULTIPLE: u8 = 9;
 /// Single substitutions in context, tried from the end of the run.
 pub const REVERSE: u8 = 10;
@@ -28,6 +26,47 @@ pub const KERN: u8 = 12;
 /// An automaton that reads the glyphs of a run and acts on them: see `NEEDS_MARK` and what
 /// follows it.
 pub const MACHINE: u8 = 13;
+
+// What a glyph is attached to, the first word of `ATTACH`.
+/// The nearest glyph that is no mark.
+pub const TO_BASE: u32 = 0;
+/// The part of it that the glyph belongs to.
+pub const TO_PART: u32 = 1;
+/// The nearest mark. The second word is the set of glyphs looked past.
+pub const TO_MARK: u32 = 2;
+/// The last glyph, which it follows closely. The second word is whether the later of the two
+/// stays on the line.
+pub const TO_LAST: u32 = 3;
+
+/// How the tables of an operation are written, by its kind; empty for those the loader puts
+/// together itself. Every letter reads something and appends it:
+///
+/// - `N` a count, which columns after it are as long as, and `M` one that makes them longer;
+/// - `w` a number;
+/// - `=`, `+` and `~` a column of plain numbers, ascending ones and differences;
+/// - `E` the ends of lists, after which columns are as long as all lists together;
+/// - `p` and `P` points, and points that may be absent;
+/// - `Q` one more than the parts of each base, as a number with where its points end above it.
+///
+/// `g`, `s` and `v` check that what was read last are glyphs, sets or values. `*` reads a count
+/// and then the rest as often. `{` starts a table with its size, and `a` and `b` go back to the
+/// first and third count in it.
+pub const LAYOUTS: [&[u8]; 14] = [
+    b"N+~g",
+    b"N+E~g",
+    b"",
+    b"N+=v",
+    b"",
+    b"wws*{NwNa+=pb+QP",
+    b"",
+    b"",
+    b"",
+    b"N+E~g",
+    b"*{NM=sN+~g",
+    b"",
+    b"",
+    b"w",
+];
 
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
