@@ -40,7 +40,8 @@ generated:
 - **`GlyphConfig` is the device.** There is no second object to implement. All customization goes through the config.
   A new engine reuses an existing config and overrides only the parts that differ.
 - No rollback. State is changed in place; an error throws. Old state is never kept to go back to.
-- Breaking custom engines, and custom Three rasters (`read(instance)`), is accepted for 0.3.0.
+- Breaking custom engines, and custom Three rasters (`read(instance)`), is accepted for 0.3.0. **Codemod tools are
+  provided** for both.
 
 Everything below that list is the proposed design. Names and exact types are the implementer's to settle; record what
 changes here, with the reason.
@@ -138,9 +139,35 @@ The shaping VM does not reach the renderer. A renderer must never learn which sh
 
 ### Change format
 
-To be written by the renderer agent as a short table of records and fields once step 2 works, then agreed with the
-flat engine agent before either builds on it. Start from what the device parts actually read; a field no part reads is
-left out.
+Draft, to be agreed with the flat engine agent. Ids are engine numbers; core turns them into the values the device parts
+returned, so no part sees one. A field that no part reads is left out.
+
+| Record      | Fields                                                                                                                                     | Sent when                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| publication | `full`: whether it names everything                                                                                                        | always                                                                    |
+| resource    | id, reference to the portable resource                                                                                                     | a draw needs one the renderer does not hold                               |
+| buffer      | id, program, lane (or "placements"), scalar, width, capacity in rows, byte length                                                          | new, or replaced by a larger one                                          |
+| write       | buffer id, byte offset, borrowed bytes                                                                                                     | rows changed; a new or replaced buffer is written up to its last live row |
+| paragraph   | id, index in the transform table, transform                                                                                                | added, or its transform or index changed                                  |
+| draw        | id, paragraph (only for programs that draw per transform), program, variant, resource, first buffer, material, depth, first row, row count | added, or one of these fields changed                                     |
+| order       | every live draw id in paint order                                                                                                          | a draw was added, or draws moved; not for a drop                          |
+| drop        | ids of draws, paragraphs, buffers, resources                                                                                               | they are gone                                                             |
+
+Rules:
+
+1. **Bounds are not sent.** No device part of any of the three renderers reads the bounds, clip, semantic id, flags or
+   logical order of a draw. Three works out its culling bounds from the buffers. If culling by the engine's bounds is
+   added later, they come as a record of their own.
+2. **Transform belongs to the paragraph,** not to each draw.
+3. **A replaced buffer does not mention its draws.** Core knows which draws use it. If the `buffer` part returns another
+   value than before, core calls `draw` again for those draws, with the previous value. A host that grows a buffer in
+   place returns the same value and nothing is rebound. The same holds for a replaced resource.
+4. **Rows and row counts are 32 bits.** A draw is one contiguous range of rows; long draws are not split.
+5. **One id is mentioned once per publication.** Edits between two publications are added up. A draw added and dropped in
+   between is never named. "Changed" may include a draw where nothing changed; core does not compare.
+6. **After a failed engine update** the paragraph's draws are dropped and later ones get new ids. That differs from a
+   failed device part: there the engine still has its state, and core asks for a `full` publication.
+7. **`full` is not another path.** What core holds and a full publication does not name is dropped.
 
 ## Steps
 
@@ -158,7 +185,30 @@ Each step ends committed, with its checks green.
 6. **Delete** what nothing uses: schema callbacks, `CommandBufferView`, `DisplayList`, `retainedTopology`,
    `preservesHostTopology`, `PreparedRendererCommit`, `defaultRenderer`. No compatibility layer.
 7. **Join the flat engine's own changes** when they exist, and delete the adapter.
-8. **Docs:** rewrite `guides/renderer-integration.md` around overriding one part.
+8. **Codemod**, once the owner has seen the config shape (after step 4): a dated recipe in `codemods/`, following the
+   `codemod` skill, for custom engines and for custom Three rasters. It changes only what is certain to be right. A
+   hand-written `decode` body is left as it is and marked, with exact guidance in the instructions. It must never produce
+   code that compiles and draws wrongly. Proof: run it on copies of the example renderer and example raster as released in
+   0.2.0, type-check, and compare pictures. Users also need a way to run it outside this repository.
+9. **Docs:** rewrite `guides/renderer-integration.md` around overriding one part.
+
+### Migration table
+
+Kept up to date while the parts are written; the codemod is made from it.
+
+| 0.2.0                                          | 0.3.0                                                                     | Automatic?                                  |
+| ---------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| `resolve(context)`                             | `device.resource(boundary, context)`; a `resourceLease` is still accepted | yes; readers of the value then use `.value` |
+| `schema.program`, `material`, `transform`      | gone: parts get the program, material and transform themselves            | only when the callback returns its argument |
+| `schema.buffer(boundary, input)`               | `device.buffer(boundary, input, previous)`, which makes the host buffer   | no: marked                                  |
+| `schema.batch`, `instance`, `instanceSpan`     | `device.draw(boundary, input, previous)`                                  | no: marked                                  |
+| `schema.preservesHostTopology`                 | gone                                                                      | yes: removed                                |
+| `renderer().decode`, `commit`, `discard`       | `device.write`, `draw`, `order`, `finish`                                 | no: marked                                  |
+| `renderer().syncTransforms`                    | `device.transform`                                                        | an empty body is removed, otherwise marked  |
+| `renderer().dispose`                           | `dispose()` of each value, and `dispose` in the root's create options     | no: marked                                  |
+| `defaultRenderer` in the root's create options | gone; the root's host state is its `boundary`                             | no: marked                                  |
+| `shape.accepted(result)`                       | `shape.accepted()`; read the result from the boundary                     | only when the hook takes no argument        |
+| Three raster variant without `read(instance)`  | must add `read(instance)` (step 5)                                        | to be decided in step 5                     |
 
 ## Done means
 
@@ -180,3 +230,13 @@ Shaping, line breaking and layout behaviour; colour glyphs (`spike/color-glyphs`
 Add dated notes here: decisions, failures, measurements. Keep failed attempts.
 
 - 2026-12-23: plan written from the code at `7d2829ad0`. The flat engine's publication is written but not committed.
+- 2026-12-23: the change format was drafted from what the device parts of all three renderers read. Bounds, clip, semantic
+  ids, flags and logical order are read by none, so they are left out rather than sent as small changes.
+- 2026-12-23: design choices for the parts, where the sketch above left room:
+  - A part returns a value with `dispose()`. That is the matching release, and it travels with the value, so an override
+    that wraps a value wraps its release too. A `resourceLease` fits this, which lets `resolve` migrate unchanged.
+  - `buffer`, `resource` and `draw` take the previous value last. Returning it keeps it; returning another releases the
+    previous one after nothing draws from it. Create and change are therefore one function to override, not two.
+  - Every part gets the root's `boundary` first, as the schema callbacks did. That is the public home of host state.
+  - A seventh part, `finish`, is optional and runs once at the end of a publication that changed something. TypeGPU merges
+    draws and loads newly seen glyphs there, once instead of per write.
