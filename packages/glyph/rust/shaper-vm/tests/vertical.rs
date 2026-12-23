@@ -2,7 +2,8 @@
 //! from, for every glyph of a font, then generated texts.
 //!
 //! `GLYPH_VM_FACES` names a file with a font on each line, as `path` or `path#face`, after a tab if
-//! something comes before it. `GLYPH_VM_CASES` and `GLYPH_VM_SEED` set the texts of each.
+//! something comes before it. `GLYPH_VM_CASES` and `GLYPH_VM_SEED` set the texts of each, and with
+//! `GLYPH_VM_ACROSS` they run across instead.
 
 mod support;
 
@@ -66,10 +67,13 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, Stri
     }
     let mut rng = Rng(seed);
     let mut run = program::Run::default();
+    let is_across = std::env::var_os("GLYPH_VM_ACROSS").is_some();
     for case in 0..cases {
         let mut r = inventory.request(&mut rng);
-        r.direction = 2 + (case % 2) as u8;
-        let way = ["down", "up"][case % 2];
+        if !is_across {
+            r.direction = 2 + (case % 2) as u8;
+        }
+        let way = ["to the right", "to the left", "down", "up"][usize::from(r.direction)];
         let Some(plan) = program_plan(&compiled, &r) else {
             match refusal_of(&font, &r) {
                 Ok(why) => found.count(format!("texts left out: {why}")),
@@ -89,19 +93,30 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, Stri
         }
         let actual = program_shaped(&run).glyphs;
         found.count(format!("texts {way}"));
-        let Some(what) = differs(&reference, &r, &actual) else {
+        let Some((what, expected)) = differs(&reference, &r, &actual) else {
             continue;
         };
+        if what == CIRCLES {
+            found.count(format!("texts {way}: {what}"));
+            continue;
+        }
         found.count(format!("texts wrong, {way}: {what}"));
         let text = String::from_utf16_lossy(&r.text);
-        let wrong = format!("{way}, {what}: {text:?}, {r:?}\nactual {actual:?}");
+        let wrong =
+            format!("{way}, {what}: {text:?}, {r:?}\nexpected {expected:?}\nactual {actual:?}");
         found.wrong.push(wrong);
     }
     Ok(found)
 }
 
+const CIRCLES: &str = "circles that HarfBuzz leaves out";
+
 /// What a result falls short in. More flags than HarfBuzz sets are right.
-fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'static str> {
+fn differs(
+    font: &hb::Font,
+    r: &Request,
+    actual: &[Glyph],
+) -> Option<(&'static str, Vec<hb::Glyph>)> {
     let feature = |f: &([u8; 4], u32, u32, u32)| hb::Feature::ranged(f.0, f.1, f.2, f.3);
     let request = hb::Request {
         text: r.text.clone(),
@@ -122,18 +137,27 @@ fn differs(font: &hb::Font, r: &Request, actual: &[Glyph]) -> Option<&'static st
     };
     let actual: Vec<_> = actual.iter().map(glyph).collect();
     font.check(&request, &actual).err()?;
+    // HarfBuzz takes some syllables for one far away, and leaves their circles out. What it calls
+    // unsafe to concatenate depends on them too.
+    let mut lenient = actual.clone();
+    lenient.iter_mut().for_each(|g| g.flags |= 2);
+    let extra = font.check(&request, &lenient);
+    if extra.is_ok_and(|extra| extra.circles != 0) {
+        return Some((CIRCLES, Vec::new()));
+    }
     let expected = font.shape(&request);
     let ids =
         |glyphs: &[hb::Glyph]| -> Vec<_> { glyphs.iter().map(|g| (g.id, g.cluster)).collect() };
     let places =
         |glyphs: &[hb::Glyph]| -> Vec<_> { glyphs.iter().map(|g| (g.advance, g.offset)).collect() };
-    Some(if ids(&expected) != ids(&actual) {
+    let what = if ids(&expected) != ids(&actual) {
         "other glyphs"
     } else if places(&expected) != places(&actual) {
         "places"
     } else {
         "flags"
-    })
+    };
+    Some((what, expected))
 }
 
 #[test]
