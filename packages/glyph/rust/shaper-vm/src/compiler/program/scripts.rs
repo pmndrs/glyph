@@ -21,6 +21,9 @@ pub enum Kind {
     Zawgyi,
     /// The Universal Shaping Engine.
     Universal,
+    /// Any script of a font that knows all about it, and whether marks are placed without its
+    /// help.
+    Untaught(bool),
 }
 
 /// How a script is shaped, and `FORWARD`, `BACKWARD` or `EITHER`.
@@ -228,6 +231,7 @@ const DEFAULTS: &[(&[u8; 4], u32)] = &[
     // Fonts can kern and track without lookups, so the features take part in every plan.
     (b"trak", ALWAYS | KNOWN),
     (b"kern", HORIZONTAL | KNOWN),
+    (b"vkrn", DOWN_ON_REQUEST | KNOWN),
     (b"calt", HORIZONTAL),
     (b"clig", HORIZONTAL),
     (b"curs", HORIZONTAL),
@@ -413,6 +417,20 @@ impl Stages {
 }
 
 impl Style {
+    /// The style for text a font shapes by passes, which take the script's steps on themselves.
+    pub fn untaught(self) -> Self {
+        let falls_back = self.asks() & FALLS_BACK != 0;
+        let kind = match self.kind {
+            Kind::Plain => Kind::Plain,
+            _ => Kind::Untaught(falls_back),
+        };
+        Self {
+            kind,
+            stretches: false,
+            ..self
+        }
+    }
+
     /// `is_replaced` is whether the font has the feature contextual forms are replaced by.
     pub fn stages(self, is_replaced: bool, way: usize) -> Stages {
         let mut all = Stages {
@@ -505,6 +523,8 @@ impl Style {
             Kind::Thai => GENERAL & !FALLS_BACK,
             Kind::Hangul => FALLS_BACK,
             Kind::Zawgyi => 0,
+            Kind::Untaught(false) => SPLITS_MARKED | COMPOSES,
+            Kind::Untaught(true) => SPLITS_MARKED | COMPOSES | FALLS_BACK,
             Kind::Indic | Kind::Khmer => SYLLABIC | KEEPS_MARKS_APART,
             Kind::Myanmar => SYLLABIC | FLATTENS_EARLY,
             Kind::Universal => SYLLABIC | KEEPS_MARKS_APART | FLATTENS_EARLY,
@@ -517,7 +537,7 @@ impl Style {
     /// they have their places.
     pub fn steps(self) -> [Option<&'static str>; 4] {
         let [before, order, masks] = match self.kind {
-            Kind::Plain | Kind::Zawgyi => [None; 3],
+            Kind::Plain | Kind::Zawgyi | Kind::Untaught(_) => [None; 3],
             Kind::Arabic | Kind::Syriac if self.stretches => {
                 [None, Some("arabic_marks"), Some("stretched_forms")]
             }

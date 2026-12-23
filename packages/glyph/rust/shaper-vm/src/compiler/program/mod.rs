@@ -13,12 +13,13 @@ mod library;
 mod metrics;
 mod outline;
 pub mod own;
+mod passes;
 mod pictures;
 mod scripts;
 mod steps;
 mod unjoined;
 
-use super::{refuse, Result};
+use super::{aat, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
@@ -26,6 +27,7 @@ use crate::program::Program;
 use design::Design;
 use ir::*;
 use own::Own;
+use passes::Passes;
 use read_fonts::types::Tag;
 use read_fonts::FontRef;
 use scripts::{Script, Style};
@@ -141,7 +143,7 @@ fn number_first(
 /// Glyphs in a set, or where the font does not class its glyphs, those in it as each kind of
 /// glyph their character can make them.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct Group(Vec<Set>);
+pub struct Group(Vec<Set>);
 
 /// Positions an operation has to visit: those of a `start` glyph before a `next` one, before one
 /// that may be passed over, or last. `None` accepts any next glyph.
@@ -150,7 +152,7 @@ struct Trigger {
     next: Option<Group>,
 }
 
-struct Lowering {
+pub struct Lowering {
     /// One, or three where glyphs are what their characters make them.
     kinds: usize,
     /// The dotted circle, and a glyph past the last that stands for one put in while rules run.
@@ -228,37 +230,32 @@ impl Lowering {
 }
 
 /// Compiles one font face to a program.
-///
-/// Refuses a font with Apple's own shaping tables, which on Apple systems and in HarfBuzz go before
-/// OpenType's: without them its text would be shaped, but wrongly.
 pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
-    for table in [b"morx", b"mort", b"kerx", b"trak"] {
-        if font.table_data(Tag::new(table)).is_some() {
-            return refuse("a font shaped by Apple Advanced Typography tables");
-        }
-    }
-    lower(font, options)
+    lower_with(font, Passes::read(font)?, options)
 }
 
 /// The same for any font, as if Apple's tables were not there.
-///
+pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+    lower_with(font, Passes::default(), options)
+}
+
 /// A few fonts vary at their default already, most of them because they bend an axis there. They are
 /// baked able to move even if that is not asked for, since a program starts at the default.
-pub fn lower(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Result<Vec<u8>> {
     if !options.variations && font.table_data(Tag::new(b"fvar")).is_some() {
         let options = super::Options {
             variations: true,
             ..options
         };
-        let moving = lower_as_asked(font, options)?;
+        let moving = lower_as_asked(font, &mut passes, options)?;
         if Program::new(&moving).is_ok_and(|program| !program.is_at_rest()) {
             return Ok(moving);
         }
     }
-    lower_as_asked(font, options)
+    lower_as_asked(font, &mut passes, options)
 }
 
-fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
+fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) -> Result<Vec<u8>> {
     // Some conditions on features hold at the default position.
     let (words, _) = super::front(font, options, false)?;
     let words = &words[..];
@@ -268,7 +265,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     // Rules for the glyphs that are added may write others.
     for round in 0.. {
         let words = widened.as_deref().unwrap_or(words);
-        let top = last_glyph(Ir(words))?;
+        let top = last_glyph(Ir(words))?.max(passes.last_glyph());
         if top < Ir(words).glyphs() {
             break;
         }
@@ -281,6 +278,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     }
     let ir = Ir(widened.as_deref().unwrap_or(words));
     let varies = options.variations && design::varies(font);
+    passes.glyphs = ir.glyphs();
     let props = ir.props();
     let glyphs = ir.glyphs();
     let mut tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
@@ -310,7 +308,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             (tag(name), index)
         });
     let made_up: Vec<_> = made_up.collect();
-    let mut systems = systems(ir, &tables, &own, varies, &made_up)?;
+    let mut systems = systems(ir, &tables, passes, &own, varies, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -372,8 +370,10 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     let mut ops = Out::default();
     let mut triggers: Vec<Vec<Trigger>> = Vec::new();
     let kerns = ir.kerns();
+    // Those that change glyphs, all that rules and features run, and all there are.
     ops.num(order.iter().filter(|op| op.0 == 0).count() as u32);
-    ops.num((order.len() + kerns.len()) as u32);
+    ops.num(order.len() as u32);
+    ops.num((order.len() + passes.count() + kerns.len()) as u32);
     for (table, index) in &order {
         let lookup = &tables[*table][index];
         let skip = low.ignored(ir, &props, lookup.props);
@@ -483,15 +483,20 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         let starts = |t: &Trigger| t.start.0.iter().flat_map(|s| &s.0).any(|w| *w != 0);
         triggers.push(wanted.filter(starts).collect());
     }
-    // Subtables of the kern table, each an operation that passes over marks.
+    // Passes and subtables of the kern table, whose operations pass over marks.
     let marks = low.ignored(ir, &props, 8);
+    let marks = low.sets.add(marks) as u32;
+    let first = order.len() as u32;
+    let lowered = passes.lower(first, marks, &mut low, &mut kerning, &mut ops)?;
+    triggers.extend((0..passes.count()).map(|_| Vec::new()));
+    let mut legacy = Vec::new();
     for kern in &kerns {
         ops.num(match kern.work {
             KernWork::Pairs(_) => KERN,
-            KernWork::Machine { .. } => KERN_STATES,
+            KernWork::Machine { .. } => MACHINE,
         } as u32);
-        ops.num(low.sets.add(marks.clone()) as u32);
-        ops.num(kern.crosses as u32);
+        ops.num(marks);
+        ops.num(if kern.crosses { CROSSES } else { 0 });
         match &kern.work {
             KernWork::Pairs(tables) => {
                 kerning.lower(tables, &mut ops);
@@ -500,19 +505,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
                 glyphs,
                 classes,
                 entries,
-            } => {
-                ops.num(glyphs.len() as u32);
-                ops.ascending(glyphs.keys().map(|g| *g as u32));
-                ops.all(glyphs.values().map(|c| *c as u32));
-                ops.num(*classes as u32);
-                ops.num(entries.len() as u32);
-                ops.all(entries.iter().map(|e| e.0 as u32));
-                ops.all(entries.iter().map(|e| e.1 as u32));
-                for values in entries.iter().filter_map(|e| e.2.as_ref()) {
-                    ops.num(values.len() as u32);
-                    values.iter().for_each(|v| ops.signed(*v as i32));
-                }
-            }
+            } => legacy.push(passes::legacy(glyphs, *classes, entries)),
         }
         triggers.push(vec![Trigger {
             start: low.group(&kern.first),
@@ -521,6 +514,8 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     }
 
     systems.intern(&mut low);
+    let machines = passes.machines();
+    let machines: Vec<_> = machines.chain(legacy.iter().map(|m| (m, false))).collect();
 
     // Glyph classes: one for every combination of sets, starts and nexts, and of rule starts.
     let mut keys: Vec<&Set> = low.sets.items.iter().flat_map(|g| &g.0).collect();
@@ -543,9 +538,14 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         for (i, key) in keys.iter().enumerate() {
             bits[i / 64] |= (key.has(g) as u64) << (i % 64);
         }
+        let g = low
+            .circle
+            .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
+        bits.extend(machines.iter().map(|(machine, _)| machine.column(g) as u64));
         bits
     });
-    if members.len() * low.kinds > 1 << 16 {
+    // One more is for deleted glyphs.
+    if members.len() * low.kinds + 1 > 1 << 16 {
         return refuse("more glyph classes than 16 bits number");
     }
     if members.len() > MAPPED_CLASSES {
@@ -583,6 +583,10 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     let mut boxed = None;
     if !kerns_across {
         boxed = boxed_glyphs(&characters, &systems.stacked(&own), &tables[0]);
+        // What passes make of glyphs is not followed.
+        for boxed in boxed.iter_mut().filter(|_| passes.rewrites) {
+            [&mut boxed.glyphs, &mut boxed.marks].map(|set| *set = Set::of(0..glyphs));
+        }
     }
     // A program for some scripts alone leaves the marks of a font without any where they come.
     let boxed = boxed.filter(|boxed| own.is_all() || boxed.has_marks);
@@ -602,7 +606,7 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
     }
     kerning.write(&mut out);
     out.0.extend(ops.0);
-    // Rules by the class they start at, written now that classes are known.
+    // Rules by the class they start at and machines, written now that classes are known.
     for (table, index) in &order {
         if let Work::Match(rules) = &tables[*table][index].work {
             let mut sets: Vec<Vec<u32>> = vec![Vec::new(); members.len()];
@@ -631,10 +635,17 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             }
         }
     }
+    for (machine, anew) in machines {
+        passes.machine(machine, anew, &members, &mut out)?;
+    }
     for wanted in &triggers {
         out.num(wanted.len() as u32);
         for trigger in wanted {
-            let start = listed(&trigger.start);
+            let mut start = listed(&trigger.start);
+            // A deleted glyph's class is the one after all others.
+            if trigger.start.0.iter().any(|set| set.has(aat::DELETED)) {
+                start.push((members.len() * low.kinds) as u32);
+            }
             out.num(start.len() as u32);
             out.ascending(start);
             // Zero stands for any glyph; a trigger without a next glyph never comes here.
@@ -655,7 +666,9 @@ fn lower_as_asked(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             kern_table |= if ir.w(H_FLAGS) & flag != 0 { bit } else { 0 };
         }
     }
+    kern_table |= if passes.places { HAS_PLACING } else { 0 };
     out.num(kern_table);
+    passes.write(&lowered, &mut out);
     systems.write(&mut out, &low.numbers, &own);
     let values = (0..).zip(&kerning.values.items);
     let values = values.filter(|(_, value)| value.rows != [0; 4]);
@@ -813,7 +826,7 @@ fn last_glyph(ir: Ir) -> Result<u16> {
     Ok(last)
 }
 
-/// `real` glyphs are the font's own; others have no advance.
+/// `real` glyphs are the font's own; others have no advance. The last is for deleted ones.
 fn advances(ir: Ir, real: usize) -> Vec<i32> {
     let glyphs = ir.glyphs() as usize;
     let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
@@ -824,7 +837,7 @@ fn advances(ir: Ir, real: usize) -> Vec<i32> {
         0 => half,
         _ => last(at, g),
     };
-    (0..glyphs).map(advance).collect()
+    (0..=glyphs).map(advance).collect()
 }
 
 /// The scripts a font is for, from the front end's words.
@@ -1002,8 +1015,8 @@ struct Setup {
     version: u32,
     /// For either table the default system and those of languages.
     tables: [(usize, Vec<(u32, usize)>); 2],
-    /// Whether positions come from the font's own table.
-    positions: bool,
+    /// Where positions come from, and `REWRITES`.
+    how: u32,
 }
 
 struct Systems {
@@ -1042,6 +1055,8 @@ struct For<'a> {
     stages: scripts::Stages,
     vertical: bool,
     version: u32,
+    /// Whether lookups of either table are used, rather than passes.
+    uses: [bool; 2],
 }
 
 impl For<'_> {
@@ -1122,7 +1137,9 @@ impl Lists<'_> {
             };
             let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(*list) as usize).iter().collect();
             for lookup in lookups {
-                if let Some(work) = self.tables[table].get(lookup) {
+                // Features take part in plans even where passes stand in for their lookups.
+                let work = self.tables[table].get(lookup);
+                if let Some(work) = work.filter(|_| whom.uses[table]) {
                     if whom.style.is_random(*name) && work.overlaps {
                         return refuse("random alternates of a glyph in several subtables");
                     }
@@ -1216,6 +1233,7 @@ impl Lists<'_> {
         script: &Script,
         styles: &mut Pool<Style>,
         way: usize,
+        passes: &Passes,
     ) -> Result<Option<Setup>> {
         let vertical = way == scripts::DOWN;
         let listed = [0, 1].map(|table| self.listed(table, script));
@@ -1223,6 +1241,18 @@ impl Lists<'_> {
         let mut style = script.style(names[0], vertical);
         let is_joined = matches!(style.kind, scripts::Kind::Arabic | scripts::Kind::Syriac);
         style.stretches = is_joined && self.lists[0].1.iter().any(|f| f.0 == tag(b"stch"));
+        // Apple's tables go before OpenType's, but for those of position beside substitutions.
+        let has = [S_GSUB, S_GPOS].map(|section| self.ir.section(section) != 0);
+        let rewrites = passes.rewrites && (!vertical || !has[0]);
+        let trusts = has[1] && (rewrites || style.trusts_positions(names[1]));
+        let from = if passes.places && !(!rewrites && has[0] && trusts) {
+            FROM_PASSES
+        } else if trusts {
+            FROM_LOOKUPS
+        } else {
+            FROM_NOWHERE
+        };
+        let style = if rewrites { style.untaught() } else { style };
         if !style.is_finished() {
             return Ok(None);
         }
@@ -1240,6 +1270,7 @@ impl Lists<'_> {
             stages: style.stages(is_replaced, way),
             vertical,
             version,
+            uses: [!rewrites, from != FROM_PASSES],
         };
         let mut tables = [(0, Vec::new()), (0, Vec::new())];
         for (table, (default, languages)) in tables.iter_mut().enumerate() {
@@ -1260,7 +1291,7 @@ impl Lists<'_> {
             style: styles.add(style),
             version,
             tables,
-            positions: self.ir.section(S_GPOS) != 0 && style.trusts_positions(names[1]),
+            how: from | if rewrites { REWRITES } else { 0 },
         }))
     }
 }
@@ -1268,6 +1299,7 @@ impl Lists<'_> {
 fn systems(
     ir: Ir,
     tables: &[BTreeMap<u16, Lookup>; 2],
+    passes: &Passes,
     own: &Own,
     varies: bool,
     made_up: &[(u32, u16)],
@@ -1321,7 +1353,7 @@ fn systems(
         let is_first = scripts.is_empty();
         let mut ways = [None; 3];
         for (way, place) in ways.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &mut styles, way)? else {
+            let Some(setup) = lists.setup(&script, &mut styles, way, passes)? else {
                 continue;
             };
             *place = Some(setups.add(setup));
@@ -1349,7 +1381,8 @@ impl Systems {
     fn stacked(&self, own: &Own) -> Own {
         let stacks = |setup: &usize| {
             let setup = &self.setups[*setup];
-            !setup.positions && self.styles[setup.style].asks() & FALLS_BACK != 0
+            setup.how & !REWRITES == FROM_NOWHERE
+                && self.styles[setup.style].asks() & FALLS_BACK != 0
         };
         let all = self
             .scripts
@@ -1415,7 +1448,7 @@ impl Systems {
                     out.num(*system as u32);
                 }
             }
-            out.num(setup.positions as u32);
+            out.num(setup.how);
         }
         out.num(self.scripts.len() as u32);
         for (script, setups) in &self.scripts {
@@ -1424,9 +1457,12 @@ impl Systems {
                 .iter()
                 .flatten()
                 .map(|s| self.styles[self.setups[*s].style]);
-            let has_steps = styles
-                .into_iter()
-                .any(|style| style.kind != scripts::Kind::Plain);
+            let has_steps = styles.into_iter().any(|style| {
+                !matches!(
+                    style.kind,
+                    scripts::Kind::Plain | scripts::Kind::Untaught(_)
+                )
+            });
             let parameters = if has_steps {
                 script.parameters()
             } else {

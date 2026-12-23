@@ -253,7 +253,7 @@ impl Design {
         let shapes = Shapes::new(font);
         let mut boxed = asks.boxed;
         let upright = asks.vertical.then(|| {
-            let count = [real, ir.glyphs() as u32];
+            let count = [real, ir.glyphs() as u32 + 1];
             let has_boxes = boxed.is_some() || asks.varies;
             metrics::vertical(font, &shapes, ir.w(H_UPEM) as i32, count, has_boxes)
         });

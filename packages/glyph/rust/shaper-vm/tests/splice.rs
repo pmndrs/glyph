@@ -278,11 +278,12 @@ fn new_worst(worst: &mut usize, len: usize) -> bool {
 /// Edits texts of a font at its default position, or of a program that was moved.
 fn run(
     data: &[u8],
+    index: u32,
     moved: Option<&vm::program::Program>,
     cases: usize,
     seed: u64,
 ) -> Result<Outcome, String> {
-    let font = FontRef::from_index(data, 0).unwrap();
+    let font = FontRef::from_index(data, index).unwrap();
     let options = vm::compiler::Options {
         extents: true,
         ..Default::default()
@@ -381,6 +382,7 @@ fn run(
                         let shaped = |glyphs| Shaped {
                             glyphs,
                             kern_flagged: None,
+                            skipped: None,
                         };
                         let (a, b) = (shaped(cold.clone()), shaped(spliced));
                         let class = difference(&a, &b).unwrap();
@@ -423,11 +425,19 @@ fn spliced_windows_equal_cold_shapes() {
     }
     let cases = env::var("GLYPH_VM_CASES").map_or(20_000, |v| v.parse().unwrap());
     let results: Vec<_> = std::thread::scope(|scope| {
-        let chunks = paths.chunks(paths.len().div_ceil(6));
+        let chunks = paths.chunks(paths.len().div_ceil(number("GLYPH_VM_THREADS", 6) as usize));
         let workers: Vec<_> = chunks
             .map(|chunk| {
                 scope.spawn(move || {
-                    let one = |p: &String| (p.clone(), run(&fs::read(p).unwrap(), None, cases, 7));
+                    let one = |face: &String| {
+                        // A face of a collection is named by its number.
+                        let (path, index) = match face.rsplit_once('#') {
+                            Some((path, index)) => (path, index.parse().unwrap()),
+                            None => (&face[..], 0),
+                        };
+                        let data = fs::read(path).unwrap();
+                        (face.clone(), run(&data, index, None, cases, 7))
+                    };
                     chunk.iter().map(one).collect::<Vec<_>>()
                 })
             })
@@ -479,7 +489,7 @@ fn spliced_windows_equal_cold_shapes_when_moved() {
             let place: Vec<_> = axes.map(|_| rng.below(0x8001) as i32 - 0x4000).collect();
             let place: Vec<_> = place.into_iter().map(|at| at as i16).collect();
             program.set_position(&place);
-            let outcome = run(data, Some(&program), cases, seed).unwrap();
+            let outcome = run(data, 0, Some(&program), cases, seed).unwrap();
             println!("{name} at {place:?}: {outcome:?}");
             bad += outcome.mismatches;
         }

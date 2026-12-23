@@ -30,10 +30,7 @@ const FIXTURES: &[&str] = &[
 fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, String> {
     let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
-    // HarfBuzz would shape by Apple's tables first.
-    let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
-    let data = with_tables(&font, &without);
-    let reference = hb::Font::new(&data, 0)?;
+    let reference = hb::Font::new(data, index)?;
     let mut found = Counts::default();
     let count = font.maxp().map_err(|e| e.to_string())?.num_glyphs();
     for glyph in 0..count {

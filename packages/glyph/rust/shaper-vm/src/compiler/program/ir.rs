@@ -276,8 +276,9 @@ impl<'a> Ir<'a> {
                     }
                     let values = self.d(entry + 2);
                     let values = (flags & KERN_ENTRY_VALUES != 0).then(|| {
-                        let n = if values == 0 { 0 } else { 8 };
-                        self.words(values, n).iter().map(|v| *v as i16).collect()
+                        let room = if values == 0 { 0 } else { self.w(values + 8) };
+                        let values = self.words(values, room as usize).iter();
+                        values.map(|v| *v as i16).collect()
                     });
                     entries.push((next, flags, values));
                 }

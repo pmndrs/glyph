@@ -1,6 +1,9 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
+pub mod apple;
+
+use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,6 +78,8 @@ impl Request {
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
     pub kern_flagged: Option<bool>,
+    /// Why there is nothing to compare.
+    pub skipped: Option<String>,
 }
 
 fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
@@ -91,6 +96,21 @@ fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
 
 pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     harfrust_with(shaper, r, None)
+}
+
+/// What HarfBuzz makes of a request.
+pub fn harfbuzz(font: &hb::Font, r: &Request) -> Vec<hb::Glyph> {
+    let mut request = hb::Request::new("", r.direction, r.script);
+    request.text = r.text.clone();
+    request.item = r.item.clone();
+    request.language = r.language.map(|tag| hb::language_of(tag.to_be_bytes()));
+    let features = r.features.iter();
+    request.features = features
+        .map(|(tag, value, start, end)| hb::Feature::ranged(*tag, *value, *start, *end))
+        .collect();
+    request.level = r.level;
+    request.flags = r.flags;
+    font.shape(&request)
 }
 
 /// Glyph boxes a host supplies to both shapers, in the engine's layout.
@@ -181,6 +201,7 @@ pub fn harfrust_with(shaper: &harfrust::Shaper, r: &Request, boxes: Option<Boxes
     let glyphs = out.glyph_infos().iter().zip(out.glyph_positions());
     Shaped {
         kern_flagged: out.kern_table_flagged(),
+        skipped: None,
         glyphs: glyphs
             .map(|(info, pos)| Glyph {
                 id: info.glyph_id,
@@ -249,6 +270,7 @@ pub fn collect(out: &vm::Glyphs) -> Shaped {
     let glyphs = out.infos().iter().zip(out.positions());
     Shaped {
         kern_flagged: out.kern_table_flagged(),
+        skipped: None,
         glyphs: glyphs
             .map(|(info, pos)| Glyph {
                 id: info.glyph_id,
@@ -295,6 +317,7 @@ pub fn difference(a: &Shaped, b: &Shaped) -> Option<&'static str> {
 /// that as unsafe, since a text joined where it says nothing has to come out right.
 pub fn shortfall(expected: &Shaped, actual: &Shaped) -> Option<&'static str> {
     let mut wider = Shaped {
+        skipped: None,
         glyphs: expected.glyphs.clone(),
         kern_flagged: expected.kern_flagged,
     };
@@ -414,6 +437,10 @@ impl Inventory {
             }
         }
         features.extend([*b"kern", *b"liga", *b"calt", *b"ccmp", *b"mark"]);
+        let kerns = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).is_some();
+        if kerns(b"kern") || kerns(b"kerx") {
+            features.insert(*b"vkrn");
+        }
         Self {
             scripts: scripts.into_iter().collect(),
             common,
@@ -566,6 +593,16 @@ pub struct Tally {
     pub first: Option<String>,
     /// The first of each class.
     pub samples: BTreeMap<&'static str, String>,
+    /// Texts along a line, then those down a column.
+    pub sides: [Side; 2],
+}
+
+#[derive(Default, Debug)]
+pub struct Side {
+    pub cases: usize,
+    pub classes: BTreeMap<&'static str, usize>,
+    /// Cases nothing was compared for, by the reason.
+    pub skipped: BTreeMap<String, usize>,
 }
 
 impl Tally {
@@ -580,6 +617,15 @@ impl Tally {
         }
         if self.first.is_none() {
             self.first = other.first;
+        }
+        for (side, other) in self.sides.iter_mut().zip(other.sides) {
+            side.cases += other.cases;
+            for (class, n) in other.classes {
+                *side.classes.entry(class).or_default() += n;
+            }
+            for (why, n) in other.skipped {
+                *side.skipped.entry(why).or_default() += n;
+            }
         }
         for (class, sample) in other.samples {
             self.samples.entry(class).or_insert(sample);
@@ -718,7 +764,7 @@ pub fn run(
     both: impl Fn(&Request, &mut vm::Buffer, usize) -> (Shaped, Shaped) + Sync,
 ) -> Result<Tally, String> {
     let both = &both;
-    let threads = 6;
+    let threads = number("GLYPH_VM_THREADS", 6) as usize;
     let mut total = Tally::default();
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
@@ -739,7 +785,14 @@ pub fn run(
                         let (expected, actual) = both(&request, &mut buffer, gap);
                         tally.cases += 1;
                         tally.glyphs += expected.glyphs.len();
+                        let side = &mut tally.sides[(request.direction > 1) as usize];
+                        side.cases += 1;
+                        if let Some(why) = &actual.skipped {
+                            *side.skipped.entry(why.clone()).or_default() += 1;
+                            continue;
+                        }
                         if let Some(class) = difference(&expected, &actual) {
+                            *side.classes.entry(class).or_default() += 1;
                             *tally.classes.entry(class).or_default() += 1;
                             let size = request.text.len();
                             if !tally.samples.contains_key(class) || size < 6 {
@@ -816,7 +869,7 @@ fn shrink(mut request: Request, mut differs: impl FnMut(&Request) -> bool) -> Re
     }
 }
 
-struct Rows<'a>(&'a [Glyph]);
+pub struct Rows<'a>(pub &'a [Glyph]);
 impl std::fmt::Debug for Rows<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for g in self.0 {
@@ -906,8 +959,7 @@ pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     every_script: true,
 };
 
-/// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
-/// that `program::compile` refuses for them are compared all the same.
+/// Compiles a font to a shaping program.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
     load_with(font, true)
 }
@@ -917,7 +969,7 @@ pub fn load_with(font: &FontRef, every_script: bool) -> Result<vm::program::Prog
         every_script,
         ..PROGRAM_OPTIONS
     };
-    let bytes = vm::compiler::program::lower(font, options).map_err(|e| e.to_string())?;
+    let bytes = vm::compiler::program::compile(font, options).map_err(|e| e.to_string())?;
     vm::program::Program::new(&bytes).map_err(|e| e.to_string())
 }
 
@@ -927,7 +979,7 @@ pub fn lower_program(font: &FontRef, variations: bool) -> Result<Vec<u8>, String
         variations,
         ..PROGRAM_OPTIONS
     };
-    vm::compiler::program::lower(font, options).map_err(|e| e.to_string())
+    vm::compiler::program::compile(font, options).map_err(|e| e.to_string())
 }
 
 pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::program::Plan> {
@@ -1020,6 +1072,7 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
     let glyphs = run.glyphs().iter().zip(run.positions());
     Shaped {
         kern_flagged: run.kern_table(),
+        skipped: None,
         glyphs: glyphs
             .map(|(glyph, position)| Glyph {
                 id: glyph.glyph() as u32,
@@ -1031,9 +1084,6 @@ pub fn program_shaped(run: &vm::program::Run) -> Shaped {
             .collect(),
     }
 }
-
-/// Tables of Apple's own shaping, which the compiler has no operations for yet.
-pub const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
 
 /// A font with some tables replaced, or removed when there is nothing to put in their place.
 pub fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {

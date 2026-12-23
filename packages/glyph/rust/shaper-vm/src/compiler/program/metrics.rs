@@ -35,7 +35,7 @@ pub struct Upright {
 }
 
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
-/// empty.
+/// empty, as deleted ones are.
 pub fn vertical(
     font: &FontRef,
     shapes: &Shapes,
@@ -54,6 +54,14 @@ pub fn vertical(
     };
     let origin = |g| match (&vorg, &vmtx) {
         (Some(vorg), _) => vorg.vertical_origin_y(GlyphId::new(g)) as i32,
+        (None, Some(_))
+            if shapes
+                .outlines
+                .as_ref()
+                .is_some_and(|(loca, _)| g >= real.min(loca.len() as u32)) =>
+        {
+            0
+        }
         (None, Some(vmtx)) if shapes.outlines.is_some() => match shapes.outline(g) {
             Some([.., top]) => shapes.top(vmtx, g, MOST_DEPTH).unwrap_or(top as i32),
             None => em,

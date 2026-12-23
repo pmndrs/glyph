@@ -234,14 +234,6 @@ fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -
 /// Shapes a font at seeded places like HarfBuzz, half of the texts running down or up.
 fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, String> {
     let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
-    let has = |tag: &&&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
-    if APPLE_TABLES.iter().any(|tag| has(&tag)) {
-        // HarfBuzz would shape by these first.
-        let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
-        let mut found = check(&with_tables(&font, &without), 0, seed, cases)?;
-        found.count("fonts without their tables for Apple's shaping");
-        return Ok(found);
-    }
     let bytes = lower_program(&font, true)?;
     let mut program = Program::new(&bytes).map_err(|e| e.to_string())?;
     let mut found = Counts::default();

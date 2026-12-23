@@ -18,6 +18,7 @@ mod design;
 mod load;
 mod machine;
 mod marks;
+mod passes;
 mod plan;
 pub(crate) mod record;
 mod script;
@@ -97,6 +98,9 @@ pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) -> Resu
     run.start(text);
     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
         text::load(program, plan, text, run)?;
+    }
+    if plan.rewrites {
+        run.switched.switch(program, plan, text.ranges);
     }
     machine::execute(program, plan, run)
 }

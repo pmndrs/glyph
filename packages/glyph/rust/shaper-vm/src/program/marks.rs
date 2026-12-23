@@ -80,7 +80,7 @@ fn around(
     let marks = marks.zip(&mut run.positions[base + 1..end]);
     let Some([_, top, _, height]) = program.extents(on.glyph()) else {
         for (_, position) in marks.filter(|(g, _)| g.props & NONSPACING != 0) {
-            position.flatten(!run.backward);
+            position.flatten(plan.keeps_places && !run.backward);
         }
         return;
     };

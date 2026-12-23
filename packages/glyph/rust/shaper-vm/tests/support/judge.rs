@@ -61,7 +61,16 @@ pub fn compare_text(
     };
     let ranges = ranges(r);
     let text = program_text(r, &ranges, r.text.len() / 2);
-    if let Err(why) = pmndrs_glyph_shaper_vm::program::shape(program, &plan, &text, run) {
+    let done = pmndrs_glyph_shaper_vm::program::shape(program, &plan, &text, run);
+    // Where one of them gives up, the other has to.
+    let ends = judge.try_shape(&asked(r)).is_some();
+    let trouble = match done {
+        Err(_) if !ends => return found.count(format!("texts {way} without an end")),
+        Err(why) => Some(why.to_string()),
+        Ok(()) if !ends => Some("a text HarfBuzz finds no end of".to_owned()),
+        Ok(()) => None,
+    };
+    if let Some(why) = trouble {
         found.count(format!("texts wrong, {way}: {why}"));
         found.wrong.push(format!("{way}, {why}: {r:?}"));
         return;

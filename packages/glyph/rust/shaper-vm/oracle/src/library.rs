@@ -84,6 +84,7 @@ library! {
     hb_shape_plan_reference: fn(Ptr) -> Ptr;
     hb_shape_plan_destroy: fn(Ptr);
     hb_shape_plan_execute: fn(Ptr, Ptr, Ptr, *const Setting, c_uint) -> c_int;
+    hb_buffer_allocation_successful: fn(Ptr) -> c_int;
 }
 
 #[repr(C)]
@@ -343,14 +344,20 @@ impl<'a> Font<'a> {
 
     /// With `HARFBUZZ_FAST`, unsafe-to-concat flags the build for speed does not set are marked.
     pub fn shape(&self, r: &Request) -> Vec<Glyph> {
-        let mut glyphs = self.shape_once(r);
-        if let Some(fast) = &self.fast {
-            mark_disputes(&mut glyphs, &fast.shape_once(r));
-        }
-        glyphs
+        let glyphs = self.try_shape(r);
+        glyphs.unwrap_or_else(|| panic!("HarfBuzz could not shape {}", r.to_json()))
     }
 
-    fn shape_once(&self, r: &Request) -> Vec<Glyph> {
+    /// `None` where HarfBuzz fails, which it does when a text takes more work than it allows.
+    pub fn try_shape(&self, r: &Request) -> Option<Vec<Glyph>> {
+        let mut glyphs = self.shape_once(r)?;
+        if let Some(fast) = &self.fast {
+            mark_disputes(&mut glyphs, &fast.shape_once(r)?);
+        }
+        Some(glyphs)
+    }
+
+    fn shape_once(&self, r: &Request) -> Option<Vec<Glyph>> {
         assert!(
             r.item.start <= r.item.end && r.item.end <= r.text.len(),
             "the run is outside the text"
@@ -414,23 +421,25 @@ impl<'a> Font<'a> {
                 let shaped =
                     (hb.hb_shape_plan_execute)(plan, self.font, buffer, features.as_ptr(), n);
                 (hb.hb_shape_plan_destroy)(plan);
-                assert!(shaped != 0, "HarfBuzz could not shape {}", r.to_json());
+                // It says so there too when its allowance of work is used up.
+                if shaped == 0 || (hb.hb_buffer_allocation_successful)(buffer) == 0 {
+                    return None;
+                }
                 let mut n = 0;
                 let infos = (hb.hb_buffer_get_glyph_infos)(buffer, &mut n);
                 let positions = (hb.hb_buffer_get_glyph_positions)(buffer, &mut n);
-                (0..n as usize)
-                    .map(|i| {
-                        let (info, position) = (&*infos.add(i), &*positions.add(i));
-                        Glyph {
-                            id: info.codepoint,
-                            cluster: info.cluster,
-                            // All flags HarfBuzz defines: the third is for stretching.
-                            flags: info.mask & 7,
-                            advance: (position.x_advance, position.y_advance),
-                            offset: (position.x_offset, position.y_offset),
-                        }
-                    })
-                    .collect()
+                let glyphs = (0..n as usize).map(|i| {
+                    let (info, position) = (&*infos.add(i), &*positions.add(i));
+                    Glyph {
+                        id: info.codepoint,
+                        cluster: info.cluster,
+                        // All flags HarfBuzz defines: the third is for stretching.
+                        flags: info.mask & 7,
+                        advance: (position.x_advance, position.y_advance),
+                        offset: (position.x_offset, position.y_offset),
+                    }
+                });
+                Some(glyphs.collect())
             }
         })
     }

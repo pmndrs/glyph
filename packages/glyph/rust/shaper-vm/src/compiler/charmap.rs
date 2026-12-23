@@ -159,6 +159,10 @@ pub(super) fn write(out: &mut Out, font: &FontRef) -> Result<(u32, u32)> {
     if let Some(charmap) = &charmap {
         for c in 0..=0x10FFFF {
             if let Some(glyph) = charmap.map(c) {
+                // The end of a list of segments, which some fonts write as if it meant something.
+                if (c, glyph) == (0xFFFF, MISS as u32) {
+                    continue;
+                }
                 if glyph >= MISS as u32 {
                     return refuse(format!("U+{c:04X} maps to glyph {glyph}"));
                 }
