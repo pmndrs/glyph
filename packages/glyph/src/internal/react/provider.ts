@@ -62,8 +62,8 @@ const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>(
 
 /**
  * The table declarations of one React entry: one per table object, so StrictMode's second render and a remount reuse the
- * faces. Each entry keeps its own, because they retain faces in different phases of a commit, and a table handed from
- * one entry's provider to the other's would be disposed in between.
+ * faces. Each entry keeps its own: a table handed from one entry's provider to the other's could be released before it is
+ * retained again.
  */
 export function createProviderFontFaces(): (table: ProviderFontFaceTable | undefined) => ProviderFontFaces {
   const declared = new WeakMap<ProviderFontFaceTable, ProviderFontFaces>();

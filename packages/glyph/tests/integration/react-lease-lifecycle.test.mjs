@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { StrictMode, Suspense, createElement, useLayoutEffect, useState } from 'react';
+import { Fragment, StrictMode, Suspense, createElement, use, useLayoutEffect, useState } from 'react';
 import { peek } from 'suspend-react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
@@ -130,6 +130,61 @@ test('GlyphProvider reuses equal inline source tables and releases its declarati
     assert.equal(ownedFace.disposed, true, 'the provider must dispose declarations it creates from source forms');
   } finally {
     createdFaces.restore();
+  }
+});
+
+test('a text hidden by its Suspense boundary keeps its root and faces, and is shown again', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const src = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  const format = bitmap({ strikes: [16] });
+  const fixture = await loadFixture();
+  const fontFaces = { Label: { src, format } };
+  let text;
+  const ref = (value) => void (text = value ?? text);
+  function Late({ pending }) {
+    use(pending);
+    return null;
+  }
+  const kept = {
+    'default root': createElement(Text, { font: fixture.font, ref }, 'kept'),
+    'provider with fontFaces': createElement(
+      GlyphProvider,
+      { fontFaces },
+      createElement(Text, { font: 'Label', ref }, 'kept'),
+    ),
+  };
+  try {
+    for (const [name, element] of Object.entries(kept)) {
+      for (const wrapper of [Fragment, StrictMode]) {
+        const where = `${name}, ${wrapper === StrictMode ? 'StrictMode' : 'plain'}`;
+        const gate = Promise.withResolvers();
+        const tree = (late) =>
+          createElement(
+            wrapper,
+            null,
+            createElement(
+              Suspense,
+              { fallback: null },
+              createElement(Fragment, { key: 'kept' }, element),
+              late ? createElement(Late, { key: 'late', pending: gate.promise }) : null,
+            ),
+          );
+        const renderer = await create(tree(false), { frameloop: 'never' });
+        const mounted = text;
+        assert.equal(mounted.disposed, false, where);
+        await renderer.update(tree(true));
+        await act(async () => new Promise((resolve) => setImmediate(resolve)));
+        assert.equal(mounted.disposed, false, `${where}: hidden`);
+        await act(async () => gate.resolve());
+        assert.ok(text === mounted, `${where}: shown again`);
+        mounted.text = 'edited';
+        assert.ok(mounted.measure().glyphCount > 0, where);
+        await renderer.unmount();
+        assert.equal(mounted.disposed, true, `${where}: unmounted`);
+      }
+    }
+  } finally {
+    fixture.dispose();
   }
 });
 

@@ -6,6 +6,7 @@ import {
   isValidElement,
   use,
   useImperativeHandle,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -250,8 +251,9 @@ export function GlyphProvider({
   const [context] = useState<GlyphReactContext>(() =>
     Object.freeze({ handle: selection.handle, root: selection.root, fontFaces: faces.byName }),
   );
-  useLayoutEffect(() => faces.retain(), [faces]);
-  useLayoutEffect(() => defaultResource?.retain(), [defaultResource]);
+  // Passive: a Suspense boundary that hides the provider ends its layout effects, and the texts it keeps need both.
+  useEffect(() => faces.retain(), [faces]);
+  useEffect(() => defaultResource?.retain(), [defaultResource]);
 
   return withProviderBoundaries(createElement(GlyphHandleContext, { value: context }, children), {
     fontFaces,

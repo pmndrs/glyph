@@ -19,3 +19,7 @@ An `Svg` with a path too dense to draw released none of the outlines encoded bef
 value. A Vue `Svg` whose
 next source is invalid keeps its drawing. The [Vue guide](../guides/vue.md) and [package page](../packages/glyph.md)
 describe the adapters.
+
+In React Three Fiber, a text hidden by a Suspense boundary could not be shown again: `/react` held the default root and a
+provider's `fontFaces` in layout effects, which React ends when it hides a tree. It holds them in passive effects now, as
+`/pixi3d/react` does.
