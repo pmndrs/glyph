@@ -12,6 +12,7 @@ use super::record::*;
 use super::text::class;
 use super::wire::*;
 use super::Error;
+use alloc::vec::Vec;
 
 // A record's side: its syllable in the low byte, then its category, its position and a number
 // steps use as they like.
