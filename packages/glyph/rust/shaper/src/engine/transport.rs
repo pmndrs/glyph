@@ -509,8 +509,8 @@ struct HeaderValues {
 
 pub(crate) struct StagedPlan {
     retained_host_topology: bool,
-    codec_handle: u32,
-    capability_set: u32,
+    pub codec_handle: u32,
+    pub capability_set: u32,
     codec_fingerprint: u64,
     layout: EncodedPlanLayout,
 }

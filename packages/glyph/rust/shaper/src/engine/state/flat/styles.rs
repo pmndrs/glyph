@@ -40,6 +40,10 @@ impl FlatStyles {
         }
     }
 
+    pub(super) fn first(&self) -> Option<&ResolvedStyle> {
+        self.segments.first().map(|segment| &segment.style)
+    }
+
     pub(super) fn font_stacks(&self) -> impl Iterator<Item = u32> + '_ {
         self.segments
             .iter()
