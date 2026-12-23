@@ -3,6 +3,7 @@
 use crate::compiler::{refuse, Result};
 use crate::format::*;
 use crate::program::wire::Kind;
+use crate::vm::set_digest::hb_set_digest_t;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -674,6 +675,15 @@ fn merge_orders(lists: &[Vec<usize>]) -> Result<Vec<usize>> {
 }
 
 /// HarfRust's three approximate filters over second glyphs, whose answer is visible in the flags.
+/// Glyphs that HarfBuzz cannot tell from these by its digest of them, as far as a font has any.
+pub fn alike(glyphs: impl IntoIterator<Item = u16>, count: u16) -> Set {
+    let mut digest = hb_set_digest_t::new();
+    glyphs.into_iter().for_each(|g| digest.add(g.into()));
+    let words: Vec<_> = digest.to_words().collect();
+    let digest = Digest(&words);
+    Set::of((0..count).filter(|g| digest.may_have(*g)))
+}
+
 struct Digest<'a>(&'a [u16]);
 
 impl Digest<'_> {

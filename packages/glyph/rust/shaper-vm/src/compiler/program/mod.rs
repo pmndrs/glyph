@@ -11,6 +11,7 @@ pub mod own;
 mod pictures;
 mod scripts;
 mod steps;
+mod unjoined;
 
 use super::{refuse, Result};
 use crate::format::*;
@@ -206,23 +207,52 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
 pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8>> {
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
     let real = Ir(words).glyphs();
-    let top = last_glyph(Ir(words))?;
-    let widened = (top >= real).then(|| {
+    let mut widened = None;
+    // Rules for the glyphs that are added may write others.
+    for round in 0.. {
+        let words = widened.as_deref().unwrap_or(words);
+        let top = last_glyph(Ir(words))?;
+        if top < Ir(words).glyphs() {
+            break;
+        }
+        if round == 16 {
+            return refuse("rules that go on writing glyphs the font does not have");
+        }
         let mut words = words.to_vec();
         words[H_NUM_GLYPHS] = top + 1;
-        words
-    });
+        widened = Some(words);
+    }
     let ir = Ir(widened.as_deref().unwrap_or(words));
     let props = ir.props();
     let glyphs = ir.glyphs();
-    let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
+    let mut tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
     let characters = characters(ir)?;
     let own = if every_script {
         Own::all()
     } else {
         own(ir, &characters)
     };
-    let mut systems = systems(ir, &tables, &own)?;
+    let made_up = if own.has(b"Arab") {
+        let glyph = |c: u32| {
+            let run = characters
+                .0
+                .iter()
+                .find(|r| (r[0]..r[0] + r[1]).contains(&c))?;
+            Some((run[2] + c - run[0]) as u16)
+        };
+        unjoined::lookups(glyphs, glyph)
+    } else {
+        Vec::new()
+    };
+    let made_up = made_up
+        .into_iter()
+        .zip(MADE_UP..)
+        .map(|((name, lookup), index)| {
+            tables[0].insert(index, lookup);
+            (tag(name), index)
+        });
+    let made_up: Vec<_> = made_up.collect();
+    let mut systems = systems(ir, &tables, &own, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -565,6 +595,10 @@ pub fn lower(font: &FontRef, words: &[u16], every_script: bool) -> Result<Vec<u8
     }
     out.num(kern_table);
     systems.write(&mut out, &low.numbers, &own);
+    // What the reader refuses is a font that says something this does not foresee.
+    if crate::program::Program::new(&out.0).is_err() {
+        return refuse("a program that does not load");
+    }
     Ok(out.0)
 }
 
@@ -785,10 +819,11 @@ fn boxed_glyphs(
         let props = unicode.props(c);
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
-    (!mapped.is_empty()).then(|| metrics::Boxed {
+    // Text of a font without characters is that first glyph over and over, its marks included.
+    (!mapped.is_empty() || runs.is_empty()).then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
-        has_marks: mapped.iter().any(|m| is_mark(m.0)),
+        has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
         is_whole: false,
     })
 }
@@ -852,6 +887,9 @@ fn charmap((runs, sequences): &Characters, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
+/// Where lookups are numbered from that the font does not have itself.
+const MADE_UP: u16 = 0xFF00;
+
 /// Lookups with the features that switch each on, or a step of the script by its number.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Doing {
@@ -901,6 +939,8 @@ struct Lists<'a> {
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
     names: Vec<u32>,
+    /// Lookups that stand in for forms the font has no feature for, with their features.
+    made_up: &'a [(u32, u16)],
     systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
 }
@@ -912,6 +952,13 @@ struct For<'a> {
     stages: scripts::Stages,
     vertical: bool,
     version: u32,
+}
+
+impl For<'_> {
+    /// Whether forms are made up where the font has none.
+    fn makes_up(&self) -> bool {
+        self.style.kind == scripts::Kind::Arabic && self.script.name == b"Arab"
+    }
 }
 
 impl Lists<'_> {
@@ -957,6 +1004,14 @@ impl Lists<'_> {
                     stages[stage].entry(*lookup).or_default().push(slot(name));
                     self.used[table].insert(*lookup);
                 }
+            }
+        }
+        if table == 0 && whom.makes_up() && !found.keys().any(|name| whom.style.needs(*name)) {
+            for (name, lookup) in self.made_up {
+                // One more than there are features says what these are.
+                let slots = vec![slot(name), self.names.len() as u16];
+                stages[whom.stages.stage(tag(b"rlig"))].insert(*lookup, slots);
+                self.used[table].insert(*lookup);
             }
         }
         let mut doing = Vec::new();
@@ -1060,7 +1115,12 @@ impl Lists<'_> {
     }
 }
 
-fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], own: &Own) -> Result<Systems> {
+fn systems(
+    ir: Ir,
+    tables: &[BTreeMap<u16, Lookup>; 2],
+    own: &Own,
+    made_up: &[(u32, u16)],
+) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = sections.map(|s| match s {
         0 => Default::default(),
@@ -1084,6 +1144,7 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], own: &Own) -> Result<Sys
         tables,
         lists,
         names: names.into_iter().collect(),
+        made_up,
         systems: Pool::new(),
         used: Default::default(),
     };

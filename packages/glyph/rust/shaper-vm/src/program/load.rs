@@ -847,8 +847,8 @@ impl Program {
             let classes = r.ascending(n);
             let mut lists_named = 0;
             for (class, list) in classes.into_iter().zip(r.all(n)) {
-                lists_named = lists_named.max(list as usize + 1);
-                let list = u16::try_from(list + 1).ok()?;
+                let list = u16::try_from(list).ok()?.checked_add(1)?;
+                lists_named = lists_named.max(list as usize);
                 for kind in 0..self.kinds {
                     let start = op.starts + kind * self.classes + class as usize;
                     *self.starts.get_mut(start)? = list;
@@ -875,7 +875,8 @@ impl Program {
 
     /// Whether everything a request can name is there.
     fn is_linked(&self) -> bool {
-        let is_slot = |slot: &u32| (*slot as usize) < self.features.len();
+        // One past the last marks an operation the font did not come with.
+        let is_slot = |slot: &u32| *slot as usize <= self.features.len();
         let sets = self.sets.len() / self.stride;
         let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
         let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {

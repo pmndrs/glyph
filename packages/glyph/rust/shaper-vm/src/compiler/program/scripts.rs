@@ -261,7 +261,7 @@ fn items(kind: Kind) -> Vec<Item> {
             for form in FORMS {
                 // Arabic fonts were once shaped without these features.
                 let is_known = kind == Kind::Arabic && !matches!(form[3], b'2' | b'3');
-                let known = if is_known { KNOWN } else { 0 };
+                let known = if is_known { KNOWN | NEEDED } else { 0 };
                 all.extend([Some(form, MANUAL | known), Pause]);
             }
             all.push(On(b"rlig", MANUAL | KNOWN));
@@ -448,6 +448,13 @@ impl Style {
     pub fn known(self) -> impl Iterator<Item = u32> {
         let features = self.features().into_iter();
         features.filter(|f| f.1 & KNOWN != 0).map(|f| f.0)
+    }
+
+    /// Whether a feature is one whose absence has forms made up.
+    pub fn needs(self, name: u32) -> bool {
+        self.features()
+            .iter()
+            .any(|f| f.0 == name && f.1 & NEEDED != 0)
     }
 
     /// Whether positions come from the font's own table when it lists the script under a tag.
