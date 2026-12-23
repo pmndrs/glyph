@@ -16,6 +16,8 @@ export const Guard = defineComponent({
 });
 
 /**
+ * Objects are compared with `===`: a failed `assert.equal` prints both, and a Three.js scene takes gigabytes.
+ *
  * An invalid prop on the first mount of a component: the error reaches the {@link Guard} that mounts with it once, with
  * Glyph's own message; what is mounted beside it stays; and the component mounts when the prop is corrected. `load`
  * finishes what the component waits for before it can mount.
@@ -46,15 +48,15 @@ export async function assertVueFirstMountError(component, invalid, message, load
     assert.deepEqual(host.errors, []);
     assert.equal(caught.length, 1);
     assert.match(caught[0].message, message);
-    assert.equal(sibling.parent, host.scene, 'the sibling is still mounted');
-    assert.equal(instance, undefined);
+    assert.ok(sibling.parent === host.scene, 'the sibling is still mounted');
+    assert.ok(instance === undefined);
     props.value = { ...invalid, name: 'rendered again' };
     await nextTick();
     assert.equal(caught.length, 1, 'the same value throws once');
     props.value = {};
     await nextTick();
     assert.equal(caught.length, 1);
-    assert.equal(instance.parent, host.scene, 'the corrected component mounts');
+    assert.ok(instance.parent === host.scene, 'the corrected component mounts');
     await host.unmount();
   }
 }

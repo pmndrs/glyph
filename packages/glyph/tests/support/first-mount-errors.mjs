@@ -52,7 +52,7 @@ export async function assertFirstMountError(context, create, invalid, message) {
       shown.every((error) => message.test(error.message)),
       'the fallback is given no other error',
     );
-    assert.notEqual(sibling?.parent ?? null, null, `${where}: the sibling is still mounted`);
+    assert.ok((sibling?.parent ?? null) !== null, `${where}: the sibling is still mounted`);
     await renderer.unmount();
   };
   for (const wrapper of [Fragment, StrictMode]) {

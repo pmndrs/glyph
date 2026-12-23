@@ -726,7 +726,7 @@ handle of `/react`, `/pixi3d/react` and `/vue`: it keeps the rejected promise, s
 it when a retry was requested or the application's own `init()` is in flight or done. `src/internal/retry.ts` is the
 request: a counter that each cached `Attempt` (the default handle, a font face's load, a font hook's resource) compares
 with its value when it failed. `GlyphErrorBoundary`'s `reset` and a provider's `dismiss`
-(`src/internal/react-error-boundaries.ts`, shared by both React entries) advance it and remount, so each failure the
+(`src/internal/react/error-boundaries.ts`) advance it and remount, so each failure the
 children meet is attempted once more, wherever it is cached; a pending attempt is joined. `reset` first awaits the
 engine's restart if it is dead, with the fallback shown. An application with its own boundary awaits `glyph.init()` and
 its fonts' `load()`, then remounts. Vue has no such constraint: setup runs once per mount and an error does not unmount,
@@ -3749,13 +3749,18 @@ names resolved through the nearest provider's table and then the FontFace catalo
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
 `GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
 and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
-texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug` (`src/pixi3d/react/fonts.ts`), each with
-`preload` and `clear`, are a copy of `/react`'s: one `suspend-react` resource per handle font store, source and format,
+texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+`preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload
 retries, and `clear` leaving mounted consumers their lease. Preloads go through the default handle. The hooks reach
 the root's font store through a private symbol on the root extension (`pixi3dRootFonts`, not exported). The entry is one text per component: nested spans and an
 ordered group stay with `/react`.
+
+Both React entries share `src/internal/react/`: `font-hooks.ts` (`createUseFont` takes the entry's default handle and how
+to read a handle's font store), `provider.ts` (the immutable props check, provider FontFaces and boundaries),
+`error-boundaries.ts` and `retention.ts`. It imports neither a renderer nor a React binding, and has no package subpath;
+each entry adds its context, its root and its `Text`.
 
 Evidence: `tests/package/pixi3d-*.test.mjs` cover realization, native records, materials, anchors, split, rejection and
 the generated shaders; `esm-only.test.mjs` proves the root, `/core`, `/three`, `/three/typegpu`, `/typegpu` and

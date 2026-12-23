@@ -1,10 +1,10 @@
 /** The error boundaries of every React entry. This module must not import a renderer or its React binding. */
 import { Component, type ReactNode } from 'react';
 
-import { recoverGlyph } from '../glyph.js';
-import { GlyphFontError } from '../loader.js';
+import { recoverGlyph } from '../../glyph.js';
+import { GlyphFontError } from '../../loader.js';
 
-import { requestRetry } from './retry.js';
+import { requestRetry } from '../retry.js';
 
 export interface GlyphErrorBoundaryProps {
   /** What to render instead of the failed subtree: canvas elements, or `null`. `reset` mounts the children again. */

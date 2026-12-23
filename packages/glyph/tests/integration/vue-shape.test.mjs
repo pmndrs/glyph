@@ -132,8 +132,8 @@ test('an Svg keeps its drawing when its next source cannot be drawn, and parses 
     host.errors.map(({ message }) => message),
     ['the source has no <svg> element'],
   );
-  assert.equal(component.instance, first);
-  assert.equal(first.parent, host.scene);
+  assert.ok(component.instance === first);
+  assert.ok(first.parent === host.scene);
   source.value = '<svg><rect id="b" width="4" height="4"/></svg>';
   await nextTick();
   assert.equal(component.instance.byId('b').length, 1);
