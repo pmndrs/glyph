@@ -24,7 +24,8 @@ use out::{Map, Out};
 use read_fonts::tables::gdef::Gdef;
 use read_fonts::tables::layout::{ClassDef, CoverageTable};
 use read_fonts::types::{GlyphId, Tag};
-use read_fonts::{FontRef, TableProvider};
+pub use read_fonts::FontRef;
+use read_fonts::TableProvider;
 use std::borrow::Cow;
 
 /// Why a font was refused.
