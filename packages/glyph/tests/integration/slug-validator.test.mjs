@@ -4,6 +4,7 @@ import test, { before } from 'node:test';
 import { SlugArtifactValidationError, validateSlugArtifact } from '../../dist/bakers/slug-validator.js';
 import { slugDescriptor, slugDescriptorRasterKey } from '../../dist/internal/slug-contract.js';
 import { compatibilityFingerprint } from '../../dist/internal/raster-identity.js';
+import { assertDamageIsContained } from '../support/artifact-damage.mjs';
 import { interShapingFingerprint, interSourceFingerprint } from '../support/inter-identity.mjs';
 
 const GLB_MAGIC = 0x4654_6c67;
@@ -26,6 +27,20 @@ before(async () => {
     descriptor: slugDescriptor(),
   };
   embedded = makeArtifact();
+});
+
+test('a damaged Slug artifact is refused or read, the same way twice', async () => {
+  const outcome = async (bytes) => {
+    try {
+      await validateSlugArtifact(bytes, context);
+      return { ok: true };
+    } catch (error) {
+      assert.ok(error instanceof SlugArtifactValidationError, error);
+      return { ok: false, issues: error.issues };
+    }
+  };
+  assert.equal((await outcome(embedded.bytes)).ok, true);
+  await assertDamageIsContained(embedded.bytes, outcome);
 });
 
 test('rejects identity, exact record, bounds, overflow, and address mutations', async () => {

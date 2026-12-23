@@ -8,6 +8,7 @@ import { MSDF_EM_SIZE, MSDF_PIXEL_RANGE } from '@pmndrs/glyph/core';
 import { msdf } from '@pmndrs/glyph';
 import { mtsdfBakerAbi, mtsdfBakerAbi as msdfBakerAbi } from '../../dist/mtsdf-baker-abi.js';
 import { fingerprint128, fingerprintDomain } from '../../dist/internal/content-digest.js';
+import { assertDamageIsContained } from '../support/artifact-damage.mjs';
 import { dancingScriptPath, latinCapitals } from '../support/subset-font.mjs';
 import { interShapingFingerprint, interSourceFingerprint, readInterPrepared } from '../support/inter-identity.mjs';
 import {
@@ -147,6 +148,23 @@ test('bakes and validates fingerprinted 32 px/em quality policies', async () => 
     });
     assert.equal(validated.pages.length, result.report.pages.length);
     if (pixelRange === 4) {
+      const context = {
+        rasterKey,
+        sourceFingerprint,
+        shapingFingerprint: font.shapingFingerprint,
+        glyphCount,
+        glyphIdWidth: 16,
+        descriptor,
+      };
+      await assertDamageIsContained(raster.bytes, async (bytes) => {
+        try {
+          await validateMsdfArtifact(bytes, context);
+          return { ok: true };
+        } catch (error) {
+          assert.ok(error instanceof MsdfArtifactValidationError, error);
+          return { ok: false, issues: error.issues };
+        }
+      });
       const { document, views } = glbViews(raster.bytes);
       const loaded = {
         handle: 7,
