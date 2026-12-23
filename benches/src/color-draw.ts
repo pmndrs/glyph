@@ -1,6 +1,6 @@
 /** Draws one color glyph with Glyph's shader into a target of its own and reads it back. */
 import { ColorAtlas, type ColorGlyphSource } from '@pmndrs/glyph/color';
-import { colorGlyph } from '@pmndrs/glyph/shaders/tsl';
+import { colorGlyph } from '@pmndrs/glyph/shaders/tsl/color';
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 

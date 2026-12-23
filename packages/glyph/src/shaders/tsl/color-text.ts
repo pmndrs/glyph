@@ -1,7 +1,7 @@
 import * as TSL from 'three/tsl';
 import type { DataTexture, Material, Node, Texture } from 'three/webgpu';
 
-import { COLOR_ATLAS_WIDTH, OPERATION_TEXELS, PROGRAM_SINGLE } from '../../color/atlas.js';
+import { COLOR_ATLAS_WIDTH, OPERATION_TEXELS, PROGRAM_IMAGE, PROGRAM_SINGLE } from '../../color/atlas.js';
 import { ROW_TEXELS, TILE_SIZE, TILE_TOP_LEVEL } from '../../color/glyph-table.js';
 import { colorGlyph, outlineCoverage, outlinePoint, type TslColorLayer, type TslColorResources } from './color.js';
 import { gridLoad, solidColor } from './paint.js';
@@ -124,7 +124,10 @@ export function colorTextShader(
       const down = dy.mul(place.z).toVar('colorTextDown');
       const reach = TSL.max(TSL.length(across), TSL.length(down)).toVar('colorTextReach');
       const least = TSL.max(TSL.min(TSL.length(across), TSL.length(down)), 1e-6);
-      direct.assign(TSL.select(place.w.greaterThan(0), TSL.saturate(TSL.log2(least).mul(-2)), 1));
+      const taken = TSL.int(own.z).bitAnd(PROGRAM_IMAGE).notEqual(0);
+      const enlarged = TSL.saturate(TSL.log2(least).mul(-2));
+      // A picture has no layers to run.
+      direct.assign(TSL.select(taken, 0, TSL.select(place.w.greaterThan(0), enlarged, 1)));
       TSL.If(place.w.greaterThan(0).and(direct.lessThan(1)), () => {
         // Levels past the last whose cells stay apart would mix neighbours, so a pixel never spans more than its texel.
         const shrink = TSL.min(1, TSL.float(2 ** TILE_TOP_LEVEL).div(TSL.max(reach, 1e-6))).toVar('colorTextShrink');

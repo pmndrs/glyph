@@ -10,6 +10,9 @@ export const PAINT_WORDS = 16;
 /** The bounds are a clip box the font states. */
 export const RECORD_CLIP_BOX = 1;
 
+/** The image is mirrored left to right inside its bounds. */
+export const RECORD_MIRRORED = 2;
+
 export const COMMAND_FILL = 1;
 export const COMMAND_CLIP = 2;
 export const COMMAND_GROUP = 3;

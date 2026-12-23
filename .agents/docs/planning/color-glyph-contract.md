@@ -51,17 +51,17 @@ and 32 bits wide; a word is `u32` or `f32` as marked.
 
 A header of 12 words, then the commands, the paints and the stops, each a dense array.
 
-| Word | Type  | Header                                                                                  |
-| ---- | ----- | --------------------------------------------------------------------------------------- |
-| 0    | `u32` | Kind: 1 paints, 2 image. Another value is refused.                                      |
-| 1    | `f32` | Units per em                                                                            |
-| 2–5  | `f32` | Bounds `xMin, yMin, xMax, yMax`: nothing is drawn outside them                          |
-| 6    | `u32` | Flags. Bit 0: the bounds are a clip box the font states, so their edges are antialiased |
-| 7    | `u32` | Command count, or the image key                                                         |
-| 8    | `u32` | Paint count. For an image: the outline drawn over it, or `0xffffffff` for none          |
-| 9    | `u32` | Stop count                                                                              |
-| 10   | `f32` | An image's pixels per em                                                                |
-| 11   | `u32` | Zero                                                                                    |
+| Word | Type  | Header                                                                                                                                          |
+| ---- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `u32` | Kind: 1 paints, 2 image. Another value is refused.                                                                                              |
+| 1    | `f32` | Units per em                                                                                                                                    |
+| 2–5  | `f32` | Bounds `xMin, yMin, xMax, yMax`: nothing is drawn outside them                                                                                  |
+| 6    | `u32` | Flags. Bit 0: the bounds are a clip box the font states, so their edges are antialiased. Bit 1: the image is mirrored left to right inside them |
+| 7    | `u32` | Command count, or the image key                                                                                                                 |
+| 8    | `u32` | Paint count. For an image: the outline drawn over it, or `0xffffffff` for none                                                                  |
+| 9    | `u32` | Stop count                                                                                                                                      |
+| 10   | `f32` | An image's pixels per em                                                                                                                        |
+| 11   | `u32` | Zero                                                                                                                                            |
 
 The bounds may be larger than the ink, never smaller. A producer that has no clip box unites the control boxes of the
 outlines. A record of no commands draws nothing, as a space does.
@@ -162,9 +162,18 @@ as well (bit 1), word 8 names the glyph's own outline, and the renderer draws it
 color; without the bit it is never drawn. A `CBDT` glyph has none.
 
 The text's color does not tint an image: only the text's alpha and opacity apply, once, to image and outline together.
-An `sbix` graphic of type `dupe` is followed to the glyph it names, once. Types other than `png `, `jpg ` and `tiff` are
-refused by name. The producer returns the strike that the instance asks for. It may ask for a number of pixels per em, and gets the
-nearest strike that is not smaller, or the largest.
+
+An `sbix` graphic of type `dupe` is another glyph's, once, and one of type `flip`, which Apple's emoji font uses without
+documenting it, is another glyph's mirrored left to right. An image lies at its offset from the lower left corner of the
+glyph's own outline box after its side bearing, as Core Text places it; the specification says the glyph's origin,
+and the two agree in Apple's font to within one unit. Core Text also cuts an image off at that box, which
+Glyph does not.
+
+The producer returns the smallest strike of at least 120 pixels per em, which is what a tile holds, or else the largest
+that has the glyph.
+
+The baked-in reader refuses these by the glyph's name: `sbix` types other than `png `, `jpg `, `dupe` and `flip`; an
+image drawn under its outline; `CBDT` image formats other than 17, 18 and 19; and strikes whose pixels are not square.
 
 ## Which table wins
 
@@ -232,26 +241,28 @@ outline, fold to one fill.
 color are read once per corner of the quad, as those of ordinary text are.
 
 **All others show a tile.** A tile costs less than two layers do, at any size. A glyph that uses the text's own color
-among others never has one, because one tile holds one picture; its commands run on every pixel.
+among others never has one, because one tile holds one picture; its commands run on every pixel. An image has nothing but
+its tile, so it is drawn no sharper than 120 pixels per em and is blank if it cannot have one.
 
-| Tiles            |                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------ |
-| Size             | One: 128 texels square, the longer side of the glyph filling 120 of them                               |
-| Padding          | 4 texels, inside the cell; coordinates are clamped to the cell by half of what a pixel spans           |
-| Mipmaps          | Five levels, down to 8 texels a cell; smaller text keeps the last level                                |
-| Texture          | One per renderer for all fonts, `rgba8`, premultiplied and sRGB-encoded                                |
-| Memory           | 512 texels square at first, doubled to 1024 and 2048: 16, 64 and 256 tiles; 1.3, 5.6 and 22 MB         |
-| Full             | The tile longest unseen is given up. One the pass itself shows never is: the next glyph draws directly |
-| Growth           | Cells keep their places; every tile is drawn again into the larger texture                             |
-| Another renderer | Has tiles of its own, so a lost device that comes back as a new renderer draws them again              |
+| Tiles            |                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Size             | One: 128 texels square, the longer side of the glyph filling 120 of them                                                                              |
+| Padding          | 4 texels, inside the cell; coordinates are clamped to the cell by half of what a pixel spans                                                          |
+| Mipmaps          | Five levels, down to 8 texels a cell; smaller text keeps the last level                                                                               |
+| Texture          | One per renderer for all fonts, `rgba8`, premultiplied and sRGB-encoded                                                                               |
+| Memory           | 512 texels square at first, doubled to 1024 and 2048: 16, 64 and 256 tiles; 1.3, 5.6 and 22 MB. Images alone may double it to 4096: 1024 tiles, 85 MB |
+| Full             | The tile longest unseen is given up. One the pass itself shows never is: the next glyph draws directly                                                |
+| Growth           | Cells keep their places; every tile is drawn again into the larger texture                                                                            |
+| Another renderer | Has tiles of its own, so a lost device that comes back as a new renderer draws them again                                                             |
 
 **Zoom and rotation.** The fragment decides from its own derivatives, so distance and tilt need nothing from the CPU.
 Where a pixel spans a texel or more it shows the tile, trilinear and four times anisotropic. From there to 0.7 of a
 texel it blends into the glyph's commands run directly, and below that only those are seen.
 
-**Compilation.** The text shader comes in two sizes. The small one compiles with the first color glyph and draws glyphs of
-one outline in one color at once. The shader that draws tiles, and the text shader that shows them and runs commands,
-compile with `compileAsync` once a glyph needs them. Until both are ready such a glyph is blank and keeps its space. `colorGlyphsReady(renderer)` resolves when nothing is compiling.
+**Compilation.** No frame waits for a color shader. A color glyph is blank and keeps its space until the shader it needs
+has compiled in the background, and ordinary text beside it is drawn from the first frame. There are two: a small one for
+glyphs of one outline in one color, which is ready first, and one that shows tiles and runs commands.
+`colorGlyphsReady(renderer)` resolves when nothing is compiling.
 
 ## Cache keys
 

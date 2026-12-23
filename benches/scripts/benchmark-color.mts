@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion, --font=<path of a flat color font, for code>, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
+/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion|emoji, --font=<path of a flat color font, for code and emoji>, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -18,6 +18,7 @@ const server = await createServer({
       'color-tables.html',
       'color-first.html',
       'color-motion.html',
+      'color-emoji.html',
     ],
   },
   server: { host: '127.0.0.1', port: 0 },
@@ -44,9 +45,10 @@ try {
           if (response.status() >= 500) reject(new Error(`${response.url()} answered ${response.status()}`));
         });
       });
-      const font = option('font');
-      if (font !== undefined) await page.route('**/local-font', (route) => route.fulfill({ path: font }));
       const query = new URLSearchParams({ backend });
+      const font = option('font');
+      if (font !== undefined) query.set('font', '1');
+      if (font !== undefined) await page.route('**/local-font', (route) => route.fulfill({ path: font }));
       for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs'])
         if (option(name) !== undefined) query.set(name, option(name)!);
       await page.goto(`http://127.0.0.1:${address.port}/color-${option('page') ?? 'cost'}.html?${query}`);

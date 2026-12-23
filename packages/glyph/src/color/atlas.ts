@@ -11,6 +11,8 @@ import {
   OUTLINE_EVERYTHING,
   PAINT_WORDS,
   RECORD_CLIP_BOX,
+  RECORD_IMAGE,
+  RECORD_MIRRORED,
   RECORD_HEADER_WORDS,
   RECORD_PAINTS,
   type ColorGlyphSource,
@@ -40,6 +42,8 @@ export const PROGRAM_GRADIENTS = 4;
 export const PROGRAM_TEXT = 8;
 /** One outline in one color, which nothing trims: the commonest glyph, and drawn as ordinary text is. */
 export const PROGRAM_SINGLE = 16;
+/** A picture, which only a tile shows. */
+export const PROGRAM_IMAGE = 32;
 
 const NOWHERE = [1e30, 1e30, -1e30, -1e30] as const;
 const EVERYWHERE = [-1e30, -1e30, 1e30, 1e30] as const;
@@ -54,6 +58,7 @@ export interface ColorProgram {
   /** In font units, y up. */
   readonly bounds: readonly [xMin: number, yMin: number, xMax: number, yMax: number];
   readonly unitsPerEm: number;
+  readonly image?: { readonly key: number; readonly mirrored: boolean };
 }
 
 interface Outline {
@@ -104,7 +109,7 @@ export class ColorAtlas {
   program(glyph: number): ColorProgram | undefined {
     if (this.#programs.has(glyph)) return this.#programs.get(glyph);
     const record = this.#source.glyph(glyph);
-    const program = record?.[0] === RECORD_PAINTS ? this.#encode(glyph, record) : undefined;
+    const program = record === undefined ? undefined : this.#encode(glyph, record);
     this.#programs.set(glyph, program);
     return program;
   }
@@ -118,6 +123,8 @@ export class ColorAtlas {
 
   #encode(glyph: number, words: Uint32Array): ColorProgram | undefined {
     const floats = new Float32Array(words.buffer, words.byteOffset, words.length);
+    if (words[0] === RECORD_IMAGE) return this.#image(glyph, words, floats);
+    if (words[0] !== RECORD_PAINTS) throw refused(glyph, `has a record of kind ${words[0]}`);
     const [commands, paints, stops] = [words[7]!, words[8]!, words[9]!];
     const paintsAt = RECORD_HEADER_WORDS + commands * COMMAND_WORDS;
     const stopsAt = paintsAt + paints * PAINT_WORDS;
@@ -224,6 +231,19 @@ export class ColorAtlas {
     const address = this.#append(this.table, texels);
     this.revision += 1;
     return { address, count: operations.length, flags, bounds, unitsPerEm: floats[1]! };
+  }
+
+  #image(glyph: number, words: Uint32Array, floats: Float32Array): ColorProgram {
+    if (words[8] !== OUTLINE_EVERYTHING) throw refused(glyph, 'asks for an outline over its image');
+    this.revision += 1;
+    return {
+      address: 0,
+      count: 0,
+      flags: PROGRAM_IMAGE,
+      bounds: Array.from(floats.subarray(2, 6)) as unknown as Box,
+      unitsPerEm: floats[1]!,
+      image: { key: words[7]!, mirrored: (words[6]! & RECORD_MIRRORED) !== 0 },
+    };
   }
 
   #solid([red, green, blue, alpha, text]: FlatColor): number {

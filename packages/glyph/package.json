@@ -63,6 +63,14 @@
       "source": "./src/shaders/tsl/index.ts",
       "import": "./dist/shaders/tsl/index.js"
     },
+    "./shaders/tsl/color": {
+      "types": {
+        "source": "./src/shaders/tsl/color.ts",
+        "default": "./dist/shaders/tsl/color.d.ts"
+      },
+      "source": "./src/shaders/tsl/color.ts",
+      "import": "./dist/shaders/tsl/color.js"
+    },
     "./shaders/tsl/internal/*": null,
     "./shaders/tsl/slug/internal/*": null,
     "./shaders/typegpu": {

@@ -1,47 +1,21 @@
 /** Which table the browser draws a glyph from when a font has several: `COLR`, `SVG `, `sbix` and `CBDT`, each its color. */
 import type { ColorGlyphDescription } from '@pmndrs/glyph/color';
 
+import { bitmapTables, png, sbix, text, u16, u32, type BitmapStrike } from './color-bitmaps.ts';
 import { colorFont } from './color-font.ts';
 import { OUTLINES } from './color-fixtures.ts';
-
-const u16 = (...values: number[]) => values.flatMap((value) => [(value >> 8) & 255, value & 255]);
-const u32 = (...values: number[]) => values.flatMap((value) => [...u16(value >>> 16), ...u16(value & 0xffff)]);
-const text = (value: string) => [...value].map((letter) => letter.charCodeAt(0));
 
 /** The one character's glyph. */
 const GLYPH = 1;
 const PIXELS = 64;
 
-async function png(color: string): Promise<number[]> {
-  const canvas = new OffscreenCanvas(PIXELS, PIXELS);
-  const context = canvas.getContext('2d')!;
-  context.fillStyle = color;
-  context.fillRect(0, 0, PIXELS, PIXELS);
-  return [...new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())];
-}
-
-function sbix(image: readonly number[], glyphs: number): number[] {
-  const data = [...u16(0, 0), ...text('png '), ...image];
-  const first = 4 + (glyphs + 1) * 4;
-  const offsets = Array.from({ length: glyphs + 1 }, (_, glyph) => first + (glyph > GLYPH ? data.length : 0));
-  return [...u16(1, 1), ...u32(1, 12), ...u16(PIXELS, 72), ...u32(...offsets), ...data];
-}
-
-/** One strike with one glyph, in `CBDT` format 17 under index format 1. */
-function bitmapTables(image: readonly number[]): { CBDT: number[]; CBLC: number[] } {
-  const glyph = [PIXELS, PIXELS, 0, PIXELS, PIXELS, ...u32(image.length), ...image];
-  const line = [PIXELS, 0, PIXELS, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  const subtable = [...u16(1, 17), ...u32(4, 0, glyph.length)];
-  const list = [...u16(GLYPH, GLYPH), ...u32(8), ...subtable];
-  const strike = [
-    ...u32(8 + 48, list.length, 1, 0),
-    ...line,
-    ...line,
-    ...u16(GLYPH, GLYPH),
-    ...[PIXELS, PIXELS, 32, 1],
-  ];
-  return { CBDT: [...u16(3, 0), ...glyph], CBLC: [...u16(3, 0), ...u32(1), ...strike, ...list] };
-}
+const filled = async (color: string): Promise<BitmapStrike[]> => {
+  const bytes = await png(PIXELS, PIXELS, (context) => {
+    context.fillStyle = color;
+    context.fillRect(0, 0, PIXELS, PIXELS);
+  });
+  return [{ pixelsPerEm: PIXELS, images: [{ bytes, width: PIXELS, height: PIXELS, left: 0, bottom: 0 }] }];
+};
 
 function svg(color: string): number[] {
   const document = text(
@@ -73,8 +47,8 @@ try {
   const all: Record<string, Record<string, number[] | undefined>> = {
     COLR: {},
     SVG: { 'SVG ': svg('#ffff00') },
-    sbix: { sbix: sbix(await png('#f00'), glyphs) },
-    CBDT: bitmapTables(await png('#00f')),
+    sbix: { sbix: sbix(await filled('#f00'), glyphs) },
+    CBDT: bitmapTables(await filled('#00f')),
   };
   const report: Record<string, unknown> = {};
   const names = Object.keys(all);
@@ -85,7 +59,7 @@ try {
     const family = `Tables${set}`;
     let drawn: string;
     try {
-      const face = new FontFace(family, colorFont([disc], OUTLINES, extra));
+      const face = new FontFace(family, colorFont([disc], OUTLINES, extra, OUTLINES[0]));
       await face.load();
       document.fonts.add(face);
       const context = new OffscreenCanvas(PIXELS, PIXELS).getContext('2d')!;

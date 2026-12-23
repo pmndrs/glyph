@@ -2,7 +2,7 @@
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
-import { ColorGlyphTable, hasTile, isSingle } from '../color/glyph-table.js';
+import { ColorGlyphTable, hasTile, isPicture, isSingle } from '../color/glyph-table.js';
 import { colorSetSource } from '../color/set.js';
 import type { PortableBufferPayload } from '../config/resources.js';
 import { color, colorCodec } from '../raster/color.js';
@@ -74,6 +74,8 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
   const seen = new WeakMap<THREE.Object3D, Admitted>();
   let material: THREE.NodeMaterial;
   let othersSeen = false;
+  /** Which kinds of tile glyphs have asked for. */
+  const needs = { paints: false, pictures: false };
 
   /** Reads which glyphs the mesh draws, when they have changed. */
   const admit = (object: THREE.Mesh): Admitted => {
@@ -92,7 +94,10 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
         const row = font.glyphs.row(glyphs.array[instance * stride]!);
         if (row < 0) continue;
         const program = font.glyphs.programs[row]!;
-        if (hasTile(program)) tiled.add(row);
+        if (hasTile(program)) {
+          tiled.add(row);
+          needs[isPicture(program) ? 'pictures' : 'paints'] = true;
+        }
         if (!isSingle(program)) othersSeen = true;
       }
       admitted = { array: glyphs.array, version: glyphs.version, start, count, tiled: [...tiled] };
@@ -112,7 +117,7 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
     const cache = rendererTiles(renderer);
     compileStage(false, renderer, camera, scene as THREE.Scene, mesh, material, cache);
     if (!othersSeen) return;
-    cache.prepare(renderer, cache.font(font));
+    cache.prepare(renderer, cache.font(font), needs);
     compileStage(true, renderer, camera, scene as THREE.Scene, mesh, material, cache);
   };
 

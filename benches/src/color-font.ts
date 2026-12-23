@@ -139,11 +139,12 @@ function outlineGlyph(d: string): Bytes {
 
 const padded = (bytes: Bytes): Bytes => [...bytes, ...Array<number>((4 - (bytes.length % 4)) % 4).fill(0)];
 
-/** `extra` adds tables, or takes one away where it is undefined. */
+/** `extra` adds tables, or takes one away where it is undefined. Core Text wants `own`, an outline under each glyph, to draw its `sbix` image. */
 export function colorFont(
   glyphs: readonly ColorGlyphDescription[],
   outlines: readonly string[],
   extra: Readonly<Record<string, Bytes | undefined>> = {},
+  own?: string,
 ): ArrayBuffer {
   const em = glyphs[0]!.unitsPerEm * FINE;
   const total = 1 + glyphs.length + outlines.length;
@@ -199,7 +200,11 @@ export function colorFont(
     }),
   ];
 
-  const shapes = [[], ...glyphs.map(() => []), ...outlines.map((d) => padded(outlineGlyph(d)))];
+  const shapes = [
+    [],
+    ...glyphs.map(() => (own === undefined ? [] : padded(outlineGlyph(own)))),
+    ...outlines.map((d) => padded(outlineGlyph(d))),
+  ];
   const loca: Bytes = [];
   let offset = 0;
   for (const shape of shapes) {

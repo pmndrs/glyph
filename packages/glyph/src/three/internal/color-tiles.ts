@@ -2,7 +2,9 @@ import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
 import type { ColorProgram } from '../../color/atlas.js';
-import { TILE_MARGIN, TILE_SIZE, type ColorGlyphTable } from '../../color/glyph-table.js';
+import { isPicture, TILE_MARGIN, TILE_SIZE, type ColorGlyphTable } from '../../color/glyph-table.js';
+import { GlyphError } from '../../glyph-error.js';
+import { reportUncaught } from '../../render-failures.js';
 import { TEXEL } from '../../shape/encode.js';
 import { AtlasGrid, SHAPE_ATLAS_WIDTH } from '../../shape/atlas.js';
 import { colorGlyph } from '../../shaders/tsl/color.js';
@@ -10,6 +12,8 @@ import { colorGlyph } from '../../shaders/tsl/color.js';
 const FIRST_SIZE = 512;
 /** 256 tiles, 22 MB with mipmaps. */
 const MAX_SIZE = 2048;
+/** 1024 tiles, 85 MB, for pictures alone, which have nothing else to be drawn from. */
+const MAX_PICTURE_SIZE = 4096;
 const INSTANCE_NUMBERS = 16;
 
 type Grid = AtlasGrid<Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>;
@@ -99,6 +103,8 @@ export class FontTiles {
   readonly places: AtlasGrid<Float32Array<ArrayBuffer>> = new AtlasGrid(TEXEL, (length) => new Float32Array(length));
   readonly texture: GridTexture;
   readonly tiles: (Tile | undefined)[] = [];
+  /** The decoded pictures of rows, kept while they have a tile, for a larger texture is drawn from them again. */
+  readonly pictures: (ImageBitmap | 'decoding' | undefined)[] = [];
   readonly scene: THREE.Scene = new THREE.Scene();
   readonly material: THREE.NodeMaterial;
   readonly geometry: THREE.InstancedBufferGeometry = new THREE.InstancedBufferGeometry();
@@ -143,7 +149,28 @@ export class FontTiles {
     this.texture.update();
   }
 
+  /** Decodes a row's picture. A failure is reported once, naming the glyph, which stays blank. */
+  async decode(row: number): Promise<void> {
+    this.pictures[row] = 'decoding';
+    const { key } = this.font.glyphs.programs[row]!.image!;
+    const bytes = this.font.glyphs.source.image!(key);
+    try {
+      this.pictures[row] = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]));
+    } catch (cause) {
+      const failure = `the picture of color glyph ${key} cannot be decoded`;
+      reportUncaught(new GlyphError('artifact-invalid', failure, { cause }));
+    }
+  }
+
+  release(row: number): void {
+    const picture = this.pictures[row];
+    if (typeof picture !== 'object') return;
+    picture.close();
+    this.pictures[row] = undefined;
+  }
+
   dispose(): void {
+    for (const row of this.pictures.keys()) this.release(row);
     this.texture.dispose();
     this.material.dispose();
     this.geometry.dispose();
@@ -159,7 +186,12 @@ export class ColorTiles {
   target: THREE.RenderTarget = tileTarget(FIRST_SIZE);
   readonly #fonts = new Map<ColorFontTextures, FontTiles>();
   readonly #cells: (Tile | undefined)[] = [];
-  #state: 'idle' | 'compiling' | 'ready' = 'idle';
+  readonly #shaders: Record<'paints' | 'pictures', 'idle' | 'compiling' | 'ready'> = {
+    paints: 'idle',
+    pictures: 'idle',
+  };
+  #pictures: PictureCopies | undefined;
+  #warned = false;
   readonly #camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   readonly #pending = new Set<Promise<void>>();
 
@@ -182,7 +214,7 @@ export class ColorTiles {
     like?.setSize(1, 1);
     const run = async (): Promise<void> => {
       await new Promise((resolve) => setTimeout(resolve));
-      await Promise.all(before);
+      await Promise.allSettled(before);
       const previous = renderer.getRenderTarget();
       renderer.setRenderTarget(like);
       const compiled = start();
@@ -190,51 +222,80 @@ export class ColorTiles {
       await compiled;
       like?.dispose();
     };
-    const pending = run().finally(() => this.#pending.delete(pending));
+    return this.#track(run());
+  }
+
+  #track(work: Promise<void>): Promise<void> {
+    const pending = work.finally(() => this.#pending.delete(pending));
     this.#pending.add(pending);
     return pending;
   }
 
-  /** Compiles the shader that draws tiles, the first time one is needed. */
-  prepare(renderer: THREE.Renderer, font: FontTiles): void {
-    if (this.#state !== 'idle') return;
-    this.#state = 'compiling';
-    void this.compile(renderer, this.target, () => renderer.compileAsync(font.scene, this.#camera)).then(() => {
-      this.#state = 'ready';
-    });
+  /** Compiles the shaders that draw tiles, the first time each is needed. */
+  prepare(
+    renderer: THREE.Renderer,
+    font: FontTiles,
+    needs: { readonly paints: boolean; readonly pictures: boolean },
+  ): void {
+    const shaders = this.#shaders;
+    const start = (name: 'paints' | 'pictures', scene: () => THREE.Scene) => {
+      if (!needs[name] || shaders[name] !== 'idle') return;
+      shaders[name] = 'compiling';
+      void this.compile(renderer, this.target, () => renderer.compileAsync(scene(), this.#camera)).then(() => {
+        shaders[name] = 'ready';
+      });
+    };
+    start('paints', () => font.scene);
+    start('pictures', () => (this.#pictures ??= new PictureCopies()).scene);
   }
 
-  /** Makes the tiles of these rows ready for the pass, unless the shader that draws them is still compiling. */
+  /** Makes the tiles of these rows ready for the pass, but for those whose shader or picture is not. */
   use(renderer: THREE.Renderer, font: FontTiles, rows: readonly number[], pass: number): void {
-    if (this.#state !== 'ready') return;
-    const missing: number[] = [];
+    const { programs } = font.font.glyphs;
+    const paints: number[] = [];
+    const pictures: number[] = [];
     for (const row of rows) {
       const tile = font.tiles[row];
-      if (tile === undefined) missing.push(row);
-      else tile.used = pass;
+      if (tile !== undefined) tile.used = pass;
+      else if (!isPicture(programs[row]!)) paints.push(row);
+      else if (font.pictures[row] === undefined) this.#track(font.decode(row));
+      else if (font.pictures[row] !== 'decoding') pictures.push(row);
     }
+    const missing = [
+      ...(this.#shaders.pictures === 'ready' ? pictures : []),
+      ...(this.#shaders.paints === 'ready' ? paints : []),
+    ];
     if (missing.length === 0) return;
     const drawn: Tile[] = [];
     let grew = false;
     for (const row of missing) {
-      const cell = this.#cell(pass);
-      if (cell === undefined) {
-        if (this.target.width >= MAX_SIZE) break;
+      const most = isPicture(programs[row]!) ? MAX_PICTURE_SIZE : MAX_SIZE;
+      let cell = this.#cell(pass, most);
+      if (cell === undefined && this.target.width < most) {
         this.#grow();
         grew = true;
+        cell = this.#cell(pass, most);
       }
-      const taken = cell ?? this.#cell(pass)!;
-      const tile: Tile = { font, row, cell: taken, used: pass };
-      this.#cells[taken] = tile;
+      if (cell === undefined) {
+        if (most === MAX_PICTURE_SIZE && !this.#warned) {
+          this.#warned = true;
+          console.warn('Glyph: more than 1024 different color pictures are visible at once; the rest are not drawn');
+        }
+        // Paints that follow pictures without room have none either.
+        break;
+      }
+      const tile: Tile = { font, row, cell, used: pass };
+      this.#cells[cell] = tile;
       font.tiles[row] = tile;
       drawn.push(tile);
     }
-    this.#draw(renderer, grew ? this.#cells.filter((tile) => tile !== undefined) : drawn, grew);
+    if (drawn.length > 0) this.#draw(renderer, grew ? this.#cells.filter((tile) => tile !== undefined) : drawn, grew);
   }
 
   dispose(): void {
     for (const font of this.#fonts.values()) font.dispose();
     this.#fonts.clear();
+    this.#pictures?.dispose();
     this.target.dispose();
   }
 
@@ -246,7 +307,7 @@ export class ColorTiles {
     tiles.dispose();
   }
 
-  #cell(pass: number): number | undefined {
+  #cell(pass: number, most: number): number | undefined {
     const count = (this.target.width / TILE_SIZE) ** 2;
     let oldest: Tile | undefined;
     for (let cell = 0; cell < count; cell += 1) {
@@ -254,8 +315,9 @@ export class ColorTiles {
       if (tile === undefined) return cell;
       if (tile.used !== pass && (oldest === undefined || tile.used < oldest.used)) oldest = tile;
     }
-    if (oldest === undefined || this.target.width < MAX_SIZE) return undefined;
+    if (oldest === undefined || this.target.width < most) return undefined;
     oldest.font.tiles[oldest.row] = undefined;
+    oldest.font.release(oldest.row);
     oldest.font.place(oldest.row, [0, 0, 0, 0]);
     this.#cells[oldest.cell] = undefined;
     return oldest.cell;
@@ -272,26 +334,125 @@ export class ColorTiles {
     const { autoClear } = renderer;
     renderer.setRenderTarget(this.target);
     renderer.autoClear = clear;
-    for (const font of new Set(tiles.map((tile) => tile.font))) {
-      font.setInstances(
-        tiles
-          .filter((tile) => tile.font === font)
-          .map(({ row, cell }) => {
-            const program = font.font.glyphs.programs[row]!;
-            const { corner, scale, area } = placement(program, cell);
-            const [left, top] = corner.map((texel) => (Math.floor(texel / TILE_SIZE) * TILE_SIZE * 2) / size - 1);
-            const across = (TILE_SIZE * 2) / size;
-            font.place(row, [corner[0]!, corner[1]!, scale, 1]);
-            const { address, count, flags } = program;
-            return Float32Array.of(left!, -top!, across, -across, ...area, address, count, flags, 0, ...program.bounds);
-          }),
-      );
-      renderer.render(font.scene, this.#camera);
+    const render = (scene: THREE.Scene) => {
+      renderer.render(scene, this.#camera);
       renderer.autoClear = false;
+    };
+    const copies: PictureCopy[] = [];
+    for (const font of new Set(tiles.map((tile) => tile.font))) {
+      const instances: Float32Array[] = [];
+      for (const { font: owner, row, cell } of tiles) {
+        if (owner !== font) continue;
+        const program = font.font.glyphs.programs[row]!;
+        const { corner, scale, area } = placement(program, cell);
+        const [left, top] = corner.map((texel) => (Math.floor(texel / TILE_SIZE) * TILE_SIZE * 2) / size - 1);
+        const across = (TILE_SIZE * 2) / size;
+        font.place(row, [corner[0]!, corner[1]!, scale, 1]);
+        const { address, count, flags, bounds, image } = program;
+        const place = [left!, -top!, across, -across] as const;
+        if (image === undefined)
+          instances.push(Float32Array.of(...place, ...area, address, count, flags, 0, ...bounds));
+        else {
+          copies.push({
+            place,
+            picture: font.pictures[row] as ImageBitmap,
+            width: (bounds[2] - bounds[0]) * scale,
+            height: (bounds[3] - bounds[1]) * scale,
+            mirrored: image.mirrored,
+          });
+        }
+      }
+      if (instances.length === 0) continue;
+      font.setInstances(instances);
+      render(font.scene);
     }
+    if (copies.length > 0) render(this.#pictures!.show(copies));
     renderer.setRenderTarget(previous);
     renderer.autoClear = autoClear;
   }
+}
+
+interface PictureCopy {
+  /** The cell in clip space. */
+  readonly place: readonly [number, number, number, number];
+  readonly picture: ImageBitmap;
+  /** Texels of the tile it fills. */
+  readonly width: number;
+  readonly height: number;
+  readonly mirrored: boolean;
+}
+
+/** Brings pictures into tiles: resized side by side on a canvas by the browser, then copied from it texel by texel. */
+class PictureCopies {
+  readonly scene: THREE.Scene = new THREE.Scene();
+  readonly #geometry = new THREE.InstancedBufferGeometry();
+  readonly #sheet: THREE.TextureNode;
+  readonly #material = new THREE.NodeMaterial();
+
+  constructor() {
+    this.#geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3));
+    this.#geometry.setIndex([0, 2, 1, 0, 3, 2]);
+    this.#setInstances(new Float32Array(8), 1);
+    const blank = new OffscreenCanvas(TILE_SIZE, TILE_SIZE);
+    // Without a context a canvas has nothing that could be uploaded.
+    blank.getContext('2d');
+    this.#sheet = TSL.texture(sheetTexture(blank), TSL.vec2(0));
+    const cell = TSL.attribute<'vec4'>('cell', 'vec4');
+    const corner = TSL.positionGeometry.xy;
+    const material = this.#material;
+    material.vertexNode = TSL.vec4(cell.xy.add(corner.mul(cell.zw)), 0, 1);
+    const texel = TSL.varying(TSL.attribute<'vec4'>('origin', 'vec4').xy.add(corner.mul(TILE_SIZE)));
+    material.fragmentNode = TSL.textureLoad(this.#sheet, TSL.ivec2(texel));
+    material.depthTest = material.depthWrite = false;
+    material.blending = THREE.NoBlending;
+    material.side = THREE.DoubleSide;
+    const mesh = new THREE.Mesh(this.#geometry, material);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+  }
+
+  /** The scene that draws these copies. */
+  show(copies: readonly PictureCopy[]): THREE.Scene {
+    const columns = Math.min(copies.length, 16);
+    const canvas = new OffscreenCanvas(columns * TILE_SIZE, Math.ceil(copies.length / columns) * TILE_SIZE);
+    const context = canvas.getContext('2d')!;
+    context.imageSmoothingQuality = 'high';
+    const data = new Float32Array(copies.length * 8);
+    for (const [index, { place, picture, width, height, mirrored }] of copies.entries()) {
+      const [x, y] = [(index % columns) * TILE_SIZE, Math.floor(index / columns) * TILE_SIZE];
+      data.set([...place, x, y, 0, 0], index * 8);
+      context.setTransform(mirrored ? -1 : 1, 0, 0, 1, x + TILE_MARGIN + (mirrored ? width : 0), y + TILE_MARGIN);
+      context.drawImage(picture, 0, 0, width, height);
+    }
+    disposeLater(this.#sheet.value);
+    this.#sheet.value = sheetTexture(canvas);
+    this.#setInstances(data, copies.length);
+    return this.scene;
+  }
+
+  #setInstances(data: Float32Array, count: number): void {
+    const buffer = new THREE.InstancedInterleavedBuffer(data, 8);
+    this.#geometry.setAttribute('cell', new THREE.InterleavedBufferAttribute(buffer, 4, 0));
+    this.#geometry.setAttribute('origin', new THREE.InterleavedBufferAttribute(buffer, 4, 4));
+    this.#geometry.instanceCount = count;
+  }
+
+  dispose(): void {
+    this.#sheet.value.dispose();
+    this.#material.dispose();
+    this.#geometry.dispose();
+  }
+}
+
+function sheetTexture(canvas: OffscreenCanvas): THREE.Texture {
+  const texture = new THREE.Texture(canvas);
+  texture.flipY = false;
+  texture.premultiplyAlpha = true;
+  texture.generateMipmaps = false;
+  texture.minFilter = texture.magFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.needsUpdate = true;
+  return texture;
 }
 
 /** Cells fill the first 512 texels square, then the rest of the first 1024, so that a larger texture moves none. */

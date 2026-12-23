@@ -1,4 +1,5 @@
 import { GlyphError } from '../glyph-error.js';
+import { hasColorLayers, readBitmapFont } from './bitmap-font.js';
 import type { ColorGlyphSource } from './record.js';
 
 export interface ColorFontRequest {
@@ -18,13 +19,30 @@ export function registerColorFontReader(reader: ColorFontReader): void {
   readers.add(reader);
 }
 
+/** Color layers from a registered reader, and bitmaps for the glyphs that have none. */
 export function readColorFont(request: ColorFontRequest): ColorGlyphSource {
+  const { source, fontFaceIndex, glyphCount } = request;
+  const layers = readLayers(request);
+  const bitmaps = readBitmapFont(source, fontFaceIndex, glyphCount);
+  if (layers === undefined) {
+    if (bitmaps !== undefined && !hasColorLayers(source, fontFaceIndex)) return bitmaps;
+    throw new GlyphError(
+      'format-unavailable',
+      'no registered reader makes color glyphs from this font; bake it, or register a reader for its color tables',
+    );
+  }
+  if (bitmaps === undefined || layers.image !== undefined) return layers;
+  return {
+    glyph: (glyph) => layers.glyph(glyph) ?? bitmaps.glyph(glyph),
+    outline: (key) => layers.outline(key),
+    image: (key) => bitmaps.image(key),
+  };
+}
+
+function readLayers(request: ColorFontRequest): ColorGlyphSource | undefined {
   for (const reader of [...readers].reverse()) {
     const source = reader(request);
     if (source !== undefined) return source;
   }
-  throw new GlyphError(
-    'format-unavailable',
-    'no registered reader makes color glyphs from this font; bake it, or register a reader for its color tables',
-  );
+  return undefined;
 }

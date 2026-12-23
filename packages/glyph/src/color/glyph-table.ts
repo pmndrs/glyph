@@ -1,6 +1,6 @@
 import { AtlasGrid, SHAPE_ATLAS_WIDTH } from '../shape/atlas.js';
 import { TEXEL } from '../shape/encode.js';
-import { ColorAtlas, PROGRAM_SINGLE, PROGRAM_TEXT, type ColorProgram } from './atlas.js';
+import { ColorAtlas, PROGRAM_IMAGE, PROGRAM_SINGLE, PROGRAM_TEXT, type ColorProgram } from './atlas.js';
 import type { ColorGlyphSource } from './record.js';
 
 /** Texels per glyph: its bounds, then `[program, count, flags, unitsPerEm]`. */
@@ -21,8 +21,12 @@ export class ColorGlyphTable {
   readonly programs: ColorProgram[] = [];
   revision = 0;
   readonly #empty = new Set<number>();
+  /** Whether a glyph with a row is a picture. */
+  pictures = false;
+  readonly source: ColorGlyphSource;
 
   constructor(source: ColorGlyphSource, glyphCount: number) {
+    this.source = source;
     this.atlas = new ColorAtlas(source);
     this.index = new Uint32Array(Math.ceil(glyphCount / SHAPE_ATLAS_WIDTH) * SHAPE_ATLAS_WIDTH);
   }
@@ -41,6 +45,7 @@ export class ColorGlyphTable {
     this.rows.reserve(ROW_TEXELS);
     this.rows.append([...bounds, address, count, flags, unitsPerEm]);
     this.programs.push(program);
+    if (program.image !== undefined) this.pictures = true;
     this.index[glyph] = this.programs.length;
     this.revision += 1;
     return this.programs.length - 1;
@@ -49,6 +54,8 @@ export class ColorGlyphTable {
 
 /** Drawn from its outline at any size. */
 export const isSingle = ({ flags }: ColorProgram): boolean => (flags & PROGRAM_SINGLE) !== 0;
+
+export const isPicture = ({ flags }: ColorProgram): boolean => (flags & PROGRAM_IMAGE) !== 0;
 
 /** A tile holds one picture, so a glyph that shows the text's own color among others cannot have one. */
 export const hasTile = (program: ColorProgram): boolean => !isSingle(program) && (program.flags & PROGRAM_TEXT) === 0;

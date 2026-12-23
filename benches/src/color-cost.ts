@@ -3,7 +3,7 @@
  * compares the picture with Canvas 2D. The time is that of many passes until the GPU has finished them, per pass.
  */
 import { ColorAtlas } from '@pmndrs/glyph/color';
-import { colorGlyph } from '@pmndrs/glyph/shaders/tsl';
+import { colorGlyph } from '@pmndrs/glyph/shaders/tsl/color';
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
