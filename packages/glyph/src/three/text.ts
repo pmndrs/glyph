@@ -658,11 +658,6 @@ export class ThreeRootHost {
     return this.#fonts.acquire(selection);
   }
 
-  /** @internal Borrow the store-owned immutable source for a React render snapshot. */
-  fontSource<const Selection extends FontFaceSelection>(selection: Selection): Font<FontFaceRasterOf<Selection>> {
-    return this.#fonts.peek(selection);
-  }
-
   /** @internal Read readiness for React without observing or creating a Promise. */
   isFontLoaded(selection: FontFaceSelection): boolean {
     return this.#fonts.isLoaded(selection);

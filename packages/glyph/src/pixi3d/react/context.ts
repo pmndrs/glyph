@@ -15,7 +15,6 @@ export interface GlyphReactContext {
 export const GlyphContext: Context<GlyphReactContext | undefined> = createContext<GlyphReactContext | undefined>(
   undefined,
 );
-export const emptyFontFaces: ReadonlyMap<string, FontFace> = new Map();
 const defaultHandleName = '@pmndrs/glyph/pixi3d/react:default';
 /** The handle of texts and hooks under no provider. */
 export const defaultHandle: DefaultHandle<Pixi3DHandle> = createDefaultHandle(() =>
