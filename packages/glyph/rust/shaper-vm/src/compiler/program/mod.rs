@@ -1,5 +1,6 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod boxes;
 mod facts;
 mod grammar;
 mod ir;
@@ -711,7 +712,12 @@ fn extents(font: &FontRef, ir: Ir, places_marks: bool, out: &mut Out) -> Result<
     }
     let bearings = font.hmtx().ok();
     let outlines = font.loca(None).ok().zip(font.glyf().ok());
+    let drawn = boxes::postscript(font);
     let bounds = |g: usize| -> [i32; 4] {
+        if let Some(drawn) = &drawn {
+            let found = drawn.get(g).copied().flatten();
+            return found.unwrap_or([i16::MAX as i32, 0, i16::MIN as i32, 0]);
+        }
         if g >= ir.w(at) as usize {
             return [i16::MAX as i32, 0, i16::MIN as i32, 0];
         }
