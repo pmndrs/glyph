@@ -54,7 +54,8 @@ impl Out {
     }
 }
 
-/// Picks the smallest encoding of a map, preferring direct indexing while it stays cheap.
+/// Picks the smallest encoding of a map, preferring direct indexing while it stays cheap. A kilobyte
+/// of direct indexing compresses to little and saves a search per glyph.
 fn encode_map(map: &Map) -> Result<Vec<u16>> {
     let Some((&first, _)) = map.first_key_value() else {
         return Ok(vec![M_EMPTY, 0]);
@@ -116,7 +117,7 @@ fn encode_map(map: &Map) -> Result<Vec<u16>> {
     let smallest = options.iter().map(|(_, b)| b.len()).min().unwrap();
     let direct = options
         .iter()
-        .filter(|(direct, b)| *direct && b.len() <= (smallest * 2).max(32))
+        .filter(|(direct, b)| *direct && b.len() <= (smallest * 2).max(512))
         .min_by_key(|(_, b)| b.len());
     Ok(direct
         .or_else(|| options.iter().min_by_key(|(_, b)| b.len()))

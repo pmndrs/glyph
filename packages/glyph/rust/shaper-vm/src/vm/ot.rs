@@ -547,30 +547,28 @@ fn filtered_rules<'a>(
     }
 
     let f = ctx.face;
-    let keys = |at: usize| {
-        let glyph = ctx.buffer.info[at].glyph_id;
-        let ahead = ahead.map_or(0, |ahead| ahead.key(f, glyph));
-        (input.key(f, glyph), ahead)
-    };
-    let first_keys = keys(first);
-    let second_keys = second.map(keys);
-    let matches = |rule: &Rule, which: usize, keys: (u16, u16)| match rule.input.get(which) {
-        // HarfRust leaves the last input glyph of an unchained rule to `match_input`.
-        Some(v) => *v == keys.0 || ahead.is_none() && rule.input.len() == which + 1,
-        None => {
-            ahead.is_none()
-                || rule
-                    .lookahead
-                    .get(which - rule.input.len())
-                    .is_none_or(|v| *v == keys.1)
-        }
+    let glyphs = [first, second.unwrap_or(first)].map(|at| ctx.buffer.info[at].glyph_id);
+    // A glyph's input and lookahead values, looked up when a rule first asks for them.
+    let mut keys = [[None; 2]; 2];
+    let mut matches = |rule: &Rule, which: usize| {
+        let (matcher, value, side) = match (rule.input.get(which), ahead) {
+            // HarfRust leaves the last input glyph of an unchained rule to `match_input`.
+            (Some(_), None) if rule.input.len() == which + 1 => return true,
+            (Some(value), _) => (input, value, 0),
+            (None, None) => return true,
+            (None, Some(ahead)) => match rule.lookahead.get(which - rule.input.len()) {
+                Some(value) => (ahead, value, 1),
+                None => return true,
+            },
+        };
+        *value == *keys[which][side].get_or_insert_with(|| matcher.key(f, glyphs[which]))
     };
 
     let mut unsafe_to = None;
     let mut rule = rules.next();
     while let Some(r) = rule {
-        if matches(&r, 0, first_keys) {
-            if second_keys.is_none_or(|keys| matches(&r, 1, keys)) {
+        if matches(&r, 0) {
+            if second.is_none() || matches(&r, 1) {
                 if apply(ctx, &r).is_some() {
                     if let Some(unsafe_to) = unsafe_to {
                         ctx.buffer

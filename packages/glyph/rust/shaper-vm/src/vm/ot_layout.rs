@@ -173,7 +173,6 @@ fn apply_string(ctx: &mut OT::hb_ot_apply_context_t, lookup: Lookup, digest: &hb
 fn apply_forward(ctx: &mut OT::hb_ot_apply_context_t, lookup: Lookup, digest: &hb_set_digest_t) {
     let face = ctx.face;
     let dispatch = face.glyph_map(lookup.dispatch(face));
-    let direct = dispatch.is_direct();
     let mask = ctx.lookup_mask();
     let props = ctx.lookup_props;
     while ctx.buffer.successful {
@@ -182,7 +181,9 @@ fn apply_forward(ctx: &mut OT::hb_ot_apply_context_t, lookup: Lookup, digest: &h
             .iter()
             .enumerate()
             .find_map(|(i, info)| {
-                if info.mask & mask == 0 || !(direct || digest.may_have(info.glyph_id)) {
+                if info.mask & mask == 0
+                    || !(dispatch.in_range(info.glyph_id) && digest.may_have(info.glyph_id))
+                {
                     return None;
                 }
                 let list = dispatch.get(face, info.glyph_id);

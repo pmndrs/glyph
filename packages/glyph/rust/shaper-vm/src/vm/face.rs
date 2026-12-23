@@ -505,6 +505,12 @@ impl GlyphMap<'_> {
         matches!(self.kind, M_DENSE8 | M_DENSE16 | M_BITS)
     }
 
+    /// Whether the glyph lies in the span a direct map covers.
+    #[inline(always)]
+    pub(crate) fn in_range(&self, glyph: u32) -> bool {
+        !self.is_direct() || glyph.wrapping_sub(self.first) < self.len
+    }
+
     #[inline(always)]
     pub(crate) fn get(&self, font: &hb_font_t, glyph: u32) -> u16 {
         if !self.is_direct() {
