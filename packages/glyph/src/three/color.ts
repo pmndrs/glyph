@@ -68,7 +68,7 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
     headers: texture(font.headers.texture),
     curves: texture(font.curves.texture),
     places: texture(empty),
-    tiles: TSL.texture(new THREE.Texture()),
+    tiles: TSL.texture(new THREE.DataArrayTexture(null, 1, 1, 1)),
   };
   const tilesSize = TSL.uniform(1);
   const seen = new WeakMap<THREE.Object3D, Admitted>();

@@ -49,7 +49,7 @@ try {
       const font = option('font');
       if (font !== undefined) query.set('font', '1');
       if (font !== undefined) await page.route('**/local-font', (route) => route.fulfill({ path: font }));
-      for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs'])
+      for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs', 'shaders'])
         if (option(name) !== undefined) query.set(name, option(name)!);
       await page.goto(`http://127.0.0.1:${address.port}/color-${option('page') ?? 'cost'}.html?${query}`);
       const finished = page.waitForFunction(() => (window as { colorCost?: unknown }).colorCost, undefined, {

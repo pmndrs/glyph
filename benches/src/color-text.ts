@@ -7,6 +7,7 @@ import { colorGlyphRecord } from '@pmndrs/glyph/color';
 import { path } from '@pmndrs/glyph/shape';
 import { color, colorGlyphsReady, registerColorFontReader } from '@pmndrs/glyph/three/color';
 import { defineThreeConfig, span } from '@pmndrs/glyph/three';
+import { defineThreeConfig as defineTypeGpuConfig } from '@pmndrs/glyph/three/typegpu';
 
 import { BROWSER_IS_WRONG, CASES } from './color-cases.ts';
 import { averaged, difference } from './color-compare.ts';
@@ -46,7 +47,10 @@ try {
   await glyph.init();
   const stage = new Stage(search.get('backend') === 'webgl');
   await stage.init();
-  const root = glyph.handle('color-text', defineThreeConfig({}))('color-text');
+  const root = glyph.handle(
+    'color-text',
+    (search.get('shaders') === 'typegpu' ? defineTypeGpuConfig : defineThreeConfig)({}),
+  )('color-text');
   const file = colorFont(glyphs, OUTLINES);
   const browserFace = new FontFace('Proof', file);
   await browserFace.load();

@@ -242,18 +242,23 @@ color are read once per corner of the quad, as those of ordinary text are.
 
 **All others show a tile.** A tile costs less than two layers do, at any size. A glyph that uses the text's own color
 among others never has one, because one tile holds one picture; its commands run on every pixel. An image has nothing but
-its tile, so it is drawn no sharper than 120 pixels per em and is blank if it cannot have one.
+its tile, so it always gets one, and is drawn no sharper than the 120 texels the tile holds.
 
-| Tiles            |                                                                                                                                                       |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Size             | One: 128 texels square, the longer side of the glyph filling 120 of them                                                                              |
-| Padding          | 4 texels, inside the cell; coordinates are clamped to the cell by half of what a pixel spans                                                          |
-| Mipmaps          | Five levels, down to 8 texels a cell; smaller text keeps the last level                                                                               |
-| Texture          | One per renderer for all fonts, `rgba8`, premultiplied and sRGB-encoded                                                                               |
-| Memory           | 512 texels square at first, doubled to 1024 and 2048: 16, 64 and 256 tiles; 1.3, 5.6 and 22 MB. Images alone may double it to 4096: 1024 tiles, 85 MB |
-| Full             | The tile longest unseen is given up. One the pass itself shows never is: the next glyph draws directly                                                |
-| Growth           | Cells keep their places; every tile is drawn again into the larger texture                                                                            |
-| Another renderer | Has tiles of its own, so a lost device that comes back as a new renderer draws them again                                                             |
+The font often has more: Apple's largest strike is 160 pixels per em, a third sharper. A tile for it would be 168 texels
+square and 576 would fit a page instead of 1024, so every emoji on the page would take 1.8 times the memory for the few
+drawn larger than 120 pixels. Tiles of two sizes would keep that for text that is large. They need an estimate, before
+the pass, of how large each text is on screen, and are not built.
+
+| Tiles            |                                                                                                                                                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Size             | One: 128 texels square, the longer side of the glyph filling 120 of them                                                                                                                                                        |
+| Padding          | 4 texels, inside the cell; coordinates are clamped to the cell by half of what a pixel spans                                                                                                                                    |
+| Mipmaps          | Five levels, down to 8 texels a cell; smaller text keeps the last level                                                                                                                                                         |
+| Texture          | One per renderer for all fonts, `rgba8`, premultiplied and sRGB-encoded                                                                                                                                                         |
+| Memory           | 512 texels square at first, doubled to 1024 and 2048: 16, 64 and 256 tiles; 1.3, 5.6 and 22 MB. Images alone may double it to 4096 and then add pages of the same size: 85 MB for each 1024 images                              |
+| Full             | The tile longest unseen is given up. One the pass itself shows never is: the next glyph draws directly, the next image takes a further page. Past 16 pages, 16,384 images in one pass, an error says that the rest are left out |
+| Growth           | Cells keep their places; the GPU copies them into the larger texture, so no decoded image is kept                                                                                                                               |
+| Another renderer | Has tiles of its own, so a lost device that comes back as a new renderer draws them again                                                                                                                                       |
 
 **Zoom and rotation.** The fragment decides from its own derivatives, so distance and tilt need nothing from the CPU.
 Where a pixel spans a texel or more it shows the tile, trilinear and four times anisotropic. From there to 0.7 of a

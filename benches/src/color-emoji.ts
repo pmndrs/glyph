@@ -5,6 +5,7 @@
 import { glyph } from '@pmndrs/glyph';
 import { color, colorGlyphsReady } from '@pmndrs/glyph/three/color';
 import { defineThreeConfig } from '@pmndrs/glyph/three';
+import { defineThreeConfig as defineTypeGpuConfig } from '@pmndrs/glyph/three/typegpu';
 
 import { bitmapTables, png, sbix, type BitmapImage } from './color-bitmaps.ts';
 import { averaged, difference } from './color-compare.ts';
@@ -57,7 +58,10 @@ try {
   await glyph.init();
   const stage = new Stage(search.get('backend') === 'webgl');
   await stage.init();
-  const root = glyph.handle('color-emoji', defineThreeConfig({}))('color-emoji');
+  const root = glyph.handle(
+    'color-emoji',
+    (search.get('shaders') === 'typegpu' ? defineTypeGpuConfig : defineThreeConfig)({}),
+  )('color-emoji');
   const strike = async (pixelsPerEm: number) => ({
     pixelsPerEm,
     images: await Promise.all([
@@ -104,13 +108,13 @@ try {
   sheet.fillRect(0, 0, show.width, show.height);
   let top = 0;
 
-  /** More pictures than the largest texture holds, each of its own color, one of them damaged. */
-  const many = async () => {
-    const [COUNT, DAMAGED, COLUMNS, SIZE, SPAN] = [1100, 5, 40, 16, 1024];
+  /** Pictures for more than one page of the texture, each of its own color, one of them damaged. */
+  const many = async (COUNT: number) => {
+    const [DAMAGED, COLUMNS, SIZE, SPAN] = [5, 60, 16, 1024];
     const tint = (index: number) => [
       (index % 11) * 25,
       (Math.floor(index / 11) % 11) * 25,
-      Math.floor(index / 121) * 25,
+      Math.floor(index / 121) * 10,
     ];
     const images = await Promise.all(
       Array.from({ length: COUNT }, async (_, index): Promise<BitmapImage> => {
@@ -158,18 +162,21 @@ try {
         );
       });
     };
-    const [few, all, others] = [await wrong(0, 300), await wrong(0, COUNT), await wrong(800, COUNT)];
+    const [few, all] = [await wrong(0, 300), await wrong(0, COUNT)];
+    const [others, again] = [await wrong(800, COUNT), await wrong(0, COUNT)];
     window.removeEventListener('error', heard);
     return {
       passes:
         few.length === 1 &&
         few[0] === DAMAGED &&
-        all.length === COUNT - 1024 &&
+        all.length === 1 &&
         others.length === 0 &&
+        again.length === 1 &&
         failures.length === 1,
       few,
       all: all.length,
       others,
+      again: again.length,
       failures,
     };
   };
@@ -256,7 +263,7 @@ try {
       text.dispose();
     }
   }
-  report['many pictures'] = await many();
+  for (const count of [1100, 3000]) report[`${count} pictures`] = await many(count);
   Object.assign(window, { colorCost: report });
 } catch (error) {
   Object.assign(window, { colorCost: { failed: String(error instanceof Error ? error.stack : error) } });

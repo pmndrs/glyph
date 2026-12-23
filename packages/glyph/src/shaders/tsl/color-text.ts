@@ -20,8 +20,9 @@ export interface TslColorTextResources extends TslColorResources {
   /** One texel per glyph id: its row plus one, or zero for a glyph that draws nothing. */
   readonly index: DataTexture;
   readonly rows: DataTexture;
-  /** One texel per row: the tile's content corner in texels, texels per font unit, and 1 once it is drawn. */
+  /** One texel per row: the tile's content corner in texels, texels per font unit, and its page plus 1 once it is drawn. */
   readonly places: DataTexture;
+  /** An array of pages. */
   readonly tiles: Texture;
   readonly tilesSize: Node<'float'>;
   /** Paragraph space with y up to clip space, for this instance. */
@@ -137,7 +138,9 @@ export function colorTextShader(
         const uv = TSL.clamp(texel, cell.add(margin), cell.add(TILE_SIZE).sub(margin)).div(resources.tilesSize);
         const step = shrink.div(resources.tilesSize);
         const flip = TSL.vec2(1, -1);
-        layer.assign(TSL.texture(resources.tiles, uv).grad(across.mul(flip).mul(step), down.mul(flip).mul(step)));
+        const page = TSL.int(place.w.sub(0.5));
+        const steps = [across, down].map((change) => change.mul(flip).mul(step));
+        layer.assign(TSL.texture(resources.tiles, uv).depth(page).grad(steps[0]!, steps[1]!));
       });
     });
     const count = TSL.int(TSL.select(direct.greaterThan(0), own.y, 0)).toVar('colorTextCount');
