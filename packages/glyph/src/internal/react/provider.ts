@@ -47,7 +47,7 @@ export function withProviderBoundaries(
 export interface ProviderFontFaces {
   readonly byName: ReadonlyMap<string, FontFace>;
   readonly disposed: boolean;
-  retain(): () => void;
+  readonly retain: () => () => void;
 }
 
 const noProviderFontFaces: ProviderFontFaces = {

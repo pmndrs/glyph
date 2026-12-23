@@ -3,7 +3,7 @@ import type { GlyphHandleFonts } from '../config/glyph.js';
 import { threeHandleFonts } from '../three/internal/handle-access.js';
 import type { ThreeHandle } from '../three.js';
 
-import { defaultThreeHandle, useSelectedGlyphContext } from './context.js';
+import { defaultThreeHandle, useHold, useSelectedGlyphContext } from './context.js';
 
 export type { UseFont } from '../internal/react/font-hooks.js';
 
@@ -24,4 +24,5 @@ export const useFont: UseFont = createUseFont({
   defaultHandle: defaultThreeHandle,
   fontsOf,
   useSelectedFonts: () => fontsOf(useSelectedGlyphContext().handle),
+  useHold,
 });

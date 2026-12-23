@@ -123,12 +123,15 @@ export function createUseFont<Handle>({
   defaultHandle,
   fontsOf,
   useSelectedFonts,
+  useHold,
 }: {
   /** The handle `preload` and `clear` act on. */
   readonly defaultHandle: DefaultHandle<Handle>;
   readonly fontsOf: (handle: Handle) => GlyphHandleFonts;
   /** Reads the font store of the handle the calling component draws through. */
   readonly useSelectedFonts: () => GlyphHandleFonts;
+  /** Holds what `retain` retains from the commit that mounts the component until it unmounts. */
+  readonly useHold: (retain: () => () => void) => void;
 }): UseFont {
   /** One cache per handle font store, which every root of a handle shares. */
   const resources = new WeakMap<GlyphHandleFonts, Map<string, FontFaceResource>>();
@@ -139,7 +142,8 @@ export function createUseFont<Handle>({
     resource.markPendingMount();
     if (resource.status !== 'fulfilled') suspend(loadFontResource, resource.suspenseKey);
     const store = useMemo(() => createMountedFontStore(resource), [resource]);
-    return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+    useHold(store.retain);
+    return useSyncExternalStore(neverChanges, store.getSnapshot, store.getSnapshot);
   }
 
   function preload(input: FontFaceSource, config: DefaultHookFontConfig = {}): Promise<void> {
@@ -259,46 +263,41 @@ export function createUseFont<Handle>({
 }
 
 interface MountedFontStore {
-  readonly subscribe: (listener: () => void) => () => void;
+  readonly retain: () => () => void;
   readonly getSnapshot: () => Font<RasterFormatMetadata>;
 }
 
+/** React compares the snapshot of a mounting component again after its commit, and no later change needs a render. */
+const neverChanges = (): (() => void) => () => undefined;
+
 /**
  * A render reads the handle store's own immutable source; the commit that mounts the component acquires the lease
- * it holds, and the last unmount releases the lease and then the resource.
+ * it holds, and the last release returns the lease and then the resource.
  */
 function createMountedFontStore(resource: FontFaceResource): MountedFontStore {
   const source = resource.fonts.peek(resource.face);
-  let current = source;
   let mounted: Font<RasterFormatMetadata> | undefined;
   let releaseResource: (() => void) | undefined;
-  const listeners = new Set<() => void>();
+  const retention = new Retention(() => {
+    mounted?.dispose();
+    mounted = undefined;
+    releaseResource?.();
+    releaseResource = undefined;
+  });
   return {
-    subscribe(listener) {
-      listeners.add(listener);
+    retain() {
       if (mounted === undefined) {
-        releaseResource = resource.retain();
+        const release = resource.retain();
         try {
           mounted = resource.fonts.acquire(resource.face);
-          current = mounted;
         } catch (error) {
-          releaseResource();
-          releaseResource = undefined;
+          release();
           throw error;
         }
-        for (const subscriber of listeners) subscriber();
+        releaseResource = release;
       }
-      return () => {
-        if (!listeners.delete(listener) || listeners.size !== 0 || mounted === undefined) return;
-        const releasedFont = mounted;
-        const releasedResource = releaseResource;
-        mounted = undefined;
-        releaseResource = undefined;
-        current = source;
-        releasedFont.dispose();
-        releasedResource?.();
-      };
+      return retention.retain();
     },
-    getSnapshot: () => current,
+    getSnapshot: () => mounted ?? source,
   };
 }

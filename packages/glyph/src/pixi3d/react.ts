@@ -34,7 +34,7 @@ import { Attempt } from '../internal/retry.js';
 import type { GlyphFontError } from '../loader.js';
 
 import type { Pixi3DHandle, Pixi3DRoot } from './config.js';
-import { GlyphContext, defaultHandle, type GlyphReactContext } from './react/context.js';
+import { GlyphContext, defaultHandle, useHold, type GlyphReactContext } from './react/context.js';
 import type {
   Pixi3DFontInput,
   Pixi3DFontRasterOf,
@@ -142,10 +142,7 @@ export function GlyphProvider({
   if (root.disposed) throw new Error('GlyphProvider cannot draw through a disposed PixiJS 3D handle or root');
   const [faces] = useState(() => providerFontFaces(declaredFontFaces, fontFaces));
   const context = useMemo<GlyphReactContext>(() => Object.freeze({ root, fontFaces: faces.byName }), [faces, root]);
-  // Held in both phases. A Suspense boundary that hides the provider ends its layout effects and keeps its texts, and the
-  // last other user can leave before this provider's passive effects run.
-  useLayoutEffect(() => faces.retain(), [faces]);
-  useEffect(() => faces.retain(), [faces]);
+  useHold(faces.retain);
 
   return withProviderBoundaries(createElement(GlyphContext, { value: context }, children), {
     fontFaces,

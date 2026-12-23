@@ -22,10 +22,11 @@ value. A Vue `Svg` whose next source is invalid keeps its drawing, and an update
 applied by the next render after `glyph.init()`. The [Vue guide](../guides/vue.md) and
 [package page](../packages/glyph.md) describe the adapters.
 
-In React Three Fiber, a text hidden by a Suspense boundary could not be shown again: `/react` held the default root and a
-provider's `fontFaces` in layout effects, which React ends when it hides a tree. Both React entries now hold them in
-layout and passive effects. The passive hold covers hiding, and the layout hold covers a tree that takes over from the
-last other user.
+In React Three Fiber, a text hidden by a Suspense boundary could not be shown again, and neither could a `GlyphProvider` with
+`fontFaces` inside an `Activity`: `/react` held the default root and the faces in layout effects, which React ends when it
+hides a tree. An `Activity` also replaced a text on the default root or with a hook's font on every show, and a tree removed
+while hidden leaked its hook fonts. `/react` now holds all three in an insertion effect, which lasts until the component
+unmounts under Fiber 9.7.0 and 10.0.0-alpha.6. `/pixi3d/react` holds in layout and passive effects.
 
 A PixiJS `Text` whose fonts loaded while React waited to replay its render skipped a `use` the first pass had made. React
 then reported an error it had recovered from, and a text that names two fonts was built before the second had loaded and
