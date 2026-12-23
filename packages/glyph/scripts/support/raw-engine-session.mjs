@@ -42,7 +42,10 @@ export async function createRawEngineSession({
   const validated = await validateFontArtifact(artifact);
   const raster = await validateRaster(techniqueName, artifact, validated);
   const technique = techniqueProof(abi, techniqueName, raster);
-  const outputCapacity = technique.outputBytesPerGlyph > 48 ? 8 * 1024 * 1024 : 4 * 1024 * 1024;
+  const outputCapacity = Math.max(
+    technique.outputBytesPerGlyph > 48 ? 8 * 1024 * 1024 : 4 * 1024 * 1024,
+    glyphs * technique.outputBytesPerGlyph * 2,
+  );
   const instance = await WebAssembly.instantiate(await WebAssembly.compile(wasm), {});
   const memory = instance.exports[abi.memory];
   const fn = Object.fromEntries(
@@ -66,7 +69,61 @@ export async function createRawEngineSession({
       if (name === 'cold') return createColdCase();
       return createWarmCase(name);
     },
+    createEditSession,
   };
+
+  // One paragraph under a cumulative edit script, for stage profiles and A/B runs. Every step returns the engine
+  // time of its own request; building the request bytes and the undo of a paste are not timed.
+  function createEditSession() {
+    let units = utf16.slice();
+    let width = baseGeometry.width;
+    let revision = 1;
+    const slack = 65_536;
+    limits.maxClusters = limits.maxLines = utf16.length + slack;
+    requireStatus(
+      fn.createRoot(rootId, 1_048_576 + utf16.length * 2, outputCapacity, utf16.length + slack),
+      'create edit planner',
+    );
+    let state = execute(
+      updateBytes({
+        textMutation: { start: 0, deleteCount: 0, insert: units },
+        style: baseStyle,
+        geometry: baseGeometry,
+      }),
+      true,
+    );
+    return {
+      text: () => units,
+      replace(start, deleteCount, insert) {
+        units.splice(start, deleteCount, ...insert);
+        return apply({
+          textMutation: { start, deleteCount, insert },
+          style: { ...baseStyle, textEnd: units.length },
+          geometry: { ...baseGeometry, width, revision },
+        });
+      },
+      resize(next) {
+        width = next;
+        revision += 1;
+        return apply({ geometry: { ...baseGeometry, width, revision } });
+      },
+      dispose() {
+        requireStatus(fn.disposeRoot(rootId), 'dispose edit planner');
+      },
+    };
+
+    function apply(fields) {
+      const bytes = updateBytes({
+        expectedEngineRevision: state.engineRevision,
+        consumedRevision: state.revision,
+        acknowledgedPublicationGeneration: state.publicationGeneration,
+        ...fields,
+      });
+      const started = performance.now();
+      state = execute(bytes, true);
+      return { ms: performance.now() - started, writeBytes: state.writeBytes, glyphs: state.glyphCount };
+    }
+  }
 
   function createColdCase() {
     const initial = initialBytes('cold');
