@@ -429,7 +429,7 @@ export class ThreeRootHost {
   /** A Scene named by `attach()` before any traversal discovered it. */
   #attachedScene: THREE.Scene | undefined;
   /**
-   * How many `renderer.render` calls are inside one another on this root's Scene; above zero is a nested pass.
+   * How many `renderer.render` calls are inside one another on the counted Scenes; above zero is a nested pass.
    * A render is a synchronous call, so the count is only meaningful until the code that began it returns.
    */
   #renderDepth = 0;
@@ -442,7 +442,8 @@ export class ThreeRootHost {
     this.#renderDepthExpires = false;
     this.#renderDepth = 0;
   };
-  #restoreSceneHooks: (() => void) | undefined;
+  /** The Scenes whose renders are counted, each with what puts its hooks back. */
+  readonly #countedScenes = new Map<THREE.Scene, () => void>();
   /** The private objects wait for a traversal to return before they move to the bound Scene or leave the old one. */
   #placementPending = false;
   /** A layout callback ran since the last point at which every matrix of the Scene was still to be computed. */
@@ -456,8 +457,6 @@ export class ThreeRootHost {
    * calls made by a traversal threw (a rejected publication, an engine restart).
    */
   readonly #renderFailures = new RenderFailures();
-  /** A traversal of a nested Scene awaits the end of its render, which comes only when that Scene is rendered itself. */
-  #awaitingRenderEnd = false;
   onInvalidate: (() => void) | undefined;
   readonly #materialRootContext: ThreeRootContext;
   #publicRoot: ThreeRoot | undefined;
@@ -619,9 +618,8 @@ export class ThreeRootHost {
       threeRootHosts.delete(this);
       this.#renderObject.removeEventListener('removed', this.#onTreeChange);
       this.#untrackAll();
-      this.#restoreSceneHooks?.();
-      this.#restoreSceneHooks = undefined;
       this.#scene = undefined;
+      this.#countRenders();
       this.#placeSceneObjects();
     }
   }
@@ -720,9 +718,8 @@ export class ThreeRootHost {
     if (this.#texts.size !== 0 || this.#binding === undefined) return;
     // Keep the root publisher alive until its queued Rust removals can settle.
     // The empty adapter is reusable; root teardown remains its terminal owner.
-    this.#restoreSceneHooks?.();
-    this.#restoreSceneHooks = undefined;
     this.#scene = undefined;
+    this.#countRenders();
     // An application may be disposing its scene from inside its own `traverse()`, which nothing here can see.
     this.#placeSceneObjects(true);
   }
@@ -1087,7 +1084,7 @@ export class ThreeRootHost {
     if (this.#disposed || (this.#resynchronizing && !sceneTraversal)) return;
     // Left behind in a Scene this root no longer draws into, the publication object waits to leave and publishes nothing.
     if (sceneTraversal && !this.#placedInScene()) return;
-    if (sceneTraversal) this.#awaitRenderEnd();
+    if (sceneTraversal && (this.#countedScenes.size > 1 || this.#scene!.parent !== null)) this.#countRenders();
     const texts = this.#renderMembers();
     if (this.#reconcileDirty) {
       try {
@@ -1140,31 +1137,13 @@ export class ThreeRootHost {
     this.#renderFailures.defer(error);
   }
 
-  #throwRenderFailures(scene: THREE.Scene): void {
+  #throwRenderFailures(): void {
     try {
       this.#renderFailures.throwFound();
     } catch (error) {
-      if (!frameworkScenes.has(scene)) throw error;
-      reportUncaught(error);
+      for (const scene of this.#countedScenes.keys()) if (frameworkScenes.has(scene)) return reportUncaught(error);
+      throw error;
     }
-  }
-
-  /**
-   * Three calls the hooks of the Scene it renders, never those of a Scene nested in it, where an R3F portal puts its
-   * children. No render ends for this root there, so what it found is reported once the task that traversed it is over.
-   */
-  #awaitRenderEnd(): void {
-    if (this.#awaitingRenderEnd || (this.#scene?.parent ?? null) === null) return;
-    this.#awaitingRenderEnd = true;
-    queueMicrotask(() => {
-      if (!this.#awaitingRenderEnd) return;
-      this.#awaitingRenderEnd = false;
-      try {
-        this.#renderFailures.throwFound();
-      } catch (error) {
-        reportUncaught(error);
-      }
-    });
   }
 
   #finishPublicationCycle(): void {
@@ -1210,14 +1189,10 @@ export class ThreeRootHost {
     if (scene === this.#scene && (scene === undefined || this.#renderObject.parent === scene)) return false;
     // Moving the private publication and preparation objects is not a member change.
     const membersDirty = this.#membersDirty;
-    this.#restoreSceneHooks?.();
-    this.#restoreSceneHooks = undefined;
     this.#scene = scene;
     this.#placeSceneObjects();
-    if (scene !== undefined) this.#restoreSceneHooks = this.#countRenders(scene);
+    this.#countRenders();
     this.#membersDirty = membersDirty;
-    // The traversal that found this Scene may not visit the publication object just added to it.
-    this.#awaitRenderEnd();
     return scene !== undefined;
   }
 
@@ -1283,6 +1258,28 @@ export class ThreeRootHost {
   }
 
   /**
+   * Counts the renders of the bound Scene and of every Scene it is nested in, as an R3F portal's is: Three calls the hooks
+   * of the Scene it renders, and none of those below it.
+   */
+  #countRenders(): void {
+    const scenes = new Set<THREE.Scene>();
+    for (
+      let scene = this.#scene;
+      scene !== undefined;
+      scene = scene.parent === null ? undefined : nearestScene(scene.parent)
+    )
+      scenes.add(scene);
+    for (const [scene, restoreHooks] of this.#countedScenes) {
+      if (scenes.has(scene)) continue;
+      this.#countedScenes.delete(scene);
+      restoreHooks();
+    }
+    for (const scene of scenes) {
+      if (!this.#countedScenes.has(scene)) this.#countedScenes.set(scene, this.#countRendersOf(scene));
+    }
+  }
+
+  /**
    * Counts the renders in progress on a Scene. A renderer traverses the Scene before `onBeforeRender` and runs
    * shadow and pass renders between it and `onAfterRender`, so a traversal seen at depth above zero belongs to
    * a nested render: it synchronizes transforms and neither prepares nor publishes. The outermost
@@ -1301,7 +1298,7 @@ export class ThreeRootHost {
    * allocate it. That includes draws outside this root, such as a `split()` copy, which no root's draws would
    * otherwise name.
    */
-  #countRenders(scene: THREE.Scene): () => void {
+  #countRendersOf(scene: THREE.Scene): () => void {
     const before = scene.onBeforeRender;
     const after = scene.onAfterRender;
     const host = this;
@@ -1323,9 +1320,7 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth !== 0) return;
-        host.#awaitingRenderEnd = false;
-        host.#throwRenderFailures(scene);
+        if (host.#renderDepth === 0) host.#throwRenderFailures();
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;

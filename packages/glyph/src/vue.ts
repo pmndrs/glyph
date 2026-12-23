@@ -846,43 +846,45 @@ export const TextGroup: TextGroupComponent = defineComponent({
     const context = useSelectedGlyphContext();
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeTextGroup | undefined>();
-    let publication: Readonly<{ key: string; args: ConstructorParameters<typeof ThreeTextGroup> }> | undefined;
     expose({ instance });
-
-    const attempt = createInputAttempts();
-    const inputs = () => [context.value?.root, props.batching, props.renderOrder, props.material, props.pixelSnapping];
-    const apply = (): void => {
-      const object = instance.value;
-      if (object === undefined) return;
-      attempt(inputs(), () => {
-        if (applyTextGroupOptions(object, props)) invalidate();
-      });
-    };
-    onMounted(apply);
-    onUpdated(apply);
+    // Constructed again for another root or `pixelSnapping`, which a mounted group cannot change.
+    const publication = shallowRef<{
+      readonly key: string;
+      readonly args: ConstructorParameters<typeof ThreeTextGroup>;
+    }>();
+    watch(
+      [
+        () => context.value?.root,
+        () => props.pixelSnapping,
+        () => props.batching,
+        () => props.material,
+        () => props.renderOrder,
+        instance,
+      ],
+      ([root]) => {
+        if (root === undefined) return;
+        assertUsableRoot(root);
+        const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
+        if (publication.value?.key !== key) {
+          publication.value = { key, args: textGroupArguments(threeRootHost(root), props) };
+        } else if (instance.value !== undefined && applyTextGroupOptions(instance.value, props)) invalidate();
+      },
+      { immediate: true },
+    );
 
     return (): VNode | null => {
       assertNoHandleAttribute(attrs, 'TextGroup');
       const selected = context.value;
       if (selected === undefined) return null;
-      const { handle, root } = selected;
-      assertUsableHandle(handle);
-      assertUsableRoot(root);
-      const key = `${rootId(root)}:${props.pixelSnapping === true ? 'pixel-snapped' : 'unsnapped'}`;
-      if (publication?.key !== key) {
-        const tried = attempt(inputs(), () => {
-          publication = Object.freeze({ key, args: textGroupArguments(threeRootHost(root), props) });
-        });
-        if (!tried) return null;
-      }
-      if (publication === undefined) return null;
+      assertUsableHandle(selected.handle);
+      assertUsableRoot(selected.root);
+      if (publication.value === undefined) return null;
       const { key: _key, ref: _ref, ...passThrough } = attrs;
       return h(
         `Tres${textGroupTag}`,
         {
           ...passThrough,
-          key: publication.key,
-          args: publication.args,
+          ...publication.value,
           ref: (node: unknown) => {
             instance.value = node instanceof ThreeTextGroup ? node : undefined;
           },

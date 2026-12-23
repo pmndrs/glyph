@@ -42,8 +42,8 @@ Explicit `glyph.shape()` and `glyph.prepare()` calls, setters and reads throw to
 ## Consequences
 
 - `GlyphErrorBoundary` and `onErrorCaptured` do not receive these failures, as before.
-- A Scene nested in the rendered one has no render end of its own, since Three calls only the outer Scene's hooks, so its
-  failures are reported in every framework, plain Three included.
+- Three calls the hooks of the Scene it renders and of none nested in it, so a root counts the renders of its own Scene
+  and of every Scene that one is nested in. Whichever is rendered throws, or reports in a React or Vue canvas.
 - A canvas in which no Glyph component ever mounted a root, only an imperative Three `Text` as a `<primitive>`, is
   unmarked, and its renders throw.
 - When the engine runs out of memory for two roots at once, which render finds the failure alternates, so it may be

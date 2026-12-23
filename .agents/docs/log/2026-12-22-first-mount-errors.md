@@ -12,14 +12,16 @@ saw it and the canvas unmounted; TresJS lost it as an unhandled rejection. The c
 validation while they render, so the error reaches the boundary or an `onErrorCaptured` inside the canvas once.
 
 A failure found while rendering a Scene nested in the rendered one, where React Three Fiber's `createPortal` puts its
-children, was never thrown or reported: Three calls the hooks of the outer Scene only. It is now reported as an uncaught
-error when the task that rendered it ends.
+children, was never thrown or reported: Three calls the hooks of the outer Scene only. It now leaves the render
+as any other failure does: a root counts the renders of every Scene its own is nested in, so plain Three throws and a
+React or Vue canvas reports.
 
 An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does.
 
 The Vue `Text`, `TextGroup` and a refused `Shape` threw an invalid value again on every render; each now throws once per
-value. A Vue `Svg` whose next source is invalid keeps its drawing, and an update refused because the engine had stopped is
-applied by the next render after `glyph.init()`. The [Vue guide](../guides/vue.md) and
+value: `TextGroup` and `Shape` take their props in a `watch`, as `Svg` does, and `Text`, whose content only a render can
+read, compares what it refused. A Vue `Svg` whose next source is invalid keeps its drawing, and an update refused
+because the engine had stopped is applied by the next render after `glyph.init()`. The [Vue guide](../guides/vue.md) and
 [package page](../packages/glyph.md) describe the adapters.
 
 In React Three Fiber, a text hidden by a Suspense boundary could not be shown again, and neither could a `GlyphProvider` with

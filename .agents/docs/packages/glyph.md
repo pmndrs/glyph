@@ -180,7 +180,8 @@ one package-owned `RenderFailures` per root (`src/render-failures.ts`) and throw
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
 TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
 (`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
-([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the `onBeforeRender`/`onAfterRender` pairs of its
+Scene, and of every Scene that one is nested in, since Three calls only the hooks of the Scene it renders, to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
 left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's

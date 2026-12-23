@@ -2,6 +2,7 @@
 import { catalogue, extend, useTresContext } from '@tresjs/core';
 import type { Object3D } from 'three/webgpu';
 import {
+  computed,
   defineComponent,
   Fragment,
   getCurrentInstance,
@@ -30,7 +31,6 @@ import {
   type ShapeProperties,
   type SvgOptions,
 } from '../three/shape.js';
-import { createInputAttempts } from './internal/input-attempts.js';
 import {
   changedProperties,
   givenProperties,
@@ -87,47 +87,33 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
   setup(props, { slots, attrs, expose }) {
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeShape | undefined>();
-    // Read in every render, so that a change to any of them renders again, which is what applies it.
-    let given: GivenShapeProperties | undefined;
-    let applied: GivenShapeProperties;
-    let args: ReturnType<typeof shapeArguments> | undefined;
-    const attempt = createInputAttempts();
-    const arrange = inject(ARRANGE, nothing);
-    let placed = false;
-    // A shape refused when it mounted is made by the update that corrects its properties.
-    const place = (): void => {
-      if (placed || instance.value === undefined) return;
-      placed = true;
-      arrange();
-    };
-    expose({ instance });
-    onMounted(place);
-    onUpdated(() => {
-      place();
-      if (instance.value === undefined || given === undefined) return;
-      const changed = changedProperties(applied, given);
-      if (changed === undefined) return;
-      const shape = instance.value;
-      const next = given;
-      attempt([next], () => {
-        shape.set(changed);
-        applied = next;
-        invalidate();
-      });
-    });
-    return () => {
+    // An array written in a template is another one in every render, so equal properties stay the ones there were.
+    const given = computed<GivenShapeProperties>((previous) => {
       const next = givenProperties(props);
-      if (given === undefined || changedProperties(given, next) !== undefined) given = next;
-      const accepted = given;
-      if (args === undefined) {
-        attempt([accepted], () => {
-          args = shapeArguments(accepted);
-          applied = accepted;
-        });
-      }
-      if (args === undefined) return null;
-      return h('TresPmndrsGlyphShape', { ...attrs, args, ref: keep(instance, ThreeShape) }, slots.default?.());
-    };
+      return previous === undefined || changedProperties(previous, next) !== undefined ? next : previous;
+    });
+    // A shape refused when it mounts is made from the properties that correct it.
+    const args = shallowRef<ReturnType<typeof shapeArguments>>();
+    let applied = given.value;
+    watch(
+      [given, instance],
+      ([next]) => {
+        if (args.value === undefined) args.value = shapeArguments(next);
+        else {
+          const changed = changedProperties(applied, next);
+          if (instance.value === undefined || changed === undefined) return;
+          instance.value.set(changed);
+          invalidate();
+        }
+        applied = next;
+      },
+      { immediate: true },
+    );
+    watch(instance, inject(ARRANGE, nothing));
+    expose({ instance });
+    return () =>
+      args.value &&
+      h('TresPmndrsGlyphShape', { ...attrs, args: args.value, ref: keep(instance, ThreeShape) }, slots.default?.());
   },
 }) as unknown as Component<VueShapeProps, ThreeShape>;
 

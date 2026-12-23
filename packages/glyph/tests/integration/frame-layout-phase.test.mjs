@@ -186,60 +186,79 @@ for (const [name, abandon] of abandonedRenders) {
   });
 }
 
-test('Three: a failure in a Scene nested in the rendered one is reported once', async (t) => {
+/** What `renderer.render(scene)` calls; `renderScene` would throw what is only reported. */
+function renderLikeThree(scene) {
+  scene.updateMatrixWorld();
+  scene.onBeforeRender();
+  scene.onAfterRender();
+}
+
+test('Three: a render throws what a Scene nested in the rendered one found, once', (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  const middle = new THREE.Scene();
+  outer.add(middle);
+  middle.add(new THREE.Group().add(scene));
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderLikeThree(outer);
+  t.after(() => trapCallsWhen(undefined));
+  const refuse = () => trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+  // Whichever of the Scenes is rendered.
+  for (const [index, rendered] of [outer, middle, scene, outer].entries()) {
+    refuse();
+    text.text = `refused ${String(index)}`;
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    text.text = `refused again ${String(index)}`;
+    renderLikeThree(rendered);
+    trapCallsWhen(undefined);
+    text.text = `accepted ${String(index)}`;
+    renderLikeThree(rendered);
+    assert.equal(text.commitState().status, 'committed');
+  }
+
+  // A Scene moved out of another leaves nothing behind in it.
+  const hooks = [outer.onBeforeRender, outer.onAfterRender];
+  middle.removeFromParent();
+  renderLikeThree(middle);
+  assert.ok(outer.onBeforeRender !== hooks[0] && outer.onAfterRender !== hooks[1]);
+  refuse();
+  text.text = 'refused elsewhere';
+  assert.throws(() => renderLikeThree(middle));
+  renderLikeThree(outer);
+});
+
+test('Three: a render inside another of the outer Scene does not prepare the nested Scene again', (t) => {
   const { handle, scene } = threeScene(t);
   const outer = new THREE.Scene();
   outer.add(scene);
   const text = handle.createText({ font, text: 'label' });
   scene.add(text);
-  renderScene(outer);
-  const reports = [];
-  globalThis.reportError = (error) => void reports.push(error.message);
-  t.after(() => {
-    trapCallsWhen(undefined);
-    delete globalThis.reportError;
-  });
-  const frame = async (rendered) => {
-    rendered.updateMatrixWorld();
-    rendered.onBeforeRender();
-    rendered.onAfterRender();
-    await Promise.resolve();
-  };
-  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
-  for (const value of ['a', 'b', 'c']) {
-    text.text = value;
-    await frame(outer);
-  }
-  assert.equal(reports.length, 1, reports.join());
-
-  // Rendered by itself, the nested Scene throws as any other does, and nothing is left to report.
-  trapCallsWhen(undefined);
-  await frame(scene);
-  trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
-  text.text = 'd';
-  await assert.rejects(frame(scene));
-  text.text = 'e';
-  await frame(scene);
-  assert.equal(reports.length, 1);
+  renderLikeThree(outer);
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  text.text = 'changed by a hook of the render';
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  outer.onAfterRender();
+  assert.equal(text.commitState().status, 'pending', 'a pass inside the render publishes nothing');
+  outer.onAfterRender();
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'committed');
 });
 
-test('Three: a failure in the first frame of a nested Scene nobody attached is reported in that frame', async (t) => {
+test('Three: the first render of a nested Scene nobody attached throws what it found', (t) => {
   const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
   const outer = new THREE.Scene();
   const scene = new THREE.Scene();
   outer.add(scene);
   scene.add(handle.createText({ font, text: 'label' }));
-  const reports = [];
-  globalThis.reportError = (error) => void reports.push(error.message);
   t.after(() => {
     trapCallsWhen(undefined);
-    delete globalThis.reportError;
     handle.dispose();
   });
   trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
-  renderScene(outer);
-  await Promise.resolve();
-  assert.equal(reports.length, 1, reports.join());
+  assert.throws(() => renderLikeThree(outer));
 });
 
 test('Three: an invalid value names the property the caller wrote', async (t) => {
@@ -337,6 +356,11 @@ test('Vue: an invalid prop of the first mount reaches an onErrorCaptured that mo
         await pending.face.load();
       },
     );
+    await assertVueFirstMountError(
+      (props) => h(VueText, { font: adapter.face, ...props }, () => 'label'),
+      { textStyle: 'bold' },
+      /^Text style must be an object or property array$/,
+    );
     await assertVueFirstMountError(group, { batching: 'none' }, /^TextGroup batching must be /);
     await assertVueFirstMountError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);
   } finally {
@@ -352,6 +376,9 @@ test('Vue: an invalid value throws once, however often a text or group renders w
     const text = (props) => h(VueText, { font: adapter.face, ...props }, () => ['label ', h(VueText, () => 'run')]);
     const group = (props) => h(VueTextGroup, props);
     await assertVueUpdateError(text, { textStyle: { fontSize: -1 } }, /^Text style fontSize must be /);
+    await assertVueUpdateError(text, { textStyle: 'bold' }, /^Text style must be an object or property array$/);
+    await assertVueUpdateError(text, { layout: [{}, 7] }, /^Text layout must be an object or property array$/);
+    await assertVueUpdateError(text, { constraints: 7 }, /^Text constraints must be an object or property array$/);
     await assertVueUpdateError(text, { rasterPixelRatio: -1 }, /rasterPixelRatio/);
     await assertVueUpdateError(group, { batching: 'none' }, /^TextGroup batching must be /);
     await assertVueUpdateError(group, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/);

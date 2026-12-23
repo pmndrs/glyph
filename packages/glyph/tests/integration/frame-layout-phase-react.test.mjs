@@ -254,7 +254,7 @@ test('React: two canvases of one root leave in the order they came and restore i
   }
 });
 
-test('React: a Scene nested in the canvas reports its failures when it is rendered by itself', async () => {
+test('React: a Scene nested in the canvas reports its failures, rendered by the canvas or by itself', async () => {
   const adapter = await adapterFont();
   const handle = glyph.handle('r3f:nested-scene', ThreeConfig);
   let text;
@@ -272,17 +272,19 @@ test('React: a Scene nested in the canvas reports its failures when it is render
     { frameloop: 'never' },
   );
   try {
-    renderScene(scene);
-    text.text = 'changed';
-    trapNextCall(/engine_prepare_batch/);
-    assert.equal(
-      reportsOf(() => {
-        scene.updateMatrixWorld();
-        scene.onBeforeRender();
-        scene.onAfterRender();
-      }).length,
-      1,
-    );
+    for (const rendered of [scene, scene.parent]) {
+      renderScene(rendered);
+      text.text = rendered === scene ? 'changed' : 'changed again';
+      trapNextCall(/engine_prepare_batch/);
+      assert.equal(
+        reportsOf(() => {
+          rendered.updateMatrixWorld();
+          rendered.onBeforeRender();
+          rendered.onAfterRender();
+        }).length,
+        1,
+      );
+    }
   } finally {
     await canvas.unmount();
     handle.dispose();
