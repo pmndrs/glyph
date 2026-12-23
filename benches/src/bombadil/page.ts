@@ -357,8 +357,8 @@ function uncut(model: TextModel): TextModel {
 const lineBreaks = (text: string): number => text.split('\n').length - 1;
 
 /**
- * Known fault `text-vanishes`: types a letter after line breaks added at the end, and uncuts every cut text that this
- * frame takes across 64 shaped glyphs.
+ * Known fault `text-vanishes`: also types a letter when this frame changes a text of many line breaks, and uncuts every
+ * cut text that it takes across 64 shaped glyphs.
  */
 function avoidVanishing(notes: FrameNotes): readonly Op[] {
   if (!known.has('text-vanishes')) return [];
@@ -366,8 +366,7 @@ function avoidVanishing(notes: FrameNotes): readonly Op[] {
   for (const entry of texts.values()) {
     const { model, drawn } = entry;
     if (drawn === undefined || drawn === model) continue;
-    const added = model.text.startsWith(drawn.text) ? model.text.slice(drawn.text.length) : '';
-    if (/^\s*\n\s*$/u.test(added) && lineBreaks(model.text) >= FEWEST_BREAKS && avoids('text-vanishes')) {
+    if (lineBreaks(model.text) >= FEWEST_BREAKS && avoids('text-vanishes')) {
       const end = model.text.length;
       const letter: Op = { op: 'replace', id: model.id, start: end, end, insert: 'x' };
       apply(letter, notes);

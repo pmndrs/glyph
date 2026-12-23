@@ -1,6 +1,6 @@
 // A text stops being drawn although its layout is right, and stays gone while edits change nothing that is drawn. Found
-// by the Bombadil suite on Three, TypeGPU and both backends, in two forms: line breaks typed at the end, and an edit
-// that takes a text of two fonts, cut by `maxLines`, across 64 shaped glyphs.
+// on Three, TypeGPU and both backends, in three forms: line breaks typed at the end, a change of direction of a text
+// that ends in line breaks, and an edit that takes a text of two fonts, cut by `maxLines`, across 64 shaped glyphs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -63,3 +63,26 @@ for (const [typed, most] of [
     assert.deepEqual(lost, []);
   });
 }
+
+test('a text that ends in line breaks stays on screen when its direction changes', async () => {
+  const strikes = bitmap({ strikes: [16, 32] });
+  const font = createFontStack(
+    await face('noto-sans-cjk-showcase-bitmap-16-32.font.glb', strikes),
+    await face('inter-bitmap-16-32.font.glb', strikes),
+  );
+  const properties = {
+    font,
+    text: `文字組版では、空白なしでも自然に改行します。句読点の位置を保ちながら段落が伸びていきます。 1/2 (a)${' \n'.repeat(11)}`,
+    style: { fontSize: 20 },
+    layout: { align: 'center' },
+    constraints: { width: { mode: 'exact', size: 260 } },
+  };
+  const scene = createScene();
+  const text = scene.add(properties);
+  scene.render();
+  const before = scene.drawnGlyphs();
+  text.style = { fontSize: 20, direction: 'rtl' };
+  scene.render();
+  assert.equal(scene.drawnGlyphs(), before);
+  scene.dispose();
+});

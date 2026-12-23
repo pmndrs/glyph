@@ -16,7 +16,7 @@ export const KNOWN_FAULTS = {
   'text-vanishes': {
     renderers: EVERY,
     avoids:
-      'a letter was typed after line breaks added at the end, or `maxLines` was removed from a text crossing 64 glyphs',
+      'a letter was typed as well when a text of 5 or more line breaks changed, or `maxLines` was removed from a text crossing 64 glyphs',
   },
   'crash-loses-text': {
     renderers: EVERY,
