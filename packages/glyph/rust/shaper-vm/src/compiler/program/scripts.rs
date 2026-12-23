@@ -160,7 +160,7 @@ impl Script {
 
     /// Whether rules count only without a context when steps ask what they would do.
     pub fn tests_alone(&self, version: u32) -> bool {
-        self.kind == Kind::Indic && version != 2 && &self.name != b"Mlym"
+        self.kind == Kind::Indic && version == 2 && &self.name != b"Mlym"
     }
 
     /// Tags fonts list the script under, best first.

@@ -252,7 +252,7 @@ impl Plan {
             // changes the bit it shares with others.
             let is_known = (on || found) && says & KNOWN != 0
                 || systems.iter().any(|s| s.features.contains(&(slot as u32)));
-            if max == 0 || free + bits >= 31 || !is_known {
+            if max == 0 || free + bits > 31 || !is_known {
                 continue;
             }
             if shared {

@@ -31,6 +31,7 @@ const MACHINE: &[(&str, i64)] = &[
     ("CONTINUES", bits::CONTINUES as i64),
     ("IGNORABLE", bits::IGNORABLE as i64),
     ("JOINING", bits::JOINING as i64),
+    ("NON_JOINER", bits::NON_JOINER as i64),
     ("SUBSTITUTED", bits::SUBSTITUTED as i64),
     ("LIGATED", bits::LIGATED as i64),
     ("MULTIPLIED", bits::MULTIPLIED as i64),

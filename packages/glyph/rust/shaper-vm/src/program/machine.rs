@@ -585,7 +585,8 @@ impl Machine<'_> {
         glyph.props & (IGNORABLE | SUBSTITUTED | in_view) == IGNORABLE
     }
 
-    /// Whether a glyph is in the syllable the running operation stays in, if it does.
+    /// Whether a glyph is in the syllable the running operation stays in, if it does. Glyphs
+    /// of others are not looked past, whatever they are.
     #[inline(always)]
     fn is_within(&self, at: usize) -> bool {
         self.within == 0 || self.run.side[at] & 255 == self.within
@@ -606,6 +607,9 @@ impl Machine<'_> {
             let Some(glyph) = self.run.glyphs.get(at) else {
                 return Err(self.run.glyphs.len());
             };
+            if !self.is_within(at) {
+                return Err(at + 1);
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
@@ -614,7 +618,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches && self.is_within(at) {
+            if glyph.mask & mask != 0 && matches {
                 return Ok(at);
             }
             if !optional {
@@ -634,6 +638,9 @@ impl Machine<'_> {
         while at > 0 {
             at -= 1;
             let glyph = &self.run.glyphs[at];
+            if !self.is_within(at) {
+                return Err(at.saturating_sub(1));
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
@@ -642,7 +649,7 @@ impl Machine<'_> {
                 Some(set) => self.program.has(set, glyph.class()),
                 None => !optional,
             };
-            if glyph.mask & mask != 0 && matches && self.is_within(at) {
+            if glyph.mask & mask != 0 && matches {
                 return Ok(at);
             }
             if !optional {
@@ -657,11 +664,14 @@ impl Machine<'_> {
         loop {
             at += 1;
             let glyph = self.run.glyphs.get(at)?;
+            if !self.is_within(at) {
+                return None;
+            }
             if self.program.has(self.skip, glyph.class()) {
                 continue;
             }
             let optional = Self::is_optional(glyph, self.in_context);
-            if glyph.mask != 0 && self.is_within(at) {
+            if glyph.mask != 0 {
                 return Some((at, optional));
             }
             // Overlapping ranges of a feature can leave a glyph no bit at all, and then no rule
@@ -952,24 +962,33 @@ impl Machine<'_> {
         let in_set = |run: &Run, place: u32, set: usize| {
             program.has(set as u32, run.glyphs[place as usize].class())
         };
-        let parts = |glyph: &Glyph| parts(program, glyph);
+        let first_parts = parts(program, &self.run.glyphs[places[0] as usize]);
+        // What one glyph became counts once, with the first of its parts.
+        let parts = |glyph: &Glyph| {
+            if glyph.props & MULTIPLIED != 0 && component(glyph) != 0 {
+                0
+            } else {
+                parts(program, glyph)
+            }
+        };
         // A mark ligature, or marks on a base, leave numbers as they are.
         let rest_are_marks = places[1..].iter().all(|p| in_set(self.run, *p, MARKS));
         let all_marks = rest_are_marks && in_set(self.run, places[0], MARKS);
         let is_ligature = !(all_marks || rest_are_marks && in_set(self.run, places[0], BASES));
         let mut id = 0;
         let first = self.run.glyphs[places[0] as usize];
-        let (mut last_id, mut last_parts) = (ligature(&first), parts(&first));
+        let (mut last_id, mut last_parts) = (ligature(&first), first_parts);
         let mut so_far = last_parts;
         if is_ligature {
             while id == 0 {
                 self.run.serial += 1;
                 id = self.run.serial & 7;
             }
-            let all = places
+            let all = places[1..]
                 .iter()
                 .map(|p| parts(&self.run.glyphs[*p as usize]))
-                .sum::<u32>();
+                .sum::<u32>()
+                + first_parts;
             number(
                 &mut self.run.glyphs[places[0] as usize],
                 id << 5 | 16 | all & 15,
