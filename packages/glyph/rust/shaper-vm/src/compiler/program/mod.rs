@@ -250,12 +250,12 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
             order.push((table, lookup));
         }
     }
-    acyclic(&tables, &order)?;
 
     let mut kerning = kern::Kerning::new(glyphs);
     let mut ops = Out::default();
     let mut triggers: Vec<Vec<Trigger>> = Vec::new();
     let kerns = ir.kerns();
+    ops.num(order.iter().filter(|op| op.0 == 0).count() as u32);
     ops.num((order.len() + kerns.len()) as u32);
     for (table, index) in &order {
         let lookup = &tables[*table][index];
@@ -424,8 +424,8 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
         }
         bits
     });
-    if members.len() * low.kinds > u16::MAX as usize {
-        return refuse("more glyph classes than 16 bits number");
+    if members.len() * low.kinds > 1 << 15 {
+        return refuse("more glyph classes than 15 bits number");
     }
     let members_len = members.len();
     let listed = |group: &Group| -> Vec<u32> {
@@ -534,30 +534,6 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     Ok(out.0)
 }
 
-fn acyclic(tables: &[BTreeMap<u16, Lookup>; 2], order: &[(usize, u16)]) -> Result<()> {
-    fn depth(lookups: &BTreeMap<u16, Lookup>, index: u16, above: usize) -> bool {
-        let Work::Match(rules) = &lookups[&index].work else {
-            return true;
-        };
-        let nested: BTreeSet<u16> = rules
-            .iter()
-            .flat_map(|r| match &r.action {
-                Action::Lookups(records) => records.iter().map(|r| r.1).collect(),
-                Action::Ligate(_) => Vec::new(),
-            })
-            .collect();
-        above < 6 && nested.iter().all(|i| depth(lookups, *i, above + 1))
-    }
-    if order
-        .iter()
-        .all(|(table, index)| depth(&tables[*table], *index, 0))
-    {
-        Ok(())
-    } else {
-        refuse("rules nested more than six deep")
-    }
-}
-
 /// Rules whose failure on the next glyph leaves no trace need no visit there.
 fn rule_triggers(rules: &[Rule], glyphs: u16) -> Vec<(Set, Option<Set>)> {
     let next = |rule: &Rule| match rule.kind {
@@ -629,10 +605,18 @@ fn marks(ops: &mut Out, table: &Marks, has_parts: bool) -> Result<()> {
         }
         ops.all(table.bases.values().map(parts));
     }
-    points(
-        ops,
-        table.bases.values().flatten().flat_map(|b| &b.1).copied(),
-    )
+    let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(1, |b| b.0 as usize);
+    let parts: usize = table.bases.values().map(parts).sum();
+    if parts * table.classes >= 1 << 24 {
+        return refuse("more than 16 million attachment points");
+    }
+    // A base without parts to say so of has none of its points.
+    let none = vec![None; if has_parts { 0 } else { table.classes as usize }];
+    let of = table.bases.values().flat_map(|base| match base {
+        Some(base) => &base.1,
+        None => &none,
+    });
+    points(ops, of.copied())
 }
 
 /// Which points there are, and then where.
@@ -825,7 +809,10 @@ impl Lists<'_> {
                 return refuse("a required feature");
             }
             for i in ir.words(at + 2, ir.w(at + 1) as usize) {
-                let (name, list) = features[*i as usize];
+                // One the font does not have says nothing.
+                let Some((name, list)) = features.get(*i as usize).copied() else {
+                    continue;
+                };
                 // The first feature of a name counts.
                 found.entry(name).or_insert(list);
             }

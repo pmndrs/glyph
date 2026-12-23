@@ -873,7 +873,7 @@ pub fn corpus(name: &str) -> Vec<Request> {
     requests
 }
 
-const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
+pub const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     extents: true,
     vertical: true,
     variations: false,

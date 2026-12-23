@@ -61,6 +61,10 @@ required-features = ["oracle"]
 name = "allocation"
 required-features = ["oracle"]
 
+[[test]]
+name = "hostile"
+required-features = ["oracle"]
+
 [[example]]
 name = "compile-font"
 required-features = ["compiler"]

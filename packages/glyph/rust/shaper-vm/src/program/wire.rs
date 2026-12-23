@@ -1,7 +1,10 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
+
+/// Glyphs a rule can match, the first included.
+pub const LONGEST: usize = 64;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
