@@ -1116,6 +1116,10 @@ impl Machine<'_> {
             } else if a != b {
                 glyphs[(a < b) as usize].mask |= BREAK | CONCAT;
                 glyphs[(a > b) as usize].mask |= concat >> 5;
+            } else {
+                // Other pairs with the first may have been tried before.
+                glyphs[0].mask |= concat >> 5;
+                glyphs[1].mask |= concat >> 5;
             }
         } else if adjusted {
             self.run.unsafe_to_break(from, second + 1);
@@ -1271,22 +1275,22 @@ impl Machine<'_> {
         let at = run.read;
         let (mut base, mut until) = self.base;
         if until > at {
-            self.base = (None, 0);
-            if kind == MARK_LIGATURE {
-                (base, until) = self.base;
-            }
+            (base, until) = (None, 0);
         }
-        for i in (until.min(at)..at).rev() {
+        for i in (until..at).rev() {
             let glyph = &run.glyphs[i];
             if program.has(MARKS as u32, glyph.class()) || Self::is_optional(glyph, self.in_input) {
                 continue;
             }
             // One the operation is off for ends the search.
             let is_on = glyph.mask & self.mask != 0;
+            let is_part = match kind {
+                MARK_LIGATURE => component(glyph) != 0,
+                _ => self.is_later_part(i),
+            };
             if !is_on
-                || kind == MARK_LIGATURE
                 || glyph.props & MULTIPLIED == 0
-                || !self.is_later_part(i)
+                || !is_part
                 || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok()
             {
                 base = is_on.then_some(i);

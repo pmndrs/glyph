@@ -174,7 +174,12 @@ impl Plan {
         }
         let mut listed = program.scripts.iter();
         let (_, parameters, setups) = listed.find(|s| s.0 == script).or(program.scripts.first())?;
-        let setup = &program.setups[setups[!horizontal as usize].checked_sub(1)?];
+        let way = match direction {
+            Direction::LeftToRight => 0,
+            Direction::RightToLeft => 1,
+            _ => 2,
+        };
+        let setup = &program.setups[setups[way].checked_sub(1)?];
         let style = &program.styles[setup.style];
         let chosen = [0, 1].map(|table| {
             let (default, others) = &setup.systems[table];

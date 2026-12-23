@@ -959,9 +959,9 @@ struct Systems {
     /// Sets of each system's tests.
     sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Scripts the program has, with their setups across and down, none where it needs what is not
-    /// finished.
-    scripts: Vec<(Script, [Option<usize>; 2])>,
+    /// Scripts the program has, with their setups to the right, to the left and down, none where it
+    /// needs what is not finished.
+    scripts: Vec<(Script, [Option<usize>; 3])>,
 }
 
 struct Lists<'a> {
@@ -988,7 +988,7 @@ struct For<'a> {
 impl For<'_> {
     /// Whether forms are made up where the font has none.
     fn makes_up(&self) -> bool {
-        self.style.kind == scripts::Kind::Arabic && self.script.name == b"Arab"
+        self.style.kind == scripts::Kind::Arabic && &self.script.name == b"Arab"
     }
 }
 
@@ -1099,8 +1099,9 @@ impl Lists<'_> {
         &mut self,
         script: &Script,
         styles: &mut Pool<Style>,
-        vertical: bool,
+        way: usize,
     ) -> Result<Option<Setup>> {
+        let vertical = way == scripts::DOWN;
         let listed = [0, 1].map(|table| self.listed(table, script));
         let names = listed.map(|listed| listed.map(|l| l.0));
         let mut style = script.style(names[0], vertical);
@@ -1120,7 +1121,7 @@ impl Lists<'_> {
         let whom = For {
             script,
             style,
-            stages: style.stages(is_replaced, vertical),
+            stages: style.stages(is_replaced, way),
             vertical,
             version,
         };
@@ -1167,9 +1168,10 @@ fn systems(
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
+    let listed = lists.iter().flat_map(|l| &l.0).map(|s| s.0).collect();
     names.extend(
         scripts::all()
-            .filter(|script| own.has(script.name))
+            .filter(|script| own.has(&script.name))
             .flat_map(|script| script.style(None, false).known()),
     );
     let mut lists = Lists {
@@ -1186,23 +1188,24 @@ fn systems(
     let mut scripts = Vec::new();
     // Scripts that are shaped as common characters are not listed.
     let mut all: Vec<_> = scripts::all()
-        .filter(|script| own.has(script.name))
+        .chain(scripts::others(&listed))
+        .filter(|script| own.has(&script.name))
         .collect();
-    all.sort_by_key(|script| script.name != b"Zyyy");
+    all.sort_by_key(|script| &script.name != b"Zyyy");
     for script in all {
         let is_first = scripts.is_empty();
-        let mut both = [None; 2];
-        for (vertical, place) in both.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &mut styles, vertical == 1)? else {
+        let mut ways = [None; 3];
+        for (way, place) in ways.iter_mut().enumerate() {
+            let Some(setup) = lists.setup(&script, &mut styles, way)? else {
                 continue;
             };
             *place = Some(setups.add(setup));
         }
         let is_same = scripts
             .first()
-            .is_some_and(|first: &(Script, _)| first.1 == both);
+            .is_some_and(|first: &(Script, _)| first.1 == ways);
         if is_first || !is_same {
-            scripts.push((script, both));
+            scripts.push((script, ways));
         }
     }
     Ok(Systems {
@@ -1231,8 +1234,8 @@ impl Systems {
         match names.peek() {
             None => Own::none(),
             // What scripts are left out is shaped as common characters are.
-            Some(name) if own.is_all() || *name == b"Zyyy" => Own::all(),
-            Some(_) => Own::named(names.copied().collect()),
+            Some(name) if own.is_all() || name == b"Zyyy" => Own::all(),
+            Some(_) => Own::named(names.collect()),
         }
     }
 
@@ -1289,7 +1292,7 @@ impl Systems {
         }
         out.num(self.scripts.len() as u32);
         for (script, setups) in &self.scripts {
-            out.num(tag(script.name));
+            out.num(tag(&script.name));
             let styles = setups
                 .iter()
                 .flatten()

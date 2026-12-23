@@ -301,9 +301,9 @@ pub struct Program {
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
     pub(super) setups: Vec<Setup>,
-    /// Name, what steps are told of it, and setups across and down, one more than their places or
+    /// Name, what steps are told of it, and setups to the right, to the left and down, one more than their places or
     /// zero for a script the font was compiled without.
-    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 2])>,
+    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 3])>,
 }
 
 impl Program {
@@ -971,7 +971,7 @@ impl Program {
         for _ in 0..r.count() {
             let name = r.num();
             let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
-            let setups = [0; 2].map(|_| r.num() as usize);
+            let setups = [0; 3].map(|_| r.num() as usize);
             self.scripts.push((name, parameters, setups));
         }
     }

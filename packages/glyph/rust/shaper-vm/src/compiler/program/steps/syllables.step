@@ -59,14 +59,16 @@ step lookalikes {
         # In Devanagari ra and a halant look like another letter only before i.
         if g[next].char != 0x94D {
             part(i, next)
+            next += 1
         } else {
             last = next
             seen(last)
             if g[last].char == 0x907 {
                 part(i, last)
-                next = last
+                next = last + 1
             }
         }
+        # What a circle was put before starts no other pair.
         i = paired(next, LOOKALIKES, script)
     }
 }
