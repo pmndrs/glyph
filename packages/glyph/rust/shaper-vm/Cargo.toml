@@ -75,6 +75,10 @@ name = "aat"
 required-features = ["oracle-aat"]
 
 [[test]]
+name = "circles"
+required-features = ["compiler"]
+
+[[test]]
 name = "sound"
 required-features = ["oracle"]
 
