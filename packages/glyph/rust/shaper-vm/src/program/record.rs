@@ -471,7 +471,7 @@ impl Run {
             if let [first, .., last] | [first @ last] = half {
                 cluster = cluster.min(first.cluster).min(last.cluster);
             }
-            if self.level == 1 {
+            if self.level > 1 {
                 cluster = half.iter().fold(cluster, |c, g| c.min(g.cluster));
             }
         }
@@ -482,7 +482,7 @@ impl Run {
             };
             let (first, last) = (first.cluster, last.cluster);
             // The run of records that share the end the least cluster is at, when it is at one.
-            let marked = if self.level == 2 || cluster != first && cluster != last {
+            let marked = if self.level > 1 || cluster != first && cluster != last {
                 0..half.len()
             } else if cluster == first {
                 half.iter().rposition(|g| g.cluster == first).unwrap_or(0)..half.len()
