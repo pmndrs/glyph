@@ -10,6 +10,7 @@ import { runInNewContext } from 'node:vm';
 import { bitmap, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { bakeFont } from '@pmndrs/glyph/bake';
 import { bitmapBaker } from '@pmndrs/glyph/bakers/bitmap';
+import { loadPackagedWasm } from '../../dist/internal/compile-wasm-response.js';
 
 const inter = fileURLToPath(
   new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url),
@@ -114,5 +115,20 @@ test('the Zstandard decoder is fetched for the first zstd font, again after a fa
   assert.deepEqual(
     memories.map((memory) => memory.deref()),
     [undefined, undefined],
+  );
+});
+
+test('a decoder that a bundler inlined compiles without a request', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => (globalThis.fetch = originalFetch));
+  // What `default-src 'self'` does to a `data:` URL.
+  globalThis.fetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const bytes = await readFile(new URL(decoder));
+  const module = await loadPackagedWasm(new URL(`data:application/wasm;base64,${bytes.toString('base64')}`), 'inlined');
+  assert.deepEqual(
+    WebAssembly.Module.exports(module).map(({ name }) => name),
+    ['memory', 'decode'],
   );
 });
