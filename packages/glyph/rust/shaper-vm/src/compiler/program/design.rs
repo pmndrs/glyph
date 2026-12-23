@@ -388,10 +388,14 @@ impl Design {
         }
         let mut outlines = Outlines::new(font);
         let has_widths = ir.w(ir.section(S_ADVANCES)) != 0;
+        // Without this, parts of glyphs do not give the whole their metrics either.
+        let moves = font.gvar().is_ok();
         let finds = |table: bool| table && varies && outlines.is_some();
         let needs = Needs {
-            advance: finds(has_widths && font.hvar().is_err()),
-            height: finds(self.has_vertical && !self.line.gives_heights && font.vvar().is_err()),
+            advance: finds(moves && has_widths && font.hvar().is_err()),
+            height: finds(
+                moves && self.has_vertical && !self.line.gives_heights && font.vvar().is_err(),
+            ),
             origin: self.has_vertical && !self.line.gives_origins && font.vorg().is_err(),
             along: finds(places_marks),
             across: finds(places_marks || centers),
