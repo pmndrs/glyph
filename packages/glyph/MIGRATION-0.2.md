@@ -118,7 +118,7 @@ output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
 Bakes also compress the MSDF, Slug, and Bitmap rasters by default, so fonts baked by 0.2 need 0.2 to load. Pass
 `--compression=none` (`compression: 'none'`) to write them uncompressed, for example when a host serves `.glb` with
-Brotli and the Bitmap or Slug download is smaller that way.
+Brotli and the Bitmap or Slug download is smaller that way, or `--compression=zstd` for smaller files.
 
 ## Run `glyph migrate`
 

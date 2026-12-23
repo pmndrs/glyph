@@ -89,21 +89,30 @@ A bake keeps the common OpenType features only. Text that enables a feature the 
 `glyph bake`, `bakeFont` and `bakeProject` compress the MSDF, Slug, and Bitmap rasters losslessly by default; a
 third-party raster is left as it is. The file stays a valid GLB that works on any host with no CDN setup, and the loader
 decompresses it with the browser's `DecompressionStream` (Chrome 80, Firefox 113, Safari 16.4) into the same data, so
-GPU memory use does not change. Pass `--compression=none`, or `compression: 'none'`, to opt out. Fonts baked by 0.2 need
-0.2 to load.
+GPU memory use does not change. Fonts baked by 0.2 need 0.2 to load.
+
+| `--compression`, or `compression` | What it does                                                               |
+| --------------------------------- | -------------------------------------------------------------------------- |
+| `deflate`                         | The default. Nothing extra to download.                                    |
+| `zstd`                            | A smaller file. The first such font on a page also fetches a 4 kB decoder. |
+| `none`                            | Uncompressed.                                                              |
+
+Use `zstd` for large MSDF fonts: at 9 Mbps, Inter draws its first text after 3.1 s instead of 3.7 s. Slug files and small
+fonts save less than the extra request costs, so they load no sooner. Baking with `zstd` needs Node 22.15, or 23.8 on
+Node 23; loading works wherever Glyph does.
 
 ## Serve fonts
 
 A baked font needs no CDN setup. If your host can also compress `.glb` files, downloads get a little smaller. Inter, in
-MB:
+MB, baked with `deflate` / `zstd`:
 
-| Host sends                   | MSDF | Slug | Bitmap 16,32,64 |
-| ---------------------------- | ---: | ---: | --------------: |
-| the file as it is            | 3.83 | 0.54 |            1.28 |
-| gzip                         | 3.68 | 0.45 |            1.17 |
-| Brotli, level 5              | 3.71 | 0.44 |            1.17 |
-| Brotli, level 11             | 3.64 | 0.43 |            1.15 |
-| Brotli 11, uncompressed bake | 4.18 | 0.40 |            0.89 |
+| Host sends                   |        MSDF |        Slug | Bitmap 16,32,64 |
+| ---------------------------- | ----------: | ----------: | --------------: |
+| the file as it is            | 3.83 / 3.09 | 0.54 / 0.48 |     1.28 / 1.10 |
+| gzip                         | 3.68 / 2.99 | 0.45 / 0.39 |     1.17 / 1.00 |
+| Brotli, level 5              | 3.71 / 2.98 | 0.44 / 0.38 |     1.17 / 1.00 |
+| Brotli, level 11             | 3.64 / 2.97 | 0.43 / 0.37 |     1.15 / 0.98 |
+| Brotli 11, uncompressed bake |        4.18 |        0.40 |            0.89 |
 
 The last row is a font baked with `--compression=none`: worth it for Bitmap when you know that every download is served
 with Brotli, and 10.56 MB when it is not.

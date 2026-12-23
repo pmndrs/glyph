@@ -358,19 +358,24 @@ Every `PMNDRS_font_distance_field`, `PMNDRS_font_bitmap`, and `PMNDRS_font_slug`
 
 MSDF's `encoding: 'mtsdf'` is a different thing: it says what the texels mean, while `payloadEncoding` says how the bytes are arranged.
 
-| Extension | Uncompressed    | Compressed                |
-| --------- | --------------- | ------------------------- |
-| MSDF      | `ktx2` + `none` | `rows-up` + `deflate`     |
-| Slug      | `ktx2` + `none` | `delta-split` + `deflate` |
-| Bitmap    | `ktx2` + `none` | `split` + `deflate`       |
+| Extension | Uncompressed    | Compressed                          |
+| --------- | --------------- | ----------------------------------- |
+| MSDF      | `ktx2` + `none` | `rows-up` + `deflate` or `zstd`     |
+| Slug      | `ktx2` + `none` | `delta-split` + `deflate` or `zstd` |
+| Bitmap    | `ktx2` + `none` | `split` + `deflate` or `zstd`       |
 
 A writer MUST write both fields, as one of the pairs in its row. A reader MUST reject every other pair, a file that has exactly one field, and a value it does not know, naming the field and the value. A file with neither field predates them and MUST be read as `ktx2` + `none`; the extension schemas describe what is written now and do not accept it.
 
-Both pairs hold the same data: the raster version stays 0, and `rasterKey` and `fingerprint` are the same. A companion therefore declares its own storage, whatever the core was baked beside. Under `ktx2`, a page variant has `container: 'ktx2'`; under a filtered encoding it has no `container`. A reader MUST reject a variant that disagrees.
+Every pair holds the same data: the raster version stays 0, and `rasterKey` and `fingerprint` are the same. A companion therefore declares its own storage, whatever the core was baked beside. Under `ktx2`, a page variant has `container: 'ktx2'`; under a filtered encoding it has no `container`. A reader MUST reject a variant that disagrees.
 
 ### Streams
 
-With `deflate`, each payload is one zlib stream (RFC 1950, `DecompressionStream('deflate')`) occupying its own buffer view. The decoded length comes only from declared dimensions and counts, never from the stream. A stream that inflates to any other length is rejected. A payload's stream fills its whole buffer view; a reader MUST reject bytes after it. A compressed Bitmap page has exactly one variant. Records, pages, curves, headers, and references are separate streams. Coverage and shaping data are not compressed.
+Each payload is one stream occupying its own buffer view:
+
+- With `deflate`, one zlib stream (RFC 1950, `DecompressionStream('deflate')`).
+- With `zstd`, one Zstandard frame (RFC 8878) that needs no dictionary, with no skippable frame before or after it. A writer SHOULD write the content checksum, as the built-in one does. A reader MUST check it when it is present, and MUST accept every block, literal and sequence type of the format. A decoder reads matches from the output itself, so the frame's window size does not matter.
+
+The decoded length comes only from declared dimensions and counts, never from the stream. A stream that decompresses to any other length is rejected. A payload's stream fills its whole buffer view; a reader MUST reject bytes after it. A compressed Bitmap page has exactly one variant. Records, pages, curves, headers, and references are separate streams. Coverage and shaping data are not compressed.
 
 Multi-byte integers are little-endian, and every subtraction and addition wraps at the element's width. `split(k)` of `n` elements of `k` bytes stores byte 0 of every element in order, then byte 1 of every element, through byte `k - 1`: element `i`'s byte `b` is at offset `b × n + i`.
 
@@ -391,7 +396,7 @@ An encoding covers every payload of its raster and is independent of the algorit
 
 ### Reader
 
-The built-in decoders check every declared page size against the 256 MiB raster budget, and the 16,384 texel dimension limit, before inflating a page. Glyph records are outside that budget and may be inflated first; their length is fixed by the glyph count. The decoders inflate through `DecompressionStream` and undo the filter on the calling thread.
+The built-in decoders check every declared page size against the 256 MiB raster budget, and the 16,384 texel dimension limit, before decompressing a page. Glyph records are outside that budget and may be decompressed first; their length is fixed by the glyph count. `deflate` goes through `DecompressionStream`, and `zstd` through `zstd-decoder.wasm`, which is fetched for the first font that declares it. The filter is undone on the calling thread.
 
 ## Loader and API behavior
 
