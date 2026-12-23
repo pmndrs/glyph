@@ -401,7 +401,7 @@ pub struct Shared {
     pub(super) classes: usize,
     /// The class of a glyph put in while rules run, which none passes over.
     pub(super) put_in: u32,
-    /// How often the classes repeat: see `AS_BASE`.
+    /// How often the classes repeat, once or three times: see `AS_BASE`.
     pub(super) kinds: usize,
     /// The class of each glyph.
     glyphs: Vec<u16>,
@@ -540,7 +540,7 @@ impl Shared {
     fn font(&mut self, r: &mut Reader) -> Option<()> {
         let count = r.count();
         self.classes = r.count();
-        self.kinds = r.num() as usize;
+        self.kinds = r.num() as usize & 2 | 1;
         // A deleted glyph can have the class after the last.
         let all = self.classes.checked_mul(self.kinds);
         let all = all.filter(|all| *all < CLASSES)? + 1;
