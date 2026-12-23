@@ -5,9 +5,9 @@ import test from 'node:test';
 import { GlyphFontError, FontRegistry } from '../../dist/loader.js';
 import { createFontBaker } from '@pmndrs/glyph/bake';
 
-import { mutateArtifact } from '../support/artifact-mutations.mjs';
+import { assertDamageIsContained } from '../support/artifact-damage.mjs';
 
-test('fixed-seed loader artifact mutations fail safely, purely, and deterministically', async () => {
+test('a damaged font asset is refused or registered, the same way twice', async () => {
   const [source, wasm] = await Promise.all([
     readFile(new URL('../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url)),
     readFile(new URL('../../dist/font-baker.wasm', import.meta.url)),
@@ -18,16 +18,8 @@ test('fixed-seed loader artifact mutations fail safely, purely, and deterministi
     descriptor: { formatVersion: 0, fontFaceIndex: 0 },
   }).artifacts[0].bytes;
 
-  for (const mutation of mutateArtifact(artifact, 128)) {
-    const before = Buffer.from(mutation.bytes);
-    const first = await outcome(mutation.bytes);
-    const second = await outcome(mutation.bytes);
-    assert.deepEqual(second, first, `mutation ${mutation.id} from seed ${mutation.seed}`);
-    assert.deepEqual(Buffer.from(mutation.bytes), before, `mutation ${mutation.id} changed input`);
-    if (mutation.mode === 1 || mutation.mode === 3 || mutation.mode === 4) {
-      assert.equal(first.ok, false, `length-changing mutation ${mutation.id} must violate the GLB envelope`);
-    }
-  }
+  assert.equal((await outcome(artifact)).ok, true);
+  await assertDamageIsContained(artifact, outcome);
 });
 
 async function outcome(bytes) {
