@@ -15,6 +15,7 @@ A failure found while rendering a Scene nested in the rendered one, where React 
 children, was never thrown or reported: Three calls the hooks of the outer Scene only. It is now reported as an uncaught
 error when the task that rendered it ends.
 
-An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does. A Vue `Svg` whose
+An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does. The Vue `Text`, `TextGroup` and a refused `Shape` threw an invalid value again on every render; each now throws once per
+value. A Vue `Svg` whose
 next source is invalid keeps its drawing. The [Vue guide](../guides/vue.md) and [package page](../packages/glyph.md)
 describe the adapters.

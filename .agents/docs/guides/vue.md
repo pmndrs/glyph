@@ -126,7 +126,8 @@ handle.
   construct and dispose them. Applications use the wrapper components; the tags are not public.
 - There is no `error` event. A prop that is not valid input throws to an `onErrorCaptured` in a component inside the
   canvas (TresJS renders with an app of its own, so `app.config.errorHandler` never sees it). The component stays
-  mounted with its previous value; one refused on its first mount draws nothing until the prop is corrected. A FontFace
+  mounted with its previous value; one refused on its first mount draws nothing until the prop is corrected. The value throws once,
+  however often the component renders with it, and again only after its props change. A FontFace
   that fails to load reaches the same handler once, and the component keeps rendering what it rendered. A failure found
   while rendering (a refused paragraph, a rejected publication) is reported to the window's `error` event, once, and the
   loop goes on.

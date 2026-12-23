@@ -30,6 +30,7 @@ import {
   type ShapeProperties,
   type SvgOptions,
 } from '../three/shape.js';
+import { createInputAttempts } from './internal/input-attempts.js';
 import {
   changedProperties,
   givenProperties,
@@ -87,16 +88,23 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
     const { invalidate } = useTresContext().renderer;
     const instance = shallowRef<ThreeShape | undefined>();
     // Read in every render, so that a change to any of them renders again, which is what applies it.
-    let given: GivenShapeProperties;
+    let given: GivenShapeProperties | undefined;
     let applied: GivenShapeProperties;
     let args: ReturnType<typeof shapeArguments> | undefined;
+    const attempt = createInputAttempts();
     const arrange = inject(ARRANGE, nothing);
+    let placed = false;
+    // A shape refused when it mounted is made by the update that corrects its properties.
+    const place = (): void => {
+      if (placed || instance.value === undefined) return;
+      placed = true;
+      arrange();
+    };
     expose({ instance });
-    onMounted(arrange);
+    onMounted(place);
     onUpdated(() => {
-      if (instance.value === undefined) return;
-      // A shape refused when it mounted is made by the update that corrects its properties.
-      if (applied === given) return arrange();
+      place();
+      if (instance.value === undefined || given === undefined) return;
       const changed = changedProperties(applied, given);
       if (changed === undefined) return;
       applied = given;
@@ -104,11 +112,16 @@ export const Shape: Component<VueShapeProps, ThreeShape> = defineComponent({
       invalidate();
     });
     return () => {
-      given = givenProperties(props);
+      const next = givenProperties(props);
+      if (given === undefined || changedProperties(given, next) !== undefined) given = next;
+      const accepted = given;
       if (args === undefined) {
-        args = shapeArguments(given);
-        applied = given;
+        attempt([accepted], () => {
+          args = shapeArguments(accepted);
+          applied = accepted;
+        });
       }
+      if (args === undefined) return null;
       return h('TresPmndrsGlyphShape', { ...attrs, args, ref: keep(instance, ThreeShape) }, slots.default?.());
     };
   },

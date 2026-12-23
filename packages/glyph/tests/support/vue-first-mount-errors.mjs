@@ -48,10 +48,45 @@ export async function assertVueFirstMountError(component, invalid, message, load
     assert.match(caught[0].message, message);
     assert.equal(sibling.parent, host.scene, 'the sibling is still mounted');
     assert.equal(instance, undefined);
+    props.value = { ...invalid, name: 'rendered again' };
+    await nextTick();
+    assert.equal(caught.length, 1, 'the same value throws once');
     props.value = {};
     await nextTick();
     assert.equal(caught.length, 1);
     assert.equal(instance.parent, host.scene, 'the corrected component mounts');
     await host.unmount();
   }
+}
+
+/**
+ * An invalid prop on a mounted component throws once for the value, however often the component renders with it, and the
+ * object stays. The same value throws again after a valid one.
+ */
+export async function assertVueUpdateError(component, invalid, message) {
+  const props = shallowRef({});
+  const caught = [];
+  let instance;
+  const host = await mountTres(() =>
+    h(Guard, { onCaught: (error) => caught.push(error) }, () =>
+      component({ ...props.value, ref: (value) => void (instance = value?.instance) }),
+    ),
+  );
+  const render = async (next) => {
+    props.value = next;
+    await nextTick();
+    return caught.length;
+  };
+  const mounted = instance;
+  assert.ok(mounted.parent === host.scene);
+  assert.equal(await render(invalid), 1);
+  assert.match(caught[0].message, message);
+  assert.equal(await render({ ...invalid, name: 'again' }), 1);
+  assert.equal(await render({ ...invalid, name: 'and again' }), 1);
+  assert.ok(instance === mounted, 'the object stays');
+  assert.ok(mounted.parent === host.scene, 'the object stays in the scene');
+  assert.equal(await render({}), 1);
+  assert.equal(await render(invalid), 2);
+  assert.deepEqual(host.errors, []);
+  await host.unmount();
 }

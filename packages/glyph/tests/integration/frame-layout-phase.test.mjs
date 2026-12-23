@@ -18,7 +18,7 @@ import { adapterFont } from '../support/adapter-behavior.mjs';
 import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
 import { recordingHost } from '../support/typegpu-recording-host.mjs';
 import { renderScene } from '../support/three-render.mjs';
-import { assertVueFirstMountError } from '../support/vue-first-mount-errors.mjs';
+import { assertVueFirstMountError, assertVueUpdateError } from '../support/vue-first-mount-errors.mjs';
 
 const fontUrl = new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const msdfFontBytes = await readFile(
@@ -336,6 +336,20 @@ test('Vue: an invalid prop of the first mount reaches an onErrorCaptured that mo
   } finally {
     adapter.dispose();
     pending.dispose();
+  }
+});
+
+test('Vue: an invalid value throws once, however often a text or group renders with it', async () => {
+  const adapter = await adapterFont();
+  try {
+    await adapter.face.load();
+    const text = (props) => h(VueText, { font: adapter.face, ...props }, () => ['label ', h(VueText, () => 'run')]);
+    const group = (props) => h(VueTextGroup, props);
+    await assertVueUpdateError(text, { textStyle: { fontSize: -1 } }, /^Text style fontSize must be /);
+    await assertVueUpdateError(text, { rasterPixelRatio: -1 }, /rasterPixelRatio/);
+    await assertVueUpdateError(group, { batching: 'none' }, /^TextGroup batching must be /);
+  } finally {
+    adapter.dispose();
   }
 });
 

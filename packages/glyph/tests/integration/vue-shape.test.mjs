@@ -1,6 +1,6 @@
 /** Vue owns shapes through Tres: props become the shape's state and unmounting releases it. */
 import { mountTres, nextTick } from '../support/vue-tres-host.mjs';
-import { assertVueFirstMountError, Guard } from '../support/vue-first-mount-errors.mjs';
+import { assertVueFirstMountError, assertVueUpdateError, Guard } from '../support/vue-first-mount-errors.mjs';
 import { heldOutlines } from '../support/held-outlines.mjs';
 
 import assert from 'node:assert/strict';
@@ -107,6 +107,17 @@ test('an invalid prop of the first mount reaches an onErrorCaptured that mounts 
   await assertVueFirstMountError(svg, { source: '<div/>' }, /^the source has no <svg> element$/);
   await assertVueFirstMountError(svg, { source: dense }, /too dense to draw as one shape/);
   assert.equal(outlines.held, 0);
+});
+
+test('an invalid value throws once, however often a shape renders with it', async () => {
+  const svg = { source: '<svg><path d="M0 0H4V4Z"/></svg>' };
+  await assertVueUpdateError((props) => h(Shape, { path: square, ...props }), { strokeWidth: -1 }, /^strokeWidth must/);
+  await assertVueUpdateError(
+    (props) => h(Shape, { path: square, ...props }),
+    { strokeDash: [-1, 2] },
+    /^strokeDash takes/,
+  );
+  await assertVueUpdateError((props) => h(Svg, { ...svg, ...props }), { source: '<div/>' }, /^the source has no <svg>/);
 });
 
 test('an Svg keeps its drawing when its next source cannot be drawn, and parses each once', async (context) => {
