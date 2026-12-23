@@ -342,7 +342,7 @@ fn settle_base(start, end, base, prebase) {
                 prebase = 0
             }
         }
-        if traits & IS_MALAYALAM {
+        if traits & IS_MALAYALAM && base < end {
             # Forms below the base that were not made are bases.
             i = base + 1
             while i < end {
@@ -356,7 +356,7 @@ fn settle_base(start, end, base, prebase) {
                 i += 1
             }
         }
-        if start < base && g[base].position > BASE { base -= 1 }
+        if start < base && base < end && g[base].position > BASE { base -= 1 }
     }
     if base == end && start < base && g[base - 1].still == ZWJ { base -= 1 }
     if base < end {
