@@ -48,6 +48,10 @@ required-features = ["oracle"]
 name = "allocation"
 required-features = ["oracle"]
 
+[[example]]
+name = "compile-font"
+required-features = ["compiler"]
+
 [patch.crates-io]
 harfrust = { path = "../../../../vendor/harfrust" }
 
