@@ -176,7 +176,8 @@ A font may hold several. The producer picks per glyph the first of these that ha
 4. `CBDT`
 5. The outline, in the text's color
 
-Curves come before pixels because they stay sharp. This order is Glyph's own; OpenType prescribes none. A `COLR` glyph
+Curves come before pixels because they stay sharp. OpenType prescribes no order. Chromium 149, given fonts with every
+combination of the tables (`benches/src/color-tables.ts`), draws `COLR` before `sbix` before `CBDT`, and never `SVG `. A `COLR` glyph
 that is refused is an error and does not fall to the next table, since that would hide what is missing.
 
 ## What a hostile font meets

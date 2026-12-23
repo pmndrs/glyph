@@ -9,7 +9,14 @@ const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   logLevel: 'error',
   optimizeDeps: {
-    entries: ['color-cost.html', 'color-rules.html', 'color-text.html', 'color-code.html', 'color-layers.html'],
+    entries: [
+      'color-cost.html',
+      'color-rules.html',
+      'color-text.html',
+      'color-code.html',
+      'color-layers.html',
+      'color-tables.html',
+    ],
   },
   server: { host: '127.0.0.1', port: 0 },
 });

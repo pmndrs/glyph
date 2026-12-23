@@ -139,7 +139,12 @@ function outlineGlyph(d: string): Bytes {
 
 const padded = (bytes: Bytes): Bytes => [...bytes, ...Array<number>((4 - (bytes.length % 4)) % 4).fill(0)];
 
-export function colorFont(glyphs: readonly ColorGlyphDescription[], outlines: readonly string[]): ArrayBuffer {
+/** `extra` adds tables, or takes one away where it is undefined. */
+export function colorFont(
+  glyphs: readonly ColorGlyphDescription[],
+  outlines: readonly string[],
+  extra: Readonly<Record<string, Bytes | undefined>> = {},
+): ArrayBuffer {
   const em = glyphs[0]!.unitsPerEm * FINE;
   const total = 1 + glyphs.length + outlines.length;
   const table = new ColorTable(1 + glyphs.length);
@@ -205,7 +210,7 @@ export function colorFont(glyphs: readonly ColorGlyphDescription[], outlines: re
   const box = [0, -em / 2, em, em].flatMap((value) => u16(value));
   const names = [1, 2, 3, 4, 6].map((id) => ({ id, text: id === 2 ? 'Regular' : 'GlyphColorProof' }));
   const strings = names.map(({ text }) => [...text].flatMap((letter) => u16(letter.charCodeAt(0))));
-  const tables: Record<string, Bytes> = {
+  const tables: Record<string, Bytes | undefined> = {
     COLR: colr,
     CPAL: cpal,
     'OS/2': [
@@ -244,10 +249,17 @@ export function colorFont(glyphs: readonly ColorGlyphDescription[], outlines: re
       ...strings.flat(),
     ],
     post: [...u32(0x30000), ...Array<number>(28).fill(0)],
+    ...extra,
   };
 
-  const tags = Object.keys(tables).sort();
-  const directory: Bytes = [...u32(0x10000), ...[tags.length, 128, 3, tags.length * 16 - 128].flatMap(u16)];
+  const tags = Object.keys(tables)
+    .filter((tag) => tables[tag] !== undefined)
+    .sort();
+  const search = 16 * 2 ** Math.floor(Math.log2(tags.length));
+  const directory: Bytes = [
+    ...u32(0x10000),
+    ...[tags.length, search, Math.log2(search / 16), tags.length * 16 - search].flatMap(u16),
+  ];
   const body: Bytes = [];
   for (const tag of tags) {
     const bytes = padded(tables[tag]!);

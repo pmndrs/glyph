@@ -93,6 +93,58 @@ try {
   mixed.removeFromParent();
   mixed.dispose();
 
+  // Letters and glyphs that overlap: the later one is on top, whichever kind it is.
+  const over = async (text: ReturnType<typeof txt<typeof color | typeof slug>>, alpha = '') => {
+    const made = root.createText<typeof color | typeof slug>({
+      font: inter,
+      text,
+      style: { fontSize: 80, letterSpacing: -60, color: `#ff00ff${alpha}` },
+    });
+    made.position.set(10, -10, 0);
+    stage.scene.add(made);
+    await stage.pixels(200, 120);
+    await colorGlyphsReady(stage.renderer);
+    const pixels = await stage.pixels(200, 120);
+    made.removeFromParent();
+    made.dispose();
+    return pixels;
+  };
+  const square = character(names.indexOf('linear with one stop'));
+  const below = await over(txt`${span(emoji)`${square}`}M`);
+  const above = await over(txt`M${span(emoji)`${square}`}`);
+  const count = (pixels: Uint8Array, [red, green, blue]: readonly [number, number, number]) => {
+    let found = 0;
+    for (let at = 0; at < pixels.length; at += 4) {
+      if (pixels[at] === red && pixels[at + 1] === green && pixels[at + 2] === blue && pixels[at + 3] === 255)
+        found += 1;
+    }
+    return found;
+  };
+  const [letter, green] = [
+    [255, 0, 255],
+    [0, 204, 0],
+  ] as const;
+  const shown = {
+    below: [count(below, letter), count(below, green)],
+    above: [count(above, letter), count(above, green)],
+  };
+  report.order = {
+    passes: shown.above[1]! - shown.below[1]! > 600 && shown.below[0]! - shown.above[0]! > 600,
+    ...shown,
+  };
+  paste(below, 200, 120, 700, 200);
+  paste(above, 200, 120, 900, 200);
+
+  // The text's opacity applies to the finished glyph: layers under other layers must not show through.
+  const layers = txt`${span(emoji)`${character(0)}`}`;
+  const [opaque, half] = [await over(layers, 'ff'), await over(layers, '80')];
+  let furthest = 0;
+  for (let at = 0; at < half.length; at += 1) {
+    furthest = Math.max(furthest, Math.abs(half[at]! - (opaque[at]! * 128) / 255));
+  }
+  report.opacity = { passes: furthest <= 2, furthest, shown: count(opaque, letter) === 0 };
+  paste(half, 200, 120, 700, 330);
+
   let top = 190;
   for (const size of SIZES) {
     const text = root.createText({
