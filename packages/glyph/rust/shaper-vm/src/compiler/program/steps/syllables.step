@@ -85,7 +85,7 @@ fn seen(i) {
 # Puts a circle before the record at a place, which moves on with it.
 fn part(from, i) {
     insert(i, i, CIRCLE)
-    g[i].props = without(g[i].props, CONTINUES)
+    g[i].props = 0
     i += 1
     unsafe_to_break(from, i + 1)
 }
