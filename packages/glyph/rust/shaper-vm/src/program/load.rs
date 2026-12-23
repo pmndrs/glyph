@@ -250,6 +250,8 @@ pub struct Program {
     pub(super) upem: i32,
     /// Classes of glyphs that are what their character makes them, or all there are.
     pub(super) classes: usize,
+    /// The class of a glyph put in while rules run, which none passes over.
+    pub(super) put_in: u32,
     /// How often the classes repeat: see `AS_BASE`.
     pub(super) kinds: usize,
     /// The packed glyph (see `Glyph::id`) of each glyph number.
@@ -324,6 +326,8 @@ impl Program {
         }
         let of = r.all(count);
         r.check(of.iter().all(|class| (*class as usize) < classes));
+        let put_in = r.num();
+        r.check((put_in as usize) < classes);
         let numbered = (0u32..).zip(of);
         let glyphs = numbered.map(|(g, class)| g | class << 16).collect();
         let facts = Facts {
@@ -341,7 +345,7 @@ impl Program {
         let advances = r.deltas(count);
         let upright = Upright::read(r, count);
         let extents = extents(r);
-        if r.short || !extents.is_empty() && extents.len() != count {
+        if r.short || extents.len() > count {
             return None;
         }
         let vertical = upright.map_or(Vec::new(), |upright| upright.place(count, &extents));
@@ -354,6 +358,7 @@ impl Program {
             classes,
             kinds,
             glyphs,
+            put_in: put_in << 16,
             advances,
             vertical,
             extents,
