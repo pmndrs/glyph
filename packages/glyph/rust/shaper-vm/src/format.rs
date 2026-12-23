@@ -59,7 +59,8 @@ pub const M_LIST: u16 = 5;
 /// `BITS first len words…`, value is zero.
 pub const M_BITS: u16 = 6;
 
-/// Lookup record: props d, reverse, digest 12 words, dispatch map d, lists d.
+/// Lookup record: props d, reverse, digest 12 words, dispatch map d, lists d. The map gives
+/// the number of a list; the lists start with where each is, a d counted from there.
 pub const L_REVERSE: usize = 2;
 pub const L_DIGEST: usize = 3;
 pub const L_DISPATCH: usize = 15;

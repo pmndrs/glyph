@@ -29,7 +29,7 @@ step hangul_text {
             if start < end && end == i {
                 unsafe_to_break(start, i)
                 if width != 0 {
-                    merge_grapheme(start, i + 1)
+                    merge(start, i + 1)
                     rotate(start, i + 1, i - start)
                 }
             } else if (flags & NO_DOTTED_CIRCLE) == 0 && glyph(CIRCLE) >= 0 {
@@ -134,6 +134,10 @@ fn compose_or_split(i, end, c) {
 }
 
 step hangul_forms {
+    for i in 0..count {
+        jamo(g[i].char, kind)
+        if kind != 0 { g[i].mask = without(g[i].mask, mask(calt)) }
+    }
     select(ljmo, vjmo, tjmo)
     forget()
 }

@@ -83,7 +83,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
             return Err(Error::Endless);
         }
     }
-    settle(program, plan, run, horizontal);
+    settle(program, plan, run, horizontal)?;
     if run.work == 0 {
         return Err(Error::Endless);
     }
@@ -181,7 +181,7 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
 }
 
 /// Marks and ignorable characters take no room, and attached glyphs move with what they are on.
-fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Result<(), Error> {
     let tracking = program.tracking[!horizontal as usize];
     if tracking != 0 {
         for (i, (glyph, position)) in run.glyphs.iter().zip(&mut run.positions).enumerate() {
@@ -225,9 +225,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     if plan.stacks_marks && run.has_marks {
         marks::place(program, plan, run, horizontal);
     }
-    if run.backward {
-        run.reverse();
-    }
+    turn_around(run);
     run.drop_gone();
     if hides {
         match program.glyph_of(0x20) {
@@ -237,6 +235,22 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
             }
             _ => run.drop_ignorables(),
         }
+    }
+    let last = program.styles[plan.style].steps[3];
+    if last != 0 {
+        // Steps go through text as it is read.
+        turn_around(run);
+        script::step(program, plan, run, last)?;
+        turn_around(run);
+    }
+    Ok(())
+}
+
+fn turn_around(run: &mut Run) {
+    if run.backward {
+        run.glyphs.reverse();
+        run.positions.reverse();
+        run.side.reverse();
     }
 }
 
@@ -1211,6 +1225,10 @@ impl<'a> Machine<'a> {
             } else if a != b {
                 glyphs[(a < b) as usize].mask |= BREAK | CONCAT;
                 glyphs[(a > b) as usize].mask |= concat >> 5;
+            } else {
+                // Other pairs with the first may have been tried before.
+                glyphs[0].mask |= concat >> 5;
+                glyphs[1].mask |= concat >> 5;
             }
         } else if adjusted {
             self.run.unsafe_to_break(from, second + 1);
@@ -1350,22 +1368,22 @@ impl<'a> Machine<'a> {
         let at = run.read;
         let (mut base, mut until) = self.base;
         if until > at {
-            self.base = (None, 0);
-            if kind == MARK_LIGATURE {
-                (base, until) = self.base;
-            }
+            (base, until) = (None, 0);
         }
-        for i in (until.min(at)..at).rev() {
+        for i in (until..at).rev() {
             let glyph = &run.glyphs[i];
             if program.has(MARKS as u32, glyph.class()) || Self::is_optional(glyph, self.in_input) {
                 continue;
             }
             // One the operation is off for ends the search.
             let is_on = glyph.mask & self.mask != 0;
+            let is_part = match kind {
+                MARK_LIGATURE => component(glyph) != 0,
+                _ => self.is_later_part(i),
+            };
             if !is_on
-                || kind == MARK_LIGATURE
                 || glyph.props & MULTIPLIED == 0
-                || !self.is_later_part(i)
+                || !is_part
                 || covered.binary_search(&(glyph.id & 0xFFFF)).is_ok()
             {
                 base = is_on.then_some(i);

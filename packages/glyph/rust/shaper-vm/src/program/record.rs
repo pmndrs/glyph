@@ -677,12 +677,16 @@ impl Run {
                 if has_positions {
                     self.positions[self.write] = self.positions[self.read];
                 }
+                if let Some(side) = self.side.get(self.read).copied() {
+                    self.side[self.write] = side;
+                }
                 self.write += 1;
                 self.read += 1;
             }
         }
         self.glyphs.truncate(self.write);
         self.lane.truncate(self.write);
+        self.side.truncate(self.write);
         self.positions.truncate(self.write);
         (self.write, self.read) = (0, 0);
     }

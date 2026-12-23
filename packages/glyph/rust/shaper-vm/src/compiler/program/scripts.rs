@@ -3,6 +3,7 @@
 
 use super::tag;
 use crate::program::wire::*;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
@@ -30,11 +31,13 @@ pub enum Kind {
 pub struct Style {
     pub kind: Kind,
     pub way: u32,
+    /// Whether letters stretch over the word after them.
+    pub stretches: bool,
 }
 
 /// One script.
 pub struct Script {
-    pub name: &'static [u8; 4],
+    pub name: [u8; 4],
     kind: Kind,
     way: u32,
 }
@@ -67,6 +70,21 @@ KraiOnaoSunuTodrTutgBerfTayoTols"),
 
 /// Scripts of the last kind whose letters join.
 const JOINED: &[u8] = b"AdlmChrsRohgMandManiMongNkooOugrPhagPhlpSogd";
+
+/// Those a font lists that are not among these, such as musical notation, have only its features.
+pub fn others(listed: &BTreeSet<u32>) -> Vec<Script> {
+    let mut known: BTreeSet<u32> = all().flat_map(|s| s.tags()).map(|t| tag(&t)).collect();
+    known.extend([tag(b"DFLT"), tag(b"dflt")]);
+    let others = listed.difference(&known).map(|t| t.to_be_bytes());
+    others
+        .filter(|name| name.iter().all(u8::is_ascii_lowercase))
+        .map(|[first, rest @ ..]| Script {
+            name: [first.to_ascii_uppercase(), rest[0], rest[1], rest[2]],
+            kind: Kind::Plain,
+            way: FORWARD,
+        })
+        .collect()
+}
 
 /// All scripts there are.
 pub fn all() -> impl Iterator<Item = Script> {
@@ -120,7 +138,7 @@ pub const PARAMETER_NAMES: [&str; PARAMETERS] = ["traits", "halant", "reph_place
 impl Script {
     pub fn parameters(&self) -> [u32; PARAMETERS] {
         // The virama, where a reph goes, and more.
-        let indic = match self.name {
+        let indic = match &self.name {
             b"Deva" => (0x94D, 10, REPH_IMPLICIT | BELOW_BEFORE | IS_DEVANAGARI),
             b"Beng" => (0x9CD, 9, REPH_IMPLICIT | BELOW_BEFORE),
             b"Guru" => (0xA4D, 7, REPH_IMPLICIT | BELOW_BEFORE),
@@ -140,17 +158,17 @@ impl Script {
             _ => (0, 0, 0),
         };
         let (halant, reph, traits) = indic;
-        [traits, halant, reph, tag(self.name)]
+        [traits, halant, reph, tag(&self.name)]
     }
 
     /// Whether rules count only without a context when steps ask what they would do.
     pub fn tests_alone(&self, version: u32) -> bool {
-        self.kind == Kind::Indic && version != 2 && self.name != b"Mlym"
+        self.kind == Kind::Indic && version != 2 && &self.name != b"Mlym"
     }
 
     /// Tags fonts list the script under, best first.
     pub fn tags(&self) -> Vec<[u8; 4]> {
-        let old = match self.name {
+        let old = match &self.name {
             b"Hira" => *b"kana",
             b"Laoo" => *b"lao ",
             b"Yiii" => *b"yi  ",
@@ -159,7 +177,7 @@ impl Script {
             b"Zmth" => *b"math",
             name => name.map(|b| b.to_ascii_lowercase()),
         };
-        let new = match self.name {
+        let new = match &self.name {
             b"Beng" => b"bng",
             b"Deva" => b"dev",
             b"Gujr" => b"gjr",
@@ -191,6 +209,7 @@ impl Script {
         Style {
             kind,
             way: self.way,
+            stretches: false,
         }
     }
 }
@@ -251,7 +270,8 @@ enum Item {
 
 const JOINERS: u32 = MANUAL | APART;
 
-fn items(kind: Kind) -> Vec<Item> {
+fn items(style: Style) -> Vec<Item> {
+    let kind = style.kind;
     use Item::*;
     let mut all = Vec::new();
     let on = |all: &mut Vec<Item>, names: &[&'static [u8; 4]], says| {
@@ -259,13 +279,18 @@ fn items(kind: Kind) -> Vec<Item> {
     };
     match kind {
         Kind::Arabic | Kind::Syriac => {
-            all.extend([On(b"stch", 0), Pause]);
+            let pause = if style.stretches {
+                Step("find_pieces")
+            } else {
+                Pause
+            };
+            all.extend([On(b"stch", 0), pause]);
             on(&mut all, &[b"ccmp", b"locl"], MANUAL);
             all.push(Pause);
             for form in FORMS {
                 // Arabic fonts were once shaped without these features.
                 let is_known = kind == Kind::Arabic && !matches!(form[3], b'2' | b'3');
-                let known = if is_known { KNOWN } else { 0 };
+                let known = if is_known { KNOWN | NEEDED } else { 0 };
                 all.extend([Some(form, MANUAL | known), Pause]);
             }
             all.push(On(b"rlig", MANUAL | KNOWN));
@@ -351,9 +376,11 @@ fn items(kind: Kind) -> Vec<Item> {
     all
 }
 
-/// Features a style turns on or off whatever is asked for.
+/// What a style says of features that other text has too.
 fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
     match kind {
+        // Fonts keep forms of jamo here that are not for all of them.
+        Kind::Hangul => &[(b"calt", HORIZONTAL | KEPT_FROM_SOME)],
         Kind::Indic => &[(b"liga", NEVER)],
         Kind::Khmer => &[(b"liga", NEVER), (b"clig", FORCED)],
         _ => &[],
@@ -361,10 +388,15 @@ fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
 }
 
 /// Features that are on before a style's own.
-const FIRST_FEATURES: [&[u8; 4]; 11] = [
-    b"rtla", b"ltra", b"rtlm", b"ltrm", b"frac", b"numr", b"dnom", b"rand", b"trak", b"Harf",
-    b"HARF",
+const FIRST_FEATURES: [&[u8; 4]; 7] = [
+    b"frac", b"numr", b"dnom", b"rand", b"trak", b"Harf", b"HARF",
 ];
+
+/// The same for text to the right and to the left. In other text they are like any other it asks for.
+const FIRST_ACROSS: [[&[u8; 4]; 2]; 2] = [[b"ltra", b"ltrm"], [b"rtla", b"rtlm"]];
+
+/// Ways text runs that programs have setups for: to the right, to the left, and down or up.
+pub const DOWN: usize = 2;
 
 /// Where substitutions of a feature go: earlier stages all run before later ones.
 pub struct Stages {
@@ -396,14 +428,16 @@ impl Style {
     }
 
     /// `is_replaced` is whether the font has the feature contextual forms are replaced by.
-    pub fn stages(self, is_replaced: bool) -> Stages {
+    pub fn stages(self, is_replaced: bool, way: usize) -> Stages {
         let mut all = Stages {
             of: vec![(tag(b"rvrn"), 0)],
             last: 1,
             steps: Vec::new(),
         };
         all.of.extend(FIRST_FEATURES.map(|name| (tag(name), 1)));
-        for item in items(self.kind) {
+        let first = FIRST_ACROSS.get(way).into_iter().flatten();
+        all.of.extend(first.map(|name| (tag(name), 1)));
+        for item in items(self) {
             match item {
                 Item::On(name, _) | Item::Some(name, _) => all.of.push((tag(name), all.last)),
                 Item::PauseUnlessReplaced if is_replaced => {}
@@ -441,7 +475,7 @@ impl Style {
                 all.push((tag(name), says));
             }
         };
-        for item in items(self.kind) {
+        for item in items(self) {
             match item {
                 Item::On(name, says) => say(name, ALWAYS | says),
                 Item::Some(name, says) => say(name, FOUND | says),
@@ -462,6 +496,13 @@ impl Style {
     pub fn known(self) -> impl Iterator<Item = u32> {
         let features = self.features().into_iter();
         features.filter(|f| f.1 & KNOWN != 0).map(|f| f.0)
+    }
+
+    /// Whether a feature is one whose absence has forms made up.
+    pub fn needs(self, name: u32) -> bool {
+        self.features()
+            .iter()
+            .any(|f| f.0 == name && f.1 & NEEDED != 0)
     }
 
     /// Whether positions come from the font's own table when it lists the script under a tag.
@@ -488,10 +529,14 @@ impl Style {
         asks | if is_plain { IS_PLAIN } else { 0 }
     }
 
-    /// Steps before normalization, once marks are in order, and once glyphs have their masks.
-    pub fn steps(self) -> [Option<&'static str>; 3] {
-        match self.kind {
+    /// Steps before normalization, once marks are in order, once glyphs have their masks, and once
+    /// they have their places.
+    pub fn steps(self) -> [Option<&'static str>; 4] {
+        let [before, order, masks] = match self.kind {
             Kind::Plain | Kind::Zawgyi | Kind::Untaught(_) => [None; 3],
+            Kind::Arabic | Kind::Syriac if self.stretches => {
+                [None, Some("arabic_marks"), Some("stretched_forms")]
+            }
             Kind::Arabic | Kind::Syriac => [None, Some("arabic_marks"), Some("arabic_forms")],
             Kind::Hebrew => [None, Some("hebrew_marks"), None],
             Kind::Thai => [Some("thai_text"), None, None],
@@ -499,7 +544,8 @@ impl Style {
             Kind::Indic => [Some("lookalikes"), None, Some("indic_letters")],
             Kind::Khmer | Kind::Myanmar => [None, None, Some("syllabic_letters")],
             Kind::Universal => [Some("lookalikes"), None, Some("universal_letters")],
-        }
+        };
+        [before, order, masks, self.stretches.then_some("stretch")]
     }
 
     /// Tables of its own ways to split and to compose characters.
@@ -509,6 +555,27 @@ impl Style {
             Kind::Indic => [Some("INDIC_SPLITS"), Some("INDIC_PAIRS")],
             Kind::Khmer => [Some("KHMER_SPLITS"), None],
             _ => [None, None],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(name: &[u8; 4]) -> Script {
+        all().find(|script| &script.name == name).unwrap()
+    }
+
+    /// Forms for the direction of a line come before a script's own only in lines of that direction.
+    #[test]
+    fn forms_for_a_direction_come_first_in_it_alone() {
+        let style = script(b"Phag").style(Some(tag(b"phag")), false);
+        for (way, is_first) in [(0, [true, false]), (1, [false, true]), (DOWN, [false; 2])] {
+            let stages = style.stages(false, way);
+            let own = stages.stage(tag(b"init"));
+            let is_before = [b"ltrm", b"rtlm"].map(|name| stages.stage(tag(name)) < own);
+            assert_eq!(is_before, is_first);
         }
     }
 }

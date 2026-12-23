@@ -1,6 +1,8 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod colors;
 mod cover;
+mod drawn;
 mod facts;
 mod grammar;
 mod ir;
@@ -12,6 +14,7 @@ mod passes;
 mod pictures;
 mod scripts;
 mod steps;
+mod unjoined;
 
 use super::{aat, refuse, Result};
 use crate::format::*;
@@ -98,6 +101,26 @@ pub fn partition(glyphs: u32, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<
         class as u16
     });
     (of.collect(), members)
+}
+
+/// Gives the lowest numbers to the classes of some glyphs. Returns how many those are.
+fn number_first(
+    glyphs: impl Iterator<Item = u32>,
+    classes: &mut [u16],
+    members: &mut Vec<u16>,
+) -> usize {
+    let mut order: Pool<usize> = Pool::new();
+    for glyph in glyphs {
+        order.add(classes[glyph as usize] as usize);
+    }
+    let first = order.items.len();
+    let mut new = vec![0; members.len()];
+    for class in 0..members.len() {
+        new[class] = order.add(class) as u16;
+    }
+    classes.iter_mut().for_each(|c| *c = new[*c as usize]);
+    *members = order.items.iter().map(|class| members[*class]).collect();
+    first
 }
 
 /// Glyphs in a set, or where the font does not class its glyphs, those in it as each kind of
@@ -209,24 +232,53 @@ fn lower_with(
 ) -> Result<Vec<u8>> {
     // Fonts may write glyphs they do not have. Rules go on with these as with others.
     let real = Ir(words).glyphs();
-    let top = last_glyph(Ir(words))?.max(passes.last_glyph());
-    let widened = (top >= real).then(|| {
+    let mut widened = None;
+    // Rules for the glyphs that are added may write others.
+    for round in 0.. {
+        let words = widened.as_deref().unwrap_or(words);
+        let top = last_glyph(Ir(words))?.max(passes.last_glyph());
+        if top < Ir(words).glyphs() {
+            break;
+        }
+        if round == 16 {
+            return refuse("rules that go on writing glyphs the font does not have");
+        }
         let mut words = words.to_vec();
         words[H_NUM_GLYPHS] = top + 1;
-        words
-    });
+        widened = Some(words);
+    }
     let ir = Ir(widened.as_deref().unwrap_or(words));
     passes.glyphs = ir.glyphs();
     let props = ir.props();
     let glyphs = ir.glyphs();
-    let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
+    let mut tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
     let characters = characters(ir)?;
     let own = if every_script {
         Own::all()
     } else {
         own(ir, &characters)
     };
-    let mut systems = systems(ir, &tables, &passes, &own)?;
+    let made_up = if own.has(b"Arab") {
+        let glyph = |c: u32| {
+            let run = characters
+                .0
+                .iter()
+                .find(|r| (r[0]..r[0] + r[1]).contains(&c))?;
+            Some((run[2] + c - run[0]) as u16)
+        };
+        unjoined::lookups(glyphs, glyph)
+    } else {
+        Vec::new()
+    };
+    let made_up = made_up
+        .into_iter()
+        .zip(MADE_UP..)
+        .map(|((name, lookup), index)| {
+            tables[0].insert(index, lookup);
+            (tag(name), index)
+        });
+    let made_up: Vec<_> = made_up.collect();
+    let mut systems = systems(ir, &tables, &passes, &own, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -449,7 +501,7 @@ fn lower_with(
     keys.sort_by_key(|s| s.0.clone());
     keys.dedup();
     let all = glyphs as u32 + circle.is_some() as u32;
-    let (mut classes, members) = partition(all, |g| {
+    let (mut classes, mut members) = partition(all, |g| {
         let mut bits = vec![0; keys.len().div_ceil(64)];
         for (i, key) in keys.iter().enumerate() {
             bits[i / 64] |= (key.has(g) as u64) << (i % 64);
@@ -460,8 +512,17 @@ fn lower_with(
         bits.extend(machines.iter().map(|(machine, _)| machine.column(g) as u64));
         bits
     });
-    if members.len() * low.kinds >= 1 << 15 {
-        return refuse("more glyph classes than 15 bits number");
+    // A deleted glyph has a class of its own.
+    if members.len() * low.kinds >= 1 << 16 {
+        return refuse("more glyph classes than 16 bits number");
+    }
+    if members.len() > MAPPED_CLASSES {
+        let glyphs = characters.0.iter().flat_map(|[_, n, g]| *g..g + n);
+        // Glyph zero stays in class zero.
+        if number_first([0].into_iter().chain(glyphs), &mut classes, &mut members) > MAPPED_CLASSES
+        {
+            return refuse("more classes of glyphs with characters than 15 bits number");
+        }
     }
     let put_in = circle.and_then(|_| classes.pop()).unwrap_or(0);
     let members_len = members.len();
@@ -583,6 +644,10 @@ fn lower_with(
     out.num(kern_table);
     passes.write(&lowered, &mut out);
     systems.write(&mut out, &low.numbers, &own);
+    // What the reader refuses is a font that says something this does not foresee.
+    if crate::program::Program::new(&out.0).is_err() {
+        return refuse("a program that does not load");
+    }
     Ok(out.0)
 }
 
@@ -803,10 +868,12 @@ fn boxed_glyphs(
         let props = unicode.props(c);
         props & CHARACTER_MARK != 0 && props & IGNORABLE == 0
     };
-    (!mapped.is_empty()).then(|| metrics::Boxed {
+    // Even without characters, all of which are then missing.
+    let is_any = text.is_all() || !mapped.is_empty();
+    is_any.then(|| metrics::Boxed {
         glyphs: of(&|_| true),
         marks: of(&|c| unicode.props(c) & CHARACTER_MARK != 0),
-        has_marks: mapped.iter().any(|m| is_mark(m.0)),
+        has_marks: runs.is_empty() || mapped.iter().any(|m| is_mark(m.0)),
         is_whole: false,
     })
 }
@@ -870,6 +937,9 @@ fn charmap((runs, sequences): &Characters, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
+/// Where lookups are numbered from that the font does not have itself.
+const MADE_UP: u16 = 0xFF00;
+
 /// Lookups with the features that switch each on, or a step of the script by its number.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Doing {
@@ -908,9 +978,9 @@ struct Systems {
     /// Sets of each system's tests.
     sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Scripts the program has, with their setups across and down, none where it needs what is not
-    /// finished.
-    scripts: Vec<(Script, [Option<usize>; 2])>,
+    /// Scripts the program has, with their setups to the right, to the left and down, none where it
+    /// needs what is not finished.
+    scripts: Vec<(Script, [Option<usize>; 3])>,
 }
 
 struct Lists<'a> {
@@ -919,6 +989,8 @@ struct Lists<'a> {
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
     names: Vec<u32>,
+    /// Lookups that stand in for forms the font has no feature for, with their features.
+    made_up: &'a [(u32, u16)],
     systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
 }
@@ -932,6 +1004,13 @@ struct For<'a> {
     version: u32,
     /// Whether lookups of either table are used, rather than passes.
     uses: [bool; 2],
+}
+
+impl For<'_> {
+    /// Whether forms are made up where the font has none.
+    fn makes_up(&self) -> bool {
+        self.style.kind == scripts::Kind::Arabic && &self.script.name == b"Arab"
+    }
 }
 
 impl Lists<'_> {
@@ -979,6 +1058,14 @@ impl Lists<'_> {
                     stages[stage].entry(*lookup).or_default().push(slot(name));
                     self.used[table].insert(*lookup);
                 }
+            }
+        }
+        if table == 0 && whom.makes_up() && !found.keys().any(|name| whom.style.needs(*name)) {
+            for (name, lookup) in self.made_up {
+                // One more than there are features says what these are.
+                let slots = vec![slot(name), self.names.len() as u16];
+                stages[whom.stages.stage(tag(b"rlig"))].insert(*lookup, slots);
+                self.used[table].insert(*lookup);
             }
         }
         let mut doing = Vec::new();
@@ -1035,12 +1122,13 @@ impl Lists<'_> {
         &mut self,
         script: &Script,
         styles: &mut Pool<Style>,
-        vertical: bool,
+        way: usize,
         passes: &Passes,
     ) -> Result<Option<Setup>> {
+        let vertical = way == scripts::DOWN;
         let listed = [0, 1].map(|table| self.listed(table, script));
         let names = listed.map(|listed| listed.map(|l| l.0));
-        let style = script.style(names[0], vertical);
+        let mut style = script.style(names[0], vertical);
         // Apple's tables go before OpenType's, but for those of position beside substitutions.
         let has = [S_GSUB, S_GPOS].map(|section| self.ir.section(section) != 0);
         let rewrites = passes.rewrites && (!vertical || !has[0]);
@@ -1052,7 +1140,11 @@ impl Lists<'_> {
         } else {
             FROM_NOWHERE
         };
-        let style = if rewrites { style.untaught() } else { style };
+        if rewrites {
+            style = style.untaught();
+        }
+        let is_joined = matches!(style.kind, scripts::Kind::Arabic | scripts::Kind::Syriac);
+        style.stretches = is_joined && self.lists[0].1.iter().any(|f| f.0 == tag(b"stch"));
         if !style.is_finished() {
             return Ok(None);
         }
@@ -1067,7 +1159,7 @@ impl Lists<'_> {
         let whom = For {
             script,
             style,
-            stages: style.stages(is_replaced),
+            stages: style.stages(is_replaced, way),
             vertical,
             version,
             uses: [!rewrites, from != FROM_PASSES],
@@ -1101,6 +1193,7 @@ fn systems(
     tables: &[BTreeMap<u16, Lookup>; 2],
     passes: &Passes,
     own: &Own,
+    made_up: &[(u32, u16)],
 ) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
     let lists = sections.map(|s| match s {
@@ -1115,9 +1208,10 @@ fn systems(
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
+    let listed = lists.iter().flat_map(|l| &l.0).map(|s| s.0).collect();
     names.extend(
         scripts::all()
-            .filter(|script| own.has(script.name))
+            .filter(|script| own.has(&script.name))
             .flat_map(|script| script.style(None, false).known()),
     );
     let mut lists = Lists {
@@ -1125,42 +1219,33 @@ fn systems(
         tables,
         lists,
         names: names.into_iter().collect(),
+        made_up,
         systems: Pool::new(),
         used: Default::default(),
     };
-    let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
     let mut styles = Pool::new();
     let mut scripts = Vec::new();
     // Scripts that are shaped as common characters are not listed.
     let mut all: Vec<_> = scripts::all()
-        .filter(|script| own.has(script.name))
+        .chain(scripts::others(&listed))
+        .filter(|script| own.has(&script.name))
         .collect();
-    all.sort_by_key(|script| script.name != b"Zyyy");
+    all.sort_by_key(|script| &script.name != b"Zyyy");
     for script in all {
         let is_first = scripts.is_empty();
-        let mut both = [None; 2];
-        for (vertical, place) in both.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &mut styles, vertical == 1, passes)? else {
+        let mut ways = [None; 3];
+        for (way, place) in ways.iter_mut().enumerate() {
+            let Some(setup) = lists.setup(&script, &mut styles, way, passes)? else {
                 continue;
             };
-            // Letters that stretch are not finished either. Only these styles ask for them.
-            let (default, languages) = &setup.tables[0];
-            let mut all = languages.iter().map(|l| l.1).chain([*default]);
-            let has = |s: usize| {
-                stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
-            };
-            let kind = styles.items[setup.style].kind;
-            let stretches = setup.how & REWRITES == 0
-                && matches!(kind, scripts::Kind::Arabic | scripts::Kind::Syriac)
-                && all.any(has);
-            *place = (!stretches).then(|| setups.add(setup));
+            *place = Some(setups.add(setup));
         }
         let is_same = scripts
             .first()
-            .is_some_and(|first: &(Script, _)| first.1 == both);
+            .is_some_and(|first: &(Script, _)| first.1 == ways);
         if is_first || !is_same {
-            scripts.push((script, both));
+            scripts.push((script, ways));
         }
     }
     Ok(Systems {
@@ -1190,8 +1275,8 @@ impl Systems {
         match names.peek() {
             None => Own::none(),
             // What scripts are left out is shaped as common characters are.
-            Some(name) if own.is_all() || *name == b"Zyyy" => Own::all(),
-            Some(_) => Own::named(names.copied().collect()),
+            Some(name) if own.is_all() || name == b"Zyyy" => Own::all(),
+            Some(_) => Own::named(names.collect()),
         }
     }
 
@@ -1248,7 +1333,7 @@ impl Systems {
         }
         out.num(self.scripts.len() as u32);
         for (script, setups) in &self.scripts {
-            out.num(tag(script.name));
+            out.num(tag(&script.name));
             let styles = setups
                 .iter()
                 .flatten()
@@ -1268,5 +1353,23 @@ impl Systems {
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
         linked.write(out, &self.styles, own);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A class that glyphs of characters and others share is one of the first, and members still
+    /// belong to their class.
+    #[test]
+    fn classes_of_mapped_glyphs_come_first() {
+        let kind = |g: u16| [0, 1, 2, 3, 1, 4][usize::from(g)];
+        let (mut classes, mut members) = partition(6, |g| vec![kind(g)]);
+        let first = number_first([0, 5, 4].into_iter(), &mut classes, &mut members);
+        assert_eq!((first, &classes[..]), (3, &[0, 2, 3, 4, 2, 1][..]));
+        for (class, member) in members.iter().enumerate() {
+            assert_eq!(classes[usize::from(*member)] as usize, class);
+        }
     }
 }

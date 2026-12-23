@@ -95,6 +95,9 @@ pub struct Plan {
     pub(super) is_anchored: bool,
 }
 
+/// Bits taken of a round that takes no more operations, not even one that looks for no glyph.
+const FULL: usize = 33;
+
 /// Rounds being filled.
 struct Rounds<'a> {
     program: &'a Program,
@@ -142,7 +145,7 @@ impl Rounds<'_> {
 
     /// Runs a step of the script after the operations so far.
     fn script(&mut self, script: u32) {
-        self.used = 32;
+        self.used = FULL;
         self.all.push(Round {
             script,
             steps: Vec::new(),
@@ -181,7 +184,12 @@ impl Plan {
         }
         let mut listed = program.scripts.iter();
         let (_, parameters, setups) = listed.find(|s| s.0 == script).or(program.scripts.first())?;
-        let setup = &program.setups[setups[!horizontal as usize].checked_sub(1)?];
+        let way = match direction {
+            Direction::LeftToRight => 0,
+            Direction::RightToLeft => 1,
+            _ => 2,
+        };
+        let setup = &program.setups[setups[way].checked_sub(1)?];
         let style = &program.styles[setup.style];
         let chosen = [0, 1].map(|table| {
             let (default, others) = &setup.systems[table];
@@ -215,7 +223,10 @@ impl Plan {
                 max: if waits { 0 } else { most },
                 default: if on { most } else { 0 },
             });
-            for feature in features.iter().filter(|f| f.tag == *tag && !matches!(when, NEVER | FORCED)) {
+            for feature in features
+                .iter()
+                .filter(|f| f.tag == *tag && !matches!(when, NEVER | FORCED))
+            {
                 let whole = feature.is_whole;
                 let Some(wanted) = &mut wanted else {
                     let default = if whole { feature.value } else { 0 };
@@ -245,8 +256,10 @@ impl Plan {
                 continue;
             };
             settled[slot] = whole;
+            let is_kept_from_some = says & KEPT_FROM_SOME != 0;
+            let max = max.max(is_kept_from_some as u32);
             // A plain switch over the whole text shares one bit that every glyph has.
-            let shared = whole && max == 1;
+            let shared = whole && max == 1 && !is_kept_from_some;
             let bits = if shared {
                 0
             } else {
@@ -277,14 +290,18 @@ impl Plan {
             mask & 1 << shift
         };
 
+        // Joined forms are made up only when all of them may be used.
+        let made_up = program.features.len() as u32;
+        let is_off = |(says, (mask, _)): (&u32, &(u32, u32))| says & NEEDED != 0 && *mask == 0;
+        let makes_up = !style.features.iter().zip(&masks).any(is_off);
         let mut rounds = Rounds {
             program,
             all: Vec::new(),
-            used: 32,
+            used: FULL,
         };
         for (table, system) in systems.iter().enumerate() {
             // What comes next starts a round of its own.
-            rounds.used = 32;
+            rounds.used = FULL;
             if table == 1 && setup.from != FROM_LOOKUPS {
                 break;
             }
@@ -293,9 +310,13 @@ impl Plan {
                     rounds.script(*op);
                     continue;
                 }
+                let is_made_up = slots.last() == Some(&made_up);
+                if is_made_up && !makes_up {
+                    continue;
+                }
                 let on = || {
+                    let slots = slots.iter().filter(|slot| **slot < made_up);
                     slots
-                        .iter()
                         .map(|slot| *slot as usize)
                         .filter(|s| masks[*s].0 != 0)
                 };
@@ -303,7 +324,7 @@ impl Plan {
                 let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {
-                    stops |= if on().any(|slot| says(slot) & says_so != 0) {
+                    stops |= if !is_made_up && on().any(|slot| says(slot) & says_so != 0) {
                         joiner
                     } else {
                         0
@@ -364,10 +385,12 @@ impl Plan {
         let ranged = ranged.map(|f| {
             // A last setting for the whole text takes back all ranges before it.
             let last = features.iter().rfind(|other| other.tag == f.tag);
+            let slot = program.features.binary_search(&f.tag).ok();
+            let says = slot.map_or(0, |slot| style.features[slot]);
+            let is_taken_back =
+                last.is_some_and(|last| last.is_whole) && says & KEPT_FROM_SOME == 0;
             // And what a script insists on is on throughout.
-            let slot = program.features.binary_search(&f.tag);
-            let is_forced = slot.is_ok_and(|slot| style.features[slot] & WHEN == FORCED);
-            if is_forced || last.is_some_and(|last| last.is_whole) {
+            if is_taken_back || says & WHEN == FORCED {
                 return (0, 0);
             }
             let (mask, shift) = named(&f.tag.to_be_bytes());

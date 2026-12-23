@@ -187,9 +187,9 @@ pub(super) struct Style {
     pub way: u32,
     /// `COMPOSES`, `FALLS_BACK` and the like.
     pub asks: u32,
-    /// Steps, by their place and one more: before normalization, once marks are in order, and once
-    /// glyphs have their masks.
-    pub steps: [u32; 3],
+    /// Steps, by their place and one more: before normalization, once marks are in order, once
+    /// glyphs have their masks, and once they have their places.
+    pub steps: [u32; 4],
     /// Tables, one more than their place: what characters start with that Unicode does not split
     /// so, or zero for those left whole, and what pairs compose to.
     pub splits: u32,
@@ -221,8 +221,8 @@ pub(super) struct System {
 
 /// How many characters there are.
 const CHARACTERS: u32 = 0x110000;
-/// How many classes a packed glyph has room for, below `SPECIAL`.
-const CLASSES: usize = 1 << 15;
+/// How many classes a packed glyph has room for.
+const CLASSES: usize = 1 << 16;
 /// Characters a page holds.
 const PAGE: usize = 256;
 /// A character the plain path does not handle.
@@ -313,9 +313,9 @@ pub struct Program {
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
     pub(super) setups: Vec<Setup>,
-    /// Name, what steps are told of it, and setups across and down, one more than their places or
+    /// Name, what steps are told of it, and setups to the right, to the left and down, one more than their places or
     /// zero for a script the font was compiled without.
-    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 2])>,
+    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 3])>,
 }
 
 impl Program {
@@ -430,7 +430,9 @@ impl Program {
                 return None;
             }
             for _ in 0..n {
-                program.map(end, *program.glyphs.get(glyph as usize)?);
+                let glyph_of = *program.glyphs.get(glyph as usize)?;
+                r.check(((glyph_of >> 16) as usize) < MAPPED_CLASSES);
+                program.map(end, glyph_of);
                 end += 1;
                 glyph += 1;
             }
@@ -852,8 +854,8 @@ impl Program {
             let classes = r.ascending(n);
             let mut lists_named = 0;
             for (class, list) in classes.into_iter().zip(r.all(n)) {
-                lists_named = lists_named.max(list as usize + 1);
-                let list = u16::try_from(list + 1).ok()?;
+                let list = u16::try_from(list).ok()?.checked_add(1)?;
+                lists_named = lists_named.max(list as usize);
                 for kind in 0..self.kinds {
                     let start = op.starts + kind * self.classes + class as usize;
                     *self.starts.get_mut(start)? = list;
@@ -955,7 +957,8 @@ impl Program {
 
     /// Whether everything a request can name is there.
     fn is_linked(&self) -> bool {
-        let is_slot = |slot: &u32| (*slot as usize) < self.features.len();
+        // One past the last marks an operation the font did not come with.
+        let is_slot = |slot: &u32| *slot as usize <= self.features.len();
         let sets = self.sets.len() / self.stride;
         let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
         let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {
@@ -1050,7 +1053,7 @@ impl Program {
         for _ in 0..r.count() {
             let name = r.num();
             let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
-            let setups = [0; 2].map(|_| r.num() as usize);
+            let setups = [0; 3].map(|_| r.num() as usize);
             self.scripts.push((name, parameters, setups));
         }
     }
@@ -1077,7 +1080,7 @@ impl Program {
         }
         for _ in 0..r.count() {
             let [way, asks] = [0; 2].map(|_| r.num());
-            let steps = [0; 3].map(|_| r.num());
+            let steps = [0; 4].map(|_| r.num());
             let [splits, joins_pairs] = [0; 2].map(|_| r.num());
             let n = r.count();
             let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();

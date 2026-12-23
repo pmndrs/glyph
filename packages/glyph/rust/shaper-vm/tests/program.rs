@@ -573,6 +573,112 @@ fn character_maps_out_of_the_ordinary() {
     }
 }
 
+/// Two pictures of Noto's color font, with plain fills in place of gradients. The font they are from was
+/// made to a draft: its table ends early, so that the last place it names is read from its lists and
+/// lies outside of it. HarfBuzz then takes the glyphs by their outlines.
+#[test]
+fn colors_that_are_broken_anywhere_count_for_nothing() {
+    let data = include_bytes!("../oracle/fonts/painted.ttf");
+    let font = FontRef::new(data).unwrap();
+    let mut draft = font
+        .table_data(Tag::new(b"COLR"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    draft[30..34].copy_from_slice(&0x20000u32.to_be_bytes());
+    let draft = with_tables(&font, &[(*b"COLR", &draft)]);
+    // What layers say of their own boxes does not matter either way.
+    let mut stale = font
+        .table_data(Tag::new(b"glyf"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let loca = font.loca(None).unwrap();
+    for at in (3..loca.len()).filter_map(|glyph| loca.get_raw(glyph)) {
+        if let Some(top) = stale.get_mut(at as usize + 8..at as usize + 10) {
+            top.copy_from_slice(&2000i16.to_be_bytes());
+        }
+    }
+    let stale = with_tables(&font, &[(*b"glyf", &stale)]);
+    let texts = [
+        Request::new("\u{1F9D4}", 2, b"Zyyy"),
+        Request::new("\u{1F3FB}\u{301}", 0, b"Zyyy"),
+    ];
+    for (data, places) in [
+        (&data[..], [-1128, 1056]),
+        (&stale, [-1128, 1056]),
+        (&draft, [-1126, 1088]),
+    ] {
+        let compiled = load_program(&FontRef::new(data).unwrap()).unwrap();
+        let reference = oracle::Font::new(data, 0).unwrap();
+        let mut run = program::Run::default();
+        for (r, place) in texts.iter().zip(places) {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let expected = harfbuzz(&reference, r, &actual);
+            assert_eq!(shortfall(&expected, &actual), None);
+            assert_eq!(actual.glyphs.last().unwrap().offset.1, place);
+        }
+    }
+}
+
+/// A font without characters draws all of them as missing ones, whose marks still go by its box.
+#[test]
+fn marks_go_by_the_missing_glyph_of_a_font_without_characters() {
+    let data = inter_file();
+    let none = big_endian(&[
+        0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 0, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0,
+    ]);
+    let data = with_tables(
+        &FontRef::new(&data).unwrap(),
+        &[(*b"cmap", &none), (*b"GPOS", &[]), (*b"GDEF", &[])],
+    );
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for direction in [0, 1, 2] {
+        let r = Request::new("e\u{301}\u{323}", direction, b"Latn");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        assert_eq!(shortfall(&expected, &actual), None, "direction {direction}");
+    }
+}
+
+/// Texts that once came out otherwise than in HarfBuzz.
+#[test]
+fn texts_that_were_wrong() {
+    let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
+    let texts: [&str; 4] = [
+        // A reph after several matras and a halant.
+        "\u{930}\u{94D}\u{930}\u{942}\u{942}\u{94D}",
+        "\u{930}\u{94D}\u{930}\u{93F}\u{942}\u{942}\u{942}\u{94D}",
+        // What is ignored after two letters kept apart by a circle.
+        "\u{90F}\u{947}\u{2060}",
+        "\u{90F}\u{947}\u{200B}\u{AD}\u{905}",
+    ];
+    let data = fs::read(repository(&format!("benches/fixtures/fonts/{devanagari}"))).unwrap();
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for text in texts {
+        let r = Request::new(text, 0, b"Deva");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        let details = || format!("{:?}, not {:?}", actual.glyphs, expected.glyphs);
+        assert_eq!(
+            shortfall(&expected, &actual),
+            None,
+            "{text:?}: {}",
+            details()
+        );
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
