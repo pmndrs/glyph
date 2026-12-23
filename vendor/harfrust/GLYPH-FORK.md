@@ -261,6 +261,16 @@ to a release that has them.
 | `src/hb/ot/contextual.rs`   | `SequenceContextFormat3::would_apply` compares glyph `i` with coverage `i`. |
 | `src/hb/ot_shaper_indic.rs` | `zero_context` is `!is_old_spec && script != MALAYALAM`, as in HarfBuzz.    |
 
+### `calt` for Hangul (backport)
+
+The release switches `calt` off for a whole Hangul run. HarfBuzz 15.2.0 and HarfRust's main branch keep it off the
+jamo only, so Noto Sans CJK sets its wider space between two syllables. Drop this when the fork moves to a
+release that has it.
+
+| File                         | Change                                                                                    |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `src/hb/ot_shaper_hangul.rs` | `calt` stays on, and `setup_masks_hangul` clears it for leading, vowel and trailing jamo. |
+
 ## Checks
 
 ```sh
