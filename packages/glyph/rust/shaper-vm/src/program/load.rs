@@ -218,8 +218,8 @@ pub(super) struct System {
 
 /// How many characters there are.
 const CHARACTERS: u32 = 0x110000;
-/// How many classes a packed glyph has room for, below `SPECIAL`.
-const CLASSES: usize = 1 << 15;
+/// How many classes a packed glyph has room for.
+const CLASSES: usize = 1 << 16;
 /// Characters a page holds.
 const PAGE: usize = 256;
 /// A character the plain path does not handle.
@@ -409,7 +409,9 @@ impl Program {
                 return None;
             }
             for _ in 0..n {
-                program.map(end, *program.glyphs.get(glyph as usize)?);
+                let glyph_of = *program.glyphs.get(glyph as usize)?;
+                r.check(((glyph_of >> 16) as usize) < MAPPED_CLASSES);
+                program.map(end, glyph_of);
                 end += 1;
                 glyph += 1;
             }
