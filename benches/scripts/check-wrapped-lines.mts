@@ -39,6 +39,8 @@ const { values: options } = parseArgs({
 const strict = options.strict;
 let knownGroups = 0;
 let knownEdges = 0;
+let knownTwice = 0;
+let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
 /** How far a glyph may stand out of the column, for the same reason. */
@@ -134,6 +136,10 @@ interface Line {
   readonly text: string;
   /** The runs in the order they are drawn, for each way the line may have been shaped. */
   readonly readings: readonly (readonly Run[])[];
+  /** The glyphs without those drawn twice, when this line has such (known fault `rtl-line-start-twice`). */
+  readonly once: readonly number[] | undefined;
+  /** The same runs cut at spaces, where HarfBuzz forgets no dotted circle. */
+  readonly apart: readonly Run[] | undefined;
   /** The same runs with the next word still after them. */
   readonly unbroken: readonly Run[] | undefined;
   readonly ids: readonly number[];
@@ -319,7 +325,24 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
         without: 0,
       };
     };
-    // Known fault `unsafe-line-end`: the glyphs the line would have if the next word were still on it.
+    // Known fault `rtl-line-start-twice`: a right-to-left paragraph with a line break draws the glyphs at the start of a
+    // line again. A glyph is the same one when its text and its id are.
+    const drawnAs = drawn.map((index) => `${String(view.clusters[index])} ${String(view.glyphIds[index])}`);
+    const single = drawn.filter((_, position) => drawnAs.lastIndexOf(drawnAs[position]!) === position);
+    const twice = !strict && item.direction !== 'ltr' && HARD_BREAK.test(item.text) && single.length < drawn.length;
+    // A deliberate difference, not a fault: HarfBuzz numbers syllables 1 to 15 and starts over, and draws no dotted
+    // circle for a mark without a letter exactly 15 syllables after the last such one. Every such mark must have one.
+    const apart = (): readonly Run[] | undefined => {
+      if (!runs.some((run) => run.script === 'Deva' || run.script === 'Beng')) return undefined;
+      if (runs.some((run) => run.level % 2 === 1)) return undefined;
+      return runs.flatMap((run) =>
+        Array.from(item.text.slice(run.start, run.end).matchAll(/\s+|\S+/gu), ({ 0: part, index }) =>
+          shape({ ...run, start: run.start + index, end: run.start + index + part.length }),
+        ),
+      );
+    };
+    // Known fault `unsafe-line-end`: the glyphs the line would have if the next word were still on it. This one stays on
+    // purpose: Chrome 159 draws the same. Only the flat engine is to follow HarfBuzz here.
     const unbroken = (): readonly Run[] | undefined => {
       const last = runs.at(-1);
       const next = /^\S+/u.exec(item.text.slice(end))?.[0];
@@ -346,6 +369,8 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
               ),
             ]),
       ],
+      once: twice ? single.map((index) => view.glyphIds[index]!) : undefined,
+      apart: apart(),
       unbroken: unbroken(),
       ids: drawn.map((index) => view.glyphIds[index]!),
       x: drawn.map((index) => view.x[index]!),
@@ -453,15 +478,35 @@ function shapeAll(runs: Iterable<Run>): void {
   }
 }
 
+const drawnTwice = new WeakSet<Line>();
 function compare(line: Line): Fault | undefined {
   const [first, ...others] = line.readings;
   const fault = compareReading(line, first!);
-  if (others.some((runs) => compareReading(line, runs) === undefined)) return undefined;
-  const known = !strict && fault?.kind === 'glyphs' && line.unbroken !== undefined;
+  if (fault === undefined || others.some((runs) => compareReading(line, runs) === undefined)) return undefined;
+  if (fault.kind === 'glyphs' && line.apart !== undefined && compareReading(line, line.apart) === undefined) {
+    moreCircles += 1;
+    return undefined;
+  }
+  if (
+    fault.kind === 'glyphs' &&
+    line.once !== undefined &&
+    line.readings.some((runs) => String(line.once) === String(idsOf(runs)))
+  ) {
+    knownTwice += 1;
+    drawnTwice.add(line);
+    return undefined;
+  }
+  const known = !strict && fault.kind === 'glyphs' && line.unbroken !== undefined;
   if (!known || compareReading(line, line.unbroken) !== undefined) return fault;
   knownEdges += 1;
   return undefined;
 }
+
+const idsOf = (runs: readonly Run[]): number[] =>
+  runs.flatMap(({ key, text, without }) => {
+    const ids = shaped.get(key + text)!.map(([id]) => id);
+    return (JSON.parse(key) as string[])[2] === 'rtl' ? ids.slice(without) : ids.slice(0, ids.length - without);
+  });
 
 function compareReading(line: Line, runs: readonly Run[]): Fault | undefined {
   let taken = 0;
@@ -520,12 +565,16 @@ function check(cases: readonly Case[]): {
   const layouts = cases.map((item) => ({ item, ...layout(item) }));
   shapeAll(
     layouts.flatMap(({ lines }) =>
-      lines.flatMap(({ readings, unbroken }) => [...readings.flat(), ...(unbroken ?? [])]),
+      lines.flatMap(({ readings, unbroken, apart }) => [...readings.flat(), ...(unbroken ?? []), ...(apart ?? [])]),
     ),
   );
-  const faults = layouts.flatMap(({ item, lines, faults: own }) =>
-    [...own, ...lines.map(compare).filter((fault) => fault !== undefined)].map((fault) => ({ ...fault, item })),
-  );
+  const faults = layouts.flatMap(({ item, lines, faults: own }) => {
+    const found = lines.map(compare).filter((fault) => fault !== undefined);
+    // A letter that is there twice is also what stands out of the column.
+    const twice = new Set(lines.filter((line) => drawnTwice.has(line)).map(({ text }) => text));
+    const others = own.filter(({ kind, line }) => kind !== 'column' || !twice.has(line));
+    return [...others, ...found].map((fault) => ({ ...fault, item }));
+  });
   const lines = layouts.flatMap((entry) => entry.lines);
   return { lines: lines.length, glyphs: lines.reduce((sum, { ids }) => sum + ids.length, 0), faults };
 }
@@ -557,6 +606,20 @@ function random(below: number): number {
   return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
 }
 const pick = <Value,>(values: readonly Value[]): Value => values[random(values.length)]!;
+
+/** Two marks without a letter, 13 to 17 syllables apart. */
+function* circles(font: string, mark: string, letter: string): Generator<Case> {
+  for (let between = 11; between <= 15; between += 1) {
+    yield {
+      font,
+      text: `${mark}${letter.repeat(between)} ${mark}`,
+      width: 1000,
+      direction: 'ltr',
+      wrap: 'word',
+      language: undefined,
+    };
+  }
+}
 
 function* generate(font: string, scripts: readonly Script[]): Generator<Case> {
   const widths = Number(options.widths);
@@ -595,6 +658,10 @@ const sets: [name: string, cases: Case[]][] =
   options.text === undefined
     ? [
         ...names.map((name): [string, Case[]] => [name, [...generate(name, FONTS[name])]]),
+        ['noto-sans-devanagari, marks', [...circles('noto-sans-devanagari', '\u0947', 'क')]],
+        ...(names.includes('noto-sans-bengali')
+          ? [['noto-sans-bengali, marks', [...circles('noto-sans-bengali', '\u09c0', 'ক')]] satisfies [string, Case[]]]
+          : []),
         [
           MIXED,
           [
@@ -644,6 +711,16 @@ handle.dispose();
 if (knownGroups > 0) {
   process.stdout.write(
     `known fault wide-letter-group, ${String(knownGroups)} times: a letter group stood out of its column\n`,
+  );
+}
+if (moreCircles > 0) {
+  process.stdout.write(
+    `deliberate difference, ${String(moreCircles)} times: a dotted circle that HarfBuzz forgets at the 15th syllable\n`,
+  );
+}
+if (knownTwice > 0) {
+  process.stdout.write(
+    `known fault rtl-line-start-twice, ${String(knownTwice)} times: the start of a right-to-left line was drawn again\n`,
   );
 }
 if (knownEdges > 0) {
