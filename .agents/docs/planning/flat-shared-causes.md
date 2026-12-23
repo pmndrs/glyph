@@ -1,0 +1,92 @@
+---
+type: Plan
+title: 'Flat engine: one change per cause, before step 4'
+description: 'Which known faults share a cause, and the single design change that removes each group.'
+status: draft
+sources:
+  - id: flat-engine
+    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat.rs
+    title: The flat paragraph engine
+  - id: flat-features
+    resource: flat-engine-features.md
+    title: What the flat engine has and lacks
+generated:
+  by: process:flat-engine-lane
+  at: '2026-12-23T00:00:00Z'
+---
+
+# Flat engine: one change per cause, before step 4
+
+Design only; no code is written for any of it. "Measured" was run, "read" comes from the code. Line counts are estimates of
+net source lines until built. Every commit will report its lines, Brotli bytes and speed.
+
+## Causes and changes
+
+| Cause                                                                                                    | Faults                                                                                                                            | The one change                                                                                                          | Net lines                |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| **A.** Clusters follow HarfBuzz's graphemes, which differ from Unicode's                                 | the letter before joiner and emoji that becomes a missing glyph; joined caret stops after tab + mark and in `点` + joiner + emoji | shape with separate characters (cluster level 1); the engine's own graphemes group them                                 | 0                        |
+| **B.** The flag of one position is spread over the whole grapheme                                        | character wrap in Devanagari and Bengali                                                                                          | a grapheme may start a line if a glyph starts there and none that does is flagged. If no glyph starts there, it may not | +5                       |
+| **C.** Glyphs decide where a caret may stand                                                             | lone virama + joiner + `कि`; all of A's caret faults again                                                                        | a caret stop is a grapheme boundary; glyphs give only its x                                                             | -110                     |
+| **D.** Corrected line edges only exist in paragraphs that are wholly left to right                       | lost breaks, lost or doubled letters in mixed and right-to-left text                                                              | an edge is a second source of glyphs for its clusters, placed by the same `place_run`                                   | -25                      |
+| **E.** Two flags mean "a line ends here"                                                                 | last letter outside the box; `"a b"` under character wrap; `maxContentWidth`                                                      | only `CLUSTER_HARD_BREAK`                                                                                               | taken from main by merge |
+| **F.** The shaper compares a broken syllable with the last broken one, by a number that repeats after 15 | missing dotted circles after an edit                                                                                              | compare with the neighbour, in the shaper; delete flat's workaround                                                     | -45                      |
+| **G.** Float and integer fields share numbers                                                            | the layout index taken for the foreground's green                                                                                 | integer fields become 16 to 25                                                                                          | -11                      |
+
+About 185 lines fewer in all, without E.
+
+## Does the cluster setting still earn its place next to C?
+
+Yes, for two reasons, and it costs one changed word.
+
+- **Font choice** works per cluster. The letter and the emoji must be apart, or the letter goes to the emoji's font with it.
+  A caret rule cannot reach that.
+- **The caret's x.** At level 0 a tab and the mark after it share one cluster, whose width C would divide evenly: a stop in the
+  middle of the tab. At level 1 the mark has its own cluster, with its own x.
+
+One part of the claim does not hold: the table of invisible characters should stay. A soft hyphen or word joiner inside an
+`fi` ligature stays in the ligature's cluster at level 1 too (measured, Source Serif). The table gives it no width. Without the
+table the caret inside `fi` would stand at one and two thirds instead of in the middle. So C deletes the stop rules and the
+list of ligature scripts, but not the table: about 110 lines instead of 150.
+
+Level 1 gave the same glyphs as level 0 in the 14 texts tried. Clusters that reordering merges stay merged; C handles those.
+
+## What the owner has to decide in C
+
+A caret would stop once inside conjuncts of Tamil, Kannada, Sinhala and Gurmukhi, because Unicode 17 calls them two graphemes.
+Devanagari, Bengali, Gujarati, Telugu, Malayalam, Odia, Khmer and Myanmar stay one (measured with `Intl.Segmenter`). The x
+inside is an even division, so the caret crosses the drawn shape. It replaces the present rule that a conjunct moves as one
+unit. I recommend it: Backspace and selection then use the same boundaries everywhere, and Unicode decides, not our table.
+
+## D: what differs from today's engine on purpose
+
+- Breaks that today are dropped once a paragraph holds any right-to-left text are kept: `"A V A V"` gives four lines beside an
+  Arabic word too, not two.
+- A letter at a line's edge in mixed or right-to-left text gets its shape for that line, once, in its run's direction.
+- `"a\tb"` set right to left breaks the same with and without a newline after it.
+
+Plain left-to-right text must stay identical. An edge can be cut in two when trailing spaces take the paragraph's direction, so
+the source is chosen per cluster, not per line. Check: each line against HarfBuzz shaping that line alone, and edited equals
+fresh under random edits. Today's engine is no reference for these texts.
+
+Picture: `/Volumes/Depot/Developer/glyph-scratch/show/mixed-text-breaks/a-v-arabic.png`. Its third part is HarfBuzz's
+drawing of the target, not flat's.
+
+## F: when the workaround can go
+
+It guards against both shapers, so both must compare with the neighbour. The vendored HarfRust gets that in `fix/foundations`.
+The VM's oracle already treats HarfBuzz's omission as its one difference, but the spike's older VM copy must be brought up to
+date first. Then edits in a run with a broken syllable no longer reshape the whole run. The existing random circle test is the
+check, on both shapers.
+
+## Order
+
+1. F, G and E arrive with, or right after, the merge of `fix/foundations`.
+2. A and B together: both change how glyphs become clusters.
+3. C, once the owner has decided.
+4. D, before step 4: `measure()` and the width modes read the breaks that D changes.
+
+## Open
+
+- The experiment with A and B (three fault tests and all references) is still building. References may change where character
+  wrap now breaks; each such change will be listed.
+- No timing yet for any of this: it waits for the labs benches.
