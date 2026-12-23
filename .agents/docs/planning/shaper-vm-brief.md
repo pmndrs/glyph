@@ -167,6 +167,11 @@ All of these on one commit:
 - Hostile fonts are refused or handled, hostile programs are rejected with clear errors, and fuzzing finds no panic,
   read out of bounds or endless loop.
 - A bug planted in each instruction is caught.
+- Every harness compares flags directly, varies the text on both sides of a segment, tests lengths around 8, 16, 32 and
+  64, uses cold, warm and reused buffers, and places glyphs at ids near powers of two.
+- Class maps, class kerning and syllable machines are checked completely for each compiled font.
+- Joining and every syllable grammar run on one automaton instruction.
+- Places where HarfRust's limits on work and nesting change its output are matched or listed.
 - The check for names passes, and scripts added after the freeze add no runtime bytes.
 - A table here of features by test, case count and commit.
 

@@ -3,6 +3,7 @@
 Sources gathered on 2026-12-22 for the [shaper VM](../shaper-vm-brief.md). Numbers from other fields choose experiments;
 they are not evidence about text shaping. Tests tagged [LOCAL] ran on one Apple M4.
 
+- [Report](report.md) — the techniques ranked, with evidence, risks and the test that would end each one.
 - [Font engines and font bytecode](font-engines.md) — how shipping shapers and font VMs run, cache and compile large layout tables, and what blocks merging lookups.
 - [Matching many rules at once](parallel-matching.md) — Regex, transducer, packet-classification and SIMD parsing methods judged for short runs of glyph classes.
 - [Bytecode VM design](vm-design.md) — dispatch, pre-decoding, block opcodes, program shrinking and small runtimes, with measured effects.

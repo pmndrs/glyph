@@ -50,6 +50,23 @@ upstream HarfRust. Never multiply gains from separate entries.
 | Skipping a step whose feature no glyph of the run has        | entry 1                                         | postponed |
 | Triggers derived at load instead of shipped                  | entry 1                                         | postponed |
 
+### What ends each one
+
+From the [report](report.md), set before any measurement:
+
+- **Skipping instructions.** The row of possible second glyphs goes if the flags it loses cost more to restore than it
+  saves.
+- **Fusion and superinstructions.** An opcode goes when it saves under 3% on the script it is for, on fonts held out from
+  the count that chose it, or costs more Brotli bytes than that is worth.
+- **One automaton that writes labels.** Part of completeness, not speed. It is redesigned if joining or one syllable
+  grammar needs an instruction only it uses.
+- **Rules as bit sets.** Kept only if it beats a 64-bit summary of the rules by 5% on Gulzar's largest lookup.
+- **Columns for Brotli.** A transform goes when its saving over a page's fonts does not exceed its decoder. Whole files are
+  compared, not sections.
+- **Caches.** Simulated first on logged sessions, and dropped unless hits save more than misses cost at the memory limit.
+- **SIMD.** Each use goes unless it improves whole calls in both V8 and JavaScriptCore.
+- **Merging across lookups.** Stops when fewer than about 10% of the instructions run disappear.
+
 Postponed on 2026-12-22: completeness and correctness come first. See the gate in the [brief](../shaper-vm-brief.md).
 
 ## Entry 1: where the time goes (Phase A)
