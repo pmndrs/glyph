@@ -26,6 +26,7 @@
 
 - [Shaping data contract V0](shaping-data-contract.md) — reduced SFNT and Wasm shaping ABI.
 - [Raster data contract V0](raster-data-contract.md) — raster records, texture resources, and paging.
+- [Color glyph contract](color-glyph-contract.md) — the record a font program returns for a color glyph: layers, gradients, clips, composite modes and images, with cache keys.
 - [glTF extension drafts](extensions/index.md) — core and companion extension schemas.
 - [glTF registration draft](gltf-extension-registration.md) — proposed Khronos prefix/extension submission.
 
