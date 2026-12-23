@@ -981,14 +981,15 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
             let Some(setup) = lists.setup(&script, &mut styles, vertical == 1)? else {
                 continue;
             };
-            // Letters that stretch are not finished either.
+            // Letters that stretch are not finished either. Only these styles ask for them.
             let (default, languages) = &setup.tables[0];
             let mut all = languages.iter().map(|l| l.1).chain([*default]);
             let has = |s: usize| {
                 stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
             };
+            let kind = styles.items[setup.style].kind;
             let stretches =
-                !matches!(styles.items[setup.style].kind, scripts::Kind::Plain) && all.any(has);
+                matches!(kind, scripts::Kind::Arabic | scripts::Kind::Syriac) && all.any(has);
             *place = (!stretches).then(|| setups.add(setup));
         }
         let is_same = scripts
