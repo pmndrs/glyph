@@ -1,7 +1,7 @@
 use read_fonts::{
     FontRef, TableProvider, TopLevelTable,
     collections::IntSet,
-    tables::{cff::Cff, cff2::Cff2, name::NameId},
+    tables::{cff::Cff, cff2::Cff2, colr::Colr, cpal::Cpal, name::NameId},
     types::{GlyphId, Tag},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,8 @@ use crate::{
 const MAX_UNICODE_RANGES: usize = 4_096;
 const MAX_UNICODE: u32 = 0x10_ffff;
 const LEGACY_KERN: Tag = Tag::new(b"kern");
+/// skera numbers the layers of a `COLR` table it writes with 16 bits.
+const MAX_SUBSET_COLOR_LAYERS: u32 = 0x1_0000;
 const SURROGATE_START: u32 = 0xd800;
 const SURROGATE_END: u32 = 0xdfff;
 
@@ -187,7 +189,19 @@ pub fn prepare_font(
             postscript_outlines.map(|(tag, table)| (tag, Cow::Borrowed(table))),
         ),
     };
-    let bytes = with_tables_skera_omits(subset, outlines, legacy_kern)?;
+    let mut tables = Vec::from_iter(outlines);
+    tables.extend(legacy_kern.map(|table| (LEGACY_KERN, Cow::Borrowed(table))));
+    if every_code_point {
+        // The glyph IDs are the source's, so its color tables hold as they are, however many layers they have.
+        let color = [Colr::TAG, Cpal::TAG].into_iter().filter_map(|tag| {
+            let table = font.table_data(tag)?;
+            Some((tag, Cow::Borrowed(table.as_bytes())))
+        });
+        tables.extend(color);
+    } else {
+        reject_color_layers_skera_misnumbers(&parse_font(&subset, 0)?)?;
+    }
+    let bytes = with_tables(subset, tables)?;
     let prepared_font = parse_font(&bytes, 0)?;
     let glyph_count = prepared_font.glyph_names().num_glyphs();
     let report = PreparedFontReportV0 {
@@ -206,23 +220,36 @@ pub fn prepare_font(
     Ok(PreparedFontV0 { bytes, report })
 }
 
-/// `subset` with the outline and legacy `kern` tables skera left out of it.
-fn with_tables_skera_omits(
-    subset: Vec<u8>,
-    outlines: Option<(Tag, Cow<'_, [u8]>)>,
-    legacy_kern: Option<&[u8]>,
-) -> Result<Vec<u8>, BakeError> {
-    if outlines.is_none() && legacy_kern.is_none() {
+/// `subset` with these tables added or put in place of its own.
+fn with_tables(subset: Vec<u8>, tables: Vec<(Tag, Cow<'_, [u8]>)>) -> Result<Vec<u8>, BakeError> {
+    if tables.is_empty() {
         return Ok(subset);
     }
     let mut builder = FontBuilder::new();
-    if let Some((tag, table)) = outlines {
+    for (tag, table) in tables {
         builder.add_raw(tag, table);
     }
-    if let Some(kern) = legacy_kern {
-        builder.add_raw(LEGACY_KERN, kern);
-    }
     Ok(builder.copy_missing_tables(parse_font(&subset, 0)?).build())
+}
+
+/// Past 65,536 layers skera 0.5.1 wraps the number of a glyph's first layer, which gives it another glyph's.
+fn reject_color_layers_skera_misnumbers(subset: &FontRef<'_>) -> Result<(), BakeError> {
+    let layers = subset
+        .colr()
+        .ok()
+        .and_then(|colr| colr.layer_list())
+        .and_then(Result::ok)
+        .map_or(0, |list| list.num_layers());
+    if layers <= MAX_SUBSET_COLOR_LAYERS {
+        return Ok(());
+    }
+    Err(BakeError::new(
+        BakeErrorCode::SubsettingFailed,
+        format!(
+            "the subset keeps {layers} color layers and at most {MAX_SUBSET_COLOR_LAYERS} can be renumbered; \
+             bake every code point or fewer color glyphs"
+        ),
+    ))
 }
 
 /// Subsets a CFF or CFF2 font: its other tables through `subset`, and its outline table (`table`) for the glyphs
@@ -854,5 +881,71 @@ mod tests {
         // .notdef, A, acute and Aacute
         assert_eq!(prepared.report.glyph_count, 4);
         assert_code_points_draw_alike("seac", &original, &font, ranges);
+    }
+
+    /// A font of outlines alone with a `COLR` table of one glyph, whose two layers are the last of `layers`.
+    fn font_with_color_layers(layers: u32) -> Vec<u8> {
+        const SOLID: [u8; 5] = [2, 0, 0, 0x40, 0];
+        let font = parse_font(INTER, 0).expect("Inter");
+        let glyph = font.charmap().map('A').expect("A").to_u32() as u16;
+        let list = 34 + 4 + 6 + 6;
+        let mut colr = Vec::new();
+        for value in [1_u16, 0] {
+            colr.extend(value.to_be_bytes());
+        }
+        colr.extend([0; 10]);
+        for offset in [34_u32, list, 0, 0, 0] {
+            colr.extend(offset.to_be_bytes());
+        }
+        // One glyph, whose paint is a run of layers.
+        colr.extend(1_u32.to_be_bytes());
+        colr.extend(glyph.to_be_bytes());
+        colr.extend(10_u32.to_be_bytes());
+        colr.extend([1, 2]);
+        colr.extend((layers - 2).to_be_bytes());
+        colr.extend(layers.to_be_bytes());
+        for _ in 0..layers {
+            colr.extend((4 + layers * 4).to_be_bytes());
+        }
+        colr.extend(SOLID);
+        // One palette of one color.
+        let mut cpal = Vec::new();
+        for value in [0_u16, 1, 1, 1, 0, 14, 0] {
+            cpal.extend(value.to_be_bytes());
+        }
+        cpal.extend([0, 0, 255, 255]);
+        with_tables(
+            INTER.to_vec(),
+            vec![(Colr::TAG, Cow::Owned(colr)), (Cpal::TAG, Cow::Owned(cpal))],
+        )
+        .expect("color font")
+    }
+
+    #[test]
+    fn a_bake_of_every_code_point_keeps_the_color_tables_of_the_source() {
+        let source = font_with_color_layers(70_000);
+        let prepared = subset(&source, EVERY_CODE_POINT);
+        let table = |bytes: &[u8], tag| {
+            let font = parse_font(bytes, 0).expect("font");
+            font.table_data(tag).expect("table").as_bytes().to_vec()
+        };
+        for tag in [Colr::TAG, Cpal::TAG] {
+            assert!(
+                table(&source, tag) == table(&prepared.bytes, tag),
+                "{tag} changed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_subset_with_more_color_layers_than_skera_numbers_is_refused() {
+        let layer_list = |layers| {
+            reject_color_layers_skera_misnumbers(
+                &parse_font(&font_with_color_layers(layers), 0).expect("font"),
+            )
+        };
+        assert!(layer_list(65_536).is_ok());
+        let error = layer_list(65_537).expect_err("refused");
+        assert_eq!(error.code, BakeErrorCode::SubsettingFailed);
     }
 }
