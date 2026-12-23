@@ -17,7 +17,7 @@ generated:
 
 # Flat engine: one change per cause, before step 4
 
-Design only; no code is written for any of it. "Measured" was run, "read" comes from the code. Line counts are estimates of
+A, B and E are built; the rest is design. "Measured" was run, "read" comes from the code. Line counts are estimates of
 net source lines until built. Every commit will report its lines, Brotli bytes and speed.
 
 ## Causes and changes
@@ -50,16 +50,34 @@ list of ligature scripts, but not the table: about 110 lines instead of 150.
 
 Level 1 gave the same glyphs as level 0 in the 14 texts tried. Clusters that reordering merges stay merged; C handles those.
 
-## A and B: one conversion
+## A and B: one conversion (built)
 
-Decided: a published glyph keeps the start of its grapheme as text position. Shaper units become graphemes once, where shaped
-glyphs enter the layout, as in row 4 of `PLAN.md`. The break flag belongs to the same step, because only there is it known
-whether a glyph starts its grapheme. So one function gives each glyph its grapheme and the flag that counts for it. Today three
-readers fold the flag themselves: `cluster_state/build.rs`, `inline_leaf.rs:433` and `flat.rs`. They will call it or read its
-result. The 138 references that only carry other numbers should then mostly stay equal; each one that does not needs a reason.
+The core shapes every text at cluster level 1. `Lanes::join_graphemes` then turns its clusters into graphemes, once, before
+any reader sees a glyph. A published glyph keeps the start of its grapheme as text position, and every glyph of a grapheme has
+the flags of the glyphs at its start. A grapheme that starts inside a cluster has all flags, so no line ends there and no text
+is joined there. The readers that fold flags (`cluster_state/build.rs`, `inline_leaf.rs`, `flat.rs` and its search for a safe
+cut) needed no change, and it holds for the VM's core too, because it stands after either.
 
-To settle when building: the search for a safe place to cut an edit must see the same flags, so that it only cuts between
-graphemes.
+55 references change, where the first trial had 194:
+
+| References | What changes                                                                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1          | `para-bengali-start` has 161 lines, not 167: breaks before a word that begins with a conjunct are no longer refused   |
+| 1          | `label-emoji-ellipsis`: a bracket before joiner and emoji keeps its font. It is behind the ellipsis, so nothing shows |
+| 7          | flag letters that the font draws across two graphemes: each grapheme owns its glyphs. Same lines and positions        |
+| 2          | Thai: a grapheme that opens with a tone mark published its second character's position, now its start                 |
+| 11         | Devanagari and Bengali positions move by at most 0.00025 px: the edge is safe and is not shaped again                 |
+| 33         | flags inside Devanagari and Bengali graphemes; nothing drawn moves                                                    |
+
+All 161 Bengali lines have HarfBuzz 15.2.0's glyphs and positions when it shapes each line alone; none is too wide, and none
+had room for the next word. Of the old 167 lines, 26 had room.
+
+Checked: 605 references equal after recording the 55; 940 random edit runs with one difference, the known Hangul one below;
+348 Rust tests; 1,471 Node tests, on the build before the conversion was last shortened. Fault tests: letter before joiner and
+emoji 4 of 4, caret 8 of 9 (the rest is C), character wrap 2 of 3 (the rest is D).
+
+Cost: no net source lines, and 19 lines of tests. Brotli: 182 bytes more for both engines together, 282 for flat alone. Edit speed with the Labs benches, 16 comparisons: all
+inconclusive, because the machine was busy. To repeat on a quiet one.
 
 ## What the owner has to decide in C
 
@@ -120,26 +138,17 @@ check, on both shapers.
 
 ## Order
 
-1. F, G and E arrive with, or right after, the merge of `fix/foundations`.
-2. A and B together: both change how glyphs become clusters.
+1. Done: E, by the merge of `fix/foundations`; A and B together.
+2. F and G.
 3. C, once the owner has decided.
 4. D, before step 4: `measure()` and the width modes read the breaks that D changes.
 
 ## Open
 
-- The VM at cluster level 1, reported by the checks agent (core `ca8637255`, 5,690 faces listed, 19 refused): 0 wrong of 6.6 million
-  joins, 0 wrong of about 300,000 splices. Of 1.49 million breaks called safe, 25 in 13 faces are wrong, and HarfBuzz is wrong in
-  the same way; those that could be repeated also fail at level 0. Not covered: other axis positions, joins and splices of
-  default programs, and the breaks of GeistMonoHighlight.
-- The trial of A and B has run, without the shaper fix of F. Letter before joiner and emoji: 4 of 4. Caret: 8 of 9, the rest is
-  C. Character wrap: 2 of 3, the rest is D (`कहिन्दीक`: HarfBuzz calls the place before `हि` unsafe). Two of 940 random edit runs
-  differ from a fresh layout; one by a dotted circle, the other probably too. Repeat with F.
-- Of its 194 changed references, 138 only carry other text positions, flags or ids; 34 change break safety inside the engine; 11
-  move positions by at most 0.00025 px; 3 only change the old engine's storage. Eight change what a reader or a caller sees: six
-  with flags in a row (each flag is its own cluster), one missing glyph that becomes a letter, one Bengali paragraph with 161
-  lines instead of 167. List: `/Volumes/Depot/Developer/glyph-scratch/flat/ab/level1-references.md`.
-- The Bengali paragraph is set right to left at 188 px. Checked with `hb-shape` 15.2.0, each line shaped alone: all 161 lines of
-  the trial have HarfBuzz's glyphs and positions (within 0.02 px), none is too wide, and none had room for the next word. Of
-  the old 167 lines, 26 had room: a break before a word that begins with a conjunct was refused, because the flag inside the
-  conjunct counted.
-- No timing yet for any of this: it waits for the labs benches.
+- The VM at cluster level 1, final report of the checks agent (core `ca8637255`): 0 wrong of 6.6 million joins and 0 of 6.5
+  million for default programs, 0 of 1.7 million along the axes, 0 wrong splices for complete programs. Of the breaks called
+  safe, 25 in 13 faces are wrong, and HarfBuzz is wrong in the same way. Not covered: joins and splices of default programs
+  along the axes.
+- Today's engine groups the glyphs of an edited Hangul text differently from a fresh one (`label-hangul-128-start`, seed 2,
+  step 38). Flat showed no difference with that text and that insertion at every place, in both directions, with and without
+  wrapping. Justified text was not tried, because flat has none yet.

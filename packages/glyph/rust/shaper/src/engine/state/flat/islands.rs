@@ -237,7 +237,7 @@ impl Islands {
                     language: lanes.styles.arena.resolved_language(run.style),
                     features: lanes.styles.arena.resolved_features(run.style),
                     direction: 0,
-                    cluster_level: 0,
+                    graphemes: lanes.bounds,
                     flags: 0x40,
                 },
                 ShapeRangeRef {

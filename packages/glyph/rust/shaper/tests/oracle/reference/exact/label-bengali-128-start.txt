@@ -8,40 +8,36 @@ stage unicode value 6 89c0f853ca9ca3af
 stage bidi value 8 feb4dce2d1e251eb
 stage style value 26 980e068f0ed89a5c
 stage shaping_run value 5 9a0d0601671f2668
-stage shape value 14 46075439534af6f1
-stage cluster value 29 9ac1915f1ec54790
+stage shape value 14 2c376bdac5a94403
+stage cluster value 29 81f57803baedf240
 stage cluster identity 4 345bd842a7dc3f0c
 stage cluster repr 11 ec78440eee3209d1
-stage cluster cache 3 9b4268e1f56690b7
 stage run_local repr 16 438d638eb9b11319
 stage flow value 35 43f2d5669da98bf6
 stage positioned identity 3 1c390fad872dc2d6
-stage positioned value 13 94ab1be5fefa5d17
+stage positioned value 13 9172a5c6a1d076fe
 stage positioned repr 17 750d5e9490e89948
-stage public value 13 4df11c19b7271e44
+stage public value 13 f7358a337816f338
 stage public identity 1 1944ca18b2ecabf9
 stage view identity 4 c925ec21bbc66862
-stage view value 40 cb2612092a1cc2a2
-stage wire wire 1 c59fdf4bb985c37e
-stage gather identity 7 1aaa336bd8974856
+stage view value 40 702006b99f316f5d
+stage wire wire 1 b4746b9e6861b9e1
+stage gather identity 7 ea5664bde9bf5f92
 stage gather value 36 abbc1be36a4eed62
 stage gpu identity 2 e26d9016a9c218ce
 stage gpu value 3 97110c5200f717df
 step 01 insert Foreign (6 units) at 7 + width 267 + add span 14..65
-class value 230 76b5b4fe54efe246
-class identity 22 686494f60136d09c
-class repr 44 a7585f492bb77903
-class cache 3 bdf7fca7cfcce68b
-class wire 1 8a4e8d61f8bbcb6d
+class value 230 fb85ab9329645a95
+class identity 22 928d738964c15398
+class repr 44 e6e593d1bfbcde7a
+class wire 1 c795b70531c4a2c0
 step 02 width 266
-class value 230 0661de66e3c67278
-class identity 22 686494f60136d09c
-class repr 44 a7585f492bb77903
-class cache 3 bdf7fca7cfcce68b
-class wire 1 441c718dc4b1d55f
+class value 230 b156c493cf802277
+class identity 22 928d738964c15398
+class repr 44 e6e593d1bfbcde7a
+class wire 1 ea61352a7e4fc3df
 step 03 width 0
-class value 230 e76d9167ec15946a
-class identity 22 eb9bd834453dacc2
-class repr 44 98e00408638a9b77
-class cache 3 bdf7fca7cfcce68b
-class wire 1 60c0eb581b213bb5
+class value 230 c559f4cd53752d9e
+class identity 22 e449293ba5f6d386
+class repr 44 19aa280e583af550
+class wire 1 a31f324fbe927993

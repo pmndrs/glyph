@@ -8,28 +8,28 @@ stage unicode value 6 0c040a58bb3b0e07
 stage bidi value 8 3e79f7a08192c587
 stage style value 26 fe2ec0e1598b02cd
 stage shaping_run value 5 97abfa7f0fced5a8
-stage inline value 81 80a71a7046bc3030
+stage inline value 81 02a4914d58e75892
 stage inline identity 5 27705160752c3774
 stage inline repr 21 fe91a0e764c4212e
-stage public value 13 83a0ae18edac47e7
+stage public value 13 40954458b5b71f6e
 stage public identity 1 9516520da7dd0005
 stage view identity 4 9ff97a10525f924e
-stage view value 40 991149068964e4bc
-stage wire wire 1 b8c0396cd2ce51b9
-stage gather identity 7 12db54ef30649b75
+stage view value 40 1c494895c5b33692
+stage wire wire 1 9cb36ce329231a11
+stage gather identity 7 7304a5132860a124
 stage gather value 36 271f8351caf52fd9
 stage gpu identity 2 c4e6c8eb2e1163ad
 stage gpu value 3 07f03d0c41bd09d3
 step 01 insert Word (8 units) at 10
-class value 220 4648c44c0d179cbd
-class identity 20 f139dadd6d85ceb5
+class value 220 8388c828e2ba381e
+class identity 20 907c3c1b4c306a04
 class repr 21 e5a5e0e8c66224b2
-class wire 1 5a98347ae1bdb992
+class wire 1 7cff9a5f196048b6
 step 02 delete 6 at 9
-class value 220 611d4bf9c44a3e0a
-class identity 20 b4c408c0a3c26b41
+class value 220 156c2a9d48e174ff
+class identity 20 e73c5e9ca0af19dc
 class repr 21 813eb4a350dfcfaa
-class wire 1 b856aa8008825359
+class wire 1 5485762f9a4f2880
 step 03 width 260.01563 + insert Bidi (1 units) at 0 + replace 6 at 3
 class value 230 ab2b3c2661bba31b
 class identity 22 e0b4181eaaed5aa8

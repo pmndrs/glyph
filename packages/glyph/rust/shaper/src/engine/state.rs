@@ -1210,13 +1210,7 @@ mod tests {
             beyond_pairs: Vec::new(),
         };
         let mut records = Vec::new();
-        collect_cluster_records(
-            &shape,
-            &[0, 1, 2, 3, 4, 5, 6],
-            &mut records,
-            &mut Vec::new(),
-        )
-        .unwrap();
+        collect_cluster_records(&shape, &mut records, &mut Vec::new()).unwrap();
         assert_eq!(
             records,
             vec![

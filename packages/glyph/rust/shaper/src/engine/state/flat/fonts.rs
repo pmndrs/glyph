@@ -239,18 +239,13 @@ impl FlatParagraph {
     }
 
     /// Where each grapheme that glyphs of the probe draw starts, and whether one of them is
-    /// missing. A cluster of the shaper can end inside a grapheme and a grapheme be hidden in one,
-    /// so the starts are the ones both have.
+    /// missing.
     fn lacking(&self, glyphs: Range<usize>) -> Flat<Vec<(u32, bool)>> {
         let mut graphemes: Vec<(u32, bool)> = Vec::new();
         for glyph in glyphs {
             let (text, lacks) = (self.probe.clusters[glyph], self.probe.glyph_ids[glyph] == 0);
             match graphemes.last_mut() {
-                Some((start, lacked))
-                    if *start == text || self.bounds.binary_search(&text).is_err() =>
-                {
-                    *lacked |= lacks;
-                }
+                Some((start, lacked)) if *start == text => *lacked |= lacks,
                 _ => {
                     grow(&mut graphemes, 1)?;
                     graphemes.push((text, lacks));
@@ -302,7 +297,7 @@ impl FlatParagraph {
                     language: None,
                     features: &[],
                     direction: 0,
-                    cluster_level: 0,
+                    graphemes: &[0],
                     flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {

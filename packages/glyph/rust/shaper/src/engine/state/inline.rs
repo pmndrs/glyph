@@ -127,7 +127,7 @@ impl ParagraphState {
                         language: styles.resolved_language(run.style),
                         features: styles.resolved_features(run.style),
                         direction: run.direction,
-                        cluster_level: 0,
+                        graphemes: self.unicode.active().grapheme_boundaries(),
                         flags: 0x40,
                     },
                     |shaped| {

@@ -8,40 +8,36 @@ stage unicode value 6 935c94c5fbdc8517
 stage bidi value 8 a58d5070b1e33e4e
 stage style value 26 6b45db34dbd6745f
 stage shaping_run value 5 08a8a3e8df664d6c
-stage shape value 14 7cc3f59088a6d24b
-stage cluster value 29 19bffe04f124555c
+stage shape value 14 8c6977062f40a822
+stage cluster value 29 29b075319a4eefe1
 stage cluster identity 4 eb8447ff342e8d77
 stage cluster repr 11 54f8432b7b09b7fa
-stage cluster cache 5 6bd744e2201563a4
 stage run_local repr 16 045dae3bee0514d4
 stage flow value 35 2c1c126a6e671ccc
 stage positioned identity 3 2f4fc37d60bdeb57
-stage positioned value 13 6eb20d2ad1f709ef
+stage positioned value 13 525043b40a903325
 stage positioned repr 17 831d442f1d25e9fd
-stage public value 13 8c46a892d113a896
+stage public value 13 5ef9b20c1fc688de
 stage public identity 1 29bc33c41f3dc9e8
 stage view identity 4 617ca4345428e3be
-stage view value 40 387aaf35fac743de
-stage wire wire 1 05584e553fe47096
-stage gather identity 7 f2ccc8f593b682f5
+stage view value 40 3c8e48c5abe14e61
+stage wire wire 1 02b293946c9dfe42
+stage gather identity 7 5d7b31b8f8c78e8d
 stage gather value 36 1bfd4add98a56220
 stage gpu identity 2 f0bb422d6993a91c
 stage gpu value 3 e434d85ff1f6cefc
 step 01 replace 6 at 42 + align 2
-class value 230 41e6bb779af5237b
-class identity 22 e6f7c6e1824ef06c
+class value 230 9b6f7eaa82e476ef
+class identity 22 c3f86a768789acac
 class repr 44 61af70b2143dc85c
-class cache 5 7085386139013015
-class wire 1 cc3ac5a41dda0ba9
+class wire 1 a84dfc3fd9ebaf6d
 step 02 replace 5 at 194
-class value 230 f6fb448aa5744d60
-class identity 22 c5cc1a5a4bd8c7ba
+class value 230 3edcad7dca46beb1
+class identity 22 9186158ee5903070
 class repr 44 9283fec2d576ef7a
-class cache 5 e137ad65ab7ff51e
-class wire 1 e73255e22f22f94c
+class wire 1 95cfeea041c9569a
 step 03 insert Word (5 units) at 121
-class value 230 55303fa50cf115f5
-class identity 22 6ef3ad2add3ae69f
+class value 230 b966a30cf9fb019a
+class identity 22 1b4f9ebd67d637b4
 class repr 44 87adff9bd358e477
-class cache 3 af08abab55691dae
-class wire 1 03593e09e1bbfee1
+class wire 1 fc9aa3cad68c6353

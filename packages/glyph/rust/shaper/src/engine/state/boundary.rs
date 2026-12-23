@@ -78,7 +78,7 @@ pub(super) fn prepare_boundary_candidate(
                     language: styles.resolved_language(run.style),
                     features: styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &clusters.starts,
                     flags: 0x40,
                 },
                 ShapeRangeRef {
@@ -148,7 +148,7 @@ pub(super) fn prepare_boundary_candidate(
                     language: styles.resolved_language(run.style),
                     features: &[],
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &[0],
                     flags: 0x40,
                 },
                 |shaped| {
@@ -281,8 +281,7 @@ pub(super) fn previous_edge_ids(
     sort::sort_pairs(ids);
 }
 
-/// Gives the glyphs `output` holds without an id their ids. The shaper can start a cluster inside a grapheme, so this
-/// also moves each glyph to the start of the layout cluster that owns it: readers never see the shaper's unit.
+/// Gives the glyphs `output` holds without an id their ids.
 pub(super) fn append_boundary_source_ids(
     output: &mut BoundaryShapeArena,
     (clusters, previous): (&ClusterArena, &[EdgeId]),
@@ -290,9 +289,8 @@ pub(super) fn append_boundary_source_ids(
 ) -> Result<(), EngineError> {
     let mut previous_cluster = None;
     let mut ordinal = 0u32;
-    for text_unit in &mut output.shape.clusters[output.stable_ids.len()..] {
+    for text_unit in &output.shape.clusters[output.stable_ids.len()..] {
         let cluster = clusters.index_at[*text_unit as usize] as usize;
-        *text_unit = clusters.starts[cluster];
         if previous_cluster == Some(cluster) {
             ordinal += 1;
         } else {

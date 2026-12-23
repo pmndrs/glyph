@@ -8,42 +8,36 @@ stage unicode value 6 41d3b4e2201fe526
 stage bidi value 8 866f07831ebcc3e7
 stage style value 26 1362210123e45163
 stage shaping_run value 5 1ba0251cf747da1e
-stage shape value 14 b8c175970399ef53
-stage cluster value 29 372385992da09c06
+stage shape value 14 8db21c3888085491
+stage cluster value 29 c4866ba2af0595ed
 stage cluster identity 4 0bb629a229e99118
 stage cluster repr 11 84497a89fb34c277
-stage cluster cache 5 fc8091385e143802
 stage run_local repr 16 4e007180f12fea3e
-stage flow value 35 75a386ada4a42805
-stage boundary value 28 5c64f5f550a4e670
-stage boundary identity 1 05b1371a5024a2e1
-stage positioned identity 4 7dc80b846f675564
-stage positioned value 20 a4d28bd5ca7bd810
-stage positioned repr 37 4e49e91cdc7d75fc
-stage public value 13 c66cfa09436bf8ad
+stage flow value 35 16983a8eba7366d4
+stage positioned identity 3 f2a59be8ca367a2a
+stage positioned value 13 f06db0550f0b7f66
+stage positioned repr 17 bd9d3e71aa514b06
+stage public value 13 8d9cacd1e0a0eb37
 stage public identity 1 4d2c5cbe95295b62
 stage view identity 4 b2f840ff80b722a6
-stage view value 40 36980e27da795929
-stage wire wire 1 357c5624253513c6
-stage gather identity 7 33ff331e3be91bfe
-stage gather value 36 adb07ae25a53d111
-stage gpu identity 2 c7b7eb5425ac5784
-stage gpu value 3 a9596ea758978d6e
+stage view value 40 f5226b51642be247
+stage wire wire 1 046cf449983c01b8
+stage gather identity 7 09dbb8a4e825cbfd
+stage gather value 36 64dfc47092ec1e96
+stage gpu identity 2 d15752f681f0bdb8
+stage gpu value 3 7052fe4ce83f8cba
 step 01 direction 2
-class value 265 a8dcbfebb26fa51c
-class identity 24 97caae529beac2c5
-class repr 64 260b93d93a7b6be7
-class cache 5 fc8091385e143802
-class wire 1 f180f377f50a9efd
+class value 230 b071864c2a450acb
+class identity 22 c18c5ceeec8ad6f9
+class repr 44 f8ffa257b6ced912
+class wire 1 4c8880df2374ca78
 step 02 
-class value 245 cc68897c197574d9
-class identity 22 70982bede7ea081c
-class repr 64 260b93d93a7b6be7
-class cache 5 fc8091385e143802
+class value 210 c47919e33b9afa4f
+class identity 20 2b0c016f19439ab0
+class repr 44 f8ffa257b6ced912
 class wire 1 fbb592b5158a9110
 step 03 insert Word (6 units) at 126
-class value 230 fb87ed28ad36039d
-class identity 22 2051c8fbaa422c1d
+class value 230 5e7e065a2944e61a
+class identity 22 d639f1a9d77b3541
 class repr 44 2ed64ae940b7c2cf
-class cache 3 1031f2c4b445e150
-class wire 1 18b7a511e25264f9
+class wire 1 ad348c28f6b6a290

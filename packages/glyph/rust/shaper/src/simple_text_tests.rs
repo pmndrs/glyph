@@ -127,7 +127,7 @@ fn shape(
                 language: None,
                 features: plan.features,
                 direction: plan.direction,
-                cluster_level: 0,
+                graphemes: &(0..end).collect::<Vec<u32>>(),
                 flags,
             },
             ShapeRangeRef {

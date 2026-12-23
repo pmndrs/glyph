@@ -51,8 +51,6 @@ pub(crate) struct Window<'a> {
     pub around: [&'a [u16]; 2],
     /// Starts text 1, ends text 2, report unsafe to concatenate 0x40, and beyond pairs 0x100.
     pub flags: u32,
-    /// Monotone graphemes 0, monotone characters 1, characters 2, graphemes 3.
-    pub level: u8,
 }
 
 /// One entry per glyph in each lane, in font units.
@@ -96,6 +94,32 @@ impl Lanes {
             self.y_offsets.push(position.y_offset);
         }
         Ok(())
+    }
+
+    /// Turns the core's clusters, the finest it has, into the graphemes that start at `starts`.
+    /// A grapheme has the flags of the glyphs at its start: no line ends inside it and no text is
+    /// joined there. One that starts inside a cluster has all three.
+    pub(crate) fn join_graphemes(&mut self, starts: &[u32]) {
+        // Clusters rise or fall steadily, so one walk from the first finds every grapheme.
+        let first = self.clusters.first().copied().unwrap_or(0);
+        let mut at = starts.partition_point(|start| *start <= first) - 1;
+        let mut from = 0;
+        while let Some(&cluster) = self.clusters.get(from) {
+            while starts.get(at + 1).is_some_and(|next| *next <= cluster) {
+                at += 1;
+            }
+            while starts[at] > cluster {
+                at -= 1;
+            }
+            let own = starts[at]..starts.get(at + 1).copied().unwrap_or(u32::MAX);
+            let glyphs = self.clusters[from..].iter();
+            let to = from + glyphs.take_while(|cluster| own.contains(cluster)).count();
+            let leading = (from..to).filter(|glyph| self.clusters[*glyph] == own.start);
+            let flags = leading.map(|glyph| self.flags[glyph]).reduce(|a, b| a | b);
+            self.clusters[from..to].fill(own.start);
+            self.flags[from..to].fill(flags.unwrap_or(7));
+            from = to;
+        }
     }
 
     fn reserve(&mut self, count: usize) -> Option<()> {
@@ -375,13 +399,7 @@ impl Core {
         if let Some(language) = language {
             buffer.set_language(language);
         }
-        buffer.set_cluster_level(match window.level {
-            0 => BufferClusterLevel::MonotoneGraphemes,
-            1 => BufferClusterLevel::MonotoneCharacters,
-            2 => BufferClusterLevel::Characters,
-            3 => BufferClusterLevel::Graphemes,
-            _ => return Err(STATUS_INVALID_REQUEST),
-        });
+        buffer.set_cluster_level(BufferClusterLevel::MonotoneCharacters);
         buffer.set_flags(BufferFlags::from_bits(window.flags).ok_or(STATUS_INVALID_REQUEST)?);
         Ok(())
     }

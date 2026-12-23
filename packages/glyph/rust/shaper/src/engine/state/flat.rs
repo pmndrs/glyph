@@ -1464,7 +1464,7 @@ impl FlatParagraph {
                     language: self.styles.arena.resolved_language(run.style),
                     features: self.styles.arena.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &self.bounds,
                     flags: SHAPE_FLAGS,
                 },
                 ShapeRangeRef {

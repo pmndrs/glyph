@@ -8,48 +8,48 @@ stage unicode value 6 4425a3afb2600685
 stage bidi value 8 e711e7008cd49588
 stage style value 26 72298a91f29928c9
 stage shaping_run value 5 eaeb5ad9ed3702a7
-stage shape value 14 0cfc889c3deb76eb
-stage cluster value 29 5d183a0f6deed1b5
+stage shape value 14 1e8af595bbb0f88d
+stage cluster value 29 197465f2e723f81f
 stage cluster identity 4 dd4a4e604e8c4609
 stage cluster repr 8 95eac997fdd0738e
 stage run_local repr 16 743b7d4a8bbf5908
 stage flow value 36 b9c143d259cd67a8
-stage boundary value 28 559f306b73f12179
+stage boundary value 28 4c7475121f7f6864
 stage boundary identity 1 b04c35dab28453f8
 stage positioned identity 4 ad876535757e4e3a
-stage positioned value 20 ccb4d648f88b35c9
+stage positioned value 20 6f15c92c815bffb5
 stage positioned repr 37 4e687f378c7bde2f
-stage public value 13 abcac7d0f142e66d
+stage public value 13 c60132ecebde8f13
 stage public identity 1 ee9c0d18fa86420a
 stage view identity 4 fc194e4c6e16b8b4
-stage view value 40 e70435ce1128b642
-stage wire wire 1 b346c3425a7b05d0
+stage view value 40 c2c1c7434bee3c65
+stage wire wire 1 bc3bcd3a0739ff36
 stage gather identity 7 38ad9a2b1c2fd221
 stage gather value 36 c3f9f810cbc46887
 stage gpu identity 2 e7862a7a5885f78d
 stage gpu value 3 9390be1f3666383c
 step 01 quote to Hebrew letter
-class value 266 609c9f327804469b
+class value 266 7acccba245d7add9
 class identity 24 98c41d62dd1b4b6c
 class repr 61 5e7e880485e95fc9
-class wire 1 95c6a79ccfe7d6c9
+class wire 1 e40c525739d112bf
 step 02 restore
-class value 266 1d74d502d8300f1a
+class value 266 1047934ceff8a031
 class identity 24 2954a8226b9c9fd0
 class repr 61 703ac42720c84108
-class wire 1 1e7609279808b2cf
+class wire 1 c40f933be23c6854
 step 03 insert Word (4 units) at 3 + width 0 + metrics size 16 spacing 0 line 1.2 word 3
-class value 230 7f0c0bbccd50f2c2
-class identity 22 ec67009c0f6c05d7
+class value 230 6e2a79dfdfc17dd4
+class identity 22 58534f2f8c23f53c
 class repr 41 0fe83fd547a00759
-class wire 1 37cf293e1d75d289
+class wire 1 1888d581ed093106
 step 04 delete 1 at 3
-class value 230 4c543368d9419833
-class identity 22 d171c382aa3c35b8
+class value 230 dee6d92b659dbb1c
+class identity 22 de154aacce4352f8
 class repr 41 5bcf6cf377ed4d7d
-class wire 1 e677421220a6b034
+class wire 1 98797ed46c9e17c5
 step 05 
-class value 210 6a9c75f75fda51b6
-class identity 20 e4096bd735423382
+class value 210 567a369841b81678
+class identity 20 25fad19936b4a83a
 class repr 41 5bcf6cf377ed4d7d
 class wire 1 7c302c2aabd1c4ac

@@ -8,48 +8,41 @@ stage unicode value 6 71e9dfac3e65a028
 stage bidi value 8 7e185cc7108a74fb
 stage style value 26 af3f2831733d4362
 stage shaping_run value 5 bccea5dd1ce58446
-stage shape value 14 2f06890334759cee
-stage cluster value 29 49306224fa6d953f
+stage shape value 14 b7ccb56ecae3fc9a
+stage cluster value 29 5a28a8692123ee91
 stage cluster identity 4 2272f40824ccde50
 stage cluster repr 11 1d94829fbc422962
-stage cluster cache 5 c0fa8a36dc76759f
 stage run_local repr 16 15b36cd784386b4a
-stage flow value 35 d9e96c9dd3d0903b
-stage boundary value 28 3d1ccddce3cb50f8
-stage boundary identity 1 793cae7493c2252a
-stage positioned identity 4 884240b1cdcdc365
-stage positioned value 20 d0430b588cb8f5ad
-stage positioned repr 37 bf6356a193d05d83
-stage public value 13 638b00d7495a4a87
+stage flow value 35 99b8025ee1e24628
+stage positioned identity 3 af00695ea8f5f181
+stage positioned value 13 50b3a432059bceee
+stage positioned repr 17 0dff27cec8cbd332
+stage public value 13 914c127d16e5d7db
 stage public identity 1 299a42d1507d65dc
 stage view identity 4 992e13601140e1ed
-stage view value 40 af04eddbe8ba4697
-stage wire wire 1 328f0fbac178fe60
-stage gather identity 7 ef86cef4a826b5b4
-stage gather value 36 78a793c6cecaca31
-stage gpu identity 2 0151aa6f1750e389
-stage gpu value 3 fc11b585c8196ffe
+stage view value 40 309031e3041ce505
+stage wire wire 1 49260ead4a36bcf9
+stage gather identity 7 ab40e178084b7303
+stage gather value 36 a2b75e9c2af7418d
+stage gpu identity 2 1fd7923f940b219e
+stage gpu value 3 c95d1dab5172e728
 step 01 width 417
-class value 265 839b43038988250f
-class identity 24 9e18fc7ccc7cbe1a
-class repr 64 69723db717d578df
-class cache 5 c08ec03d14cadb39
-class wire 1 a53bc41862cd3f85
+class value 230 e755e87314ac7b68
+class identity 22 43bea071f3c125d1
+class repr 44 537965ebf7cf3700
+class wire 1 3e30fba1bf7ecca3
 step 02 width 418
-class value 265 edc39e1035ab3980
-class identity 24 b1e9c02a0dc41742
-class repr 64 ae00f5cf14e11241
-class cache 5 b9b6a471754246ba
-class wire 1 b3c66ee5373e82f3
+class value 230 8aba9edfb9734bb1
+class identity 22 80f1c809df04d352
+class repr 44 91254dd69c601960
+class wire 1 00243e22a6b15315
 step 03 width 233.5
-class value 265 c8322e347c43ea41
-class identity 24 ddb9f53dfe952ed4
-class repr 64 2a9bff57a72ddd94
-class cache 5 cb3d2f94bc14d0bd
-class wire 1 8157338c54d10c08
+class value 230 7373b406c4cbae3e
+class identity 22 148b1c9583a51436
+class repr 44 c9b268697dad4cfa
+class wire 1 c8ef141181f717f2
 step 04 width 600
-class value 265 d0b15a3644514d63
-class identity 24 739b28198d4f20f1
-class repr 64 312e8c1bf1c03a64
-class cache 5 cb3d2f94bc14d0bd
-class wire 1 3ad62366fc124186
+class value 230 b6ecfcee0cb258ad
+class identity 22 ba1ef42f3243a06a
+class repr 44 59d3bc663c3317f0
+class wire 1 62ab3597ae2cc511

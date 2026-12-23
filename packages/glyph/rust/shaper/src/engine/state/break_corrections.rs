@@ -70,7 +70,7 @@ impl ShapedBreakCorrections<'_, '_> {
                     language: self.styles.resolved_language(run.style),
                     features: self.styles.resolved_features(run.style),
                     direction: run.direction,
-                    cluster_level: 0,
+                    graphemes: &c.starts,
                     flags: 0x40,
                 },
                 ShapeRangeRef {
