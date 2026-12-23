@@ -360,3 +360,12 @@ should time such a loop too and compare only samples of one speed.
 | 1 text                     | 20.5 / 20.3              | 46.6 / 47.0                     | 3.5 / 3.8                     |
 | 200 labels, 1,690 glyphs   | 35.6 / 34.5              | 55.4 / 54.4                     | 3.6 / 3.6                     |
 | 1,000 labels, 8,890 glyphs | 97.5 / 97.5              | 71.5 / 72.5                     | 3.6 / 3.7                     |
+
+- 2026-12-23, **Bombadil** (`benchmark:bombadil`, merged from `spike/bombadil`): the short mode passes for Three on WebGPU
+  and WebGL2, TypeGPU and PixiJS 3D, with engine crashes among its actions. The four faults fixed above left the list of
+  known faults; `clipped-text-vanishes` and `invisible-caret` are the engine's and stay on it. The first run reported
+  three leaks that were none: a resize had freed the renderer's own target before the count, and the geometry atlas
+  of PixiJS 3D had opened a page that it keeps. Both are out of the count now; over 82 releases nothing grew.
+- 2026-12-23, **Kimun 0.46.1** on the files of `packages/glyph/src` that changed since the branch point, before and after:
+  74.3 (C+) and 76.0 (C+); cognitive complexity 56.6 and 60.4, Halstead effort 57.6 and 59.2, file size 72.9 and 74.4. The
+  worst are `three/text.ts` (36.7), `create-engine.ts` (46.0) and `draw-realizer.ts` (53.6), which steps 5 to 7 change.
