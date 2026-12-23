@@ -84,6 +84,8 @@ try {
     const report = await bakeFont({
       input: fixture.input,
       output: bakedOutput,
+      // The benches read these payloads as stored.
+      compression: 'none',
       font: { fontFaceIndex: 0 },
       ...('layoutFeatures' in fixture ? { layoutFeatures: fixture.layoutFeatures } : {}),
       rasters: [

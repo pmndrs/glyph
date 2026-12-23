@@ -19,6 +19,8 @@ try {
   await bakeFont({
     input: resolve('fixtures/fonts/noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf'),
     output: generated,
+    // The benches read these payloads as stored.
+    compression: 'none',
     font: { fontFaceIndex: 0 },
     rasters: [
       {
