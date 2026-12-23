@@ -291,65 +291,71 @@ for (const spec of formats) {
     await assert.rejects(decode(oversized), /memory limit/);
   });
 
-  if (kind !== 'slug') {
-    test(`aborting while a compressed ${kind} page is read stops before the next page`, async (t) => {
-      const packaging = { artifact: 'external' };
-      const source = new Uint8Array(await readFile(fontPath));
-      const font = {
-        sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
-        shapingFingerprint: '0e83f1eecef0d421fa6c592495eb46f5',
-        glyphCount: GLYPHS,
-      };
-      const plan = await resolveRasterBakePlan({ baker: spec.baker, packaging, options: spec.options });
-      const [compressedPlan] = compressRasterPlans([plan], 'deflate');
-      const baked = await compressedPlan.baker.bake({
-        font: { ...font, source, fontFaceIndex: 0 },
-        packaging,
-        descriptor: plan.descriptor,
-        rasterKey: plan.rasterKey,
-      });
-      // A second page after the first, holding bytes that are not a stream.
-      const { document, views } = glb(baked.artifacts[0].bytes);
-      const extension = document.extensions[spec.extension];
+  test(`aborting while a compressed ${kind} page is read stops before the next payload`, async (t) => {
+    const packaging = { artifact: 'external' };
+    const source = new Uint8Array(await readFile(fontPath));
+    const font = {
+      sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
+      shapingFingerprint: '0e83f1eecef0d421fa6c592495eb46f5',
+      glyphCount: GLYPHS,
+    };
+    const plan = await resolveRasterBakePlan({ baker: spec.baker, packaging, options: spec.options });
+    const [compressedPlan] = compressRasterPlans([plan], 'deflate');
+    const baked = await compressedPlan.baker.bake({
+      font: { ...font, source, fontFaceIndex: 0 },
+      packaging,
+      descriptor: plan.descriptor,
+      rasterKey: plan.rasterKey,
+    });
+    // The payload after the first page's texture is not a stream: a second page, or Slug's band headers.
+    const { document, views } = glb(baked.artifacts[0].bytes);
+    const extension = document.extensions[spec.extension];
+    const damaged = views.push(new Uint8Array(4)) - 1;
+    if (kind === 'slug') {
+      extension.pages[0].headerResource.source.bufferView = damaged;
+    } else {
       const pages = kind === 'msdf' ? extension.pages : extension.strikes[0].pages;
       const later = structuredClone(pages[0]);
-      later.variants[0].source.bufferView = views.push(new Uint8Array(4)) - 1;
+      later.variants[0].source.bufferView = damaged;
       pages.push(later);
+    }
 
-      // MSDF inflates its records, then its pages; Bitmap the first strike's records, then its pages.
-      const controller = new AbortController();
-      const Original = globalThis.DecompressionStream;
-      t.after(() => (globalThis.DecompressionStream = Original));
-      let streams = 0;
-      globalThis.DecompressionStream = class extends Original {
-        constructor(format) {
-          super(format);
-          streams += 1;
-          if (streams === 2) controller.abort();
-        }
-      };
-      await assert.rejects(
-        spec.format.decode(
-          { handle: 7, ...font },
-          {
-            font: 7,
-            handle: 11,
-            kind,
-            extension: spec.extension,
-            version: 0,
-            rasterKey: plan.rasterKey,
-            extensionData: extension,
-            view: (index) => views[index],
-            resource: async (resource) => views[resource.bufferView],
-            dispose() {},
+    // Every format inflates its records first, then its first page's texture.
+    const controller = new AbortController();
+    const Original = globalThis.DecompressionStream;
+    t.after(() => (globalThis.DecompressionStream = Original));
+    let streams = 0;
+    globalThis.DecompressionStream = class extends Original {
+      constructor(format) {
+        super(format);
+        streams += 1;
+        if (streams === 2) controller.abort();
+      }
+    };
+    await assert.rejects(
+      spec.format.decode(
+        { handle: 7, ...font },
+        {
+          font: 7,
+          handle: 11,
+          kind,
+          extension: spec.extension,
+          version: 0,
+          rasterKey: plan.rasterKey,
+          extensionData: extension,
+          view: (index) => views[index],
+          resource: async (resource, signal) => {
+            signal?.throwIfAborted();
+            return views[resource.bufferView];
           },
-          controller.signal,
-        ),
-        { name: 'AbortError' },
-      );
-      assert.equal(streams, 2);
-    });
-  }
+          dispose() {},
+        },
+        controller.signal,
+      ),
+      { name: 'AbortError' },
+    );
+    assert.equal(streams, 2);
+  });
 
   test(`a FontFace loads a ${kind} font with either compression or from before the fields, and clones it`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-storage-`));
