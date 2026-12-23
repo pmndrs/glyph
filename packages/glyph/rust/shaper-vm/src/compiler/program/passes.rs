@@ -2,7 +2,7 @@
 
 use super::ir::*;
 use super::kern::Kerning;
-use super::{Lowering, Out, Pool};
+use super::{turned, Column, Lowering, Out, Pool};
 use crate::compiler::aat::{self, Action, Hang, Machine, Map, Push, DELETED};
 use crate::compiler::{refuse, sound, Result};
 use crate::program::wire::*;
@@ -19,25 +19,17 @@ pub struct Passes {
     choices: Vec<aat::Choice>,
     /// Settings by language.
     languages: Vec<(u32, u16)>,
-    tracking: [i32; 2],
+    pub tracking: [i32; 2],
     /// Whether the font has passes that substitute glyphs, and that place them.
     pub rewrites: bool,
     pub places: bool,
 }
 
-/// A pass as it is written, once its operation has a number.
-struct Pass {
-    op: u32,
-    starts: u32,
-    says: u32,
-    group: u32,
-    bits: u32,
-}
-
+/// Rows of `REWRITING` and of `MOVING`.
 #[derive(Default)]
 pub struct Lowered {
-    rewriting: Vec<Pass>,
-    placing: Vec<Pass>,
+    rewriting: Vec<Vec<u32>>,
+    placing: Vec<Vec<u32>>,
 }
 
 fn bits(all: &[(bool, u32)]) -> u32 {
@@ -174,20 +166,16 @@ impl Passes {
         for (group, pass) in self.rewriting() {
             let (starts, gone) = start(low, &pass.starts);
             ops.all([MACHINE as u32, marks, MARKS_ALL]);
-            all.rewriting.push(Pass {
-                op: first + all.rewriting.len() as u32,
-                starts,
-                says: gone
-                    | bits(&[
-                        (pass.along[0], ACROSS),
-                        (pass.along[1], DOWN),
-                        (pass.backward[0], TURNED_FORWARD),
-                        (pass.backward[1], TURNED_BACKWARD),
-                        (self.chains[group].looks_again, LOOKS_AGAIN),
-                    ]),
-                group: group as u32,
-                bits: pass.flags,
-            });
+            let says = bits(&[
+                (pass.along[0], ACROSS),
+                (pass.along[1], DOWN),
+                (pass.backward[0], TURNED_FORWARD),
+                (pass.backward[1], TURNED_BACKWARD),
+                (self.chains[group].looks_again, LOOKS_AGAIN),
+            ]);
+            let op = first + all.rewriting.len() as u32;
+            let row = vec![op, starts, gone | says, group as u32, pass.flags];
+            all.rewriting.push(row);
         }
         for pass in self.placing() {
             let (starts, gone) = start(low, &pass.starts);
@@ -207,19 +195,14 @@ impl Passes {
                     ops.all([MACHINE as u32, marks, says]);
                 }
             }
-            all.placing.push(Pass {
-                op: first + (all.rewriting.len() + all.placing.len()) as u32,
-                starts,
-                says: gone
-                    | bits(&[
-                        (pass.horizontal, ACROSS),
-                        (!pass.horizontal, DOWN),
-                        (pass.backward[0], TURNED_FORWARD),
-                        (pass.backward[1], TURNED_BACKWARD),
-                    ]),
-                group: 0,
-                bits: 0,
-            });
+            let says = bits(&[
+                (pass.horizontal, ACROSS),
+                (!pass.horizontal, DOWN),
+                (pass.backward[0], TURNED_FORWARD),
+                (pass.backward[1], TURNED_BACKWARD),
+            ]);
+            let op = first + (all.rewriting.len() + all.placing.len()) as u32;
+            all.placing.push(vec![op, starts, gone | says]);
         }
         Ok(all)
     }
@@ -346,10 +329,8 @@ impl Passes {
         }
         out.num(lists.items.len() as u32 - 1);
         for list in &lists.items[1..] {
-            for action in *list {
-                self.action(action, out);
-            }
-            out.all([DONE, 0, 0, 0]);
+            out.num(list.len() as u32);
+            list.iter().for_each(|action| self.action(action, out));
         }
         Ok(())
     }
@@ -423,43 +404,38 @@ impl Passes {
 
     /// Writes when passes run.
     pub fn write(&self, lowered: &Lowered, out: &mut Out) {
-        out.num(self.chains.len() as u32);
-        for passes in [&lowered.rewriting, &lowered.placing] {
-            out.num(passes.len() as u32);
-            for pass in passes {
-                out.all([pass.op, pass.starts]);
-                out.all([pass.says, pass.group, pass.bits]);
-            }
-        }
         let key = |kind: u16, setting: u16| (kind as u32) << 16 | setting as u32;
-        out.num((self.choices.len() + self.languages.len()) as u32);
-        for choice in &self.choices {
-            out.all([u32::from_be_bytes(choice.tag), choice.least]);
-            out.all([key(choice.kind, choice.setting), choice.is_value as u32]);
-            // Settings that are not exclusive come in pairs, of which one is on.
-            out.num(key(u16::MAX, if choice.is_exclusive { 0 } else { !1 }));
-        }
-        for (language, setting) in &self.languages {
-            // All that a language asks for counts.
-            out.all([
-                language | LANGUAGE,
-                0,
-                key(aat::LANGUAGES, *setting),
-                0,
-                u32::MAX,
-            ]);
-        }
-        for chain in &self.chains {
-            out.num(chain.default);
+        let switches = self.chains.iter().map(|chain| {
             let switches = chain.switches.iter();
             let switches = switches.flat_map(|s| aat::turned_by(s).map(move |by| (by, s)));
-            let switches: Vec<_> = switches.collect();
-            out.num(switches.len() as u32);
-            for ((kind, setting), switch) in switches {
-                out.all([key(kind, setting), switch.keep, switch.add]);
-            }
-        }
-        self.tracking.iter().for_each(|by| out.signed(*by));
+            let row = |((kind, setting), s): ((u16, u16), &aat::Switch)| {
+                vec![key(kind, setting), s.keep, s.add]
+            };
+            turned(&switches.map(row).collect::<Vec<_>>(), 3)
+        });
+        let defaults = self.chains.iter().map(|chain| chain.default);
+        let switches = Column::Tables(switches.collect());
+        out.section(GROUPS, vec![defaults.into(), switches]);
+        out.section(REWRITING, turned(&lowered.rewriting, 5));
+        out.section(MOVING, turned(&lowered.placing, 3));
+        let choices = self.choices.iter().map(|choice| {
+            // Settings that are not exclusive come in pairs, of which one is on.
+            let family = key(u16::MAX, if choice.is_exclusive { 0 } else { !1 });
+            let (tag, name) = (
+                u32::from_be_bytes(choice.tag),
+                key(choice.kind, choice.setting),
+            );
+            vec![tag, choice.least, name, choice.is_value as u32, family]
+        });
+        let languages = self.languages.iter().map(|(language, setting)| {
+            // All that a language asks for counts.
+            let name = key(aat::LANGUAGES, *setting);
+            vec![language | LANGUAGE, 0, name, 0, u32::MAX]
+        });
+        out.section(
+            CHOICES,
+            turned(&choices.chain(languages).collect::<Vec<_>>(), 5),
+        );
     }
 }
 

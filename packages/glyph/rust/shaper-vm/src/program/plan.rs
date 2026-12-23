@@ -471,14 +471,19 @@ impl Plan {
         let has_machine =
             has_passes && !adds_kerning || kerns && program.kern_table & HAS_KERN_STATES != 0;
         let mut ranges = 0..;
-        let asked = features.iter().filter_map(|f| {
-            let range = if f.is_whole { None } else { ranges.next() };
-            Chosen::new(&program.choices, f.tag, f.value, range)
-        });
+        let choices = program.table(CHOICES);
+        let mut chosen = Vec::new();
         let language = languages.first().unwrap_or(&0) | LANGUAGE;
-        let own = program.choices.iter().filter(|c| c.tag == language);
-        let own = own.filter_map(|c| Chosen::new(core::slice::from_ref(c), language, 0, None));
-        let choices = own.chain(asked);
+        for row in (0..choices.len()).filter(|row| choices.at(*row, 0) == language) {
+            chosen.push(Chosen::new(choices, row, 0, None));
+        }
+        for f in features {
+            let range = if f.is_whole { None } else { ranges.next() };
+            let fits = |row: &usize| choices.at(*row, 0) == f.tag && choices.at(*row, 1) <= f.value;
+            if let Some(row) = (0..choices.len()).rfind(fits) {
+                chosen.push(Chosen::new(choices, row, f.value, range));
+            }
+        }
         let is_anchored = from != FROM_NOWHERE && first(b"mark") != 0;
         Some(Self {
             direction,
@@ -502,7 +507,7 @@ impl Plan {
                 joins_pairs: style(7),
             },
             upright: !horizontal && first(b"vert") == 0,
-            chosen: choices.collect(),
+            chosen,
             rewrites,
             from,
             adds_kerning,

@@ -699,7 +699,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     }
     kern_table |= if passes.places { HAS_PLACING } else { 0 };
     out.num(kern_table);
-    passes.write(&lowered, &mut out);
+    passes.tracking.iter().for_each(|by| out.signed(*by));
     systems.write(&mut out, &low.numbers, &own);
     let across = kerns.iter().map(|k| k.horizontal as u32);
     out.section(KERNS, vec![across.into()]);
@@ -724,6 +724,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     });
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
+    passes.write(&lowered, &mut out);
     design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {

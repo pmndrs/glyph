@@ -5,7 +5,7 @@
 //! `scan` reads categories and labels syllables with it. A `Transducer` reads glyphs, and its
 //! operands name lists of actions.
 
-use super::load::{split, Program, Reader, Shape};
+use super::load::{split, Limits, Program, Reader};
 use super::passes::Gate;
 use super::record::*;
 use super::script::{CATEGORY_SHIFT, POSITION_SHIFT};
@@ -204,10 +204,11 @@ impl Transducer {
     /// Lists are checked, for they are trusted later: what they write has to be one of `glyphs`.
     pub fn read(
         r: &mut Reader,
-        [classes, glyphs]: [usize; 2],
+        classes: usize,
+        limits: &Limits,
         code: &mut Vec<u32>,
     ) -> Option<Self> {
-        let is_glyph = |glyph: &u32| (*glyph as usize) < glyphs || *glyph == GONE;
+        let is_glyph = |glyph: &u32| *glyph < limits[(b'g' - b'a') as usize] || *glyph == GONE;
         let says = r.num();
         let moves = says & MOVES != 0;
         let gone = r.num();
@@ -217,40 +218,24 @@ impl Transducer {
         if !is_total {
             return None;
         }
-        // Maps to glyphs, and to other numbers.
-        let mut maps = [Vec::new(), Vec::new()];
-        for (kind, places) in maps.iter_mut().enumerate() {
-            for _ in 0..r.count() {
-                places.push(code.len() as u32);
-                let n = r.count();
-                code.push(n as u32);
-                r.column(n, Shape::Ascending, code);
-                let from = code.len();
-                r.column(n, Shape::Deltas, code);
-                if kind == 0 && !code[from..].iter().all(is_glyph) {
-                    return None;
-                }
-            }
-        }
-        let [to_glyphs, to_numbers] = maps;
-        let mut lists = Vec::new();
-        for _ in 0..r.count() {
-            lists.push(code.len() as u32);
-            loop {
-                let at = code.len();
-                r.column(3, Shape::Plain, code);
-                let n = r.count();
-                code.push(n as u32);
-                if r.short {
-                    return None;
-                }
+        let mut read = |layout| {
+            let mut places = Vec::new();
+            r.tables(layout, limits, true, &mut places, code, &mut Vec::new())?;
+            // After how many there are.
+            places.remove(0);
+            Some(places)
+        };
+        let [to_glyphs, to_numbers] = [read(MAPS[0])?, read(MAPS[1])?];
+        let mut lists = read(LISTS)?;
+        for list in &mut lists {
+            let mut at = *list as usize + 1;
+            *list += 1;
+            for _ in 0..code[at - 1] {
                 let action = code[at];
-                if action == DONE {
-                    break;
-                }
                 if matches!(action, REPLACE | FOLD) {
                     code[at + 2] = *to_glyphs.get(code[at + 2] as usize)?;
                 }
+                let n = code[at + 3] as usize;
                 let is_sound = match action {
                     NEEDS..=PUSH => true,
                     FLIP..=FOLD => !moves,
@@ -261,8 +246,7 @@ impl Transducer {
                 if !is_sound {
                     return None;
                 }
-                r.column(n, Shape::Plain, code);
-                for (i, word) in code[at + 4..].iter_mut().enumerate() {
+                for (i, word) in code[at + 4..][..n].iter_mut().enumerate() {
                     *word = match action {
                         PUT_IN if !is_glyph(word) => return None,
                         FOLD => to_numbers.get(*word as usize >> 1)? << 1 | *word & 1,
@@ -271,6 +255,7 @@ impl Transducer {
                         _ => *word,
                     };
                 }
+                at += 4 + n;
             }
         }
         automaton.link(&lists)?;
@@ -421,18 +406,17 @@ impl Acting<'_> {
             marks,
         )
     }
-    /// Does what a list says at the current glyph.
+    /// Does what a list says at the current glyph. How many actions it has is before them.
     fn list(&mut self, mut at: usize, stays: bool) {
         let program = self.program;
         let run = &*self.run;
         let (here, count) = (run.write, run.len());
-        loop {
+        for _ in 0..program.code[at - 1] {
             let [action, a, map, more] = [0, 1, 2, 3].map(|i| program.code[at + i]);
             let words = &program.code[at + 4..][..more as usize];
             at += 4 + words.len();
             self.has_acted |= action > PUSH && (action, more) != (PUT_IN, 0);
             match action {
-                DONE => return,
                 NEEDS if self.is_marked != (a != 0) => return,
                 MARK => (self.mark, self.is_marked) = (here, true),
                 CLOSE => self.end = (here + 1).min(count),

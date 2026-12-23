@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 28;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -81,7 +81,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
 
 /// Sections in the order they are written, as tables of the same kind: a count and columns as long.
 /// With each comes the letter of a limit it sets, to how many rows it has and a number more.
-pub const SECTIONS: [(&[u8], u8, u32); 11] = [
+pub const SECTIONS: [(&[u8], u8, u32); 15] = [
     (b"N+", b'n', 0),
     (b"N(N+=)", b'l', 1),
     (b"N===z=z=z=z=l=l(N+=)", b'y', 0),
@@ -93,6 +93,10 @@ pub const SECTIONS: [(&[u8], u8, u32); 11] = [
     (b"N(Nt(N+k)(N+k))", b'n', 0),
     (b"N(N=c)", b'n', 0),
     (b"N(N=d)", b'n', 0),
+    (b"N=(N===)", b'h', 0),
+    (b"N==s==h=", b'n', 0),
+    (b"N==s=", b'n', 0),
+    (b"N=====", b'n', 0),
 ];
 /// Names of features.
 pub const FEATURE_NAMES: usize = 0;
@@ -122,6 +126,22 @@ pub const TRIGGERS: usize = 8;
 /// For each of `SUBSTITUTING`, and then of `PLACING`, what stands in for it in each case of the
 /// design. Those after the last row have none.
 pub const STANDING_IN: usize = 9;
+/// Flags of a group of passes, and what choices do to them in order: the choice, the flags it
+/// keeps and those it adds.
+pub const GROUPS: usize = 11;
+/// Passes that change glyphs: the operation, the set of glyphs without one of which it does nothing,
+/// bits as from `STARTS_GONE` on, and the group whose flags must have one of the bits that follow.
+pub const REWRITING: usize = 12;
+/// Passes that place glyphs: the same without a group.
+pub const MOVING: usize = 13;
+/// What a value of a feature asks for, the last one of its tag that starts at the value or below:
+/// the tag, that value, its name, how much that grows with the value, and bits of the name that
+/// choices share of which only the first counts.
+pub const CHOICES: usize = 14;
+/// Maps of a machine to glyphs, and to other numbers.
+pub const MAPS: [&[u8]; 2] = [b"N(N+~g)", b"N(N+~)"];
+/// Its lists of actions.
+pub const LISTS: &[u8] = b"N(*wwwN=)";
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
 
@@ -228,7 +248,6 @@ pub const MOVES: u32 = 1;
 // What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. Each
 // has four words, itself, a number `a`, a map of glyphs, and a count, and then so many more. A
 // place is one among the glyphs written so far. The place an edge starts at is `here`.
-pub const DONE: u32 = 0;
 /// Leaves the rest out unless a place was marked before, for one, or was not, for zero.
 pub const NEEDS: u32 = 1;
 /// Marks the place the edge started at.

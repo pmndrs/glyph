@@ -4,7 +4,7 @@ use super::automaton;
 use super::design::round;
 use super::load::{Entry, Op, Program, ABSENT};
 use super::marks;
-use super::passes::{self, Pass};
+use super::passes;
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
 use super::script;
@@ -98,12 +98,11 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
 pub(super) fn place_pass(
     program: &Program,
     run: &mut Run,
-    pass: &Pass,
+    op: &Op,
+    is_turned: bool,
     mask: u32,
     horizontal: bool,
 ) {
-    let op = &program.ops[pass.op];
-    let is_turned = pass.is_turned(run.backward);
     let mut machine = Machine::new(program, &[], &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
