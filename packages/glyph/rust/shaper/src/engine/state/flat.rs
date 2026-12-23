@@ -72,6 +72,8 @@ const RECORD_BATCH: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
     ClusterOrder,
+    /// A layout setting this engine does not have yet, by its public name.
+    Setting(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

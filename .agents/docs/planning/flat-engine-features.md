@@ -44,6 +44,53 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 Three of the fallback cases, and both cases for a legacy `kern` table, use fonts from the fetched adversarial set. They
 run when `GLYPH_ADVERSARIAL_FONTS` names it, and otherwise print that they were skipped.
 
+## Every public setting and text feature
+
+Read from `text-properties.ts`, `formatted-text.ts`, `text-editing.ts`, `layout.ts` and `three/text.ts`. The state is
+the flat engine's own:
+
+- **done**: a test holds it equal to the retained engine.
+- **refused**: flat lacks it, and the stand-in answers `FlatError::Unsupported(Setting(name))`, which fails the update.
+- **missing**: flat lacks it and is not asked for it. The retained engine still answers.
+- **ignored**: flat lacks it and draws as if it were not set. None is left. Until this list was made the stand-in
+  ignored every setting that is now refused; it read only the width, the wrap mode and the flow thread.
+
+| Setting or feature                                                                               | State                                         |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `text`, `replace()`                                                                              | done                                          |
+| `font`: one font, a stack, a font on a span                                                      | done                                          |
+| Nested spans                                                                                     | done                                          |
+| `style.fontSize`, `lineHeight`, `letterSpacing`, `wordSpacing`                                   | done                                          |
+| `style.language`, `direction`, `features`                                                        | done                                          |
+| `style.color`, `opacity`, `outline`, `shadow`                                                    | done                                          |
+| `style.decoration`: lines, colour, style, thickness, offset                                      | refused; written, not committed yet           |
+| `rasterPixelRatio`                                                                               | done                                          |
+| `layout.wrap`: `none`, `word`, `character`                                                       | done; changing it makes the paragraph anew    |
+| `layout.maxLines`                                                                                | refused                                       |
+| `layout.overflow`: `clip`, `ellipsis`                                                            | refused                                       |
+| `layout.align`: `center`, `end`, `justify`, with `justify` ratios and `lastLine`                 | refused                                       |
+| `layout.firstLineIndent`, `spaceBefore`, `spaceAfter`                                            | refused                                       |
+| `layout.columns`                                                                                 | refused                                       |
+| `layout.dropCap`, with side, margins and contour                                                 | refused                                       |
+| `constraints.width`: `exact`                                                                     | done                                          |
+| `constraints.width`: none, `unconstrained`, `at-most`                                            | refused                                       |
+| `constraints.height`: `exact`, `at-most`                                                         | refused                                       |
+| `constraints.anchor`                                                                             | missing; the host applies it from `measure()` |
+| `flow`: region shapes, clips, exclusions with wrap side and margins                              | refused                                       |
+| `measure()`: box, ink bounds, baselines, line table, minimum and maximum content width, overflow | missing                                       |
+| `glyphs()`, `readGlyphs()`, `measureGlyphs()`, `split()`                                         | missing, apart from the glyph ids             |
+| `caret()`, `hitTest()`, `move()`, `boundary()`, `rangeRects()`                                   | missing                                       |
+| The box after a letter that no font has                                                          | missing; the design is approved               |
+| Several texts in a root, `order`, `TextGroup` and its batching and capacity                      | refused                                       |
+| `material` on a text, a span or a group                                                          | done                                          |
+| `pixelSnapping`, transforms, `renderOrder`                                                       | done by the host                              |
+
+Two rows cost more than their place in the list says. A text without a `width` is the plainest use of the API, and is
+refused. `measure()` is what React, Vue and `Text.boundingBox` ask for, so nothing replaces the retained engine before
+flat answers it.
+
+Vertical writing and objects in a line are in the engine's request format and not in the public API.
+
 ## Not yet exercised
 
 - Glyphs that come out of cluster order throw `Unsupported::ClusterOrder`. No case has met one.
