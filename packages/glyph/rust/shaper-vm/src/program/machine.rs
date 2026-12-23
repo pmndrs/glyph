@@ -43,6 +43,8 @@ struct Machine<'a> {
     looked: (usize, usize),
     /// The last base a mark was tried on, and up to where glyphs have been searched for it.
     base: (Option<usize>, usize),
+    /// Trigger bits glyphs have had in this round.
+    seen: u32,
 }
 
 pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(), Error> {
@@ -316,54 +318,70 @@ impl<'a> Machine<'a> {
             places: [0; LONGEST],
             looked: NOWHERE,
             base: (None, 0),
+            seen: 0,
         }
     }
 
     fn round(&mut self, round: &Round) {
-        let mut seen = 0;
-        let mut turned_away = 0;
-        // Backwards, since a glyph's bits depend on the one after.
-        let mut next = ANY;
+        self.seen = 0;
+        let (mut turned_away, mut masks) = (0, 0);
         let mixed = self.run.mixed;
-        if self.run.side.is_empty() {
-            for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
-                let (start, follow) = self.triggers[glyph.class() as usize];
-                *bits = start & next;
-                turned_away |= start & !next;
-                seen |= *bits;
-                next = if mixed || glyph.props & IGNORABLE != 0 {
-                    ANY
-                } else {
-                    follow
-                };
+        // Backwards, since a glyph's bits depend on the one after. An operation that stays in a
+        // syllable stops at the next whatever it is.
+        let mut next = ANY;
+        let mut syllable = 0;
+        let mut sides = self.run.side.iter().rev();
+        for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
+            if let Some(side) = sides.next() {
+                if side & 255 != syllable {
+                    (syllable, next) = (side & 255, ANY);
+                }
             }
-        } else {
-            for number in 0..self.run.glyphs.len() {
-                self.retrigger(number);
-                seen |= self.run.lane[number];
-            }
+            let (start, follow) = self.triggers[glyph.class() as usize];
+            *bits = start & next;
+            turned_away |= start & !next;
+            self.seen |= *bits;
+            masks |= glyph.mask;
+            next = if mixed || glyph.props & IGNORABLE != 0 {
+                ANY
+            } else {
+                follow
+            };
         }
         if round.positions && self.run.has_gone {
             // Deleted glyphs can start operations too, but not as the glyphs they were.
-            seen = 0;
+            self.seen = 0;
             let gone = self.triggers[self.triggers.len() - 1].0;
             for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane) {
                 if glyph.id & 0xFFFF == GONE {
                     *bits = gone;
                 }
-                seen |= *bits;
+                self.seen |= *bits;
             }
         }
         if turned_away != 0 && self.run.flags & WANT_CONCAT != 0 {
-            for number in 0..self.run.glyphs.len() {
-                self.retrigger(number);
+            for at in 0..self.run.glyphs.len() {
+                let start = self.triggers[self.run.glyphs[at].class() as usize].0;
+                let turned = start & !self.run.lane[at];
+                if turned != 0 {
+                    self.turn_away(at, at + 1, turned);
+                }
             }
         }
         for step in &round.steps {
-            if seen & step.bits != 0 {
-                let changed = self.step(step, round.positions);
-                // Substitutions can set bits this has not seen; positioning leaves glyphs alone.
-                seen |= if round.positions { 0 } else { changed };
+            if self.seen & step.bits == 0 {
+                continue;
+            }
+            // Machines and kerning look at glyphs whatever features they have.
+            let kind = self.program.ops[step.op as usize].kind;
+            if matches!(kind, KERN | MACHINE) {
+                self.step(step, round.positions);
+                continue;
+            }
+            // Every lookup costs the reference something, however little.
+            self.run.charge(self.run.glyphs.len() / 16);
+            if masks & step.mask != 0 {
+                self.step(step, round.positions);
             }
         }
     }
@@ -385,6 +403,7 @@ impl<'a> Machine<'a> {
         let place = self.run.place(number);
         let start = self.triggers[self.run.glyphs[place].class() as usize].0;
         self.run.lane[place] = start & next;
+        self.seen |= start & next;
         if start & !next != 0 && self.run.flags & WANT_CONCAT != 0 {
             self.turn_away(place, self.run.place(number + 1), start & !next);
         }
@@ -408,14 +427,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Visits every position the step's operation can start at. Returns all trigger bits when
-    /// it changed some.
-    fn step(&mut self, step: &Step, positions: bool) -> u32 {
+    /// Visits every position the step's operation can start at.
+    fn step(&mut self, step: &Step, positions: bool) {
         let op = self.program.ops[step.op as usize];
-        if !matches!(op.kind, KERN | MACHINE) {
-            // Every lookup costs the reference something, however little.
-            self.run.charge(self.run.glyphs.len() / 16);
-        }
         (self.mask, self.is_random) = (step.mask, step.is_random);
         self.per_syllable = step.per_syllable && !self.run.side.is_empty();
         self.within = 0;
@@ -432,7 +446,6 @@ impl<'a> Machine<'a> {
         if matches!(op.kind, REVERSE | KERN | MACHINE) {
             return self.whole(&op, step);
         }
-        let mut changed = 0;
         loop {
             let ahead = &self.run.lane[self.run.read..];
             let Some(skipped) = ahead.iter().position(|bits| bits & step.bits != 0) else {
@@ -443,31 +456,28 @@ impl<'a> Machine<'a> {
                 self.within = self.run.side[self.run.read] & 255;
             }
             if self.run.glyphs[self.run.read].mask & step.mask != 0 && self.apply(&op) {
-                changed = ANY;
-            } else {
-                self.run.seek(self.run.write + 1);
+                continue;
             }
+            self.run.seek(self.run.write + 1);
         }
         if positions {
             (self.run.write, self.run.read) = (0, 0);
         } else {
             self.run.finish_pass();
         }
-        changed
     }
 
     /// Runs an operation that takes in the run as a whole.
     #[inline(never)]
-    fn whole(&mut self, op: &Op, step: &Step) -> u32 {
+    fn whole(&mut self, op: &Op, step: &Step) {
         if op.kind == REVERSE {
-            let mut changed = 0;
             for at in (0..self.run.glyphs.len()).rev() {
                 let asks = self.run.lane[at] & step.bits != 0;
-                if asks && self.run.glyphs[at].mask & step.mask != 0 && self.reverse(op, at) {
-                    changed = ANY;
+                if asks && self.run.glyphs[at].mask & step.mask != 0 {
+                    self.reverse(op, at);
                 }
             }
-            return changed;
+            return;
         }
         if self.program.code[op.at] & MARKS_ALL == 0 {
             // The legacy table, which marks what it might touch.
@@ -478,7 +488,6 @@ impl<'a> Machine<'a> {
             }
         }
         self.kerns(op, self.run.backward);
-        0
     }
 
     /// Runs an operation that is written for glyphs as they are seen, or the other way round.
@@ -521,7 +530,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Substitutes a glyph between others, those after it already substituted.
-    fn reverse(&mut self, op: &Op, at: usize) -> bool {
+    fn reverse(&mut self, op: &Op, at: usize) {
         let program = self.program;
         let glyph = self.run.glyphs[at].id & 0xFFFF;
         if self.per_syllable {
@@ -556,14 +565,13 @@ impl<'a> Machine<'a> {
                     if at > 0 {
                         self.retrigger(at - 1);
                     }
-                    return true;
+                    return;
                 }
                 // Without its left context a rule never looks right.
                 (Err(first), _) => self.run.unsafe_to_concat(first, at + 1),
                 (Ok(first), Err(end)) => self.run.unsafe_to_concat(first, end),
             }
         }
-        false
     }
 
     /// Runs an operation at the current glyph. When it applies it moves past what it used.
