@@ -7,13 +7,13 @@ import { colorGlyphRecord } from '@pmndrs/glyph/color';
 import { path } from '@pmndrs/glyph/shape';
 import { color, colorGlyphsReady, registerColorFontReader } from '@pmndrs/glyph/three/color';
 import { defineThreeConfig, span } from '@pmndrs/glyph/three';
-import * as THREE from 'three/webgpu';
 
 import { BROWSER_IS_WRONG, CASES } from './color-cases.ts';
 import { averaged, difference } from './color-compare.ts';
 import { canvasPixels } from './color-draw.ts';
 import { colorFont, drawWithFont } from './color-font.ts';
 import { OUTLINES } from './color-fixtures.ts';
+import { Stage } from './color-stage.ts';
 import {
   createFontDeliveryMetrics,
   loadSourceFont,
@@ -22,7 +22,6 @@ import {
 } from './workloads/font-assets/runtime.ts';
 
 const search = new URLSearchParams(location.search);
-const webgl = search.get('backend') === 'webgl';
 const SIZES = (search.get('sizes') ?? '20,40,80,160,320').split(',').map(Number);
 const PER_LINE = 8;
 const TEXT = 'rgb(51 102 153)';
@@ -43,48 +42,10 @@ registerColorFontReader(({ glyphCount }) =>
     : undefined,
 );
 
-class Stage {
-  readonly renderer = new THREE.WebGPURenderer({ antialias: false, forceWebGL: webgl });
-  readonly scene = new THREE.Scene();
-  readonly camera = new THREE.OrthographicCamera();
-
-  /** What the scene shows, from the top row down, sRGB-encoded and multiplied by alpha. */
-  async pixels(width: number, height: number): Promise<Uint8Array> {
-    const target = new THREE.RenderTarget(width, height, { depthBuffer: false, type: THREE.HalfFloatType });
-    Object.assign(this.camera, { left: 0, right: width, top: 0, bottom: -height, near: -10, far: 10 });
-    this.camera.updateProjectionMatrix();
-    this.renderer.setRenderTarget(target);
-    this.renderer.render(this.scene, this.camera);
-    const read = (await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height)) as Uint16Array;
-    this.renderer.setRenderTarget(null);
-    target.dispose();
-    const stride = read.length === width * height * 4 ? width * 4 : (Math.ceil((width * 8) / 256) * 256) / 2;
-    const result = new Uint8Array(width * height * 4);
-    for (let y = 0; y < height; y += 1) {
-      const from = (webgl ? height - 1 - y : y) * stride;
-      for (let x = 0; x < width; x += 1) {
-        const [red, green, blue, alpha] = [0, 1, 2, 3].map((channel) =>
-          THREE.DataUtils.fromHalfFloat(read[from + x * 4 + channel]!),
-        ) as [number, number, number, number];
-        const encoded = [red, green, blue].map((value) => {
-          const linear = alpha === 0 ? 0 : value / alpha;
-          return (linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055) * alpha * 255;
-        });
-        result.set(
-          [...encoded.map((value) => Math.round(Math.min(Math.max(value, 0), 255))), Math.round(alpha * 255)],
-          (y * width + x) * 4,
-        );
-      }
-    }
-    return result;
-  }
-}
-
 try {
   await glyph.init();
-  const stage = new Stage();
-  await stage.renderer.init();
-  stage.renderer.setClearColor(0, 0);
+  const stage = new Stage(search.get('backend') === 'webgl');
+  await stage.init();
   const root = glyph.handle('color-text', defineThreeConfig({}))('color-text');
   const file = colorFont(glyphs, OUTLINES);
   const browserFace = new FontFace('Proof', file);

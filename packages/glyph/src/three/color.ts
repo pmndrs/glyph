@@ -2,7 +2,7 @@
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
-import { ColorGlyphTable, hasTile, isFlat } from '../color/glyph-table.js';
+import { ColorGlyphTable, hasTile, isSingle } from '../color/glyph-table.js';
 import { colorSetSource } from '../color/set.js';
 import type { PortableBufferPayload } from '../config/resources.js';
 import { color, colorCodec } from '../raster/color.js';
@@ -15,8 +15,8 @@ export { color, type ColorOptions } from '../raster/color.js';
 
 const fonts = new WeakMap<Uint8Array, ColorFontTextures>();
 const tilesOf = new WeakMap<THREE.Renderer, ColorTiles>();
-/** Materials whose shader runs layers itself, for glyphs larger than their tile. */
-const magnifying = new WeakSet<THREE.Material>();
+/** Materials whose shader draws more than glyphs of one outline in one color. */
+const complete = new WeakSet<THREE.Material>();
 
 /** Resolves once this renderer can draw color glyphs that need tiles; the next frame shows them. */
 export function colorGlyphsReady(renderer: THREE.Renderer): Promise<void> {
@@ -72,7 +72,7 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
   const tilesSize = TSL.uniform(1);
   const seen = new WeakMap<THREE.Object3D, Admitted>();
   let material: THREE.NodeMaterial;
-  let layersNeeded = false;
+  let othersSeen = false;
 
   const hook = objectHook((frame) => {
     const { object, renderer } = frame as unknown as { object: THREE.Mesh; renderer: THREE.Renderer };
@@ -93,7 +93,7 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
         if (row < 0) continue;
         const program = font.glyphs.programs[row]!;
         if (hasTile(program)) tiled.add(row);
-        if (!isFlat(program)) layersNeeded = true;
+        if (!isSingle(program)) othersSeen = true;
       }
       admitted = { array: glyphs.array, version: glyphs.version, start, count, tiled: [...tiled] };
       seen.set(object, admitted);
@@ -101,9 +101,9 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
     }
     const cache = rendererTiles(renderer);
     const own = cache.font(font);
-    if (layersNeeded) {
+    if (othersSeen) {
       cache.use(renderer, own, admitted.tiled, pass);
-      magnify(renderer, frame.camera!, frame.scene!, object, material, cache);
+      completeShader(renderer, frame.camera!, frame.scene!, object, material, cache);
     }
     for (const name of ['index', 'rows', 'table', 'headers', 'curves'] as const) nodes[name].value = font[name].texture;
     nodes.places.value = own.texture.texture;
@@ -132,7 +132,7 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
       viewport,
       modelViewProjection: TSL.mat4(right!.sub(zero!), up!.sub(zero!), TSL.vec4(0), zero!) as THREE.Node<'mat4'>,
     },
-    (built) => magnifying.has(built),
+    (built) => complete.has(built),
   );
   const position = context.transformPosition(shader.position);
   const createDefaultMaterial = () => {
@@ -161,14 +161,14 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
       createDefaultMaterial,
     } as never) as THREE.NodeMaterial | undefined) ?? createDefaultMaterial();
   const programKey = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${programKey()}:${magnifying.has(material)}`;
+  material.customProgramCacheKey = () => `${programKey()}:${complete.has(material)}`;
   return material;
 }
 
 const upgrading = new WeakSet<THREE.Material>();
 
-/** Compiles, beside the frames that go on, the shader that draws glyphs larger than their tile, then changes to it. */
-function magnify(
+/** Compiles, beside the frames that go on, the shader that draws every glyph, then changes to it. */
+function completeShader(
   renderer: THREE.Renderer,
   camera: THREE.Camera,
   scene: THREE.Scene,
@@ -179,7 +179,7 @@ function magnify(
   if (upgrading.has(material)) return;
   upgrading.add(material);
   const larger = material.clone();
-  magnifying.add(larger);
+  complete.add(larger);
   const programKey = material.customProgramCacheKey;
   larger.customProgramCacheKey = () => programKey().replace(/false$/, 'true');
   const twin = new THREE.Mesh(mesh.geometry, larger);
@@ -190,7 +190,7 @@ function magnify(
   void tiles
     .compile(renderer, renderer.getRenderTarget(), () => renderer.compileAsync(twin, camera, scene))
     .then(() => {
-      magnifying.add(material);
+      complete.add(material);
       material.needsUpdate = true;
       // Kept until frames that use the new shader have taken it over.
       setTimeout(() => larger.dispose(), 1000);

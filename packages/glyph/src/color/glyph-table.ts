@@ -1,6 +1,13 @@
 import { AtlasGrid, SHAPE_ATLAS_WIDTH } from '../shape/atlas.js';
 import { TEXEL } from '../shape/encode.js';
-import { ColorAtlas, PROGRAM_GRADIENTS, PROGRAM_LAYERED, PROGRAM_TEXT, type ColorProgram } from './atlas.js';
+import {
+  ColorAtlas,
+  PROGRAM_GRADIENTS,
+  PROGRAM_LAYERED,
+  PROGRAM_SINGLE,
+  PROGRAM_TEXT,
+  type ColorProgram,
+} from './atlas.js';
 import type { ColorGlyphSource } from './record.js';
 
 /** Texels per glyph: its bounds, then `[program, count, flags, unitsPerEm]`, the count negative unless it is flat. */
@@ -49,6 +56,8 @@ export class ColorGlyphTable {
     return this.programs.length - 1;
   }
 }
+
+export const isSingle = ({ flags }: ColorProgram): boolean => (flags & PROGRAM_SINGLE) !== 0;
 
 /** Drawn from its outlines at any size. */
 export const isFlat = ({ count, flags }: ColorProgram): boolean =>

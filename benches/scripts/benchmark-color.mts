@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --screenshot=<path prefix>.", "writes": "A PNG per backend, only with --screenshot." } */
+/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers, --font=<path of a flat color font, for code>, --screenshot=<path prefix>.", "writes": "A PNG per backend, only with --screenshot." } */
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -8,7 +8,9 @@ const option = (name: string) => process.argv.find((argument) => argument.starts
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   logLevel: 'error',
-  optimizeDeps: { entries: ['color-cost.html', 'color-rules.html', 'color-text.html'] },
+  optimizeDeps: {
+    entries: ['color-cost.html', 'color-rules.html', 'color-text.html', 'color-code.html', 'color-layers.html'],
+  },
   server: { host: '127.0.0.1', port: 0 },
 });
 try {
@@ -33,6 +35,8 @@ try {
           if (response.status() >= 500) reject(new Error(`${response.url()} answered ${response.status()}`));
         });
       });
+      const font = option('font');
+      if (font !== undefined) await page.route('**/local-font', (route) => route.fulfill({ path: font }));
       const query = new URLSearchParams({ backend });
       for (const name of ['samples', 'only', 'sizes', 'counts', 'glyphs'])
         if (option(name) !== undefined) query.set(name, option(name)!);

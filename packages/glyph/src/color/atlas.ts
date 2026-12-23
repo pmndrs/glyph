@@ -38,6 +38,8 @@ export const PROGRAM_CLIP_BOX = 2;
 export const PROGRAM_GRADIENTS = 4;
 /** Somewhere it shows the text's own color. */
 export const PROGRAM_TEXT = 8;
+/** One outline in one color, which nothing trims: the commonest glyph, and drawn as ordinary text is. */
+export const PROGRAM_SINGLE = 16;
 
 const NOWHERE = [1e30, 1e30, -1e30, -1e30] as const;
 const EVERYWHERE = [-1e30, -1e30, 1e30, 1e30] as const;
@@ -202,8 +204,13 @@ export class ColorAtlas {
       }
       return touched;
     };
-    emit(nodes, 0);
+    const inked = emit(nodes, 0);
     if (operations.length === 0) return undefined;
+    // A clip box that nothing reaches past trims nothing.
+    if (inked[0] >= bounds[0] && inked[1] >= bounds[1] && inked[2] <= bounds[2] && inked[3] <= bounds[3]) {
+      flags &= ~PROGRAM_CLIP_BOX;
+    }
+    if (operations.length === 1 && (flags & ~PROGRAM_TEXT) === 0) flags |= PROGRAM_SINGLE;
     // Fills alone are drawn front to back, so that a pixel stops at the first opaque one.
     if ((flags & PROGRAM_LAYERED) === 0) operations.reverse();
     const texels = operations.flatMap(({ box, code, operand, after, cover, outline }) => [

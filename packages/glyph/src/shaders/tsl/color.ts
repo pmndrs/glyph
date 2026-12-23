@@ -115,7 +115,14 @@ export function colorGlyph(
       unlessKnown(() => {
         for (const [texel, value] of operation.entries()) if (texel > 0) value.assign(load(at.add(texel + 1)));
       });
-      covered.assign(outlineCoverage(operation, point, dx, dy, resources));
+      covered.assign(
+        outlineCoverage(
+          operation,
+          outlinePoint(operation, point).toVar('colorEm'),
+          TSL.abs(turned(operation, dx)).add(TSL.abs(turned(operation, dy))),
+          resources,
+        ),
+      );
     });
     TSL.If(covered.lessThanEqual(0), () => {
       next.assign(later(next, head.z));
@@ -187,22 +194,27 @@ function slots<Type extends 'float' | 'vec4'>(declare: (suffix: string) => Varia
 
 const later = (next: Node<'int'>, after: Node<'float'>): Node<'int'> => TSL.int(TSL.max(TSL.float(next), after));
 
-/** How much of a pixel an operation's outline covers, from the operation's texels after its box. */
-function outlineCoverage(
+/** A point of the glyph in the em square of an operation's outline, from the operation's texels after its box. */
+export const outlinePoint = (operation: readonly Node<'vec4'>[], point: Node<'vec2'>): Node<'vec2'> =>
+  turned(operation, point).add(operation[2]!.xy);
+
+const turned = (operation: readonly Node<'vec4'>[], vector: Node<'vec2'>): Node<'vec2'> =>
+  operation[1]!.xy.mul(vector.x).add(operation[1]!.zw.mul(vector.y));
+
+/** How much of a pixel an operation's outline covers at a point of its em square. */
+export function outlineCoverage(
   operation: readonly Node<'vec4'>[],
-  point: Node<'vec2'>,
-  dx: Node<'vec2'>,
-  dy: Node<'vec2'>,
+  coordinate: Node<'vec2'>,
+  emsPerPixel: Node<'vec2'>,
   resources: TslColorResources,
 ): Node<'float'> {
-  const [head, matrix, placed, bandTransform, last] = operation as [
+  const [head, , placed, bandTransform, last] = operation as [
     Node<'vec4'>,
     Node<'vec4'>,
     Node<'vec4'>,
     Node<'vec4'>,
     Node<'vec4'>,
   ];
-  const turned = (v: Node<'vec2'>) => matrix.xy.mul(v.x).add(matrix.zw.mul(v.y));
   return slugRender(
     {
       headerTexture: resources.headers,
@@ -223,12 +235,8 @@ function outlineCoverage(
       verticalBandCount: TSL.uint(last.z),
       bandTransform,
     },
-    turned(point).add(placed.xy).toVar('colorEm'),
-    {
-      evenOdd: head.w.equal(COVER_EVEN_ODD),
-      weightBoost: TSL.bool(false),
-      emsPerPixel: TSL.abs(turned(dx)).add(TSL.abs(turned(dy))),
-    },
+    coordinate,
+    { evenOdd: head.w.equal(COVER_EVEN_ODD), weightBoost: TSL.bool(false), emsPerPixel },
   );
 }
 

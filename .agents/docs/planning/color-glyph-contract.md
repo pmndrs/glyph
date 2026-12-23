@@ -123,7 +123,7 @@ its paint each carry the whole transform to glyph space.
   the same. An end equal to the start makes an edge there when padded, and paints nothing otherwise.
 
 A linear gradient without a length, or whose third point lies along it, paints nothing, as OpenType says. Chromium 149
-paints the first color instead. That, and stops at one offset, are the only 2 of 63 cases in
+paints the first color instead. That, and stops at one offset, are the only 2 of 64 cases in
 `benches/src/color-rules.ts` where Glyph and Chromium's own `COLR` drawing disagree.
 
 ### Stops: 6 words
@@ -151,7 +151,8 @@ in, 6 destination in, 7 source out, 8 destination out, 9 source atop, 10 destina
 Segments have the layout of `ShapePath.segments`: start, control and end point, a line having its control at the
 midpoint. Contours follow each other without a mark and each is closed by its own last segment. Cubics are converted by
 the producer. A key names one outline of the font, normally its glyph id, and `0xffffffff` names none. Equal keys of one
-font at one place on its axes have equal curves.
+font at one place on its axes have equal curves. A producer keeps the key of an outline that a moved axis leaves alone,
+so that its curves are not sent again.
 
 ### Images
 
@@ -193,7 +194,8 @@ that is refused is an error and does not fall to the next table, since that woul
 | Numbers that are not finite, or beyond 2^24 units       | Producer    | Any                                     |
 
 A tree without a cycle can still unroll to more commands than any memory holds, by naming one list twice at every
-level. A producer therefore counts while it unrolls and stops at the limit, not after. Each refusal names the glyph.
+level. A producer therefore counts while it unrolls and stops at the limit, not after. Each refusal names the glyph. A paint that
+contains itself is refused when the font is baked, and at run time for a font that was not baked.
 
 ## SVG in OpenType is open
 
@@ -211,16 +213,45 @@ could write these records when a font is baked. Missing for that:
 
 ## How it is drawn
 
-One glyph is one instance. A fragment shader runs the glyph's commands and composites them in registers, in
-sRGB-encoded and premultiplied color as browsers do, once into a tile of a texture. Text samples the tile; only a glyph
-shown larger than its tile runs its commands on every pixel. [What it costs](color-glyph-cost.md) decided that, and a
-producer cannot tell the difference. The result is one color and one alpha either way, from which follows:
+One glyph is one instance and one quad, in text order. Layers combine in sRGB-encoded, premultiplied color as browsers
+do, and the result is one color and one alpha, from which follows:
 
 - the text's opacity applies to the finished glyph once, never to a layer;
 - no composite mode needs an offscreen pass;
 - the glyph blends with the scene as text of one color does.
 
-An outline is encoded once however many commands and glyphs name it.
+An outline is encoded once however many commands and glyphs name it. [What it costs](color-glyph-cost.md) decided the
+rest, and a producer cannot tell the difference.
+
+**Folding.** When a glyph is first drawn, whatever comes to one color is made one: an outline clipping a stack of solids
+is one outline in one color. All 6,216 color glyphs of Geist Mono Highlight, each seven solids composited inside an
+outline, fold to one fill.
+
+**Glyphs of up to four single-color layers** are drawn from their outlines by the text shader, sharp at any size. The
+outline and color of a single layer are read once per corner of the quad, as those of ordinary text are.
+
+**All others show a tile.** A glyph that uses the text's own color among others never has a tile, because one tile
+holds one picture; its commands run on every pixel.
+
+| Tiles            |                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------ |
+| Size             | One: 128 texels square, the longer side of the glyph filling 120 of them                               |
+| Padding          | 4 texels, inside the cell; coordinates are clamped to the cell by half of what a pixel spans           |
+| Mipmaps          | Five levels, down to 8 texels a cell; smaller text keeps the last level                                |
+| Texture          | One per renderer for all fonts, `rgba8`, premultiplied and sRGB-encoded                                |
+| Memory           | 512 texels square at first, doubled to 1024 and 2048: 16, 64 and 256 tiles; 1.3, 5.6 and 22 MB         |
+| Full             | The tile longest unseen is given up. One the pass itself shows never is: the next glyph draws directly |
+| Growth           | Cells keep their places; every tile is drawn again into the larger texture                             |
+| Another renderer | Has tiles of its own, so a lost device that comes back as a new renderer draws them again              |
+
+**Zoom and rotation.** The fragment decides from its own derivatives, so distance and tilt need nothing from the CPU.
+Where a pixel spans a texel or more it shows the tile, trilinear and four times anisotropic. From there to 0.7 of a
+texel it blends into the glyph's commands run directly, and below that only those are seen.
+
+**Compilation.** The text shader compiles with the first color glyph and draws single-color glyphs at once. The shader
+that draws tiles, and the larger text shader that runs commands, compile with `compileAsync` once a glyph needs them.
+Until the first is ready such a glyph is blank and keeps its space; until the second is ready an enlarged glyph shows
+its tile, and one without a tile is blank. `colorGlyphsReady(renderer)` resolves when nothing is compiling.
 
 ## Cache keys
 
@@ -235,7 +266,6 @@ Axis coordinates are the normalized `F2Dot14` values, after `avar`.
 
 - **Another palette or text color:** the text color is an input of the shader and changes no record. A palette is
   another instance: its commands are read again and its curves are found in the cache.
-- **Text color:** a tile that a stop paints in the text's color is kept per color.
 - **Axes that move:** each step is another instance. Its records and curves are read again, for the glyphs drawn. The
   previous step's are unused and their space is reclaimed.
 - **One layer changed:** records are immutable. The producer returns another record under another instance, and never
