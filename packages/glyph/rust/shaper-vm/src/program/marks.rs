@@ -109,7 +109,7 @@ fn around(
     let leftward = if horizontal {
         plan.direction == Direction::RightToLeft
     } else {
-        program.styles[plan.style].way == BACKWARD
+        plan.style.way == BACKWARD
     };
     for (mark, position) in marks {
         let class = class(mark);

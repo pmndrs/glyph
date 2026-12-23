@@ -240,7 +240,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
             _ => run.drop_ignorables(),
         }
     }
-    let last = program.styles[plan.style].steps[3];
+    let last = plan.style.steps[3];
     if last != 0 {
         // Steps go through text as it is read.
         if run.backward {

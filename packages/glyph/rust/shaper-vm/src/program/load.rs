@@ -2,7 +2,6 @@
 
 use super::automaton::{Automaton, Transducer};
 use super::passes::{Choice, Group, Pass};
-use super::script;
 use super::unicode::Unicode;
 use super::wire::*;
 use super::Error;
@@ -96,41 +95,43 @@ impl<'a> Reader<'a> {
         self.column(n, shape, &mut column);
         column
     }
-    /// Appends the tables of an operation, written as `LAYOUTS` says, and checks them against how
-    /// many glyphs, sets and values there are.
-    fn tables(
+    /// Appends a table written as `LAYOUTS` or `SECTIONS` say to `own`, and those inside of it to
+    /// `code`, and checks them against limits by letter.
+    pub fn tables(
         &mut self,
-        layout: &[u8],
-        limits: [u32; 3],
+        mut layout: &[u8],
+        limits: &Limits,
         may_delete: bool,
+        own: &mut Vec<u32>,
         code: &mut Vec<u32>,
     ) -> Option<()> {
         // The column's length, where the last one starts, and where the table does.
-        let (mut n, mut last, mut head) = (0, code.len(), None);
-        for (i, what) in layout.iter().enumerate() {
-            let from = code.len();
+        let (mut n, mut last, mut head) = (0, own.len(), None);
+        while let Some((what, rest)) = layout.split_first() {
+            layout = rest;
+            let from = own.len();
             let mut limit = None;
             match what {
                 b'N' | b'M' => {
                     let count = self.count();
                     n = if *what == b'N' { count } else { n + count };
-                    code.push(count as u32);
+                    own.push(count as u32);
                 }
-                b'w' => code.push(self.num()),
-                b'=' => self.column(n, Shape::Plain, code),
-                b'+' => self.column(n, Shape::Ascending, code),
-                b'~' => self.column(n, Shape::Deltas, code),
+                b'w' => own.push(self.num()),
+                b'=' => self.column(n, Shape::Plain, own),
+                b'+' => self.column(n, Shape::Ascending, own),
+                b'~' => self.column(n, Shape::Deltas, own),
                 b'E' => {
-                    self.column(n, Shape::Ascending, code);
-                    n = code[from..].last().map_or(0, |end| *end as usize);
+                    self.column(n, Shape::Ascending, own);
+                    n = own[from..].last().map_or(0, |end| *end as usize);
                 }
-                b'p' => code.extend(pairs(self, n)),
-                b'P' => points(self, n, code),
+                b'p' => own.extend(pairs(self, n)),
+                b'P' => points(self, n, own),
                 b'Q' => {
-                    self.column(n, Shape::Plain, code);
-                    let classes = code[head? + 2] as usize;
+                    self.column(n, Shape::Plain, own);
+                    let classes = own[head? + 2] as usize;
                     n = 0;
-                    for parts in &mut code[from..] {
+                    for parts in &mut own[from..] {
                         n += (parts.saturating_sub(1) as usize).checked_mul(classes)?;
                         if *parts > 255 || n >= 1 << 24 {
                             return None;
@@ -140,33 +141,46 @@ impl<'a> Reader<'a> {
                 }
                 b'{' => {
                     head = Some(from);
-                    code.push(0);
+                    own.push(0);
                 }
-                b'a' => n = code[head? + 1] as usize,
-                b'b' => n = code[head? + 3] as usize,
+                b'a' => n = own[head? + 1] as usize,
+                b'b' => n = own[head? + 3] as usize,
                 b'*' => {
                     let count = self.count();
-                    code.push(count as u32);
+                    own.push(count as u32);
                     for _ in 0..count {
-                        self.tables(&layout[i + 1..], limits, may_delete, code)?;
+                        self.tables(layout, limits, may_delete, own, code)?;
                     }
                     break;
                 }
-                b'g' => limit = Some(limits[0]),
-                b's' => limit = Some(limits[1]),
-                _ => limit = Some(limits[2]),
+                b'(' => {
+                    for _ in 0..n {
+                        let mut table = Vec::new();
+                        self.tables(layout, limits, may_delete, &mut table, code)?;
+                        own.push(code.len() as u32);
+                        code.append(&mut table);
+                    }
+                    let mut open = 1;
+                    while open > 0 {
+                        let (what, rest) = layout.split_first()?;
+                        open = open + (*what == b'(') as u32 - (*what == b')') as u32;
+                        layout = rest;
+                    }
+                }
+                b')' => break,
+                letter => limit = limits.get((letter - b'a') as usize),
             }
             if self.short {
                 return None;
             }
             if let Some(limit) = limit {
-                let is_known = |v: &u32| *v < limit || may_delete && *v == GONE;
-                self.check(code[last..].iter().all(is_known));
+                let is_known = |v: &u32| v < limit || may_delete && *v == GONE;
+                self.check(own[last..].iter().all(is_known));
             }
             last = from;
         }
         if let Some(head) = head {
-            code[head] = (code.len() - head) as u32;
+            own[head] = (own.len() - head) as u32;
         }
         Some(())
     }
@@ -238,10 +252,31 @@ pub(super) struct Op {
     pub starts: usize,
 }
 
-pub(super) struct Trigger {
-    pub start: Vec<u32>,
-    /// Empty when any glyph may follow.
-    pub next: Vec<u32>,
+/// How large numbers may be, by the letters of `SECTIONS`.
+type Limits = [u32; 26];
+
+/// A table of `SECTIONS`: a count, then columns that long.
+#[derive(Clone, Copy)]
+pub(super) struct Table<'a>(&'a [u32]);
+
+impl<'a> Table<'a> {
+    pub const EMPTY: Table<'static> = Table(&[0]);
+
+    pub fn len(self) -> usize {
+        self.0[0] as usize
+    }
+    #[inline]
+    pub fn column(self, column: usize) -> &'a [u32] {
+        &self.0[1 + column * self.len()..][..self.len()]
+    }
+    pub fn at(self, row: usize, column: usize) -> u32 {
+        self.column(column)[row]
+    }
+    /// What it says of one of its ascending keys.
+    pub fn find(self, key: u32) -> Option<u32> {
+        let row = self.column(0).binary_search(&key).ok()?;
+        Some(self.at(row, 1))
+    }
 }
 
 /// Values for pairs of one first glyph.
@@ -254,44 +289,6 @@ pub(super) struct Entry {
     /// Where the columns of its row start in `cells`, less one; zero without a row.
     pub row: u32,
     pub columns: u32,
-}
-
-/// What kind of shaping a script asks for.
-pub(super) struct Style {
-    /// `FORWARD`, `BACKWARD` or `EITHER`.
-    pub way: u32,
-    /// `COMPOSES`, `FALLS_BACK` and the like.
-    pub asks: u32,
-    /// Steps, by their place and one more: before normalization, once marks are in order, once
-    /// glyphs have their masks, and once they have their places.
-    pub steps: [u32; 4],
-    /// Tables, one more than their place: what characters start with that Unicode does not split
-    /// so, or zero for those left whole, and what pairs compose to.
-    pub splits: u32,
-    pub joins_pairs: u32,
-    /// What it says of each feature of the font: `WHEN`, `MANUAL` and the like.
-    pub features: Vec<u32>,
-}
-
-/// How a script is shaped across or down.
-pub(super) struct Setup {
-    pub style: usize,
-    /// For substitution and positioning, the default system and those of languages.
-    pub systems: [(u32, Vec<(u32, u32)>); 2],
-    /// Where positions come from: `FROM_LOOKUPS` and the like.
-    pub from: u32,
-    /// Whether the font's passes substitute glyphs.
-    pub rewrites: bool,
-    /// Which of its tags the font lists the script under: see `PARAMETERS`.
-    pub version: u32,
-}
-
-pub(super) struct System {
-    pub features: Vec<u32>,
-    /// Operations with the features that switch them on. One without any is a step of the script.
-    pub ops: Vec<(u32, Vec<u32>)>,
-    /// Glyphs, as sets, that features would replace whatever is around them.
-    pub tests: Vec<(u32, Vec<u32>)>,
 }
 
 /// How many characters there are.
@@ -349,8 +346,6 @@ pub struct Program {
     /// word of the characters left out.
     pub(super) categories: Vec<(Runs, u32)>,
     pub(super) automata: Vec<Automaton>,
-    /// What steps look up.
-    pub(super) tables: Vec<Vec<(u32, u32)>>,
     /// The words of each step, and the numbers in them.
     pub(super) steps: Vec<(Vec<u64>, Vec<i32>)>,
     /// Selector, character, glyph.
@@ -370,11 +365,10 @@ pub struct Program {
     pub(super) ops: Vec<Op>,
     pub(super) code: Vec<u32>,
     pub(super) starts: Vec<u16>,
-    pub(super) triggers: Vec<Vec<Trigger>>,
-    /// Operations of the legacy kern table, and whether each is for lines across.
-    pub(super) kerns: Vec<(u32, bool)>,
+    /// Where the tables of `SECTIONS` are in the code.
+    sections: [u32; SECTIONS.len()],
     /// How many operations change glyphs. The others, after them, move them.
-    substitutions: u32,
+    pub(super) substitutions: u32,
     /// How many operations rules and features run. The others are those of passes and of `kerns`.
     rules: u32,
     pub(super) kern_table: u32,
@@ -385,13 +379,6 @@ pub struct Program {
     pub(super) groups: Vec<Group>,
     /// What every grapheme's advance grows by, across and down.
     pub(super) tracking: [i32; 2],
-    pub(super) features: Vec<u32>,
-    pub(super) styles: Vec<Style>,
-    pub(super) systems: Vec<System>,
-    pub(super) setups: Vec<Setup>,
-    /// Name, what steps are told of it, and setups to the right, to the left and down, one more than their places or
-    /// zero for a script the font was compiled without.
-    pub(super) scripts: Vec<(u32, [i32; PARAMETERS], [usize; 3])>,
 }
 
 impl Program {
@@ -498,42 +485,73 @@ impl Program {
         }
         let most = self.kerning(r)?;
         self.operations(r, sets as u32, &most)?;
-        for _ in 0..self.ops.len() {
-            let triggers = (0..r.count()).map(|_| {
-                let n = r.count();
-                let start = r.ascending(n);
-                let n = r.num().saturating_sub(1) as usize;
-                Trigger {
-                    start,
-                    next: r.ascending(n),
-                }
-            });
-            let triggers: Vec<Trigger> = triggers.collect();
-            let is_known = |t: &Trigger| {
-                let last = [&t.start, &t.next].map(|list| list.last().map_or(0, |c| *c as usize));
-                last.iter().all(|class| *class < all)
-            };
-            // A round has a bit for each.
-            r.check(triggers.len() <= 32 && triggers.iter().all(is_known));
-            self.triggers.push(triggers);
-        }
-        // They come last.
-        let kerns = r.count();
-        let first = self.ops.len().checked_sub(kerns)? as u32;
-        r.check(first >= self.rules && (first..).take(kerns).all(|op| self.places(op)));
-        self.kerns = (first..)
-            .zip(r.all(kerns))
-            .map(|(op, across)| (op, across != 0))
-            .collect();
         self.kern_table = r.num();
         self.passes(r)?;
-        self.languages(r);
+        let limits = &mut [0; 26];
+        let mut limit = |letter: u8, to: usize| limits[(letter - b'a') as usize] = to as u32;
+        limit(b's', sets);
+        limit(b'k', all);
+        // A round has a bit for each.
+        limit(b't', 33);
+        limit(b'i', (self.rules - self.substitutions) as usize);
+        self.section(r, limits, 0..STYLES)?;
         self.behaviour(r)?;
-        if r.short || !r.bytes.is_empty() || !self.is_linked() {
+        let mut limit = |letter: u8, to: usize| limits[(letter - b'a') as usize] = to as u32;
+        limit(b'z', self.steps.len() + 1);
+        limit(b'o', self.substitutions as usize + self.steps.len());
+        limit(b'f', made_up(self.table(FEATURE_NAMES).len()) + 1);
+        self.section(r, limits, STYLES..SECTIONS.len())?;
+        let kerns = self.first_kern();
+        let is_whole = self.table(TRIGGERS).len() == self.ops.len()
+            && kerns >= self.rules as usize
+            && (kerns..self.ops.len()).all(|op| self.places(op as u32));
+        if !r.bytes.is_empty() || !is_whole || !self.splits_end() {
             return None;
         }
         self.settle_characters();
         Some(())
+    }
+
+    fn section(
+        &mut self,
+        r: &mut Reader,
+        limits: &mut Limits,
+        numbers: core::ops::Range<usize>,
+    ) -> Option<()> {
+        for number in numbers {
+            let (layout, letter, more) = SECTIONS[number];
+            let mut table = Vec::new();
+            r.tables(layout, limits, false, &mut table, &mut self.code)?;
+            if r.short {
+                return None;
+            }
+            limits[(letter - b'a') as usize] = table[0] + more;
+            self.sections[number] = self.code.len() as u32;
+            self.code.append(&mut table);
+        }
+        Some(())
+    }
+
+    /// One of `SECTIONS`.
+    pub(super) fn table(&self, section: usize) -> Table<'_> {
+        self.table_at(self.sections[section])
+    }
+
+    /// A table some column says the place of.
+    #[inline]
+    pub(super) fn table_at(&self, place: u32) -> Table<'_> {
+        Table(&self.code[place as usize..])
+    }
+
+    /// A table of keys by its number.
+    pub(super) fn keys(&self, number: usize) -> Option<Table<'_>> {
+        let places = self.table(TABLES).column(0);
+        Some(self.table_at(*places.get(number)?))
+    }
+
+    /// The first operation of the legacy kern table. They come last.
+    pub(super) fn first_kern(&self) -> usize {
+        self.ops.len().saturating_sub(self.table(KERNS).len())
     }
 
     pub fn facts(&self) -> Facts {
@@ -681,6 +699,11 @@ impl Program {
         let values = self.values.len() as u32;
         self.substitutions = r.num();
         self.rules = r.num();
+        r.check(self.substitutions <= self.rules);
+        let mut limits = [0; 26];
+        limits[(b'g' - b'a') as usize] = glyphs as u32;
+        limits[(b's' - b'a') as usize] = sets;
+        limits[(b'v' - b'a') as usize] = values;
         // Operations that rules run, and those rules.
         let mut runs = Vec::new();
         for number in 0..r.count() as u32 {
@@ -708,7 +731,7 @@ impl Program {
                 _ if !layout.is_empty() => {
                     // Passes delete glyphs too.
                     let may_delete = number >= self.rules;
-                    r.tables(layout, [glyphs as u32, sets, values], may_delete, code)?;
+                    r.tables(layout, &limits, may_delete, code, &mut Vec::new())?;
                 }
                 PAIR | PAIR_BOTH | KERN => {
                     if kind == KERN {
@@ -895,108 +918,23 @@ impl Program {
         Some(())
     }
 
-    /// Whether everything a request can name is there.
-    fn is_linked(&self) -> bool {
-        let is_slot = |slot: &u32| *slot as usize <= made_up(self.features.len());
-        let sets = self.sets.len() / self.stride;
-        let (steps, tables) = (self.steps.len() as u32, self.tables.len() as u32);
-        let split_ends = |(c, _): &(u32, u32), table: &[(u32, u32)]| {
-            let next = |c: &u32| match script::find(table, *c) {
-                Some(0) => None,
-                Some(first) => Some(first),
-                None => self.unicode.split(*c).map(|halves| halves.0),
-            };
-            core::iter::successors(Some(*c), next).nth(16).is_none()
-        };
-        let is_style = |style: &Style| {
-            let table = (style.splits as usize).wrapping_sub(1);
-            let splits = self.tables.get(table).map_or(&[][..], |table| table);
-            style.steps.iter().all(|step| *step <= steps)
-                && style.splits.max(style.joins_pairs) <= tables
-                && splits.iter().all(|entry| split_ends(entry, splits))
-        };
-        let is_system = |system: &System| {
-            let is_op = |(op, slots): &(u32, Vec<u32>)| {
-                if slots.is_empty() {
-                    return (1..=steps).contains(op);
-                }
-                *op < self.rules && slots.iter().all(is_slot)
-            };
-            let is_test = |test: &(u32, Vec<u32>)| test.1.iter().all(|set| (*set as usize) < sets);
-            system.ops.iter().all(is_op) && system.tests.iter().all(is_test)
-        };
-        // Substitutions and what moves glyphs are kept apart.
-        let is_of = |system: u32, table: usize| {
-            self.systems.get(system as usize).is_some_and(|system| {
-                let ops = system.ops.iter().filter(|op| !op.1.is_empty());
-                let mut changes = ops.map(|op| op.0 < self.substitutions);
-                changes.all(|changes| changes == (table == 0))
+    /// Whether no style splits characters without end.
+    fn splits_end(&self) -> bool {
+        self.table(STYLES).column(6).iter().all(|splits| {
+            let table = self.keys((*splits as usize).wrapping_sub(1));
+            table.is_none_or(|table| {
+                let next = |c: &u32| match table.find(*c) {
+                    Some(0) => None,
+                    Some(first) => Some(first),
+                    None => self.unicode.split(*c).map(|halves| halves.0),
+                };
+                let ends = |c: &u32| core::iter::successors(Some(*c), next).nth(16).is_none();
+                table.column(0).iter().all(ends)
             })
-        };
-        let is_setup = |setup: &Setup| {
-            let mut both = setup.systems.iter().enumerate();
-            setup.style < self.styles.len()
-                && both.all(|(table, (default, others))| {
-                    is_of(*default, table) && others.iter().all(|other| is_of(other.1, table))
-                })
-        };
-        let mut setups = self.scripts.iter().flat_map(|script| script.2);
-        self.styles.iter().all(is_style)
-            && self.systems.iter().all(is_system)
-            && self.setups.iter().all(is_setup)
-            && setups.all(|setup| setup <= self.setups.len())
+        })
     }
 
-    fn languages(&mut self, r: &mut Reader) {
-        let names = r.count();
-        self.features = r.all(names);
-        for _ in 0..r.count() {
-            let n = r.count();
-            let features = r.ascending(n);
-            let ops = (0..r.count()).map(|_| {
-                let op = r.num();
-                let n = r.count();
-                (op, r.ascending(n))
-            });
-            let ops = ops.collect();
-            let tests = (0..r.count()).map(|_| {
-                let slot = r.num();
-                let n = r.count();
-                (slot, r.all(n))
-            });
-            let tests = tests.collect();
-            self.systems.push(System {
-                features,
-                ops,
-                tests,
-            });
-        }
-        for _ in 0..r.count() {
-            let [style, version] = [0; 2].map(|_| r.num());
-            let systems = [0; 2].map(|_| {
-                let default = r.num();
-                let languages = (0..r.count()).map(|_| (r.num(), r.num()));
-                (default, languages.collect())
-            });
-            let how = r.num();
-            self.setups.push(Setup {
-                style: style as usize,
-                version,
-                systems,
-                from: how & !REWRITES,
-                rewrites: how & REWRITES != 0,
-            });
-        }
-        for _ in 0..r.count() {
-            let name = r.num();
-            let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
-            let setups = [0; 3].map(|_| r.num() as usize);
-            self.scripts.push((name, parameters, setups));
-        }
-    }
-
-    /// Reads what its scripts need: categories of characters, automata, tables and steps, and what
-    /// each style of shaping asks for.
+    /// Reads what its scripts need: categories of characters, automata and steps.
     fn behaviour(&mut self, r: &mut Reader) -> Option<()> {
         for _ in 0..r.count() {
             let other = r.num();
@@ -1006,31 +944,7 @@ impl Program {
             self.automata.push(Automaton::read(r)?);
         }
         for _ in 0..r.count() {
-            let n = r.count();
-            let keys = r.ascending(n);
-            self.tables.push(keys.into_iter().zip(r.all(n)).collect());
-        }
-        for _ in 0..r.count() {
             self.link(r)?;
-        }
-        for _ in 0..r.count() {
-            let [way, asks] = [0; 2].map(|_| r.num());
-            let steps = [0; 4].map(|_| r.num());
-            let [splits, joins_pairs] = [0; 2].map(|_| r.num());
-            let n = r.count();
-            let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();
-            let of = |name: &u32| script::find(&says, *name).unwrap_or(ON_REQUEST);
-            if steps.iter().any(|step| *step as usize > self.steps.len()) {
-                return None;
-            }
-            self.styles.push(Style {
-                way,
-                asks,
-                steps,
-                splits,
-                joins_pairs,
-                features: self.features.iter().map(of).collect(),
-            });
         }
         Some(())
     }
@@ -1050,8 +964,10 @@ impl Program {
             recent[0] = register;
             Some(register)
         };
+        let names = self.table(FEATURE_NAMES).column(0);
+        let tables = self.table(TABLES).len();
         let slot = |name| {
-            let slot = self.features.binary_search(&name);
+            let slot = names.binary_search(&name);
             slot.map_or(0, |slot| slot as u32 + 1)
         };
         let mut numbers: Vec<i32> = Vec::new();
@@ -1086,7 +1002,7 @@ impl Program {
                     b'f' if given >= FIELDS => return None,
                     b't' if given >= TESTS => return None,
                     b'a' if given as usize >= self.automata.len() => return None,
-                    b'l' if given as usize >= self.tables.len() => return None,
+                    b'l' if given as usize >= tables => return None,
                     b'o' if !(ADD..=WITHOUT).contains(&given) => return None,
                     _ => given,
                 };

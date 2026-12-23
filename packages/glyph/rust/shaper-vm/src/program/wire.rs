@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 21;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -48,9 +48,10 @@ pub const TO_LAST: u32 = 3;
 /// - `p` and `P` points, and points that may be absent;
 /// - `Q` one more than the parts of each base, as a number with where its points end above it.
 ///
-/// `g`, `s` and `v` check that what was read last are glyphs, sets or values. `*` reads a count
-/// and then the rest as often. `{` starts a table with its size, and `a` and `b` go back to the
-/// first and third count in it.
+/// Other small letters check that what was read last is below a limit: `g` glyphs, `s` sets, `v`
+/// values, and those of `SECTIONS`. `*` reads a count and then the rest as often. `{` starts a table
+/// with its size, and `a` and `b` go back to the first and third count in it. What is in brackets is
+/// a table for each row, elsewhere, and the column says where.
 pub const LAYOUTS: [&[u8]; 14] = [
     b"N+~g",
     b"N+E~g",
@@ -68,6 +69,44 @@ pub const LAYOUTS: [&[u8]; 14] = [
     b"w",
 ];
 
+/// Sections in the order they are written, as tables of the same kind: a count and columns as long.
+/// With each comes the letter of a limit it sets, to how many rows it has and a number more.
+pub const SECTIONS: [(&[u8], u8, u32); 9] = [
+    (b"N+", b'n', 0),
+    (b"N(N+=)", b'l', 1),
+    (b"N===z=z=z=z=l=l(N+=)", b'y', 0),
+    (b"N(N+)(N=o(N+f))(N=(N=s))", b'c', 0),
+    (b"N(N+)(N=i(N+f))", b'd', 0),
+    (b"N=y===c(N==c)=d(N==d)", b'u', 1),
+    (b"N======u=u=u", b'n', 0),
+    (b"N=", b'n', 0),
+    (b"N(Nt(N+k)(N+k))", b'n', 0),
+];
+/// Names of features.
+pub const FEATURE_NAMES: usize = 0;
+/// Keys and what they stand for.
+pub const TABLES: usize = 1;
+/// The way text runs, what is asked for, the steps before normalization, once marks are in order,
+/// once glyphs have their masks and once they have their places, then tables: what characters start
+/// with that Unicode does not split so, or zero for those left whole, and what pairs compose to.
+/// Steps and tables are one more than their place. Last, names of features and what is said of each.
+pub const STYLES: usize = 2;
+/// For a language the places of its features, then operations with what switches them on, and tests:
+/// a feature by its place, and sets of glyphs it would replace whatever is around them. Numbers
+/// after the last operation are steps, which nothing has to switch on.
+pub const SUBSTITUTING: usize = 3;
+/// The same without tests, with operations counted from the first that moves glyphs.
+pub const PLACING: usize = 4;
+/// A style, which of its tags the font lists the script under (see `PARAMETERS`), where positions
+/// come from, and for either of the above the default system and those of languages by name.
+pub const SETUPS: usize = 5;
+/// Its name, what steps are told of it, and setups to the right, to the left and down, one more than
+/// their places or zero where the font was compiled without.
+pub const SCRIPTS: usize = 6;
+/// Whether each of the last operations, those of the legacy kern table, is for lines across.
+pub const KERNS: usize = 7;
+/// For each operation where it can start: classes, and those that may follow or none for any.
+pub const TRIGGERS: usize = 8;
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
 
