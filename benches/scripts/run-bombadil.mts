@@ -6,7 +6,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { brokenProperties, type Property } from '../bombadil/properties.ts';
+import { brokenProperties, PIXEL_ROUNDING, type Property } from '../bombadil/properties.ts';
 import type { Backend, PageState, RendererName } from '../src/bombadil/contract.ts';
 import { FAULTS, type Fault } from '../src/bombadil/faults.ts';
 import { KNOWN_FAULTS, knownFaultsOf, type KnownFault } from '../src/bombadil/known-faults.ts';
@@ -37,7 +37,13 @@ const benches = fileURLToPath(new URL('..', import.meta.url));
 function runs(): Run[] {
   const three = { renderer: 'three', backend: 'webgpu', formats: 'slug,bitmap' } as const;
   if (mode === 'faults') {
-    return (Object.keys(FAULTS) as Fault[]).map((fault) => ({ ...three, name: `fault-${fault}`, seconds: 60, fault }));
+    return (Object.keys(FAULTS) as Fault[]).map((fault) => ({
+      ...three,
+      name: `fault-${fault}`,
+      seconds: 60,
+      fault,
+      ...(fault === 'nudged-glyph' ? { formats: 'msdf' } : {}),
+    }));
   }
   const each = mode === 'long' ? Number(option('minutes') ?? 10) * 60 : undefined;
   if (mode !== 'short' && mode !== 'long') throw new Error(`unknown mode ${mode}`);
@@ -174,6 +180,9 @@ try {
         : outcome.exitCode === 2 && outcome.violated.includes(SPECIFIED[expected]);
     print(
       `${passed ? 'ok  ' : 'FAIL'} ${run.name}: ${String(outcome.actions)} actions, ${String(state?.ops ?? 0)} operations, ${String(state?.pixels.checks ?? 0)} frames compared, ${String(state?.caret.checked ?? 0)} carets, ${String(state?.failures.provoked ?? 0)} failures provoked, ${String(state?.idle.checks ?? 0)} idle and ${String(state?.released.checks ?? 0)} release checks, trace ${String(Math.round(size / 1024))} KiB`,
+    );
+    print(
+      `     ${String(state?.pixels.inexact ?? 0)} frames were not equal to the fresh one, by at most ${String(state?.pixels.largest ?? 0)} of 255; allowed: ${JSON.stringify(PIXEL_ROUNDING)}`,
     );
     for (const [name, times] of Object.entries(state?.known ?? {})) {
       print(`     known fault ${name}, ${String(times)} times: ${KNOWN_FAULTS[name as KnownFault].avoids}`);

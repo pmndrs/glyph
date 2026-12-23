@@ -7,6 +7,8 @@ export const FAULTS = {
   'late-edit': 'layout',
   /** Property 2: the drawn frame is one pixel off. */
   'shifted-frame': 'pixels',
+  /** Property 2: one MSDF glyph is drawn a small part of a pixel off. */
+  'nudged-glyph': 'pixels',
   /** Property 2: a removed text stays on screen. */
   'ghost-text': 'pixels',
   /** Property 3: the caret lands one unit after the place that was asked for. */

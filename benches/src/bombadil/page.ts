@@ -2,7 +2,7 @@
 // frame compares that scene with a fresh one made from the model. Everything a run chose is in `log`.
 //
 // ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all (default: a sample) &pixels=N (compare every Nth
-// frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &known=<names from known-faults.ts>
+// frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &nudge=<pixels> &known=<names from known-faults.ts>
 // &log=1 (send the log and the state to the server that serves the page)
 import { activityOf, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
 
@@ -25,6 +25,8 @@ const seed = Number(query.get('seed') ?? 1);
 const everyCaret = query.get('carets') === 'all';
 const pixelsEvery = Number(query.get('pixels') ?? 1);
 const fault = plantedFault(query.get('fault'));
+/** How far `nudged-glyph` moves its glyph, in pixels. */
+const nudge = Number(query.get('nudge') ?? 1 / 64);
 const known = new Map(
   (query.get('known') ?? '')
     .split(',')
@@ -92,7 +94,7 @@ let state: PageState = {
   ops: 0,
   texts: 0,
   layout: { compared: 0, structure: null, delta: 0, where: null },
-  pixels: { checks: 0, lit: 0, different: 0, channel: 0, where: null },
+  pixels: { checks: 0, lit: 0, different: 0, channel: 0, where: null, inexact: 0, largest: 0 },
   caret: { checked: 0, problem: null },
   selection: null,
   errors: { uncaught: [], gpu: [], unexpected: [] },
@@ -275,6 +277,7 @@ function recreate(): void {
   }
   publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
   live = createStage();
+  plantGlyph(live, nudge);
   for (const entry of [...texts.values()])
     texts.set(entry.model.id, { model: entry.model, text: mount(live, entry.model) });
 }
@@ -312,6 +315,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   if (drawn !== undefined) show(drawn);
 
   const fresh = createStage();
+  plantGlyph(fresh, 0);
   try {
     const copies = models().map((model) => [model.id, mount(fresh, model)] as const);
     const layout = compareAllLayouts(copies);
@@ -319,7 +323,15 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       const errors = fresh.draw(scrollY);
       if (errors.length !== 0) unexpected.push(`fresh frame: ${errors.map(message).join('; ')}`);
       const compared = comparePixels(drawn, await renderer.read(), renderer.width);
-      publishState({ pixels: { ...compared, checks: state.pixels.checks + 1 } });
+      const { checks, inexact, largest } = state.pixels;
+      publishState({
+        pixels: {
+          ...compared,
+          checks: checks + 1,
+          inexact: inexact + (compared.different === 0 ? 0 : 1),
+          largest: Math.max(largest, compared.channel),
+        },
+      });
     }
     publishState({ layout });
   } finally {
@@ -471,6 +483,13 @@ function checkIdle(): void {
   const viewportOnly = spent.wasmCalls === 0 && spent.uploads === 1 && spent.uploadBytes === 8;
   const counted = viewportOnly && avoids('viewport-upload') ? { wasmCalls: 0, uploads: 0, uploadBytes: 0 } : spent;
   publishState({ idle: { ...counted, checks: state.idle.checks + 1 } });
+}
+
+/** Planted fault `nudged-glyph`: one MSDF letter besides the texts, `right` pixels away from its place. */
+function plantGlyph(stage: Stage, right: number): void {
+  if (fault !== 'nudged-glyph') return;
+  const model = { ...textModel(random(0), 0, ['msdf']), text: 'R', order: 'latin', layout: {}, width: null } as const;
+  stage.add(properties({ ...model, style: { fontSize: 24, color: '#ffffff' } }, stacks), 300 + right, 300);
 }
 
 function plantErrors(): void {
@@ -699,6 +718,7 @@ async function boot(): Promise<void> {
   }
   live.dispose();
   live = createStage();
+  plantGlyph(live, nudge);
   listen();
   publishState({ ready: true });
   void run();

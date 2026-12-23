@@ -80,7 +80,11 @@ export function compareLayouts(live: GlyphLayoutInspection, fresh: GlyphLayoutIn
 
 const broken = (structure: string): LayoutDifference => ({ structure, delta: 0, where: null });
 
-export function comparePixels(live: Uint8Array, fresh: Uint8Array, width: number): Omit<PageState['pixels'], 'checks'> {
+export function comparePixels(
+  live: Uint8Array,
+  fresh: Uint8Array,
+  width: number,
+): Omit<PageState['pixels'], 'checks' | 'inexact' | 'largest'> {
   let lit = 0;
   let different = 0;
   let channel = 0;

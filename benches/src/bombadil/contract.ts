@@ -91,6 +91,9 @@ export interface PageState {
     readonly different: number;
     readonly channel: number;
     readonly where: string | null;
+    /** Compared frames that were not equal to the fresh one, and the largest difference of any of them. */
+    readonly inexact: number;
+    readonly largest: number;
   };
   readonly caret: { readonly checked: number; readonly problem: string | null };
   readonly selection: {
