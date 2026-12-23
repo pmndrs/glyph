@@ -918,15 +918,42 @@ pub const UNFINISHED: [&[u8; 4]; 3] = [b"Khmr", b"Mymr", b"Qaag"];
 
 /// What a refused request is counted under. It fails for one that should have been shaped.
 pub fn refusal(font: &FontRef, r: &Request) -> String {
+    refusal_of(font, r).unwrap_or_else(|why| panic!("{why}: {r:?}"))
+}
+
+/// The same, or an error for a request that should have been shaped.
+pub fn refusal_of(font: &FontRef, r: &Request) -> Result<String, String> {
     let script = String::from_utf8_lossy(&r.script);
+    let way = ["to the right", "to the left", "down", "up"][r.direction as usize];
     let features = font.gsub().ok().and_then(|gsub| gsub.feature_list().ok());
-    let is_stretch = |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
-    if features.is_some_and(|list| list.feature_records().iter().any(is_stretch)) {
-        return "stretching, not finished".into();
+    let is_stretch =
+        |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
+    let stretches = features.is_some_and(|list| list.feature_records().iter().any(is_stretch));
+    if UNFINISHED.contains(&&r.script) {
+        Ok(format!("{script} {way}, not finished"))
+    } else if stretches && [b"Arab", b"Syrc"].contains(&&r.script) {
+        Ok(format!("{script} {way}, stretching is not finished"))
+    } else {
+        Err(format!("{script} {way}, refused"))
     }
-    assert!(UNFINISHED.contains(&&r.script), "refused: {r:?}");
-    let way = if r.direction < 2 { "across" } else { "down" };
-    format!("{script} {way}, not finished")
+}
+
+/// How the compiler begins to say why it refuses a font that it may refuse for now. No font of the
+/// repository is one of these.
+const REFUSED_FONTS: &[&str] = &[
+    "U+",
+    "a font without head or hhea",
+    "a glyph map value of 0xFFFF",
+    "a lookup with too many subtable combinations",
+    "a required feature",
+    "an unreadable ligature",
+    "rules nested more than six deep",
+];
+
+/// Whether a font may be refused for a reason.
+pub fn may_refuse(why: &str) -> bool {
+    let why = why.strip_prefix("font cannot be compiled: ").unwrap_or(why);
+    REFUSED_FONTS.iter().any(|start| why.starts_with(start))
 }
 
 const WHOLE: (u32, u32) = (0, u32::MAX);
