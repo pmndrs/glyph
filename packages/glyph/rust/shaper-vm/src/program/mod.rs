@@ -5,8 +5,8 @@
 //! operations, already in the order they run, with the classes that can start each. Building a
 //! plan only fills masks in, and an operation visits only the positions it can start at.
 //!
-//! What a script needs beyond that is not in the machine. It is in the library that fonts share:
-//! the order its features apply in, categories of its characters, automata that find syllables and
+//! What a script needs beyond that is not in the machine. The compiler links it into the font: the
+//! order its features apply in, categories of its characters, automata that find syllables and
 //! joined letters, and steps that reorder or rewrite the run. The compiler refuses what no
 //! operation expresses.
 
@@ -23,21 +23,15 @@ mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
-pub use load::{fingerprint, Facts, Program};
+pub use load::{Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
-
-/// The library fonts are compiled for. Hosts ship it beside them; `compiler::program::library`
-/// writes it.
-pub const LIBRARY: &[u8] = include_bytes!("library.bin");
 
 /// Why a program is refused, or does not finish.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     /// The font was compiled for another version of this machine.
     Version,
-    /// The font was compiled for another library.
-    Library,
     /// The bytes are not a program.
     Malformed,
     /// The text takes more work than any that ends would.
@@ -48,7 +42,6 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         f.write_str(match self {
             Self::Version => "the font program is of another version",
-            Self::Library => "the font program was compiled for another library",
             Self::Malformed => "the font program is malformed",
             Self::Endless => "the font program does not finish with this text",
         })

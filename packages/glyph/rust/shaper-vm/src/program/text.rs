@@ -1,6 +1,5 @@
 //! From characters to the first glyphs: clusters, direction, normalization and feature masks.
 
-use alloc::vec::Vec;
 use super::load::{Program, SPECIAL};
 use super::marks;
 use super::plan::{Direction, Plan};
@@ -9,6 +8,7 @@ use super::script;
 use super::unicode::*;
 use super::wire::*;
 use super::{Error, Text};
+use alloc::vec::Vec;
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;

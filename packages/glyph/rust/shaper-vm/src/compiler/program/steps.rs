@@ -508,13 +508,6 @@ impl Library {
         }
     }
 
-    /// Names of all steps, in the order they are numbered in.
-    pub fn names(&self) -> Vec<&str> {
-        let mut names: Vec<_> = self.steps.keys().map(|name| name.as_str()).collect();
-        names.sort();
-        names
-    }
-
     /// The words of a step.
     pub fn compile(&self, name: &str) -> Vec<u32> {
         let mut code = Code {
