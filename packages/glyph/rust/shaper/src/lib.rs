@@ -188,7 +188,7 @@ impl ShaperRegistry {
         let Some(shaping) = shaping::Font::new(program) else {
             return STATUS_INVALID_FONT;
         };
-        if !valid_extents(shaping.program().glyph_count(), extents, availability) {
+        if !valid_extents(extents, availability) {
             return STATUS_INVALID_EXTENTS;
         }
         let (underline_position, underline_thickness) = unpack_decoration_metrics(underline_packed);
@@ -454,16 +454,12 @@ pub(crate) fn valid_utf16_boundary(text: &[u16], offset: u32) -> bool {
     !((0xd800..=0xdbff).contains(&text[offset - 1]) && (0xdc00..=0xdfff).contains(&text[offset]))
 }
 
-fn valid_extents(glyph_count: usize, extents: &[u8], availability: &[u8]) -> bool {
-    let Some(extents_length) = glyph_count.checked_mul(8) else {
-        return false;
-    };
-    let Some(availability_length) = glyph_count.checked_add(7).map(|value| value / 8) else {
-        return false;
-    };
+/// They say how many glyphs the font has: its rules can write more, which nothing is known of.
+fn valid_extents(extents: &[u8], availability: &[u8]) -> bool {
+    let glyph_count = extents.len() / 8;
     if glyph_count == 0
-        || extents.len() != extents_length
-        || availability.len() != availability_length
+        || !extents.len().is_multiple_of(8)
+        || availability.len() != glyph_count.div_ceil(8)
     {
         return false;
     }
@@ -523,6 +519,46 @@ mod tests {
         assert_eq!(metrics.underline_thickness, 140);
         assert_eq!(metrics.strikeout_position, 671);
         assert_eq!(metrics.strikeout_size, 140);
+    }
+
+    /// Rules may write glyphs a font does not have, which have no extents.
+    #[test]
+    fn a_font_whose_rules_write_past_its_glyphs_registers() {
+        let mut font =
+            include_bytes!("../../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf")
+                .to_vec();
+        let record = font.windows(4).position(|tag| tag == b"maxp").unwrap();
+        let maxp = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+        font[maxp + 4..maxp + 6].copy_from_slice(&1500u16.to_be_bytes());
+        let (extents, availability) = ([0; 1500 * 8], [0; 1500_usize.div_ceil(8)]);
+        let mut registry = ShaperRegistry::default();
+        assert_eq!(
+            registry.register_font(1, &font, &extents, &availability, 0, 0),
+            STATUS_OK
+        );
+        assert_eq!(registry.glyph_count(1), Some(1500));
+        assert!(registry.fonts[0].shaping.program().glyph_count() > 1500);
+    }
+
+    /// A font says whether its typographic metrics are the ones to use, as HarfBuzz and browsers do.
+    #[test]
+    fn line_metrics_are_those_the_font_chooses() {
+        let mut font = include_bytes!(
+            "../../../../../benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf"
+        )
+        .to_vec();
+        let record = font.windows(4).position(|tag| tag == b"OS/2").unwrap();
+        let os2 = u32::from_be_bytes(font[record + 8..record + 12].try_into().unwrap()) as usize;
+        for (at, value) in [(68, 700i16), (70, -200), (72, 90)] {
+            font[os2 + at..os2 + at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+        let mut lines = |chosen: bool| {
+            font[os2 + 63] = font[os2 + 63] & 0x7f | u8::from(chosen) << 7;
+            let metrics = shaping::Font::new(&font).unwrap().metrics();
+            [metrics.ascender, metrics.descender, metrics.line_gap]
+        };
+        assert_eq!(lines(false), [1036, -335, 0]);
+        assert_eq!(lines(true), [700, -200, 90]);
     }
 
     #[test]
