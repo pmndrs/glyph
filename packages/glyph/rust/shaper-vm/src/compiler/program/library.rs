@@ -474,7 +474,7 @@ impl Linked {
         ];
         for style in styles {
             names.extend(style.steps().into_iter().flatten());
-            names.extend(style.stages(false).steps.iter().map(|s| s.1));
+            names.extend(style.stages(false, false).steps.iter().map(|s| s.1));
             let tables = style.tables().into_iter().flatten();
             used[2].1.extend(tables.map(table_number));
         }

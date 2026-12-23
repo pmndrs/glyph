@@ -356,9 +356,11 @@ fn items(style: Style) -> Vec<Item> {
     all
 }
 
-/// Features a style turns on or off whatever is asked for.
+/// What a style says of features that other text has too.
 fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
     match kind {
+        // Fonts keep forms of jamo here that are not for all of them.
+        Kind::Hangul => &[(b"calt", HORIZONTAL | KEPT_FROM_SOME)],
         Kind::Indic => &[(b"liga", NEVER)],
         Kind::Khmer => &[(b"liga", NEVER), (b"clig", FORCED)],
         _ => &[],
@@ -366,10 +368,12 @@ fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
 }
 
 /// Features that are on before a style's own.
-const FIRST_FEATURES: [&[u8; 4]; 11] = [
-    b"rtla", b"ltra", b"rtlm", b"ltrm", b"frac", b"numr", b"dnom", b"rand", b"trak", b"Harf",
-    b"HARF",
+const FIRST_FEATURES: [&[u8; 4]; 7] = [
+    b"frac", b"numr", b"dnom", b"rand", b"trak", b"Harf", b"HARF",
 ];
+
+/// The same for text across alone. Down or up they are like any other a text asks for.
+const FIRST_ACROSS: [&[u8; 4]; 4] = [b"rtla", b"ltra", b"rtlm", b"ltrm"];
 
 /// Where substitutions of a feature go: earlier stages all run before later ones.
 pub struct Stages {
@@ -391,13 +395,16 @@ impl Stages {
 
 impl Style {
     /// `is_replaced` is whether the font has the feature contextual forms are replaced by.
-    pub fn stages(self, is_replaced: bool) -> Stages {
+    pub fn stages(self, is_replaced: bool, vertical: bool) -> Stages {
         let mut all = Stages {
             of: vec![(tag(b"rvrn"), 0)],
             last: 1,
             steps: Vec::new(),
         };
         all.of.extend(FIRST_FEATURES.map(|name| (tag(name), 1)));
+        if !vertical {
+            all.of.extend(FIRST_ACROSS.map(|name| (tag(name), 1)));
+        }
         for item in items(self) {
             match item {
                 Item::On(name, _) | Item::Some(name, _) => all.of.push((tag(name), all.last)),
@@ -514,6 +521,26 @@ impl Style {
             Kind::Indic => [Some("INDIC_SPLITS"), Some("INDIC_PAIRS")],
             Kind::Khmer => [Some("KHMER_SPLITS"), None],
             _ => [None, None],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn script(name: &[u8; 4]) -> Script {
+        all().find(|script| script.name == name).unwrap()
+    }
+
+    /// Forms for the direction of a line come before a script's own only where the line is across.
+    #[test]
+    fn forms_for_a_direction_come_first_across_alone() {
+        let style = script(b"Phag").style(Some(tag(b"phag")), false);
+        for vertical in [false, true] {
+            let stages = style.stages(false, vertical);
+            let [first, own] = [b"ltrm", b"init"].map(|name| stages.stage(tag(name)));
+            assert_eq!(first < own, !vertical);
         }
     }
 }

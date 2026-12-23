@@ -134,6 +134,10 @@ fn compose_or_split(i, end, c) {
 }
 
 step hangul_forms {
+    for i in 0..count {
+        jamo(g[i].char, kind)
+        if kind != 0 { g[i].mask = without(g[i].mask, mask(calt)) }
+    }
     select(ljmo, vjmo, tjmo)
     forget()
 }

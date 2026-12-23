@@ -1120,7 +1120,7 @@ impl Lists<'_> {
         let whom = For {
             script,
             style,
-            stages: style.stages(is_replaced),
+            stages: style.stages(is_replaced, vertical),
             vertical,
             version,
         };
