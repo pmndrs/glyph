@@ -290,7 +290,9 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
     let compiled = vm::Font::new(&words).unwrap();
     let reference_data = harfrust::ShaperData::new(&font);
     let reference = reference_data.shaper(&font).build();
-    let program = load_program(&font).ok();
+    // Either a program for every script or, when asked, the one that ships.
+    let every_script = env::var_os("GLYPH_VM_SHIPPED").is_none();
+    let program = load_with(&font, every_script).ok();
     let inventory = Inventory::new(&font);
     let mut rng = Rng(seed);
     let mut outcome = Outcome::default();

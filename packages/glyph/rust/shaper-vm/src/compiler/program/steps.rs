@@ -553,7 +553,7 @@ struct Code<'a> {
 }
 
 /// The register a value is in, or the value.
-fn immediate(value: i64) -> u32 {
+pub fn immediate(value: i64) -> u32 {
     let value = value as i32;
     ((value << 1 ^ value >> 31) as u32) << 1 | 1
 }

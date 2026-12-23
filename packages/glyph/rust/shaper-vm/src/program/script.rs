@@ -59,7 +59,7 @@ fn repeat<T: Copy>(items: &mut Vec<T>, at: usize, times: usize) {
 
 /// Whether a number is in a set of those below 64.
 #[inline(always)]
-fn among(value: i32, low: i32, high: i32) -> bool {
+pub(crate) fn among(value: i32, low: i32, high: i32) -> bool {
     match value {
         0..32 => low >> value & 1 != 0,
         32..64 => high >> (value - 32) & 1 != 0,
@@ -68,7 +68,7 @@ fn among(value: i32, low: i32, high: i32) -> bool {
 }
 
 #[inline(always)]
-fn compute(op: u32, a: i32, b: i32) -> i32 {
+pub(crate) fn compute(op: u32, a: i32, b: i32) -> i32 {
     match op {
         ADD => a.wrapping_add(b),
         SUBTRACT => a.wrapping_sub(b),

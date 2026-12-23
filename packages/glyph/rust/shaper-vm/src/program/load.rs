@@ -1010,9 +1010,7 @@ impl Program {
             self.tables.push(keys.into_iter().zip(r.all(n)).collect());
         }
         for _ in 0..r.count() {
-            let n = r.count();
-            let code = r.all(n);
-            self.link(code)?;
+            self.link(r)?;
         }
         for _ in 0..r.count() {
             let [way, asks] = [0; 2].map(|_| r.num());
@@ -1036,54 +1034,68 @@ impl Program {
         Some(())
     }
 
-    /// Checks the instructions of a step, and has them name features by their places in the font.
-    fn link(&mut self, mut code: Vec<u32>) -> Option<()> {
-        let mut starts = vec![false; code.len()];
-        let mut jumps = Vec::new();
-        let mut at = 0;
-        let mut last = JUMP;
-        while at < code.len() {
-            starts[at] = true;
-            last = code[at];
-            let shape = SHAPES.get(last as usize)?;
-            at += 1;
-            for kind in *shape {
-                let word = *code.get(at)?;
-                let mut names = 0..0;
-                let is_right = match kind {
-                    b'r' => (word as usize) < REGISTERS,
-                    b'v' => word & 1 != 0 || (word as usize >> 1) < REGISTERS,
-                    b'f' => word < FIELDS,
-                    b't' => word < TESTS,
-                    b'o' => (ADD..=WITHOUT).contains(&word),
-                    b'a' => (word as usize) < self.automata.len(),
-                    b'l' => (word as usize) < self.tables.len(),
-                    b'n' => {
-                        names = at..at + 1;
-                        true
-                    }
-                    b's' => {
-                        names = at + 1..(at + 1).checked_add(word as usize)?;
-                        true
-                    }
-                    b'g' => {
-                        jumps.push(word as usize);
-                        true
-                    }
-                    _ => true,
+    /// Reads the instructions of a step and checks them. A register is told by how many others were
+    /// named since it was, and a place to go by how many instructions on it is. Features are then
+    /// named by their places in the font.
+    fn link(&mut self, r: &mut Reader) -> Option<()> {
+        let mut recent: [u32; REGISTERS] = core::array::from_fn(|i| i as u32);
+        let mut register = |since: u32| {
+            let since = since as usize;
+            let register = *recent.get(since)?;
+            recent.copy_within(..since, 1);
+            recent[0] = register;
+            Some(register)
+        };
+        let slot = |name| {
+            let slot = self.features.binary_search(&name);
+            slot.map_or(0, |slot| slot as u32 + 1)
+        };
+        let (mut code, mut starts, mut jumps) = (Vec::new(), Vec::new(), Vec::new());
+        let mut last = LOAD;
+        for _ in 0..r.count() {
+            starts.push(code.len() as u32);
+            last = r.num();
+            code.push(last);
+            for kind in *SHAPES.get(last as usize)? {
+                let word = r.num();
+                let most = match kind {
+                    b'f' => FIELDS,
+                    b't' => TESTS,
+                    b'a' => self.automata.len() as u32,
+                    b'l' => self.tables.len() as u32,
+                    b'o' if !(ADD..=WITHOUT).contains(&word) => 0,
+                    _ => u32::MAX,
                 };
-                if !is_right {
+                if word >= most {
                     return None;
                 }
-                at = names.end.max(at + 1);
-                for name in code.get_mut(names)? {
-                    let slot = self.features.binary_search(name);
-                    *name = slot.map_or(0, |slot| slot as u32 + 1);
+                code.push(match kind {
+                    b'r' => register(word)?,
+                    b'v' if word & 1 == 0 => register(word >> 1)? << 1,
+                    b'n' => slot(word),
+                    b'g' => {
+                        jumps.push(code.len());
+                        let on = (word >> 1) as i32 ^ -((word & 1) as i32);
+                        (starts.len() as i32).wrapping_add(on) as u32
+                    }
+                    _ => word,
+                });
+                if *kind == b's' {
+                    for _ in 0..word {
+                        if r.short {
+                            return None;
+                        }
+                        code.push(slot(r.num()));
+                    }
                 }
             }
         }
-        if last != END || !jumps.iter().all(|to| starts.get(*to) == Some(&true)) {
+        // Nothing goes on after these.
+        if !matches!(last, END | JUMP) {
             return None;
+        }
+        for at in jumps {
+            code[at] = *starts.get(code[at] as usize)?;
         }
         self.steps.push(self.code.len());
         self.code.append(&mut code);

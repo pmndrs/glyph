@@ -3,6 +3,7 @@
 mod colors;
 mod cover;
 mod drawn;
+mod evaluate;
 mod facts;
 mod grammar;
 mod ir;
@@ -20,6 +21,7 @@ use super::{aat, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
+use evaluate::Bits;
 use ir::*;
 use own::Own;
 use passes::Passes;
@@ -1332,8 +1334,43 @@ impl Systems {
         self.sets = self.systems.iter().map(of).collect();
     }
 
+    /// Whether a feature can be on where a style is used: the font lists it there, or the style
+    /// does without the font.
+    fn does(&self, style: usize, name: u32) -> bool {
+        let Ok(slot) = self.features.binary_search(&name) else {
+            return false;
+        };
+        let lists = |system: usize| self.systems[system].features.contains(&(slot as u16));
+        let setups = self.setups.iter().filter(|setup| setup.style == style);
+        let mut tables = setups.flat_map(|setup| &setup.tables);
+        self.styles[style].known().any(|known| known == name)
+            || tables.any(|(default, languages)| {
+                lists(*default) || languages.iter().any(|(_, system)| lists(*system))
+            })
+    }
+
+    /// What steps of each style are told in all scripts that have it.
+    fn told(&self) -> Vec<library::Told> {
+        let mut all: Vec<Option<library::Told>> = vec![None; self.styles.len()];
+        for (script, setups) in &self.scripts {
+            for setup in setups.iter().flatten().map(|s| &self.setups[*s]) {
+                let mut told = [Bits::NONE; FIRST_FREE as usize];
+                told[2] = Bits::all(setup.version);
+                let parameters = told[3..].iter_mut().zip(script.parameters());
+                parameters.for_each(|(told, value)| *told = Bits::all(value));
+                let all = &mut all[setup.style];
+                *all = Some(all.map_or(told, |all| library::join(all, told)));
+            }
+        }
+        all.into_iter()
+            .map(|told| told.unwrap_or(library::NOTHING))
+            .collect()
+    }
+
     fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2], own: &Own) {
-        let linked = library::Linked::new(&self.styles);
+        let linked = library::Linked::new(&self.styles, &self.told(), &|style, name| {
+            self.does(style, name)
+        });
         out.num(self.features.len() as u32);
         out.all(self.features.iter().copied());
         out.num(self.systems.len() as u32);
@@ -1392,7 +1429,7 @@ impl Systems {
             out.all(parameters);
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
-        linked.write(out, &self.styles, own);
+        linked.write(out, &self.styles, own, &self.features);
     }
 }
 
