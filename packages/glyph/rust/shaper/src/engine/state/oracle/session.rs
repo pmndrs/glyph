@@ -890,24 +890,24 @@ fn every_field_descriptor() -> CodecDescriptor {
 const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
 
 /// A codec that stores what the flat paragraph is compared by: the first sixteen float fields,
-/// four to a buffer, then the placement slot.
+/// four to a buffer, then the placement slot and the stable glyph id.
 #[cfg(feature = "flat")]
 fn stored_field_descriptor() -> CodecDescriptor {
     let mut descriptor = every_field_descriptor();
     let program = &mut descriptor.programs[0];
-    let slot = crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT;
-    (program.f32_input_count, program.u32_input_count) = (16, 1);
-    program.inputs = (0..16).chain([slot]).map(InputSource::semantic).collect();
+    let identities = [
+        crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT,
+        crate::engine::frame::SEMANTIC_U32_STABLE_GLYPH_ID,
+    ];
+    (program.f32_input_count, program.u32_input_count) = (16, 2);
+    program.inputs = (0..16)
+        .chain(identities)
+        .map(InputSource::semantic)
+        .collect();
     let usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
     program.buffers = (1..=4)
         .map(|id| BufferSchema::packed(BufferId(id), ScalarType::F32, 4, usage, 1))
-        .chain([BufferSchema::packed(
-            BufferId(5),
-            ScalarType::U32,
-            1,
-            usage,
-            1,
-        )])
+        .chain((5..=6).map(|id| BufferSchema::packed(BufferId(id), ScalarType::U32, 1, usage, 1)))
         .collect();
     program.operations = (0..16_u8)
         .flat_map(|field| {
@@ -923,20 +923,22 @@ fn stored_field_descriptor() -> CodecDescriptor {
                 },
             ]
         })
-        .chain([
-            Operation::LoadU32 {
-                target: 16,
-                field: 0,
-            },
-            Operation::StoreU32 {
-                source: 16,
-                buffer: BufferId(5),
-                lane: 0,
-            },
-        ])
+        .chain((0..2_u8).flat_map(|field| {
+            [
+                Operation::LoadU32 {
+                    target: 16 + field,
+                    field,
+                },
+                Operation::StoreU32 {
+                    source: 16 + field,
+                    buffer: BufferId(u16::from(field) + 5),
+                    lane: 0,
+                },
+            ]
+        }))
         .collect();
     for set in &mut descriptor.capability_sets {
-        set.max_buffers_per_draw = 5;
+        set.max_buffers_per_draw = 6;
     }
     descriptor
 }

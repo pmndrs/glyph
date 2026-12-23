@@ -21,24 +21,25 @@ What the flat engine must do before the retained engine is deleted. A feature is
 paragraph edited step by step and a paragraph set at once both equal the retained engine laid out
 cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 
-| Feature                                                                                              | Test                                                                                                                                               | Status                                          |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Text edits, wrapping, letter and word spacing, resizing                                              | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                                                                                          | done                                            |
-| Line edges that shaping reaches across                                                               | same, and `corrected_edges_in_a_right_to_left_paragraph`                                                                                           | done                                            |
-| Bidi: levels, runs, reordering, base direction                                                       | same, and `seeded_fallback_edits_equal_a_cold_layout`; Arabic (Amiri), Hebrew, Latin with controls, isolates and mixed cases, each base direction  | done                                            |
-| Styles: size, line height, spacing, baseline shift, direction, language, features, paint, font stack | `seeded_styled_edits_equal_a_cold_layout`, `seeded_styled_fallback_edits_equal_a_cold_layout`: nested spans that come, go and change between edits | done                                            |
-| Fallback fonts, several stacks, glyphs no font has                                                   | `seeded_fallback_edits_equal_a_cold_layout`: seven stacks over Latin, Arabic, Hebrew, Devanagari, Bengali, Thai, Hangul, Nastaliq, CJK and emoji   | done                                            |
-| Multi-page atlases, several resources and codec programs                                             | same: each font has three resources its glyphs take turns to read, and the fonts take turns at two programs; draws are compared glyph by glyph     | done in the engine; not drawn by a renderer yet |
-| Decorations                                                                                          |                                                                                                                                                    | not started                                     |
-| Alignment and justification                                                                          |                                                                                                                                                    | not started; start aligned only                 |
-| Ellipsis and line limits                                                                             |                                                                                                                                                    | not started                                     |
-| Columns and regions                                                                                  |                                                                                                                                                    | not started; one column only                    |
-| Drop caps and first-line indent                                                                      |                                                                                                                                                    | not started                                     |
-| Exclusions                                                                                           |                                                                                                                                                    | not started                                     |
-| Inline objects                                                                                       |                                                                                                                                                    | not started                                     |
-| Caret, hit test, selection                                                                           |                                                                                                                                                    | not started                                     |
-| Measurement                                                                                          |                                                                                                                                                    | not started                                     |
-| Stable glyph ids and publication                                                                     |                                                                                                                                                    | not started                                     |
+| Feature                                                                                              | Test                                                                                                                                                                            | Status                                                                   |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Text edits, wrapping, letter and word spacing, resizing                                              | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                                                                                                                       | done                                                                     |
+| Line edges that shaping reaches across                                                               | same, and `corrected_edges_in_a_right_to_left_paragraph`                                                                                                                        | done                                                                     |
+| Bidi: levels, runs, reordering, base direction                                                       | same, and `seeded_fallback_edits_equal_a_cold_layout`; Arabic (Amiri), Hebrew, Latin with controls, isolates and mixed cases, each base direction                               | done                                                                     |
+| Styles: size, line height, spacing, baseline shift, direction, language, features, paint, font stack | `seeded_styled_edits_equal_a_cold_layout`, `seeded_styled_fallback_edits_equal_a_cold_layout`: nested spans that come, go and change between edits                              | done                                                                     |
+| Fallback fonts, several stacks, glyphs no font has                                                   | `seeded_fallback_edits_equal_a_cold_layout`: seven stacks over Latin, Arabic, Hebrew, Devanagari, Bengali, Thai, Hangul, Nastaliq, CJK and emoji                                | done                                                                     |
+| Multi-page atlases, several resources and codec programs                                             | same: each font has three resources its glyphs take turns to read, and the fonts take turns at two programs; draws are compared glyph by glyph                                  | done in the engine; not drawn by a renderer yet                          |
+| Decorations                                                                                          |                                                                                                                                                                                 | not started                                                              |
+| Alignment and justification                                                                          |                                                                                                                                                                                 | not started; start aligned only                                          |
+| Ellipsis and line limits                                                                             |                                                                                                                                                                                 | not started                                                              |
+| Columns and regions                                                                                  |                                                                                                                                                                                 | not started; one column only                                             |
+| Drop caps and first-line indent                                                                      |                                                                                                                                                                                 | not started                                                              |
+| Exclusions                                                                                           |                                                                                                                                                                                 | not started                                                              |
+| Inline objects                                                                                       |                                                                                                                                                                                 | not started                                                              |
+| Caret, hit test, selection                                                                           |                                                                                                                                                                                 | not started                                                              |
+| Measurement                                                                                          |                                                                                                                                                                                 | not started                                                              |
+| Stable glyph ids                                                                                     | all seeded tests: a retained engine takes the same edits, and which ids each glyph and cluster kept are compared after every step; `a_letter_keeps_its_id_when_it_gains_a_mark` | done                                                                     |
+| Publication                                                                                          |                                                                                                                                                                                 | not started; the layout index and the cluster throw `Unsupported::Field` |
 
 Three of the fallback cases use fonts from the fetched adversarial set. They run when
 `GLYPH_ADVERSARIAL_FONTS` names it, and otherwise print that they were skipped.
@@ -69,6 +70,15 @@ Three of the fallback cases use fonts from the fetched adversarial set. They run
   draws that text. No test proves this: limiting it to the piece breaks none. Line edges are only
   reshaped left to right, and HarfRust reads the text around an item only for scripts whose letters
   join. Only Mongolian and Phags-pa are both, and no fixture font has them.
+
+## How glyph ids work
+
+- Every cluster owns consecutive ids, one for each glyph it had when it was made. A glyph's id is its
+  cluster's first id plus its place in the cluster in text order, so moving a record needs no lookup.
+  A glyph a cluster gains later, for example at a line edge, gets its id from a small sorted table.
+- A cluster keeps its ids while the character it starts with stays. Characters stay outside the part
+  of a replacement that differs, and inside it where both texts have the same length and character.
+- All paragraphs of an engine take ids from one counter. A failed update forgets a paragraph's ids.
 
 ## The edit window beside HarfBuzz's overlap mode
 
@@ -123,6 +133,12 @@ decomposed glyph, suspect that first.
   TypeScript styles have no baseline shift, so no application can meet it today. The test counts and
   prints each case, and requires the same text without the shifts to be accepted.
 
+- **Which glyph of a right-to-left cluster has which id.** The retained engine counts a cluster's
+  glyphs in visual order, so in Arabic a mark typed on a letter takes the letter's id and the letter
+  gets a new one. Flat counts in text order, and the letter keeps its id. In left-to-right text the
+  test compares glyph by glyph. Elsewhere it requires that flat keeps at least as many ids of each
+  cluster, from the same clusters, and it leaves out clusters with glyphs that are not drawn.
+
 ## Where flat was made more exact
 
 - **Stray Devanagari marks.** HarfBuzz puts a dotted circle before a syllable the script does not
@@ -134,16 +150,30 @@ decomposed glyph, suspect that first.
 - **Runs turned against their letters.** Latin text forced right to left joins its letters
   differently in a window than in the whole run, so such runs are shaped whole.
 
-## Behaviour copied from the retained engine, to be decided
+## Behaviour inherited from the retained engine
 
 - A span with a direction at the start of the text turns the whole paragraph, because the paragraph
-  takes its base direction from the first resolved style and not from the root.
+  takes its base direction from the first resolved style and not from the root. Decided on
+  2026-12-23: kept as it is today.
 
 ## Open before the gate
 
 - The Amiri width sweep takes 0.43 ms at 22,000 glyphs, and the retained engine reports 0.20. Find
   out whether that arm did the work (it reported no glyphs), then explain the difference.
 - The TypeScript suite on this branch.
+
+## For the speed stage
+
+- **Small Amiri edits are about 25% slower since fallback fonts** (`f8df996bc` to `7468491df`). Lowest
+  times in ms at 22,000 glyphs, HarfRust, on a busy machine. The cause has not been looked for.
+
+  | Run | Insert         | Delete         | Paste          |
+  | --- | -------------- | -------------- | -------------- |
+  | 1   | 0.051 to 0.066 | 0.049 to 0.063 | 0.201 to 0.216 |
+  | 2   | 0.051 to 0.062 | 0.048 to 0.062 | 0.197 to 0.211 |
+  | 3   | 0.052 to 0.065 | 0.049 to 0.062 | 0.197 to 0.216 |
+
+- Typing at an edge between two fallback pieces reshapes the whole stretch.
 
 ## Beyond today's engine
 

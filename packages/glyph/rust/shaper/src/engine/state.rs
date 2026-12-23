@@ -159,6 +159,9 @@ pub struct TextEngine {
     gather: CodecGatherWorkspace,
     gather_cache: Option<GatherCacheKey>,
     prepared_gather_cache: Option<GatherCacheKey>,
+    /// The next glyph id of the flat paragraphs, which share them.
+    #[cfg(feature = "flat")]
+    next_flat_id: core::cell::Cell<u32>,
 }
 
 #[derive(Clone, Copy, Default)]

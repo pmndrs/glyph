@@ -8,7 +8,7 @@
 //! `cargo test --release --features oracle,flat --test flat_equals_cold -- --nocapture`
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
     time::{Duration, Instant},
@@ -740,18 +740,162 @@ const FIELDS: usize = 16;
 /// The field with a glyph's origin along the line, from its segment's.
 const INLINE_ORIGIN: usize = 6;
 
+/// The buffer of the stable glyph ids.
+const STABLE_ID: usize = FIELDS / 4 + 1;
+
 /// What a renderer that reads the buffers draws, record by record.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 struct Drawn {
+    ids: Vec<u32>,
     rows: Vec<[u32; FIELDS]>,
     placements: Vec<[f32; 2]>,
+}
+
+/// Which ids the drawn glyphs have, in the flat paragraph and in a retained engine that is given
+/// the same edits. The numbers differ; which glyphs keep theirs must not.
+///
+/// The retained engine counts the glyphs of a cluster in visual order. In right-to-left text its
+/// ids therefore change places when a cluster gains a mark. Flat counts in text order, so there
+/// only the clusters are compared: how many of its ids each kept, and from where. That number
+/// depends on the order too where some glyphs of a cluster are not drawn, so those are left out.
+struct Identities {
+    session: Session,
+    edits: Vec<TextEdit>,
+    /// What the glyphs drawn last had: flat's id, the retained one, and their cluster.
+    drawn: Vec<(u32, u32, u32)>,
+    /// The clusters that had every glyph drawn.
+    whole: BTreeSet<u32>,
+    /// Whether that text was left to right throughout.
+    plain: bool,
+}
+
+/// What one step's ids showed.
+#[derive(Default)]
+struct Followed {
+    /// Glyphs that kept their id in flat alone.
+    alone: usize,
+    /// Glyphs of a cluster whose ids changed places in the retained engine.
+    traded: usize,
+    /// Glyphs whose cluster was compared.
+    compared: usize,
+}
+
+impl Identities {
+    fn new(session: Session) -> Self {
+        Self {
+            session,
+            edits: Vec::new(),
+            drawn: Vec::new(),
+            whole: BTreeSet::new(),
+            plain: true,
+        }
+    }
+
+    fn follow(
+        &mut self,
+        flat: &[u32],
+        model: &Model,
+        cold: &Capture,
+    ) -> Result<Option<Followed>, String> {
+        let output = self.session.step(model, &self.edits, Route::FULL)?;
+        self.edits.clear();
+        let live = capture(&self.session, &output)?;
+        // The width of its ink stands for the glyph. After an edit the retained engine can have a
+        // stray Devanagari mark's dotted circle wrong, so there is nothing to follow until the
+        // next text it is given anew.
+        let differs = ["gather.glyph.semantic_id", "gather.f32.02"]
+            .iter()
+            .any(|lane| live.u32_rows(lane) != cold.u32_rows(lane));
+        if differs {
+            return Ok(None);
+        }
+        let drawn: Vec<(u32, u32, u32)> = live
+            .u32_rows("gather.glyph.stable_id")
+            .into_iter()
+            .zip(live.u32_rows("gather.glyph.semantic_id"))
+            .zip(flat)
+            .map(|((id, cluster), flat)| (*flat, id, cluster))
+            .collect();
+        let of_flat: BTreeMap<u32, (u32, u32)> = self
+            .drawn
+            .iter()
+            .map(|row| (row.0, (row.1, row.2)))
+            .collect();
+        let of_retained: BTreeMap<u32, u32> = self.drawn.iter().map(|row| (row.1, row.2)).collect();
+        let plain = !model
+            .spans
+            .iter()
+            .any(|span| span.style.direction.is_some())
+            && model.root.direction == 1
+            && !model.text.iter().any(|unit| {
+                matches!(unit, 0x590..=0x8ff | 0x200e..=0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+                    | 0xfb1d..=0xfdff | 0xfe70..=0xfefc)
+            });
+        let mut rows: BTreeMap<u32, u32> = BTreeMap::new();
+        for (_, _, cluster) in &drawn {
+            *rows.entry(*cluster).or_default() += 1;
+        }
+        let whole: BTreeSet<u32> = live
+            .u32_rows("cluster.text_start")
+            .into_iter()
+            .zip(live.u32_rows("cluster.glyph_count"))
+            .filter(|(cluster, count)| rows.get(cluster) == Some(count))
+            .map(|(cluster, _)| cluster)
+            .collect();
+        let mut followed = Followed::default();
+        // The clusters the ids of each cluster were in, for both engines.
+        let mut kept: BTreeMap<u32, [Vec<u32>; 2]> = BTreeMap::new();
+        for (at, (flat, id, cluster)) in drawn.iter().enumerate() {
+            let (was, held) = (of_flat.get(flat), of_retained.get(id));
+            if let (Some((was, _)), Some(_)) = (was, held)
+                && was != id
+            {
+                followed.traded += 1;
+                if plain && self.plain {
+                    return Err(format!("glyph {at}: flat {flat} was {was}, retained {id}"));
+                }
+            }
+            if whole.contains(cluster) {
+                followed.compared += 1;
+                let [ours, theirs] = kept.entry(*cluster).or_default();
+                ours.extend(was.map(|(_, cluster)| *cluster));
+                theirs.extend(held.filter(|was| self.whole.contains(was)));
+            }
+        }
+        for (cluster, [ours, theirs]) in &mut kept {
+            ours.sort_unstable();
+            theirs.sort_unstable();
+            let mut rest = ours.iter();
+            if !theirs.iter().all(|was| rest.any(|ours| ours == was)) {
+                return Err(format!(
+                    "cluster {cluster}: ids from {ours:?}, retained {theirs:?}"
+                ));
+            }
+            followed.alone += ours.len() - theirs.len();
+        }
+        let ids: BTreeSet<u32> = flat.iter().copied().collect();
+        if ids.len() != flat.len() {
+            return Err("two glyphs have one id".into());
+        }
+        self.drawn = drawn;
+        self.whole = whole;
+        self.plain = plain;
+        Ok(Some(followed))
+    }
+}
+
+/// Ids follow the edits, so they are no part of what is drawn.
+impl PartialEq for Drawn {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.rows, &self.placements) == (&other.rows, &other.placements)
+    }
 }
 
 impl Drawn {
     fn of(flat: &FlatParagraph) -> Result<Self, String> {
         // Each row is one program's, and the others' are zero there.
         let words = |buffer: usize| -> Result<Vec<u32>, String> {
-            let stride = if buffer == FIELDS / 4 { 1 } else { 4 };
+            let stride = if buffer >= FIELDS / 4 { 1 } else { 4 };
             let mut all = vec![0; flat.record_capacity() as usize * stride];
             for table in flat.tables() {
                 let words = table.buffers[buffer].chunks_exact(4);
@@ -773,14 +917,17 @@ impl Drawn {
         };
         let lanes = (0..=FIELDS / 4).map(words).collect::<Result<Vec<_>, _>>()?;
         let mut drawn = Self {
+            ids: Vec::new(),
             rows: Vec::new(),
             placements: Vec::new(),
         };
+        let ids = words(STABLE_ID)?;
         let mut next = 0;
         let empty = |records: std::ops::Range<usize>| {
             records.into_iter().all(|record| {
                 (0..FIELDS).all(|field| lanes[field / 4][record * 4 + field % 4] == 0)
                     && lanes[FIELDS / 4][record] == 0
+                    && ids[record] == 0
             })
         };
         for record in flat.drawn_records() {
@@ -792,6 +939,10 @@ impl Drawn {
                 return Err(format!("slack before record {record} is not zero"));
             }
             next = record + 1;
+            if ids[record] == 0 {
+                return Err(format!("record {record} has no id"));
+            }
+            drawn.ids.push(ids[record]);
             drawn.rows.push(std::array::from_fn(|field| {
                 lanes[field / 4][record * 4 + field % 4]
             }));
@@ -934,6 +1085,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
             };
             let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
             let mut spans = Vec::<Span>::new();
+            let mut identities = Identities::new(session());
             // What a renderer holds that reads only the dirty ranges.
             let mut uploaded = Uploaded::default();
             let mut valid = false;
@@ -1005,10 +1157,12 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     };
                     made.apply(&mut text);
                     remap_spans(&mut spans, &made, &text);
+                    identities.edits.push(made.clone());
                     edit = Some(made);
                 }
                 let mut fresh = session();
                 let wanted = styled(model(&text, width, spacing, direction), &spans);
+                let given_model = wanted.clone();
                 let Ok(output) = fresh.step(&wanted, &[], Route::FULL) else {
                     // The retained engine refuses some text whose baseline shift is about its line
                     // height or more. Nothing but the shift may be the reason.
@@ -1019,6 +1173,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     let mut fresh = session();
                     fresh.step(&level, &[], Route::FULL).expect("cold");
                     valid = false;
+                    identities = Identities::new(session());
                     *counts
                         .entry("retained engine refuses a shift".into())
                         .or_default() += 1;
@@ -1049,6 +1204,7 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     Ok(()) => valid = true,
                     Err(FlatError::Unsupported(reason)) => {
                         valid = false;
+                        identities = Identities::new(session());
                         *counts.entry(format!("{reason:?}")).or_default() += 1;
                         continue;
                     }
@@ -1146,6 +1302,32 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
                     failures.push(format!("{} {length} step {step} {action}: {error}", name));
                     break;
                 }
+                match identities.follow(&Drawn::of(&flat).unwrap().ids, &given_model, &cold) {
+                    Ok(None) => {
+                        *counts
+                            .entry("Edited retained engines that differ from a cold one".into())
+                            .or_default() += 1;
+                        identities = Identities::new(session());
+                    }
+                    Ok(Some(followed)) => {
+                        for (name, count) in [
+                            ("Ids compared", followed.compared),
+                            ("Ids kept by flat alone", followed.alone),
+                            (
+                                "Ids that traded places in the retained engine",
+                                followed.traded,
+                            ),
+                        ] {
+                            if count != 0 {
+                                *counts.entry(name.into()).or_default() += count;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        failures.push(format!("{} {length} step {step} {action}: {error}", name));
+                        break;
+                    }
+                }
                 *counts
                     .entry(if step == 0 {
                         "cold".into()
@@ -1164,6 +1346,54 @@ fn edits_equal_a_cold_layout(cases: &[Case], with_spans: bool, pages: u32) {
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// A letter keeps its id when a mark is typed on it or taken away, in either direction. Text
+/// before it does not matter, and a letter typed over gives its id up.
+#[test]
+fn a_letter_keeps_its_id_when_it_gains_a_mark() {
+    for (font, letter, mark) in [("amiri", "\u{628}", "\u{64e}"), ("inter", "x", "\u{301}")] {
+        let library = library(&[font]);
+        let stack = [font];
+        let stacks: [&[&str]; 1] = [&stack];
+        let mut own = Session::new(&library, &stacks).expect("session");
+        let mut context = own.flat_context().unwrap();
+        let config = FlatConfig {
+            font_stack: FIRST_STACK_HANDLE,
+            font_size: FONT_SIZE,
+            line_height: 1.2,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            raster_pixel_ratio: 1.0,
+            foreground_rgba: FOREGROUND,
+            width: 2000.0,
+            wrap: 2,
+            direction: 0,
+        };
+        let mut paragraph = FlatParagraph::new(&mut context, config).unwrap();
+        let ids = |paragraph: &FlatParagraph| -> BTreeSet<u32> {
+            Drawn::of(paragraph).unwrap().ids.into_iter().collect()
+        };
+        paragraph.set_text(&mut context, &utf16(letter)).unwrap();
+        let bare = ids(&paragraph);
+        paragraph.replace(&mut context, 1, 0, &utf16(mark)).unwrap();
+        let marked = ids(&paragraph);
+        assert_eq!((bare.len(), marked.len()), (1, 2), "{font}");
+        assert!(bare.is_subset(&marked), "{font}: a mark typed");
+        paragraph.replace(&mut context, 0, 0, &utf16(" ")).unwrap();
+        assert_eq!(ids(&paragraph), marked, "{font}: a space before");
+        paragraph.replace(&mut context, 2, 1, &[]).unwrap();
+        assert_eq!(ids(&paragraph), bare, "{font}: the mark deleted");
+        paragraph.replace(&mut context, 1, 1, &utf16("-")).unwrap();
+        assert!(ids(&paragraph).is_disjoint(&bare), "{font}: typed over");
+        // A replacement of the same length keeps the characters that are the same in it.
+        let word = |ends: &str| utf16(&format!("{ends}-{ends}"));
+        paragraph.replace(&mut context, 1, 1, &word("a")).unwrap();
+        let before = ids(&paragraph);
+        paragraph.replace(&mut context, 1, 3, &word("b")).unwrap();
+        let shared = before.intersection(&ids(&paragraph)).count();
+        assert_eq!((before.len(), shared), (3, 1), "{font}: the hyphen between");
+    }
 }
 
 #[test]

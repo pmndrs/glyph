@@ -408,6 +408,17 @@ impl Islands {
         })
     }
 
+    /// The cluster that a glyph of the island whose glyphs start at `first` belongs to, and its
+    /// place among the glyphs the island has for it.
+    pub fn owner(&self, first: u32, glyph: usize, moved: u32, bounds: &[u32]) -> (usize, u32) {
+        let text = |glyph: usize| self.shape.clusters[glyph].wrapping_add(moved);
+        let cluster = bounds.partition_point(|bound| *bound <= text(glyph)) - 1;
+        let own = bounds[cluster]..bounds[cluster + 1];
+        let before = (first as usize..glyph).rev();
+        let before = before.take_while(|glyph| own.contains(&text(*glyph)));
+        (cluster, before.count() as u32)
+    }
+
     /// The glyphs of a placed island and the pen after them.
     pub fn placed(&self, island: usize) -> (Range<u32>, f64) {
         let island = self.islands[island];

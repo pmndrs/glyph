@@ -44,10 +44,12 @@ use crate::{
 mod fonts;
 mod islands;
 mod levels;
+mod names;
 mod styles;
 use fonts::{Fonts, Run, font_at, stretch_end, stretch_of, stretch_start};
 use islands::{Edges, Islands, Lanes, Pricing};
 use levels::{Levels, VisualRun};
+use names::{Kept, Names};
 pub use styles::FlatStyles;
 use styles::{Restyle, Styles, join};
 
@@ -62,6 +64,8 @@ const RECORD_BATCH: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
+    /// A semantic `u32` field that flat does not hold.
+    Field(u8),
     ClusterOrder,
 }
 
@@ -101,6 +105,7 @@ pub struct FlatContext<'a> {
     pub(super) stacks: &'a [RegisteredFontStack],
     pub(crate) codec: &'a ValidatedCodec,
     pub(crate) capability_set: CapabilitySetId,
+    next_id: &'a core::cell::Cell<u32>,
 }
 
 impl TextEngine {
@@ -116,6 +121,7 @@ impl TextEngine {
             stacks: &self.font_stacks,
             codec: self.codecs.get(&codec)?,
             capability_set: CapabilitySetId(capability_set),
+            next_id: &self.next_flat_id,
         })
     }
 
@@ -347,6 +353,7 @@ pub struct FlatParagraph {
     advance_units: Vec<i64>,
     glyph_starts: Vec<u32>,
     glyph_counts: Vec<u32>,
+    names: Names,
 
     lines: Vec<FlatLine>,
     /// In drawing order; each line owns a stretch.
@@ -371,6 +378,8 @@ pub struct FlatParagraph {
     probe: ShapeArena,
     windows: Vec<ShapeWindow>,
     next_runs: Vec<ShapingRun>,
+    /// The characters the last text change kept.
+    kept: Kept,
     /// The analysed window's clusters before the edit.
     old_bounds: Vec<u32>,
     old_flags: Vec<u8>,
@@ -542,6 +551,8 @@ impl FlatParagraph {
     ) -> Flat<()> {
         self.work = FlatWork::default();
         self.dirty = FlatDirty::default();
+        self.names.set_aside(&self.bounds)?;
+        self.kept.compare(0, &self.text, text)?;
         self.clear();
         if let Some(styles) = &styles {
             self.levels.direction = styles.direction();
@@ -623,7 +634,7 @@ impl FlatParagraph {
             && next.direction() != self.levels.direction
         {
             // Every level can change.
-            let mut text = core::mem::take(&mut self.text);
+            let mut text = self.text.clone();
             splice(&mut text, start..start + removed, inserted)?;
             return self.set(context, &text, styles);
         }
@@ -632,6 +643,8 @@ impl FlatParagraph {
         if removed == 0 && inserted.is_empty() && styles.is_none() {
             return Ok(());
         }
+        self.kept
+            .compare(start, &self.text[start..start + removed], inserted)?;
         let result = self.edit(context, start, removed, inserted, styles);
         self.settle(result)
     }
@@ -640,6 +653,7 @@ impl FlatParagraph {
     fn settle(&mut self, result: Flat<()>) -> Flat<()> {
         if result.is_err() && !self.valid {
             self.clear();
+            self.names = Names::default();
         }
         result
     }
@@ -1050,6 +1064,15 @@ impl FlatParagraph {
         grow(&mut self.old_flags, old_last - first)?;
         self.old_flags
             .extend_from_slice(&self.flags[first..old_last]);
+        self.names.leave(start..old_end, |cluster| {
+            if cluster < first {
+                self.bounds[cluster]
+            } else if cluster < old_last {
+                self.old_bounds[cluster - first]
+            } else {
+                self.bounds[cluster - old_last + last].wrapping_sub(text_shift)
+            }
+        })?;
         regap(&mut self.flags, first, old_last - first, last - first)?;
         regap(&mut self.advances, start, old_end - start, end - start)?;
         regap(&mut self.advance_units, start, old_end - start, end - start)?;
@@ -1059,6 +1082,12 @@ impl FlatParagraph {
         let glyph_shift = (new_glyph_count as u32).wrapping_sub(old_glyph_count as u32);
         shift(&mut self.glyph_starts[end..], glyph_shift);
         self.fold_glyphs(start..end, glyph_base)?;
+        self.names.arrive(
+            (start, old_end - start),
+            (&self.bounds[start..end], &self.glyph_counts[start..end]),
+            &self.kept,
+            context.next_id,
+        )?;
 
         let derived = if self.ltr == was_ltr {
             before.unwrap_or(0)..end
@@ -2228,7 +2257,7 @@ impl FlatParagraph {
         for table in &mut self.tables {
             table.reach(end)?;
         }
-        let (styled, several) = (!self.styles.is_uniform(), self.fonts.are_several());
+        let styled = !self.styles.is_uniform();
         let mut styles = self.styles.at(0);
         let mut font = self.segments[segments.start].font;
         let mut near = 0;
@@ -2257,7 +2286,7 @@ impl FlatParagraph {
                 &self.shape
             };
             let reversed = segment.is_reversed();
-            let moved = if island && (styled || several) {
+            let moved = if island {
                 self.islands
                     .text_moved(segment.first_glyph(), &self.bounds, &mut near)
             } else {
@@ -2309,7 +2338,14 @@ impl FlatParagraph {
                             - f64::from(styles.style.baseline_shift),
                         scale,
                     );
-                    encoder.push(id, segment.slot, row)?;
+                    let (owner, place) = if island {
+                        self.islands
+                            .owner(segment.first_glyph(), glyph, moved, &self.bounds)
+                    } else {
+                        (cluster, glyph as u32 - self.glyph_starts[cluster])
+                    };
+                    let name = self.names.of(owner, place, context.next_id)?;
+                    encoder.push(id, name, segment.slot, row)?;
                 }
                 pen += f64::from(shape.x_advances[glyph]).abs() * scale;
             }
@@ -2466,6 +2502,7 @@ struct Rows {
     start: usize,
     length: usize,
     ids: [u16; RECORD_BATCH],
+    names: [u32; RECORD_BATCH],
     slots: [u32; RECORD_BATCH],
     lanes: [[f32; RECORD_BATCH]; 6],
 }
@@ -2476,6 +2513,7 @@ impl Default for Rows {
             start: 0,
             length: 0,
             ids: [0; RECORD_BATCH],
+            names: [0; RECORD_BATCH],
             slots: [0; RECORD_BATCH],
             lanes: [[0.0; RECORD_BATCH]; 6],
         }
@@ -2630,12 +2668,13 @@ impl<'a> Encoder<'a> {
         Ok(())
     }
 
-    fn push(&mut self, id: u16, slot: u32, row: [f32; 6]) -> Flat<()> {
+    fn push(&mut self, id: u16, name: u32, slot: u32, row: [f32; 6]) -> Flat<()> {
         if self.rows.length == RECORD_BATCH {
             self.flush()?;
         }
         let at = self.rows.length;
         self.rows.ids[at] = id;
+        self.rows.names[at] = name;
         self.rows.slots[at] = slot;
         for (lane, value) in self.rows.lanes.iter_mut().zip(row) {
             lane[at] = value;
@@ -2827,8 +2866,13 @@ impl Rows {
                 out.fill(apply_opacity(style.shadow_rgba, style.opacity));
             }
             SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(&self.slots[..out.len()]),
-            // Identities would tie a record to the text before it; nothing here needs one.
-            _ => out.fill(0),
+            SEMANTIC_U32_STABLE_GLYPH_ID => out.copy_from_slice(&self.names[..out.len()]),
+            // One paragraph under its root's own transform, in one region.
+            SEMANTIC_U32_TRANSFORM_INDEX | SEMANTIC_U32_REGION_ID | SEMANTIC_U32_FLOW_THREAD_ID => {
+                out.fill(0)
+            }
+            // A program that reads the layout index or the cluster has no value yet.
+            _ => return Err(FlatError::Unsupported(Unsupported::Field(field))),
         }
         Ok(())
     }
