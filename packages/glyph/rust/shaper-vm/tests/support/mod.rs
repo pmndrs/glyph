@@ -1,6 +1,8 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
+pub mod defects;
+
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -724,6 +726,14 @@ pub fn run(
                             *tally.classes.entry(class).or_default() += 1;
                             let size = request.text.len();
                             if tally.first.is_none() || size < 6 {
+                                let request = shrink(request, |r| {
+                                    let gap = gap.min(r.text.len());
+                                    let (expected, actual) = both(r, &mut buffer, gap);
+                                    difference(&expected, &actual).is_some()
+                                });
+                                let gap = gap.min(request.text.len());
+                                let (expected, actual) = both(&request, &mut buffer, gap);
+                                let class = difference(&expected, &actual).unwrap();
                                 tally.first = Some(format!(
                                     "{class}\n{request:?}\n{:?}\nexpected {:#?}\nactual {:#?}",
                                     String::from_utf16_lossy(&request.text),
@@ -743,6 +753,48 @@ pub fn run(
         Ok::<_, String>(())
     })?;
     Ok(total)
+}
+
+/// The least that is left of a request while it still differs.
+fn shrink(mut request: Request, mut differs: impl FnMut(&Request) -> bool) -> Request {
+    let mut tries: Vec<Request> = Vec::new();
+    loop {
+        tries.clear();
+        for size in [16, 4, 1] {
+            for at in 0..request.text.len().saturating_sub(size - 1) {
+                let mut less = request.clone();
+                less.text.drain(at..at + size);
+                let moved = |i: usize| if i > at { i.max(at + size) - size } else { i };
+                less.item = moved(less.item.start)..moved(less.item.end);
+                if !less.item.is_empty() {
+                    tries.push(less);
+                }
+            }
+        }
+        for i in 0..request.features.len() {
+            let mut less = request.clone();
+            less.features.remove(i);
+            tries.push(less);
+        }
+        let mut plain = [(); 4].map(|_| request.clone());
+        plain[0].level = 0;
+        plain[1].language = None;
+        plain[2].flags = 323;
+        plain[3].item = 0..request.text.len();
+        tries.extend(plain);
+        let size = |r: &Request| {
+            let options = (r.level != 0) as usize + r.language.is_some() as usize;
+            let outside = r.text.len() - r.item.len();
+            let flags = (r.flags != 323) as usize;
+            (r.text.len() + r.features.len() + options + flags, outside)
+        };
+        let now = size(&request);
+        let found = tries.iter().find(|less| size(less) < now && differs(less));
+        match found {
+            Some(less) => request = less.clone(),
+            None => return request,
+        }
+    }
 }
 
 struct Rows<'a>(&'a [Glyph]);

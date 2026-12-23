@@ -419,7 +419,7 @@ impl Style {
     pub fn is_finished(self) -> bool {
         !matches!(
             self.kind,
-            Kind::Indic | Kind::Khmer | Kind::Myanmar | Kind::Zawgyi | Kind::Universal
+            Kind::Khmer | Kind::Myanmar | Kind::Zawgyi | Kind::Universal
         )
     }
 
