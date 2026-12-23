@@ -29,6 +29,7 @@ export type PmndrsFontExtension = {
     readonly sourceFingerprint: string;
     readonly fontFaceIndex: number;
     readonly bakerVersion: string;
+    readonly programVersion: number;
     readonly harfbuzzReferenceVersion: string;
     readonly unicodeVersion: string;
   };

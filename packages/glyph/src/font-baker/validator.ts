@@ -6,7 +6,8 @@ import { validateBytes } from 'gltf-validator';
 
 import { GlyphError } from '../glyph-error.js';
 import { GlbReadError, readGlb, type ParsedGlb } from '../internal/glb-reader.js';
-import { FONT_BAKER_VERSION } from './contract.js';
+import { FONT_BAKER_VERSION, FONT_PROGRAM_VERSION } from './contract.js';
+import { fontBakerAbi } from './generated/font-baker-abi.js';
 import type { Fingerprint } from '../identity.js';
 
 import extensionSchema from './schemas/gltf-2.0/extension.schema.json' with { type: 'json' };
@@ -269,8 +270,9 @@ async function validateFontSemantics(
   );
   if (
     provenance.bakerVersion !== FONT_BAKER_VERSION ||
-    provenance.harfbuzzReferenceVersion !== '15.2.0' ||
-    provenance.unicodeVersion !== '17.0.0'
+    provenance.programVersion !== FONT_PROGRAM_VERSION ||
+    provenance.harfbuzzReferenceVersion !== fontBakerAbi.versions.harfbuzzReference ||
+    provenance.unicodeVersion !== fontBakerAbi.versions.unicode
   ) {
     fail(
       'FONT_VERSION_INCOMPATIBLE',
@@ -461,14 +463,12 @@ function sliceView(bin: Uint8Array, view: ResolvedBufferView): Uint8Array {
   return bin.subarray(view.byteOffset, view.byteOffset + view.byteLength);
 }
 
-function readSfntTables(
-  bytes: Uint8Array,
-  profile: ReadonlySet<string>,
-): Map<string, Uint8Array> {
+function readSfntTables(bytes: Uint8Array, profile: ReadonlySet<string>): Map<string, Uint8Array> {
   if (bytes.byteLength < 12) fail('OUTLINE_SFNT_HEADER', 'outline SFNT is shorter than its offset table');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const scalerType = view.getUint32(0, false);
-  if (scalerType !== 0x0001_0000 && scalerType !== 0x4f54_544f) fail('OUTLINE_SFNT_FLAVOR', 'unsupported outline SFNT flavor');
+  if (scalerType !== 0x0001_0000 && scalerType !== 0x4f54_544f)
+    fail('OUTLINE_SFNT_FLAVOR', 'unsupported outline SFNT flavor');
   const count = view.getUint16(4, false);
   const directoryBytes = 12 + count * 16;
   if (directoryBytes > bytes.byteLength) fail('OUTLINE_SFNT_DIRECTORY', 'outline SFNT directory exceeds its view');
@@ -495,7 +495,8 @@ function readSfntTables(
     const expectedChecksum = view.getUint32(record + 4, false);
     const offset = view.getUint32(record + 8, false);
     const byteLength = view.getUint32(record + 12, false);
-    if (!profile.has(tag)) fail('OUTLINE_SFNT_TABLE_PROFILE', `table ${tag} is outside the closed outline SFNT profile`);
+    if (!profile.has(tag))
+      fail('OUTLINE_SFNT_TABLE_PROFILE', `table ${tag} is outside the closed outline SFNT profile`);
     if (previousTag >= tag) fail('OUTLINE_SFNT_TABLE_ORDER', 'outline SFNT table tags must be unique and sorted');
     if ((offset & 3) !== 0 || offset < directoryBytes || offset > bytes.byteLength - byteLength)
       fail('OUTLINE_SFNT_TABLE_RANGE', `table ${tag} has an invalid range`);
@@ -508,7 +509,8 @@ function readSfntTables(
       if (checksumInput.byteLength < 12) fail('OUTLINE_SFNT_HEAD_LENGTH', 'head table is too short');
       checksumInput.fill(0, 8, 12);
     }
-    if (checksum(checksumInput) !== expectedChecksum) fail('OUTLINE_SFNT_TABLE_CHECKSUM', `table ${tag} checksum mismatch`);
+    if (checksum(checksumInput) !== expectedChecksum)
+      fail('OUTLINE_SFNT_TABLE_CHECKSUM', `table ${tag} checksum mismatch`);
     const paddedEnd = align4(offset + byteLength);
     if (paddedEnd > bytes.byteLength || !allZero(bytes.subarray(offset + byteLength, paddedEnd)))
       fail('OUTLINE_SFNT_TABLE_PADDING', `table ${tag} padding is invalid`);
@@ -523,7 +525,8 @@ function readSfntTables(
     end = range[1];
   }
   if (end !== bytes.byteLength) fail('OUTLINE_SFNT_TRAILING_DATA', 'outline SFNT has unaccounted trailing bytes');
-  if (checksum(bytes) !== 0xb1b0_afba) fail('OUTLINE_SFNT_CHECKSUM_ADJUSTMENT', 'outline SFNT whole-font checksum is invalid');
+  if (checksum(bytes) !== 0xb1b0_afba)
+    fail('OUTLINE_SFNT_CHECKSUM_ADJUSTMENT', 'outline SFNT whole-font checksum is invalid');
   return tables;
 }
 
@@ -536,7 +539,8 @@ async function validateShapingProgram(program: Uint8Array): Promise<void> {
 
 function tableDataView(tables: ReadonlyMap<string, Uint8Array>, tag: string, minimumLength: number): DataView {
   const table = tables.get(tag);
-  if (table === undefined || table.byteLength < minimumLength) fail('OUTLINE_SFNT_TABLE_LENGTH', `table ${tag} is too short`);
+  if (table === undefined || table.byteLength < minimumLength)
+    fail('OUTLINE_SFNT_TABLE_LENGTH', `table ${tag} is too short`);
   return new DataView(table.buffer, table.byteOffset, table.byteLength);
 }
 

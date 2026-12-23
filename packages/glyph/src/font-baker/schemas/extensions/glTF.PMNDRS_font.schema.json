@@ -163,6 +163,11 @@
           "type": "string",
           "minLength": 1
         },
+        "programVersion": {
+          "description": "The version of the shaping program's format.",
+          "type": "integer",
+          "minimum": 0
+        },
         "harfbuzzReferenceVersion": {
           "type": "string",
           "minLength": 1
@@ -176,6 +181,7 @@
         "sourceFingerprint",
         "fontFaceIndex",
         "bakerVersion",
+        "programVersion",
         "harfbuzzReferenceVersion",
         "unicodeVersion"
       ]

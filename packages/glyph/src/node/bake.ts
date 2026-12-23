@@ -12,6 +12,7 @@ import {
   type PreparedFontReport,
   type UnicodeRange,
 } from '../font-baker/index.js';
+import { FONT_PROGRAM_VERSION } from '../font-baker/contract.js';
 import { fontBakerWasmUrl } from '../font-baker/wasm-url.js';
 import { validateFontArtifact } from '../font-baker/validator.js';
 
@@ -538,7 +539,7 @@ export async function fontIsUpToDate(request: {
   if (font.provenance?.sourceFingerprint !== sourceFingerprint) {
     return { fresh: false, reason: 'the source font, face, unicode ranges, or layout features changed' };
   }
-  if (font.provenance?.bakerVersion !== FONT_BAKER_VERSION) {
+  if (font.provenance?.bakerVersion !== FONT_BAKER_VERSION || font.provenance.programVersion !== FONT_PROGRAM_VERSION) {
     return { fresh: false, reason: 'a different core baker produced this font' };
   }
   const recorded = (font.layoutFeatures as { readonly dropped?: unknown } | undefined)?.dropped ?? [];

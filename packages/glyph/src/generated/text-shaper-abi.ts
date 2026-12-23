@@ -984,8 +984,7 @@ export const textShaperAbi = {
   "version": 2,
   "versions": {
     "fontFormat": 0,
-    "harfrust": "0.12.0",
-    "harfrustCommit": "60b28ea22b5261710018d69c168a762bcb28794c",
+    "program": 28,
     "shaper": "0.0.0",
     "unicode": "17.0.0"
   }

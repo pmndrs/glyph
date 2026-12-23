@@ -1,4 +1,4 @@
-import { FONT_BAKER_VERSION, FONT_FORMAT_VERSION } from '../font-baker/contract.js';
+import { FONT_BAKER_VERSION, FONT_FORMAT_VERSION, FONT_PROGRAM_VERSION } from '../font-baker/contract.js';
 
 import { copyToOwnedArrayBuffer } from './owned-array-buffer.js';
 import { canonicalJson } from './raster-identity.js';
@@ -9,7 +9,7 @@ import { fingerprint128, fingerprintDomain, isFingerprint } from './content-dige
 const textEncoder = new TextEncoder();
 
 const CACHE_IDENTITY_VERSION = 1;
-const CACHE_NAME = `pmndrs-glyph-font-bakes-${FONT_FORMAT_VERSION}-${FONT_BAKER_VERSION}-${CACHE_IDENTITY_VERSION}`;
+const CACHE_NAME = `pmndrs-glyph-font-bakes-${FONT_FORMAT_VERSION}-${FONT_BAKER_VERSION}-${FONT_PROGRAM_VERSION}-${CACHE_IDENTITY_VERSION}`;
 const CACHE_PATH = '/.pmndrs-glyph/font-bakes/';
 const EXPIRES_HEADER = 'x-pmndrs-expires-at';
 const LENGTH_HEADER = 'x-pmndrs-byte-length';

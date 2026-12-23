@@ -70,6 +70,7 @@ test('covers every PMNDRS_font required field and raster-source union one field 
       'sourceFingerprint',
       'fontFaceIndex',
       'bakerVersion',
+      'programVersion',
       'harfbuzzReferenceVersion',
       'unicodeVersion',
     ].map((name) => [...fontPath, 'provenance', name]),

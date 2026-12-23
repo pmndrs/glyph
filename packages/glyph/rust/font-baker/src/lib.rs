@@ -70,6 +70,7 @@ pub fn bake_font(source: &[u8], descriptor: BakeDescriptorV0) -> Result<BakeResu
             source_fingerprint,
             font_face_index: descriptor.font_face_index,
             baker_version: abi_contract::BAKER_VERSION.to_owned(),
+            program_version: pmndrs_glyph_shaper_vm::program::VERSION,
             harfbuzz_reference_version: abi_contract::HARFBUZZ_REFERENCE_VERSION.to_owned(),
             unicode_version: abi_contract::UNICODE_VERSION.to_owned(),
         },

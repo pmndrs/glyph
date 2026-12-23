@@ -705,7 +705,7 @@ export class FontLoader {
               ? 'BAKED_FONT_RESOURCE_LIMIT'
               : 'BAKED_FONT_INVALID',
           incompatible
-            ? 'baked font asset uses an incompatible version contract'
+            ? 'baked font asset is for another version of @pmndrs/glyph; bake its source font again'
             : resourceLimited
               ? 'baked font asset exceeds a configured resource limit'
               : 'baked font asset is invalid',
@@ -2752,11 +2752,11 @@ function declaredFontFaceIndex(provenance: Readonly<Record<string, unknown>>): n
   return fontFaceIndex;
 }
 
+/** The program may differ: one font gives another with another compiler, and the one registered first stays in use. */
 function assertMatchingShapingShape(existing: RegisteredFontImpl, candidate: RuntimeFontArtifact): void {
   const current = getRegisteredFontData(existing);
   if (
     existing.glyphCount !== candidate.extension.metrics.glyphCount ||
-    current.shapingProgram.byteLength !== candidate.shapingProgram.byteLength ||
     current.glyphExtents.byteLength !== candidate.glyphExtents.byteLength ||
     current.glyphExtentsAvailability.byteLength !== candidate.glyphExtentsAvailability.byteLength
   ) {

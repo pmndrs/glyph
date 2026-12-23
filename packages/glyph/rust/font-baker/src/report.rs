@@ -125,6 +125,7 @@ pub struct ProvenanceV0 {
     pub source_fingerprint: String,
     pub font_face_index: u32,
     pub baker_version: String,
+    pub program_version: u32,
     pub harfbuzz_reference_version: String,
     pub unicode_version: String,
 }

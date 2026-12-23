@@ -81,7 +81,7 @@ before(async () => {
     readFile(new URL('../../../../benches/fixtures/rendering/amiri-bitmap-16.font.glb', import.meta.url)),
   ]);
   externalRasterId = externalRasterId.split('/').at(-1);
-  incompatibleBytes = replaceAscii(embeddedBytes, '"bakerVersion":"0.0.0"', '"bakerVersion":"9.9.9"');
+  incompatibleBytes = replaceAscii(embeddedBytes, '"programVersion":', '"programversion":');
 });
 
 after(() => rm(root, { recursive: true, force: true }));
@@ -239,6 +239,16 @@ test('shaping deduplication rejects equal stamps with contradictory payload shap
     registry.registerAsset(contradictory),
     (error) => error instanceof GlyphFontError && error.reason === 'INVALID_FONT_ASSET',
   );
+});
+
+test('a font baked by another compiler version joins the registered one, whose program stays', async () => {
+  const registry = new FontRegistry();
+  const first = await registry.registerAsset(embeddedBytes);
+  const { shapingProgram } = getRegisteredFontData(first);
+  const length = shapingProgram.byteLength;
+  const other = replaceAscii(embeddedBytes, `"byteLength":${length}`, `"byteLength":${length - 4}`);
+  assert.equal(await registry.registerAsset(other), first);
+  assert.equal(getRegisteredFontData(first).shapingProgram, shapingProgram);
 });
 
 test('registration merges embedded and external delivery without changing raster identity', async () => {
@@ -473,7 +483,7 @@ test('registries isolate generations, own their bytes, enforce limits, and inval
   assert.notEqual(first.key, second.key);
   assert.notEqual(first.handle, second.handle);
   assert.equal(first.shapingFingerprint, second.shapingFingerprint);
-  assert.equal(getRegisteredFontData(first).shapingProgram[0], 0);
+  assert.notEqual(getRegisteredFontData(first).shapingProgram[0], 0);
 
   first.dispose();
   assert.equal(firstRegistry.get(first.key), undefined);
