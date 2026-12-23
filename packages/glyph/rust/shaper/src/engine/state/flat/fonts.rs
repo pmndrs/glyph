@@ -71,9 +71,6 @@ pub(super) struct Font {
     pub shaping: u32,
     pub units_per_em: f64,
     metrics: crate::FontMetrics,
-    /// The glyph shaping puts before a syllable that a syllabic script does not allow, or 0.
-    /// Found when it is first asked for.
-    dotted_circle: Option<u16>,
 }
 
 /// The fonts of every stack a style has named. Handles are never given to another font or stack,
@@ -109,7 +106,6 @@ impl Fonts {
                         shaping,
                         units_per_em: f64::from(metrics.units_per_em),
                         metrics,
-                        dotted_circle: None,
                     });
                     self.fonts.len() - 1
                 }
@@ -277,40 +273,5 @@ impl FlatParagraph {
             rank += 1;
         }
         Ok(true)
-    }
-
-    /// The font's dotted circle.
-    pub(super) fn dotted_circle(&mut self, context: &mut FlatContext<'_>, font: u16) -> Flat<u16> {
-        let font = &mut self.fonts.fonts[usize::from(font)];
-        if let Some(glyph) = font.dotted_circle {
-            return Ok(glyph);
-        }
-        let glyph = context
-            .shaper
-            .with_shaped_range(
-                font.shaping,
-                &[0x25cc],
-                ShapeRunRef {
-                    text_start: 0,
-                    text_end: 1,
-                    script: u32::from_be_bytes(*b"Zyyy"),
-                    language: None,
-                    features: &[],
-                    direction: 0,
-                    graphemes: &[0],
-                    flags: SHAPE_FLAGS,
-                },
-                ShapeRangeRef {
-                    item_start: 0,
-                    item_end: 1,
-                    context_start: 0,
-                    context_end: 1,
-                    flags: SHAPE_FLAGS,
-                },
-                |shaped| Ok(shaped.glyphs.first().copied().unwrap_or(0)),
-            )
-            .map_err(shaper_error)?;
-        font.dotted_circle = Some(glyph);
-        Ok(glyph)
     }
 }
