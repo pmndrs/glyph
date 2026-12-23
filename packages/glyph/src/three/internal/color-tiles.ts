@@ -1,25 +1,17 @@
 import * as TSL from 'three/tsl';
 import * as THREE from 'three/webgpu';
 
-import type { ColorProgram } from '../../color/atlas.js';
-import { isPicture, TILE_MARGIN, TILE_SIZE, type ColorGlyphTable } from '../../color/glyph-table.js';
-import { GlyphError } from '../../glyph-error.js';
-import { reportUncaught } from '../../render-failures.js';
-import { TEXEL } from '../../shape/encode.js';
-import { AtlasGrid, SHAPE_ATLAS_WIDTH } from '../../shape/atlas.js';
+import { TILE_SIZE, type ColorGlyphTable } from '../../color/glyph-table.js';
+import {
+  INSTANCE_NUMBERS,
+  pictureSheets,
+  TileCells,
+  TiledFont,
+  type PictureSheet,
+  type TilePage,
+} from '../../color/tiles.js';
+import { type AtlasGrid, SHAPE_ATLAS_WIDTH } from '../../shape/atlas.js';
 import { colorGlyph } from '../../shaders/tsl/color.js';
-
-const FIRST_SIZE = 512;
-/** 256 tiles, 22 MB with mipmaps. */
-const MAX_SIZE = 2048;
-/** For pictures alone, which have nothing else to be drawn from: 1024 tiles, 85 MB with mipmaps, on each page. */
-const MAX_PICTURE_SIZE = 4096;
-const PAGE_TILES = (MAX_PICTURE_SIZE / TILE_SIZE) ** 2;
-/** Four times as many pictures as Unicode has emoji, in 1.4 GB. A device holds at least 256 pages if it has the memory. */
-const MAX_PAGES = 16;
-/** How many pictures are resized on one canvas, 2048 texels square. */
-const SHEET_PICTURES = 256;
-const INSTANCE_NUMBERS = 16;
 
 type Grid = AtlasGrid<Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>>;
 
@@ -95,31 +87,22 @@ export class ColorFontTextures {
   }
 }
 
-interface Tile {
-  readonly font: FontTiles;
-  readonly row: number;
-  readonly cell: number;
-  used: number;
-}
-
 /** Where one font's tiles lie in one renderer's texture. */
-export class FontTiles {
+export class FontTiles extends TiledFont {
   readonly font: ColorFontTextures;
-  readonly places: AtlasGrid<Float32Array<ArrayBuffer>> = new AtlasGrid(TEXEL, (length) => new Float32Array(length));
   readonly texture: GridTexture;
-  readonly tiles: (Tile | undefined)[] = [];
-  /** The decoded pictures of rows on their way to a tile. */
-  readonly pictures: (ImageBitmap | 'decoding' | undefined)[] = [];
   readonly scene: THREE.Scene = new THREE.Scene();
   readonly material: THREE.NodeMaterial;
   readonly geometry: THREE.InstancedBufferGeometry = new THREE.InstancedBufferGeometry();
+  #shown = 0;
 
   constructor(font: ColorFontTextures) {
+    super(font.glyphs);
     this.font = font;
     this.texture = new GridTexture(this.places, THREE.RGBAFormat);
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], 3));
     this.geometry.setIndex([0, 2, 1, 0, 3, 2]);
-    this.setInstances([new Float32Array(INSTANCE_NUMBERS)]);
+    this.setInstances(new Float32Array(INSTANCE_NUMBERS));
     const resources = [font.table, font.headers, font.curves].map(({ texture }) => TSL.texture(texture, TSL.vec2(0)));
     this.material = tileMaterial(resources[0]!, resources[1]!, resources[2]!, () => {
       for (const [index, source] of [font.table, font.headers, font.curves].entries()) {
@@ -131,10 +114,7 @@ export class FontTiles {
     this.scene.add(mesh);
   }
 
-  /** {@link INSTANCE_NUMBERS} per tile: its place in clip space, the corners it shows, its program and its bounds. */
-  setInstances(instances: readonly Float32Array[]): void {
-    const data = new Float32Array(instances.length * INSTANCE_NUMBERS);
-    for (const [index, instance] of instances.entries()) data.set(instance, index * INSTANCE_NUMBERS);
+  setInstances(data: Float32Array<ArrayBuffer>): void {
     const buffer = new THREE.InstancedInterleavedBuffer(data, INSTANCE_NUMBERS);
     for (const [name, offset] of [
       ['cell', 0],
@@ -144,60 +124,34 @@ export class FontTiles {
     ] as const) {
       this.geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, 4, offset));
     }
-    this.geometry.instanceCount = instances.length;
+    this.geometry.instanceCount = data.length / INSTANCE_NUMBERS;
   }
 
-  place(row: number, texel: readonly [number, number, number, number]): void {
-    this.places.reserve(Math.max(row + 1 - this.places.used, 0));
-    this.places.used = Math.max(this.places.used, row + 1);
-    this.places.data.set(texel, row * TEXEL);
+  /** Brings the places into the texture. */
+  update(): void {
+    if (this.#shown === this.revision) return;
+    this.#shown = this.revision;
     this.texture.update();
   }
 
-  /** Decodes a row's picture. A failure is reported once, naming the glyph, which stays blank. */
-  async decode(row: number): Promise<void> {
-    this.pictures[row] = 'decoding';
-    const { key } = this.font.glyphs.programs[row]!.image!;
-    const bytes = this.font.glyphs.source.image!(key);
-    try {
-      this.pictures[row] = await createImageBitmap(new Blob([bytes as Uint8Array<ArrayBuffer>]));
-    } catch (cause) {
-      const failure = `the picture of color glyph ${key} cannot be decoded`;
-      reportUncaught(new GlyphError('artifact-invalid', failure, { cause }));
-    }
-  }
-
-  release(row: number): void {
-    const picture = this.pictures[row];
-    if (typeof picture !== 'object') return;
-    picture.close();
-    this.pictures[row] = undefined;
-  }
-
-  dispose(): void {
-    for (const row of this.pictures.keys()) this.release(row);
+  override dispose(): void {
+    super.dispose();
     this.texture.dispose();
     this.material.dispose();
     this.geometry.dispose();
   }
 }
 
-/**
- * The tiles of every color font one renderer draws: squares of 128 texels in one array texture that doubles from 512 to
- * 2048 texels and then gives the tile longest unseen to the next glyph. A glyph that finds all of them in use by the pass
- * being drawn stays without one, and its layers are run instead. A picture has none, so for pictures the texture grows on
- * to 4096 texels and then by pages.
- */
+/** The tiles of every color font one renderer draws, in one array texture. */
 export class ColorTiles {
-  target: THREE.RenderTarget = tileTarget(FIRST_SIZE, 1);
+  readonly #cells = new TileCells<FontTiles>();
+  target: THREE.RenderTarget = tileTarget(this.#cells.size, this.#cells.pages);
   readonly #fonts = new Map<ColorFontTextures, FontTiles>();
-  readonly #cells: (Tile | undefined)[] = [];
   readonly #shaders: Record<'paints' | 'pictures', 'idle' | 'compiling' | 'ready'> = {
     paints: 'idle',
     pictures: 'idle',
   };
   #pictures: PictureCopies | undefined;
-  #refused = false;
   readonly #camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   readonly #pending = new Set<Promise<void>>();
 
@@ -257,48 +211,19 @@ export class ColorTiles {
 
   /** Makes the tiles of these rows ready for the pass, but for those whose shader or picture is not. */
   use(renderer: THREE.Renderer, font: FontTiles, rows: readonly number[], pass: number): void {
-    const { programs } = font.font.glyphs;
-    const paints: number[] = [];
-    const pictures: number[] = [];
-    for (const row of rows) {
-      const tile = font.tiles[row];
-      if (tile !== undefined) tile.used = pass;
-      else if (!isPicture(programs[row]!)) paints.push(row);
-      else if (font.pictures[row] === undefined) this.#track(font.decode(row));
-      else if (font.pictures[row] !== 'decoding') pictures.push(row);
-    }
-    const missing = [
-      ...(this.#shaders.pictures === 'ready' ? pictures : []),
-      ...(this.#shaders.paints === 'ready' ? paints : []),
-    ];
-    if (missing.length === 0) return;
-    const drawn: Tile[] = [];
+    const held = !this.#cells.empty;
+    const ready = { paints: this.#shaders.paints === 'ready', pictures: this.#shaders.pictures === 'ready' };
+    const pages = this.#cells.use(font, rows, pass, ready, (work) => void this.#track(work));
+    // Another font's tile may have given up its cell.
+    for (const each of this.#fonts.values()) each.update();
     const before = this.target;
-    const held = this.#cells.some((tile) => tile !== undefined);
-    for (const row of missing) {
-      const picture = isPicture(programs[row]!);
-      const most = picture ? MAX_PICTURE_SIZE : MAX_SIZE;
-      let cell = this.#cell(pass, most);
-      if (cell === undefined && this.#grow(most, picture ? MAX_PAGES : 1)) cell = this.#cell(pass, most);
-      if (cell === undefined) {
-        if (picture && !this.#refused) {
-          this.#refused = true;
-          const failure = `more than ${MAX_PAGES * PAGE_TILES} different color pictures are drawn at once`;
-          reportUncaught(new GlyphError('resource-limit', `${failure}; the rest are left out`));
-        }
-        // Paints that follow pictures without room have none either.
-        break;
-      }
-      const tile: Tile = { font, row, cell, used: pass };
-      this.#cells[cell] = tile;
-      font.tiles[row] = tile;
-      drawn.push(tile);
-    }
-    if (this.target !== before) {
+    const { size, pages: depth } = this.#cells;
+    if (size !== before.width || depth !== before.depth) {
+      this.target = tileTarget(size, depth);
       if (held) this.#keep(renderer, before);
       disposeLater(before);
     }
-    if (drawn.length > 0) this.#draw(renderer, drawn);
+    for (const page of pages) this.#render(renderer, page.page, this.#scenes(font, page));
   }
 
   dispose(): void {
@@ -312,33 +237,8 @@ export class ColorTiles {
     const tiles = this.#fonts.get(font);
     if (tiles === undefined) return;
     this.#fonts.delete(font);
-    for (const tile of tiles.tiles) if (tile !== undefined) this.#cells[tile.cell] = undefined;
+    this.#cells.release(tiles);
     tiles.dispose();
-  }
-
-  #cell(pass: number, most: number): number | undefined {
-    const count = (this.target.width / TILE_SIZE) ** 2 * this.target.depth;
-    let oldest: Tile | undefined;
-    for (let cell = 0; cell < count; cell += 1) {
-      const tile = this.#cells[cell];
-      if (tile === undefined) return cell;
-      if (tile.used !== pass && (oldest === undefined || tile.used < oldest.used)) oldest = tile;
-    }
-    if (oldest === undefined || this.target.width < most) return undefined;
-    oldest.font.tiles[oldest.row] = undefined;
-    oldest.font.release(oldest.row);
-    oldest.font.place(oldest.row, [0, 0, 0, 0]);
-    this.#cells[oldest.cell] = undefined;
-    return oldest.cell;
-  }
-
-  /** Makes a larger texture unless this is the largest. A target takes no memory until something is drawn to it. */
-  #grow(most: number, pages: number): boolean {
-    const { width, depth } = this.target;
-    if (width < most) this.target = tileTarget(width * 2, 1);
-    else if (depth < pages) this.target = tileTarget(width, depth + 1);
-    else return false;
-    return true;
   }
 
   /** Copies the tiles of `before` into the texture that takes its place, where they have the same cells. */
@@ -369,64 +269,17 @@ export class ColorTiles {
     renderer.autoClear = autoClear;
   }
 
-  #draw(renderer: THREE.Renderer, tiles: readonly Tile[]): void {
-    const pages = Map.groupBy(tiles, ({ cell }) => Math.floor(cell / PAGE_TILES));
-    for (const [page, drawn] of pages) this.#drawPage(renderer, page, drawn);
-  }
-
-  #drawPage(renderer: THREE.Renderer, page: number, tiles: readonly Tile[]): void {
-    this.#render(renderer, page, this.#scenes(page, tiles));
-    for (const { font, row } of tiles) font.release(row);
-  }
-
-  /** The scenes that draw these tiles of a page, each to be drawn before the next is asked for. */
-  *#scenes(page: number, tiles: readonly Tile[]): Generator<THREE.Scene> {
-    const size = this.target.width;
-    const copies: PictureCopy[] = [];
-    for (const font of new Set(tiles.map((tile) => tile.font))) {
-      const instances: Float32Array[] = [];
-      for (const { font: owner, row, cell } of tiles) {
-        if (owner !== font) continue;
-        const program = font.font.glyphs.programs[row]!;
-        const { corner, scale, area } = placement(program, cell % PAGE_TILES);
-        const [left, top] = corner.map((texel) => (Math.floor(texel / TILE_SIZE) * TILE_SIZE * 2) / size - 1);
-        const across = (TILE_SIZE * 2) / size;
-        font.place(row, [corner[0]!, corner[1]!, scale, page + 1]);
-        const { address, count, flags, bounds, image } = program;
-        const place = [left!, -top!, across, -across] as const;
-        if (image === undefined)
-          instances.push(Float32Array.of(...place, ...area, address, count, flags, 0, ...bounds));
-        else {
-          copies.push({
-            place,
-            picture: font.pictures[row] as ImageBitmap,
-            width: (bounds[2] - bounds[0]) * scale,
-            height: (bounds[3] - bounds[1]) * scale,
-            mirrored: image.mirrored,
-          });
-        }
-      }
-      if (instances.length === 0) continue;
-      font.setInstances(instances);
+  /** The scenes that draw these tiles, each to be drawn before the next is asked for. */
+  *#scenes(font: FontTiles, { paints, pictures }: TilePage): Generator<THREE.Scene> {
+    if (paints.length > 0) {
+      font.setInstances(paints);
       yield font.scene;
     }
-    for (let first = 0; first < copies.length; first += SHEET_PICTURES) {
-      yield this.#pictures!.show(copies.slice(first, first + SHEET_PICTURES));
-    }
+    for (const sheet of pictureSheets(pictures)) yield this.#pictures!.show(sheet);
   }
 }
 
-interface PictureCopy {
-  /** The cell in clip space. */
-  readonly place: readonly [number, number, number, number];
-  readonly picture: ImageBitmap;
-  /** Texels of the tile it fills. */
-  readonly width: number;
-  readonly height: number;
-  readonly mirrored: boolean;
-}
-
-/** Brings pictures into tiles: resized side by side on a canvas by the browser, then copied from it texel by texel. */
+/** Copies sheets of pictures into tiles, texel by texel. */
 class PictureCopies {
   readonly scene: THREE.Scene = new THREE.Scene();
   readonly #geometry = new THREE.InstancedBufferGeometry();
@@ -455,22 +308,11 @@ class PictureCopies {
     this.scene.add(mesh);
   }
 
-  /** The scene that draws these copies. */
-  show(copies: readonly PictureCopy[]): THREE.Scene {
-    const columns = Math.min(copies.length, 16);
-    const canvas = new OffscreenCanvas(columns * TILE_SIZE, Math.ceil(copies.length / columns) * TILE_SIZE);
-    const context = canvas.getContext('2d')!;
-    context.imageSmoothingQuality = 'high';
-    const data = new Float32Array(copies.length * 8);
-    for (const [index, { place, picture, width, height, mirrored }] of copies.entries()) {
-      const [x, y] = [(index % columns) * TILE_SIZE, Math.floor(index / columns) * TILE_SIZE];
-      data.set([...place, x, y, 0, 0], index * 8);
-      context.setTransform(mirrored ? -1 : 1, 0, 0, 1, x + TILE_MARGIN + (mirrored ? width : 0), y + TILE_MARGIN);
-      context.drawImage(picture, 0, 0, width, height);
-    }
+  /** The scene that draws a sheet into its cells. */
+  show({ canvas, instances, count }: PictureSheet): THREE.Scene {
     disposeLater(this.#sheet.value);
     this.#sheet.value = sheetTexture(canvas);
-    this.#setInstances(data, copies.length);
+    this.#setInstances(instances, count);
     return this.scene;
   }
 
@@ -497,31 +339,6 @@ function sheetTexture(canvas: OffscreenCanvas): THREE.Texture {
   texture.colorSpace = THREE.NoColorSpace;
   texture.needsUpdate = true;
   return texture;
-}
-
-/** Cells fill the first 512 texels square, then the rest of the first 1024, so that a larger texture moves none. */
-function cellOrigin(cell: number): readonly [number, number] {
-  let side = FIRST_SIZE / TILE_SIZE;
-  if (cell < side * side) return [(cell % side) * TILE_SIZE, Math.floor(cell / side) * TILE_SIZE];
-  while (cell >= (side * 2) ** 2) side *= 2;
-  const rest = cell - side * side;
-  // The right half of the old rows, then whole rows below them.
-  if (rest < side * side) return [(side + (rest % side)) * TILE_SIZE, Math.floor(rest / side) * TILE_SIZE];
-  const below = rest - side * side;
-  return [(below % (side * 2)) * TILE_SIZE, (side + Math.floor(below / (side * 2))) * TILE_SIZE];
-}
-
-function placement({ bounds }: ColorProgram, cell: number) {
-  const [xMin, yMin, xMax, yMax] = bounds;
-  const scale = (TILE_SIZE - TILE_MARGIN * 2) / Math.max(xMax - xMin, yMax - yMin, 1e-6);
-  const [x, y] = cellOrigin(cell);
-  const margin = TILE_MARGIN / scale;
-  return {
-    corner: [x + TILE_MARGIN, y + TILE_MARGIN],
-    scale,
-    /** What the whole cell shows, from its upper left corner to its lower right. */
-    area: [xMin - margin, yMax + margin, xMin - margin + TILE_SIZE / scale, yMax + margin - TILE_SIZE / scale],
-  };
 }
 
 function tileTarget(size: number, pages: number): THREE.RenderTarget {
