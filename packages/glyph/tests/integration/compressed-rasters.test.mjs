@@ -22,14 +22,15 @@ import { RASTER_DECOMPRESSORS } from '../../dist/internal/raster-storage.js';
 import { resolveRasterBakePlan } from '../../dist/internal/raster-bake-plan.js';
 import { COMPRESS, compressRasterPlans } from '../../dist/node/raster-compress.js';
 import { boundTextFont } from '../../dist/three/text.js';
-import { interPath, LATIN_CAPITALS, latinCapitalsFont } from '../support/subset-font.mjs';
+import { interPath, LATIN_CAPITALS, latinCapitals } from '../support/subset-font.mjs';
 
-const { bytes: capitals, glyphCount: GLYPHS } = await latinCapitalsFont();
+const capitals = await latinCapitals();
 const identity = {
-  sourceFingerprint: fingerprint128(capitals, fingerprintDomain.source),
-  shapingFingerprint: '0e83f1eecef0d421fa6c592495eb46f5',
-  glyphCount: GLYPHS,
+  sourceFingerprint: capitals.sourceFingerprint,
+  shapingFingerprint: capitals.shapingFingerprint,
+  glyphCount: capitals.glyphCount,
 };
+const GLYPHS = capitals.glyphCount;
 const external = { artifact: 'external' };
 const COMPRESSIONS = ['none', 'deflate', 'zstd'];
 
@@ -138,7 +139,7 @@ function rasterBake(spec, compression) {
     const plan = await resolveRasterBakePlan({ baker: spec.baker, packaging: external, options: spec.options });
     const [chosen] = compressRasterPlans([plan], compression);
     const request = {
-      font: { ...identity, source: capitals, fontFaceIndex: 0 },
+      font: capitals,
       packaging: external,
       descriptor: plan.descriptor,
       rasterKey: plan.rasterKey,
@@ -623,7 +624,7 @@ test('Slug references survive the zigzag filter across the whole u16 range', asy
   };
   const [compressedPlan] = compressRasterPlans([patched], 'deflate');
   const baked = await compressedPlan.baker.bake({
-    font: { ...identity, source: capitals, fontFaceIndex: 0 },
+    font: capitals,
     packaging: external,
     descriptor: plan.descriptor,
     rasterKey: plan.rasterKey,
