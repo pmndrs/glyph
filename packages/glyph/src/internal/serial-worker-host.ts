@@ -5,7 +5,11 @@ export interface PreparedWorkerMessage<Message> {
 
 export interface SerialWorkerProtocol<Request, Message, Response, Result, Progress = never> {
   readonly name: string;
-  readonly workerUrl: URL;
+  /**
+   * Must spell `new Worker(new URL('…', import.meta.url), { type: 'module' })` with literal arguments: that is the
+   * form bundlers build the Worker's imports from. A URL passed through a variable ships the file unbundled.
+   */
+  createWorker(): Worker;
   prepare(request: Request, id: number): PreparedWorkerMessage<Message>;
   isResponse(value: unknown): value is Response;
   responseId(response: Response): number;
@@ -81,10 +85,7 @@ export class SerialWorkerHost<Request, Message, Response, Result, Progress = nev
   }
 
   #createWorker(): Worker {
-    const worker = new Worker(this.#protocol.workerUrl, {
-      name: this.#protocol.name,
-      type: 'module',
-    });
+    const worker = this.#protocol.createWorker();
     worker.addEventListener('message', (event: MessageEvent<unknown>) => {
       this.#receive(worker, event.data);
     });

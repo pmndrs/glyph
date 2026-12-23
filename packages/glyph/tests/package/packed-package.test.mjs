@@ -211,7 +211,7 @@ test('the packed package exposes every ESM subpath and no CommonJS entry', async
     join(installedDirectory, 'dist/runtime-bake.js'),
     join(installedDirectory, 'dist/internal/serial-worker-host.js'),
   ]);
-  assert.match(runtimeGraph.source, /workerUrl:\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
+  assert.match(runtimeGraph.source, /new Worker\(\s*new URL\(["'`]\.\.\/dist\/runtime-bake-worker\.js["'`]/);
   assert.match(runtimeGraph.source, /new Worker\(/);
   assert.match(runtimeGraph.source, /type:\s*["'`]module["'`]/);
 
