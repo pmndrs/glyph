@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -101,13 +101,15 @@ pub const CLEAR: u32 = 9;
 /// when the list falls short, then maps doubled, and one more where a sum ends. There the glyph
 /// becomes what the sum stands for, and those remembered after it are deleted.
 pub const FOLD: u32 = 10;
-/// Takes places back and moves the glyphs there: a count doubled, and one more when the list falls
-/// short, then distances. An odd one ends the list.
+/// Takes places back and moves the glyphs there: how many places there may be, or they are all
+/// forgotten instead, a count doubled, then distances. An odd one ends the list.
 pub const SHIFT: u32 = 11;
 /// Attaches the glyph to the marked one, so far from it.
 pub const HANG: u32 = 12;
 /// The same with a point of either in one place: maps of points.
 pub const HANG_BY: u32 = 13;
+/// A distance across the line that puts a glyph back on it.
+pub const BACK: i32 = -0x8000;
 /// Leaves the rest out once a place is marked.
 pub const NEEDS_NONE: u32 = 14;
 
@@ -125,14 +127,23 @@ pub const DOWN: u32 = 4;
 /// It reads text that runs forward from its end, and text that runs backward.
 pub const TURNED_FORWARD: u32 = 8;
 pub const TURNED_BACKWARD: u32 = 16;
+/// A deleted glyph is among those it needs besides one that starts it.
+pub const NEEDS_GONE: u32 = 32;
 
 /// Attaches the glyph to the marked one, where it is.
 pub const HANG_AS_IS: u32 = 15;
 
+/// Remembers the place in a ring of eight, which starts out full of the first place.
+pub const NOTE: u32 = 16;
+/// Moves the glyphs at the places in that ring, going back from the last and around: a count
+/// doubled, then distances. Nothing is forgotten.
+pub const RETRACE: u32 = 17;
+
 /// What the words of each action are: number as `i`t is, `s`igned one, `m`ap, map of `p`oints,
 /// several `g`lyphs after their count, and after a doubled count `t`erms or `d`istances.
-pub const ACTIONS: [&[u8]; 16] = [
-    b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"d", b"ss", b"pp", b"", b"",
+pub const ACTIONS: [&[u8]; 18] = [
+    b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"id", b"ss", b"pp", b"", b"",
+    b"", b"d",
 ];
 
 pub const AT_MARK: u32 = 1;

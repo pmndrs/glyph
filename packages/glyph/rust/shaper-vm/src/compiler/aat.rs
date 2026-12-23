@@ -12,6 +12,7 @@
 use super::{refuse, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
+use read_fonts::tables::feat::FeatureName;
 use read_fonts::tables::trak::TrackData;
 use read_fonts::tables::{kerx, morx};
 use read_fonts::types::{BigEndian, FixedSize, GlyphId, Tag};
@@ -64,9 +65,13 @@ pub enum Action {
     /// deleted.
     /// The flag says that the list ends without its last term, and then takes one more place back.
     Fold(Vec<Term>, bool),
-    /// Takes places back and moves the glyph at each. An odd number ends the list, and one that is
-    /// missing does so before it moves anything.
-    Shift(Vec<Option<i16>>),
+    /// Takes places back and moves the glyph at each. An odd number is the last. With more places
+    /// than numbers it only forgets them all.
+    Shift(Vec<i16>),
+    /// Remembers the place in a ring of eight, which starts out full of the first place.
+    Note,
+    /// Moves the glyphs at the places in the ring, going back from the last and around.
+    Retrace(Vec<i16>),
     /// Attaches the glyph to the marked one, moved by so much, or with a point of each in the same
     /// place, or as it is.
     Hang(Hang),
@@ -120,6 +125,8 @@ pub struct Machine {
     pub points: Vec<Points>,
     /// Glyphs by sum.
     pub sums: Vec<u16>,
+    /// Glyphs at which alone it does anything, if they can be told.
+    pub completes: Option<BTreeSet<u16>>,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
 }
@@ -157,6 +164,15 @@ pub struct Substitution {
     pub starts: BTreeSet<u16>,
 }
 
+impl Substitution {
+    pub fn completes(&self) -> Option<&BTreeSet<u16>> {
+        match &self.rewrite {
+            Rewrite::Machine(machine, _) => machine.completes.as_ref(),
+            Rewrite::Each(_) => None,
+        }
+    }
+}
+
 /// What a request for a feature setting does to a chain's flags.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Switch {
@@ -188,8 +204,19 @@ pub struct Placement {
     pub horizontal: bool,
     /// Moves glyphs across the line.
     pub crosses: bool,
+    /// Whether it runs from the end of the text in left-to-right and in right-to-left text.
+    pub backward: [bool; 2],
     pub kerning: Kerning,
     pub starts: BTreeSet<u16>,
+}
+
+impl Placement {
+    pub fn completes(&self) -> Option<&BTreeSet<u16>> {
+        match &self.kerning {
+            Kerning::Machine(machine) => machine.completes.as_ref(),
+            Kerning::Pairs(_) => None,
+        }
+    }
 }
 
 // How entries of any extended state table say that they mark a place and that they stay.
@@ -336,6 +363,7 @@ where
     if begins(GONE) {
         starts.insert(DELETED);
     }
+    let completes = completers::<T, L>(table, glyphs);
     // A glyph can have the class of the end, whose actions then differ.
     let kinds = class_of
         .iter()
@@ -399,7 +427,43 @@ where
         cells.push(row);
     }
     let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
-    Ok(merge(class_of, &starts, cells))
+    Ok(Machine {
+        completes,
+        ..merge(class_of, &starts, cells)
+    })
+}
+
+/// Glyphs at which a machine acts in some state, as the reference collects them: not where it can
+/// act at the end of the text or at glyphs without a class, nor for tables of very many classes.
+fn completers<T, L: Lower<T>>(table: &ExtendedStateTable<T>, glyphs: u32) -> Option<BTreeSet<u16>>
+where
+    T: FixedSize + bytemuck::AnyBitPattern,
+{
+    if !(4..=512).contains(&table.n_classes) {
+        return None;
+    }
+    let mut classes = BTreeSet::new();
+    let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
+    while let Some(state) = to_do.pop() {
+        for class in 0..table.n_classes as u16 {
+            let entry = table.entry(state, class).ok()?;
+            if L::acts(&entry) {
+                if class <= OUTSIDE {
+                    return None;
+                }
+                classes.insert(class);
+            }
+            if seen.insert(entry.new_state) {
+                to_do.push(entry.new_state);
+            }
+        }
+    }
+    let acts = |class: u16| classes.contains(&class);
+    let mut completes = listed::<u16>(&table.class_table.lookup, glyphs, acts);
+    if acts(GONE) {
+        completes.insert(DELETED);
+    }
+    Some(completes)
 }
 
 /// Joins states that nothing tells apart, then columns.
@@ -656,43 +720,36 @@ impl Lower<morx::InsertionEntryData> for Insertion<'_> {
 
 struct Stack<'a> {
     values: &'a [BigEndian<i16>],
-    stride: Option<u16>,
+    stride: usize,
 }
 
-/// Places the stack of a kerning machine has room for.
-const DEPTH: usize = 8;
+/// Distances of the longest list that is taken for one.
+const LONGEST_LIST: usize = 1024;
 
 impl Lower<BigEndian<u16>> for Stack<'_> {
     fn acts(entry: &StateEntry<BigEndian<u16>>) -> bool {
         entry.payload.get() != 0xFFFF
     }
-    fn actions(&mut self, entry: &StateEntry<BigEndian<u16>>, at_end: bool) -> Result<Vec<Action>> {
+    fn actions(&mut self, entry: &StateEntry<BigEndian<u16>>, _: bool) -> Result<Vec<Action>> {
+        const END: i16 = -1;
         let mut actions = Vec::new();
-        if entry.flags & 0x2000 != 0 {
-            actions.push(Action::Clear);
-        }
         if entry.flags & MARKS != 0 {
-            actions.push(Action::PushOrClear);
+            actions.push(Action::Note);
         }
-        // A stride that is no number ends the action before it takes anything.
-        if let (true, Some(stride)) = (Self::acts(entry), self.stride) {
-            let mut list = Vec::new();
-            let mut index = Some(entry.payload.get());
-            // The end of the text can be on the stack, and its value then does not end the list.
-            let mut to_come = if at_end { 2 } else { 1 };
-            while list.len() < DEPTH && to_come != 0 {
-                let value = index
-                    .and_then(|i| self.values.get(i as usize))
-                    .map(|v| v.get());
-                index = index.and_then(|i| i.checked_add(stride));
-                let value = value.filter(|_| index.is_some());
-                list.push(value);
-                match value {
-                    None => break,
-                    Some(value) => to_come -= (value & 1 != 0) as u32,
-                }
+        if Self::acts(entry) {
+            let from = entry.payload.get() as usize;
+            let values = self.values.get(from..).unwrap_or(&[]);
+            // A distance that is not all there ends the list.
+            let whole = values
+                .chunks_exact(self.stride)
+                .map(|values| values[0].get());
+            let list: Vec<i16> = whole.take_while(|value| *value != END).collect();
+            if list.len() > LONGEST_LIST {
+                return refuse("an endless list of kerning distances");
             }
-            actions.push(Action::Shift(list));
+            if !list.is_empty() {
+                actions.push(Action::Retrace(list));
+            }
         }
         Ok(actions)
     }
@@ -732,9 +789,15 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
                         .collect::<Option<Vec<_>>>()
                         .map(|n| Hang::By(n[0] - n[2], n[1] - n[3]))
                 }
-                _ => Some(Hang::AsIs),
+                // Points of the outlines, which the reference does not look up.
+                ControlPoints(_) => None,
+                AnchorPoints(_) => Some(Hang::AsIs),
             };
-            actions.push(Action::Hang(hang.unwrap_or(Hang::Missing)));
+            match (hang, &self.table.actions) {
+                (Some(hang), _) => actions.push(Action::Hang(hang)),
+                (None, ControlPoints(_)) => {}
+                (None, _) => actions.push(Action::Hang(Hang::Missing)),
+            }
         }
         if entry.flags & MARKS != 0 {
             actions.push(Action::Mark);
@@ -943,6 +1006,7 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
         all.push(Placement {
             horizontal: subtable.is_horizontal(),
             crosses: subtable.is_cross_stream(),
+            backward: [false, true].map(|backward| subtable.process_direction() != backward),
             kerning,
             starts,
         });
@@ -980,13 +1044,18 @@ fn kerning(
         }
         Format2(table) => {
             let [rows, columns] = [&table.left_offset_table, &table.right_offset_table];
+            let row = |glyph: u16| rows.value(glyph).unwrap_or(0) as u32;
+            let column = |glyph: u16| columns.value(glyph).unwrap_or(0) as u32;
             Kerning::Pairs(pairs(
                 all_listed::<u16>(&rows.lookup, glyphs),
                 all_listed::<u16>(&columns.lookup, glyphs),
-                [&|g| rows.value(g).unwrap_or(0) as u32, &|g| {
-                    columns.value(g).unwrap_or(0) as u32
-                }],
-                &|a, b| table.kerning(of(a as u32), of(b as u32)),
+                [&row, &column],
+                // The two add up to where the distance is, in bytes. `Subtable2::kerning` takes
+                // that for its number.
+                &|a, b| {
+                    let at = (row(a) + column(b)) as usize / 2;
+                    Some(table.array.get(at)?.get() as i32)
+                },
             ))
         }
         Format6(table) => {
@@ -1013,7 +1082,7 @@ fn kerning(
         Format1(table) => {
             let mut lower = Stack {
                 values: table.values,
-                stride: u16::try_from(tuples.max(1)).ok(),
+                stride: tuples.max(1) as usize,
             };
             Kerning::Machine(machine(&table.state_table, glyphs, &mut lower)?)
         }
@@ -1102,6 +1171,15 @@ pub fn choices(font: &FontRef) -> Vec<Choice> {
     let Ok(feat) = font.feat() else {
         return Vec::new();
     };
+    // A table that says it lists settings beyond its end counts for nothing.
+    let length = feat.offset_data().len() as u64;
+    let is_whole = |name: &FeatureName| {
+        let settings = name.n_settings() as u64 * 4;
+        name.setting_table_offset().to_u32() as u64 + settings <= length
+    };
+    if !feat.names().iter().all(is_whole) {
+        return Vec::new();
+    }
     let find = |kind: u16| {
         let found = feat.find(kind).filter(|name| name.n_settings() != 0);
         found.map(|name| name.is_exclusive())

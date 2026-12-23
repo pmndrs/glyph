@@ -77,6 +77,8 @@ pub struct Plan {
     pub(super) chosen: Vec<Chosen>,
     /// Where positions come from: `FROM_LOOKUPS` and the like.
     pub(super) from: u32,
+    /// Whether the font's passes kern after lookups that do not.
+    pub(super) adds_kerning: bool,
     /// Bits of glyphs that kern.
     pub(super) kern_mask: u32,
     /// Whether the legacy kern table is consulted.
@@ -329,14 +331,19 @@ impl Plan {
         let has_feature = slot.is_ok_and(|slot| systems[1].features.contains(&(slot as u32)));
         let falls_back = style.asks & FALLS_BACK != 0;
         let has_feature = has_feature && setup.from == FROM_LOOKUPS && named(name).0 != 0;
-        // Passes that place glyphs stand in for the table even where they do not run.
+        // Passes that place glyphs stand in for the table.
         let has_passes = program.kern_table & HAS_PLACING != 0 && !has_feature;
+        let adds_kerning = has_passes && setup.from == FROM_LOOKUPS;
         let has_passes = has_passes || setup.from == FROM_PASSES;
         let has_table = program.kern_table & HAS_KERN != 0;
         let kerns = has_table && falls_back && !has_feature && !has_passes;
         for (op, _) in program.kerns.iter().filter(|k| k.1 == horizontal && kerns) {
             let mask = named(name).0;
-            if mask != 0 || program.ops[*op as usize].kind == MACHINE {
+            let says = &program.ops[*op as usize];
+            let is_simple = says.kind == KERN && program.code[says.at] & CROSSES == 0;
+            // Beside lookups only pairs along the line count.
+            let is_wanted = is_simple || setup.from != FROM_LOOKUPS;
+            if is_wanted && (mask != 0 || says.kind == MACHINE) {
                 let step = Step {
                     op: *op,
                     mask,
@@ -356,7 +363,8 @@ impl Plan {
         let ranged: Vec<_> = ranged.collect();
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
         let keeps_places = setup.from != FROM_LOOKUPS && !has_passes && !crosses;
-        let has_machine = has_passes || kerns && program.kern_table & HAS_KERN_STATES != 0;
+        let has_machine =
+            has_passes && !adds_kerning || kerns && program.kern_table & HAS_KERN_STATES != 0;
         let mut ranges = 0..;
         let choices = features.iter().filter_map(|f| {
             let range = if f.is_whole { None } else { ranges.next() };
@@ -382,6 +390,7 @@ impl Plan {
             chosen: choices.collect(),
             rewrites: setup.rewrites,
             from: setup.from,
+            adds_kerning,
             kern_mask: named(name).0,
             kerns,
             stacks_marks: keeps_places && falls_back,

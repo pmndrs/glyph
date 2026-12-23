@@ -3,7 +3,7 @@
 use super::automaton;
 use super::load::{split, Entry, Op, Program, ABSENT};
 use super::marks;
-use super::passes;
+use super::passes::{self, Pass};
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
 use super::script;
@@ -69,7 +69,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     if !placed {
         place(program, plan, run, horizontal);
     }
-    if plan.from == FROM_PASSES {
+    if plan.from == FROM_PASSES || plan.adds_kerning {
         passes::position(program, plan, run, horizontal);
         if run.work == 0 {
             return Err(Error::Endless);
@@ -81,11 +81,19 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
 }
 
 /// Runs an operation that places glyphs over the whole run, where glyphs have one of the bits.
-pub(super) fn place_pass(program: &Program, run: &mut Run, op: &Op, mask: u32, horizontal: bool) {
+pub(super) fn place_pass(
+    program: &Program,
+    run: &mut Run,
+    pass: &Pass,
+    mask: u32,
+    horizontal: bool,
+) {
+    let op = &program.ops[pass.op];
+    let is_turned = pass.turned[run.backward as usize];
     let mut machine = Machine::new(program, &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
-    machine.kerns(op);
+    machine.kerns(op, is_turned);
 }
 
 fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
@@ -170,6 +178,10 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
             }
         }
     }
+    if run.crossed && run.attached {
+        // What moves one glyph across the line moves all after it.
+        run.break_inside(0, run.glyphs.len());
+    }
     if run.attached {
         let count = run.positions.len();
         for i in 0..count {
@@ -213,8 +225,12 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
             moved.x_offset += on.x_offset;
         }
     } else {
-        moved.x_offset += on.x_offset;
-        moved.y_offset += on.y_offset;
+        // Across the line it was moved when it was attached.
+        if horizontal {
+            moved.x_offset += on.x_offset;
+        } else {
+            moved.y_offset += on.y_offset;
+        }
         // The pen has moved on from the one to the other.
         let (between, sign) = match (base < at, backward) {
             (true, false) => (base..at, -1),
@@ -384,25 +400,24 @@ impl<'a> Machine<'a> {
                 }
             }
         }
-        self.kerns(op);
+        self.kerns(op, self.run.backward);
         0
     }
 
-    /// Runs an operation that is written for glyphs as they are seen.
-    fn kerns(&mut self, op: &Op) {
+    /// Runs an operation that is written for glyphs as they are seen, or the other way round.
+    fn kerns(&mut self, op: &Op, is_turned: bool) {
         let program = self.program;
         let crosses = program.code[op.at] & CROSSES != 0;
-        let is_backward = self.run.backward;
         if crosses && !core::mem::replace(&mut self.run.crossed, true) {
             self.run.beyond_pairs(0, self.run.glyphs.len(), true);
             // Every glyph hangs on the one before it in the line.
-            let link = if is_backward { 1 } else { -1 } * 2 + 1;
+            let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
         }
         if op.kind == KERN && self.mask == 0 {
             return;
         }
-        if is_backward {
+        if is_turned {
             self.run.reverse();
         }
         if op.kind == KERN {
@@ -411,12 +426,13 @@ impl<'a> Machine<'a> {
             let moves = automaton::Moves {
                 horizontal: self.horizontal,
                 crosses,
+                is_turned,
                 mask: self.mask,
             };
             let transducer = &program.transducers[op.starts];
             automaton::act(program, transducer, self.run, moves, None);
         }
-        if is_backward {
+        if is_turned {
             self.run.reverse();
         }
     }
@@ -1361,20 +1377,23 @@ impl<'a> Machine<'a> {
             }
             let [point, anchor] = [points[mark], anchors[row + class]].map(split);
             self.run.unsafe_to_break(base, at + 1);
-            let position = &mut self.run.positions[at];
-            position.x_offset = anchor.0 - point.0;
-            position.y_offset = anchor.1 - point.1;
-            position.link = (base as i32 - at as i32) * 2;
-            self.run.attached = true;
+            let offset = (anchor.0 - point.0, anchor.1 - point.1);
+            let ahead = base as i32 - at as i32;
+            let horizontal = self.horizontal;
+            self.run.hang(at, base, ahead, Some(offset), horizontal);
             self.run.seek(self.run.write + 1);
             return true;
         }
         false
     }
 
-    /// Moves a glyph across the line, and those hanging on it.
+    /// Moves a glyph across the line, and those hanging on it, or puts it back.
     fn cross(&mut self, at: usize, by: i32) {
-        *self.across(at) = by;
+        if by == BACK {
+            (*self.across(at), self.run.positions[at].link) = (0, 0);
+        } else {
+            *self.across(at) = by;
+        }
         self.run.attached = true;
     }
 
@@ -1435,8 +1454,9 @@ impl<'a> Machine<'a> {
             position.x_advance += advance;
             position.x_offset += offset;
         } else {
-            position.y_advance += advance;
-            position.y_offset += offset;
+            // The pen goes down there, so a glyph further on is a lower one.
+            position.y_advance -= advance;
+            position.y_offset -= offset;
         }
     }
 }

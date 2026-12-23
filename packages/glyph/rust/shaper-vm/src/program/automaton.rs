@@ -296,6 +296,8 @@ pub(super) struct Moves {
     pub horizontal: bool,
     /// Across the line.
     pub crosses: bool,
+    /// The run is read from its end.
+    pub is_turned: bool,
     /// Glyphs move along the line only with one of these bits.
     pub mask: u32,
 }
@@ -435,9 +437,21 @@ impl Acting<'_> {
                     size += code[1] as usize >> 1;
                     self.fold(&code[2..size], code[1] & 1 != 0);
                 }
-                SHIFT => {
+                NOTE => {
+                    self.places[self.depth % FEW] = here;
+                    // Whole turns are not counted.
+                    self.depth = self.depth % FEW + 1;
+                }
+                RETRACE => {
                     size += code[1] as usize >> 1;
-                    self.shift(&code[2..size], code[1] & 1 != 0);
+                    self.retrace(&code[2..size]);
+                }
+                SHIFT => {
+                    size += code[2] as usize >> 1;
+                    if self.depth > code[1] as usize {
+                        self.depth = 0;
+                    }
+                    self.shift(&code[3..size]);
                 }
                 HANG if self.is_marked => {
                     self.hang(Some((code[1] as i32, code[2] as i32)));
@@ -584,7 +598,7 @@ impl Acting<'_> {
         run.seek(end);
     }
 
-    fn shift(&mut self, distances: &[u32], is_short: bool) {
+    fn shift(&mut self, distances: &[u32]) {
         for distance in distances {
             let Some(top) = self.depth.checked_sub(1) else {
                 return;
@@ -599,18 +613,30 @@ impl Acting<'_> {
                 return;
             }
         }
-        if is_short {
-            self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Moves glyphs at the last places in the ring, which it goes around if there are more.
+    fn retrace(&mut self, distances: &[u32]) {
+        if self.depth == 0 {
+            return;
+        }
+        let here = self.run.read + 1;
+        for (back, distance) in distances.iter().enumerate() {
+            self.run.spend(1);
+            let place = self.places[(self.depth + FEW * back - 1 - back) % FEW];
+            if place < self.run.glyphs.len() {
+                self.run.unsafe_to_break(place, here);
+                self.shift_one(place, *distance as i32);
+            }
         }
     }
 
     fn shift_one(&mut self, at: usize, by: i32) {
-        /// Puts a glyph back on the line.
-        const BACK: i32 = -0x8000;
         let Moves {
             horizontal,
             crosses,
             mask,
+            ..
         } = self.moves;
         let position = &mut self.run.positions[at];
         if crosses {
@@ -629,22 +655,24 @@ impl Acting<'_> {
             if horizontal {
                 position.x_advance += by;
                 position.x_offset += by;
-            } else if position.y_offset == 0 {
-                position.y_advance += by;
-                position.y_offset += by;
+            } else {
+                // The pen goes down there, so a glyph further on is a lower one.
+                position.y_advance -= by;
+                position.y_offset -= by;
             }
         }
     }
 
     fn hang(&mut self, offset: Option<(i32, i32)>) {
+        let Moves {
+            horizontal,
+            is_turned,
+            ..
+        } = self.moves;
         let run = &mut *self.run;
-        let position = &mut run.positions[run.read];
-        if let Some(offset) = offset {
-            (position.x_offset, position.y_offset) = offset;
-        }
-        // Glyphs that run backward are read from the end.
+        // Links count in the order of the text.
         let ahead = self.mark as i32 - run.read as i32;
-        position.link = if run.backward { -ahead } else { ahead } * 2;
-        run.attached = true;
+        let ahead = if is_turned { -ahead } else { ahead };
+        run.hang(run.read, self.mark, ahead, offset, horizontal);
     }
 }

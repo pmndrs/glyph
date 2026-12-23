@@ -729,19 +729,23 @@ impl Program {
         let groups = r.count();
         for list in [&mut self.rewriting, &mut self.placing] {
             for _ in 0..r.count() {
-                let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
+                let [op, starts, needs, says, group, bits] = [0; 6].map(|_| r.num());
                 let is = |bit: u32| says & bit != 0;
                 list.push(Pass {
                     op: op as usize,
                     starts,
                     starts_gone: is(STARTS_GONE),
+                    needs: needs.checked_sub(1),
+                    needs_gone: is(NEEDS_GONE),
                     along: [is(ACROSS), is(DOWN)],
                     turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
                     group: group as usize,
                     bits,
                 });
                 let kind = self.ops.get(op as usize)?.kind;
-                if !matches!(kind, SINGLE | KERN | MACHINE) || starts as usize >= sets {
+                if !matches!(kind, SINGLE | KERN | MACHINE)
+                    || starts.max(needs.saturating_sub(1)) as usize >= sets
+                {
                     return None;
                 }
             }

@@ -27,6 +27,7 @@ pub struct Passes {
 struct Pass {
     op: u32,
     starts: u32,
+    needs: u32,
     says: u32,
     group: u32,
     bits: u32,
@@ -137,8 +138,18 @@ impl Passes {
             let gone = bits(&[(starts.contains(&DELETED), STARTS_GONE)]);
             (low.add(&Set::of(glyphs)), gone)
         };
+        // One more than the set of glyphs of which it needs one besides, or zero.
+        let need = |low: &mut Lowering, needs: Option<&BTreeSet<u16>>| {
+            let Some(needs) = needs else {
+                return (0, 0);
+            };
+            let glyphs = needs.iter().copied().filter(|glyph| *glyph < self.glyphs);
+            let gone = bits(&[(needs.contains(&DELETED), NEEDS_GONE)]);
+            (low.add(&Set::of(glyphs)) + 1, gone)
+        };
         for (group, pass) in self.rewriting() {
             let (starts, gone) = start(low, &pass.starts);
+            let (needs, needs_gone) = need(low, pass.completes());
             match &pass.rewrite {
                 Rewrite::Each(map) => {
                     ops.all([SINGLE as u32, marks]);
@@ -149,7 +160,9 @@ impl Passes {
             all.rewriting.push(Pass {
                 op: first + all.rewriting.len() as u32,
                 starts,
+                needs,
                 says: gone
+                    | needs_gone
                     | bits(&[
                         (pass.along[0], ACROSS),
                         (pass.along[1], DOWN),
@@ -162,6 +175,7 @@ impl Passes {
         }
         for pass in self.placing() {
             let (starts, gone) = start(low, &pass.starts);
+            let (needs, needs_gone) = need(low, pass.completes());
             let says = MARKS_ALL | bits(&[(pass.crosses, CROSSES)]);
             match &pass.kerning {
                 aat::Kerning::Pairs(pairs) => {
@@ -173,7 +187,15 @@ impl Passes {
             all.placing.push(Pass {
                 op: first + (all.rewriting.len() + all.placing.len()) as u32,
                 starts,
-                says: gone | if pass.horizontal { ACROSS } else { DOWN },
+                needs,
+                says: gone
+                    | needs_gone
+                    | bits(&[
+                        (pass.horizontal, ACROSS),
+                        (!pass.horizontal, DOWN),
+                        (pass.backward[0], TURNED_FORWARD),
+                        (pass.backward[1], TURNED_BACKWARD),
+                    ]),
                 group: 0,
                 bits: 0,
             });
@@ -318,11 +340,21 @@ impl Passes {
                 );
             }
             Action::Shift(list) => {
-                // Only the last can be missing.
-                let distances = list.iter().flatten();
-                let count = distances.clone().count();
-                out.all([SHIFT, (count * 2 + (count < list.len()) as usize) as u32]);
-                distances.for_each(|distance| out.signed(*distance as i32));
+                // An odd one is the last, but room for more counts too.
+                let count = list
+                    .iter()
+                    .position(|d| d & 1 != 0)
+                    .map_or(list.len(), |i| i + 1);
+                out.all([SHIFT, list.len() as u32, count as u32 * 2]);
+                list[..count]
+                    .iter()
+                    .for_each(|distance| out.signed(*distance as i32));
+            }
+            Action::Note => out.num(NOTE),
+            Action::Retrace(list) => {
+                out.all([RETRACE, list.len() as u32 * 2]);
+                list.iter()
+                    .for_each(|distance| out.signed(*distance as i32));
             }
             Action::Hang(Hang::AsIs) => out.num(HANG_AS_IS),
             Action::Hang(Hang::By(x, y)) => {
@@ -342,7 +374,8 @@ impl Passes {
         for passes in [&lowered.rewriting, &lowered.placing] {
             out.num(passes.len() as u32);
             for pass in passes {
-                out.all([pass.op, pass.starts, pass.says, pass.group, pass.bits]);
+                out.all([pass.op, pass.starts, pass.needs]);
+                out.all([pass.says, pass.group, pass.bits]);
             }
         }
         let key = |kind: u16, setting: u16| (kind as u32) << 16 | setting as u32;
@@ -387,9 +420,7 @@ pub fn legacy(
             }
             match values {
                 Some(values) if values.is_empty() => actions.push(Action::Clear),
-                Some(values) => {
-                    actions.push(Action::Shift(values.iter().copied().map(Some).collect()));
-                }
+                Some(values) => actions.push(Action::Shift(values.clone())),
                 None => {}
             }
             edges.add(aat::Edge {

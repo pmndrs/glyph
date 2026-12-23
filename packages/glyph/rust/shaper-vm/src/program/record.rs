@@ -393,6 +393,57 @@ impl Run {
         }
     }
 
+    /// The offset of a glyph across the line, with those of the glyphs it is joined to in one.
+    fn across_all(&self, mut at: usize, is_turned: bool, horizontal: bool) -> i32 {
+        let mut sum = 0;
+        for _ in 0..self.positions.len() {
+            let Some(position) = self.positions.get(at) else {
+                break;
+            };
+            sum += if horizontal {
+                position.y_offset
+            } else {
+                position.x_offset
+            };
+            let ahead = (position.link >> 1) as isize;
+            if position.link & 1 == 0 || ahead == 0 {
+                break;
+            }
+            at = at.wrapping_add_signed(if is_turned { -ahead } else { ahead });
+        }
+        sum
+    }
+
+    /// Attaches a glyph to another, so many records ahead of it in the order of the text, at an
+    /// offset from it or where it is. Across the line it moves there at once.
+    pub(super) fn hang(
+        &mut self,
+        at: usize,
+        on: usize,
+        ahead: i32,
+        offset: Option<(i32, i32)>,
+        horizontal: bool,
+    ) {
+        let is_turned = (on as i32 - at as i32) != ahead;
+        let across = self.across_all(on, is_turned, horizontal);
+        let position = &mut self.positions[at];
+        if i16::try_from(ahead).is_err() {
+            // The reference has no room for the distance.
+            position.link = 0;
+            return;
+        }
+        if let Some(offset) = offset {
+            (position.x_offset, position.y_offset) = offset;
+        }
+        *(if horizontal {
+            &mut position.y_offset
+        } else {
+            &mut position.x_offset
+        }) += across;
+        position.link = ahead * 2;
+        self.attached = true;
+    }
+
     /// Whether a range is short enough to be marked.
     fn reaches(start: usize, end: usize) -> bool {
         end.wrapping_sub(start) <= 255
@@ -448,7 +499,7 @@ impl Run {
 
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
         if Self::reaches(start, end) {
-            self.break_inside(start, end);
+            self.break_inside(start, end.min(self.glyphs.len()));
         }
     }
 
@@ -607,7 +658,6 @@ impl Run {
     pub(super) fn place_glyphs(&mut self, program: &Program, horizontal: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
-            // One that is deleted has the metrics of the last.
             let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
             let advance = program.advances[glyph] as i32;
             if horizontal {

@@ -11,7 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// `n subtable d…`
 pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> {
     let mut subtables = Vec::new();
-    for subtable in kern.subtables().filter_map(|s| s.ok()) {
+    let (whole, listed) = match kern {
+        Kern::Ot(table) => (table.offset_data(), table.n_tables() as usize),
+        Kern::Aat(table) => (table.offset_data(), table.n_tables() as usize),
+    };
+    for (i, subtable) in kern.subtables().enumerate() {
+        let Ok(subtable) = subtable else {
+            continue;
+        };
         if subtable.is_state_machine() {
             *flags |= F_KERN_MACHINE;
         }
@@ -40,7 +47,17 @@ pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> 
                 }
                 pairs(out, head, &rows, |l, r| t.kerning(l, r))?
             }
-            SubtableKind::Format1(t) => machine(out, head, &t)?,
+            SubtableKind::Format1(t) => {
+                let own = t.header.offset_data().as_bytes();
+                // The last one reaches to the end of the table, whatever its length says.
+                let bytes = if i + 1 == listed {
+                    let start = own.as_ptr() as usize - whole.as_bytes().as_ptr() as usize;
+                    &whole.as_bytes()[start..]
+                } else {
+                    own
+                };
+                machine(out, head, &t, bytes)?
+            }
             SubtableKind::Format2(t) => {
                 let side = |first: GlyphId16, count: u16| {
                     let first = first.to_u32();
@@ -159,15 +176,30 @@ const END_OF_TEXT: u8 = 0;
 const OUT_OF_BOUNDS: u8 = 1;
 
 /// Runs the subtable's state graph from the start state and writes every reachable entry.
-fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
+fn machine(out: &mut Out, head: u16, table: &StateTable, bytes: &[u8]) -> Result<Vec<u16>> {
     const PUSH: u16 = 0x8000;
     const STAY: u16 = 0x4000;
     const OFFSET: u16 = 0x3FFF;
-    let entry = |state: u16, class: u8| {
-        table
-            .entry(state, class)
-            .ok()
-            .map(|e| (e.new_state, e.flags))
+    /// How many places a machine remembers.
+    const PLACES: usize = 8;
+    // States are numbered from the one a machine starts in, and there can be some before it, which
+    // `StateTable::entry` does not read.
+    let width = table.header.state_size() as i32;
+    let [states_at, entries_at] = [
+        table.header.state_array_offset().to_u32() as i32,
+        table.header.entry_table_offset().to_u32() as i32,
+    ];
+    let entry = |state: i32, class: u8| -> Option<(i32, u16)> {
+        let class = if (class as i32) < width {
+            class
+        } else {
+            OUT_OF_BOUNDS
+        };
+        let byte = |at: i32| bytes.get(usize::try_from(at).ok()?).copied();
+        let number = byte(states_at + state * width + class as i32)?;
+        let word = |at: i32| Some(u16::from_be_bytes([byte(at)?, byte(at + 1)?]));
+        let at = entries_at + number as i32 * 4;
+        Some(((word(at)? as i32 - states_at) / width, word(at + 2)?))
     };
 
     let mut class_of = Map::new();
@@ -204,7 +236,7 @@ fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
         .map(|(g, _)| (*g, 0))
         .collect();
 
-    let mut states = vec![0u16];
+    let mut states = vec![0];
     let mut entries = Vec::new();
     let mut at = 0;
     while at < states.len() {
@@ -246,14 +278,15 @@ fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
             }
             let mut values = 0;
             if actionable {
-                let offset = flags & OFFSET;
-                let read = |i: u16| {
-                    let at = offset.wrapping_add(i * 2) as usize;
-                    table.read_value::<i16>(at).ok()
-                };
-                if read(0).is_some() {
-                    let list = (0..8).map(|i| read(i).unwrap_or(0) as u16);
-                    values = out.blob(list.collect());
+                let list = bytes.get((flags & OFFSET) as usize..).unwrap_or(&[]);
+                let list = list.chunks_exact(2).take(PLACES);
+                let mut list: Vec<_> = list.map(|v| u16::from_be_bytes([v[0], v[1]])).collect();
+                if !list.is_empty() {
+                    // Where the table ends too early for all places, how many it has room for.
+                    let room = list.len() as u16;
+                    list.resize(PLACES, 0);
+                    list.push(room);
+                    values = out.blob(list);
                 }
             }
             entries.extend([index as u16, word]);

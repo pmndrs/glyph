@@ -18,6 +18,9 @@ pub(super) struct Pass {
     /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
     pub starts: u32,
     pub starts_gone: bool,
+    /// The same of glyphs it needs besides, if it does.
+    pub needs: Option<u32>,
+    pub needs_gone: bool,
     /// Whether it is for lines across and down.
     pub along: [bool; 2],
     /// Whether it reads the run from its end, by whether the text runs backward.
@@ -65,10 +68,6 @@ impl Chosen {
             range,
         })
     }
-
-    fn is(&self, other: &Self) -> bool {
-        (self.key, self.family) == (other.key, other.family)
-    }
 }
 
 /// Flags along the text: where each stretch starts, and the flags of every group there.
@@ -107,11 +106,8 @@ impl Switched {
             }
             if comes {
                 self.active.push(choice);
-            } else if let Some(gone) = plan.chosen.get(choice) {
-                let is_same = |i: &usize| plan.chosen[*i].is(gone);
-                if let Some(at) = self.active.iter().position(is_same) {
-                    self.active.remove(at);
-                }
+            } else {
+                self.active.retain(|active| *active != choice);
             }
         }
     }
@@ -120,11 +116,15 @@ impl Switched {
         for group in &program.groups {
             let mut flags = group.flags;
             for [key, keep, add] in &group.switches {
-                // The first of a family is the one that counts.
-                let active = || self.active.iter().map(|i| &plan.chosen[*i]);
-                let own = active().find(|choice| choice.key == *key);
-                let first = own.and_then(|own| active().find(|c| c.family == own.family));
-                if first.is_some_and(|first| first.key == *key) {
+                // The one of a family that was asked for last counts.
+                let active = || self.active.iter().map(|i| (*i, &plan.chosen[*i]));
+                let own = active().find(|choice| choice.1.key == *key);
+                let family = |own: &Chosen| {
+                    let all = active().filter(|choice| choice.1.family == own.family);
+                    all.max_by_key(|choice| choice.0)
+                };
+                let last = own.and_then(|own| family(own.1));
+                if last.is_some_and(|last| last.1.key == *key) {
                     flags = flags & keep | add;
                 }
             }
@@ -194,8 +194,12 @@ impl Seen {
         if self.is_short {
             self.look(program, glyphs);
         }
-        let mut words = self.classes.iter().zip(program.row(pass.starts));
-        self.gone && pass.starts_gone || words.any(|(seen, starts)| seen & starts != 0)
+        let has = |set: u32, with_gone: bool| {
+            let mut words = self.classes.iter().zip(program.row(set));
+            self.gone && with_gone || words.any(|(seen, set)| seen & set != 0)
+        };
+        has(pass.starts, pass.starts_gone)
+            && pass.needs.is_none_or(|needs| has(needs, pass.needs_gone))
     }
 }
 
@@ -234,6 +238,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
             let moves = automaton::Moves {
                 horizontal,
                 crosses: false,
+                is_turned: pass.turned[run.backward as usize],
                 mask: 0,
             };
             let transducer = &program.transducers[op.starts];
@@ -271,9 +276,14 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
     run.concat(0, count);
     run.seen.start(program, &run.glyphs);
     for pass in &program.placing {
-        if pass.along[!horizontal as usize] && run.seen.wants(program, &run.glyphs, pass) {
-            let op = &program.ops[pass.op];
-            machine::place_pass(program, run, op, plan.kern_mask, horizontal);
+        // Beside lookups only pairs along the line count.
+        let op = &program.ops[pass.op];
+        let is_simple = op.kind == KERN && program.code[op.at] & CROSSES == 0;
+        if pass.along[!horizontal as usize]
+            && (is_simple || !plan.adds_kerning)
+            && run.seen.wants(program, &run.glyphs, pass)
+        {
+            machine::place_pass(program, run, pass, plan.kern_mask, horizontal);
         }
     }
 }
