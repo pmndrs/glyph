@@ -363,7 +363,6 @@ impl Islands {
             lane.truncate(total);
         }
         let glyphs = island.glyph_start as usize..island.glyph_end as usize;
-        let (mut whole, mut drawable) = (true, 0);
         let mut starts: Vec<u32> = Vec::new();
         let mut counts: Vec<u32> = Vec::new();
         let mut clusters: Vec<u32> = Vec::new();
@@ -377,24 +376,16 @@ impl Islands {
             let (ink, outlined) = table.units(id);
             self.ink[glyph] = ink;
             self.drawn[glyph] = outlined && resources[usize::from(id)] != MISSING_RESOURCE_INDEX;
-            let text = self.shape.clusters[glyph];
-            if glyph > island.glyph_start as usize && self.shape.clusters[glyph - 1] == text {
+            let text = self.shape.clusters[glyph] - island.text_start
+                + lanes.bounds[island.start as usize];
+            // HarfRust can start a cluster inside a grapheme; its glyphs are the grapheme's.
+            let cluster = lanes.bounds.partition_point(|bound| *bound <= text) - 1;
+            if clusters.last() == Some(&(cluster as u32 - island.start)) {
                 if let Some(count) = counts.last_mut() {
                     *count += 1;
                 }
                 continue;
             }
-            let at = text - island.text_start + lanes.bounds[island.start as usize];
-            let cluster = match lanes.bounds.binary_search(&at) {
-                Ok(cluster) => cluster,
-                Err(after) => {
-                    // The retained engine draws an island up to the first glyph whose shaped
-                    // cluster starts inside a grapheme, and no further. Kept so the two compare.
-                    whole = false;
-                    after - 1
-                }
-            };
-            drawable += usize::from(whole);
             starts.push(glyph as u32);
             counts.push(1);
             clusters.push(cluster as u32 - island.start);
@@ -441,7 +432,7 @@ impl Islands {
         )
         .map_err(|_| EngineError::InvalidRequest)?;
         island.piece_start = self.pieces.len() as u32;
-        for (at, block) in self.index.cluster_blocks.iter().take(drawable).enumerate() {
+        for (at, block) in self.index.cluster_blocks.iter().enumerate() {
             let anchor = &self.index.blocks[*block as usize];
             self.pieces.push(Piece {
                 glyph_start: starts[at],

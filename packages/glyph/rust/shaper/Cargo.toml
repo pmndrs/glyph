@@ -38,6 +38,11 @@ path = "tests/flat_equals_cold.rs"
 required-features = ["std", "oracle", "flat"]
 
 [[test]]
+name = "corrected_edge_graphemes"
+path = "tests/corrected_edge_graphemes.rs"
+required-features = ["std", "oracle"]
+
+[[test]]
 name = "fallback_graphemes"
 path = "tests/fallback_graphemes.rs"
 required-features = ["std", "oracle"]

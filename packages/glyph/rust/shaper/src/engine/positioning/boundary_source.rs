@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The grapheme cluster that holds text unit `unit`.
+pub(super) fn grapheme_at(clusters: &ClusterArena, unit: u32) -> Option<usize> {
+    clusters
+        .starts
+        .partition_point(|start| *start <= unit)
+        .checked_sub(1)
+}
+
 impl PositionedGlyphArena {
     /// Draws a boundary record's island from `cursor` and returns the pen after it.
     #[allow(clippy::too_many_arguments)]
@@ -42,8 +50,11 @@ impl PositionedGlyphArena {
         for cluster in source_cluster..last {
             let (piece_start, piece_origin) = (glyph, cursor);
             if split {
-                let start = clusters.starts[cluster];
-                while glyph < source_end && arena.shape.clusters[glyph as usize] == start {
+                // HarfRust can start a cluster inside a grapheme; its glyphs are the grapheme's.
+                let graphemes = clusters.starts[cluster]..clusters.ends[cluster];
+                while glyph < source_end
+                    && graphemes.contains(&arena.shape.clusters[glyph as usize])
+                {
                     glyph += 1;
                 }
             } else {
@@ -57,9 +68,7 @@ impl PositionedGlyphArena {
                 let owner = if block_glyph == piece_start {
                     cluster
                 } else {
-                    clusters
-                        .starts
-                        .binary_search(&arena.shape.clusters[block_glyph as usize])
+                    grapheme_at(clusters, arena.shape.clusters[block_glyph as usize])
                         .unwrap_or(cluster)
                 };
                 let slice = self.record_boundary_slice(
@@ -352,10 +361,7 @@ impl PositionedGlyphArena {
             let cluster_index = if cluster_override.is_some() {
                 fallback_cluster
             } else {
-                clusters
-                    .starts
-                    .binary_search(&shaped_cluster)
-                    .unwrap_or(fallback_cluster)
+                grapheme_at(clusters, shaped_cluster).unwrap_or(fallback_cluster)
             };
             let style_index = usize::try_from(
                 *clusters
@@ -428,7 +434,9 @@ impl PositionedGlyphArena {
                 let next_cluster = (glyph + 1 < end)
                     .then(|| arena.shape.clusters.get(glyph + 1).copied())
                     .flatten();
-                if next_cluster != Some(shaped_cluster) {
+                if next_cluster.is_none_or(|next| {
+                    next != shaped_cluster && grapheme_at(clusters, next) != Some(cluster_index)
+                }) {
                     cursor += f64::from(style.letter_spacing);
                     if clusters
                         .starts
