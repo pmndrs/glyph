@@ -97,3 +97,12 @@ units 4 to 13 are shaped: the last letter joins in the whole, and stands alone w
 **Named limit: a list of kerning distances that ends too early.** An old kerning state machine whose list is shorter than the
 glyphs it has collected does nothing at all. How many it has collected depends on glyphs far before, and no flag says so. Only a
 damaged font of HarfBuzz's tests has such a list: a5baedaf2c0f467d6a08701309a177dbd7e6156d.ttf, "acaa", before 1.
+
+**Deliberate difference: a state machine that any glyph can start.** HarfBuzz 15.2.0 leaves a state machine of Apple's tables out
+for text without a glyph that can start it, but does not count the glyphs outside its class table, which can start it too
+(https://github.com/harfbuzz/harfbuzz/issues/7031). So the four Thai fonts above lose a rule for ไม่ and ก้น when they stand alone.
+The VM does not leave such a machine out, by the owner's decision. Core Text does not either: it gives the VM's glyphs for all
+26,845 texts that change in the four fonts, 22,902 in the same order and 3,943 in another. In TestMORXNine it does for all 423
+that it draws with the font alone. Of 476 faces of macOS and of tests, the programs of 34 change; in the other 29, no glyph did in
+300,000 random texts for each. The checks compare such texts with HarfBuzz with only this corrected, by
+`checks/scripts/harfbuzz-7031.sh`, and their kept cases fail once HarfBuzz itself has the correction.

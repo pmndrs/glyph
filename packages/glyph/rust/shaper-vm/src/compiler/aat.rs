@@ -448,6 +448,9 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     if is_sorted && begins(GONE) {
         starts.insert(DELETED);
     }
+    if begins(OUTSIDE) {
+        starts.extend((0..glyphs).map(|glyph| glyph as u16));
+    }
     for glyph in &starts {
         class_of.entry(*glyph).or_insert(OUTSIDE);
     }
