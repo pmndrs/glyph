@@ -74,6 +74,9 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
         };
         machine.round(round);
     }
+    if run.work == 0 {
+        return Err(Error::Endless);
+    }
     if !placed {
         place(program, plan, run, horizontal);
     }
@@ -455,6 +458,11 @@ impl Machine<'_> {
         if glyphs.is_empty() {
             self.run.delete();
         } else {
+            // A record made counts for more than one looked at.
+            self.run.spend(16 * glyphs.len());
+            if self.run.work == 0 {
+                return self.run.seek(at + 1);
+            }
             self.run.open(glyphs.len());
             let old = self.run.glyphs[self.run.read];
             let is_ligature = program.has(LIGATURES as u32, old.class());
@@ -803,7 +811,8 @@ impl Machine<'_> {
             if self.per_syllable {
                 self.within = self.run.side[self.run.read] & 255;
             }
-            let applied = self.apply(&op);
+            self.run.spend(1);
+            let applied = self.run.work != 0 && self.apply(&op);
             self.skip = skip;
             let mut grown = self.run.len() as isize - length as isize;
             if !applied || grown == 0 {

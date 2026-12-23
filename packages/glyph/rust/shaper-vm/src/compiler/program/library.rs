@@ -4,7 +4,7 @@
 use super::grammar;
 use super::scripts::{self, Script, FORMS, TRAITS};
 use super::steps;
-use super::Out;
+use super::{Out, Pool};
 use crate::program::wire::*;
 use crate::vm::ot_shaper_indic_table::get_categories;
 use crate::vm::ot_shaper_use_table::hb_use_get_category;
@@ -242,21 +242,36 @@ fn is_in_word(c: u32) -> bool {
     of.is_letter() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
 }
 
+/// Edges as next state, flags and operand, by state and then class.
 struct Automaton {
     classes: Vec<u32>,
-    columns: usize,
-    entries: Vec<u32>,
+    width: usize,
+    cells: Vec<[u32; 3]>,
 }
 
-/// A grammar as an automaton. A record of a category that is looked past has no column.
+impl Automaton {
+    fn write(&self, out: &mut Out) {
+        out.num(self.classes.len() as u32);
+        out.all(self.classes.iter().copied());
+        out.num(self.width as u32);
+        let mut edges = Pool::new();
+        out.num(self.cells.len() as u32);
+        for edge in &self.cells {
+            out.num(edges.add(*edge) as u32);
+        }
+        out.num(edges.items.len() as u32);
+        for word in 0..3 {
+            out.all(edges.items.iter().map(|edge| edge[word]));
+        }
+    }
+}
+
+/// A grammar as an automaton. A record of a category that is looked past has no class.
 fn syllables(names: Names, rules: &str, past: Option<u8>) -> Automaton {
     let table = grammar::compile(names, rules);
-    let entry = |next: &u8| {
-        let accepts = match table.accept[*next as usize] {
-            255 => 0,
-            kind => ACCEPTS | (kind as u32) << 8,
-        };
-        *next as u32 | accepts
+    let edge = |next: &u8| match table.accept[*next as usize] {
+        255 => [*next as u32, 0, 0],
+        kind => [*next as u32, ACCEPTS, kind as u32],
     };
     let mut classes: Vec<u32> = table.classes.iter().map(|c| *c as u32).collect();
     if let Some(past) = past {
@@ -264,8 +279,8 @@ fn syllables(names: Names, rules: &str, past: Option<u8>) -> Automaton {
     }
     Automaton {
         classes,
-        columns: table.columns,
-        entries: table.next.iter().map(entry).collect(),
+        width: table.columns,
+        cells: table.next.iter().map(edge).collect(),
     }
 }
 
@@ -307,22 +322,22 @@ fn joining() -> Automaton {
         alaph(isol),
         fresh((0, fin3, 5)),
     ];
-    let mut entries = vec![0; 6];
+    let mut cells = vec![[0; 3]; 6];
     for state in states {
         let waits = state.iter().any(|(last, ..)| *last != 0);
         for (kind, (last, this, next)) in state.into_iter().enumerate() {
-            let mut entry = (next + 1) | this << 8 | last << 16;
+            let mut flags = 0;
             for (flag, is_set) in [(LINKS, last != 0), (WAITS, waits), (REACHES, kind >= 2)] {
-                entry |= if is_set { flag } else { 0 };
+                flags |= if is_set { flag } else { 0 };
             }
-            entries.push(entry);
+            cells.push([next + 1, flags, this | last << 8]);
         }
     }
     Automaton {
         // The seventh kind is looked past.
         classes: (0..6).collect(),
-        columns: 6,
-        entries,
+        width: 6,
+        cells,
     }
 }
 
@@ -388,10 +403,7 @@ pub fn write() -> Vec<u8> {
     ];
     out.num(automata.len() as u32);
     for automaton in automata {
-        out.num(automaton.classes.len() as u32);
-        out.all(automaton.classes);
-        out.all([automaton.columns, automaton.entries.len()].map(|n| n as u32));
-        out.all(automaton.entries);
+        automaton.write(&mut out);
     }
 
     out.num(TABLES.len() as u32);
