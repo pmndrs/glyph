@@ -781,7 +781,7 @@ impl Shared {
         for _ in 0..r.count() {
             let map = r.num() as usize;
             let n = r.count();
-            let values = r.all(n);
+            let values = r.all_below(n, 1 << 16);
             let columns = self.columns.chunks_exact(classes.max(1)).nth(map)?;
             r.check(classes != 0 && columns.iter().all(|c| (*c as usize) < n));
             let most = values.iter().copied().max().unwrap_or(0);
@@ -815,7 +815,7 @@ impl Shared {
         for (entry, most) in self.entries.iter().zip(&mut most) {
             let seconds = self.seconds.get_mut(entry.exceptions as usize..)?;
             for second in seconds.get_mut(..entry.count as usize)? {
-                let value = r.num();
+                let value = r.below(1 << 16);
                 second.1 = value as u16;
                 *most = value.max(*most);
             }
@@ -850,6 +850,7 @@ impl Shared {
         let mut limits = [0; 26];
         limits[(b'g' - b'a') as usize] = glyphs as u32;
         limits[(b's' - b'a') as usize] = sets;
+        limits[(b't' - b'a') as usize] = TO_LAST + 1;
         limits[(b'v' - b'a') as usize] = values;
         // Operations that rules run, and those rules.
         let mut runs = Vec::new();
@@ -917,7 +918,7 @@ impl Shared {
                     let mut places = Vec::new();
                     for _ in 0..r.count() {
                         places.push(code.len() as u32);
-                        let kind = r.num();
+                        let kind = r.below(Kind::LigatureFiltered as usize + 1);
                         code.push(kind);
                         let filtered = kind == Kind::LigatureFiltered as u32;
                         let filter = if filtered { r.below(sets as usize) } else { 0 };

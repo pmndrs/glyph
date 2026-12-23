@@ -59,7 +59,7 @@ pub const TO_LAST: u32 = 3;
 /// - `Q` one more than the parts of each base, as a number with where its points end above it.
 ///
 /// Other small letters check that what was read last is below a limit: `g` glyphs, `s` sets, `v`
-/// values, and those of `SECTIONS`. `*` reads a count and then the rest as often. `{` starts a table
+/// values, `t` what a glyph can be attached to, and those of `SECTIONS`. `*` reads a count and then the rest as often. `{` starts a table
 /// with its size, and `a` and `b` go back to the first and third count in it. What is in brackets is
 /// a table for each row, elsewhere, and the column says where.
 pub const LAYOUTS: [&[u8]; 14] = [
@@ -68,7 +68,7 @@ pub const LAYOUTS: [&[u8]; 14] = [
     b"",
     b"N+=v",
     b"",
-    b"wws*{NwNa+=pb+QP",
+    b"wtws*{NwNa+=pb+QP",
     b"",
     b"",
     b"",

@@ -4,12 +4,12 @@
 mod support;
 
 use pmndrs_glyph_shaper_vm as vm;
-use read_fonts::FontRef;
+use read_fonts::{FontRef, TableProvider};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::{env, fs};
-use support::{number, program_plan, program_text, repository, Request, Rng, PROGRAM_OPTIONS};
+use support::*;
 use vm::program::{Program, Run};
 
 /// Counts the bytes a thread holds, and the most it held.
@@ -43,7 +43,8 @@ const FONTS: [&str; 4] = [
     "noto-sans-devanagari/NotoSansDevanagari.ttf",
 ];
 
-const TEXTS: [(&str, u8, &[u8; 4]); 6] = [
+const TEXTS: [(&str, u8, &[u8; 4]); 7] = [
+    ("abcdefg\u{301}gfedcbaabc", 0, b"Latn"),
     ("Affix 1/2 r\u{301}\u{323}e\u{ad}q", 0, b"Latn"),
     ("نصّ لا \u{200d}ب", 1, b"Arab"),
     ("क्षि र्के अॅ", 0, b"Deva"),
@@ -124,7 +125,35 @@ fn fonts() -> Vec<(String, Vec<u8>)> {
         paths.extend(more.split(':').map(String::from));
     }
     let read = |path: String| (path.clone(), fs::read(&path).expect(&path));
-    paths.into_iter().map(read).collect()
+    let mut fonts: Vec<_> = paths.into_iter().map(read).collect();
+    // And some with Apple's tables, made up.
+    let made = (1..=6).map(|seed| (format!("made {seed}"), with_machines(&fonts[0].1, seed)));
+    let made: Vec<_> = made.collect();
+    fonts.extend(made);
+    fonts
+}
+
+fn with_machines(data: &[u8], seed: u64) -> Vec<u8> {
+    let font = FontRef::new(data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let glyph = |c| charmap.map_codepoint(c).unwrap().to_u32() as u16;
+    let mut glyphs: Vec<_> = "abcdefg\u{301}".chars().map(glyph).collect();
+    glyphs.sort_unstable();
+    let mut maker = apple::Maker {
+        rng: &mut Rng(seed << 20),
+        glyphs: &glyphs,
+        count: font.maxp().unwrap().num_glyphs(),
+        inserts: false,
+    };
+    let made = [
+        (*b"GSUB", Vec::new()),
+        (*b"GPOS", Vec::new()),
+        (*b"morx", maker.morx(false)),
+        (*b"kerx", maker.kerx()),
+        (*b"ankr", maker.ankr()),
+    ];
+    let changes = made.each_ref().map(|(tag, table)| (*tag, &table[..]));
+    with_tables(&font, &changes)
 }
 
 fn lower(data: &[u8]) -> Option<Vec<u8>> {
