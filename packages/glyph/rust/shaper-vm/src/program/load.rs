@@ -55,7 +55,7 @@ impl<'a> Reader<'a> {
     }
     /// Room for a table of so many rows and columns.
     #[inline(never)]
-    fn table(&mut self, rows: usize, columns: usize) -> Option<usize> {
+    pub fn table(&mut self, rows: usize, columns: usize) -> Option<usize> {
         let words = rows.checked_mul(columns)?;
         self.room = self.room.checked_sub(words)?;
         Some(words)

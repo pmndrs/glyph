@@ -41,6 +41,8 @@ pub(super) struct Transducer {
     /// Whether some list changes glyphs or their order, and whether some moves them.
     pub changes: bool,
     pub places: bool,
+    /// By class: whether some state does more there than remember places.
+    completes: Vec<bool>,
 }
 
 impl Automaton {
@@ -219,6 +221,7 @@ impl Transducer {
         if !is_total {
             return None;
         }
+        r.table(kinds, classes)?;
         automaton.classes = automaton.classes.repeat(kinds);
         // The class of glyphs of no class.
         automaton.classes.push(gone);
@@ -246,9 +249,10 @@ impl Transducer {
         code.extend(r.deltas(n));
         let are_sums = code[sums + 1..].iter().all(is_glyph);
         let (mut changes, mut places) = (is_writer, false);
-        let mut lists = Vec::new();
+        let (mut lists, mut hangs) = (Vec::new(), Vec::new());
         for _ in 0..r.count() {
             lists.push(code.len() as u32);
+            hangs.push(false);
             let mut has_marked = false;
             loop {
                 let action = r.num();
@@ -283,8 +287,11 @@ impl Transducer {
                         }
                     }
                 }
-                changes |= matches!(action, SWAP | REPLACE | PUT_IN | FOLD);
-                places |= matches!(action, SHIFT | RETRACE | HANG | HANG_BY);
+                let changes_here = matches!(action, SWAP | REPLACE | PUT_IN | FOLD);
+                let places_here = matches!(action, SHIFT | RETRACE | HANG | HANG_BY | SPEND);
+                changes |= changes_here;
+                places |= places_here;
+                *hangs.last_mut()? |= matches!(action, HANG | HANG_BY);
                 let words = &code[at + 1..];
                 // A place marked at the end of the text is not that of a glyph yet.
                 let is_sound = match action {
@@ -304,6 +311,17 @@ impl Transducer {
                 has_marked |= action == MARK;
             }
         }
+        let mut completes = vec![false; automaton.width];
+        for row in automaton.cells.chunks(automaton.width) {
+            // At the end there is no glyph to hang on another.
+            let list = automaton.edges[row[0] as usize].operand as usize;
+            if list != 0 && *hangs.get(list - 1)? {
+                return None;
+            }
+            for (completes, cell) in completes.iter_mut().zip(row) {
+                *completes |= automaton.edges[*cell as usize].flags & ACTS != 0;
+            }
+        }
         automaton.link(&lists)?;
         Some(Self {
             automaton,
@@ -312,7 +330,14 @@ impl Transducer {
             sums,
             changes,
             places,
+            completes,
         })
+    }
+
+    /// Whether there is no glyph it does anything at, by what the operation says of itself.
+    pub fn is_idle(&self, says: u32, glyphs: &[Glyph]) -> bool {
+        let completes = |glyph: &Glyph| self.completes[self.class(glyph) as usize];
+        says & IDLES != 0 && !glyphs.iter().any(completes)
     }
 
     fn class(&self, glyph: &Glyph) -> u32 {
@@ -351,6 +376,9 @@ pub(super) struct Moves {
     pub is_turned: bool,
     /// Glyphs move along the line only with one of these bits.
     pub mask: u32,
+    /// Nothing comes of it here. The reference leaves it out, and this one runs to see what other
+    /// text would change, which costs nothing.
+    pub is_idle: bool,
 }
 
 struct Acting<'a> {
@@ -391,6 +419,10 @@ pub(super) fn act(
         places: [0; PLACES],
     };
     acting.run.taken = 0;
+    let left = (acting.run.allowance, acting.run.work);
+    if moves.is_idle {
+        acting.run.allowance = 1 << 19;
+    }
     let mut state = START;
     loop {
         let run = &mut *acting.run;
@@ -430,6 +462,9 @@ pub(super) fn act(
         }
     }
     run.placing = placing;
+    if moves.is_idle {
+        (run.allowance, run.work) = left;
+    }
     if transducer.is_writer {
         run.finish_pass();
     } else {
@@ -504,6 +539,7 @@ impl Acting<'_> {
                     }
                     self.shift(&code[3..size]);
                 }
+                SPEND if self.is_marked => self.run.allowance -= code[1] as i64,
                 HANG if self.is_marked => {
                     self.hang((code[1] as i32, code[2] as i32));
                 }
@@ -670,6 +706,8 @@ impl Acting<'_> {
             return;
         }
         let here = (self.run.read + 1).min(self.run.glyphs.len());
+        // For the end of the list, which the reference reads like the rest.
+        self.run.charge(1);
         for (back, distance) in distances.iter().enumerate() {
             self.run.charge(1);
             let place = self.places[(self.depth + FEW * back - 1 - back) % FEW];
@@ -697,17 +735,17 @@ impl Acting<'_> {
             if by == BACK {
                 (*across, position.link) = (0, 0);
             } else if position.link != 0 {
-                *across += by;
+                *across = across.saturating_add(by);
                 self.run.attached = true;
             }
         } else if self.run.glyphs[at].mask & mask != 0 {
             if horizontal {
-                position.x_advance += by;
-                position.x_offset += by;
+                position.x_advance = position.x_advance.saturating_add(by);
+                position.x_offset = position.x_offset.saturating_add(by);
             } else {
                 // The pen goes down there, so a glyph further on is a lower one.
-                position.y_advance -= by;
-                position.y_offset -= by;
+                position.y_advance = position.y_advance.saturating_sub(by);
+                position.y_offset = position.y_offset.saturating_sub(by);
             }
         }
     }

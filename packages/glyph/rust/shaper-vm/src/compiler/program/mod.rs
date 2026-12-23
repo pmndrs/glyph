@@ -454,7 +454,9 @@ fn lower_with(
         for (i, key) in keys.iter().enumerate() {
             bits[i / 64] |= (key.has(g) as u64) << (i % 64);
         }
-        let g = low.circle.map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
+        let g = low
+            .circle
+            .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
         bits.extend(machines.iter().map(|(machine, _)| machine.column(g) as u64));
         bits
     });

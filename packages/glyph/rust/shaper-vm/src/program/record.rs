@@ -339,7 +339,11 @@ impl Run {
         // The neighbour starts the cluster now, and what could change that still can. Where a pass
         // took the glyph away it can be the only one that knows of a break, which the reference
         // loses.
-        let lost = if glyph.props & VANISHED != 0 { BREAK } else { 0 };
+        let lost = if glyph.props & VANISHED != 0 {
+            BREAK
+        } else {
+            0
+        };
         let lost = glyph.mask & (CONCAT | BEYOND | lost);
         if next.is_some_and(is_same) {
             self.glyphs[self.read + 1].mask |= lost;
@@ -457,16 +461,16 @@ impl Run {
 
     /// The offset of a glyph across the line, with those of the glyphs it is joined to in one.
     fn across_all(&self, mut at: usize, is_turned: bool, horizontal: bool) -> i32 {
-        let mut sum = 0;
+        let mut sum = 0i32;
         for _ in 0..self.positions.len() {
             let Some(position) = self.positions.get(at) else {
                 break;
             };
-            sum += if horizontal {
+            sum = sum.saturating_add(if horizontal {
                 position.y_offset
             } else {
                 position.x_offset
-            };
+            });
             let ahead = (position.link >> 1) as isize;
             if position.link & 1 == 0 || ahead == 0 {
                 break;
@@ -496,11 +500,12 @@ impl Run {
         // A glyph can hang on itself, and then moves by its own offset too.
         let across = self.across_all(on, is_turned, horizontal);
         let position = &mut self.positions[at];
-        *(if horizontal {
+        let offset = if horizontal {
             &mut position.y_offset
         } else {
             &mut position.x_offset
-        }) += across;
+        };
+        *offset = offset.saturating_add(across);
         position.link = ahead * 2;
         self.attached = true;
     }
