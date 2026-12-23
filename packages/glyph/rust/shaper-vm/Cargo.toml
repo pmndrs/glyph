@@ -11,7 +11,10 @@ repository = "https://github.com/pmndrs/glyph"
 doctest = false
 
 [features]
-default = []
+default = ["syllabic"]
+# Shapers that work by syllable: Indic, Khmer, Myanmar and the universal shaper. Without it a plan
+# for their scripts is refused.
+syllabic = []
 # Font compiler. Native tools and the baker worker only; never part of the runtime.
 compiler = ["dep:read-fonts"]
 # Variation deltas and FeatureVariations at runtime coordinates.

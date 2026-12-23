@@ -45,7 +45,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
         script: Option<Script>,
         language: Option<&Language>,
         language_tags: Option<&[hb_tag_t]>,
-    ) -> Self {
+    ) -> Option<Self> {
         let ot_map = hb_ot_map_builder_t::new(face, script, language, language_tags);
         #[cfg(feature = "aat")]
         let aat_map = AatMapBuilder::default();
@@ -55,7 +55,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
                 script,
                 direction,
                 ot_map.chosen_script(TableIndex::GSUB),
-            ),
+            )?,
             None => &DEFAULT_SHAPER,
         };
 
@@ -74,7 +74,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
             shaper = &DUMBER_SHAPER;
         }
 
-        hb_ot_shape_planner_t {
+        Some(hb_ot_shape_planner_t {
             face,
             direction,
             script,
@@ -86,7 +86,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
             script_zero_marks,
             script_fallback_position,
             shaper,
-        }
+        })
     }
 
     pub fn collect_features(&mut self, user_features: &[Feature]) {

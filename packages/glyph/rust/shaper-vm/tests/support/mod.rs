@@ -177,7 +177,8 @@ pub fn vm_plan(font: &vm::Font, r: &Request) -> (vm::Plan, Vec<vm::Feature>) {
         .iter()
         .map(|t| vm::Tag::from_be_bytes(t.to_be_bytes()))
         .collect();
-    let plan = vm::Plan::new(font, direction, Some(script), None, &tags, &features);
+    let plan = vm::Plan::new(font, direction, Some(script), None, &tags, &features)
+        .expect("script supported");
     (plan, features)
 }
 

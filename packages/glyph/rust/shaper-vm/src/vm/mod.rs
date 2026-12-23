@@ -44,21 +44,33 @@ mod ot_shaper_arabic;
 mod ot_shaper_arabic_table;
 mod ot_shaper_hangul;
 mod ot_shaper_hebrew;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_indic;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_indic_machine;
 #[rustfmt::skip]
+#[cfg(feature = "syllabic")]
 mod ot_shaper_indic_table;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_khmer;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_khmer_machine;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_myanmar;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_myanmar_machine;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_syllabic;
 mod ot_shaper_thai;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_use;
+#[cfg(feature = "syllabic")]
 mod ot_shaper_use_machine;
 #[rustfmt::skip]
+#[cfg(feature = "syllabic")]
 mod ot_shaper_use_table;
 #[allow(clippy::collapsible_match)]
+#[cfg(feature = "syllabic")]
 mod ot_shaper_vowel_constraints;
 pub(crate) mod set_digest;
 pub(crate) mod tag;

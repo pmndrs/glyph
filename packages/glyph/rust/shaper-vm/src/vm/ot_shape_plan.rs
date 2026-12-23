@@ -51,7 +51,8 @@ pub struct hb_ot_shape_plan_t {
 
 impl hb_ot_shape_plan_t {
     /// Plans shaping for one direction, script, language and feature set. `language_tags` are the
-    /// OpenType language system tags the caller resolved for the language.
+    /// OpenType language system tags the caller resolved for the language. `None` when the script
+    /// needs a shaper this build leaves out (feature `syllabic`).
     pub fn new(
         font: &hb_font_t,
         direction: Direction,
@@ -59,11 +60,11 @@ impl hb_ot_shape_plan_t {
         language: Option<&Language>,
         language_tags: &[Tag],
         user_features: &[Feature],
-    ) -> Self {
+    ) -> Option<Self> {
         let mut planner =
-            hb_ot_shape_planner_t::new(font, direction, script, language, Some(language_tags));
+            hb_ot_shape_planner_t::new(font, direction, script, language, Some(language_tags))?;
         planner.collect_features(user_features);
-        planner.compile(user_features)
+        Some(planner.compile(user_features))
     }
 
     pub(crate) fn data<T: 'static>(&self) -> &T {

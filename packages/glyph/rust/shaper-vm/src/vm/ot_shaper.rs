@@ -126,12 +126,23 @@ pub const DUMBER_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
     fallback_position: false,
 };
 
+/// A shaper that works by syllable, or a refusal from a build without the `syllabic` feature.
+macro_rules! syllabic {
+    ($module:ident, $shaper:ident) => {{
+        #[cfg(not(feature = "syllabic"))]
+        return None;
+        #[cfg(feature = "syllabic")]
+        &crate::vm::$module::$shaper
+    }};
+}
+
+/// Chooses the shaper of a script. `None` when this build leaves that shaper out.
 pub fn hb_ot_shape_complex_categorize(
     script: Script,
     direction: Direction,
     gsub_script: Option<hb_tag_t>,
-) -> &'static hb_ot_shaper_t {
-    match script {
+) -> Option<&'static hb_ot_shaper_t> {
+    Some(match script {
         // Unicode-1.1 additions
         script::ARABIC
 
@@ -181,13 +192,13 @@ pub fn hb_ot_shape_complex_categorize(
                gsub_script == Some(hb_tag_t::new(b"latn")) {
                 &DEFAULT_SHAPER
             } else if gsub_script.is_some_and(|tag| tag.to_be_bytes()[3] == b'3') {
-                &crate::vm::ot_shaper_use::UNIVERSAL_SHAPER
+                syllabic!(ot_shaper_use, UNIVERSAL_SHAPER)
             } else {
-                &crate::vm::ot_shaper_indic::INDIC_SHAPER
+                syllabic!(ot_shaper_indic, INDIC_SHAPER)
             }
         }
 
-        script::KHMER => &crate::vm::ot_shaper_khmer::KHMER_SHAPER,
+        script::KHMER => syllabic!(ot_shaper_khmer, KHMER_SHAPER),
 
         script::MYANMAR => {
             // If the designer designed the font for the 'DFLT' script,
@@ -203,12 +214,12 @@ pub fn hb_ot_shape_complex_categorize(
             {
                 &DEFAULT_SHAPER
             } else {
-                &crate::vm::ot_shaper_myanmar::MYANMAR_SHAPER
+                syllabic!(ot_shaper_myanmar, MYANMAR_SHAPER)
             }
         }
 
         // https://github.com/harfbuzz/harfbuzz/issues/1162
-        script::MYANMAR_ZAWGYI => &crate::vm::ot_shaper_myanmar::MYANMAR_ZAWGYI_SHAPER,
+        script::MYANMAR_ZAWGYI => syllabic!(ot_shaper_myanmar, MYANMAR_ZAWGYI_SHAPER),
 
         // Unicode-2.0 additions
         script::TIBETAN
@@ -350,10 +361,10 @@ pub fn hb_ot_shape_complex_categorize(
                gsub_script == Some(hb_tag_t::new(b"latn")) {
                 &DEFAULT_SHAPER
             } else {
-                &crate::vm::ot_shaper_use::UNIVERSAL_SHAPER
+                syllabic!(ot_shaper_use, UNIVERSAL_SHAPER)
             }
         }
 
         _ => &DEFAULT_SHAPER
-    }
+    })
 }

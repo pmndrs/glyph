@@ -483,7 +483,7 @@ pub fn find_syllables_indic(buffer: &mut hb_buffer_t) {
     }
 }
 
-#[inline]
+#[inline(never)]
 fn found_syllable(
     start: usize,
     end: usize,

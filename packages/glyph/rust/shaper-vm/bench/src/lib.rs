@@ -53,7 +53,7 @@ impl Out {
     }
 }
 
-#[cfg(feature = "vm")]
+#[cfg(feature = "core")]
 mod shaper {
     use super::*;
     use pmndrs_glyph_shaper_vm as vm;
@@ -74,7 +74,7 @@ mod shaper {
             } else {
                 vm::Direction::LeftToRight
             };
-            let plan = vm::Plan::new(&font, direction, script, None, &[], &[]);
+            let plan = vm::Plan::new(&font, direction, script, None, &[], &[])?;
             Some(Self {
                 font,
                 plan,

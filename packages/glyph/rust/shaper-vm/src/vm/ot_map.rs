@@ -616,8 +616,22 @@ impl<'a> hb_ot_map_builder_t<'a> {
     }
 }
 
-// The two plan-compile sorts below lower their order to `u64` keys and sort those, so they share
-// one `[u64]::sort_unstable` with the embedding crate instead of linking a sort per element type.
+// The two plan-compile sorts below lower their order to `u64` keys, so one small sort serves both.
+
+/// Shell sort: a plan has at most a few hundred keys, and the library's sorts are several kB.
+fn sort_keys(keys: &mut [u64]) {
+    for gap in [57, 23, 10, 4, 1] {
+        for i in gap..keys.len() {
+            let key = keys[i];
+            let mut j = i;
+            while j >= gap && keys[j - gap] > key {
+                keys[j] = keys[j - gap];
+                j -= gap;
+            }
+            keys[j] = key;
+        }
+    }
+}
 
 /// Sorts in `feature_info_t` order, `(tag, seq)`. Before deduplication `seq` is each entry's
 /// position (entries are only pushed), so this is the tag-then-position order.
@@ -641,7 +655,7 @@ fn sort_by_tag_then_position<T: Copy>(items: &mut Vec<T>, tag: fn(&T) -> hb_tag_
             (u64::from(u32::from_be_bytes(tag(item).to_be_bytes())) << 32) | position as u64
         })
         .collect();
-    keys.sort_unstable();
+    sort_keys(&mut keys);
     let original = items.clone();
     for (slot, key) in items.iter_mut().zip(&keys) {
         *slot = original[(*key as u32) as usize];
@@ -662,7 +676,7 @@ fn sort_lookup_maps(lookups: &mut [lookup_map_t]) {
                 | u64::from(lookup.per_syllable)
         })
         .collect();
-    keys.sort_unstable();
+    sort_keys(&mut keys);
     for (lookup, key) in lookups.iter_mut().zip(keys) {
         *lookup = lookup_map_t {
             index: (key >> 48) as u16,

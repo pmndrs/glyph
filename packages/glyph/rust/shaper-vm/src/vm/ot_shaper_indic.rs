@@ -1110,7 +1110,15 @@ fn initial_reordering_consonant_syllable(
             buffer.info[i].set_syllable((i - start) as u8);
         }
 
-        buffer.info[start..end].sort_by_key(|a| a.indic_position());
+        // Stable, and a syllable is short.
+        for i in start + 1..end {
+            let mut j = i;
+            while j > start && buffer.info[j - 1].indic_position() > buffer.info[j].indic_position()
+            {
+                buffer.info.swap(j - 1, j);
+                j -= 1;
+            }
+        }
 
         // Find base again; also flip left-matra sequence.
         let mut first_left_mantra = end;
