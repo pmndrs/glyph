@@ -952,6 +952,43 @@ test('a bake is skipped only when the artifact on disk is the whole result the r
   assert.equal(await hasOutlines(), false);
 });
 
+function renameCompanion({ PMNDRS_font }, uri) {
+  PMNDRS_font.rasters[0].source.uri = uri;
+}
+
+test('a split bake with several rasters and a glyph map publishes, checks and reuses every file', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-split-map-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'fa-solid-900.ttf');
+  await writeFile(input, await readFile(iconFontUrl));
+  const output = join(root, 'icons.font.glb');
+  const files = ['icons.font.glb', 'icons.bitmap.glb', 'icons.msdf.glb', 'icons.slug.glb'].map((name) =>
+    join(root, name),
+  );
+  const cli = async (extra, expected = 0) => {
+    const io = captureIo();
+    const argv = ['bake', '--input', input, '--output', output, '--unicodes', 'U+F0AC', '--split'];
+    assert.equal(await runCli([...argv, '--bitmap', '16', '--msdf', '--slug', ...extra], io.io), expected, io.stderr());
+    return io;
+  };
+  const glyphMap = ['--glyph-map', join(root, 'icons.json')];
+
+  const { execution } = JSON.parse((await cli([...glyphMap, '--json'])).stdout());
+  assert.deepEqual(execution.outputs.map(({ file }) => file).sort(), files.toSorted());
+  const mapped = await Promise.all(files.map((file) => readFile(file)));
+  await cli([...glyphMap, '--check']);
+  assert.match((await cli([])).stdout(), /is up to date/);
+  await cli(['--force']);
+  assert.deepEqual(await Promise.all(files.map((file) => readFile(file))), mapped);
+
+  // Only the last companion is damaged, so every one must be read.
+  await writeFile(files.at(-1), 'garbage');
+  assert.match((await cli(['--check'], 1)).stderr(), /STALE_OUTPUT.*icons\.slug\.glb/);
+  assert.match((await cli(['--glyph-map', files.at(-1)], 1)).stderr(), /OUTPUT_CONFLICT/);
+  assert.doesNotMatch((await cli([])).stdout(), /is up to date/);
+  assert.deepEqual(await readFile(files.at(-1)), mapped.at(-1));
+});
+
 /** The storage each built-in raster declares under its default compression. */
 const compressedRasters = [
   { flags: ['--msdf'], companion: 'msdf', extension: 'PMNDRS_font_distance_field', encoding: 'rows-up' },
@@ -1053,6 +1090,35 @@ for (const { flags, companion, extension, encoding } of compressedRasters) {
         core.rasters.map(({ version, source }) => [version, source.type]),
         [[0, 'external']],
       );
+      await cli([...asked, '--split', '--check']);
+      assert.match((await cli([...asked, '--split'])).stdout(), /is up to date/);
+    }
+
+    // A split bake is the core and its companion: either one missing or changed makes the pair stale.
+    const splitCore = await readFile(output);
+    const companionFile = join(root, `Inter.${companion}.glb`);
+    await stale(['--split']);
+    await cli(['--split']);
+    const splitCompanion = await readFile(companionFile);
+    for (const damage of [
+      () => rm(companionFile),
+      () => writeFile(companionFile, 'garbage'),
+      () =>
+        writeFile(
+          companionFile,
+          redeflate(splitCompanion, () => Buffer.from('not a stream')),
+        ),
+      () =>
+        writeFile(
+          output,
+          rewriteDocument(splitCore, ({ extensions }) => renameCompanion(extensions, 'Other.glb')),
+        ),
+    ]) {
+      await damage();
+      await stale(['--split']);
+      assert.doesNotMatch((await cli(['--split'])).stdout(), /is up to date/);
+      assert.deepEqual(await readFile(output), splitCore);
+      assert.deepEqual(await readFile(companionFile), splitCompanion);
     }
 
     for (const spelling of [
