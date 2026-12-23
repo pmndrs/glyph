@@ -69,7 +69,13 @@ sources:
     title: Bounded native KTX2 reader and validation policy
   - id: 'raster-inflate'
     resource: ../../../packages/glyph/src/internal/raster-inflate.ts
-    title: Bounded inflation and filter inverses for compressed rasters
+    title: Bounded inflation for compressed rasters
+  - id: 'raster-unfilter'
+    resource: ../../../packages/glyph/src/internal/raster-unfilter.ts
+    title: Inverses of the filtered payload encodings
+  - id: 'raster-storage'
+    resource: ../../../packages/glyph/src/internal/raster-storage.ts
+    title: Reader of the payloadEncoding and compression fields
   - id: 'raster-deflate'
     resource: ../../../packages/glyph/src/node/raster-deflate.ts
     title: Node-side compression of built-in rasters
@@ -1643,13 +1649,13 @@ versus 1.033 ms; warm 4.5× faster; about 92% fewer sampled allocation bytes on 
 comparison workflows were retired once the decision was made; `ktx-parse` stays only as the independent test oracle in
 `raster-ktx.test.mjs`.
 
-That reader serves raster version 0. `glyph bake --compress` (`compress: true` or `'default'` on `bakeFont` and
-`bakeProject`) writes the built-in rasters as version 1, whose payloads are filtered zlib streams with no KTX2 wrapper;
-the [raster data contract](../planning/raster-data-contract.md#raster-version-1-compressed-payloads) defines them.
+That reader serves `payloadEncoding: 'ktx2'`. A Node bake writes the built-in rasters filtered and deflated, with no KTX2
+wrapper, unless `--compression=none` or `compression: 'none'` asks otherwise; the runtime bakers write `ktx2` + `none`.
+The [raster data contract](../planning/raster-data-contract.md#payload-encoding-and-compression) defines the two fields.
 `src/node/raster-deflate.ts` holds the encoders and the `--check` comparison and is Node-only.
-`src/internal/raster-inflate.ts` holds bounded inflation and every filter's inverse, shared by the decoders and
-validators. Each built-in format registers version 1 beside 0, so the loader accepts either. Third-party rasters are left
-as they are.
+`src/internal/raster-storage.ts` reads the two fields for decoders and validators, `src/internal/raster-inflate.ts` holds
+bounded inflation, and `src/internal/raster-unfilter.ts` holds each filter's inverse. Third-party rasters are left as
+they are.
 
 ## Glyph outlines
 

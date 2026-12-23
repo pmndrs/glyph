@@ -115,6 +115,10 @@ need nothing: its runtime cache never returns a 0.1 bake.
 `glyph bake --yes` is removed (the CLI never prompts): delete it from scripts. `glyph bake --check` against a missing
 output now fails with `STALE_OUTPUT` instead of a Node `ENOENT` stack.
 
+Bakes also compress the MSDF, Slug, and Bitmap rasters by default, so fonts baked by 0.2 need 0.2 to load. Pass
+`--compression=none` (`compression: 'none'`) to write them uncompressed, for example when a host serves `.glb` with
+Brotli and the Bitmap or Slug download is smaller that way.
+
 ## Run `glyph migrate`
 
 The 0.2 package ships its own migration command. After installing 0.2, run it in the project:

@@ -32,9 +32,9 @@ generated:
 
 ## Status
 
-Draft vendor extension, version 0 or 1.
+Draft vendor extension, version 0.
 
-Version 1 stores the same data compressed: curve pages have `container: "xy-delta-split-deflate"` instead of KTX2, header and reference resources declare an `encoding`, and the glyph records are byte-transposed and zlib-compressed. The [raster data contract](../../raster-data-contract.md#raster-version-1-compressed-payloads) gives the byte order. Statements below about KTX2 resources describe version 0.
+The extension declares `payloadEncoding` and `compression`, written as `ktx2` + `none` or `delta-split` + `deflate`. A filtered page variant has no `container`. The [raster data contract](../../raster-data-contract.md#payload-encoding-and-compression) gives the byte order and the reading rules. Statements below about KTX2 resources describe `ktx2` + `none`.
 
 ## Dependencies
 

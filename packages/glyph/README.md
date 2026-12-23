@@ -86,12 +86,11 @@ A face not loaded on the handle throws `GlyphFontError`. A stack that names one 
 A bake keeps the common OpenType features only. Text that enables a feature the bake dropped throws
 `GlyphInputError`, and the message names the flag to add. Run `npx glyph bake --help` for every option.
 
-For smaller font files, pass `--compress` to `glyph bake`, or `compress: true` to `bakeFont` or `bakeProject`
-(`'default'` and `--compress=default` mean the same). It stores the MSDF, Slug, and Bitmap rasters losslessly
-compressed; a third-party raster is left as it is. The file stays a valid GLB that works on any host with no CDN setup,
-and the loader inflates it with the browser's `DecompressionStream` (Chrome 80, Firefox 113, Safari 16.4) into the same
-data, so GPU memory use does not change. Glyph versions from before this feature, including 0.1.0, cannot read a
-compressed raster: they throw `GlyphFontError` with code `resource-unavailable`, saying the format "is not imported".
+`glyph bake`, `bakeFont` and `bakeProject` compress the MSDF, Slug, and Bitmap rasters losslessly by default; a
+third-party raster is left as it is. The file stays a valid GLB that works on any host with no CDN setup, and the loader
+decompresses it with the browser's `DecompressionStream` (Chrome 80, Firefox 113, Safari 16.4) into the same data, so
+GPU memory use does not change. Pass `--compression=none`, or `compression: 'none'`, to opt out: a host that serves
+`.glb` with Brotli can then give a smaller Bitmap or Slug download. Fonts baked by 0.2 need 0.2 to load.
 
 ## Measure and edit
 
