@@ -57,6 +57,8 @@ export async function createThreeRenderer(
           if (root !== handle) own.add(root);
           const text = root.createText(properties);
           text.position.set(x, -y, 0);
+          // Each root numbers its draws from the renderOrder of its text, so roots that overlap need ranges of their own.
+          if (root !== handle) text.renderOrder = texts * 1000;
           scene.add(text);
           return {
             object: text as GlyphText,

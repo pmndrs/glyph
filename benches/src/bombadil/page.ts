@@ -5,7 +5,15 @@
 // frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &nudge=<pixels> &known=<names from known-faults.ts>
 // &engine=flat (the scene is drawn by the flat engine, which needs a build with it, and the fresh copy by the retained one)
 // &log=1 (send the log and the state to the server that serves the page)
-import { activityOf, callEngine, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
+import {
+  activityOf,
+  callEngine,
+  switchEngine,
+  observedErrors,
+  resources,
+  takeBackTrap,
+  trapEngineAfter,
+} from './instrument';
 
 import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
 
@@ -310,7 +318,7 @@ function recreate(): void {
 
 /** Says which engine draws what is published next. */
 function drawFlat(on: boolean): void {
-  if (isFlat()) callEngine('pmndrs_glyph_flat_stand_in', on ? 1 : 0);
+  if (isFlat()) switchEngine('pmndrs_glyph_flat_stand_in', on ? 1 : 0);
 }
 
 // ---- one frame ----

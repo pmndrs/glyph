@@ -12,6 +12,7 @@ const live = { buffers: 0, bufferBytes: 0, textures: 0, textureBytes: 0 };
 let engineMemory: WebAssembly.Memory | undefined;
 /** What the engine exports, of the one that runs now. */
 let engineExports: WebAssembly.Exports | undefined;
+let engineSwitch: readonly [name: string, value: number] | undefined;
 const contexts = new Set<WebGL2RenderingContext>();
 let trapAfter = -1;
 
@@ -68,7 +69,10 @@ function watchWasm(): void {
   const NativeInstance = WebAssembly.Instance;
   const wrapped = (instance: WebAssembly.Instance): WebAssembly.Instance => {
     const engine = Object.keys(instance.exports).some((name) => name.includes('engine_'));
-    if (engine) engineExports = instance.exports;
+    if (engine) {
+      engineExports = instance.exports;
+      if (engineSwitch !== undefined) callEngine(...engineSwitch);
+    }
     const exports: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(instance.exports)) {
       if (engine && value instanceof WebAssembly.Memory) engineMemory = value;
@@ -211,6 +215,12 @@ export function callEngine(name: string, ...values: number[]): number {
   const call = engineExports?.[name];
   if (typeof call !== 'function') throw new Error(`this build of the engine has no ${name}`);
   return (call as (...values: number[]) => number)(...values);
+}
+
+/** Sets a switch of the engine, and again in each engine that replaces one that crashed. */
+export function switchEngine(name: string, value: number): void {
+  engineSwitch = [name, value];
+  callEngine(name, value);
 }
 
 /** Makes the engine call that follows `calls` more of them trap, as a crash inside shipped Wasm does. */
