@@ -34,11 +34,11 @@ class repr 41 dc4b6a8f019303b1
 class cache 3 942b9ea11340f538
 class wire 1 f896444935d839a4
 step 02 insert Foreign (198 units) at 2
-class value 277 a77897afa04179ba
-class identity 24 cef86d906583443e
-class repr 64 a28c291a0aeb81b7
+class value 277 d76be32e79476b9a
+class identity 24 aa4e86e9ddb008db
+class repr 64 6e8c15a690babe0a
 class cache 5 faef79f581126368
-class wire 1 af526e536ac11075
+class wire 1 83d530ddb487b34c
 step 03 insert HardBreak (1 units) at 205
 class value 242 324a576eed70453a
 class identity 22 cc6fdf702835f10e

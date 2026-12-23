@@ -273,53 +273,51 @@ pub(super) fn previous_edge_ids(
         let glyphs =
             record.source_glyph_start..record.source_glyph_start + record.source_glyph_count;
         for glyph in glyphs {
-            let offset = previous.shape.clusters[glyph as usize];
-            if let Ok(cluster) = clusters.starts.binary_search(&offset) {
-                let key = sort::pack2(clusters.stable_ids[cluster], glyph);
-                ids.push((key, previous.stable_ids[glyph as usize]));
-            }
+            let cluster = clusters.index_at[previous.shape.clusters[glyph as usize] as usize];
+            let key = sort::pack2(clusters.stable_ids[cluster as usize], glyph);
+            ids.push((key, previous.stable_ids[glyph as usize]));
         }
     }
     sort::sort_pairs(ids);
 }
 
+/// Gives the glyphs `output` holds without an id their ids. The shaper can start a cluster inside a grapheme, so this
+/// also moves each glyph to the start of the layout cluster that owns it: readers never see the shaper's unit.
 pub(super) fn append_boundary_source_ids(
-    output: &mut Vec<u32>,
-    source_clusters: &[u32],
+    output: &mut BoundaryShapeArena,
     (clusters, previous): (&ClusterArena, &[EdgeId]),
     next_glyph_id: &mut u32,
 ) -> Result<(), EngineError> {
     let mut previous_cluster = None;
     let mut ordinal = 0u32;
-    for &text_cluster in source_clusters {
-        if previous_cluster == Some(text_cluster) {
+    for text_unit in &mut output.shape.clusters[output.stable_ids.len()..] {
+        let cluster = clusters.index_at[*text_unit as usize] as usize;
+        *text_unit = clusters.starts[cluster];
+        if previous_cluster == Some(cluster) {
             ordinal += 1;
         } else {
-            previous_cluster = Some(text_cluster);
+            previous_cluster = Some(cluster);
             ordinal = 0;
         }
-        let stable_id = clusters
-            .starts
-            .binary_search(&text_cluster)
-            .ok()
-            .and_then(|cluster| {
-                let (start, count) = (
-                    clusters.glyph_starts[cluster],
-                    clusters.glyph_counts[cluster],
-                );
-                let own = (ordinal < count)
-                    .then(|| clusters.glyph_stable_ids.get((start + ordinal) as usize))
-                    .flatten();
-                own.copied().filter(|id| *id != 0).or_else(|| {
-                    let unit = clusters.stable_ids[cluster];
-                    let at = previous.partition_point(|id| id.0 < sort::pack2(unit, 0));
-                    let id = previous.get(at + ordinal as usize)?;
-                    (id.0 >> 32 == u64::from(unit)).then_some(id.1)
-                })
+        let (start, count) = (
+            clusters.glyph_starts[cluster],
+            clusters.glyph_counts[cluster],
+        );
+        let own = (ordinal < count)
+            .then(|| clusters.glyph_stable_ids.get((start + ordinal) as usize))
+            .flatten();
+        let stable_id = own
+            .copied()
+            .filter(|id| *id != 0)
+            .or_else(|| {
+                let unit = clusters.stable_ids[cluster];
+                let at = previous.partition_point(|id| id.0 < sort::pack2(unit, 0));
+                let id = previous.get(at + ordinal as usize)?;
+                (id.0 >> 32 == u64::from(unit)).then_some(id.1)
             })
             .filter(|id| *id != 0)
             .map_or_else(|| allocate_glyph_id(next_glyph_id), Ok)?;
-        output.push(stable_id);
+        output.stable_ids.push(stable_id);
     }
     Ok(())
 }
