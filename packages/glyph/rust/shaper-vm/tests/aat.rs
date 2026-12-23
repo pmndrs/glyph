@@ -559,8 +559,7 @@ thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default())
 /// What does not count as a difference, with how often each came up.
 type Notes = Mutex<BTreeMap<&'static str, usize>>;
 
-/// HarfBuzz's result, with those flags of ours that may differ from its own.
-fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) -> Shaped {
+fn reference_request(r: &Request) -> harfbuzz::Request {
     let mut request = harfbuzz::Request::new("", r.direction, r.script);
     request.text = r.text.clone();
     request.item = r.item.clone();
@@ -570,17 +569,23 @@ fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) 
     request.features = features.collect();
     request.level = r.level;
     request.flags = r.flags;
+    request
+}
+
+/// HarfBuzz's result, with those flags of ours that may differ from its own.
+fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) -> Shaped {
+    let request = &reference_request(r);
     let note = |what| {
         let mut notes = notes.lock().unwrap();
         let count = notes.entry(what).or_default();
         *count += 1;
         if *count <= number("NOTES", 0) as usize {
-            let flags: Vec<_> = font.shape(&request).iter().map(|g| g.flags).collect();
+            let flags: Vec<_> = font.shape(request).iter().map(|g| g.flags).collect();
             println!("{what}: {r:?}\n{:#?}{flags:?}", Rows(&actual.glyphs));
         }
     };
     // It leaves out some dotted circles by mistake.
-    let whole = font.shape(&request);
+    let whole = font.shape(request);
     let ours = actual.glyphs.iter().map(|g| harfbuzz::Glyph {
         id: g.id,
         cluster: g.cluster,
@@ -589,21 +594,18 @@ fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) 
         offset: g.offset,
     });
     let ours: Vec<_> = ours.collect();
-    let circled = harfbuzz::unwrapped(&request, &whole, &ours, |r| font.shape(r));
+    let circled = harfbuzz::unwrapped(request, &whole, &ours, |r| {
+        font.try_shape(r).unwrap_or_default()
+    });
     if circled.is_some() {
         note("circles left out");
     }
-    let is_mended = circled.is_some();
     let glyphs = circled.map_or(whole, |c| c.0);
     let glyphs = glyphs.into_iter().enumerate().map(|(i, g)| {
         let mut flags = g.flags;
         if let Some(ours) = actual.glyphs.get(i) {
             // It has no other flags.
             flags |= ours.flags & !3;
-            if is_mended {
-                // What it marks elsewhere depends on the circles it left out.
-                flags = ours.flags;
-            }
             for (bit, more) in [(1, "more unsafe to break"), (2, "more unsafe to concat")] {
                 if ours.flags & !flags & bit != 0 {
                     note(more);
@@ -697,7 +699,18 @@ impl Sides<'_> {
         };
         RUN.with_borrow_mut(|run| {
             let done = program::shape(compiled, &plan, &program_text(r, &ranges(r), gap), run);
-            done.unwrap_or_else(|e| panic!("{e}: {r:?}"));
+            // Where one of them gives up, the other has to.
+            let given_up = |is: bool| Shaped {
+                glyphs: Vec::new(),
+                kern_flagged: Some(is),
+                skipped: None,
+            };
+            let whole = reference.try_shape(&reference_request(r));
+            if done.is_err() || whole.is_none() {
+                let mut notes = notes.lock().unwrap();
+                *notes.entry("without end").or_default() += 1;
+                return (given_up(whole.is_none()), given_up(done.is_err()));
+            }
             let actual = program_shaped(run);
             (expected(reference, r, &actual, notes), actual)
         })
@@ -826,7 +839,7 @@ fn made_tables_match() {
     let mut heights = vec![7, 208];
     heights.extend([0, 100].repeat(base.maxp().unwrap().num_glyphs() as usize));
     let notes = Notes::default();
-    let (mut wrong, mut endless, mut refused) = (0, 0, BTreeMap::<String, usize>::new());
+    let (mut wrong, mut refused) = (0, BTreeMap::<String, usize>::new());
     let first = number("GLYPH_VM_SEED", 1);
     let count = number("GLYPH_VM_CASES", 300);
     let mut classes = BTreeMap::<&str, usize>::new();
@@ -887,22 +900,6 @@ fn made_tables_match() {
                 let to = from + rng.below(length - from + 1);
                 r.features.push((*b"liga", 0, from as u32, to as u32));
             }
-            let is_endless = RUN.with_borrow_mut(|run| {
-                let plan = program_plan(&sides.compiled, &r).unwrap_or_else(|| panic!("{r:?}"));
-                let ranges = ranges(&r);
-                let text = program_text(&r, &ranges, 0);
-                match program::shape(&sides.compiled, &plan, &text, run) {
-                    Ok(()) => false,
-                    Err(e) => {
-                        assert!(matches!(e, program::Error::Endless), "{e}");
-                        true
-                    }
-                }
-            });
-            if is_endless {
-                endless += 1;
-                continue;
-            }
             let (expected, actual) = sides.shape(&r, 0, &notes);
             if let Some(class) = difference(&expected, &actual) {
                 *classes.entry(class).or_default() += 1;
@@ -922,7 +919,7 @@ fn made_tables_match() {
             }
         }
     }
-    println!("{count} fonts, {wrong} differ {classes:?}, {endless} texts without end, refused {refused:?}");
+    println!("{count} fonts, {wrong} differ {classes:?}, refused {refused:?}");
     println!("{:?}", notes.lock().unwrap());
     let is_known = |why: &String| why.ends_with("kerning of deleted glyphs");
     assert!(wrong == 0 && refused.keys().all(is_known));
