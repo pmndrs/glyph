@@ -179,6 +179,10 @@ Rules:
     whose program has a placement column reads it, and no draw names it.
 13. **Draw ids are never used again** and are unique across the engine. The engine sends `order` for the whole root, joined
     across its paragraphs.
+14. **After an engine restart ids go on from the old ones.** The flat engine is getting an export for it
+    (`pmndrs_glyph_flat_ids`, not committed yet): core asks the crashed instance for its next id and gives it to the new
+    one before the first update. Until then ids start again, and a full publication must leave nothing standing that it
+    does not state.
 
 Open, without effect on the format: whether one draw may cover several paragraphs. The flat engine agent measures it when
 several texts share a root.
@@ -292,7 +296,7 @@ Add dated notes here: decisions, failures, measurements. Keep failed attempts.
     Uploads and bytes are identical in every case. The Wasm is the same file, so native timings cannot differ and were not
     run. The 5,000-letter edit runs at one of two speeds in each process, on both sides: near 390 or near 1,050
     microseconds. The fast tenth is equal (389 before, 384 after, in 12 more pairs). Over all 41 pairs the slow speed came
-    19 times before and 23 times after, so the medians in the table do not show a difference. Cause not found.
+    19 times before and 23 times after, so the medians in the table do not show a difference. The cause is the processor core; see below.
 
 | Case                   | Step      | Before, median (best) µs | After, median (best) µs | Median of pair ratios |
 | ---------------------- | --------- | ------------------------ | ----------------------- | --------------------- |
@@ -311,3 +315,39 @@ Add dated notes here: decisions, failures, measurements. Keep failed attempts.
 | 200 labels, 12 letters | idle      | 0.1 (0.1)                | 0.1 (0.1)               | 1.00                  |
 | 200 labels, 12 letters | move      | 0.4 (0.2)                | 0.2 (0.2)               | 1.18                  |
 | 200 labels, 12 letters | direction | 206 (78.3)               | 41.3 (36.4)             | 0.43                  |
+
+- 2026-12-23, flat publication (`b8d9ee4af`) merged. The shipped shaper module built from the merged Rust is the same file,
+  byte for byte, as at the branch point.
+  - **Glyph count.** In a config with `glyphInfo: true` TypeGPU's shaders read placement rows of four floats and add the
+    row's count to the index. Without it they read two floats, as before. The buffer part converts rows when the
+    engine sends the other width, so the retained engine (two floats) works too.
+  - **Pictures of both engines.** `benchmark:flat-draw` now draws with TypeGPU as well. On all three renderers every one of
+    522 frames is equal or differs by one step of 255 in at most 0.2 % of the lit pixels. TypeGPU first showed up to 6 steps
+    in single glyphs: GPUs round a corner to 1/256 pixel, the engines' sums differ by up to 1/16384, and some corners lay
+    exactly halfway. The proof places the text off those points; its rule did not change.
+- 2026-12-23, **the two speeds of the 5,000-letter edit** come from the processor, not from Glyph. The Apple M4 has 4 fast
+  and 6 efficient cores, and on a loaded machine the process moves between them. A fixed loop without Glyph, timed before
+  every edit, also runs at two speeds (14 and 65 microseconds), and the edit is fast when that loop is fast. Medians of
+  three runs of each kind, load average 50 to 100, in microseconds:
+
+| Change                                      | Before, fast / slow core | After, fast / slow core |
+| ------------------------------------------- | ------------------------ | ----------------------- |
+| none, letter in the middle                  | 480 / 1,462              | 417 / 1,334             |
+| letter at the start                         | 420 / 1,371              | 397 / 1,301             |
+| letter at the end                           | 635 / 1,879              | 592 / 1,792             |
+| only optimised Wasm (no tier-up)            | 412 / 1,276              | 392 / 1,234             |
+| 128 MiB young generation, so no collections | 473 / 1,354              | 412 / 1,341             |
+
+Garbage collection, Wasm tier-up, memory growth (none happened) and the letter typed do not make the two speeds. Which
+core a sample ran on is concluded from the loop; the system does not report it. Speed comparisons on a busy machine
+should time such a loop too and compare only samples of one speed.
+
+- 2026-12-23, faults found by the Bombadil suite:
+  - TypeGPU uploaded the 8 bytes of its viewport in every idle frame, for text and for shapes. Fixed: only a new size is
+    uploaded.
+  - After an engine crash TypeGPU draws every text again, with the right font, colour and order
+    (`typegpu-engine-restart.test.mjs`). That passed without a change: resource ids are made from the content, buffers
+    are written whole, and a draw is made again when what it draws from is another value.
+  - For step 5: Three draws the last text of a root once more when it is disposed and rendered in one task without
+    `glyph.shape()`. Three also loses texts after a crash. The flat engine agent suspects that `create-engine.ts` takes a
+    buffer from before the crash for the new one with the same id and generation. Step 6 deletes that code.
