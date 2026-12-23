@@ -336,21 +336,20 @@ impl Run {
         let glyph = self.glyphs[self.read];
         let next = self.glyphs.get(self.read + 1);
         let is_same = |g: &Glyph| g.cluster == glyph.cluster;
-        let last = self.write.checked_sub(1);
-        if glyph.props & VANISHED != 0 {
-            // It may be the only one that knows its cluster is unsafe. The reference loses that.
-            let after = next.filter(|g| is_same(g)).map(|_| self.read + 1);
-            let kept = after.or(last.filter(|last| is_same(&self.glyphs[*last])));
-            if let Some(kept) = kept {
-                self.glyphs[kept].mask |= glyph.mask & FLAGS;
-            }
-        }
-        let next = self.glyphs.get(self.read + 1);
-        if !next.is_some_and(is_same) {
+        // The neighbour starts the cluster now, and what could change that still can. Where a pass
+        // took the glyph away it can be the only one that knows of a break, which the reference
+        // loses.
+        let lost = if glyph.props & VANISHED != 0 { BREAK } else { 0 };
+        let lost = glyph.mask & (CONCAT | BEYOND | lost);
+        if next.is_some_and(is_same) {
+            self.glyphs[self.read + 1].mask |= lost;
+        } else {
             let has_next = next.is_some();
-            if let Some(last) = last {
+            if let Some(last) = self.write.checked_sub(1) {
                 let old = self.glyphs[last].cluster;
-                if glyph.cluster < old {
+                if glyph.cluster == old {
+                    self.glyphs[last].mask |= lost;
+                } else if glyph.cluster < old {
                     let before = self.glyphs[..self.write].iter_mut().rev();
                     let mut count = 0;
                     for before in before.take_while(|g| g.cluster == old) {

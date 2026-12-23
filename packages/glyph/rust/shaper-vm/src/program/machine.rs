@@ -123,6 +123,28 @@ fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
         }
     }
     run.placing = true;
+    let kerns = plan.kerns || plan.adds_kerning || plan.from == FROM_PASSES;
+    if kerns && (run.has_marks || run.has_ignorables) {
+        kerns_past(program, run);
+    }
+}
+
+/// A kern table passes over marks and what is hidden, so what is after them depends on what is
+/// before. That is so whichever pairs the table has: other text can be put beside this.
+#[inline(never)]
+fn kerns_past(program: &Program, run: &mut Run) {
+    let (mut last, mut passes) = (0, false);
+    let count = run.glyphs.len();
+    for at in 0..=count {
+        let is_passed = run.glyphs.get(at).is_some_and(|glyph| {
+            glyph.props & IGNORABLE != 0 || program.has(MARKS as u32, glyph.class())
+        });
+        if passes && !is_passed {
+            run.beyond_pairs(last, (at + 1).min(count));
+        }
+        last = if is_passed { last } else { at };
+        passes = is_passed;
+    }
 }
 
 /// Widths of spaces the font has no glyph for.
@@ -1474,9 +1496,6 @@ impl<'a> Machine<'a> {
                 }
             };
             let is_simple = !marks_all && !crosses && second == at + 1;
-            if !marks_all && !is_simple {
-                self.run.beyond_pairs(at, second + 1);
-            }
             let other = self.run.glyphs[second].id & 0xFFFF;
             let is_gone = glyph.id & 0xFFFF == GONE || other == GONE;
             let entry = (!is_gone).then(|| self.entry(op, glyph.id & 0xFFFF));

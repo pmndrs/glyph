@@ -4,6 +4,7 @@
 //! same meaning. Whatever cannot be written exactly is refused, never approximated.
 
 pub mod aat;
+mod arabic_symbols;
 mod blocklist;
 mod charmap;
 mod kern;
@@ -107,7 +108,7 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     let metrics = metrics::Basics::new(font);
     sections[S_ADVANCES] = metrics.advances(&mut out)?;
     measure(&out, "advances");
-    (sections[S_CMAP], sections[S_UVS]) = charmap::write(&mut out, font.cmap().ok())?;
+    (sections[S_CMAP], sections[S_UVS]) = charmap::write(&mut out, font)?;
     measure(&out, "cmap");
     let (section, has_classes) = glyph_definitions(&mut out, gdef.as_ref())?;
     sections[S_GDEF] = section;
