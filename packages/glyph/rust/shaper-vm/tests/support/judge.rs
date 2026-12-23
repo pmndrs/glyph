@@ -3,6 +3,7 @@
 use super::support::*;
 use pmndrs_glyph_harfbuzz_oracle as hb;
 use std::collections::BTreeMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -149,7 +150,10 @@ pub fn check_all(
             };
             let checked = std::fs::read(path)
                 .map_err(|e| e.to_string())
-                .and_then(|data| check(&data, index));
+                .and_then(|data| {
+                    let checked = AssertUnwindSafe(|| check(&data, index));
+                    catch_unwind(checked).unwrap_or_else(|_| Err("a panic".into()))
+                });
             let mut total = total.lock().unwrap();
             total.count("fonts");
             match checked {

@@ -305,19 +305,18 @@ impl<'a> Font<'a> {
         (found != 0).then_some(extents)
     }
 
-    /// Left, bottom, right and top before they are rounded to whole units, to a 64th.
-    pub fn fine_sides(&self, glyph: u32) -> Option<[f32; 4]> {
+    /// What the font says when a whole number stands for a 64th of a unit.
+    pub fn finely<T>(&self, read: impl FnOnce(&Self) -> T) -> T {
         let (mut x, mut y) = (0, 0);
         // SAFETY: the numbers outlive the calls, and this font is used by one thread at a time.
         unsafe {
             (self.hb.hb_font_get_scale)(self.font, &mut x, &mut y);
             (self.hb.hb_font_set_scale)(self.font, x * 64, y * 64);
         }
-        let fine = self.extents(glyph);
+        let found = read(self);
         // SAFETY: as before.
         unsafe { (self.hb.hb_font_set_scale)(self.font, x, y) };
-        let [left, top, width, height] = fine?;
-        Some([left, top + height, left + width, top].map(|v| v as f32 / 64.0))
+        found
     }
 
     /// One of the metrics named by the tags of `MVAR`.

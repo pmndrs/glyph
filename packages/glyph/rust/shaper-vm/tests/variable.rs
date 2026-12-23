@@ -1,6 +1,5 @@
 //! Variable fonts and vertical text: a program moved along the axes of its font against HarfBuzz
 //! at the same place.
-
 //!
 //! `GLYPH_VM_FACES` names a file with a font on each line, as in `vertical.rs`. `GLYPH_VM_CASES` sets
 //! the texts of each, `GLYPH_VM_PLACES` how many places in between are tried, and `GLYPH_VM_SEED` all.
@@ -23,6 +22,23 @@ use support::*;
 
 type Settings = Vec<(Tag, f32)>;
 
+/// The styles that a font names, or a dozen spread over them.
+fn named(font: &FontRef, axes: &[(Tag, [Fixed; 3])]) -> Vec<Settings> {
+    let Some(instances) = font.fvar().ok().and_then(|fvar| fvar.instances().ok()) else {
+        return Vec::new();
+    };
+    let all: Vec<Settings> = instances
+        .iter()
+        .flatten()
+        .map(|style| {
+            let values = style.coordinates.iter().map(|v| v.get().to_f32());
+            axes.iter().map(|axis| axis.0).zip(values).collect()
+        })
+        .collect();
+    let step = all.len().div_ceil(12).max(1);
+    all.into_iter().step_by(step).collect()
+}
+
 fn axes(font: &FontRef) -> Vec<(Tag, [Fixed; 3])> {
     let Ok(fvar) = font.fvar() else {
         return Vec::new();
@@ -37,8 +53,8 @@ fn axes(font: &FontRef) -> Vec<(Tag, [Fixed; 3])> {
     .collect()
 }
 
-/// The default position, both ends of every axis at once and one after another, and places in
-/// between, now and then past an end, at a repeated axis or at one the font lacks.
+/// The default position, both ends of every axis at once and one after another, half way to them,
+/// and places in between, now and then past an end, at a repeated axis or at one the font lacks.
 fn settings(axes: &[(Tag, [Fixed; 3])], rng: &mut Rng, count: usize) -> Vec<Settings> {
     let at = |side: usize| {
         axes.iter()
@@ -49,6 +65,10 @@ fn settings(axes: &[(Tag, [Fixed; 3])], rng: &mut Rng, count: usize) -> Vec<Sett
     for axis in axes {
         all.extend([0, 2].map(|side| vec![(axis.0, axis.1[side].to_f32())]));
     }
+    all.extend([0, 2].map(|side| {
+        let middle = |a: &(Tag, [Fixed; 3])| (a.1[1].to_f32() + a.1[side].to_f32()) / 2.0;
+        axes.iter().map(|a| (a.0, middle(a))).collect::<Settings>()
+    }));
     for _ in 0..count {
         let mut settings = Settings::new();
         for (tag, range) in axes {
@@ -130,6 +150,44 @@ fn metrics(program: &Program, glyph: u16) -> Option<[i32; 3]> {
     Some([program.advance(glyph)?, height, origin])
 }
 
+/// How the box of a glyph compares.
+enum Shape {
+    Same,
+    OneOff,
+    Other([i32; 4], [i32; 4]),
+}
+
+/// Whether a number of 64ths is all but half way between whole ones.
+fn turns(fine: i32) -> bool {
+    (fine.rem_euclid(64) - 32).abs() <= 2
+}
+
+fn compare_box(program: &Program, judge: &hb::Font, glyph: u16) -> Shape {
+    let Some(actual) = program.extents(glyph) else {
+        return Shape::Same;
+    };
+    let mut expected = judge.extents(glyph.into()).unwrap_or_default();
+    if (actual[0], actual[2]) == (0, 0) {
+        // Fonts that only need heights say nothing across.
+        (expected[0], expected[2]) = (0, 0);
+    }
+    if actual == expected {
+        return Shape::Same;
+    }
+    let sides =
+        |[x, y, width, height]: [i32; 4]| [x, y.wrapping_add(height), x.wrapping_add(width), y];
+    let (ours, theirs) = (sides(actual), sides(expected));
+    // Boxes end at whole numbers around outlines, and at those nearest to paint.
+    let is_close = |fine: [i32; 4]| {
+        let mut all = ours.iter().zip(theirs).zip(sides(fine));
+        all.all(|((a, e), fine)| *a == e || a.abs_diff(e) == 1 && (turns(fine) || turns(fine + 32)))
+    };
+    match judge.finely(|judge| judge.extents(glyph.into())) {
+        Some(fine) if is_close(fine) => Shape::OneOff,
+        _ => Shape::Other(actual, expected),
+    }
+}
+
 /// Compares the numbers of every glyph and of the font where a program is now.
 ///
 /// HarfBuzz adds up points in single precision, and where the exact sum is all but where rounding
@@ -145,6 +203,12 @@ fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -
     let mut wrong = |found: &mut Counts, what: &str, details: String| {
         found.count(format!("glyphs or fonts wrong: {what}"));
         found.wrong.push(format!("{what} {details}"));
+    };
+    let paint = font.colr().ok();
+    let is_painted = |glyph: u16| {
+        paint
+            .as_ref()
+            .is_some_and(|colr| matches!(colr.v1_base_glyph(glyph.into()), Ok(Some(_))))
     };
     for glyph in 0..font.maxp().unwrap().num_glyphs() {
         let id = glyph as u32;
@@ -164,33 +228,32 @@ fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -
         let told = |a: &dyn std::fmt::Debug, e: &dyn std::fmt::Debug| {
             format!("of glyph {glyph} at {at:?}: {a:?}, not {e:?}")
         };
+        let shape = compare_box(program, judge, glyph);
         if actual != expected {
-            if from_outlines && near(&|judge| judge.metrics(id) == actual) {
+            let fine = judge.finely(|judge| judge.metrics(id));
+            let is_close = || {
+                let mut all = actual.iter().zip(expected).zip(fine);
+                all.all(|((a, e), fine)| *a == e || a.abs_diff(e) == 1 && turns(fine))
+            };
+            // Origins in the middle of a box go by its sides.
+            let follows_box = matches!(shape, Shape::OneOff)
+                && actual[..2] == expected[..2]
+                && actual[2].abs_diff(expected[2]) == 1;
+            let is_one_off = from_outlines
+                && (follows_box || is_close() || near(&|judge| judge.metrics(id) == actual));
+            if is_one_off {
                 found.count(ONE_OFF);
+            } else if is_painted(glyph) {
+                found.count(UNFOLLOWED);
             } else {
                 wrong(&mut found, "metrics", told(&actual, &expected));
             }
         }
-        if let Some(actual) = program.extents(glyph) {
-            let mut expected = judge.extents(id).unwrap_or_default();
-            if (actual[0], actual[2]) == (0, 0) {
-                // Fonts that only need heights say nothing across.
-                (expected[0], expected[2]) = (0, 0);
-            }
-            let sides = |[x, y, width, height]: [i32; 4]| [x, y + height, x + width, y];
-            let (ours, theirs) = (sides(actual), sides(expected));
-            let is_close = |fine: [f32; 4]| {
-                let mut all = ours.iter().zip(theirs).zip(fine);
-                all.all(|((a, e), fine)| {
-                    *a == e || (a - e).abs() == 1 && (fine - fine.round()).abs() < 0.04
-                })
-            };
-            if actual == expected {
-            } else if judge.fine_sides(id).is_some_and(is_close) {
-                found.count(ONE_OFF);
-            } else {
-                wrong(&mut found, "box", told(&actual, &expected));
-            }
+        match shape {
+            Shape::Same => {}
+            Shape::OneOff => found.count(ONE_OFF),
+            Shape::Other(..) if is_painted(glyph) => found.count(UNFOLLOWED),
+            Shape::Other(actual, expected) => wrong(&mut found, "box", told(&actual, &expected)),
         }
         let mut expected = judge.carets(id);
         let mut actual: Vec<_> = program.ligature_carets(glyph).collect();
@@ -237,6 +300,8 @@ fn compare_numbers(font: &FontRef, program: &Program, data: &[u8], index: u32) -
     found
 }
 
+/// Boxes of paint that varies or is moved, turned or cut stay those of the default position.
+const UNFOLLOWED: &str = "painted glyphs with other numbers";
 const ONE_OFF: &str = "glyphs with a metric or box one off by HarfBuzz's own precision";
 
 /// Shapes a font at seeded places like HarfBuzz, half of the texts running down or up.
@@ -260,7 +325,8 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, Str
     }
     let inventory = Inventory::new(&font);
     let mut rng = Rng(seed);
-    let settings = settings(&axes, &mut rng, number("GLYPH_VM_PLACES", 8) as usize);
+    let mut settings = settings(&axes, &mut rng, number("GLYPH_VM_PLACES", 8) as usize);
+    settings.extend(named(&font, &axes));
     let places = settings.iter().map(|s| place(data, index, &program, s));
     let mut places: Vec<_> = places.collect();
     places.extend(borders(&font, axes.len(), &mut rng).into_iter().take(200));
@@ -270,7 +336,8 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Counts, Str
         program.set_position(place);
         let judge = hb::Font::new(data, index)?.at_normalized(place);
         let numbers = compare_numbers(&font, &program, data, index);
-        let is_same = numbers.wrong.is_empty() && numbers.of(ONE_OFF) == 0;
+        let is_same =
+            numbers.wrong.is_empty() && numbers.of(ONE_OFF) == 0 && numbers.of(UNFOLLOWED) == 0;
         found.merge(numbers);
         if inventory.scripts.is_empty() {
             found.count("places without text: no characters");
