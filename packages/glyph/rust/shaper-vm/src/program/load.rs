@@ -2,7 +2,6 @@
 
 use super::automaton::{Automaton, Transducer};
 use super::design::{self, Design, Numbers, NO_BOX};
-use super::passes::{Choice, Group, Pass};
 use super::unicode::Unicode;
 use super::wire::*;
 use super::Error;
@@ -160,8 +159,8 @@ impl<'a> Reader<'a> {
                     break;
                 }
                 b'(' => {
+                    let mut table = Vec::new();
                     for _ in 0..n {
-                        let mut table = Vec::new();
                         self.tables(layout, limits, may_delete, &mut table, code, all)?;
                         own.push(code.len() as u32);
                         code.append(&mut table);
@@ -300,7 +299,7 @@ fn halves(number: u32) -> [u32; 2] {
 }
 
 /// How large numbers may be, by the letters of `SECTIONS`.
-type Limits = [u32; 26];
+pub(super) type Limits = [u32; 26];
 
 /// A table of `SECTIONS`: a count, then columns that long.
 #[derive(Clone, Copy)]
@@ -443,10 +442,6 @@ pub struct Shared {
     rules: u32,
     pub(super) kern_table: u32,
     pub(super) transducers: Vec<Transducer>,
-    pub(super) rewriting: Vec<Pass>,
-    pub(super) placing: Vec<Pass>,
-    pub(super) choices: Vec<Choice>,
-    pub(super) groups: Vec<Group>,
     /// What every grapheme's advance grows by, across and down.
     pub(super) tracking: [i32; 2],
 }
@@ -622,7 +617,7 @@ impl Shared {
         let most = self.kerning(r)?;
         self.operations(r, sets as u32, &most)?;
         self.kern_table = r.num();
-        self.passes(r, sets)?;
+        self.tracking = [0; 2].map(|_| r.signed());
         let limits = &mut [0; 26];
         let mut limit = |letter: u8, to: usize| limits[(letter - b'a') as usize] = to as u32;
         limit(b's', sets);
@@ -639,9 +634,15 @@ impl Shared {
         limit(b'f', made_up(self.table(FEATURE_NAMES).len()) + 1);
         self.section(r, limits, STYLES..SECTIONS.len())?;
         let kerns = self.first_kern();
+        let are_passes = |section, places| {
+            let mut ops = self.table(section).column(0).iter();
+            ops.all(|op| self.is_pass(*op, places))
+        };
         let is_whole = self.table(TRIGGERS).len() == self.ops.len()
             && kerns >= self.rules as usize
-            && (kerns..self.ops.len()).all(|op| self.places(op as u32));
+            && (kerns..self.ops.len()).all(|op| self.is_pass(op as u32, true))
+            && are_passes(REWRITING, false)
+            && are_passes(MOVING, true);
         self.design = Design::read(r);
         if r.short || !r.bytes.is_empty() || !is_whole || !self.splits_end() {
             return None;
@@ -853,7 +854,7 @@ impl Shared {
             r.check(if number < self.rules {
                 kind < KERN && (kind == MATCH || changes == (number < self.substitutions))
             } else {
-                matches!(kind, SINGLE | KERN | MACHINE)
+                matches!(kind, KERN | MACHINE)
             });
             if r.short {
                 return None;
@@ -863,12 +864,10 @@ impl Shared {
             let layout = *LAYOUTS.get(kind as usize)?;
             match kind {
                 _ if !layout.is_empty() => {
-                    // Passes delete glyphs too.
-                    let may_delete = number >= self.rules;
                     r.tables(
                         layout,
                         &limits,
-                        may_delete,
+                        false,
                         code,
                         &mut Vec::new(),
                         &mut self.base.points,
@@ -981,8 +980,8 @@ impl Shared {
         for number in 0..self.ops.len() {
             if self.ops[number].kind == MACHINE {
                 self.ops[number].starts = self.transducers.len();
-                let transducer =
-                    Transducer::read(r, [self.classes, self.kinds, glyphs], &mut self.code)?;
+                r.check(self.ops[number].at as u32 >> DOES_SHIFT < sets);
+                let transducer = Transducer::read(r, self.classes, &limits, &mut self.code)?;
                 self.transducers.push(transducer);
             }
             if self.ops[number].kind != MATCH {
@@ -1019,79 +1018,13 @@ impl Shared {
         (!r.short).then_some(())
     }
 
-    /// Whether an operation that is not a rule's changes glyphs, or only moves them.
-    fn changes(&self, op: u32) -> bool {
-        let is_own = op >= self.rules;
+    /// Whether an operation that is not a rule's only moves glyphs, or only changes them.
+    fn is_pass(&self, op: u32, places: bool) -> bool {
         self.ops.get(op as usize).is_some_and(|op| match op.kind {
-            SINGLE => is_own,
-            MACHINE => !self.transducers[op.starts].moves,
+            KERN => places,
+            MACHINE => places == self.transducers[op.starts].moves,
             _ => false,
         })
-    }
-
-    fn places(&self, op: u32) -> bool {
-        self.ops.get(op as usize).is_some_and(|op| match op.kind {
-            KERN => true,
-            MACHINE => self.transducers[op.starts].moves,
-            _ => false,
-        })
-    }
-
-    fn passes(&mut self, r: &mut Reader, sets: usize) -> Option<()> {
-        let groups = r.count();
-        for is_placing in [false, true] {
-            let mut list = Vec::new();
-            for _ in 0..r.count() {
-                let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
-                let is = |bit: u32| says & bit != 0;
-                list.push(Pass {
-                    op: op as usize,
-                    starts,
-                    starts_gone: is(STARTS_GONE),
-                    looks_again: is(LOOKS_AGAIN),
-                    along: [is(ACROSS), is(DOWN)],
-                    turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
-                    group: group as usize,
-                    bits,
-                });
-                let is_right = if is_placing {
-                    self.places(op)
-                } else {
-                    self.changes(op)
-                };
-                if !is_right || starts as usize >= sets {
-                    return None;
-                }
-            }
-            if is_placing {
-                self.placing = list;
-            } else {
-                self.rewriting = list;
-            }
-        }
-        if self.rewriting.iter().any(|pass| pass.group >= groups) {
-            return None;
-        }
-        for _ in 0..r.count() {
-            let [tag, least, key, step, family] = [0; 5].map(|_| r.num());
-            self.choices.push(Choice {
-                tag,
-                least,
-                key,
-                step,
-                family,
-            });
-        }
-        for _ in 0..groups {
-            let flags = r.num();
-            let switches = (0..r.count()).map(|_| [0; 3].map(|_| r.num()));
-            self.groups.push(Group {
-                flags,
-                switches: switches.collect(),
-            });
-        }
-        self.tracking = [0; 2].map(|_| r.signed());
-        Some(())
     }
 
     /// Whether no style splits characters without end.

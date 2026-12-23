@@ -27,14 +27,17 @@ reference any more; it stays as a baseline for size and speed.
 
 ## Where it differs and should not
 
-| Case                                                            | Difference                                                                                                       |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| LavaDevanagari, `ss04` asked for                                | HarfBuzz sorts equal lookups with a sort that is not stable, so which feature a lookup belongs to is an accident |
-| `TestMORXFourteen.ttf`, "ABBDAEE"                               | HarfBuzz ends its loop in the state it began in; the VM fails with `Error::Endless`                              |
-| `cff1-truncated-charstrings.otf`, `cff1_cid_seac.otf`, vertical | Boxes of CFF glyphs that are cut short or made of two others                                                     |
-| Fonts without `head` or `hhea`                                  | The compiler refuses them; HarfBuzz takes 1,000 units to the em                                                  |
-| Fonts that map a character to glyph 65535                       | The compiler refuses them                                                                                        |
-| NotoSansMongolian, `1826 1822 182E 182A 183D`                   | A break of the VM's own takes away one place for tatweel                                                         |
+| Case                                                            | Difference                                                                                                                                   |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| LavaDevanagari, `ss04` asked for                                | HarfBuzz sorts equal lookups with a sort that is not stable, so which feature a lookup belongs to is an accident                             |
+| `TestMORXFourteen.ttf`, "ABBDAEE"                               | HarfBuzz ends its loop in the state it began in; the VM fails with `Error::Endless`                                                          |
+| `cff1-truncated-charstrings.otf`, `cff1_cid_seac.otf`, vertical | Boxes of CFF glyphs that are cut short or made of two others                                                                                 |
+| Fonts without `head` or `hhea`                                  | The compiler refuses them; HarfBuzz takes 1,000 units to the em                                                                              |
+| Fonts that map a character to glyph 65535                       | The compiler refuses them                                                                                                                    |
+| Advances and offsets past 32 bits in GPOS                       | HarfBuzz stops at the limit; the VM wraps. [overflow.py](shaper-vm-research/apple-repros/overflow.py) writes a font. Apple's tables stop too |
+| Kerning of deleted glyphs by pairs, in Apple's tables           | The compiler refuses the font. Only made fonts are known to have it                                                                          |
+| A language of `ltag` without an OpenType tag                    | Nothing can ask for its forms. Known only from `morx-long-language-tag`                                                                      |
+| NotoSansMongolian, `1826 1822 182E 182A 183D`                   | A break of the VM's own takes away one place for tatweel                                                                                     |
 
 ## Where the HarfRust fork differs from HarfBuzz
 

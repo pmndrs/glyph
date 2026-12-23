@@ -276,8 +276,14 @@ impl Maker<'_> {
                     if self.rng.chance(30) {
                         action |= 0x4000_0000;
                     }
-                    // Components are listed by glyph from the first of the texts.
-                    let offset = -(self.glyphs[0] as i32) + self.rng.below(2) as i32;
+                    // Components are listed by glyph from the first of the texts, or from that of
+                    // a deleted glyph, which can start a ligature again.
+                    let first = if self.rng.chance(15) {
+                        END
+                    } else {
+                        self.glyphs[0]
+                    };
+                    let offset = -(first as i32) + self.rng.below(2) as i32;
                     actions.u32(action | offset as u32 & 0x3FFF_FFFF);
                 }
                 let mut components = Bytes::default();

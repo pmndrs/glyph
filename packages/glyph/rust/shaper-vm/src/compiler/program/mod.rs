@@ -109,7 +109,7 @@ impl Out {
     pub fn deltas(&mut self, values: impl IntoIterator<Item = i32>) {
         let mut last = 0;
         for v in values {
-            self.signed(v - last);
+            self.signed(v.wrapping_sub(last));
             last = v;
         }
     }
@@ -665,11 +665,8 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
     let mut boxed = None;
     if !kerns_across {
-        boxed = boxed_glyphs(&characters, &systems.stacked(&own), &tables[0]);
-        // What passes make of glyphs is not followed.
-        for boxed in boxed.iter_mut().filter(|_| passes.rewrites) {
-            [&mut boxed.glyphs, &mut boxed.marks].map(|set| *set = Set::of(0..glyphs));
-        }
+        let text = systems.stacked(&own);
+        boxed = boxed_glyphs(&characters, &text, &tables[0], &passes.becomes());
     }
     // A program for some scripts alone leaves the marks of a font without any where they come.
     let boxed = boxed.filter(|boxed| own.is_all() || boxed.has_marks);
@@ -739,13 +736,14 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     }
     kern_table |= if passes.places { HAS_PLACING } else { 0 };
     out.num(kern_table);
-    passes.write(&lowered, &mut out);
+    passes.tracking.iter().for_each(|by| out.signed(*by));
     systems.write(&mut out, &low.numbers, &own);
     let across = kerns.iter().map(|k| k.horizontal as u32);
     out.section(KERNS, vec![across.into()]);
     let triggers = triggers.iter().map(|rows| turned(rows, 3));
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
+    passes.write(&lowered, &mut out);
     design.write(&mut out);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
@@ -967,8 +965,8 @@ fn own(ir: Ir, (runs, _): &Characters) -> Own {
 }
 
 /// Adds the glyphs substitutions make of those there are.
-fn follow(mut found: Set, tables: &BTreeMap<u16, Lookup>) -> Set {
-    let mut pairs: Vec<(Set, Vec<u16>)> = Vec::new();
+fn follow(mut found: Set, tables: &BTreeMap<u16, Lookup>, passes: &[(Set, Vec<u16>)]) -> Set {
+    let mut pairs = passes.to_vec();
     for lookup in tables.values() {
         let mut one = |from: u16, to: Vec<u16>| pairs.push((Set::of([from]), to));
         match &lookup.work {
@@ -1010,6 +1008,7 @@ fn boxed_glyphs(
     (runs, sequences): &Characters,
     text: &Own,
     tables: &BTreeMap<u16, Lookup>,
+    passes: &[(Set, Vec<u16>)],
 ) -> Option<metrics::Boxed> {
     let unicode = crate::program::unicode::Unicode::new();
     let mapped = runs
@@ -1020,7 +1019,7 @@ fn boxed_glyphs(
     // The first stands for characters the font does not have.
     let of = |is: &dyn Fn(u32) -> bool| {
         let glyphs = mapped.iter().filter(|m| is(m.0)).map(|m| m.1 as u16);
-        follow(Set::of(glyphs.chain([0])), tables)
+        follow(Set::of(glyphs.chain([0])), tables, passes)
     };
     let is_mark = |c: u32| {
         let props = unicode.props(c);

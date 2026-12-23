@@ -6,7 +6,7 @@
 mod support;
 
 use pmndrs_glyph_harfbuzz_oracle as harfbuzz;
-use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
+use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine};
 use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
 use read_fonts::tables::{kerx, morx};
@@ -317,9 +317,7 @@ fn breaks_are_one_bit() {
             let tables: Vec<_> = tables.filter_map(|s| s.kind().ok()).collect();
             assert_eq!(tables.len(), made.clone().count());
             for (kind, made) in tables.iter().zip(made) {
-                let Rewrite::Machine(machine) = &made.rewrite else {
-                    continue;
-                };
+                let machine = &made.rewrite;
                 use morx::SubtableKind::*;
                 match kind {
                     Rearrangement(t) => walk(name, t, &|e| e.flags & 15 != 0, machine, &mut walked),
@@ -345,7 +343,7 @@ fn breaks_are_one_bit() {
                         };
                         walk(name, &t.state_table, &acts, machine, &mut walked)
                     }
-                    NonContextual(_) => unreachable!(),
+                    NonContextual(_) => continue,
                 }
             }
             let made = aat::placements(font).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -415,7 +413,7 @@ fn limits() {
                 if m.maps.iter().flat_map(|m| m.values()).any(|g| far(g)) {
                     say("(maps to numbers that are no glyphs)", 0);
                 }
-                if m.sums.iter().any(far) {
+                if m.sums.values().any(far) {
                     say("sums that are no glyphs", 0);
                 }
                 for (state, row) in m.table.iter().enumerate() {
@@ -465,14 +463,7 @@ fn limits() {
                 .iter()
                 .flat_map(|c| &c.substitutions)
             {
-                match &sub.rewrite {
-                    Rewrite::Machine(m) => machine(m, &mut say),
-                    Rewrite::Each(map) => {
-                        if map.values().any(far) {
-                            say("replaces by what is no glyph", 0);
-                        }
-                    }
-                }
+                machine(&sub.rewrite, &mut say);
             }
             for place in aat::placements(font).unwrap() {
                 match &place.kerning {
@@ -653,7 +644,7 @@ fn compare(
     inventory.features.sort();
     inventory.features.dedup();
     let chains = aat::substitutions(font).map_err(|e| e.to_string())?;
-    let languages = aat::languages(font, &chains).map_err(|e| e.to_string())?;
+    let languages = aat::languages(font, &chains);
     let languages = languages.iter().filter(|(tag, _)| *tag != 0);
     inventory
         .languages
@@ -837,6 +828,96 @@ fn characters_match() {
 const GAVE_UP: &str = "only the program gave up";
 
 /// Tables made up at random, `GLYPH_VM_CASES` fonts of them from `GLYPH_VM_SEED` on.
+/// The glyphs of a font that are drawn and that no character stands for.
+fn without_character(font: &FontRef) -> Vec<u16> {
+    let charmap = font.cmap().unwrap();
+    let of = |c: u32| Some(charmap.map_codepoint(c)?.to_u32());
+    let mapped: HashSet<u32> = (0..0x110000).filter_map(of).collect();
+    let (loca, glyf) = (font.loca(None).unwrap(), font.glyf().unwrap());
+    let unmapped = (1..font.maxp().unwrap().num_glyphs() as u32).filter(|g| !mapped.contains(g));
+    let drawn = unmapped.filter(|g| loca.get_glyf((*g).into(), &glyf).unwrap().is_some());
+    drawn.map(|g| g as u16).collect()
+}
+
+/// Tables that make all glyphs 2000 units high, starting 100 units below the origin. Without any,
+/// vertical text is centered by the boxes of glyphs, and a program has all of those.
+fn upright(font: &FontRef) -> [([u8; 4], Vec<u8>); 2] {
+    let mut head = vec![0; 36];
+    (head[1], head[35]) = (1, 1);
+    let mut heights = vec![7, 208];
+    heights.extend([0, 100].repeat(font.maxp().unwrap().num_glyphs() as usize));
+    [(*b"vhea", head), (*b"vmtx", heights)]
+}
+
+/// A letter is deleted and then stands for another glyph, until deleted glyphs go. Marks are placed
+/// on that only where the text starts, since they look past hidden glyphs for another.
+#[test]
+fn a_mark_is_placed_on_what_a_deleted_glyph_became() {
+    let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
+    let data = std::fs::read(path).unwrap();
+    let base = FontRef::new(&data).unwrap();
+    // No character is this letter with an accent.
+    let b = base.cmap().unwrap().map_codepoint('b').unwrap().to_u32() as u16;
+    let two = |v: &[u16]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+    let four = |v: &[u32]| -> Vec<u8> { v.iter().flat_map(|v| v.to_be_bytes()).collect() };
+    let subtable = |kind: u32, body: Vec<u8>| {
+        assert_eq!(body.len() % 4, 0);
+        [four(&[body.len() as u32 + 12, kind, 1]), body].concat()
+    };
+    let deletes = subtable(4, two(&[8, b, 1, 0xFFFF]));
+    let upright = upright(&base);
+    let mut heights = HashSet::new();
+    for whole in without_character(&base) {
+        let parts = [
+            two(&[8, b, 1, 1]),
+            // The class of deleted glyphs, 2, remembers them and adds them up.
+            two(&[[0, 0, 1, 0], [0, 0, 1, 0]].concat()),
+            two(&[[0, 0, 0], [0, 0xA000, 0]].concat()),
+            // Only a deleted glyph has a number, the first.
+            four(&[1 << 31 | 0xFFFF_u32.wrapping_neg() & 0x3FFF_FFFF]),
+            two(&[0, 0]),
+            two(&[whole, 0]),
+        ];
+        let mut place = 28;
+        let mut body = four(&[4]);
+        for part in &parts {
+            body.extend(four(&[place]));
+            place += part.len() as u32;
+        }
+        let machine = subtable(2, [body, parts.concat()].concat());
+        let length = 16 + deletes.len() + machine.len();
+        let head = four(&[2 << 16, 1, 1, length as u32, 0, 2]);
+        let table = [&head, &deletes[..], &machine].concat();
+        let changes = [
+            (*b"GSUB", &[][..]),
+            (*b"GPOS", &[]),
+            (*b"kern", &[]),
+            (*b"morx", &table),
+            (*b"vhea", &upright[0].1),
+            (*b"vmtx", &upright[1].1),
+        ];
+        let made = with_tables(&base, &changes);
+        let font = FontRef::new(&made).unwrap();
+        let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
+        let sides = Sides {
+            font: &base,
+            compiled: program::Program::new(&bytes.unwrap()).unwrap(),
+            reference: harfbuzz::Font::new(&made, 0).unwrap(),
+            maps_end: false,
+        };
+        let r = Request::new("b\u{301}", 0, b"Latn");
+        let (expected, actual) = sides.shape(&r, 0, &Notes::default());
+        assert_eq!(expected.glyphs.len(), 1);
+        assert_eq!(difference(&expected, &actual), None, "glyph {whole}");
+        // Along the line it is the advance that counts, and not the box.
+        heights.insert(actual.glyphs[0].offset.1);
+        if heights.len() == 4 {
+            return;
+        }
+    }
+    panic!("the mark does not follow the glyph: {heights:?}");
+}
+
 #[test]
 fn made_tables_match() {
     let path = repository("benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf");
@@ -845,13 +926,18 @@ fn made_tables_match() {
     let letters = ['a', 'b', 'c', 'd', 'e', 'f', 'g', '\u{301}'];
     let charmap = base.cmap().unwrap();
     let glyph = |c: char| charmap.map_codepoint(c).unwrap().to_u32() as u16;
-    let mut glyphs = letters.map(glyph);
+    let mut glyphs = letters.map(glyph).to_vec();
+    // Without tables that place glyphs, marks are placed by their boxes. Glyphs no character stands
+    // for have to come up then: a program keeps the boxes of all others anyway.
+    let boxed = number("MADE_BOXED", 0) != 0;
+    if boxed {
+        let from = glyphs[0];
+        let others = without_character(&base).into_iter().filter(|g| *g > from);
+        glyphs.extend(others.step_by(9).take(6));
+        assert_eq!(glyphs.len(), letters.len() + 6);
+    }
     glyphs.sort_unstable();
-    // All glyphs 2000 units high, starting 100 units below the origin.
-    let mut upright = vec![0; 36];
-    (upright[1], upright[35]) = (1, 1);
-    let mut heights = vec![7, 208];
-    heights.extend([0, 100].repeat(base.maxp().unwrap().num_glyphs() as usize));
+    let upright = upright(&base);
     let notes = Notes::default();
     let (mut wrong, mut refused) = (0, BTreeMap::<String, usize>::new());
     let first = number("GLYPH_VM_SEED", 1);
@@ -874,8 +960,9 @@ fn made_tables_match() {
         if inserts || rng.chance(50) {
             changes.push((*b"GDEF", &[]));
         }
-        changes.extend([(*b"vhea", &upright[..]), (*b"vmtx", &heights[..])]);
-        changes.extend(made.iter().map(|(tag, table)| (*tag, &table[..])));
+        changes.extend(upright.iter().map(|(tag, table)| (*tag, &table[..])));
+        let kept = made.iter().filter(|(tag, _)| !boxed || tag != b"kerx");
+        changes.extend(kept.map(|(tag, table)| (*tag, &table[..])));
         let made_font = with_tables(&base, &changes);
         if let Ok(path) = std::env::var("MADE_FILE") {
             std::fs::write(path, &made_font).unwrap();

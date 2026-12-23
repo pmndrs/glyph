@@ -8,7 +8,6 @@ use super::script;
 use super::unicode::*;
 use super::wire::*;
 use super::{Error, Text};
-use alloc::vec::Vec;
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;

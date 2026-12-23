@@ -5,7 +5,7 @@
 //! `rewrite` substitutes before any round does, and `position` places glyphs after the rounds.
 
 use super::automaton;
-use super::load::Program;
+use super::load::{Program, Table};
 use super::machine;
 use super::plan::Plan;
 use super::record::*;
@@ -13,39 +13,14 @@ use super::wire::*;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-pub(super) struct Pass {
-    pub op: usize,
-    /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
-    pub starts: u32,
-    pub starts_gone: bool,
-    /// Whether only glyphs there are count, and not those there were.
-    pub looks_again: bool,
-    /// Whether it is for lines across and down.
-    pub along: [bool; 2],
-    /// Whether it reads the run from its end, by whether the text runs backward.
-    pub turned: [bool; 2],
-    /// It runs where the flags of this group have one of these bits.
-    pub group: usize,
-    pub bits: u32,
+/// Whether a pass is for lines across, or down.
+fn is_along(says: u32, horizontal: bool) -> bool {
+    says & (DOWN >> horizontal as u32) != 0
 }
 
-/// What a value of a feature asks for: the last one of its tag that starts at the value or below.
-#[derive(Clone, Copy)]
-pub(super) struct Choice {
-    pub tag: u32,
-    pub least: u32,
-    /// Its name, and how much that grows with the value.
-    pub key: u32,
-    pub step: u32,
-    /// Bits of the name that choices share of which only the first counts.
-    pub family: u32,
-}
-
-/// Flags of a group of passes, and what choices do to them in order: the choice, the flags it
-/// keeps and those it adds.
-pub(super) struct Group {
-    pub flags: u32,
-    pub switches: Vec<[u32; 3]>,
+/// Whether it reads a run from its end, by whether the text runs backward.
+fn is_turned(says: u32, backward: bool) -> bool {
+    says & (TURNED_FORWARD << backward as u32) != 0
 }
 
 /// A choice a request makes, and which of the text's ranges it is for if not for all of it.
@@ -57,15 +32,15 @@ pub(super) struct Chosen {
 }
 
 impl Chosen {
-    pub fn new(choices: &[Choice], tag: u32, value: u32, range: Option<usize>) -> Option<Self> {
-        let fits = |choice: &&Choice| choice.tag == tag && choice.least <= value;
-        let choice = choices.iter().rev().find(fits)?;
-        let key = choice.key.wrapping_add(choice.step.wrapping_mul(value));
-        Some(Self {
+    /// By a row of `CHOICES`.
+    pub fn new(choices: Table, row: usize, value: u32, range: Option<usize>) -> Self {
+        let [name, step, family] = [2, 3, 4].map(|column| choices.at(row, column));
+        let key = name.wrapping_add(step.wrapping_mul(value));
+        Self {
             key,
-            family: key & choice.family,
+            family: key & family,
             range,
-        })
+        }
     }
 }
 
@@ -91,18 +66,21 @@ impl Switched {
                 }
             }
         }
+        let groups = program.table(GROUPS);
         for start in &self.starts {
             let active = plan.chosen.iter().filter(|c| within(c).contains(start));
-            for group in &program.groups {
-                let mut flags = group.flags;
-                for [key, keep, add] in &group.switches {
+            for group in 0..groups.len() {
+                let mut flags = groups.at(group, 0);
+                let switches = program.table_at(groups.at(group, 1));
+                for row in 0..switches.len() {
+                    let [key, keep, add] = [0, 1, 2].map(|column| switches.at(row, column));
                     // The one of a family that was asked for last counts.
-                    let own = active.clone().find(|choice| choice.key == *key);
+                    let own = active.clone().find(|choice| choice.key == key);
                     let last = own.and_then(|own| {
                         let mut family = active.clone().rev();
                         family.find(|choice| choice.family == own.family)
                     });
-                    if last.is_some_and(|last| last.key == *key) {
+                    if last.is_some_and(|last| last.key == key) {
                         flags = flags & keep | add;
                     }
                 }
@@ -169,12 +147,17 @@ impl Seen {
         }
     }
 
-    fn wants(&mut self, program: &Program, glyphs: &[Glyph], pass: &Pass) -> bool {
-        if self.is_short || pass.looks_again {
+    fn wants(&mut self, program: &Program, glyphs: &[Glyph], [starts, says]: [u32; 2]) -> bool {
+        if self.is_short || says & LOOKS_AGAIN != 0 {
             self.look(program, glyphs);
         }
-        let mut words = self.classes.iter().zip(program.row(pass.starts));
-        self.gone && pass.starts_gone || words.any(|(seen, set)| seen & set != 0)
+        self.has(program, starts, says & STARTS_GONE != 0)
+    }
+
+    /// Whether there is a glyph of a set, or, if that counts, a deleted one.
+    pub fn has(&self, program: &Program, set: u32, gone: bool) -> bool {
+        let mut words = self.classes.iter().zip(program.row(set));
+        self.gone && gone || words.any(|(seen, set)| seen & set != 0)
     }
 }
 
@@ -188,53 +171,45 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
     run.unsafe_to_concat(0, count);
     run.seen.start(program, &run.glyphs);
     let switched = core::mem::take(&mut run.switched);
-    let mut is_turned = false;
-    for pass in &program.rewriting {
+    let groups = program.table(GROUPS).len();
+    let mut is_back = false;
+    let passes = program.table(REWRITING);
+    for row in 0..passes.len() {
+        let [op, starts, says, group, bits] = [0, 1, 2, 3, 4].map(|column| passes.at(row, column));
         let mut gate = Gate {
             switched: &switched,
-            groups: program.groups.len(),
-            group: pass.group,
-            bits: pass.bits,
+            groups,
+            group: group as usize,
+            bits,
             at: 0,
         };
         let is_even = switched.starts.len() == 1;
         if is_even && !gate.is_open(None)
-            || !pass.along[!horizontal as usize]
-            || !run.seen.wants(program, &run.glyphs, pass)
+            || !is_along(says, horizontal)
+            || !run.seen.wants(program, &run.glyphs, [starts, says])
         {
             continue;
         }
-        if pass.turned[run.backward as usize] != is_turned {
+        let is_turned = is_turned(says, run.backward);
+        if is_turned != is_back {
             run.reverse();
-            is_turned = !is_turned;
+            is_back = is_turned;
         }
-        let op = &program.ops[pass.op];
-        if op.kind == MACHINE {
-            let transducer = &program.transducers[op.starts];
-            let moves = automaton::Moves {
-                horizontal,
-                crosses: false,
-                is_turned: pass.turned[run.backward as usize],
-                mask: 0,
-            };
-            let gate = (!is_even).then_some(gate);
-            automaton::act(program, transducer, run, moves, gate);
-        } else {
-            for at in 0..run.glyphs.len() {
-                if !is_even && !gate.is_open(run.glyphs.get(at)) {
-                    continue;
-                }
-                let glyph = run.glyphs[at].id & 0xFFFF;
-                if let Some(new) = machine::single(&program.words[op.at..], glyph) {
-                    run.put(program, at, new);
-                }
-            }
-        }
+        let op = &program.ops[op as usize];
+        let transducer = &program.transducers[op.starts];
+        let moves = automaton::Moves {
+            horizontal,
+            crosses: false,
+            is_turned,
+            mask: 0,
+        };
+        let gate = (!is_even).then_some(gate);
+        automaton::act(program, transducer, run, moves, gate);
         if run.work == 0 {
             break;
         }
     }
-    if is_turned {
+    if is_back {
         run.reverse();
     }
     run.switched = switched;
@@ -250,15 +225,18 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
     }
     run.unsafe_to_concat(0, count);
     run.seen.start(program, &run.glyphs);
-    for pass in &program.placing {
+    let passes = program.table(MOVING);
+    for row in 0..passes.len() {
+        let [op, starts, says] = [0, 1, 2].map(|column| passes.at(row, column));
         // Beside lookups only pairs along the line count.
-        let op = &program.ops[pass.op];
+        let op = &program.ops[op as usize];
         let is_simple = op.kind == KERN && op.at as u32 & CROSSES == 0;
-        if pass.along[!horizontal as usize]
+        if is_along(says, horizontal)
             && (is_simple || !plan.adds_kerning)
-            && run.seen.wants(program, &run.glyphs, pass)
+            && run.seen.wants(program, &run.glyphs, [starts, says])
         {
-            machine::place_pass(program, run, pass, plan.kern_mask, horizontal);
+            let is_turned = is_turned(says, run.backward);
+            machine::place_pass(program, run, op, is_turned, plan.kern_mask, horizontal);
         }
     }
 }

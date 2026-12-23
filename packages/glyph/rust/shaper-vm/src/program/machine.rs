@@ -4,7 +4,7 @@ use super::automaton;
 use super::design::round;
 use super::load::{split_words, Entry, Op, Program, ABSENT};
 use super::marks;
-use super::passes::{self, Pass};
+use super::passes;
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
 use super::script;
@@ -98,12 +98,11 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
 pub(super) fn place_pass(
     program: &Program,
     run: &mut Run,
-    pass: &Pass,
+    op: &Op,
+    is_turned: bool,
     mask: u32,
     horizontal: bool,
 ) {
-    let op = &program.ops[pass.op];
-    let is_turned = pass.turned[run.backward as usize];
     let mut machine = Machine::new(program, &[], &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
@@ -502,8 +501,10 @@ impl<'a> Machine<'a> {
         if crosses {
             self.run.beyond_pairs(0, self.run.glyphs.len());
         }
-        let is_idle = |glyphs: &[Glyph]| transducer.is_some_and(|it| it.is_idle(says, glyphs));
-        if crosses && !self.run.crossed && !is_idle(&self.run.glyphs) {
+        let does = |run: &Run| {
+            says & IDLES == 0 || (run.seen).has(program, says >> DOES_SHIFT, says & DOES_GONE != 0)
+        };
+        if crosses && !self.run.crossed && does(self.run) {
             self.run.crossed = true;
             // Every glyph hangs on the one before it in the line.
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;

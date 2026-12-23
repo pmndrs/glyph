@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
 mod mort;
+mod remembered;
 
 /// The glyph that stands for a deleted one.
 pub const DELETED: u16 = 0xFFFF;
@@ -110,8 +111,6 @@ pub struct Edge {
     pub stays: bool,
     /// The text cannot be broken before the glyph.
     pub cuts: bool,
-    /// The reference takes it for one that does something.
-    pub acts: bool,
     pub actions: Vec<Action>,
 }
 
@@ -133,11 +132,13 @@ pub struct Machine {
     pub maps: Vec<Map>,
     pub points: Vec<Points>,
     /// Glyphs by sum.
-    pub sums: Vec<u16>,
+    pub sums: Map,
+    /// Glyphs whose place a sum can take, and what it can stand for there.
+    pub wholes: Vec<(BTreeSet<u16>, BTreeSet<u16>)>,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
-    /// The reference leaves it out for text without a glyph it does anything at.
-    pub can_idle: bool,
+    /// The reference leaves it out for text without any of these, if they can be listed.
+    pub does: Option<BTreeSet<u16>>,
 }
 
 impl Machine {
@@ -154,12 +155,6 @@ impl Machine {
     }
 }
 
-pub enum Rewrite {
-    /// Replaces each glyph the map has.
-    Each(Map),
-    Machine(Machine),
-}
-
 pub struct Substitution {
     /// Runs when the chain's flags have one of these.
     pub flags: u32,
@@ -167,7 +162,7 @@ pub struct Substitution {
     pub along: [bool; 2],
     /// Whether it runs from the end of the text in left-to-right and in right-to-left text.
     pub backward: [bool; 2],
-    pub rewrite: Rewrite,
+    pub rewrite: Machine,
     /// Glyphs it is worth running for.
     pub starts: BTreeSet<u16>,
 }
@@ -226,11 +221,11 @@ trait Lower<T> {
 
 /// A state table, of either way to write one.
 trait States<T> {
-    /// Whether the reference leaves such machines out: see `can_idle`.
+    /// Whether the reference leaves such machines out: see `acting`.
     const CAN_IDLE: bool;
     /// How many classes there are.
     fn count(&self) -> usize;
-    fn classes(&self) -> Map;
+    fn classes(&self, glyphs: u32) -> Map;
     /// Glyphs listed with a class that is wanted.
     fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16>;
     fn all_listed(&self, glyphs: u32) -> BTreeSet<u16>;
@@ -244,8 +239,8 @@ impl<T: FixedSize + bytemuck::AnyBitPattern> States<T> for ExtendedStateTable<'_
     fn count(&self) -> usize {
         self.n_classes
     }
-    fn classes(&self) -> Map {
-        values(&self.class_table)
+    fn classes(&self, glyphs: u32) -> Map {
+        values(&self.class_table, glyphs)
     }
     fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16> {
         listed::<u16>(&self.class_table.lookup, glyphs, is_wanted)
@@ -355,7 +350,12 @@ fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
 
 /// What a lookup says of a glyph where its values can have any width, and zero where it does not.
 /// Lists from one glyph on have values as wide as `size`, not of two bytes at most.
-fn any_value<T: LookupValue + Into<u32>>(lookup: &Lookup, size: usize, glyph: u16) -> u32 {
+fn any_value<T: LookupValue + Into<u32>>(
+    lookup: &Lookup,
+    size: usize,
+    glyphs: u32,
+    glyph: u16,
+) -> u32 {
     let from = |first: u16| glyph.checked_sub(first).map(usize::from);
     let number = |data: FontData, at: usize, size: usize| {
         let bytes = data.as_bytes().get(at..at + size)?;
@@ -371,21 +371,27 @@ fn any_value<T: LookupValue + Into<u32>>(lookup: &Lookup, size: usize, glyph: u1
             let size = l.unit_size() as usize;
             place.and_then(|i| number(l.offset_data(), 8 + i * size, size))
         }
-        _ if glyph == DELETED => None,
+        _ if glyph == DELETED || is_past(lookup, glyphs, glyph) => None,
         _ => lookup.value::<T>(glyph).ok().map(T::into),
     };
     found.unwrap_or(0)
 }
 
+/// Whether a list with a value for every glyph of the font has none for this one, though it can
+/// look so when something follows it.
+fn is_past(lookup: &Lookup, glyphs: u32, glyph: u16) -> bool {
+    matches!(lookup, Lookup::Format0(_)) && glyph as u32 >= glyphs
+}
+
 /// What a lookup says of every glyph.
-fn values(lookup: &LookupU16) -> Map {
-    let all = (0..=DELETED).filter_map(|glyph| Some((glyph, value(lookup, glyph)?)));
+fn values(lookup: &LookupU16, glyphs: u32) -> Map {
+    let all = (0..=DELETED).filter_map(|glyph| Some((glyph, value(lookup, glyphs, glyph)?)));
     all.collect()
 }
 
 /// What a lookup says of a glyph: nothing where its values can have any width, which HarfBuzz
 /// reads only for some distances. It does count the glyphs of such a lookup as listed.
-fn value(lookup: &LookupU16, glyph: u16) -> Option<u16> {
+fn value(lookup: &LookupU16, glyphs: u32, glyph: u16) -> Option<u16> {
     let ends_list = |words: &[u16]| words.iter().all(|word| *word == DELETED);
     // The number of the deleted glyph also ends lists, and then has no value.
     let is_end = glyph == DELETED
@@ -404,7 +410,8 @@ fn value(lookup: &LookupU16, glyph: u16) -> Option<u16> {
             }
             _ => false,
         };
-    let is_known = !matches!(lookup.lookup, Lookup::Format10(_));
+    let is_known =
+        !matches!(lookup.lookup, Lookup::Format10(_)) && !is_past(&lookup.lookup, glyphs, glyph);
     (is_known && !is_end).then(|| lookup.value(glyph).ok())?
 }
 
@@ -421,7 +428,7 @@ fn numbers<K: Eq + Hash + Clone>(keys: impl Iterator<Item = K>) -> (Vec<usize>, 
 }
 
 fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -> Result<Machine> {
-    let mut class_of = table.classes();
+    let mut class_of = table.classes(glyphs);
     class_of.insert(DELETED, GONE);
     // Classes in use, by column. The end of the text and glyphs without a class come first; a
     // glyph can be given their classes too, and then differs in whether it can start.
@@ -453,7 +460,13 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     for (class, column) in class_of.values_mut().zip(&columns[2..]) {
         *class = *column as u16;
     }
-    let can_idle = can_idle::<T, L, _>(table);
+    let does = acting::<T, L, _>(table).map(|acting| {
+        let mut does = table.listed(glyphs, &|class| acting.contains(&class));
+        if acting.contains(&GONE) {
+            does.insert(DELETED);
+        }
+        does
+    });
     let mut numbered: HashMap<u16, usize> = HashMap::from([(0, 0)]);
     let mut states = vec![0u16];
     let mut cells: Vec<Vec<Edge>> = Vec::new();
@@ -502,7 +515,6 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
                 halts: false,
                 stays: stays && goes_on,
                 cuts: !is_safe && !at_end,
-                acts: can_idle && L::acts(&found),
                 actions,
             });
         }
@@ -510,32 +522,36 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     }
     let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
     Ok(Machine {
-        can_idle,
+        does,
         ..merge(class_of, &starts, cells)
     })
 }
 
-/// Whether the glyphs a machine does something at can be listed: not where it can at the end of the
-/// text or at glyphs without a class, nor for tables of very many classes.
-fn can_idle<T, L: Lower<T>, S: States<T>>(table: &S) -> bool {
+/// The classes at which a machine does something in some state. Nothing where it can at the end of
+/// the text or at glyphs without a class, which are not listed, and for tables of very many classes.
+fn acting<T, L: Lower<T>, S: States<T>>(table: &S) -> Option<BTreeSet<u16>> {
     if !S::CAN_IDLE || !(4..=MOST_SORTED).contains(&table.count()) {
-        return false;
+        return None;
     }
+    let mut acting = BTreeSet::new();
     let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
     while let Some(state) = to_do.pop() {
         for class in 0..table.count() as u16 {
             let Some(entry) = table.entry(state, class) else {
-                return false;
+                return None;
             };
-            if class <= OUTSIDE && L::acts(&entry) {
-                return false;
+            if L::acts(&entry) {
+                if class <= OUTSIDE {
+                    return None;
+                }
+                acting.insert(class);
             }
             if seen.insert(entry.new_state) {
                 to_do.push(entry.new_state);
             }
         }
     }
-    true
+    Some(acting)
 }
 
 /// Joins states that nothing tells apart, then columns.
@@ -940,9 +956,23 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
     Ok(chains)
 }
 
-fn each(lookup: &LookupU16, glyphs: u32) -> (Rewrite, BTreeSet<u16>) {
+fn each(lookup: &LookupU16, glyphs: u32) -> (Machine, BTreeSet<u16>) {
     let starts = all_listed::<u16>(&lookup.lookup, glyphs);
-    (Rewrite::Each(values(lookup)), starts)
+    let replace = Edge {
+        actions: vec![Action::Replace(At::Here, 0)],
+        ..Edge::default()
+    };
+    let machine = Machine {
+        // One column is for the end of the text, and one for all glyphs.
+        outside: 1,
+        starts: vec![false, true],
+        table: vec![vec![0, 1]],
+        edges: vec![Edge::default(), replace],
+        maps: vec![values(lookup, glyphs)],
+        cells: 2,
+        ..Machine::default()
+    };
+    (machine, starts)
 }
 
 /// Whether a subtable is for lines across and down, and whether it runs from the end of text that
@@ -954,7 +984,7 @@ fn ways(coverage: u32) -> ([bool; 2], [bool; 2]) {
     ([everywhere || !is(0x80), everywhere || is(0x80)], backward)
 }
 
-fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite, BTreeSet<u16>)> {
+fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Machine, BTreeSet<u16>)> {
     use morx::SubtableKind::*;
     let machine = match kind {
         NonContextual(lookup) => {
@@ -969,7 +999,9 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
             let mut machine = machine(&table.state_table, glyphs, &mut lower)?;
             let maps = lower.maps.iter().map(|index| {
                 let lookup = table.lookups.get(*index as usize);
-                lookup.map(|lookup| values(&lookup)).unwrap_or_default()
+                lookup
+                    .map(|lookup| values(&lookup, glyphs))
+                    .unwrap_or_default()
             });
             machine.maps = maps.collect();
             machine
@@ -980,12 +1012,12 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
                 maps: Vec::new(),
             };
             let mut machine = machine(&table.state_table, glyphs, &mut lower)?;
-            let component = |offset: &i32, glyph: u16| {
-                let at = usize::try_from(glyph as i32 + offset).ok()?;
+            let component = |map: usize, glyph: u16| {
+                let at = usize::try_from(glyph as i32 + lower.maps[map]).ok()?;
                 Some(table.components.get(at)?.get())
             };
             let ligature = |sum: usize| Some(table.ligatures.get(sum)?.get().to_u16());
-            components(&lower.maps, component, ligature, 0, &mut machine);
+            remembered::fill(lower.maps.len(), component, ligature, 0, &mut machine);
             machine
         }
         Insertion(table) => {
@@ -994,91 +1026,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
         }
     };
     let starts = starts_of(&machine);
-    Ok((Rewrite::Machine(machine), starts))
-}
-
-/// Fills in what a ligature machine adds up, for the glyphs that can be remembered.
-/// `component` is what a glyph adds in a map, and `ligature` what a sum less `base` stands for.
-fn components<K>(
-    keys: &[K],
-    component: impl Fn(&K, u16) -> Option<u16>,
-    ligature: impl Fn(usize) -> Option<u16>,
-    base: usize,
-    machine: &mut Machine,
-) {
-    // Remembered glyphs are of a column that some edge remembers, or came from a sum.
-    let edges = || {
-        machine
-            .table
-            .iter()
-            .flatten()
-            .map(|edge| &machine.edges[*edge])
-    };
-    let pushes = |column: usize| {
-        let mut rows = machine.table.iter();
-        rows.any(|row| {
-            machine.edges[row[column]]
-                .actions
-                .contains(&Action::Push(Push::Once))
-        })
-    };
-    let pushes: Vec<bool> = (0..machine.starts.len()).map(pushes).collect();
-    let mut can_be: Vec<bool> = if pushes[machine.outside as usize] {
-        (0..=DELETED)
-            .map(|glyph| pushes[machine.column(glyph)])
-            .collect()
-    } else {
-        let mut can_be = vec![false; 0x10000];
-        for (glyph, column) in &machine.class_of {
-            can_be[*glyph as usize] = pushes[*column as usize];
-        }
-        can_be
-    };
-    can_be[DELETED as usize] = true;
-    let lists: BTreeSet<Vec<(usize, bool)>> = edges()
-        .flat_map(|edge| &edge.actions)
-        .filter_map(|action| match action {
-            Action::Fold(terms, _) => Some(terms.iter().map(|t| (t.map, t.ends_sum)).collect()),
-            _ => None,
-        })
-        .collect();
-    let mut most = 0;
-    loop {
-        machine.maps = keys
-            .iter()
-            .map(|key| {
-                let glyphs = (0..=DELETED).filter(|glyph| can_be[*glyph as usize]);
-                let value = |glyph: u16| Some((glyph, component(key, glyph)?));
-                glyphs.filter_map(value).collect()
-            })
-            .collect();
-        let peaks: Vec<usize> = machine
-            .maps
-            .iter()
-            .map(|map| map.values().copied().max().unwrap_or(0) as usize)
-            .collect();
-        // Sums go on after a store. They are numbers of sixteen bits, which wrap.
-        let reach = lists.iter().map(|list| {
-            let ends = list
-                .iter()
-                .rposition(|term| term.1)
-                .map_or(0, |last| last + 1);
-            list[..ends].iter().map(|term| peaks[term.0]).sum::<usize>()
-        });
-        let reach = reach.max().unwrap_or(0).min(0xFFFF);
-        most = most.max(reach.saturating_sub(base));
-        machine.sums = (0..=most).map_while(&ligature).collect();
-        let new: Vec<u16> = machine
-            .sums
-            .iter()
-            .copied()
-            .filter(|glyph| !can_be[*glyph as usize])
-            .collect();
-        if new.is_empty() {
-            break;
-        }
-        new.iter().for_each(|glyph| can_be[*glyph as usize] = true);
-    }
+    Ok((machine, starts))
 }
 
 /// The subtables of a `kerx` table, or nothing without one.
@@ -1179,8 +1127,8 @@ fn kerning(
         }
         Format2(table) => {
             let [rows, columns] = [&table.left_offset_table, &table.right_offset_table];
-            let row = |glyph: u16| value(rows, glyph).unwrap_or(0) as u32;
-            let column = |glyph: u16| value(columns, glyph).unwrap_or(0) as u32;
+            let row = |glyph: u16| value(rows, glyphs, glyph).unwrap_or(0) as u32;
+            let column = |glyph: u16| value(columns, glyphs, glyph).unwrap_or(0) as u32;
             Kerning::Pairs(pairs(
                 all_listed::<u16>(&rows.lookup, glyphs),
                 all_listed::<u16>(&columns.lookup, glyphs),
@@ -1220,13 +1168,13 @@ fn kerning(
             };
             Kerning::Pairs(match table {
                 kerx::Subtable6::ShortValues(rows, columns, ..) => {
-                    let [row, column] =
-                        [rows, columns].map(|side| |g| any_value::<u16>(&side.lookup, 2, g));
+                    let [row, column] = [rows, columns]
+                        .map(|side| |g| any_value::<u16>(&side.lookup, 2, glyphs, g));
                     grid([&row, &column], 2)
                 }
                 kerx::Subtable6::LongValues(rows, columns, ..) => {
-                    let [row, column] =
-                        [rows, columns].map(|side| |g| any_value::<u32>(&side.lookup, 4, g));
+                    let [row, column] = [rows, columns]
+                        .map(|side| |g| any_value::<u32>(&side.lookup, 4, glyphs, g));
                     grid([&row, &column], 4)
                 }
             })
@@ -1247,7 +1195,7 @@ fn kerning(
             let mut machine = machine(&table.state_table, glyphs, &mut lower)?;
             let points = lower.points.iter().map(|number| {
                 let point = |glyph: u16| {
-                    value(&ankr?.lookup_table().ok()?, glyph)?;
+                    value(&ankr?.lookup_table().ok()?, glyphs, glyph)?;
                     let list = ankr?.anchor_points(GlyphId::new(glyph as u32)).ok()?;
                     let point = list.get(*number as usize)?;
                     Some((glyph, (point.x(), point.y())))
@@ -1371,7 +1319,7 @@ pub fn choices(font: &FontRef) -> Vec<Choice> {
 pub const LANGUAGES: u16 = 39;
 
 /// Settings by the language that turns them on, as an OpenType tag: zero for text without one.
-pub fn languages(font: &FontRef, chains: &[Chain]) -> Result<Vec<(u32, u16)>> {
+pub fn languages(font: &FontRef, chains: &[Chain]) -> Vec<(u32, u16)> {
     let bytes = sound::table(font, b"ltag", sound::has_ltag);
     let bytes = bytes.as_ref().map_or(&[][..], |bytes| bytes.as_bytes());
     let word = |at: usize| {
@@ -1405,16 +1353,12 @@ pub fn languages(font: &FontRef, chains: &[Chain]) -> Result<Vec<(u32, u16)>> {
             all.push((0, setting));
             continue;
         };
-        let tags = languages::within(&name);
-        if tags.is_empty() {
-            return refuse("forms for a language without an OpenType tag");
-        }
-        all.extend(
-            tags.into_iter()
-                .map(|tag| (u32::from_be_bytes(tag), setting)),
-        );
+        // A request names its language by an OpenType tag, so none can ask for the forms of one that
+        // has no tag.
+        let tags = languages::within(&name).into_iter();
+        all.extend(tags.map(|tag| (u32::from_be_bytes(tag), setting)));
     }
-    Ok(all)
+    all
 }
 
 /// Settings that turn a switch: its own, and the one it was replaced by.

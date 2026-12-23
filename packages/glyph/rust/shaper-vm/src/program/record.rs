@@ -53,7 +53,7 @@ pub(crate) const WANT_CONCAT: u32 = 0x40;
 pub(crate) const WANT_TATWEEL: u32 = 0x80;
 pub(crate) const WANT_BEYOND: u32 = 0x100;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Glyph {
     /// The glyph number, and above it the glyph's class.
     pub(super) id: u32,
@@ -93,7 +93,7 @@ impl Glyph {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Position {
     pub x_advance: i32,
     pub y_advance: i32,
@@ -163,6 +163,8 @@ pub struct Run {
     pub(super) switched: Switched,
     /// How much more may be done, in records looked at or made: see `spend`.
     pub(super) work: usize,
+    /// Whether a machine that would never go on did so for the first time: see `automaton::act`.
+    pub(super) goes_on: bool,
     /// How many glyphs the text may become. None once it has become more.
     pub(super) most: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
@@ -185,6 +187,7 @@ impl Run {
         (self.attached, self.crossed, self.from_end) = (false, false, false);
         self.kern_table = None;
         self.has_gone = false;
+        self.goes_on = false;
         let length = text.units[0].len() + text.units[1].len();
         self.work = length.saturating_mul(4096).max(65536);
         self.most = length.saturating_mul(256).clamp(3 << 15, 1 << 20);
@@ -365,6 +368,7 @@ impl Run {
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
     /// with either end.
+    #[inline(never)]
     pub(super) fn merge(&mut self, start: usize, end: usize) {
         self.merge_from(start, end, 0);
     }
@@ -529,6 +533,7 @@ impl Run {
         }
     }
 
+    #[inline(never)]
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
         self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
     }
@@ -589,6 +594,7 @@ impl Run {
     }
 
     /// The record of a glyph once it is another, or deleted.
+    #[inline(never)]
     pub(super) fn changed(&mut self, program: &Program, mut glyph: Glyph, new: u32) -> Glyph {
         if new == GONE {
             glyph.vanish();

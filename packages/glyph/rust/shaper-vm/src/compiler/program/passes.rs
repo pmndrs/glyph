@@ -2,8 +2,8 @@
 
 use super::ir::*;
 use super::kern::Kerning;
-use super::{Lowering, Out, Pool};
-use crate::compiler::aat::{self, Action, Hang, Machine, Map, Points, Push, Rewrite, DELETED};
+use super::{turned, Column, Lowering, Out, Pool};
+use crate::compiler::aat::{self, Action, Hang, Machine, Map, Push, DELETED};
 use crate::compiler::{refuse, sound, Result};
 use crate::program::wire::*;
 use read_fonts::FontRef;
@@ -19,25 +19,17 @@ pub struct Passes {
     choices: Vec<aat::Choice>,
     /// Settings by language.
     languages: Vec<(u32, u16)>,
-    tracking: [i32; 2],
+    pub tracking: [i32; 2],
     /// Whether the font has passes that substitute glyphs, and that place them.
     pub rewrites: bool,
     pub places: bool,
 }
 
-/// A pass as it is written, once its operation has a number.
-struct Pass {
-    op: u32,
-    starts: u32,
-    says: u32,
-    group: u32,
-    bits: u32,
-}
-
+/// Rows of `REWRITING` and of `MOVING`.
 #[derive(Default)]
 pub struct Lowered {
-    rewriting: Vec<Pass>,
-    placing: Vec<Pass>,
+    rewriting: Vec<Vec<u32>>,
+    placing: Vec<Vec<u32>>,
 }
 
 fn bits(all: &[(bool, u32)]) -> u32 {
@@ -54,7 +46,7 @@ impl Passes {
         };
         Ok(Self {
             glyphs: 0,
-            languages: aat::languages(font, &chains)?,
+            languages: aat::languages(font, &chains),
             chains,
             placements: aat::placements(font)?,
             choices: aat::choices(font),
@@ -83,14 +75,8 @@ impl Passes {
             }
         };
         for (_, pass) in self.rewriting() {
-            let machine = match &pass.rewrite {
-                Rewrite::Each(map) => {
-                    map.values().for_each(|glyph| see(*glyph));
-                    continue;
-                }
-                Rewrite::Machine(machine) => machine,
-            };
-            machine.sums.iter().for_each(|glyph| see(*glyph));
+            let machine = &pass.rewrite;
+            machine.sums.values().for_each(|glyph| see(*glyph));
             for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
                 match action {
                     Action::Replace(_, map) => {
@@ -104,6 +90,46 @@ impl Passes {
         last
     }
 
+    /// What records can come to with the glyphs of each set, and those that come up beside any.
+    pub fn becomes(&self) -> Vec<(Set, Vec<u16>)> {
+        let mut all = Vec::new();
+        // Those of deleted glyphs too, as any glyph may have been deleted.
+        let mut anywhere = Vec::new();
+        let mut follow = |map: &Map, anywhere: &mut Vec<u16>| {
+            all.extend(map.iter().map(|(from, to)| (Set::of([*from]), vec![*to])));
+            anywhere.extend(map.get(&DELETED));
+        };
+        let mut sums = Vec::new();
+        for (_, pass) in self.rewriting() {
+            let machine = &pass.rewrite;
+            let mut maps = BTreeSet::new();
+            for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
+                match action {
+                    Action::Replace(_, map) => {
+                        maps.insert(*map);
+                    }
+                    Action::Insert(_, _, glyphs) => anywhere.extend(glyphs),
+                    _ => {}
+                }
+            }
+            for map in maps {
+                follow(&machine.maps[map], &mut anywhere);
+            }
+            for (places, wholes) in &machine.wholes {
+                if places.contains(&DELETED) {
+                    anywhere.extend(wholes);
+                }
+                let places = places.iter().copied().filter(|glyph| *glyph < self.glyphs);
+                sums.push((Set::of(places), wholes.iter().copied().collect()));
+            }
+        }
+        all.extend(sums);
+        all.push((Set::of(0..self.glyphs), anywhere));
+        all.iter_mut()
+            .for_each(|(_, to)| to.retain(|g| *g < self.glyphs));
+        all
+    }
+
     fn placing(&self) -> impl Iterator<Item = &aat::Placement> {
         self.placements.iter().filter(|p| !p.starts.is_empty())
     }
@@ -114,10 +140,7 @@ impl Passes {
 
     /// Machines in the order of their operations, and whether each moves glyphs.
     pub fn machines(&self) -> impl Iterator<Item = (&Machine, bool)> {
-        let rewriting = self.rewriting().filter_map(|(_, s)| match &s.rewrite {
-            Rewrite::Machine(machine) => Some((machine, false)),
-            Rewrite::Each(_) => None,
-        });
+        let rewriting = self.rewriting().map(|(_, s)| (&s.rewrite, false));
         let placing = self.placing().filter_map(|p| match &p.kerning {
             aat::Kerning::Machine(machine) => Some((machine, true)),
             aat::Kerning::Pairs(_) => None,
@@ -142,30 +165,17 @@ impl Passes {
         };
         for (group, pass) in self.rewriting() {
             let (starts, gone) = start(low, &pass.starts);
-            match &pass.rewrite {
-                Rewrite::Each(map) => {
-                    ops.all([SINGLE as u32, marks]);
-                    ops.runs(self.within(map));
-                }
-                Rewrite::Machine(machine) => {
-                    let says = MARKS_ALL | bits(&[(machine.can_idle, IDLES)]);
-                    ops.all([MACHINE as u32, marks, says]);
-                }
-            }
-            all.rewriting.push(Pass {
-                op: first + all.rewriting.len() as u32,
-                starts,
-                says: gone
-                    | bits(&[
-                        (pass.along[0], ACROSS),
-                        (pass.along[1], DOWN),
-                        (pass.backward[0], TURNED_FORWARD),
-                        (pass.backward[1], TURNED_BACKWARD),
-                        (self.chains[group].looks_again, LOOKS_AGAIN),
-                    ]),
-                group: group as u32,
-                bits: pass.flags,
-            });
+            ops.all([MACHINE as u32, marks, MARKS_ALL]);
+            let says = bits(&[
+                (pass.along[0], ACROSS),
+                (pass.along[1], DOWN),
+                (pass.backward[0], TURNED_FORWARD),
+                (pass.backward[1], TURNED_BACKWARD),
+                (self.chains[group].looks_again, LOOKS_AGAIN),
+            ]);
+            let op = first + all.rewriting.len() as u32;
+            let row = vec![op, starts, gone | says, group as u32, pass.flags];
+            all.rewriting.push(row);
         }
         for pass in self.placing() {
             let (starts, gone) = start(low, &pass.starts);
@@ -176,23 +186,23 @@ impl Passes {
                     kerning.lower(&[(self.pairs(pairs)?, false)], ops);
                 }
                 aat::Kerning::Machine(machine) => {
-                    let says = says | bits(&[(machine.can_idle, IDLES)]);
+                    let mut says = says;
+                    if let Some(does) = machine.does.as_ref().filter(|_| pass.crosses) {
+                        let (set, gone) = start(low, does);
+                        let gone = bits(&[(gone != 0, DOES_GONE)]);
+                        says |= IDLES | gone | set << DOES_SHIFT;
+                    }
                     ops.all([MACHINE as u32, marks, says]);
                 }
             }
-            all.placing.push(Pass {
-                op: first + (all.rewriting.len() + all.placing.len()) as u32,
-                starts,
-                says: gone
-                    | bits(&[
-                        (pass.horizontal, ACROSS),
-                        (!pass.horizontal, DOWN),
-                        (pass.backward[0], TURNED_FORWARD),
-                        (pass.backward[1], TURNED_BACKWARD),
-                    ]),
-                group: 0,
-                bits: 0,
-            });
+            let says = bits(&[
+                (pass.horizontal, ACROSS),
+                (!pass.horizontal, DOWN),
+                (pass.backward[0], TURNED_FORWARD),
+                (pass.backward[1], TURNED_BACKWARD),
+            ]);
+            let op = first + (all.rewriting.len() + all.placing.len()) as u32;
+            all.placing.push(vec![op, starts, gone | says]);
         }
         Ok(all)
     }
@@ -266,7 +276,8 @@ impl Passes {
         members: &[u16],
         out: &mut Out,
     ) -> Result<()> {
-        out.all([moves as u32, machine.column(DELETED) as u32]);
+        let says = bits(&[(moves, MOVES), (machine.does.is_some(), IDLES)]);
+        out.all([says, machine.column(DELETED) as u32]);
         out.num(members.len() as u32);
         out.all(members.iter().map(|glyph| machine.column(*glyph) as u32));
         // The first state is where nothing goes on.
@@ -280,7 +291,7 @@ impl Passes {
             cells.push(edges.add(if edge.halts {
                 [0; 3]
             } else {
-                let flags = bits(&[(edge.stays, STAY), (edge.cuts, CUTS), (edge.acts, ACTS)]);
+                let flags = bits(&[(edge.stays, STAY), (edge.cuts, CUTS)]);
                 let list = lists.add(&edge.actions);
                 [edge.next as u32 + 1, flags, list as u32]
             }) as u32);
@@ -297,143 +308,138 @@ impl Passes {
         let folds = actions().any(|action| matches!(action, Action::Fold(..)));
         if folds {
             out.all([1, machine.sums.len() as u32]);
-            out.ascending(0..machine.sums.len() as u32);
-            out.deltas(machine.sums.iter().map(|glyph| *glyph as i32));
+            out.ascending(machine.sums.keys().map(|sum| *sum as u32));
+            out.deltas(machine.sums.values().map(|glyph| *glyph as i32));
         }
-        out.num(machine.maps.len() as u32);
-        machine.maps.iter().for_each(|map| self.map(map, out));
-        if !folds {
+        if moves {
             out.num(0);
         }
-        let nowhere = Points::new();
-        let points = || [&nowhere].into_iter().chain(&machine.points);
-        out.num(points().count() as u32);
-        for points in points() {
+        let points = machine.points.len() as u32 + moves as u32;
+        out.num(machine.maps.len() as u32 + points);
+        machine.maps.iter().for_each(|map| self.map(map, out));
+        if moves {
+            out.num(0);
+        }
+        for points in &machine.points {
             let points = points
                 .iter()
                 .filter(|p| *p.0 < self.glyphs || *p.0 == DELETED);
             out.num(points.clone().count() as u32);
             out.ascending(points.clone().map(|p| *p.0 as u32));
-            out.deltas(points.clone().map(|p| p.1 .0 as i32));
-            out.deltas(points.map(|p| p.1 .1 as i32));
+            out.deltas(points.map(|p| p.1 .0 as i32 & 0xFFFF | (p.1 .1 as i32) << 16));
+        }
+        if !folds && !moves {
+            out.num(0);
         }
         out.num(lists.items.len() as u32 - 1);
         for list in &lists.items[1..] {
-            for action in *list {
-                self.action(action, out)?;
-            }
-            out.num(DONE);
+            out.num(list.len() as u32);
+            list.iter().for_each(|action| self.action(action, out));
         }
         Ok(())
     }
 
-    fn action(&self, action: &Action, out: &mut Out) -> Result<()> {
+    fn action(&self, action: &Action, out: &mut Out) {
         let at = |at: &aat::At| bits(&[(*at == aat::At::Mark, AT_MARK)]);
-        match action {
-            Action::NeedsMark => out.all([NEEDS, 1]),
-            Action::Mark => out.num(MARK),
-            Action::Close => out.num(CLOSE),
-            Action::Swap(counts, flips) => {
-                let [first, last] = counts.map(u32::from);
-                // Those from the end come first.
-                let mut lots = [(4 - last..4).collect(), Vec::from_iter(0..first)];
-                for (lot, _) in lots.iter_mut().zip([flips[1], flips[0]]).filter(|l| l.1) {
-                    lot.reverse();
-                }
-                let order = lots.concat().into_iter().enumerate();
-                let order: u32 = order.map(|(i, from)| from << (i * 2)).sum();
-                out.all([SWAP, first, last, order]);
+        let signed = |by: i32| (by << 1 ^ by >> 31) as u32;
+        let is_on = |is: &bool| *is as u32;
+        let (kind, a, map, words) = match action {
+            Action::NeedsMark => (NEEDS, 1, 0, vec![]),
+            Action::Mark => (MARK, 0, 0, vec![]),
+            Action::Close => (CLOSE, 0, 0, vec![]),
+            Action::Swap([first, last], [flips_first, flips_last]) => {
+                // All of it is turned around, and then each part again that keeps its order.
+                let (first, last) = (*first as u32, *last as u32);
+                let mut parts = vec![[0, 1], [last * 2, first * 2 + 1]];
+                parts.extend((!flips_last && last > 1).then_some([0, last * 2]));
+                parts.extend((!flips_first && first > 1).then_some([first * 2 + 1, 1]));
+                (FLIP, (first + last).max(1), 0, parts.concat())
             }
-            Action::Replace(place, map) => out.all([REPLACE, at(place), *map as u32]),
+            Action::Replace(place, map) => (REPLACE, at(place), *map as u32, vec![]),
             Action::Insert(place, before, glyphs) => {
                 let how = at(place) | bits(&[(*before, BEFORE)]);
-                out.all([PUT_IN, how, glyphs.len() as u32]);
-                out.all(glyphs.iter().map(|glyph| *glyph as u32));
+                (
+                    PUT_IN,
+                    how,
+                    0,
+                    glyphs.iter().map(|glyph| *glyph as u32).collect(),
+                )
             }
-            Action::Push(how) => {
-                let how = match how {
-                    Push::Always => 0,
-                    Push::Once => ONCE,
-                    Push::AmongFew => AMONG_FEW,
-                };
-                out.all([PUSH, how]);
-            }
-            Action::Clear => out.all([SHIFT, 0, 0]),
+            Action::Push(Push::Always) => (PUSH, 0, 0, vec![]),
+            Action::Push(Push::Once) => (PUSH, ONCE, 0, vec![]),
+            Action::Push(Push::AmongFew) => (PUSH, AMONG_FEW, 0, vec![]),
+            Action::Clear => (SHIFT, 0, 0, vec![]),
             Action::Fold(terms, falls_short) => {
-                out.all([FOLD, *falls_short as u32, 0, terms.len() as u32]);
-                let terms = terms.iter();
-                out.all(terms.map(|t| (t.map * 2 + t.ends_sum as usize) as u32));
+                let term = |term: &aat::Term| term.map as u32 * 2 + is_on(&term.ends_sum);
+                (
+                    FOLD,
+                    is_on(falls_short),
+                    0,
+                    terms.iter().map(term).collect(),
+                )
             }
             Action::Shift(list) => {
                 // An odd one is the last, unless it is for the end of the text, which can only be the
                 // first. Room for more counts too.
-                let count = list
-                    .iter()
-                    .skip(1)
-                    .position(|d| d & 1 != 0)
-                    .map_or(list.len(), |i| i + 2);
-                out.all([SHIFT, list.len() as u32, count as u32]);
-                let distances = list[..count].iter().map(|by| *by as i32);
-                distances.for_each(|by| out.signed((by & !1) * 2 | by & 1));
+                let end = list.iter().skip(1).position(|d| d & 1 != 0);
+                let count = end.map_or(list.len(), |i| i + 2);
+                let distance = |by: &i16| signed((*by as i32 & !1) * 2 | *by as i32 & 1);
+                (
+                    SHIFT,
+                    list.len() as u32,
+                    0,
+                    list[..count].iter().map(distance).collect(),
+                )
             }
             Action::Retrace(list) => {
-                out.all([SHIFT, KEEPS, list.len() as u32]);
-                list.iter().for_each(|by| out.signed(*by as i32 * 2));
+                let distance = |by: &i16| signed(*by as i32 * 2);
+                (SHIFT, KEEPS, 0, list.iter().map(distance).collect())
             }
-            Action::Hang(Hang::By(x, y)) => {
-                out.num(HANG);
-                out.signed(*x);
-                out.signed(*y);
-                // No glyph has a point in the first map.
-                out.all([0, 0]);
-            }
+            // No glyph has a point in the first map.
+            Action::Hang(Hang::By(x, y)) => (HANG, 0, 0, vec![signed(*x), signed(*y), 0, 0]),
             Action::Hang(Hang::Points(on, by)) => {
-                out.all([HANG, 0, 0, *on as u32 + 1, *by as u32 + 1]);
+                (HANG, 0, 0, vec![0, 0, *on as u32 + 1, *by as u32 + 1])
             }
-            Action::Hang(Hang::Missing) => out.all([NEEDS, 0]),
-        }
-        Ok(())
+            Action::Hang(Hang::Missing) => (NEEDS, 0, 0, vec![]),
+        };
+        out.all([kind, a, map, words.len() as u32]);
+        out.all(words);
     }
 
     /// Writes when passes run.
     pub fn write(&self, lowered: &Lowered, out: &mut Out) {
-        out.num(self.chains.len() as u32);
-        for passes in [&lowered.rewriting, &lowered.placing] {
-            out.num(passes.len() as u32);
-            for pass in passes {
-                out.all([pass.op, pass.starts]);
-                out.all([pass.says, pass.group, pass.bits]);
-            }
-        }
         let key = |kind: u16, setting: u16| (kind as u32) << 16 | setting as u32;
-        out.num((self.choices.len() + self.languages.len()) as u32);
-        for choice in &self.choices {
-            out.all([u32::from_be_bytes(choice.tag), choice.least]);
-            out.all([key(choice.kind, choice.setting), choice.is_value as u32]);
-            // Settings that are not exclusive come in pairs, of which one is on.
-            out.num(key(u16::MAX, if choice.is_exclusive { 0 } else { !1 }));
-        }
-        for (language, setting) in &self.languages {
-            // All that a language asks for counts.
-            out.all([
-                language | LANGUAGE,
-                0,
-                key(aat::LANGUAGES, *setting),
-                0,
-                u32::MAX,
-            ]);
-        }
-        for chain in &self.chains {
-            out.num(chain.default);
+        let switches = self.chains.iter().map(|chain| {
             let switches = chain.switches.iter();
             let switches = switches.flat_map(|s| aat::turned_by(s).map(move |by| (by, s)));
-            let switches: Vec<_> = switches.collect();
-            out.num(switches.len() as u32);
-            for ((kind, setting), switch) in switches {
-                out.all([key(kind, setting), switch.keep, switch.add]);
-            }
-        }
-        self.tracking.iter().for_each(|by| out.signed(*by));
+            let row = |((kind, setting), s): ((u16, u16), &aat::Switch)| {
+                vec![key(kind, setting), s.keep, s.add]
+            };
+            turned(&switches.map(row).collect::<Vec<_>>(), 3)
+        });
+        let defaults = self.chains.iter().map(|chain| chain.default);
+        let switches = Column::Tables(switches.collect());
+        out.section(GROUPS, vec![defaults.into(), switches]);
+        out.section(REWRITING, turned(&lowered.rewriting, 5));
+        out.section(MOVING, turned(&lowered.placing, 3));
+        let choices = self.choices.iter().map(|choice| {
+            // Settings that are not exclusive come in pairs, of which one is on.
+            let family = key(u16::MAX, if choice.is_exclusive { 0 } else { !1 });
+            let (tag, name) = (
+                u32::from_be_bytes(choice.tag),
+                key(choice.kind, choice.setting),
+            );
+            vec![tag, choice.least, name, choice.is_value as u32, family]
+        });
+        let languages = self.languages.iter().map(|(language, setting)| {
+            // All that a language asks for counts.
+            let name = key(aat::LANGUAGES, *setting);
+            vec![language | LANGUAGE, 0, name, 0, u32::MAX]
+        });
+        out.section(
+            CHOICES,
+            turned(&choices.chain(languages).collect::<Vec<_>>(), 5),
+        );
     }
 }
 
@@ -464,7 +470,6 @@ pub fn legacy(
                 next: *next as usize,
                 halts: is(KERN_ENTRY_INVALID),
                 stays: is(KERN_ENTRY_STAY),
-                acts: false,
                 cuts: !is(KERN_ENTRY_SAFE) && cell % classes as usize != aat::END,
                 actions,
             })
