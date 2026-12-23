@@ -4,6 +4,8 @@
 # Vowels, placeholders and circles stand where consonants do.
 const CONSONANTS = {C, CS, Ra, CM, V, PLACEHOLDER, DOTTEDCIRCLE}
 const BROKEN = 4
+# One letter and perhaps a nukta, a matra or halant and a sign: most syllables, and there is little to do for them.
+const PLAIN = 6
 
 const IN_WORD = 1
 const FOLLOWS_WORD = 2
@@ -20,10 +22,13 @@ step indic_letters {
         remove(0, 1)
     }
     classify(IN_WORDS)
-    for i in 0..count {
-        p = without(g[i].props, JOINING) | follows
-        if g[i].category { p |= IN_WORD }
-        g[i].props = p
+    each(0, count, props, WITHOUT, JOINING)
+    each(0, count, props, OR, follows)
+    i = first(0, count, category != 0)
+    while i < count {
+        end = first(i, count, category == 0)
+        each(i, end, props, OR, IN_WORD)
+        i = first(end, count, category != 0)
     }
     classify(SYLLABIC_LETTERS)
 }
@@ -51,23 +56,50 @@ step indic_arrange {
     old = 1
     if version == 2 { old = 0 }
     virama = glyph(halant)
-    if virama >= 0 {
-        for i in 0..count {
-            if g[i].position == BASE { place_consonant(i, virama) }
-        }
-    }
+    forms = mask(blwf) | mask(abvf) | mask(pstf)
+    before = mask(half)
+    if old == 0 && traits & BELOW_BEFORE { before |= mask(blwf) }
     # A circle counts as part of a word.
     insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 0)
-    start = 0
+    start = first(0, count, type in {0, 1, 2, BROKEN, PLAIN})
     while start < count {
         end = first(start, count, syllable != g[start].syllable)
-        if g[start].type in {0, 1, 2, BROKEN} {
+        plain = 0
+        if g[start].type == PLAIN {
+            if old == 0 && (end - start < 3
+                || (mask(pref) == 0 && g[end - 1].position != BEFORE_SUB)) {
+                plain = 1
+            }
+        }
+        if plain {
+            g[start].position = BASE
+            i = start + 1
+            while i < end && g[i].category in {N, H} {
+                g[i].position = BASE
+                i += 1
+            }
+            if i < end && g[i].position == LEFT_MATRA {
+                rotate(start, i + 1, i - start)
+                each(start, end, syllable, WITHOUT, PLAIN)
+                g[start].mask |= before
+                start += 1
+                merge(start, i + 1)
+            }
+        } else {
+            if g[start].type == PLAIN { each(start, end, syllable, WITHOUT, PLAIN) }
+            if virama >= 0 {
+                for i in start..end {
+                    if g[i].position == BASE { place_consonant(i, virama) }
+                }
+            }
             find_base(start, end, base)
             place_all(start, end, base, old)
             sort_syllable(start, end, base, old)
-            pick_forms(start, end, base, old)
+            pick_forms(start, end, base, old, before)
+            start = base
         }
-        start = end
+        each(start + 1, end, mask, OR, forms)
+        start = first(end, count, type in {0, 1, 2, BROKEN, PLAIN})
     }
 }
 
@@ -115,7 +147,7 @@ fn find_base(start, end, base) {
     }
     # A ra that is the only consonant is the base.
     if has_reph && base == start && limit - base <= 2 { has_reph = 0 }
-    for i in start..base { g[i].position = min(BEFORE_BASE, g[i].position) }
+    each(start, base, position, LEAST, BEFORE_BASE)
     if base < end { g[base].position = BASE }
     if has_reph { g[start].position = REPH }
 }
@@ -211,17 +243,13 @@ fn sort_syllable(start, end, base, old) {
     }
 }
 
-fn pick_forms(start, end, base, old) {
+fn pick_forms(start, end, base, old, before) {
     i = start
     while i < end && g[i].position == REPH {
         g[i].mask |= mask(rphf)
         i += 1
     }
-    forms = mask(half)
-    if old == 0 && traits & BELOW_BEFORE { forms |= mask(blwf) }
-    for i in start..base { g[i].mask |= forms }
-    forms = mask(blwf) | mask(abvf) | mask(pstf)
-    for i in base + 1..end { g[i].mask |= forms }
+    each(start, base, mask, OR, before)
     if old && traits & IS_DEVANAGARI {
         # A ra can hang below half forms too, but not where it is asked to be an eyelash.
         for i in start..base - 1 {
@@ -242,15 +270,15 @@ fn pick_forms(start, end, base, old) {
         }
     }
     # A non-joiner turns half forms before it off.
-    for i in start + 1..end {
-        if g[i].still == ZWNJ {
-            j = i
-            loop {
-                j -= 1
-                g[j].mask = without(g[j].mask, mask(half))
-                if j <= start || g[j].still in CONSONANTS { break }
-            }
+    i = first(start + 1, end, still == ZWNJ)
+    while i < end {
+        j = i
+        loop {
+            j -= 1
+            g[j].mask = without(g[j].mask, mask(half))
+            if j <= start || g[j].still in CONSONANTS { break }
         }
+        i = first(i + 1, end, still == ZWNJ)
     }
 }
 
@@ -264,14 +292,21 @@ step indic_settle {
     virama = glyph(halant)
     if virama >= 0 {
         # A halant that was made into others and back is one still.
-        for i in 0..count {
-            if g[i].glyph == virama && g[i].props & LIGATED && g[i].props & MULTIPLIED {
+        i = first(0, count, glyph == virama)
+        while i < count {
+            if g[i].props & LIGATED && g[i].props & MULTIPLIED {
                 g[i].category = H
                 g[i].props = without(g[i].props, LIGATED | MULTIPLIED)
             }
+            i = first(i + 1, count, glyph == virama)
         }
     }
+    # Nothing moves in plain syllables, nor in what is no syllable, unless a feature for forms
+    # before the base says so.
+    skipped = 0
+    if mask(pref) == 0 { skipped = 1 }
     start = 0
+    if skipped { start = first(0, count, type not in {5, PLAIN}) }
     while start < count {
         end = first(start, count, syllable != g[start].syllable)
         prebase = mask(pref)
@@ -290,6 +325,7 @@ step indic_settle {
             }
         }
         start = end
+        if skipped { start = first(start, count, type not in {5, PLAIN}) }
     }
 }
 

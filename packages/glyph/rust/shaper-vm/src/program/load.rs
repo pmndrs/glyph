@@ -1038,6 +1038,7 @@ impl Program {
                     b'v' => word & 1 != 0 || (word as usize >> 1) < REGISTERS,
                     b'f' => word < FIELDS,
                     b't' => word < TESTS,
+                    b'o' => (ADD..=WITHOUT).contains(&word),
                     b'a' => (word as usize) < self.automata.len(),
                     b'l' => (word as usize) < self.tables.len(),
                     b'n' => {

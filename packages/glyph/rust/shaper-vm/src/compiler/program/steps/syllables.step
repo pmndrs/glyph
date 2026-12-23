@@ -52,13 +52,14 @@ step forget {
 # Two characters that look like one other are told from it by a dotted circle between them.
 step lookalikes {
     if flags & NO_DOTTED_CIRCLE { return }
-    i = 0
-    while i + 1 < count {
+    i = paired(0, LOOKALIKES, script)
+    while i < count {
         next = i
         seen(next)
-        a = g[i].char
-        b = g[next].char
-        if traits & IS_DEVANAGARI && a == 0x930 && b == 0x94D {
+        # In Devanagari ra and a halant look like another letter only before i.
+        if g[next].char != 0x94D {
+            part(i, next)
+        } else {
             last = next
             seen(last)
             if g[last].char == 0x907 {
@@ -66,13 +67,7 @@ step lookalikes {
                 next = last
             }
         }
-        found = 0
-        if without(a, 0x17FFF) == 0 && a >> 16 == b >> 16 {
-            pair = ((a & 0x10000) << 15) | ((a & 0x7FFF) << 16) | (b & 0xFFFF)
-            if lookup(LOOKALIKES, pair) == script { found = 1 }
-        }
-        if found { part(i, next) }
-        i = next
+        i = paired(next, LOOKALIKES, script)
     }
 }
 

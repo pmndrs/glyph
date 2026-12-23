@@ -44,7 +44,8 @@ const NO_POSITION: u32 = 14;
 
 // Grammars. The longest match wins, and of equals the first. `=> n` is a syllable of type `n`.
 
-/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5.
+/// Types: consonant 0, vowel 1, standalone 2, symbol 3, broken 4, other 5, and plain 6 for a letter
+/// with no more than a nukta, a matra or halant and a sign.
 const INDIC: &str = "
     modified = ((ZWNJ? RS)? (N N?)?)
     joiner = (ZWJ | ZWNJ)
@@ -55,6 +56,7 @@ const INDIC: &str = "
     signs = ((joiner? sign sign? ZWNJ?)? A*)
     halant = (joiner? H (ZWJ N?)?)
     tail = ((halant consonant)* CM? (halant | H ZWNJ | matra*) signs)
+    => 6 (C | Ra | V) N? (M | H)? SM?
     => 0 (Repha | CS)? consonant tail
     => 1 reph? V modified (ZWJ | tail)
     => 2 ((Repha | CS)? PLACEHOLDER | reph? DOTTEDCIRCLE) modified tail
@@ -400,7 +402,10 @@ fn table(name: &str) -> Vec<(u32, u32)> {
                 let pair = move |p: &(u16, u16)| (high | (p.0 as u32) << 16 | p.1 as u32, script);
                 pairs.iter().map(pair).collect::<Vec<_>>()
             };
-            CONSTRAINTS.iter().flat_map(of).collect()
+            let deva = u32::from_be_bytes(*b"Deva");
+            // Only before a third: the step looks at that.
+            let ra = [(0x930 << 16 | 0x94D, deva)];
+            CONSTRAINTS.iter().flat_map(of).chain(ra).collect()
         }
         "EARLY_MARKS" => EARLY.map(|c| (c, 0)).into(),
         "THAI_MOVED" => {

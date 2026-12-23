@@ -58,6 +58,23 @@ fn among(value: i32, low: i32, high: i32) -> bool {
     }
 }
 
+#[inline(always)]
+fn compute(op: u32, a: i32, b: i32) -> i32 {
+    match op {
+        ADD => a.wrapping_add(b),
+        SUBTRACT => a.wrapping_sub(b),
+        MULTIPLY => a.wrapping_mul(b),
+        DIVIDE => a.checked_div(b).unwrap_or(0),
+        AND => a & b,
+        OR => a | b,
+        SHIFT_LEFT => a.wrapping_shl(b as u32),
+        SHIFT_RIGHT => a.wrapping_shr(b as u32),
+        MIN => a.min(b),
+        MAX => a.max(b),
+        _ => a & !b,
+    }
+}
+
 impl Steps<'_> {
     #[inline(always)]
     fn value(&self, word: u32) -> i32 {
@@ -184,20 +201,7 @@ impl Steps<'_> {
                 }
                 op @ ADD..=WITHOUT => {
                     let (a, b) = (self.value(word[1]), self.value(word[2]));
-                    let value = match op {
-                        ADD => a.wrapping_add(b),
-                        SUBTRACT => a.wrapping_sub(b),
-                        MULTIPLY => a.wrapping_mul(b),
-                        DIVIDE => a.checked_div(b).unwrap_or(0),
-                        AND => a & b,
-                        OR => a | b,
-                        SHIFT_LEFT => a.wrapping_shl(b as u32),
-                        SHIFT_RIGHT => a.wrapping_shr(b as u32),
-                        MIN => a.min(b),
-                        MAX => a.max(b),
-                        _ => a & !b,
-                    };
-                    self.set(word[0], value);
+                    self.set(word[0], compute(op, a, b));
                     (3, false)
                 }
                 op @ IF_EQUAL..=IF_AT_MOST => {
@@ -384,6 +388,43 @@ impl Steps<'_> {
                 };
                 self.set(word[0], props as i32);
                 2
+            }
+            PAIRED => {
+                let run = &*self.run;
+                let count = run.lane.len();
+                let from = (self.value(word[1]).max(0) as usize).min(count);
+                let says = self.value(word[3]) as u32;
+                let table = self.program.tables.get(word[2] as usize);
+                let table = table.map_or(&[][..], |table| table);
+                let half = |entry: Option<&(u32, u32)>| entry.map_or(0, |e| e.0 >> 16 & 0x7FFF);
+                let near = half(table.first())..=half(table.last());
+                let passes = |at: &usize| {
+                    let a = run.lane[*at];
+                    if a & !0x17FFF != 0 || !near.contains(&(a & 0x7FFF)) {
+                        return false;
+                    }
+                    let seen = |at: &usize| run.glyphs[*at].props & IGNORABLE == 0;
+                    let Some(next) = (at + 1..count).find(seen) else {
+                        return false;
+                    };
+                    let b = run.lane[next];
+                    let key = a >> 16 << 31 | (a & 0x7FFF) << 16 | b & 0xFFFF;
+                    a >> 16 == b >> 16 && find(table, key) == Some(says)
+                };
+                let found = (from..count).find(passes).unwrap_or(count);
+                self.burn(found - from);
+                self.set(word[0], found as i32);
+                4
+            }
+            EACH => {
+                let (from, to) = self.range(word[0], word[1]);
+                self.burn(to - from);
+                let value = self.value(word[4]);
+                for at in from as i32..to as i32 {
+                    let old = self.field(word[2], at);
+                    self.put(word[2], at, compute(word[3], old, value));
+                }
+                5
             }
             // The loader has checked that there are no others.
             _ => 0,
