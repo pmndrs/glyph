@@ -885,6 +885,8 @@ mod change_class;
 mod clusters;
 mod deferred_positioning;
 mod editing_source;
+#[cfg(feature = "flat")]
+pub mod flat;
 mod flow;
 mod gather;
 mod glyph_copy;

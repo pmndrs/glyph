@@ -51,7 +51,7 @@ const POSITION_ONLY_CHANGES: u16 =
 // Exact Float32 results of the IEC 61966-2-1 sRGB transfer for every byte value.
 // Foreground colors stay one compact u32 per glyph while codec output reproduces
 // the renderer's prior linear Float32 instance records without a hot-path powf.
-const SRGB8_TO_LINEAR_BITS: [u32; 256] = [
+pub(crate) const SRGB8_TO_LINEAR_BITS: [u32; 256] = [
     0x00000000, 0x399f22b4, 0x3a1f22b4, 0x3a6eb40e, 0x3a9f22b4, 0x3ac6eb61, 0x3aeeb40e, 0x3b0b3e5d,
     0x3b1f22b4, 0x3b33070a, 0x3b46eb61, 0x3b5b518e, 0x3b70f18f, 0x3b83e1c6, 0x3b8fe616, 0x3b9c87fd,
     0x3ba9c9b6, 0x3bb7ad6f, 0x3bc6354a, 0x3bd56360, 0x3be539c1, 0x3bf5ba71, 0x3c0373b6, 0x3c0c6153,

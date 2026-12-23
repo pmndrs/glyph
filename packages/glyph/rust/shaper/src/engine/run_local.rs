@@ -126,7 +126,7 @@ pub(crate) struct RunLocalLanes<'a> {
 }
 
 impl RowLanes {
-    fn lanes_mut(&mut self) -> [&mut Vec<f32>; 7] {
+    pub(super) fn lanes_mut(&mut self) -> [&mut Vec<f32>; 7] {
         [
             &mut self.inline_origin,
             &mut self.block_origin,

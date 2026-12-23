@@ -60,7 +60,7 @@ export async function createRawEngineSession({
   const text = paragraphTextForGlyphs(glyphs, corpus);
   const utf16 = stringToUtf16(text);
   const limits = { maxClusters: utf16.length + 1, maxLines: utf16.length + 1, maxOutputBytes: outputCapacity };
-  const baseGeometry = { width: 600, height: 100_000, maxLines: utf16.length + 1, revision: 1 };
+  const baseGeometry = { width: 600, height: 10_000_000, maxLines: utf16.length + 1, revision: 1 };
   const baseStyle = { textEnd: utf16.length, fontSize: 24, lineHeight: 1.2, rasterPixelRatio: 1 };
 
   return {
@@ -70,6 +70,7 @@ export async function createRawEngineSession({
       return createWarmCase(name);
     },
     createEditSession,
+    createFlatSession,
   };
 
   // One paragraph under a cumulative edit script, for stage profiles and A/B runs. Every step returns the engine
@@ -122,6 +123,65 @@ export async function createRawEngineSession({
       const started = performance.now();
       state = execute(bytes, true);
       return { ms: performance.now() - started, writeBytes: state.writeBytes, glyphs: state.glyphCount };
+    }
+  }
+
+  // The same edit script through the flat paragraph, for a wasm built with the `flat` feature. The time covers copying
+  // the inserted text in and the call, as the retained engine's covers its request bytes.
+  function createFlatSession() {
+    const flat = (name, ...values) => instance.exports[`pmndrs_glyph_flat_${name}`](...values);
+    let units = utf16.slice();
+    const capacity = utf16.length * 2;
+    const pointer = fn.allocate(capacity);
+    const put = (inserted) => new Uint16Array(memory.buffer, pointer, inserted.length).set(inserted);
+    const report = () => new Uint32Array(memory.buffer, flat('report'), 12).slice();
+    requireStatus(
+      flat(
+        'create',
+        fontHandle,
+        codecHandle,
+        1,
+        baseStyle.fontSize,
+        baseStyle.lineHeight,
+        baseGeometry.width,
+        abi.engine.wrapModes.word,
+      ),
+      'create flat paragraph',
+    );
+    const coldStarted = performance.now();
+    put(units);
+    requireStatus(flat('set_text', pointer, units.length), 'set flat text');
+    const coldMs = performance.now() - coldStarted;
+    return {
+      coldMs,
+      text: () => units,
+      replace(start, deleteCount, insert) {
+        units.splice(start, deleteCount, ...insert);
+        return timed(() => {
+          put(insert);
+          return flat('replace', start, deleteCount, insert.length === 0 ? 0 : pointer, insert.length);
+        });
+      },
+      resize: (next) => timed(() => flat('resize', next)),
+      dispose() {
+        fn.deallocate(pointer, capacity);
+      },
+    };
+
+    function timed(call) {
+      const started = performance.now();
+      const status = call();
+      const ms = performance.now() - started;
+      requireStatus(status, 'flat update');
+      const [from, to, placementFrom, placementTo, records, lines, shaped, fitted, laidOut, gathered, , bytes] =
+        report();
+      const stride = records === 0 ? 0 : bytes / records;
+      return {
+        ms,
+        writeBytes: (to - from) * stride + (placementTo - placementFrom) * 8,
+        glyphs: records,
+        work: { shaped, fitted, laidOut, gathered, lines },
+      };
     }
   }
 

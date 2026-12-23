@@ -1055,9 +1055,10 @@ impl ScalarScan {
         let cluster_is_space = flags & CLUSTER_SPACE != 0;
         let next_trailing_space_units = if cluster_is_space {
             self.trailing_space_units.saturating_add(cluster_advance)
-        } else if required_break {
+        } else if flags & CLUSTER_HARD_BREAK != 0 {
             // A hard-break control does not make the spaces immediately before it
             // interior. They still terminate this line and hang from its measure.
+            // The last cluster of a text is a required break too, but it is visible.
             self.trailing_space_units
         } else {
             0

@@ -55,6 +55,22 @@ struct DeferredScript {
     candidates_end: u32,
 }
 
+/// What one edit made `UnicodeAnalysis::analyze_window` recompute, in offsets of the new text.
+#[cfg(feature = "flat")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EditWindow {
+    /// Graphemes and line breaks outside `[from, to)` are the ones before the edit.
+    pub from: u32,
+    pub to: u32,
+    /// `to` in the text before the edit.
+    pub old_to: u32,
+    /// The text analysed, which scripts are read from.
+    pub analysed_from: u32,
+    pub analysed_to: u32,
+    /// Whether the line break at `to` is required.
+    pub end_required: bool,
+}
+
 #[derive(Default)]
 pub struct UnicodeAnalysis {
     utf8: String,
@@ -199,7 +215,7 @@ impl UnicodeAnalysis {
         let (from, to) = (from as u32, to as u32);
         let old_to = to.wrapping_sub(shift);
         let Some((window_from, window_to)) =
-            self.script_window(previous, text, from, old_to, shift)?
+            self.script_window(&previous.grapheme_boundaries, text, from, old_to, shift)?
         else {
             return self.analyze(text);
         };
@@ -323,6 +339,57 @@ impl UnicodeAnalysis {
         Ok(())
     }
 
+    /// `analyze_edited` for a caller that owns its lanes and splices them in place: analyses only
+    /// the window around the edit into this analysis' own lanes, in offsets of the window.
+    /// `boundaries` are the grapheme boundaries of the text before the edit.
+    #[cfg(feature = "flat")]
+    pub(crate) fn analyze_window(
+        &mut self,
+        boundaries: &[u32],
+        text: &[u16],
+        start: usize,
+        removed: usize,
+        inserted: usize,
+    ) -> Result<EditWindow, UnicodeError> {
+        let length = u32::try_from(text.len()).map_err(|_| UnicodeError::ResultTooLarge)?;
+        let old_length = boundaries.last().copied().unwrap_or(0);
+        let mut window = EditWindow {
+            from: 0,
+            to: length,
+            old_to: old_length,
+            analysed_from: 0,
+            analysed_to: length,
+            end_required: true,
+        };
+        if old_length != 0 && length != 0 {
+            let (from, to) = resync::resync_window(
+                resync::Lane::LineBreak,
+                text,
+                start.saturating_sub(2),
+                (start + inserted + 2).min(text.len()),
+            );
+            let shift = (inserted as u32).wrapping_sub(removed as u32);
+            let (from, to) = (from as u32, to as u32);
+            let old_to = to.wrapping_sub(shift);
+            if let Some((analysed_from, analysed_to)) =
+                self.script_window(boundaries, text, from, old_to, shift)?
+            {
+                window = EditWindow {
+                    from,
+                    to,
+                    old_to,
+                    analysed_from,
+                    analysed_to,
+                    end_required: to == length
+                        || resync::restart(resync::Lane::LineBreak, text, to as usize)
+                            == Some(resync::Joint::RequiredBreak),
+                };
+            }
+        }
+        self.analyze(&text[window.analysed_from as usize..window.analysed_to as usize])?;
+        Ok(window)
+    }
+
     /// The window `analyze_edited` analyses, in offsets of `text`: from the start of the last
     /// explicit-script grapheme ending at or before `from` (or the text's start) to the end of
     /// the first one starting at or after the restart that was at `old_to` in `previous` (or
@@ -330,13 +397,12 @@ impl UnicodeAnalysis {
     /// has no boundary at a restart, which a consistent analysis always has.
     fn script_window(
         &mut self,
-        previous: &Self,
+        boundaries: &[u32],
         text: &[u16],
         from: u32,
         old_to: u32,
         shift: u32,
     ) -> Result<Option<(u32, u32)>, UnicodeError> {
-        let boundaries = previous.grapheme_boundaries.as_slice();
         let (Ok(before), Ok(after)) = (
             boundaries.binary_search(&from),
             boundaries.binary_search(&old_to),

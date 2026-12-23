@@ -26,6 +26,9 @@ use crate::{
     },
 };
 
+#[cfg(feature = "flat")]
+mod flat;
+
 type TextQueries<'a> = Editing<ParagraphSource<'a>>;
 
 #[cfg(target_arch = "wasm32")]
@@ -1202,6 +1205,8 @@ struct WasmState {
     borrowed_glyphs: Vec<crate::engine::SemanticGlyph>,
     text_query: TextQueryResult,
     text_rects: Vec<Rect>,
+    #[cfg(feature = "flat")]
+    flat: flat::FlatHost,
 }
 
 struct Allocation {

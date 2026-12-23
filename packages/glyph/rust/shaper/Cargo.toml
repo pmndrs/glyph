@@ -33,6 +33,11 @@ path = "tests/incremental_equals_cold.rs"
 required-features = ["std", "oracle"]
 
 [[test]]
+name = "flat_equals_cold"
+path = "tests/flat_equals_cold.rs"
+required-features = ["std", "oracle", "flat"]
+
+[[test]]
 name = "fallback_graphemes"
 path = "tests/fallback_graphemes.rs"
 required-features = ["std", "oracle"]
@@ -64,6 +69,8 @@ simd128 = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
 oracle = []
+# The flat paragraph engine under measurement beside the retained one.
+flat = []
 
 [dependencies]
 harfrust = { version = "0.12.0", default-features = false, features = ["libm"] }

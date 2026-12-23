@@ -239,6 +239,13 @@ impl Session {
         &mut self.engine
     }
 
+    /// The session's first font and codec, for a flat paragraph beside its own layout.
+    #[cfg(feature = "flat")]
+    pub fn flat_context(&mut self) -> Option<crate::engine::flat::FlatContext<'_>> {
+        self.engine
+            .flat_context(&mut self.registry, FIRST_BINDING_HANDLE, CODEC_HANDLE, 1)
+    }
+
     pub fn document(&self) -> Option<&Document> {
         self.document.as_ref()
     }
