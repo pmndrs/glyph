@@ -11,6 +11,11 @@ use editing::{
     Queries, close, down, editing, glyphs, lay_out, lay_out_if_present, library, model, sequences,
     session, try_library, units, up, wrapped,
 };
+use pmndrs_glyph_shaper_vm::{
+    compiler::{Options, program::compile},
+    program::Program,
+};
+use read_fonts::FontRef;
 use pmndrs_glyph_shaper::{
     bidi::DIRECTION_RTL,
     engine::{
@@ -822,10 +827,12 @@ fn the_fonts_carry_the_ligature_carets_the_review_counted() {
     let count = |key: &str| -> Option<usize> {
         let library = try_library(&[key]).ok()?;
         let font = library.get(key)?;
+        let source = FontRef::new(&font.sfnt).ok()?;
+        let program = Program::new(&compile(&source, Options::default()).ok()?).ok()?;
         let mut carets = [0; MAX_LIGATURE_CARETS];
         Some(
             (0..font.glyph_count.min(u32::from(u16::MAX)))
-                .filter(|glyph| ligature_carets(&font.sfnt, *glyph as u16, &mut carets).is_some())
+                .filter(|glyph| ligature_carets(&program, *glyph as u16, &mut carets).is_some())
                 .count(),
         )
     };
