@@ -1,0 +1,564 @@
+//! HarfRust as the reference for the compiled-font VM.
+#![allow(dead_code)]
+
+use pmndrs_glyph_shaper_vm as vm;
+use read_fonts::{types::Tag, FontRef, TableProvider};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// SplitMix64.
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    pub fn chance(&mut self, percent: usize) -> bool {
+        self.below(100) < percent
+    }
+    pub fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        &from[self.below(from.len())]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Glyph {
+    pub id: u32,
+    pub cluster: u32,
+    pub flags: u32,
+    pub advance: (i32, i32),
+    pub offset: (i32, i32),
+}
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub text: Vec<u16>,
+    /// UTF-16 range of the run; the rest is context.
+    pub item: std::ops::Range<usize>,
+    /// 0 left to right, 1 right to left, 2 top to bottom, 3 bottom to top.
+    pub direction: u8,
+    pub script: [u8; 4],
+    pub language: Option<Tag>,
+    pub features: Vec<([u8; 4], u32, u32, u32)>,
+    pub level: u8,
+    pub flags: u32,
+}
+
+/// Unsafe-to-concat and beyond-pairs, as the engine asks for them, over a whole paragraph.
+pub const ENGINE_FLAGS: u32 = 0x3 | 0x40 | 0x100;
+
+impl Request {
+    pub fn new(text: &str, direction: u8, script: &[u8; 4]) -> Self {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        Self {
+            item: 0..text.len(),
+            text,
+            direction,
+            script: *script,
+            language: None,
+            features: Vec::new(),
+            level: 1,
+            flags: ENGINE_FLAGS,
+        }
+    }
+}
+
+pub struct Shaped {
+    pub glyphs: Vec<Glyph>,
+    pub kern_flagged: Option<bool>,
+}
+
+fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
+    let mut at = first as u32;
+    char::decode_utf16(units.iter().copied())
+        .map(|c| {
+            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+            let cluster = at;
+            at += c.len_utf16() as u32;
+            (c, cluster)
+        })
+        .collect()
+}
+
+pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
+    use harfrust::{BufferClusterLevel as Level, Direction};
+    let direction = [
+        Direction::LeftToRight,
+        Direction::RightToLeft,
+        Direction::TopToBottom,
+        Direction::BottomToTop,
+    ][r.direction as usize];
+    let script = harfrust::Script::from_iso15924_tag(Tag::new(&r.script)).unwrap();
+    let features: Vec<_> = r
+        .features
+        .iter()
+        .map(|(tag, value, start, end)| harfrust::Feature {
+            tag: Tag::new(tag),
+            value: *value,
+            start: *start,
+            end: *end,
+        })
+        .collect();
+    let tags: Vec<Tag> = r.language.into_iter().collect();
+    let plan = harfrust::ShapePlan::new_with_language_tags(
+        shaper,
+        direction,
+        Some(script),
+        None,
+        &tags,
+        &features,
+    );
+    let mut buffer = harfrust::UnicodeBuffer::new();
+    for (c, cluster) in decode(&r.text[r.item.clone()], r.item.start) {
+        buffer.add(c, cluster);
+    }
+    let before = decode(&r.text[..r.item.start], 0);
+    let before: Vec<u32> = before.iter().rev().take(5).map(|c| c.0 as u32).collect();
+    let after = decode(&r.text[r.item.end..], 0);
+    let after: Vec<u32> = after.iter().take(5).map(|c| c.0 as u32).collect();
+    buffer.set_pre_context_codepoints(&before);
+    buffer.set_post_context_codepoints(&after);
+    buffer.set_direction(direction);
+    buffer.set_script(script);
+    buffer.set_cluster_level(
+        [
+            Level::MonotoneGraphemes,
+            Level::MonotoneCharacters,
+            Level::Characters,
+            Level::Graphemes,
+        ][r.level as usize],
+    );
+    buffer.set_flags(harfrust::BufferFlags::from_bits(r.flags).unwrap());
+    let options = harfrust::ShapeOptions::new()
+        .plan(Some(&plan))
+        .features(&features);
+    let out = shaper.shape(buffer, options);
+    let glyphs = out.glyph_infos().iter().zip(out.glyph_positions());
+    Shaped {
+        kern_flagged: out.kern_table_flagged(),
+        glyphs: glyphs
+            .map(|(info, pos)| Glyph {
+                id: info.glyph_id,
+                cluster: info.cluster,
+                flags: info.flags().to_bits(),
+                advance: (pos.x_advance, pos.y_advance),
+                offset: (pos.x_offset, pos.y_offset),
+            })
+            .collect(),
+    }
+}
+
+pub fn vm_plan(font: &vm::Font, r: &Request) -> (vm::Plan, Vec<vm::Feature>) {
+    use vm::Direction;
+    let direction = [
+        Direction::LeftToRight,
+        Direction::RightToLeft,
+        Direction::TopToBottom,
+        Direction::BottomToTop,
+    ][r.direction as usize];
+    let features: Vec<_> = r
+        .features
+        .iter()
+        .map(|(tag, value, start, end)| vm::Feature {
+            tag: vm::Tag::new(tag),
+            value: *value,
+            start: *start,
+            end: *end,
+        })
+        .collect();
+    let script = vm::Script::from_iso15924_tag(vm::Tag::new(&r.script)).unwrap();
+    let tags: Vec<_> = r
+        .language
+        .iter()
+        .map(|t| vm::Tag::from_be_bytes(t.to_be_bytes()))
+        .collect();
+    let plan = vm::Plan::new(font, direction, Some(script), None, &tags, &features);
+    (plan, features)
+}
+
+/// Loads a request, its text split at `gap` as a gap buffer would hold it.
+pub fn load(buffer: &mut vm::Buffer, r: &Request, gap: usize) {
+    let split = |range: std::ops::Range<usize>| {
+        let at = gap.clamp(range.start, range.end);
+        (&r.text[range.start..at], &r.text[at..range.end])
+    };
+    let (a, b) = split(r.item.clone());
+    buffer.set_text(a, b, r.item.start as u32);
+    let (a, b) = split(0..r.item.start);
+    buffer.set_pre_context(a, b);
+    let (a, b) = split(r.item.end..r.text.len());
+    buffer.set_post_context(a, b);
+    buffer.set_flags(vm::BufferFlags::from_bits(r.flags).unwrap());
+    buffer.set_cluster_level(
+        [
+            vm::BufferClusterLevel::MonotoneGraphemes,
+            vm::BufferClusterLevel::MonotoneCharacters,
+            vm::BufferClusterLevel::Characters,
+            vm::BufferClusterLevel::Graphemes,
+        ][r.level as usize],
+    );
+}
+
+pub fn collect(out: &vm::Glyphs) -> Shaped {
+    let glyphs = out.infos().iter().zip(out.positions());
+    Shaped {
+        kern_flagged: out.kern_table_flagged(),
+        glyphs: glyphs
+            .map(|(info, pos)| Glyph {
+                id: info.glyph_id,
+                cluster: info.cluster,
+                flags: info.flags().to_bits(),
+                advance: (pos.x_advance, pos.y_advance),
+                offset: (pos.x_offset, pos.y_offset),
+            })
+            .collect(),
+    }
+}
+
+pub fn compiled(font: &vm::Font, buffer: &mut vm::Buffer, r: &Request, gap: usize) -> Shaped {
+    let (plan, features) = vm_plan(font, r);
+    load(buffer, r, gap);
+    collect(&vm::shape(font, &plan, &features, buffer).expect("direction supported"))
+}
+
+/// The first thing that differs, as a mismatch class.
+pub fn difference(a: &Shaped, b: &Shaped) -> Option<&'static str> {
+    let column = |f: fn(&Glyph) -> (i32, i32)| a.glyphs.iter().map(f).ne(b.glyphs.iter().map(f));
+    if a.glyphs.len() != b.glyphs.len() || column(|g| (g.id as i32, 0)) {
+        Some("glyphs")
+    } else if column(|g| (g.cluster as i32, 0)) {
+        Some("clusters")
+    } else if column(|g| g.advance) {
+        Some("advances")
+    } else if column(|g| g.offset) {
+        Some("offsets")
+    } else if column(|g| ((g.flags & 1) as i32, 0)) {
+        Some("unsafe to break")
+    } else if column(|g| ((g.flags & 2) as i32, 0)) {
+        Some("unsafe to concat")
+    } else if column(|g| ((g.flags & 4) as i32, 0)) {
+        Some("beyond pairs or tatweel")
+    } else if a.kern_flagged != b.kern_flagged {
+        Some("kern table use")
+    } else {
+        None
+    }
+}
+
+/// What a font can shape, grouped for generating text.
+pub struct Inventory {
+    /// Characters by script tag.
+    pub scripts: Vec<([u8; 4], Vec<char>)>,
+    pub common: Vec<char>,
+    pub features: Vec<[u8; 4]>,
+    pub languages: Vec<Tag>,
+    pub vertical: bool,
+}
+
+/// Characters that steer shaping without belonging to a script.
+const CONTROLS: &[char] = &[
+    '\u{200C}',
+    '\u{200D}',
+    '\u{034F}',
+    '\u{00AD}',
+    '\u{2060}',
+    '\u{FE0E}',
+    '\u{FE0F}',
+    '\u{25CC}',
+    '\u{0640}',
+    '\u{200B}',
+    '\u{200E}',
+    '\u{00A0}',
+    '\u{2011}',
+    '\u{0301}',
+    '\u{0308}',
+    '\u{0323}',
+    '\u{064B}',
+    '\u{0651}',
+    '\u{0654}',
+    '\u{1F3FB}',
+    '\u{2044}',
+    '\u{2010}',
+    '\u{3099}',
+];
+
+impl Inventory {
+    pub fn new(font: &FontRef) -> Self {
+        let charmap = read_fonts_charmap(font);
+        let mut scripts: BTreeMap<[u8; 4], Vec<char>> = BTreeMap::new();
+        let mut common = Vec::new();
+        for c in charmap {
+            let mut buffer = harfrust::UnicodeBuffer::new();
+            buffer.push_str(c.encode_utf8(&mut [0; 4]));
+            buffer.guess_segment_properties();
+            let tag = buffer.script().tag().to_be_bytes();
+            if tag == *b"Zzzz" || tag == *b"Zyyy" || tag == *b"Zinh" {
+                common.push(c);
+            } else {
+                scripts.entry(tag).or_default().push(c);
+            }
+        }
+        if scripts.is_empty() {
+            scripts.insert(*b"Latn", common.clone());
+        }
+        let mut features = BTreeSet::new();
+        let mut languages = BTreeSet::new();
+        let lists = [
+            font.gsub()
+                .ok()
+                .map(|t| (t.feature_list(), t.script_list())),
+            font.gpos()
+                .ok()
+                .map(|t| (t.feature_list(), t.script_list())),
+        ];
+        for (list, scripts) in lists.into_iter().flatten() {
+            if let Ok(list) = list {
+                let records = list.feature_records().iter();
+                features.extend(records.map(|r| r.feature_tag().to_be_bytes()));
+            }
+            if let Ok(scripts) = scripts {
+                for record in scripts.script_records() {
+                    if let Ok(script) = record.script(scripts.offset_data()) {
+                        languages
+                            .extend(script.lang_sys_records().iter().map(|r| r.lang_sys_tag()));
+                    }
+                }
+            }
+        }
+        features.extend([*b"kern", *b"liga", *b"calt", *b"ccmp", *b"mark"]);
+        Self {
+            scripts: scripts.into_iter().collect(),
+            common,
+            features: features.into_iter().collect(),
+            languages: languages.into_iter().collect(),
+            vertical: false,
+        }
+    }
+
+    /// A seeded request over the font's own characters, features and languages.
+    pub fn request(&self, rng: &mut Rng) -> Request {
+        let (script, chars) = rng.pick(&self.scripts).clone();
+        // A few characters repeated often reach rules a uniform draw almost never does.
+        let window = rng.below(chars.len());
+        let stride = 1 + rng.below(3);
+        let near: Vec<char> = (0..8)
+            .map(|i| chars[(window + i * stride) % chars.len()])
+            .collect();
+        let longest = if rng.chance(10) { 120 } else { 16 };
+        let len = 1 + rng.below(longest);
+        let mut text = String::new();
+        for _ in 0..len {
+            text.push(match rng.below(20) {
+                0 => *rng.pick(CONTROLS),
+                1 | 2 => ' ',
+                3 if !self.common.is_empty() => *rng.pick(&self.common),
+                4 => {
+                    let other = rng_script(self, rng.0);
+                    *rng.pick(&other.1)
+                }
+                5..=11 => *rng.pick(&near),
+                _ => *rng.pick(&chars),
+            });
+        }
+        let mut text: Vec<u16> = text.encode_utf16().collect();
+        if rng.chance(2) {
+            let at = rng.below(text.len());
+            text.insert(at, 0xD800 + rng.below(0x800) as u16);
+        }
+        let mut item = 0..text.len();
+        if rng.chance(40) {
+            let a = rng.below(text.len());
+            let b = rng.below(text.len() + 1);
+            item = a.min(b)..a.max(b).max(a.min(b) + 1);
+        }
+        let native = is_rtl(&script) as u8;
+        let direction = match rng.below(20) {
+            0 => 1 - native,
+            1 | 2 if self.vertical => 2,
+            3 if self.vertical => 3,
+            _ => native,
+        };
+        let mut features = Vec::new();
+        if rng.chance(50) {
+            for _ in 0..1 + rng.below(4) {
+                let (start, end) = if rng.chance(50) {
+                    (0, u32::MAX)
+                } else {
+                    let a = rng.below(text.len() + 1);
+                    let b = rng.below(text.len() + 1);
+                    (a.min(b) as u32, a.max(b) as u32)
+                };
+                let value = *rng.pick(&[0, 1, 1, 1, 2, 3]);
+                features.push((*rng.pick(&self.features), value, start, end));
+            }
+        }
+        let script = match rng.below(40) {
+            0 => rng.pick(&self.scripts).0,
+            1 => *b"Zyyy",
+            _ => script,
+        };
+        let language =
+            (!self.languages.is_empty() && rng.chance(25)).then(|| *rng.pick(&self.languages));
+        let mut flags = ENGINE_FLAGS;
+        if rng.chance(20) {
+            flags = rng.below(0x200) as u32 & !0x20;
+        }
+        Request {
+            text,
+            item,
+            direction,
+            script,
+            language,
+            features,
+            level: rng.below(4) as u8,
+            flags,
+        }
+    }
+}
+
+fn rng_script(inventory: &Inventory, seed: u64) -> &([u8; 4], Vec<char>) {
+    &inventory.scripts[seed as usize % inventory.scripts.len()]
+}
+
+pub fn is_rtl(script: &[u8; 4]) -> bool {
+    let script = harfrust::Script::from_iso15924_tag(Tag::new(script)).unwrap();
+    const RTL: &[&[u8; 4]] = &[
+        b"Arab", b"Hebr", b"Syrc", b"Thaa", b"Cprt", b"Khar", b"Phnx", b"Nkoo", b"Lydi", b"Avst",
+        b"Armi", b"Phli", b"Prti", b"Sarb", b"Orkh", b"Samr", b"Mand", b"Merc", b"Mero", b"Mani",
+        b"Mend", b"Nbat", b"Narb", b"Palm", b"Phlp", b"Hatr", b"Adlm", b"Rohg", b"Sogo", b"Sogd",
+        b"Elym", b"Chrs", b"Yezi", b"Ougr",
+    ];
+    RTL.iter().any(|t| script.tag() == Tag::new(t))
+}
+
+fn read_fonts_charmap(font: &FontRef) -> Vec<char> {
+    let data = harfrust::ShaperData::new(font);
+    let _ = &data;
+    use read_fonts::tables::cmap::CmapSubtable;
+    let Ok(cmap) = font.cmap() else {
+        return vec!['a'];
+    };
+    let mut chars = BTreeSet::new();
+    for record in cmap.encoding_records() {
+        match record.subtable(cmap.offset_data()) {
+            Ok(CmapSubtable::Format4(t)) => chars.extend(t.iter().map(|(c, _)| c)),
+            Ok(CmapSubtable::Format12(t)) => chars.extend(t.iter().map(|(c, _)| c)),
+            Ok(CmapSubtable::Format0(_)) => chars.extend(0x20..0x7F),
+            _ => {}
+        }
+    }
+    let chars: Vec<char> = chars.into_iter().filter_map(char::from_u32).collect();
+    if chars.is_empty() {
+        vec!['a']
+    } else {
+        chars
+    }
+}
+
+#[derive(Default)]
+pub struct Tally {
+    pub cases: usize,
+    pub glyphs: usize,
+    pub classes: BTreeMap<&'static str, usize>,
+    pub first: Option<String>,
+}
+
+impl Tally {
+    pub fn mismatches(&self) -> usize {
+        self.classes.values().sum()
+    }
+    pub fn merge(&mut self, other: Tally) {
+        self.cases += other.cases;
+        self.glyphs += other.glyphs;
+        for (class, n) in other.classes {
+            *self.classes.entry(class).or_default() += n;
+        }
+        if self.first.is_none() {
+            self.first = other.first;
+        }
+    }
+}
+
+/// Compiles a font and shapes seeded requests with both shapers on several threads.
+pub fn fuzz(
+    data: &[u8],
+    index: u32,
+    options: vm::compiler::Options,
+    seed: u64,
+    cases: usize,
+    extra: &[Request],
+) -> Result<Tally, String> {
+    let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
+    let words = vm::compiler::compile(&font, options).map_err(|e| e.to_string())?;
+    let compiled_font = vm::Font::new(&words).ok_or("the compiled font does not load")?;
+    let shaper_data = harfrust::ShaperData::new(&font);
+    let mut inventory = Inventory::new(&font);
+    inventory.vertical = options.vertical;
+    let threads = 6;
+    let mut total = Tally::default();
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|worker| {
+                let (font, compiled_font, inventory, shaper_data) =
+                    (&font, &compiled_font, &inventory, &shaper_data);
+                scope.spawn(move || {
+                    let shaper = shaper_data.shaper(font).build();
+                    let mut rng = Rng(seed ^ (worker as u64) << 40);
+                    let mut buffer = vm::Buffer::default();
+                    let mut tally = Tally::default();
+                    let fixed = extra.iter().skip(worker).step_by(threads).cloned();
+                    let count = cases / threads;
+                    let fixed: Vec<_> = fixed.collect();
+                    for i in 0..fixed.len() + count {
+                        let request = match fixed.get(i) {
+                            Some(r) => r.clone(),
+                            None => inventory.request(&mut rng),
+                        };
+                        let gap = rng.below(request.text.len() + 1);
+                        let expected = harfrust(&shaper, &request);
+                        let actual = compiled(compiled_font, &mut buffer, &request, gap);
+                        tally.cases += 1;
+                        tally.glyphs += expected.glyphs.len();
+                        if let Some(class) = difference(&expected, &actual) {
+                            *tally.classes.entry(class).or_default() += 1;
+                            let size = request.text.len();
+                            if tally.first.is_none() || size < 6 {
+                                tally.first = Some(format!(
+                                    "{class}\n{request:?}\n{:?}\nexpected {:#?}\nactual {:#?}",
+                                    String::from_utf16_lossy(&request.text),
+                                    Rows(&expected.glyphs),
+                                    Rows(&actual.glyphs),
+                                ));
+                            }
+                        }
+                    }
+                    tally
+                })
+            })
+            .collect();
+        for worker in workers {
+            total.merge(worker.join().map_err(|_| "a shaper panicked".to_string())?);
+        }
+        Ok::<_, String>(())
+    })?;
+    Ok(total)
+}
+
+struct Rows<'a>(&'a [Glyph]);
+impl std::fmt::Debug for Rows<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for g in self.0 {
+            write!(
+                f,
+                "\n  {:5} @{:<3} flags {:03b} advance {:?} offset {:?}",
+                g.id, g.cluster, g.flags, g.advance, g.offset
+            )?;
+        }
+        Ok(())
+    }
+}

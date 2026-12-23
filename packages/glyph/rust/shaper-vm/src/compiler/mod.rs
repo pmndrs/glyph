@@ -1,0 +1,215 @@
+//! Compiles a font to the words the VM executes.
+//!
+//! Every table is read with the parser and the selection rules HarfRust uses, and written with the
+//! same meaning. Whatever cannot be written exactly is refused, never approximated.
+
+mod blocklist;
+mod charmap;
+mod kern;
+mod layout;
+mod lookups;
+mod macroman;
+mod metrics;
+mod out;
+mod variations;
+
+use crate::format::*;
+use out::{Map, Out};
+use read_fonts::tables::gdef::Gdef;
+use read_fonts::tables::layout::{ClassDef, CoverageTable};
+use read_fonts::types::{GlyphId, Tag};
+use read_fonts::{FontRef, TableProvider};
+use std::borrow::Cow;
+
+/// Why a font was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(pub Cow<'static, str>);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "font cannot be compiled: {}", self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
+type Result<T> = std::result::Result<T, Refused>;
+
+fn refuse<T>(reason: impl Into<Cow<'static, str>>) -> Result<T> {
+    Err(Refused(reason.into()))
+}
+
+trait OrRefuse<T> {
+    fn or_refuse(self, reason: &'static str) -> Result<T>;
+}
+impl<T> OrRefuse<T> for Option<T> {
+    fn or_refuse(self, reason: &'static str) -> Result<T> {
+        self.ok_or(Refused(Cow::Borrowed(reason)))
+    }
+}
+impl<T, E> OrRefuse<T> for std::result::Result<T, E> {
+    fn or_refuse(self, reason: &'static str) -> Result<T> {
+        self.ok().or_refuse(reason)
+    }
+}
+
+/// Optional sections. A font compiled without one is refused by the VM where it would be needed,
+/// except `variations`, without which the font is compiled at its default instance.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// Glyph boxes, for hosts that do not supply them.
+    pub extents: bool,
+    /// Vertical advances and origins.
+    pub vertical: bool,
+    /// Variation regions, deltas and feature variations.
+    pub variations: bool,
+}
+
+/// Word counts of a compiled font's sections, in section order.
+pub type Sizes = Vec<(&'static str, usize)>;
+
+/// Compiles one font face.
+pub fn compile(font: &FontRef, options: Options) -> Result<Vec<u16>> {
+    compile_with_sizes(font, options).map(|(words, _)| words)
+}
+
+/// Compiles one font face and reports how many words each step added.
+pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>, Sizes)> {
+    let mut out = Out::new();
+    let mut sizes = Sizes::new();
+    let mut sections = [0; SECTION_COUNT];
+    let mut at = out.words.len();
+    let mut measure = |out: &Out, name| {
+        sizes.push((name, out.words.len() - at));
+        at = out.words.len();
+    };
+
+    let gsub = font.gsub().ok();
+    let gpos = font.gpos().ok();
+    let len = |tag: &[u8; 4]| {
+        font.table_data(Tag::new(tag))
+            .map_or(0, |data| data.len() as u32)
+    };
+    let gdef = font
+        .gdef()
+        .ok()
+        .filter(|_| !blocklist::is_gdef_blocklisted(len(b"GDEF"), len(b"GSUB"), len(b"GPOS")));
+
+    let mut deltas = variations::Deltas::new(gdef.as_ref(), options.variations);
+    let mut flags = 0;
+
+    let metrics = metrics::Basics::new(font);
+    sections[S_ADVANCES] = metrics.advances(&mut out)?;
+    measure(&out, "advances");
+    (sections[S_CMAP], sections[S_UVS]) = charmap::write(&mut out, font.cmap().ok())?;
+    measure(&out, "cmap");
+    let (section, has_classes) = glyph_definitions(&mut out, gdef.as_ref())?;
+    sections[S_GDEF] = section;
+    flags |= if has_classes { F_GLYPH_CLASSES } else { 0 };
+    measure(&out, "gdef");
+
+    let mut anchors = lookups::Anchors::default();
+    if let Some(gsub) = &gsub {
+        flags |= F_GSUB;
+        let table = layout::Table::gsub(gsub, options.variations);
+        sections[S_GSUB] = table.write(&mut out, &mut anchors, &mut deltas)?;
+    }
+    measure(&out, "gsub");
+    if let Some(gpos) = &gpos {
+        flags |= F_GPOS;
+        let table = layout::Table::gpos(gpos, options.variations);
+        sections[S_GPOS] = table.write(&mut out, &mut anchors, &mut deltas)?;
+    }
+    sections[S_ANCHORS] = anchors.write(&mut out);
+    measure(&out, "gpos");
+    if let Ok(kern) = font.kern() {
+        flags |= F_KERN;
+        sections[S_KERN] = kern::write(&mut out, &kern, &mut flags)?;
+    }
+    measure(&out, "kern");
+    if options.extents {
+        sections[S_EXTENTS] = metrics.extents(&mut out);
+    }
+    if options.vertical {
+        sections[S_VERTICAL] = metrics.vertical(&mut out)?;
+    }
+    measure(&out, "extents and vertical");
+    if options.variations {
+        sections[S_VAR] = deltas.write(&mut out)?;
+        sections[S_HVAR] = variations::advances(&mut out, font, metrics.num_glyphs)?;
+    }
+    measure(&out, "variations");
+
+    out.words[0] = MAGIC;
+    out.words[1] = VERSION;
+    out.words[H_FLAGS] = flags;
+    out.words[H_UPEM] = metrics.units_per_em;
+    out.words[H_NUM_GLYPHS] = metrics
+        .num_glyphs
+        .try_into()
+        .or_refuse("more than 65535 glyphs")?;
+    out.words[H_ASCENT] = metrics.ascent as u16;
+    out.words[H_DESCENT] = metrics.descent as u16;
+    out.set_d(H_LEN, out.words.len() as u32);
+    for (i, section) in sections.into_iter().enumerate() {
+        out.set_d(H_SECTIONS + i * 2, section);
+    }
+    Ok((out.words, sizes))
+}
+
+/// Glyphs of a coverage table with the index its lookup returns.
+fn coverage(table: &CoverageTable) -> Map {
+    table
+        .iter()
+        .filter_map(|g| Some((g.to_u16(), table.get(g)?)))
+        .collect()
+}
+
+/// Glyphs of a class definition whose lookup returns a class other than zero.
+fn classes(table: &ClassDef) -> Map {
+    table
+        .iter()
+        .map(|(g, _)| (g.to_u16(), table.get(g)))
+        .filter(|(_, class)| *class != 0)
+        .collect()
+}
+
+/// `glyph properties map d, mark sets d, property values…`
+fn glyph_definitions(out: &mut Out, gdef: Option<&Gdef>) -> Result<(u32, bool)> {
+    let class_def = gdef.and_then(|g| g.glyph_class_def()?.ok());
+    let attach = gdef.and_then(|g| g.mark_attach_class_def()?.ok());
+    let mut palette = Vec::new();
+    let mut props = Map::new();
+    for (g, class) in class_def.as_ref().map(classes).unwrap_or_default() {
+        let value = match class {
+            1 => 2,
+            2 => 4,
+            3 => {
+                let class = attach.as_ref().map_or(0, |a| a.get(GlyphId::from(g)));
+                class << 8 | 8
+            }
+            _ => continue,
+        };
+        let index = palette.iter().position(|p| *p == value).unwrap_or_else(|| {
+            palette.push(value);
+            palette.len() - 1
+        });
+        props.insert(g, index as u16);
+    }
+    let mut sets = 0;
+    if let Some(Ok(table)) = gdef.and_then(|g| g.mark_glyph_sets_def()) {
+        let mut words = vec![table.coverages().len() as u16];
+        for set in table.coverages().iter() {
+            let set = set.map(|c| coverage(&c)).unwrap_or_default();
+            let set: Map = set.into_keys().map(|g| (g, 0)).collect();
+            let at = out.map(&set)?;
+            out::push_d(&mut words, at);
+        }
+        sets = out.blob(words);
+    }
+    let mut section = Vec::new();
+    let map = out.map(&props)?;
+    out::push_d(&mut section, map);
+    out::push_d(&mut section, sets);
+    section.extend(palette);
+    Ok((out.blob(section), class_def.is_some()))
+}

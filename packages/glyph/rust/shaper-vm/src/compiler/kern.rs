@@ -1,0 +1,270 @@
+//! Legacy `kern` subtables, as HarfRust's `kerning.rs` evaluates them.
+
+use super::out::{push_d, Map, Out};
+use super::{refuse, OrRefuse, Result};
+use crate::format::*;
+use read_fonts::tables::aat::StateTable;
+use read_fonts::tables::kern::{Kern, SubtableKind};
+use read_fonts::types::{GlyphId, GlyphId16};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// `n subtable d…`
+pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> {
+    let mut subtables = Vec::new();
+    for subtable in kern.subtables().filter_map(|s| s.ok()) {
+        if subtable.is_state_machine() {
+            *flags |= F_KERN_MACHINE;
+        }
+        if subtable.is_cross_stream() {
+            *flags |= F_KERN_CROSS;
+        }
+        let Ok(kind) = subtable.kind() else {
+            continue;
+        };
+        if subtable.is_variable() {
+            continue;
+        }
+        let mut head = 0;
+        if subtable.is_horizontal() {
+            head |= KERN_HORIZONTAL;
+        }
+        if subtable.is_cross_stream() {
+            head |= KERN_CROSS_STREAM;
+        }
+        let words = match kind {
+            SubtableKind::Format0(t) => {
+                let mut rows: BTreeMap<u16, BTreeSet<u16>> = BTreeMap::new();
+                for pair in t.pairs() {
+                    let seconds = rows.entry(pair.left.get().to_u16()).or_default();
+                    seconds.insert(pair.right.get().to_u16());
+                }
+                pairs(out, head, &rows, |l, r| t.kerning(l, r))?
+            }
+            SubtableKind::Format1(t) => machine(out, head, &t)?,
+            SubtableKind::Format2(t) => {
+                let side = |first: GlyphId16, count: u16| {
+                    let first = first.to_u32();
+                    first..first + (count as u32).max(1)
+                };
+                let (l, r) = (&t.left_offset_table, &t.right_offset_table);
+                let left = side(l.first_glyph(), l.n_glyphs());
+                let right = side(r.first_glyph(), r.n_glyphs());
+                matrix(out, head, left, right, |l, r| t.kerning(l, r))?
+            }
+            SubtableKind::Format3(t) => {
+                let glyphs = 0..(t.glyph_count() as u32).max(1);
+                matrix(out, head, glyphs.clone(), glyphs, |l, r| t.kerning(l, r))?
+            }
+        };
+        subtables.push(out.blob(words));
+    }
+    let mut words = vec![subtables.len() as u16];
+    subtables.iter().for_each(|d| push_d(&mut words, *d));
+    Ok(out.blob(words))
+}
+
+fn value(v: Option<i32>) -> Result<u16> {
+    Ok(i16::try_from(v.unwrap_or(0)).or_refuse("a kern value outside 16 bits")? as u16)
+}
+
+fn pairs(
+    out: &mut Out,
+    head: u16,
+    rows: &BTreeMap<u16, BTreeSet<u16>>,
+    kerning: impl Fn(GlyphId, GlyphId) -> Option<i32>,
+) -> Result<Vec<u16>> {
+    let mut first = Map::new();
+    let mut sets: Vec<u32> = Vec::new();
+    for (left, rights) in rows {
+        let mut seconds = Vec::new();
+        let mut values = Vec::new();
+        for right in rights {
+            let v = value(kerning((*left).into(), (*right).into()))?;
+            if v != 0 {
+                seconds.push(*right);
+                values.push(v);
+            }
+        }
+        let mut set = vec![seconds.len() as u16];
+        set.extend(seconds);
+        set.extend(values);
+        let at = out.blob(set);
+        let index = sets.iter().position(|s| *s == at).unwrap_or_else(|| {
+            sets.push(at);
+            sets.len() - 1
+        });
+        first.insert(*left, index as u16);
+    }
+    let mut words = vec![head, KERN_PAIRS];
+    push_d(&mut words, out.map(&first)?);
+    push_d(&mut words, 0);
+    sets.iter().for_each(|d| push_d(&mut words, *d));
+    Ok(words)
+}
+
+fn matrix(
+    out: &mut Out,
+    head: u16,
+    left: std::ops::Range<u32>,
+    right: std::ops::Range<u32>,
+    kerning: impl Fn(GlyphId, GlyphId) -> Option<i32>,
+) -> Result<Vec<u16>> {
+    // Glyphs with equal rows (columns) share one.
+    let column = |r: u32| -> Result<Vec<u16>> {
+        left.clone()
+            .map(|l| value(kerning(l.into(), r.into())))
+            .collect()
+    };
+    let mut columns: Vec<Vec<u16>> = Vec::new();
+    let mut seen = BTreeMap::new();
+    let mut second = Map::new();
+    for r in right {
+        let values = column(r)?;
+        if values.iter().all(|v| *v == 0) {
+            continue;
+        }
+        let index = *seen.entry(values).or_insert_with_key(|values| {
+            columns.push(values.clone());
+            columns.len() - 1
+        });
+        second.insert(
+            r.try_into().or_refuse("a kern glyph above 0xFFFF")?,
+            index as u16,
+        );
+    }
+    let mut rows: Vec<u16> = Vec::new();
+    let mut seen = BTreeMap::new();
+    let mut first = Map::new();
+    for (i, l) in left.clone().enumerate() {
+        let row: Vec<u16> = columns.iter().map(|c| c[i]).collect();
+        let count = seen.len();
+        let index = *seen.entry(row).or_insert_with_key(|row| {
+            rows.extend(row);
+            count
+        });
+        first.insert(
+            l.try_into().or_refuse("a kern glyph above 0xFFFF")?,
+            index as u16,
+        );
+    }
+    let mut words = vec![head, KERN_MATRIX];
+    push_d(&mut words, out.map(&first)?);
+    push_d(&mut words, out.map(&second)?);
+    words.push(columns.len() as u16);
+    words.extend(rows);
+    Ok(words)
+}
+
+const END_OF_TEXT: u8 = 0;
+const OUT_OF_BOUNDS: u8 = 1;
+
+/// Runs the subtable's state graph from the start state and writes every reachable entry.
+fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
+    const PUSH: u16 = 0x8000;
+    const STAY: u16 = 0x4000;
+    const OFFSET: u16 = 0x3FFF;
+    let entry = |state: u16, class: u8| {
+        table
+            .entry(state, class)
+            .ok()
+            .map(|e| (e.new_state, e.flags))
+    };
+
+    let mut class_of = Map::new();
+    let class_table = table.header.class_table().or_refuse("a kern class table")?;
+    let first = class_table.first_glyph();
+    for i in 0..class_table.class_array().len() {
+        let Ok(g) = u16::try_from(first as usize + i) else {
+            break;
+        };
+        class_of.insert(g, 0);
+    }
+    class_of.insert(0xFFFF, 0);
+    let mut used = BTreeSet::from([END_OF_TEXT, OUT_OF_BOUNDS]);
+    for (g, class) in &mut class_of {
+        let c = table.class(GlyphId16::new(*g)).unwrap_or(OUT_OF_BOUNDS);
+        used.insert(c);
+        *class = c as u16;
+    }
+    let raw = class_of.clone();
+    class_of.retain(|_, c| *c != OUT_OF_BOUNDS as u16);
+    let class_count = *used.last().unwrap() as u16 + 1;
+
+    // Glyphs whose class can leave the start state or act from it.
+    let initial: BTreeSet<u8> = (0..table.header.state_size())
+        .filter(|c| {
+            entry(0, *c as u8)
+                .is_some_and(|(next, flags)| next != 0 || flags & (PUSH | OFFSET) != 0)
+        })
+        .map(|c| c as u8)
+        .collect();
+    let first: Map = raw
+        .iter()
+        .filter(|(_, c)| initial.contains(&(**c as u8)))
+        .map(|(g, _)| (*g, 0))
+        .collect();
+
+    let mut states = vec![0u16];
+    let mut entries = Vec::new();
+    let mut at = 0;
+    while at < states.len() {
+        let state = states[at];
+        at += 1;
+        if states.len() > 0x4000 {
+            return refuse("a kern state machine with too many states");
+        }
+        for class in (0..class_count).map(|c| c as u8) {
+            let found = used.contains(&class).then(|| entry(state, class)).flatten();
+            let Some((next, flags)) = found else {
+                entries.extend([0, KERN_ENTRY_INVALID, 0, 0]);
+                continue;
+            };
+            let actionable = flags & OFFSET != 0;
+            let advances = flags & STAY == 0;
+            let safe = !actionable
+                && (state == 0
+                    || (!advances && next == 0)
+                    || entry(0, class).is_some_and(|(n, f)| {
+                        f & OFFSET == 0 && next == n && advances == (f & STAY == 0)
+                    }))
+                && match entry(state, END_OF_TEXT) {
+                    Some((_, flags)) => flags & OFFSET == 0,
+                    None => state < 64,
+                };
+            let index = states.iter().position(|s| *s == next).unwrap_or_else(|| {
+                states.push(next);
+                states.len() - 1
+            });
+            let mut word = 0;
+            for (set, bit) in [
+                (safe, KERN_ENTRY_SAFE),
+                (flags & PUSH != 0, KERN_ENTRY_PUSH),
+                (!advances, KERN_ENTRY_STAY),
+                (actionable, KERN_ENTRY_VALUES),
+            ] {
+                word |= if set { bit } else { 0 };
+            }
+            let mut values = 0;
+            if actionable {
+                let offset = flags & OFFSET;
+                let read = |i: u16| {
+                    let at = offset.wrapping_add(i * 2) as usize;
+                    table.read_value::<i16>(at).ok()
+                };
+                if read(0).is_some() {
+                    let list = (0..8).map(|i| read(i).unwrap_or(0) as u16);
+                    values = out.blob(list.collect());
+                }
+            }
+            entries.extend([index as u16, word]);
+            push_d(&mut entries, values);
+        }
+    }
+    let mut words = vec![head, KERN_MACHINE];
+    push_d(&mut words, out.map(&first)?);
+    push_d(&mut words, 0);
+    push_d(&mut words, out.map(&class_of)?);
+    words.push(class_count);
+    words.extend(entries);
+    Ok(words)
+}
