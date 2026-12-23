@@ -10,7 +10,7 @@ use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
 use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
 use read_fonts::tables::{kerx, morx};
-use read_fonts::types::{FixedSize, Tag};
+use read_fonts::types::{FixedSize, GlyphId, Tag};
 use read_fonts::{FileRef, FontRef, TableProvider};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -627,8 +627,16 @@ fn compare(
     inventory.features.dedup();
     let sentences = sentences(&inventory);
     run(&inventory, seed, cases as usize, &sentences, |r, _, gap| {
-        let Some(plan) = program_plan(&compiled, r) else {
-            let what = "skipped, in a script that is not finished";
+        let plan = program_plan(&compiled, r);
+        // HarfBuzz gives such a glyph back. No font has it.
+        let is_lost = r.text.contains(&0xFFFF)
+            && font.cmap().unwrap().map_codepoint(0xFFFFu32) == Some(GlyphId::new(0xFFFF));
+        let Some(plan) = plan.filter(|_| !is_lost) else {
+            let what = if is_lost {
+                "skipped, with a character that has the glyph for none"
+            } else {
+                "skipped, in a script that is not finished"
+            };
             *notes.lock().unwrap().entry(what).or_default() += 1;
             let nothing = || Shaped {
                 glyphs: Vec::new(),

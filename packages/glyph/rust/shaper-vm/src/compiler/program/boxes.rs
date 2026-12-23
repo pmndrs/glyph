@@ -43,11 +43,14 @@ pub fn postscript(font: &FontRef) -> Option<Vec<Option<[i32; 4]>>> {
         _ => return None,
     }
     .ok()?;
-    let subfonts: Vec<_> = (0..cff.num_subfonts()).map(|i| cff.subfont(i, &[]).ok()).collect();
+    let subfonts: Vec<_> = (0..cff.num_subfonts())
+        .map(|i| cff.subfont(i, &[]).ok())
+        .collect();
     let bounds = |glyph: GlyphId| {
         let subfont = subfonts.get(cff.subfont_index(glyph)? as usize)?.as_ref()?;
         let mut points = Points::default();
-        cff.evaluate_charstring(subfont, glyph, &[], &mut points).ok()?;
+        cff.evaluate_charstring(subfont, glyph, &[], &mut points)
+            .ok()?;
         let [left, bottom, right, top] = points.sides.unwrap_or_default();
         let down = |side: Fixed| side.to_bits() >> 16;
         let up = |side: Fixed| -(-side.to_bits() >> 16);
@@ -62,5 +65,9 @@ pub fn postscript(font: &FontRef) -> Option<Vec<Option<[i32; 4]>>> {
         }
         Some([left, bottom, right, top])
     };
-    Some((0..cff.num_glyphs()).map(|glyph| bounds(GlyphId::new(glyph))).collect())
+    Some(
+        (0..cff.num_glyphs())
+            .map(|glyph| bounds(GlyphId::new(glyph)))
+            .collect(),
+    )
 }
