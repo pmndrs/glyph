@@ -38,7 +38,7 @@ pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, all: u32, has_boxes: b
     let down = Moves::down(font);
     let has_heights = down.count > 0;
     let vorg = font.vorg().ok();
-    let [top, bottom, _] = line(font, em, true);
+    let [top, bottom, _] = line(font, em);
     let line = [top, bottom];
     let [above, below] = line.map(i32::abs);
     let height = |g| down.advance(g).map_or(above + below, i32::from);
@@ -116,12 +116,12 @@ fn mostly_one(column: &[i32], out: &mut Out) {
 }
 
 /// How far above the baseline lines start and end, and the gap between them. Where the font has
-/// two of each it says which count, but not everyone `asks`.
-pub fn line(font: &FontRef, em: i32, asks: bool) -> [i32; 3] {
+/// two of each it says which count.
+pub fn line(font: &FontRef, em: i32) -> [i32; 3] {
     let hhea = font.hhea().ok();
     let os2 = font.os2().ok().filter(|os2| {
         let typographic = SelectionFlags::USE_TYPO_METRICS;
-        asks && os2.fs_selection().contains(typographic)
+        os2.fs_selection().contains(typographic)
     });
     let sides = match (os2, hhea) {
         (Some(os2), _) => [
