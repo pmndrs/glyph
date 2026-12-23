@@ -350,7 +350,6 @@ fn items(kind: Kind) -> Vec<Item> {
 /// Features a style turns on or off whatever is asked for.
 fn fixed(kind: Kind) -> &'static [(&'static [u8; 4], u32)] {
     match kind {
-        Kind::Hangul => &[(b"calt", NEVER)],
         Kind::Indic => &[(b"liga", NEVER)],
         Kind::Khmer => &[(b"liga", NEVER), (b"clig", FORCED)],
         _ => &[],

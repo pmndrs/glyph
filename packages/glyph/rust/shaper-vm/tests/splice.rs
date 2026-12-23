@@ -119,7 +119,7 @@ fn holds(old: Run, fresh: Run, (cut, alone): Cut, delta: isize) -> bool {
 }
 
 struct Shaper<'a> {
-    /// Shapes every window and every cold run too, so a splice that fails here fails there.
+    /// Shapes what the program refuses too, which the port has to equal.
     reference: &'a harfrust::Shaper<'a>,
     font: &'a vm::Font<'a>,
     plan: vm::Plan,
@@ -132,24 +132,29 @@ struct Shaper<'a> {
         vm::program::Run,
     )>,
     shaped: usize,
-    /// Shapes the program made too.
+    /// Shapes the program made.
     programmed: usize,
 }
 
 impl Shaper<'_> {
     fn shape(&mut self, r: &Request, gap: usize) -> Shaped {
-        load(&mut self.buffer, r, gap);
         self.shaped += r.item.len();
-        let mut out =
-            collect(&vm::shape(self.font, &self.plan, &self.features, &mut self.buffer).unwrap());
-        let expected = harfrust(self.reference, r);
-        assert_eq!(difference(&expected, &out), None, "{r:?}");
-        if let Some((program, plan, run)) = &mut self.program {
-            vm::program::shape(program, plan, &program_text(r, &ranges(r), gap), run)
-                .expect("shapes");
-            assert_eq!(difference(&expected, &program_shaped(run)), None, "{r:?}");
+        let mut out = if let Some((program, plan, run)) = &mut self.program {
+            let ranges = ranges(r);
+            vm::program::shape(program, plan, &program_text(r, &ranges, gap), run).expect("shapes");
             self.programmed += 1;
-        }
+            program_shaped(run)
+        } else {
+            load(&mut self.buffer, r, gap);
+            let shaped = vm::shape(self.font, &self.plan, &self.features, &mut self.buffer);
+            let out = collect(&shaped.unwrap());
+            assert_eq!(
+                difference(&harfrust(self.reference, r), &out),
+                None,
+                "{r:?}"
+            );
+            out
+        };
         if r.direction == 1 {
             out.glyphs.reverse();
         }
@@ -232,7 +237,7 @@ struct Outcome {
     whole: usize,
     mismatches: usize,
     syllabic_mismatches: usize,
-    /// Shapes compared with the shaping program too.
+    /// Shapes the program made.
     programmed: usize,
     units: usize,
     window_units: usize,
@@ -241,15 +246,15 @@ struct Outcome {
 
 /// Whether a script is shaped by syllable (Indic, Khmer, Myanmar and universal shapers).
 ///
-/// The engine's cuts are not exact there, with HarfRust or the VM (every shape in this test is
-/// asserted equal in both), because HarfRust carries state across the whole buffer that no glyph
+/// The engine's cuts are not exact there with HarfRust or its port, because HarfRust carries state across the whole buffer that no glyph
 /// flag reports:
 /// - the normalizer recomposes only if some cluster of the buffer has several characters, which
 ///   also reaches well-formed text;
 /// - a broken syllable gets no dotted circle when its serial, which wraps after 15, is that of
 ///   the last broken one.
-/// Removing both from both shapers leaves only rare Javanese and Bengali cases of unknown cause. Such
-/// mismatches are counted and printed; every other script must have none.
+///
+/// Removing both leaves only rare Javanese and Bengali cases of unknown cause. Such mismatches are
+/// counted and printed. Every other script must have none, and programs none in any script.
 fn syllabic(script: &[u8; 4]) -> bool {
     const OTHER: &[&[u8; 4]] = &[
         b"Latn", b"Cyrl", b"Grek", b"Armn", b"Geor", b"Arab", b"Syrc", b"Hebr", b"Thai", b"Laoo",
@@ -346,7 +351,7 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
                 Some(spliced) => {
                     outcome.windows += 1;
                     if spliced != cold {
-                        if syllabic(&next.script) {
+                        if syllabic(&next.script) && shaper.program.is_none() {
                             outcome.syllabic_mismatches += 1;
                             continue_with(&mut glyphs, &mut request, cold, next);
                             continue;

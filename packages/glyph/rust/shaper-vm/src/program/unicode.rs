@@ -111,7 +111,7 @@ impl Unicode {
             // Hidden from substitution contexts no more than any other letter, and never ignored:
             // the Mongolian selectors, tags and the grapheme joiner are matched when a rule names
             // them.
-            0x034F | 0x180B..=0x180D | 0xE0020..=0xE007F => IGNORABLE | HIDDEN,
+            0x034F | 0x180B..=0x180D | 0x180F | 0xE0020..=0xE007F => IGNORABLE | HIDDEN,
             0x200C => IGNORABLE | NON_JOINER,
             0x200D => IGNORABLE | JOINER,
             0x00AD | 0x061C | 0x17B4 | 0x17B5 | 0x180E | 0x200B | 0x200E | 0x200F => IGNORABLE,
@@ -289,7 +289,7 @@ mod tests {
         runs(&mut out, |c| {
             let category = c.general_category();
             let nonspacing = category == reference::GeneralCategory::NON_SPACING_MARK;
-            let class = c.modified_combining_class() as u32;
+            let class = class_of(c);
             category.is_mark().then_some(class << 1 | nonspacing as u32)
         });
         let decimal = reference::GeneralCategory::DECIMAL_NUMBER;
@@ -337,6 +337,15 @@ mod tests {
         out
     }
 
+    /// The length marks of Telugu used not to be put in order.
+    fn class_of(c: u32) -> u32 {
+        match c {
+            0xC55 => 4,
+            0xC56 => 5,
+            _ => c.modified_combining_class() as u32,
+        }
+    }
+
     #[test]
     fn file_is_current() {
         let packed = pack();
@@ -355,14 +364,16 @@ mod tests {
             let category = c.general_category();
             let props = unicode.props(c);
             let has = |bit: u32| props & bit != 0;
-            let class = c.modified_combining_class() as u32;
+            let class = class_of(c);
             assert_eq!(has(CHARACTER_MARK), category.is_mark(), "{c:x}");
             assert_eq!(
                 props >> CLASS_SHIFT & 255,
                 if category.is_mark() { class } else { 0 }
             );
             assert_eq!(has(NONSPACING), category == Category::NON_SPACING_MARK);
-            assert_eq!(has(IGNORABLE), c.is_default_ignorable(), "{c:x}");
+            // The fourth Mongolian selector is newer than those tables.
+            let is_ignorable = c == 0x180F || c.is_default_ignorable();
+            assert_eq!(has(IGNORABLE), is_ignorable, "{c:x}");
             assert_eq!(has(DIGIT), category == Category::DECIMAL_NUMBER);
             assert_eq!(has(SPACE), category == Category::SPACE_SEPARATOR);
             assert_eq!(space_width(c), c.space_fallback() as u32);

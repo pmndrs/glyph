@@ -178,15 +178,17 @@ pub const ADVANCE_OF: u32 = 40;
 pub const AROUND: u32 = 41;
 /// A register and a character: its properties.
 pub const PROPERTIES: u32 = 42;
+/// A range of places whose outcome could be another one with other text around it.
+pub const UNSAFE_TO_CONCAT: u32 = 43;
 
 /// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
 /// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is, and
 /// `s`everal names after their count.
-pub const SHAPES: [&[u8]; 43] = [
+pub const SHAPES: [&[u8]; 44] = [
     b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
     b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
     b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
-    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv",
 ];
 
 pub const FIND_IN: u32 = 0;
@@ -242,9 +244,9 @@ pub const CUTS: u32 = 2;
 pub const ACCEPTS: u32 = 4;
 /// This record changed the last one, so the two belong together.
 pub const LINKS: u32 = 8;
-/// The last record could still have been changed.
+/// The last record could still have been changed, or a syllable that ends here gone on.
 pub const WAITS: u32 = 16;
-/// This record could have been changed by one before.
+/// This record could have been changed by one before, or belonged to a syllable before.
 pub const REACHES: u32 = 32;
 
 // Bits of what a style asks for.

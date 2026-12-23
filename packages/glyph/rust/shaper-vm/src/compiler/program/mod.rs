@@ -1,10 +1,12 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
+mod cover;
 mod facts;
 mod grammar;
 mod ir;
 mod kern;
 mod library;
+mod metrics;
 mod scripts;
 mod steps;
 
@@ -178,11 +180,6 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             return refuse("a font shaped by Apple Advanced Typography tables");
         }
     }
-    // Boxes are written only where marks are placed by them.
-    let options = super::Options {
-        extents: true,
-        ..options
-    };
     lower(font, &super::compile(font, options)?)
 }
 
@@ -449,12 +446,25 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    metrics(ir, real as usize, &mut out);
+    advances(ir, real as usize, &mut out);
+    let shapes = metrics::Shapes::new(font);
+    let has_vertical = ir.section(S_VERTICAL) != 0;
+    out.num(has_vertical as u32);
+    if has_vertical {
+        let em = ir.w(H_UPEM) as i32;
+        metrics::vertical(font, &shapes, em, real as u32, ir.glyphs() as u32, &mut out);
+    }
     let places_marks = systems
         .setups
         .iter()
         .any(|setup| !setup.positions && systems.styles[setup.style].asks() & FALLS_BACK != 0);
-    extents(ir, places_marks, &mut out)?;
+    // The boxes of glyphs, for a font that leaves placing marks to the shaper in some script.
+    let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
+    if places_marks && !kerns_across {
+        metrics::write_boxes(&shapes, ir.glyphs() as u32, &mut out);
+    } else {
+        out.num(0);
+    }
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -666,7 +676,7 @@ fn last_glyph(ir: Ir) -> Result<u16> {
 }
 
 /// `real` glyphs are the font's own; others have no advance.
-fn metrics(ir: Ir, real: usize, out: &mut Out) {
+fn advances(ir: Ir, real: usize, out: &mut Out) {
     let glyphs = ir.glyphs() as usize;
     let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
     let at = ir.section(S_ADVANCES);
@@ -677,41 +687,6 @@ fn metrics(ir: Ir, real: usize, out: &mut Out) {
         _ => last(at, g),
     };
     out.deltas((0..glyphs).map(advance));
-    let at = ir.section(S_VERTICAL);
-    out.num((at != 0) as u32);
-    if at != 0 {
-        let signed = |at: usize| move |g: usize| last(at, g) as u16 as i16 as i32;
-        out.deltas((0..glyphs).map(signed(at)));
-        out.deltas((0..glyphs).map(signed(at + 1 + ir.w(at) as usize)));
-    }
-}
-
-/// Glyph boxes, for a font that leaves placing marks to the shaper in some script.
-fn extents(ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
-    let flags = ir.w(H_FLAGS);
-    if !places_marks || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
-        out.num(0);
-        return Ok(());
-    }
-    let at = ir.section(S_EXTENTS);
-    if at == 0 {
-        return refuse("a font without positioning, compiled without glyph boxes");
-    }
-    let bounds = |g: usize| -> [i32; 4] {
-        if g >= ir.w(at) as usize {
-            return [i16::MAX as i32, 0, i16::MIN as i32, 0];
-        }
-        std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32)
-    };
-    let boxes = || (0..ir.glyphs() as usize).map(bounds);
-    let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);
-    out.num(ir.glyphs() as u32);
-    out.all(boxes().map(|b| exists(&b) as u32));
-    let sides: [fn([i32; 4]) -> i32; 4] = [|b| b[0], |b| b[3], |b| b[2] - b[0], |b| b[1] - b[3]];
-    for side in sides {
-        out.deltas(boxes().filter(exists).map(side));
-    }
-    Ok(())
 }
 
 /// Runs as first character, length and first glyph, then sequences of selector, character and glyph.

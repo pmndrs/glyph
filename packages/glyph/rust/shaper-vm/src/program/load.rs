@@ -565,8 +565,13 @@ impl Program {
                     self.starts.resize(op.starts + self.glyphs.len(), 0);
                     let n = r.count();
                     let firsts = r.ascending(n);
+                    let starts = &mut self.starts[op.starts..];
                     for (first, entry) in firsts.into_iter().zip(r.deltas(n)) {
-                        self.starts[op.starts + first as usize] = entry as u16 + 1;
+                        let Some(start) = starts.get_mut(first as usize) else {
+                            r.short = true;
+                            break;
+                        };
+                        *start = entry as u16 + 1;
                     }
                 }
                 MATCH => {

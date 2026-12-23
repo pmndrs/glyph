@@ -93,8 +93,8 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
     let mut state = outside(START, before).map_or(START, |edge| edge.next.max(START));
     let mut start = following(run, 0);
     let (mut at, mut last) = (start, None);
-    // The longest syllable so far: where it ends and its type.
-    let mut found: Option<(usize, u32)> = None;
+    // The longest syllable so far: where it ends, its last record, and the edge to that.
+    let mut found: Option<(usize, usize, Edge)> = None;
     let mut serial = 1;
     loop {
         let edge = if at < count {
@@ -113,6 +113,8 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
                 label(run, at, operand & 255);
             }
             match last {
+                // What a syllable has in it is marked when it ends.
+                _ if accepts && last.is_some() => {}
                 Some(last) => {
                     label(run, last, operand >> 8 & 255);
                     if flags & LINKS != 0 {
@@ -121,19 +123,27 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
                         run.unsafe_to_concat(last, at + 1);
                     }
                 }
-                None if flags & REACHES != 0 => run.unsafe_to_concat(0, at + 1),
+                None if flags & REACHES != 0 => {
+                    let from = if accepts { start.saturating_sub(1) } else { 0 };
+                    run.unsafe_to_concat(from, at + 1);
+                }
                 None => {}
             }
             last = Some(at);
             state = next;
             at = following(run, at + 1);
             if accepts {
-                found = Some((at, operand));
+                found = last.map(|last| (at, last, edge));
             }
             continue;
         }
         // The text cannot go on, or is over.
-        let Some((end, kind)) = found.take() else {
+        let accepted = found.take();
+        if accepted.is_some_and(|found| found.0 < at) {
+            // It read on for nothing, and stopped here.
+            run.unsafe_to_concat(start, (at + 1).min(count));
+        }
+        let Some((end, last_in, edge)) = accepted else {
             if at < count {
                 // Nothing starts with this record. It is passed over.
                 start = following(run, start + 1);
@@ -143,9 +153,12 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
             break;
         };
         for side in &mut run.side[start..end] {
-            *side = *side & !255 | serial << 4 | kind & 15;
+            *side = *side & !255 | serial << 4 | edge.operand & 15;
         }
         run.unsafe_to_break(start, end);
+        if edge.flags & WAITS != 0 {
+            run.unsafe_to_concat(last_in, (end + 1).min(count));
+        }
         serial = serial % 15 + 1;
         (start, at, state, last) = (end, end, START, None);
         if start == count {

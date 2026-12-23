@@ -1,8 +1,6 @@
 //! HarfRust as the reference for the compiled-font VM.
 #![allow(dead_code)]
 
-pub mod defects;
-
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -292,6 +290,19 @@ pub fn difference(a: &Shaped, b: &Shaped) -> Option<&'static str> {
     }
 }
 
+/// The first way a program's result falls short of what is expected of it. It may mark more than
+/// that as unsafe, since a text joined where it says nothing has to come out right.
+pub fn shortfall(expected: &Shaped, actual: &Shaped) -> Option<&'static str> {
+    let mut wider = Shaped {
+        glyphs: expected.glyphs.clone(),
+        kern_flagged: expected.kern_flagged,
+    };
+    for (wider, actual) in wider.glyphs.iter_mut().zip(&actual.glyphs) {
+        wider.flags |= actual.flags & 7;
+    }
+    difference(&wider, actual)
+}
+
 /// What a font can shape, grouped for generating text.
 pub struct Inventory {
     /// Characters by script tag.
@@ -552,6 +563,8 @@ pub struct Tally {
     pub glyphs: usize,
     pub classes: BTreeMap<&'static str, usize>,
     pub first: Option<String>,
+    /// The first of each class.
+    pub samples: BTreeMap<&'static str, String>,
 }
 
 impl Tally {
@@ -566,6 +579,9 @@ impl Tally {
         }
         if self.first.is_none() {
             self.first = other.first;
+        }
+        for (class, sample) in other.samples {
+            self.samples.entry(class).or_insert(sample);
         }
     }
 }
@@ -725,7 +741,7 @@ pub fn run(
                         if let Some(class) = difference(&expected, &actual) {
                             *tally.classes.entry(class).or_default() += 1;
                             let size = request.text.len();
-                            if tally.first.is_none() || size < 6 {
+                            if !tally.samples.contains_key(class) || size < 6 {
                                 let request = shrink(request, |r| {
                                     let gap = gap.min(r.text.len());
                                     let (expected, actual) = both(r, &mut buffer, gap);
@@ -734,12 +750,14 @@ pub fn run(
                                 let gap = gap.min(request.text.len());
                                 let (expected, actual) = both(&request, &mut buffer, gap);
                                 let class = difference(&expected, &actual).unwrap();
-                                tally.first = Some(format!(
+                                let sample = format!(
                                     "{class}\n{request:?}\n{:?}\nexpected {:#?}\nactual {:#?}",
                                     String::from_utf16_lossy(&request.text),
                                     Rows(&expected.glyphs),
                                     Rows(&actual.glyphs),
-                                ));
+                                );
+                                tally.samples.insert(class, sample.clone());
+                                tally.first = Some(sample);
                             }
                         }
                     }
