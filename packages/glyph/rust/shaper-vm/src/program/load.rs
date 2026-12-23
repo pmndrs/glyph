@@ -203,9 +203,6 @@ pub struct Program {
     chars: Vec<u32>,
     /// Record properties of the same characters.
     props: Vec<u32>,
-    /// How characters join that do not join as their other properties say.
-    joining: Runs,
-    pub(super) letters: Runs,
     /// Selector, character, glyph.
     sequences: Vec<[u32; 3]>,
     /// A row of bits over classes for each set.
@@ -268,8 +265,6 @@ impl Program {
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
-            joining: Runs(Vec::new()),
-            letters: Runs(Vec::new()),
             sequences: Vec::new(),
             sets: Vec::new(),
             stride: (classes * kinds).div_ceil(32),
@@ -368,7 +363,7 @@ impl Program {
             for i in 0..PAGE {
                 let c = (page * PAGE + i) as u32;
                 let at = *block as usize * PAGE + i;
-                props[at] = self.find_props(c);
+                props[at] = self.unicode.props(c);
                 let glyph = &mut self.chars[at];
                 let marks = MARKS * self.stride + (*glyph >> 21) as usize;
                 if Unicode::steers(c, props[at])
@@ -381,16 +376,11 @@ impl Program {
         self.props = props;
     }
 
-    fn find_props(&self, c: u32) -> u32 {
-        let props = self.unicode.props(c);
-        props | self.joining.find(c).unwrap_or(self.unicode.joining(props))
-    }
-
     /// Record properties of a character.
     #[inline(always)]
     pub(super) fn props(&self, c: u32) -> u32 {
         match self.pages[c as usize / PAGE] {
-            0 => self.find_props(c),
+            0 => self.unicode.props(c),
             page => self.props[page as usize * PAGE + c as usize % PAGE],
         }
     }
@@ -669,8 +659,6 @@ impl Program {
                 joins: joins.collect(),
             });
         }
-        self.joining = r.runs();
-        self.letters = r.runs();
         for _ in 0..r.count() {
             let n = r.count();
             let features = r.ascending(n);

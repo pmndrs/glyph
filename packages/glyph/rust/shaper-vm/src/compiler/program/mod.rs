@@ -886,7 +886,6 @@ impl Systems {
         for style in &self.styles {
             style.write(out, &self.features);
         }
-        scripts::characters(out, &self.styles);
         out.num(self.systems.len() as u32);
         for (table, found, ops) in &self.systems {
             out.num(found.len() as u32);

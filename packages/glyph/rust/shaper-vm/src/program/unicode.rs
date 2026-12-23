@@ -27,6 +27,10 @@ pub(crate) struct Unicode {
     marks: Runs,
     digits: Runs,
     pictographs: Runs,
+    /// How characters join that do not join as their other properties say.
+    joining: Runs,
+    /// Letters, by which a line of digits is told from one of words.
+    letters: Runs,
     mirrors: Vec<(u32, u32)>,
     pairs: Vec<Pair>,
     /// Open addressing from the two halves to a pair's index plus one.
@@ -43,7 +47,7 @@ impl Unicode {
             bytes: PACKED,
             short: false,
         };
-        let [marks, digits, pictographs] = [0; 3].map(|_| r.runs());
+        let [marks, digits, pictographs, joining, letters] = [0; 5].map(|_| r.runs());
         let n = r.count();
         let mut mirrors: Vec<_> = r.ascending(n).into_iter().map(|c| (c, 0)).collect();
         for (c, other) in &mut mirrors {
@@ -75,6 +79,8 @@ impl Unicode {
             marks,
             digits,
             pictographs,
+            joining,
+            letters,
             mirrors,
             pairs,
             composed,
@@ -85,13 +91,22 @@ impl Unicode {
         self.pictographs.find(c).is_some()
     }
 
+    pub fn is_letter(&self, c: u32) -> bool {
+        self.letters.find(c).is_some()
+    }
+
     pub fn mirror(&self, c: u32) -> Option<u32> {
         let i = self.mirrors.binary_search_by_key(&c, |m| m.0).ok()?;
         Some(self.mirrors[i].1)
     }
 
-    /// Record properties of a character.
+    /// Record properties of a character, how it joins among them.
     pub fn props(&self, c: u32) -> u32 {
+        let props = self.other_props(c);
+        props | self.joining.find(c).unwrap_or(joining(props))
+    }
+
+    fn other_props(&self, c: u32) -> u32 {
         let mut props = match c {
             // Hidden from substitution contexts no more than any other letter, and never ignored:
             // the Mongolian selectors, tags and the grapheme joiner are matched when a rule names
@@ -118,15 +133,6 @@ impl Unicode {
             props |= DIGIT;
         }
         props
-    }
-
-    /// How most characters join, by their properties: not at all, or they are looked past.
-    pub fn joining(&self, props: u32) -> u32 {
-        if props & (NONSPACING | IGNORABLE) != 0 {
-            JOINS_THROUGH
-        } else {
-            0
-        }
     }
 
     /// Whether a character with a glyph still needs the whole text path: it may join a cluster,
@@ -166,6 +172,15 @@ impl Unicode {
             at = (at + 1) & 4095;
         }
         None
+    }
+}
+
+/// How most characters join, by their properties: not at all, or they are looked past.
+fn joining(props: u32) -> u32 {
+    if props & (NONSPACING | IGNORABLE) != 0 {
+        JOINS_THROUGH
+    } else {
+        0
     }
 }
 
@@ -282,6 +297,12 @@ mod tests {
         runs(&mut out, |c| {
             c.is_emoji_extended_pictographic().then_some(0)
         });
+        let unicode = Unicode::new();
+        runs(&mut out, |c| {
+            let joins = crate::vm::joining(c);
+            (joins != joining(unicode.other_props(c))).then_some(joins)
+        });
+        runs(&mut out, |c| c.general_category().is_letter().then_some(0));
         let mirrors: Vec<_> = (0..=0x10FFFFu32)
             .filter_map(|c| Some((c, c.mirrored()?)))
             .collect();
@@ -347,6 +368,8 @@ mod tests {
             assert_eq!(space_width(c), c.space_fallback() as u32);
             assert_eq!(unicode.is_pictograph(c), c.is_emoji_extended_pictographic());
             assert_eq!(unicode.mirror(c), c.mirrored());
+            assert_eq!(props & 7, crate::vm::joining(c), "{c:x}");
+            assert_eq!(unicode.is_letter(c), category.is_letter(), "{c:x}");
             assert_eq!(upright(c), c.vertical());
             assert_eq!(is_selector(c), c.is_variation_selector());
             assert_eq!(unicode.split(c), reference::decompose(c), "{c:x}");

@@ -2,9 +2,7 @@
 //! machine that joins their letters. All of it is written into the fonts that need it.
 
 use super::{tag, Out};
-use crate::program::unicode::Unicode;
 use crate::program::wire::*;
-use crate::vm::unicode::CharExt;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Style {
@@ -247,44 +245,5 @@ impl Style {
                 out.all([last, this, next].map(u32::from));
             }
         }
-    }
-}
-
-/// Runs of characters that share a value, in the shape the loader reads: gaps, lengths, values.
-fn runs(out: &mut Out, value: impl Fn(u32) -> Option<u32>) {
-    let mut runs: Vec<[u32; 3]> = Vec::new();
-    for c in 0..=0x10FFFF {
-        let Some(value) = value(c) else { continue };
-        match runs.last_mut() {
-            Some([_, last, v]) if *last + 1 == c && *v == value => *last = c,
-            _ => runs.push([c, c, value]),
-        }
-    }
-    out.num(runs.len() as u32);
-    let mut end = 0;
-    for [first, last, _] in &runs {
-        out.num(first - end);
-        end = *last;
-    }
-    out.all(runs.iter().map(|r| r[1] - r[0]));
-    out.all(runs.iter().map(|r| r[2]));
-}
-
-/// How characters join, where it does not follow from their other properties, and which are
-/// letters, by which a line of digits is told from one of words.
-pub fn characters(out: &mut Out, styles: &[Style]) {
-    let unicode = Unicode::new();
-    if styles.iter().any(|s| s.joins()) {
-        runs(out, |c| {
-            let joining = crate::vm::joining(c);
-            (joining != unicode.joining(unicode.props(c))).then_some(joining)
-        });
-    } else {
-        out.num(0);
-    }
-    if styles.iter().any(|s| *s != Style::Plain) {
-        runs(out, |c| c.general_category().is_letter().then_some(0));
-    } else {
-        out.num(0);
     }
 }

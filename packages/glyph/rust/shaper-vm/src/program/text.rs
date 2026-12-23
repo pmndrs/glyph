@@ -175,7 +175,7 @@ fn is_number(program: &Program, run: &Run) -> bool {
     let is_indicator = |c: &u32| (0x1F1E6..=0x1F1FF).contains(c);
     let is_digit = |g: &Glyph| g.props & DIGIT != 0;
     (run.glyphs.iter().any(is_digit) || run.lane.iter().any(is_indicator))
-        && !run.lane.iter().any(|c| program.letters.find(*c).is_some())
+        && !run.lane.iter().any(|c| program.unicode.is_letter(*c))
 }
 
 /// Runs a style's joining table over the letters, which gives each the feature of its form.
