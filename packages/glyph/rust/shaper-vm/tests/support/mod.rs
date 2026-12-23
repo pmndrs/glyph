@@ -437,6 +437,10 @@ impl Inventory {
             }
         }
         features.extend([*b"kern", *b"liga", *b"calt", *b"ccmp", *b"mark"]);
+        let kerns = |tag: &[u8; 4]| font.table_data(Tag::new(tag)).is_some();
+        if kerns(b"kern") || kerns(b"kerx") {
+            features.insert(*b"vkrn");
+        }
         Self {
             scripts: scripts.into_iter().collect(),
             common,

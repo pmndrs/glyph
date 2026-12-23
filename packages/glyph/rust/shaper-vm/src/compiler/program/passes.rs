@@ -144,7 +144,10 @@ impl Passes {
                     ops.all([SINGLE as u32, marks]);
                     self.map(map, ops);
                 }
-                Rewrite::Machine(..) => ops.all([MACHINE as u32, marks, MARKS_ALL]),
+                Rewrite::Machine(machine, _) => {
+                    let says = MARKS_ALL | bits(&[(machine.can_idle, IDLES)]);
+                    ops.all([MACHINE as u32, marks, says]);
+                }
             }
             all.rewriting.push(Pass {
                 op: first + all.rewriting.len() as u32,
@@ -162,13 +165,16 @@ impl Passes {
         }
         for pass in self.placing() {
             let (starts, gone) = start(low, &pass.starts);
-            let says = MARKS_ALL | bits(&[(pass.crosses, CROSSES)]);
+            let says = MARKS_ALL | bits(&[(pass.crosses, CROSSES), (pass.is_unasked, UNASKED)]);
             match &pass.kerning {
                 aat::Kerning::Pairs(pairs) => {
                     ops.all([KERN as u32, marks, says]);
                     kerning.lower(&[(self.pairs(pairs)?, false)], ops);
                 }
-                aat::Kerning::Machine(_) => ops.all([MACHINE as u32, marks, says]),
+                aat::Kerning::Machine(machine) => {
+                    let says = says | bits(&[(machine.can_idle, IDLES)]);
+                    ops.all([MACHINE as u32, marks, says]);
+                }
             }
             all.placing.push(Pass {
                 op: first + (all.rewriting.len() + all.placing.len()) as u32,
@@ -259,7 +265,7 @@ impl Passes {
             cells.push(edges.add(if edge.halts {
                 [0; 3]
             } else {
-                let flags = bits(&[(edge.stays, STAY), (edge.cuts, CUTS)]);
+                let flags = bits(&[(edge.stays, STAY), (edge.cuts, CUTS), (edge.acts, ACTS)]);
                 let list = lists.add(&edge.actions);
                 [edge.next as u32 + 1, flags, list as u32]
             }) as u32);
@@ -342,6 +348,7 @@ impl Passes {
                 list.iter()
                     .for_each(|distance| out.signed(*distance as i32));
             }
+            Action::Spend(cost) => out.all([SPEND, *cost]),
             Action::Hang(Hang::By(x, y)) => {
                 out.num(HANG);
                 out.signed(*x);
@@ -412,6 +419,7 @@ pub fn legacy(
                 next: *next as usize,
                 halts: is(KERN_ENTRY_INVALID),
                 stays: is(KERN_ENTRY_STAY),
+                acts: false,
                 cuts: !is(KERN_ENTRY_SAFE) && cell % classes as usize != aat::END,
                 actions,
             })

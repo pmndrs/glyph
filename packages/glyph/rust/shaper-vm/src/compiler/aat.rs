@@ -71,6 +71,8 @@ pub enum Action {
     Note,
     /// Moves the glyphs at the places in the ring, going back from the last and around.
     Retrace(Vec<i16>),
+    /// Costs so much of the allowance where a glyph is marked, and does nothing.
+    Spend(u32),
     /// Attaches the glyph to the marked one, moved by so much, or with a point of each in the same
     /// place, or as it is.
     Hang(Hang),
@@ -101,6 +103,8 @@ pub struct Edge {
     pub stays: bool,
     /// The text cannot be broken before the glyph.
     pub cuts: bool,
+    /// The reference takes it for one that does something.
+    pub acts: bool,
     pub actions: Vec<Action>,
 }
 
@@ -125,6 +129,8 @@ pub struct Machine {
     pub sums: Vec<u16>,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
+    /// The reference leaves it out for text without a glyph it does anything at.
+    pub can_idle: bool,
 }
 
 impl Machine {
@@ -191,6 +197,8 @@ pub struct Placement {
     pub horizontal: bool,
     /// Moves glyphs across the line.
     pub crosses: bool,
+    /// Runs without the kerning feature.
+    pub is_unasked: bool,
     /// Whether it runs from the end of the text in left-to-right and in right-to-left text.
     pub backward: [bool; 2],
     pub kerning: Kerning,
@@ -402,6 +410,7 @@ where
     for (class, column) in class_of.values_mut().zip(&columns[2..]) {
         *class = *column as u16;
     }
+    let can_idle = can_idle::<T, L>(table);
     let mut numbered: HashMap<u16, usize> = HashMap::from([(0, 0)]);
     let mut states = vec![0u16];
     let mut cells: Vec<Vec<Edge>> = Vec::new();
@@ -450,13 +459,40 @@ where
                 halts: false,
                 stays: stays && goes_on,
                 cuts: !is_safe && !at_end,
+                acts: can_idle && L::acts(&found),
                 actions,
             });
         }
         cells.push(row);
     }
     let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
-    Ok(merge(class_of, &starts, cells))
+    Ok(Machine {
+        can_idle,
+        ..merge(class_of, &starts, cells)
+    })
+}
+
+/// Whether the glyphs a machine does something at can be listed: not where it can at the end of the
+/// text or at glyphs without a class, nor for tables of very many classes.
+fn can_idle<T, L: Lower<T>>(table: &ExtendedStateTable<T>) -> bool
+where
+    T: FixedSize + bytemuck::AnyBitPattern,
+{
+    let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
+    while let Some(state) = to_do.pop() {
+        for class in 0..table.n_classes as u16 {
+            let Ok(entry) = table.entry(state, class) else {
+                return false;
+            };
+            if class <= OUTSIDE && L::acts(&entry) {
+                return false;
+            }
+            if seen.insert(entry.new_state) {
+                to_do.push(entry.new_state);
+            }
+        }
+    }
+    (4..=512).contains(&table.n_classes)
 }
 
 /// Joins states that nothing tells apart, then columns.
@@ -737,9 +773,8 @@ impl Lower<BigEndian<u16>> for Stack<'_> {
             if list.len() > LONGEST_LIST {
                 return refuse("an endless list of kerning distances");
             }
-            if !list.is_empty() {
-                actions.push(Action::Retrace(list));
-            }
+            // Even one without a distance takes some of the allowance.
+            actions.push(Action::Retrace(list));
         }
         Ok(actions)
     }
@@ -779,8 +814,13 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
                         .collect::<Option<Vec<_>>>()
                         .map(|n| Hang::By(n[0] - n[2], n[1] - n[3]))
                 }
-                // Points of the outlines, which the reference does not look up.
-                ControlPoints(_) => None,
+                // Points of the outlines, which the reference pays for but does not find.
+                ControlPoints(list) => {
+                    if list.get(index * 2 + 1).is_some() {
+                        actions.push(Action::Spend(2 * 256));
+                    }
+                    None
+                }
                 AnchorPoints(_) => Some(Hang::By(0, 0)),
             };
             match (hang, &self.table.actions) {
@@ -1003,6 +1043,7 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
         let tuples = subtable.tuple_count();
         let data = whole.split_off(12).unwrap_or_default();
         let kind = kerx::SubtableKind::read_with_args(data, &(subtable.coverage(), tuples));
+        let is_unasked = matches!(kind, Ok(kerx::SubtableKind::Format4(_)));
         let mut kerning = match &kind {
             // An unreadable subtable lists no glyphs, so it is never reached.
             Err(_) => continue,
@@ -1021,6 +1062,7 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
         all.push(Placement {
             horizontal: subtable.is_horizontal(),
             crosses: subtable.is_cross_stream(),
+            is_unasked,
             backward: [false, true].map(|backward| subtable.process_direction() != backward),
             kerning,
             starts,

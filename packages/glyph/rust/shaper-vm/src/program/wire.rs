@@ -63,6 +63,8 @@ pub const UNMIRRORED: u32 = 7;
 /// Whatever a request says: never, and always.
 pub const NEVER: u32 = 8;
 pub const FORCED: u32 = 9;
+/// Only by request, and in lines that run down even when the font has no operations for it.
+pub const DOWN_ON_REQUEST: u32 = 10;
 pub const WHEN: u32 = 15;
 /// Its operations stop at a zero-width joiner.
 pub const MANUAL: u32 = 16;
@@ -122,12 +124,18 @@ pub const HANG_BY: u32 = 13;
 pub const BACK: i32 = -0x8000;
 /// Leaves the rest out once a place is marked.
 pub const NEEDS_NONE: u32 = 14;
+/// Takes so much of the allowance where a place is marked.
+pub const SPEND: u32 = 17;
 
 // The first word of `KERN` and `MACHINE`.
 /// Glyphs move across the line.
 pub const CROSSES: u32 = 1;
 /// Pairs are marked as other rules are, whether or not they are neighbours.
 pub const MARKS_ALL: u32 = 2;
+/// A machine that runs whether or not the feature for it is on.
+pub const UNASKED: u32 = 4;
+/// A machine the reference leaves out where no glyph completes anything it starts.
+pub const IDLES: u32 = 8;
 
 // What a pass says of itself.
 /// It is worth running for a deleted glyph.
@@ -146,9 +154,9 @@ pub const RETRACE: u32 = 16;
 
 /// What the words of each action are: number as `i`t is, `s`igned one, `m`ap, map of `p`oints,
 /// several `g`lyphs after their count, and after a doubled count `t`erms or `d`istances.
-pub const ACTIONS: [&[u8]; 17] = [
+pub const ACTIONS: [&[u8]; 18] = [
     b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"id", b"ss", b"pp", b"", b"",
-    b"d",
+    b"d", b"i",
 ];
 
 pub const AT_MARK: u32 = 1;
@@ -354,6 +362,8 @@ pub const LINKS: u32 = 8;
 pub const WAITS: u32 = 16;
 /// This record could have been changed by one before, or belonged to a syllable before.
 pub const REACHES: u32 = 32;
+/// The reference counts this among what an `IDLES` machine does.
+pub const ACTS: u32 = 64;
 
 // Bits of what a style asks for.
 /// Characters with glyphs are split all the same: those without marks, and those with.

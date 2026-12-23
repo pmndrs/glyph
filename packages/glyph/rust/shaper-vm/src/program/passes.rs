@@ -228,13 +228,14 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
         }
         let op = &program.ops[pass.op];
         if op.kind == MACHINE {
+            let transducer = &program.transducers[op.starts];
             let moves = automaton::Moves {
                 horizontal,
                 crosses: false,
                 is_turned: pass.turned[run.backward as usize],
                 mask: 0,
+                is_idle: transducer.is_idle(program.code[op.at], &run.glyphs),
             };
-            let transducer = &program.transducers[op.starts];
             let gate = (!is_even).then_some(gate);
             automaton::act(program, transducer, run, moves, gate);
         } else {

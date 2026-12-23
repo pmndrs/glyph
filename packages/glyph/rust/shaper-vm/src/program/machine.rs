@@ -343,9 +343,6 @@ impl<'a> Machine<'a> {
                 seen |= self.run.lane[number];
             }
         }
-        if self.run.allowance < 0 && seen != 0 {
-            self.run.work = 0;
-        }
         if round.positions && self.run.has_gone {
             // Deleted glyphs can start operations too, but not as the glyphs they were.
             seen = 0;
@@ -415,6 +412,10 @@ impl<'a> Machine<'a> {
     /// it changed some.
     fn step(&mut self, step: &Step, positions: bool) -> u32 {
         let op = self.program.ops[step.op as usize];
+        if !matches!(op.kind, KERN | MACHINE) {
+            // Every lookup costs the reference something, however little.
+            self.run.charge(self.run.glyphs.len() / 16);
+        }
         (self.mask, self.is_random) = (step.mask, step.is_random);
         self.per_syllable = step.per_syllable && !self.run.side.is_empty();
         self.within = 0;
@@ -484,29 +485,35 @@ impl<'a> Machine<'a> {
     fn kerns(&mut self, op: &Op, is_turned: bool) {
         let program = self.program;
         let crosses = program.code[op.at] & CROSSES != 0;
-        if crosses && !core::mem::replace(&mut self.run.crossed, true) {
+        let transducer = (op.kind == MACHINE).then(|| &program.transducers[op.starts]);
+        let glyphs = &self.run.glyphs;
+        let is_idle = transducer.is_some_and(|it| it.is_idle(program.code[op.at], glyphs));
+        if crosses {
             self.run.beyond_pairs(0, self.run.glyphs.len());
+        }
+        if crosses && !is_idle && !core::mem::replace(&mut self.run.crossed, true) {
             // Every glyph hangs on the one before it in the line.
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
         }
-        if op.kind == KERN && self.mask == 0 {
+        let needs_mask = op.kind == KERN || program.code[op.at] & (CROSSES | UNASKED) == 0;
+        if needs_mask && self.mask == 0 {
             return;
         }
         if is_turned {
             self.run.reverse();
         }
-        if op.kind == KERN {
-            self.kern(op, crosses);
-        } else {
+        if let Some(transducer) = transducer {
             let moves = automaton::Moves {
                 horizontal: self.horizontal,
                 crosses,
                 is_turned,
                 mask: self.mask,
+                is_idle,
             };
-            let transducer = &program.transducers[op.starts];
             automaton::act(program, transducer, self.run, moves, None);
+        } else {
+            self.kern(op, crosses);
         }
         if is_turned {
             self.run.reverse();
@@ -720,7 +727,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The same backwards from the gap, or the start of what had to be looked at.
+    /// Whether pairs are made over a glyph.
+    fn is_passed(&self, at: usize) -> bool {
+        self.run.glyphs.get(at).is_some_and(|glyph| {
+            self.program.has(self.skip, glyph.class()) || Self::is_optional(glyph, self.in_input)
+        })
+    }
+
+    /// Like `next`, backwards from the gap, or the start of what had to be looked at.
     fn previous(
         &self,
         mut at: usize,
@@ -1520,7 +1534,13 @@ impl<'a> Machine<'a> {
                 at += 1;
                 continue;
             }
-            let second = match self.next(at, self.in_input, self.mask, None) {
+            let next = self.next(at, self.in_input, self.mask, None);
+            if self.is_passed(at + 1) {
+                // Long runs of these cost the reference something.
+                let end = next.unwrap_or_else(|end| end - !self.is_passed(end - 1) as usize);
+                self.run.charge((end - at - 1) / 32);
+            }
+            let second = match next {
                 Ok(second) => second,
                 Err(end) => {
                     if marks_all {
@@ -1562,9 +1582,8 @@ impl<'a> Machine<'a> {
             position.x_advance += advance;
             position.x_offset += offset;
         } else {
-            // The pen goes down there, so a glyph further on is a lower one.
-            position.y_advance -= advance;
-            position.y_offset -= offset;
+            position.y_advance += advance;
+            position.y_offset += offset;
         }
     }
 }
