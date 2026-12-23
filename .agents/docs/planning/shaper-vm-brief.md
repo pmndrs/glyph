@@ -82,6 +82,12 @@ Sizes are Brotli unless noted.
 - **HarfRust state no flag reports:** its 4-bit syllable serial makes some dotted circles depend on earlier text, and
   another whole-buffer state also breaks some syllabic splices. A window can then differ from a whole-run shape in
   HarfRust itself. Keep exactness for whole runs, and record these cases separately.
+- **HarfRust reads past the end of a run in one place.** To decide whether a legacy `kern` subtable matters it searches
+  its whole glyph array, with what ligatures and deletions left behind. That only adds unsafe-to-concat flags, in about
+  3 of a million cases. `tests/program.rs` counts them apart and fails if they become common.
+- **AAT is ignored, not refused, by today's shaper and the port.** 116 of 411 local fonts have `morx`, `mort`, `kerx` or
+  `trak`. `program::compile` refuses them; the differential calls `lower` directly, since its oracle is built without
+  AAT.
 - **Earlier research:** [shaping compilation research](shaping-compilation-research.md) (semantic operations against
   low-level ones) and [shaping experiments](experiments-shaping-2026-11-22.md). They predate this brief; where they
   disagree, this brief wins.
@@ -114,3 +120,46 @@ If a target is impossible, show which bytes or cycles are irreducible.
    fallback.
 
 The existing differential harness and font corpus judge every step and are not weakened.
+
+## How a core is judged
+
+Run from `packages/glyph/rust/shaper-vm` through `mise exec --`. Both cores go through the same generator, judge and
+timing loop; a core joins by producing `support::Shaped` in the tests and by one arm (`open`, `run`, `checksum`) in
+`bench/src/lib.rs`.
+
+**Accuracy.** Glyph IDs, clusters, advances, offsets and all three flags against the vendored HarfRust, over generated
+texts, feature ranges, contexts, cluster levels and buffer flags. A font or script a core refuses is listed, not
+counted as passing.
+
+```bash
+GLYPH_VM_CASES=1500000 GLYPH_VM_SEED=1 cargo test --release --features oracle --test program inter -- --nocapture
+GLYPH_VM_CASES=1500000 GLYPH_VM_SEED=1 cargo test --release --features oracle --test program amiri -- --nocapture
+GLYPH_VM_FONTS=<paths joined by :> GLYPH_VM_CASES=40000 cargo test --release --features oracle --test program other_fonts -- --nocapture
+cargo test --release --features oracle --test splice --test allocation -- --nocapture
+```
+
+The shipped-shaper differential for the port is `--test differential`, with the same variables. `other_fonts` was last
+run over the 411 macOS and repository fonts found by:
+
+```bash
+find /System/Library/Fonts ../../../../benches/fixtures/fonts ../../../../vendor/harfrust-parity/fonts \( -name '*.ttf' -o -name '*.ttc' -o -name '*.otf' \)
+```
+
+plus the local adversarial fonts, which are never committed.
+
+**Size.** Builds each core alone with the shipped shaper's flags and prints raw, gzip and Brotli bytes. Character data
+is `src/program/unicode.bin`.
+
+```bash
+node bench/build.mjs program harfrust vm
+```
+
+**Speed.** `compile-font` writes the port's font and then the program; compress the last with Brotli for the font size.
+The loop interleaves the arms, times CPU of its own thread, and stops if their outputs differ. The 8, 16 and 32 unit
+windows against 512 give the cost of a call.
+
+```bash
+cargo run --release --features compiler --example compile-font ../../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf /tmp/inter.bin /tmp/inter.program
+cargo run --release --features compiler --example compile-font ../../../../benches/fixtures/fonts/amiri-1.002/Amiri-Regular.ttf /tmp/amiri.bin /tmp/amiri.program
+WINDOWS=8,16,32,512 ROUNDS=40 ARMS=harfrust,vm,program node bench/time.mjs /tmp/inter.bin /tmp/amiri.bin /tmp/inter.program /tmp/amiri.program
+```
