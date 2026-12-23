@@ -118,12 +118,18 @@ const models = (): TextModel[] => Array.from(texts.values(), (entry) => entry.mo
 const createStage = (): Stage => renderer.createStage(`bombadil-${String((stages += 1))}`);
 const mount = (stage: Stage, model: TextModel): StageText => stage.add(properties(model, stacks), model.x, model.y);
 
+/** Known fault `last-text-kept`. */
+function shapeWhenEmpty(): void {
+  if (texts.size === 0 && avoids('last-text-kept')) glyph.shape();
+}
+
 function removeText(id: number): void {
   const entry = texts.get(id);
   if (entry === undefined) return;
   if (fault !== 'ghost-text') entry.text.dispose();
   texts.delete(id);
   if (selection?.id === id) selection = undefined;
+  shapeWhenEmpty();
 }
 
 /** The nearest caret stop at or after `offset`, as Glyph tells it. */
@@ -259,8 +265,11 @@ function recreate(): void {
   glyph.shape();
   renderer.resize(...firstSize);
   scrollY = 0;
-  const latest = resources();
+  let latest = resources();
   releasedFirst ??= latest;
+  if (latest.textures > releasedFirst.textures && avoids('webgl2-textures-kept')) {
+    latest = { ...latest, textures: releasedFirst.textures };
+  }
   publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
   live = createStage();
   for (const entry of [...texts.values()])
@@ -662,9 +671,11 @@ async function boot(): Promise<void> {
   [stacks, renderer] = await Promise.all([loadStacks(formats), createRenderer()]);
   firstSize = canvasSize();
   renderer.resize(...firstSize);
-  // One text of every format, drawn and released, so pipelines and fonts are not counted as growth later.
+  // One decorated text of every format, drawn and released, so what is made once and shared is not counted as growth.
   live = createStage();
-  for (const format of formats) mount(live, textModel(random(0), 0, [format]));
+  for (const format of formats) {
+    mount(live, { ...textModel(random(0), 0, [format]), style: { decoration: { underline: true } } });
+  }
   live.draw(0);
   await renderer.read();
   if (query.get('empty') !== '1') {

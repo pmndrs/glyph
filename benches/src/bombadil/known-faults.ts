@@ -1,7 +1,14 @@
 // Faults of Glyph this suite found that are not fixed yet. While one is listed, the page avoids exactly what triggers
 // it and counts how often it came up, so the run can reach the next fault. Every run prints both. `--strict`, which a
 // release needs, runs with none. Delete an entry when its test in `bombadil/faults` passes.
-import type { RendererName } from './contract';
+import type { Backend, RendererName } from './contract';
+
+interface Known {
+  readonly renderers: readonly RendererName[];
+  readonly backend?: Backend;
+  readonly loop?: 'render';
+  readonly avoids: string;
+}
 
 const EVERY = ['three', 'typegpu', 'pixi3d'] as const;
 
@@ -18,14 +25,27 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a move passed over the caret stop beside a character no font draws, such as a joiner or a direction mark',
   },
+  'last-text-kept': {
+    renderers: ['three'],
+    loop: 'render',
+    avoids: '`glyph.shape()` was called after the last text was removed, in the loop that otherwise never calls it',
+  },
+  'webgl2-textures-kept': {
+    renderers: ['three'],
+    backend: 'webgl2',
+    avoids: 'a disposed handle left textures behind',
+  },
   'viewport-upload': {
     renderers: ['typegpu'],
     avoids: 'an idle frame uploaded only the 8 bytes of the viewport',
   },
-} as const satisfies Record<string, { readonly renderers: readonly RendererName[]; readonly avoids: string }>;
+} as const satisfies Record<string, Known>;
 export type KnownFault = keyof typeof KNOWN_FAULTS;
 
-export const knownFaultsOf = (renderer: RendererName): KnownFault[] =>
-  (Object.keys(KNOWN_FAULTS) as KnownFault[]).filter((name) =>
-    (KNOWN_FAULTS[name].renderers as readonly RendererName[]).includes(renderer),
-  );
+export const knownFaultsOf = (renderer: RendererName, backend: Backend, loop: 'shape' | 'render'): KnownFault[] =>
+  (Object.keys(KNOWN_FAULTS) as KnownFault[]).filter((name) => {
+    const fault: Known = KNOWN_FAULTS[name];
+    return (
+      fault.renderers.includes(renderer) && (fault.backend ?? backend) === backend && (fault.loop ?? loop) === loop
+    );
+  });
