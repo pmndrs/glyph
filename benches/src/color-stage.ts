@@ -20,6 +20,7 @@ export class Stage {
   }
 
   look(width: number, height: number): void {
+    if (!this.camera.isOrthographicCamera) return;
     Object.assign(this.camera, { left: 0, right: width, top: 0, bottom: -height, near: -10, far: 10 });
     this.camera.updateProjectionMatrix();
   }

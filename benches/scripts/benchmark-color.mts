@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion, --font=<path of a flat color font, for code>, --screenshot=<path prefix>.", "writes": "A PNG per backend, only with --screenshot." } */
+/* @workflow { "name": "benchmark:color-cost", "summary": "Time color glyphs of 8 and 30 layers drawn in one fragment shader beside the same quads showing a cached texture, with shader compile time, and compare the picture with Canvas 2D.", "requirements": "Built Glyph and project Chromium with WebGPU and WebGL2. Optional --samples=<n> (default 15), --backend=webgpu|webgl, --only=pictures, --page=rules|text|code|layers|tables|first|motion, --font=<path of a flat color font, for code>, --screenshot=<path prefix>, --all to print the cases that pass too.", "writes": "A PNG per backend, only with --screenshot." } */
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
@@ -17,6 +17,7 @@ const server = await createServer({
       'color-layers.html',
       'color-tables.html',
       'color-first.html',
+      'color-motion.html',
     ],
   },
   server: { host: '127.0.0.1', port: 0 },
@@ -60,7 +61,8 @@ try {
       const failed = Object.values(report).filter((cells) => (cells as { passes?: boolean }).passes === false).length;
       if (option('page') !== undefined) console.log(backend, `${failed} of ${Object.keys(report).length} cases differ`);
       for (const [name, cells] of Object.entries(report))
-        if ((cells as { passes?: boolean }).passes !== true) console.log(backend, name, JSON.stringify(cells, round));
+        if (process.argv.includes('--all') || (cells as { passes?: boolean }).passes !== true)
+          console.log(backend, name, JSON.stringify(cells, round));
       const prefix = option('screenshot');
       if (prefix !== undefined) await page.locator('#pictures').screenshot({ path: `${prefix}-${backend}.png` });
       await page.close();
