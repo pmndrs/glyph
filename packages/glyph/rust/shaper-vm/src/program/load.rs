@@ -351,8 +351,8 @@ pub struct Program {
     pub(super) automata: Vec<Automaton>,
     /// What steps look up.
     pub(super) tables: Vec<Vec<(u32, u32)>>,
-    /// Where steps start in the code.
-    pub(super) steps: Vec<usize>,
+    /// The words of each step, and the numbers in them.
+    pub(super) steps: Vec<(Vec<u64>, Vec<i32>)>,
     /// Selector, character, glyph.
     sequences: Vec<[u32; 3]>,
     /// A row of bits over classes for each set.
@@ -1034,9 +1034,12 @@ impl Program {
         Some(())
     }
 
-    /// Reads the instructions of a step and checks them. A register is told by how many others were
-    /// named since it was, and a place to go by how many instructions on it is. Features are then
-    /// named by their places in the font.
+    /// Reads the instructions of a step, checks them and puts each in a word: the instruction in the
+    /// lowest byte, then a byte for each operand. Features and places to go have the upper 16 bits.
+    /// A value is a place among the registers and, after them, the step's numbers.
+    ///
+    /// A register is told by how many others were named since it was, and a place to go by how many
+    /// instructions on it is. Features are then named by their places in the font.
     fn link(&mut self, r: &mut Reader) -> Option<()> {
         let mut recent: [u32; REGISTERS] = core::array::from_fn(|i| i as u32);
         let mut register = |since: u32| {
@@ -1050,55 +1053,65 @@ impl Program {
             let slot = self.features.binary_search(&name);
             slot.map_or(0, |slot| slot as u32 + 1)
         };
+        let mut numbers: Vec<i32> = Vec::new();
+        let mut number = |n: i32| {
+            let at = numbers.iter().position(|old| *old == n);
+            let at = at.unwrap_or_else(|| {
+                numbers.push(n);
+                numbers.len() - 1
+            });
+            (REGISTERS + at) as u32
+        };
         let (mut code, mut starts, mut jumps) = (Vec::new(), Vec::new(), Vec::new());
         let mut last = LOAD;
         for _ in 0..r.count() {
-            starts.push(code.len() as u32);
+            starts.push(code.len());
             last = r.num();
-            code.push(last);
+            let (at, mut word, mut shift) = (code.len(), last as u64, 8);
+            code.push(0);
             for kind in *SHAPES.get(last as usize)? {
-                let word = r.num();
-                let most = match kind {
-                    b'f' => FIELDS,
-                    b't' => TESTS,
-                    b'a' => self.automata.len() as u32,
-                    b'l' => self.tables.len() as u32,
-                    b'o' if !(ADD..=WITHOUT).contains(&word) => 0,
-                    _ => u32::MAX,
-                };
-                if word >= most {
-                    return None;
-                }
-                code.push(match kind {
-                    b'r' => register(word)?,
-                    b'v' if word & 1 == 0 => register(word >> 1)? << 1,
-                    b'n' => slot(word),
+                let given = r.num();
+                let signed = (given >> 1) as i32 ^ -((given & 1) as i32);
+                let operand = match kind {
+                    b'r' => register(given)?,
+                    b'v' if given & 1 == 0 => register(given >> 1)?,
+                    b'v' => number((given >> 2) as i32 ^ -((given >> 1 & 1) as i32)),
+                    b'i' => number(given as i32),
+                    b'n' => slot(given),
                     b'g' => {
-                        jumps.push(code.len());
-                        let on = (word >> 1) as i32 ^ -((word & 1) as i32);
-                        (starts.len() as i32).wrapping_add(on) as u32
+                        jumps.push(at);
+                        (starts.len() as i32).wrapping_add(signed) as u32
                     }
-                    _ => word,
-                });
+                    b'f' if given >= FIELDS => return None,
+                    b't' if given >= TESTS => return None,
+                    b'a' if given as usize >= self.automata.len() => return None,
+                    b'l' if given as usize >= self.tables.len() => return None,
+                    b'o' if !(ADD..=WITHOUT).contains(&given) => return None,
+                    _ => given,
+                };
+                if matches!(kind, b'n' | b'g') {
+                    word |= (u16::try_from(operand).ok()? as u64) << 48;
+                } else {
+                    word |= (u8::try_from(operand).ok()? as u64) << shift;
+                    shift += 8;
+                }
                 if *kind == b's' {
-                    for _ in 0..word {
-                        if r.short {
-                            return None;
-                        }
-                        code.push(slot(r.num()));
+                    for _ in 0..given {
+                        code.push(slot(r.num()) as u64);
                     }
                 }
             }
+            code[at] = word;
         }
         // Nothing goes on after these.
-        if !matches!(last, END | JUMP) {
+        if r.short || !matches!(last, END | JUMP) {
             return None;
         }
         for at in jumps {
-            code[at] = *starts.get(code[at] as usize)?;
+            let to = *starts.get((code[at] >> 48) as usize)?;
+            code[at] = code[at] << 16 >> 16 | (u16::try_from(to).ok()? as u64) << 48;
         }
-        self.steps.push(self.code.len());
-        self.code.append(&mut code);
+        self.steps.push((code, numbers));
         Some(())
     }
 

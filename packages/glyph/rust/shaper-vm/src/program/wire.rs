@@ -351,16 +351,17 @@ pub const FIND_OTHER: u32 = 3;
 pub const FIND_BITS: u32 = 4;
 pub const TESTS: u32 = 5;
 
-// Fields of a record.
-pub const CHARACTER: u32 = 0;
+// Fields of a record, the first ones the bytes of its side in order.
+pub const SYLLABLE: u32 = 0;
 pub const CATEGORY: u32 = 1;
 pub const POSITION_IN: u32 = 2;
-pub const SYLLABLE: u32 = 3;
-pub const ORIGIN: u32 = 4;
+/// A number steps use as they like.
+pub const ORIGIN: u32 = 3;
 /// The category of what is not a ligature, else less than zero.
-pub const STILL: u32 = 5;
+pub const STILL: u32 = 4;
 /// What the automaton called its syllable.
-pub const SYLLABLE_TYPE: u32 = 6;
+pub const SYLLABLE_TYPE: u32 = 5;
+pub const CHARACTER: u32 = 6;
 pub const FEATURES: u32 = 7;
 pub const PROPS: u32 = 8;
 pub const GLYPH: u32 = 9;

@@ -90,7 +90,7 @@ pub struct Library {
 }
 
 const FIELD_NAMES: [&str; FIELDS as usize] = [
-    "char", "category", "position", "syllable", "origin", "still", "type", "mask", "props",
+    "syllable", "category", "position", "origin", "still", "type", "char", "mask", "props",
     "glyph", "part", "order", "width", "advance", "offset",
 ];
 
