@@ -11,8 +11,8 @@ const CYCLES = 20;
 
 for (const [name, file, format] of [
   ['Bitmap', 'inter-bitmap-16.font.glb', bitmap({ strikes: [16] })],
-  ['MSDF', 'inter-mtsdf.font.glb', msdf],
-  ['Slug', 'inter-slug.font.glb', slug],
+  ['MSDF', 'inter-mtsdf.font.glb.gz', msdf],
+  ['Slug', 'inter-slug.font.glb.gz', slug],
 ]) {
   test(`${name}: a disposed root keeps no storage texture on WebGL2`, async () => {
     const font = await face(file, format);

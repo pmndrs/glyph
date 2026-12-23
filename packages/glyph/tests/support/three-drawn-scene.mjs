@@ -1,5 +1,6 @@
 // Fonts, a Three scene without a GPU, and the glyphs a frame would draw.
 import { readFile } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
 
 import { glyph } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
@@ -8,7 +9,7 @@ import * as THREE from 'three/webgpu';
 export async function face(file, format) {
   const bytes = await readFile(new URL(`../../../../benches/fixtures/rendering/${file}`, import.meta.url));
   await glyph.init();
-  const loaded = glyph.fontFace(new Blob([bytes]), { format });
+  const loaded = glyph.fontFace(new Blob([file.endsWith('.gz') ? gunzipSync(bytes) : bytes]), { format });
   await loaded.load();
   return loaded;
 }

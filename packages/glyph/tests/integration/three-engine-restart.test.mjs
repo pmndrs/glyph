@@ -29,7 +29,7 @@ for (const [inserted, what] of [
       await face('inter-bitmap-16.font.glb', bitmap(strikes)),
       await face('noto-sans-cjk-showcase-bitmap-16.font.glb', bitmap(strikes)),
     );
-    const outlines = await face('inter-slug.font.glb', slug);
+    const outlines = await face('inter-slug.font.glb.gz', slug);
     const scene = createScene();
     const edited = scene.add({ font: stack, text: 'text' });
     scene.add({ font: outlines, text: 'other' });
@@ -45,7 +45,7 @@ for (const [inserted, what] of [
 
 test('every text is drawn again when the engine crashes after another format was drawn first', async () => {
   const letters = await face('inter-bitmap-16.font.glb', bitmap({ strikes: [16] }));
-  const outlines = await face('inter-slug.font.glb', slug);
+  const outlines = await face('inter-slug.font.glb.gz', slug);
   const scene = createScene();
   const first = scene.add({ font: letters, text: 'first' });
   scene.render();
