@@ -243,7 +243,12 @@ test('selects the bench files that load something the two packages differ in', a
 });
 
 test('runs affected files within the pull-request budget and names what it defers or skips', () => {
-  const benchFiles = ['package/adapters.bench.ts', 'package/common.bench.ts', 'package/edit-sized.bench.ts'];
+  const benchFiles = [
+    'package/adapters.bench.ts',
+    'package/common.bench.ts',
+    'package/edit-sized.bench.ts',
+    'package/lifecycle.bench.ts',
+  ];
   const plan = (files: string[]) =>
     planPackageLabs({
       suite: undefined,
@@ -265,7 +270,7 @@ test('runs affected files within the pull-request budget and names what it defer
   ]);
   assert.match(narrow.report, /\| package\/edit-sized\.bench\.ts \| skipped \|/u);
 
-  const broad = plan(['package/common.bench.ts', 'package/edit-sized.bench.ts']);
+  const broad = plan(['package/edit-sized.bench.ts', 'package/lifecycle.bench.ts']);
   assert.deepEqual(broad.shards, [{ name: 'smoke', suite: 'smoke', files: '' }]);
   assert.match(broad.report, /\| package\/edit-sized\.bench\.ts \| deferred \| `packages\/glyph\/src\/x\.ts` \|/u);
 });

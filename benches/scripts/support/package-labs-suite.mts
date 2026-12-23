@@ -111,13 +111,22 @@ export function previousStableRelease(published: readonly string[], version: str
   return previous;
 }
 
+/** Blocks per side. A release keeps more: one noisy block leaves a real slowdown inconclusive, which the gate passes. */
+export function packageLabsBlocks(release: boolean): number {
+  return release ? 8 : 4;
+}
+
+/** Blocks per side behind `benchMinutes`; minutes scale with the count. */
+const measuredBlocks = 8;
+
 /**
- * Minutes to measure one artifact over each bench file. A comparison costs twice this. They balance shards and apply
+ * Minutes to measure one artifact over each bench file at `measuredBlocks`. A comparison costs twice this. They balance shards and apply
  * the pull-request budget.
  *
  * STALE: taken from the main run of 21a3b0210 on ubuntu-24.04 with Labs 0.9.0. Labs has since changed how it warms up
  * and batches, so re-measure every entry from the first CI run. `adapters.bench.ts` was never measured, and the 24.2
- * measured for what are now `batching`, `edit-sized` and `multi-owner` is divided by their case counts.
+ * measured for what are now `batching`, `edit-sized` and `multi-owner` is divided by their case counts. The `blockTime`
+ * and `heap` settings have changed since too.
  */
 const benchMinutes: Readonly<Record<string, number>> = {
   'package/adapter-publication.bench.ts': 1.1,
@@ -196,7 +205,8 @@ export function planPackageLabs(input: PackageLabsPlanInput): PackageLabsPlan {
   const affected = input.affected;
   if (affected === undefined) throw new Error('A pull request without a benchmark label needs its affected benchmarks');
   const selected = benchFiles.filter((file) => affected.has(file));
-  const cost = 2 * selected.reduce((total, file) => total + minutesOf(file), 0);
+  const blocks = packageLabsBlocks(input.release === true);
+  const cost = (2 * selected.reduce((total, file) => total + minutesOf(file), 0) * blocks) / measuredBlocks;
   const withinBudget = cost <= PULL_REQUEST_BUDGET_MINUTES;
   const files = selected.filter((file) => file !== adaptersBenchFile);
   const smoke: PackageLabsShard = { name: 'smoke', suite: 'smoke', files: '' };

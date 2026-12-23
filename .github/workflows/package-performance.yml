@@ -13,6 +13,10 @@ on:
         description: Published package spec to compare with
         required: true
         type: string
+      blocks:
+        description: Labs blocks per side
+        required: true
+        type: string
       advisory:
         description: Whether a failed shard leaves the calling run green
         required: true
@@ -66,11 +70,12 @@ jobs:
         shell: bash
         env:
           BASELINE: ${{ inputs.baseline }}
+          BLOCKS: ${{ inputs.blocks }}
           SUITE: ${{ matrix.shard.suite }}
           FILES: ${{ matrix.shard.files }}
           FAIL_SLOWER_PERCENT: ${{ inputs.fail-slower-percent }}
         run: |
-          arguments=(--baseline "$BASELINE" --candidate .cache/labs-candidate --suite "$SUITE" --output .cache/labs-package)
+          arguments=(--baseline "$BASELINE" --candidate .cache/labs-candidate --suite "$SUITE" --blocks "$BLOCKS" --output .cache/labs-package)
           if [[ -n "$FILES" ]]; then arguments+=(--files "$FILES"); fi
           if [[ -n "$FAIL_SLOWER_PERCENT" ]]; then arguments+=(--fail-slower-percent "$FAIL_SLOWER_PERCENT"); fi
           pnpm scripts run benchmark:labs-package -- "${arguments[@]}"

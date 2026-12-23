@@ -1,5 +1,5 @@
 /**
- * Plans the Package performance jobs from the GitHub event: writes `shards` and `baseline` to `$GITHUB_OUTPUT` and the
+ * Plans the Package performance jobs from the GitHub event: writes `shards`, `baseline` and `blocks` to `$GITHUB_OUTPUT` and the
  * selection report to `$GITHUB_STEP_SUMMARY` and `--report <file>`. An unlabelled pull request also needs the packed
  * candidate in `--candidate <directory>` (default `benches/.cache/labs-candidate`) to compare with the baseline.
  */
@@ -13,6 +13,7 @@ import { affectedBenchmarks, benchmarkSources } from './support/package-labs-aff
 import {
   isReleaseEvent,
   packageLabsBaseline,
+  packageLabsBlocks,
   planPackageLabs,
   previousStableRelease,
   selectPackageLabsSuite,
@@ -53,7 +54,10 @@ const report = `## Package performance selection\n\nCompared with \`${baseline}\
 const reportPath = argument('--report');
 if (reportPath !== undefined) await writeFile(resolve(reportPath), report);
 if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `${report}\n`);
-await appendFile(outputPath, `shards=${JSON.stringify(plan.shards)}\nbaseline=${baseline}\n`);
+await appendFile(
+  outputPath,
+  `shards=${JSON.stringify(plan.shards)}\nbaseline=${baseline}\nblocks=${packageLabsBlocks(release)}\n`,
+);
 process.stdout.write(report);
 
 /** Every job of one run must compare with the same release, and `canary` moves with each push to main. */

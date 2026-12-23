@@ -71,6 +71,7 @@ jobs:
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       baseline: ${{ steps.plan.outputs.baseline }}
+      blocks: ${{ steps.plan.outputs.blocks }}
 
     steps:
       - name: Check out repository
@@ -101,6 +102,7 @@ jobs:
     with:
       shards: ${{ needs.performance-plan.outputs.shards }}
       baseline: ${{ needs.performance-plan.outputs.baseline }}
+      blocks: ${{ needs.performance-plan.outputs.blocks }}
       advisory: false
       # About twice the ±5.4% comparison resolution the main run reported.
       fail-slower-percent: '10'
