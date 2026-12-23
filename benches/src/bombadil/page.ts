@@ -3,7 +3,7 @@
 //
 // ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all|none (default: a sample) &pixels=N (compare every Nth
 // frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &nudge=<pixels> &known=<names from known-faults.ts>
-// &engine=flat (the scene is drawn by the flat engine, which needs a build with it, and the fresh copy by the retained one)
+// &engine=flat (the flat engine draws, which needs a build with it) &fresh=retained (the fresh copies are the retained one's)
 // &log=1 (send the log and the state to the server that serves the page)
 import {
   activityOf,
@@ -60,6 +60,7 @@ const known = new Map(
 );
 if (known.has('conjunct-caret')) stopInConjuncts(() => void avoids('conjunct-caret'));
 if (query.get('engine') === 'flat') limitToFlat();
+const freshIsRetained = query.get('fresh') === 'retained';
 const sendsLog = query.get('log') === '1';
 
 const IDLE_EVERY = 4;
@@ -118,6 +119,7 @@ let state: PageState = {
   finished: 0,
   known: {},
   formats,
+  engines: 1,
   flat: null,
   ops: 0,
   texts: 0,
@@ -255,7 +257,15 @@ function apply(op: Op, notes: FrameNotes): void {
       return replaceText(entry, op.start, op.end, op.insert);
     case 'set': {
       const { fontSize = 16 } = entry.model.style;
+      const { format } = entry.model;
       entry.model = { ...entry.model, ...op.patch };
+      if (format !== entry.model.format && avoids('flat-format-change')) {
+        // Its new root is the last to be drawn.
+        entry.text.dispose();
+        texts.delete(op.id);
+        texts.set(op.id, { model: entry.model, text: mount(live, entry.model) });
+        return;
+      }
       const drawn =
         fault === 'stale-style' ? { ...entry.model, style: { ...entry.model.style, fontSize } } : entry.model;
       const update = patchedProperties(drawn, op.patch, stacks);
@@ -353,7 +363,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   const drawn = pixelTurn ? await renderer.read() : undefined;
   if (drawn !== undefined) show(drawn);
 
-  drawFlat(false);
+  if (freshIsRetained) drawFlat(false);
   const fresh = createStage();
   plantGlyph(fresh, 0);
   try {
@@ -386,6 +396,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   const errors = observedErrors();
   const entry = selection === undefined ? undefined : texts.get(selection.id);
   publishState({
+    engines: isFlat() && freshIsRetained ? 2 : 1,
     flat: isFlat() ? callEngine('pmndrs_glyph_flat_stand_in_count') : null,
     ops: state.ops + applied.length,
     texts: texts.size,

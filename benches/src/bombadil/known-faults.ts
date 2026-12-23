@@ -7,6 +7,7 @@ interface Known {
   readonly renderers: readonly RendererName[];
   readonly backend?: Backend;
   readonly loop?: 'render';
+  readonly engine?: 'flat';
   readonly avoids: string;
 }
 
@@ -48,6 +49,11 @@ export const KNOWN_FAULTS = {
     renderers: EVERY,
     avoids: 'a tab was drawn as the missing glyph',
   },
+  'flat-format-change': {
+    renderers: ['three'],
+    engine: 'flat',
+    avoids: 'a text was made anew when its raster format changed, after which the flat engine refuses any change',
+  },
   'last-text-kept': {
     renderers: ['three'],
     loop: 'render',
@@ -69,6 +75,7 @@ export const knownFaultsOf = (
   renderer: RendererName,
   backend: Backend,
   loop: 'shape' | 'render',
+  engine: string | undefined,
   only?: readonly string[],
 ): KnownFault[] =>
   (Object.keys(KNOWN_FAULTS) as KnownFault[]).filter((name) => {
@@ -77,6 +84,7 @@ export const knownFaultsOf = (
       (only === undefined || only.includes(name)) &&
       fault.renderers.includes(renderer) &&
       (fault.backend ?? backend) === backend &&
-      (fault.loop ?? loop) === loop
+      (fault.loop ?? loop) === loop &&
+      (fault.engine === undefined || fault.engine === engine)
     );
   });

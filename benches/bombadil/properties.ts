@@ -4,10 +4,10 @@ import type { PageState, Resources } from '../src/bombadil/contract.ts';
 /** Positions may differ from a fresh layout by less than this many pixels. */
 export const POSITION_ROUNDING = 0.001;
 /**
- * The flat engine and the retained one, which draws its fresh frames, measure from different origins, so the shader's
- * sums of an offset and a placement round differently. This is for that comparison only.
+ * The flat engine and the retained one, when that draws the fresh frames, sum a glyph's place from different origins. The
+ * places differ by far less than 1/512 px, which moves a white letter by 15 steps or more. For that comparison only.
  */
-export const ENGINE_ROUNDING = 1;
+export const ENGINE_ROUNDING = 8;
 /**
  * A channel may differ from a fresh frame by this much of 255. The MSDF atlas packs tiles in the order glyphs were first
  * seen, so after edits a glyph is sampled at another place than in a fresh atlas, and the filter of the GPU rounds to
@@ -28,8 +28,8 @@ function growth(first: Resources, latest: Resources): string | null {
 export const RULES = {
   layout: ({ layout }) =>
     layout.structure ?? (layout.delta > POSITION_ROUNDING ? `${layout.where} (${String(layout.delta)})` : null),
-  pixels: ({ pixels, formats, flat }) =>
-    pixels.channel > Math.max(flat === null ? 0 : ENGINE_ROUNDING, ...formats.map((format) => PIXEL_ROUNDING[format]))
+  pixels: ({ pixels, formats, engines }) =>
+    pixels.channel > Math.max(engines === 1 ? 0 : ENGINE_ROUNDING, ...formats.map((format) => PIXEL_ROUNDING[format]))
       ? `${String(pixels.different)} pixels differ, most at ${pixels.where}`
       : null,
   caret: ({ caret }) => caret.problem,

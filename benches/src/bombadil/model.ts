@@ -193,6 +193,44 @@ export function sizes(choose: Random, format: Format): Pick<TextModel, 'text' | 
   };
 }
 
+/** Words of several sizes that run through one or two columns, around boxes, beside a drop cap or after an indent. */
+export function flowing(
+  choose: Random,
+  format: Format,
+): Pick<TextModel, 'text' | 'spans' | 'width' | 'layout' | 'flow'> {
+  const { layout, ...words } = sizes(choose, format);
+  const columns = 1 + choose.below(2);
+  const inline = 60 + choose.below(140);
+  const regions = Array.from({ length: columns }, (_, index) => {
+    const left = index * (inline + 8);
+    const box = (key: string) => {
+      const [x, y] = [left + choose.below(inline / 2), choose.below(160)];
+      const bounds = [x, y, x + 10 + choose.below(inline / 2), y + 20 + choose.below(60)] as const;
+      return {
+        key,
+        shape: { kind: 'rectangle' as const, bounds },
+        wrapSide: choose.pick(['both', 'inline-start', 'inline-end', 'largest'] as const),
+      };
+    };
+    const bounds = [left, 0, left + inline, choose.pick([80, 150, 400])] as const;
+    return {
+      key: `column ${String(index)}`,
+      shape: { kind: 'rectangle' as const, bounds },
+      exclusions: choose.chance(0.8) ? ['a', 'b'].slice(choose.below(2)).map(box) : [],
+    };
+  });
+  return {
+    ...words,
+    width: columns * (inline + 8) - 8,
+    layout: {
+      ...layout,
+      ...(choose.chance(0.2) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
+      ...(choose.chance(0.2) ? { dropCap: { lines: 2 + choose.below(2) } } : {}),
+    },
+    flow: { regions },
+  };
+}
+
 /** Whether a text is one that `column` could have made. */
 export const isColumn = (model: TextModel): boolean =>
   model.style.direction === 'rtl' && model.width !== null && model.width <= 60 && model.text.includes(' ');

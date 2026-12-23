@@ -3,6 +3,7 @@ import type { Format, Op, RefusedInput, TextModel, TextPatch } from './contract'
 import {
   boundaries,
   column,
+  flowing,
   hasSizes,
   hasStrays,
   isColumn,
@@ -74,6 +75,19 @@ function font(choose: Random, model: TextModel, world: World): TextPatch {
   return { format, order, style: withoutEffects(model.style), spans };
 }
 
+const isShortWords = ({ text }: TextModel): boolean => text.length <= LONGEST_TEXT && /\S/u.test(text);
+
+/** Mostly grows or shrinks a word behind its first letter, so that it keeps its span. */
+function editWord(world: World, model: TextModel): Op {
+  if (world.choose.chance(0.3)) return edit('replace')(world, model);
+  const { 0: word, index } = world.choose.pick([...model.text.matchAll(/\S+/gu)]);
+  const stops = boundaries(model.text);
+  const start = stops.find((stop) => stop > index)!;
+  const end = stops.findLast((stop) => stop <= index + word.length)!;
+  const insert = world.choose.pick(['', 'i', 'ord', 'WWW', 'WWWWWW']);
+  return { op: 'replace', id: model.id, start, end: Math.max(start, end), insert };
+}
+
 /** Actions on one text. */
 const ON_TEXT = {
   insert: edit('insert'),
@@ -94,18 +108,15 @@ const ON_TEXT = {
       ? edit('replace')(world, model)
       : { op: 'set', id: model.id, patch: { text: strayText(world.choose), spans: [] } },
   /** Edits a text whose words have their own sizes, mostly so that a word moves to another line, or makes it one. */
-  sizes: (world: World, model: TextModel): Op => {
-    if (!hasSizes(model) || model.text.length > LONGEST_TEXT || !/\S/u.test(model.text))
-      return { op: 'set', id: model.id, patch: sizes(world.choose, model.format) };
-    if (world.choose.chance(0.3)) return edit('replace')(world, model);
-    // A word grows or shrinks behind its first letter, so that it keeps its span.
-    const { 0: word, index } = world.choose.pick([...model.text.matchAll(/\S+/gu)]);
-    const stops = boundaries(model.text);
-    const start = stops.find((stop) => stop > index)!;
-    const end = stops.findLast((stop) => stop <= index + word.length)!;
-    const insert = world.choose.pick(['', 'i', 'ord', 'WWW', 'WWWWWW']);
-    return { op: 'replace', id: model.id, start, end: Math.max(start, end), insert };
-  },
+  sizes: (world: World, model: TextModel): Op =>
+    hasSizes(model) && isShortWords(model)
+      ? editWord(world, model)
+      : { op: 'set', id: model.id, patch: sizes(world.choose, model.format) },
+  /** The same for a text that runs through columns and around boxes, so that its lines differ in width. */
+  flowing: (world: World, model: TextModel): Op =>
+    model.flow !== undefined && isShortWords(model)
+      ? editWord(world, model)
+      : { op: 'set', id: model.id, patch: flowing(world.choose, model.format) },
   /** Edits a right-to-left text of one word per line, or makes it one. */
   column: (world: World, model: TextModel): Op =>
     isColumn(model) && model.text.length <= LONGEST_TEXT
@@ -140,6 +151,7 @@ const PLAIN = [
   'breaks',
   'strays',
   'sizes',
+  'flowing',
   'column',
   'retext',
   'style',
@@ -154,6 +166,7 @@ type Action = (world: World) => readonly Op[];
 const OWN: Partial<Record<string, (model: TextModel) => boolean>> = {
   strays: ({ text }) => hasStrays(text),
   sizes: hasSizes,
+  flowing: ({ flow }) => flow !== undefined,
   column: isColumn,
 };
 const onText =

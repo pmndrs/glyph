@@ -8,6 +8,7 @@ import {
   type ParagraphLayoutSummary,
   type slug,
   type TextEditingQueries,
+  type TextFlow,
   type TextInput,
   type TextSpanFragment,
 } from '@pmndrs/glyph';
@@ -59,6 +60,7 @@ export interface TextProperties {
   readonly style: TextModel['style'];
   readonly layout: TextModel['layout'];
   readonly constraints: { readonly width?: { readonly mode: 'exact'; readonly size: number } };
+  readonly flow?: TextFlow;
 }
 
 export type Stacks = (format: Format, order: FontOrder) => Stack;
@@ -95,6 +97,7 @@ export function properties(model: TextModel, stacks: Stacks): TextProperties {
     text: formatted(model),
     style: model.style,
     layout: flat ? { wrap: model.layout.wrap ?? 'word' } : model.layout,
+    ...(flat || model.flow === undefined ? {} : { flow: model.flow }),
     constraints: constraints(flat ? (model.width ?? 520) : model.width),
   };
 }
@@ -107,6 +110,7 @@ export function patchedProperties(model: TextModel, patch: TextPatch, stacks: St
     ...('text' in patch || 'spans' in patch ? { text: all.text } : {}),
     ...('style' in patch ? { style: all.style } : {}),
     ...('layout' in patch ? { layout: all.layout } : {}),
+    ...('flow' in patch && all.flow !== undefined ? { flow: all.flow } : {}),
     ...('width' in patch ? { constraints: all.constraints } : {}),
   };
 }

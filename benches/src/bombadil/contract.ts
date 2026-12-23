@@ -1,5 +1,5 @@
 // What the Bombadil page tells the specification: plain JSON on `window.glyphBombadil.state`.
-import type { ParagraphLayout, TextStyle } from '@pmndrs/glyph';
+import type { ParagraphLayout, TextFlow, TextStyle } from '@pmndrs/glyph';
 
 export type RendererName = 'three' | 'typegpu' | 'pixi3d';
 export type Backend = 'webgpu' | 'webgl2';
@@ -22,6 +22,8 @@ export interface TextModel {
   readonly style: TextStyle;
   readonly layout: ParagraphLayout;
   readonly width: number | null;
+  /** The regions the text runs through and what it runs around, or absent for a plain column. */
+  readonly flow?: TextFlow;
   readonly x: number;
   readonly y: number;
 }
@@ -77,6 +79,8 @@ export interface PageState {
   readonly formats: readonly Format[];
   /** Publications the flat engine drew instead of the retained one, or null when it was not asked to. */
   readonly flat: number | null;
+  /** 2 when the fresh copies are drawn by another engine than the scene. */
+  readonly engines: 1 | 2;
   readonly ops: number;
   readonly texts: number;
   readonly layout: {
