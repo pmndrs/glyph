@@ -647,6 +647,38 @@ fn marks_go_by_the_missing_glyph_of_a_font_without_characters() {
     }
 }
 
+/// Texts that once came out otherwise than in HarfBuzz.
+#[test]
+fn texts_that_were_wrong() {
+    let devanagari = "noto-sans-devanagari/NotoSansDevanagari.ttf";
+    let texts: [&str; 4] = [
+        // A reph after several matras and a halant.
+        "\u{930}\u{94D}\u{930}\u{942}\u{942}\u{94D}",
+        "\u{930}\u{94D}\u{930}\u{93F}\u{942}\u{942}\u{942}\u{94D}",
+        // What is ignored after two letters kept apart by a circle.
+        "\u{90F}\u{947}\u{2060}",
+        "\u{90F}\u{947}\u{200B}\u{AD}\u{905}",
+    ];
+    let data = fs::read(repository(&format!("benches/fixtures/fonts/{devanagari}"))).unwrap();
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for text in texts {
+        let r = Request::new(text, 0, b"Deva");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        let details = || format!("{:?}, not {:?}", actual.glyphs, expected.glyphs);
+        assert_eq!(
+            shortfall(&expected, &actual),
+            None,
+            "{text:?}: {}",
+            details()
+        );
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }

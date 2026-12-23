@@ -77,10 +77,13 @@ fn seen(i) {
     while i < count && g[i].props & IGNORABLE { i += 1 }
 }
 
-# Puts a circle before the record at a place, which moves on with it.
+# Puts a circle before the record at a place, which moves on with it. What is ignored after the two is
+# not to be cut from them either.
 fn part(from, i) {
     insert(i, i, CIRCLE)
     g[i].props = 0
     i += 1
-    unsafe_to_break(from, i + 1)
+    end = i
+    seen(end)
+    unsafe_to_break(from, end)
 }
