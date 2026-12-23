@@ -192,6 +192,8 @@ impl Plan {
 
         // Features in the order of their names, which is the order mask bits are given out in.
         let mut masks = vec![(0, 0); program.features.len()];
+        // Features last asked for over the whole text, which leaves no say to ranges before.
+        let mut settled = vec![false; program.features.len()];
         let mut mask = WHOLE;
         let mut free = 4;
         for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
@@ -241,6 +243,7 @@ impl Plan {
             else {
                 continue;
             };
+            settled[slot] = whole;
             // A plain switch over the whole text shares one bit that every glyph has.
             let shared = whole && max == 1;
             let bits = if shared {
@@ -357,7 +360,9 @@ impl Plan {
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
         let ranged = features.iter().filter(|f| !f.is_whole).map(|f| {
-            let (mask, shift) = named(&f.tag.to_be_bytes());
+            let slot = program.features.binary_search(&f.tag).ok();
+            let slot = slot.filter(|slot| !settled[*slot]);
+            let (mask, shift) = slot.map_or((0, 0), |slot| masks[slot]);
             (mask, f.value << shift & mask)
         });
         let ranged: Vec<_> = ranged.collect();
