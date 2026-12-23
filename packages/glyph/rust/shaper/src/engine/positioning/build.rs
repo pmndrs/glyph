@@ -129,7 +129,7 @@ impl PositionedGlyphArena {
             fragment_cursor: 0,
             previous_flow_thread_id: None,
         };
-        let visually_ltr = is_trivially_ltr(src.bidi, src.runs);
+        let visually_ltr = src.clusters.ltr;
         let mut fragment_ranges = flow
             .fragments
             .cursor_from(0)
