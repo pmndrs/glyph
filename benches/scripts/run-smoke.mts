@@ -142,20 +142,25 @@ async function prove(origin: string, expected: 'webgpu' | 'webgl2'): Promise<voi
     assertDrawn(expected, before, drawn);
     assert.deepEqual([...workers].sort(), ['bitmap-worker', 'msdf-worker', 'runtime-bake-worker', 'slug-worker']);
 
-    await page.evaluate(() => window.smoke.edit());
-    const after = await page.evaluate(() => window.smoke.state(1));
-    const redrawn = await capture(after);
-    assertDrawn(expected, after, redrawn);
-    for (const [index, row] of after.rows.entries()) {
-      const label = `${expected} ${row.id}`;
-      assert(row.width > before.rows[index]!.width, `${label}: the longer text did not measure wider`);
-      const overlap = agreement(drawn.rows[index]!.mask, redrawn.rows[index]!.mask);
-      assert(overlap < 0.8, `${label}: the screen did not change after the edit (${overlap.toFixed(2)} unchanged)`);
+    let shown = { state: before, ink: drawn };
+    for (const step of [1, 2] as const) {
+      await page.evaluate((next) => window.smoke.edit(next), step);
+      const state = await page.evaluate((next) => window.smoke.state(next), step);
+      const ink = await capture(state);
+      assertDrawn(expected, state, ink);
+      for (const [index, row] of state.rows.entries()) {
+        const label = `${expected} ${row.id} "${row.text}"`;
+        if (step === 2)
+          assert(row.width > shown.state.rows[index]!.width, `${label}: longer text did not measure wider`);
+        const overlap = agreement(shown.ink.rows[index]!.mask, ink.rows[index]!.mask);
+        assert(overlap < 0.8, `${label}: the screen did not change after the edit (${overlap.toFixed(3)} unchanged)`);
+      }
+      shown = { state, ink };
     }
 
     await page.evaluate(() => window.smoke.unmount());
     // With no boxes left, every lit pixel counts as outside.
-    const cleared = await capture({ ...after, rows: [] });
+    const cleared = await capture({ ...shown.state, rows: [] });
     assert.equal(cleared.outside, 0, `${expected}: ink stayed on screen after unmounting`);
     assert.deepEqual(errors, []);
     stage(`${expected}: rendered, edited and disposed`);

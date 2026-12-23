@@ -11,7 +11,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NoToneMapping } from 'three/webgpu';
 
-import type { SmokeRow, SmokeState } from './contract.ts';
+import type { SmokeRow, SmokeState, Step } from './contract.ts';
 
 const WIDTH = 640;
 const HEIGHT = 480;
@@ -21,12 +21,13 @@ const ROWS = ['bitmap', 'msdf', 'slug', 'runtime', 'runtime-slug', 'second-msdf'
 type RowId = (typeof ROWS)[number];
 type Format = typeof bitmap | typeof msdf | typeof slug;
 
-const LATIN = ['Glyph smoke 123', 'Glyph smoke edited 4567'] as const;
-const ARABIC = ['السلام عليكم', 'السلام عليكم ورحمة الله'] as const;
+/** The first edit keeps the glyph count, which rewrites retained GPU storage; the second grows it. */
+const LATIN = ['Glyph smoke 123', 'Glyph maker 456', 'Glyph smoke edited 4567'] as const;
+const ARABIC = ['السلام عليكم', 'السلام عليكن', 'السلام عليكم ورحمة الله'] as const;
 
 const texts = new Map<RowId, ThreeText<Format>>();
 let renderer: any;
-let setEdit: ((edit: 0 | 1) => void) | undefined;
+let setEdit: ((edit: Step) => void) | undefined;
 let setMounted: ((mounted: boolean) => void) | undefined;
 /** Fonts load and bake at their own speed; the runner's timeout bounds it, not a frame count. */
 const loaded = Promise.withResolvers<void>();
@@ -48,7 +49,7 @@ function Row({ id, font, value, size }: { id: RowId; font: Font<Format>; value: 
 }
 
 function Rows() {
-  const [edit, updateEdit] = useState<0 | 1>(0);
+  const [edit, updateEdit] = useState<Step>(0);
   const [mounted, updateMounted] = useState(true);
   const threeRenderer = useThree((state: any) => state.renderer ?? state.gl);
 
@@ -154,8 +155,8 @@ window.smoke = {
       }),
     };
   },
-  edit() {
-    setEdit!(1);
+  edit(step) {
+    setEdit!(step);
   },
   async unmount() {
     const mounted = [...texts.values()];

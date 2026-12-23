@@ -1,4 +1,7 @@
 /** What `benchmark:smoke` and the application it builds exchange through `window.smoke`. */
+/** The text the app shows: as mounted, after a same-length edit, after a longer one. */
+export type Step = 0 | 1 | 2;
+
 export interface SmokeRect {
   readonly x: number;
   readonly y: number;
@@ -38,8 +41,8 @@ export interface SmokeInk {
 }
 
 export interface SmokeDriver {
-  state(expected: 0 | 1): Promise<SmokeState>;
-  edit(): void;
+  state(expected: Step): Promise<SmokeState>;
+  edit(step: Step): void;
   /** Unmounts every Text and resolves once each disposed object refuses to be measured. */
   unmount(): Promise<void>;
   ink(png: string, rects: readonly SmokeRect[]): Promise<SmokeInk>;
