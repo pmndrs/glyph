@@ -3,6 +3,7 @@
 
 pub mod defects;
 
+use pmndrs_glyph_harfbuzz_oracle as hb;
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +93,21 @@ fn decode(units: &[u16], first: usize) -> Vec<(char, u32)> {
 
 pub fn harfrust(shaper: &harfrust::Shaper, r: &Request) -> Shaped {
     harfrust_with(shaper, r, None)
+}
+
+/// What HarfBuzz makes of a request.
+pub fn harfbuzz(font: &hb::Font, r: &Request) -> Vec<hb::Glyph> {
+    let mut request = hb::Request::new("", r.direction, r.script);
+    request.text = r.text.clone();
+    request.item = r.item.clone();
+    request.language = r.language.map(|tag| hb::language_of(tag.to_be_bytes()));
+    let features = r.features.iter();
+    request.features = features
+        .map(|(tag, value, start, end)| hb::Feature::ranged(*tag, *value, *start, *end))
+        .collect();
+    request.level = r.level;
+    request.flags = r.flags;
+    font.shape(&request)
 }
 
 /// Glyph boxes a host supplies to both shapers, in the engine's layout.
