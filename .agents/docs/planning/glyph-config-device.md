@@ -139,7 +139,7 @@ The shaping VM does not reach the renderer. A renderer must never learn which sh
 
 ### Change format
 
-Draft, to be agreed with the flat engine agent. Ids are engine numbers; core turns them into the values the device parts
+Agreed with the flat engine agent on 2026-12-23; neither side builds the wire form before step 4 is seen. Ids are engine numbers; core turns them into the values the device parts
 returned, so no part sees one. A field that no part reads is left out.
 
 | Record      | Fields                                                                                                                                     | Sent when                                                                 |
@@ -168,6 +168,20 @@ Rules:
 6. **After a failed engine update** the paragraph's draws are dropped and later ones get new ids. That differs from a
    failed device part: there the engine still has its state, and core asks for a `full` publication.
 7. **`full` is not another path.** What core holds and a full publication does not name is dropped.
+8. **Rows can be blank.** A draw's range may hold unused rows, all zeros, kept as room for edits. A zero row draws
+   nothing. The row count is not a glyph count, and culling must skip these rows.
+9. **A draw may have no resource.** Decorations have none, nor will the missing-glyph box.
+10. **A larger buffer keeps its id.** The record comes again with the new capacity, then every live row is written. The old
+    buffer is not in `drop`: replacing it is its release.
+11. **A program's buffers have consecutive ids** in the program's lane order, so the first id and the program name them all.
+    Buffer ids are unique across the engine.
+12. **One placement buffer for each root,** two floats a row, or four when a program reads the layout index. Every draw
+    whose program has a placement column reads it, and no draw names it.
+13. **Draw ids are never used again** and are unique across the engine. The engine sends `order` for the whole root, joined
+    across its paragraphs.
+
+Open, without effect on the format: whether one draw may cover several paragraphs. The flat engine agent measures it when
+several texts share a root.
 
 ## Steps
 
@@ -240,3 +254,4 @@ Add dated notes here: decisions, failures, measurements. Keep failed attempts.
   - Every part gets the root's `boundary` first, as the schema callbacks did. That is the public home of host state.
   - A seventh part, `finish`, is optional and runs once at the end of a publication that changed something. TypeGPU merges
     draws and loads newly seen glyphs there, once instead of per write.
+- 2026-12-23: the flat engine agent agreed to the format and added rules 8 to 13.
