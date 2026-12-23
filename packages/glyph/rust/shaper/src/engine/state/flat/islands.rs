@@ -22,8 +22,8 @@ pub(super) struct Lanes<'a> {
     pub glyph_starts: &'a [u32],
     pub glyph_counts: &'a [u32],
     pub glyph_ids: &'a [u16],
-    pub style: &'a ResolvedStyle,
-    pub scale: f64,
+    pub styles: &'a Styles,
+    pub units_per_em: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -89,6 +89,11 @@ impl Lanes<'_> {
             .get(run)
             .filter(|run| run.text_start <= start)
             .map(|_| run)
+    }
+
+    /// From font units to the size of run `run`.
+    fn scale(&self, run: usize) -> f64 {
+        f64::from(self.runs[run].style.font_size) / self.units_per_em
     }
 
     pub fn same_run(&self, a: usize, b: usize) -> bool {
@@ -186,7 +191,9 @@ impl Islands {
             Err(at) => at,
         };
         let count = lanes.count();
-        let run = lanes.runs[lanes.run_of(start).ok_or(EngineError::InvalidRequest)?];
+        let run = lanes.run_of(start).ok_or(EngineError::InvalidRequest)?;
+        let scale = lanes.scale(run);
+        let run = lanes.runs[run];
         let (item_start, item_end) = (lanes.bounds[start], lanes.bounds[end]);
         let before = lanes.bounds[start.saturating_sub(SHAPING_CONTEXT)].max(run.text_start);
         let after = lanes.bounds[(end + SHAPING_CONTEXT).min(count)].min(run.text_end);
@@ -203,8 +210,8 @@ impl Islands {
                     text_start: run.text_start,
                     text_end: run.text_end,
                     script: run.script,
-                    language: None,
-                    features: &[],
+                    language: lanes.styles.arena.resolved_language(run.style),
+                    features: lanes.styles.arena.resolved_features(run.style),
                     direction: 0,
                     cluster_level: 0,
                     flags: 0x40,
@@ -236,13 +243,13 @@ impl Islands {
             }
             let is_space = lanes.flags[cluster] & CLUSTER_SPACE != 0;
             let spacing = if is_space {
-                lanes.style.word_spacing
+                run.style.word_spacing
             } else {
                 0.0
             };
-            let mut sum = f64::from(lanes.style.letter_spacing + spacing);
+            let mut sum = f64::from(run.style.letter_spacing + spacing);
             for x_advance in &shape.x_advances[first..glyph_end] {
-                sum += f64::from(x_advance.unsigned_abs()) * lanes.scale;
+                sum += f64::from(x_advance.unsigned_abs()) * scale;
             }
             glyph_end = first;
             hung &= is_space;
@@ -334,6 +341,10 @@ impl Islands {
         grow(&mut self.pens, missing)?;
         self.pens.resize(total, 0.0);
         let moved = lanes.bounds[island.start as usize].wrapping_sub(island.text_start);
+        let run = lanes
+            .run_of(island.start as usize)
+            .ok_or(EngineError::InvalidRequest)?;
+        let (scale, style) = (lanes.scale(run), &lanes.runs[run].style);
         let mut glyph = island.glyph_start as usize;
         let mut pen = 0.0;
         for cluster in island.start as usize..island.end as usize {
@@ -345,7 +356,7 @@ impl Islands {
                     return Err(FlatError::Unsupported(Unsupported::Fallback));
                 }
                 self.pens[glyph] = pen;
-                pen += f64::from(self.shape.x_advances[glyph]).abs() * lanes.scale;
+                pen += f64::from(self.shape.x_advances[glyph]).abs() * scale;
                 glyph += 1;
             }
             if glyph == first {
@@ -353,13 +364,27 @@ impl Islands {
                 pen += lanes.advances[cluster];
                 continue;
             }
-            pen += f64::from(lanes.style.letter_spacing);
+            pen += f64::from(style.letter_spacing);
             if lanes.flags[cluster] & CLUSTER_SPACE != 0 {
-                pen += f64::from(lanes.style.word_spacing);
+                pen += f64::from(style.word_spacing);
             }
         }
         island.extent = pen;
         Ok(())
+    }
+
+    /// How far the text of the island whose glyphs start at `glyph` moved since it was shaped.
+    /// `near` is where to look first, and then where it was.
+    pub fn text_moved(&self, glyph: u32, bounds: &[u32], near: &mut usize) -> u32 {
+        let count = self.islands.len();
+        let found = (*near..count)
+            .chain(0..(*near).min(count))
+            .find(|at| self.islands[*at].glyph_start == glyph && self.islands[*at].placed);
+        found.map_or(0, |at| {
+            *near = at;
+            let island = self.islands[at];
+            bounds[island.start as usize].wrapping_sub(island.text_start)
+        })
     }
 
     /// The glyphs of a placed island and the pen after them.

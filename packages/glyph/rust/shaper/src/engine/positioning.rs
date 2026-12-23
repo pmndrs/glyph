@@ -52,6 +52,8 @@ pub(crate) use line_match::flow_positioning_equivalent;
 use line_match::*;
 pub(crate) use occurrence::projected_semantic_row;
 use occurrence::*;
+#[cfg(feature = "flat")]
+pub(super) use pen::apply_opacity;
 use pen::*;
 pub(crate) use pen::{
     constraint_typography, fragment_pen_origin, placed_f32, positioned_fragment_advance,

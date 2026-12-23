@@ -22,6 +22,9 @@ first. Sizes are Brotli 11 of the whole module unless said otherwise.
 | HarfRust                | 450,573      | 198,848    |
 | Shaper VM (`621f0e3c8`) | 375,848      | 123,061    |
 
+After styles, flat alone is 208,708 with HarfRust and 129,002 with the VM; both engines are 455,551 and
+381,104. The tables below are from the earlier build.
+
 Flat alone is linked without the retained engine's exports, so its tables and code are really gone.
 Deleting that engine removes about 252 kB from either build.
 

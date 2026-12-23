@@ -647,7 +647,7 @@ fn direction(style: ResolvedStyle, level: u8) -> u8 {
     }
 }
 
-fn forced_level(style: ResolvedStyle, level: u8) -> u8 {
+pub(crate) fn forced_level(style: ResolvedStyle, level: u8) -> u8 {
     let direction = direction(style, level);
     if level & 1 == direction {
         level

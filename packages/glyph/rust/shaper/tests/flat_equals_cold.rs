@@ -15,13 +15,15 @@ use std::{
 };
 
 use pmndrs_glyph_shaper::engine::{
-    flat::{FlatConfig, FlatError, FlatLine, FlatParagraph},
+    flat::{FlatConfig, FlatContext, FlatError, FlatLine, FlatParagraph, FlatStyles},
     oracle::{
         capture::capture,
+        corpus::grapheme_boundaries,
         fonts::{FontLibrary, FontRoot, font_spec},
+        fuzz::{nests, remap_spans},
         lanes::Capture,
         matrix::utf16,
-        model::{Layout, Model, RootStyle, TextEdit},
+        model::{Layout, Model, Paint, RootStyle, Span, SpanStyle, TextEdit},
         rng::Rng,
         session::{Route, Session},
     },
@@ -275,6 +277,86 @@ fn model(text: &[u16], width: f32, spacing: (f32, f32), direction: u8) -> Model 
     }
 }
 
+fn set_whole(
+    flat: &mut FlatParagraph,
+    context: &mut FlatContext<'_>,
+    text: &[u16],
+    styles: Option<&FlatStyles>,
+) -> Result<(), FlatError> {
+    match styles {
+        Some(styles) => flat.set_styled(context, text, styles.clone()),
+        None => flat.set_text(context, text),
+    }
+}
+
+/// A model whose spans are `spans`.
+fn styled(model: Model, spans: &[Span]) -> Model {
+    Model {
+        spans: spans.to_vec(),
+        ..model
+    }
+}
+
+/// One property, or two, that a span sets.
+fn span_style(rng: &mut Rng) -> SpanStyle {
+    let mut style = SpanStyle::default();
+    for _ in 0..1 + rng.below(2) {
+        match rng.below(11) {
+            0 | 1 => style.font_size = Some([9.0, 13.0, 40.0][rng.below(3)]),
+            2 => style.letter_spacing = Some([1.0, -0.5][rng.below(2)]),
+            3 => style.word_spacing = Some([4.0, -1.0][rng.below(2)]),
+            4 => style.baseline_shift = Some([7.0, -5.0][rng.below(2)]),
+            5 => style.line_height = Some([0.6, 2.0][rng.below(2)]),
+            6 => style.direction = Some([1, 2][rng.below(2)]),
+            7 => style.foreground = Some(0x80_20_40_c0),
+            8 => {
+                let features = [(b"liga", 0), (b"kern", 0), (b"calt", 0), (b"tnum", 1)];
+                let (tag, value) = features[rng.below(features.len())];
+                style.feature = Some((*tag, value));
+            }
+            9 => style.language = Some(["tr", "ur", "mr", "ja"][rng.below(4)]),
+            _ => {
+                style.paint = Paint {
+                    opacity: Some(0.4),
+                    outline: Some((0xff00_ff00, 1.5)),
+                    shadow: Some((0x8000_0000, 1.0, 2.0)),
+                    ..Paint::default()
+                }
+            }
+        }
+    }
+    style
+}
+
+/// Adds a span, drops one, or gives one another style. Says what it did.
+fn change_spans(rng: &mut Rng, spans: &mut Vec<Span>, text: &[u16]) -> Option<String> {
+    let bounds = grapheme_boundaries(text);
+    if !spans.is_empty() && rng.chance(1, 2) {
+        let at = rng.below(spans.len());
+        return Some(if rng.chance(1, 2) {
+            let span = spans.remove(at);
+            format!("drop span {}..{}", span.start, span.end)
+        } else {
+            spans[at].style = span_style(rng);
+            format!("restyle {:?}", spans[at])
+        });
+    }
+    let first = rng.below(bounds.len());
+    let most = [3, 20, 200][rng.below(3)];
+    let reach = 1 + rng.below(most);
+    let last = (first + reach).min(bounds.len() - 1);
+    let span = Span {
+        id: spans.iter().map(|span| span.id).max().unwrap_or(1) + 1,
+        start: bounds[first],
+        end: bounds[last],
+        style: span_style(rng),
+    };
+    (first < last && nests(spans, span)).then(|| {
+        spans.push(span);
+        format!("add {span:?}")
+    })
+}
+
 fn u8_rows(capture: &Capture, name: &str) -> Vec<u8> {
     capture
         .lane(name)
@@ -408,9 +490,21 @@ fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
 /// engine gets it wrong when the text also holds a newline, whose level is odd: it draws a line
 /// start that shaping reaches across twice, which pushes the line out of its column, and puts the
 /// space that ends a line on its other side.
-fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, width: f32) -> bool {
+///
+/// The two paragraphs can cut their runs differently, and then a font can choose another glyph. Such
+/// a glyph has to be the one the retained engine draws there.
+fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, cold: &Capture, width: f32) -> bool {
     let (Ok(from), Ok(to)) = (Drawn::of(ltr), Drawn::of(rtl)) else {
         return false;
+    };
+    let sizes = [2, 3].map(|field| cold.u32_rows(&format!("gather.f32.{field:02}")));
+    let same_glyph = |row: usize| {
+        let (from, to) = (&from.rows[row], &to.rows[row]);
+        from == to
+            || sizes[0].len() == rtl.drawn_records().count()
+                && [to[2], to[3]] == [sizes[0][row], sizes[1][row]]
+                && from[4..6] == to[4..6]
+                && from[8..] == to[8..]
     };
     // Lines without glyphs have no baseline here; the ones with some are met in order.
     let free = |line: &FlatLine| (f64::from(width) - line.advance).max(0.0);
@@ -427,7 +521,7 @@ fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, width: f32) -> boo
             if at.is_none_or(|(baseline, _)| baseline != y) {
                 at = lines.find(|line| near(line)).map(|line| (y, *line));
             }
-            from.rows[row] == to.rows[row] && y == to_y && at.is_some_and(|(_, line)| near(&line))
+            same_glyph(row) && y == to_y && at.is_some_and(|(_, line)| near(&line))
         })
 }
 
@@ -542,6 +636,16 @@ fn setting(name: &str, default: u64) -> u64 {
 
 #[test]
 fn seeded_edits_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(false);
+}
+
+/// The same with nested spans, which come, go and change between the edits.
+#[test]
+fn seeded_styled_edits_equal_a_cold_layout() {
+    edits_equal_a_cold_layout(true);
+}
+
+fn edits_equal_a_cold_layout(with_spans: bool) {
     let steps = setting("FLAT_STEPS", 120);
     let seed = setting("FLAT_SEED", 1);
     let mut failures = Vec::new();
@@ -577,7 +681,7 @@ fn seeded_edits_equal_a_cold_layout() {
                 direction,
             };
             let mut flat = FlatParagraph::new(&mut own.flat_context().unwrap(), config).unwrap();
-            let (mut history, mut original) = (Vec::<TextEdit>::new(), text.clone());
+            let mut spans = Vec::<Span>::new();
             // What a renderer holds that reads only the dirty ranges.
             let mut uploaded = Uploaded::default();
             let mut valid = false;
@@ -590,18 +694,18 @@ fn seeded_edits_equal_a_cold_layout() {
                 if trace {
                     println!("{} {length} step {step} units {}", case.font, text.len());
                 }
-                let mut context = own.flat_context().unwrap();
-                let result = if step == 0 {
-                    flat.set_text(&mut context, &text)
+                let mut edit = None;
+                let mut resized = false;
+                if step == 0 {
+                } else if with_spans && rng.chance(1, 3) {
+                    let Some(change) = change_spans(&mut rng, &mut spans, &text) else {
+                        continue;
+                    };
+                    action = change;
                 } else if rng.chance(1, 8) {
                     width = [120.0, 200.0, 300.0, 301.0, 640.0][rng.below(5)];
                     action = format!("resize {width}");
-                    let resized = flat.resize(&mut context, width);
-                    if valid {
-                        resized
-                    } else {
-                        flat.set_text(&mut context, &text)
-                    }
+                    resized = true;
                 } else {
                     let boundary = |text: &[u16], mut at: usize| {
                         while at > 0 && at < text.len() && (0xdc00..0xe000).contains(&text[at]) {
@@ -641,23 +745,57 @@ fn seeded_edits_equal_a_cold_layout() {
                         "replace {start}..{end} by {:?}",
                         String::from_utf16_lossy(&insert)
                     );
-                    history.push(TextEdit {
+                    let made = TextEdit {
                         start: start as u32,
                         delete: (end - start) as u32,
-                        insert: insert.clone(),
-                    });
-                    text.splice(start..end, insert.iter().copied());
-                    if valid {
-                        flat.replace(&mut context, start, end - start, &insert)
-                    } else {
-                        flat.set_text(&mut context, &text)
+                        insert,
+                    };
+                    made.apply(&mut text);
+                    remap_spans(&mut spans, &made, &text);
+                    edit = Some(made);
+                }
+                let mut fresh = Session::new(&library, &stacks).expect("session");
+                let wanted = styled(model(&text, width, spacing, direction), &spans);
+                let Ok(output) = fresh.step(&wanted, &[], Route::FULL) else {
+                    // The retained engine refuses some text whose baseline shift is about its line
+                    // height or more. Nothing but the shift may be the reason.
+                    let mut level = wanted;
+                    for span in &mut level.spans {
+                        span.style.baseline_shift = None;
                     }
+                    let mut fresh = Session::new(&library, &stacks).expect("session");
+                    fresh.step(&level, &[], Route::FULL).expect("cold");
+                    valid = false;
+                    *counts
+                        .entry("retained engine refuses a shift".into())
+                        .or_default() += 1;
+                    continue;
+                };
+                let cold = capture(&fresh, &output).expect("capture");
+                let styles = fresh.flat_styles().unwrap();
+                let mut context = own.flat_context().unwrap();
+                let given = with_spans.then_some(&styles);
+                let result = if resized && valid {
+                    flat.resize(&mut context, width)
+                } else if step == 0 || !valid {
+                    // The width of an invalid paragraph still has to follow.
+                    let _ = flat.resize(&mut context, width);
+                    set_whole(&mut flat, &mut context, &text, given)
+                } else if let Some(edit) = &edit {
+                    flat.update(
+                        &mut context,
+                        edit.start as usize,
+                        edit.delete as usize,
+                        &edit.insert,
+                        given.cloned(),
+                    )
+                } else {
+                    flat.restyle(&mut context, styles.clone())
                 };
                 match result {
                     Ok(()) => valid = true,
                     Err(FlatError::Unsupported(reason)) => {
                         valid = false;
-                        // The width of an invalid paragraph still has to follow.
                         *counts.entry(format!("{reason:?}")).or_default() += 1;
                         continue;
                     }
@@ -670,23 +808,31 @@ fn seeded_edits_equal_a_cold_layout() {
                     }
                 }
                 uploaded.read(&flat);
-                let mut fresh = Session::new(&library, &stacks).expect("session");
-                let output = fresh
-                    .step(&model(&text, width, spacing, direction), &[], Route::FULL)
-                    .expect("cold");
-                let cold = capture(&fresh, &output).expect("capture");
                 let set = {
                     let mut context = own.flat_context().unwrap();
                     let config = FlatConfig { width, ..config };
                     let mut set = FlatParagraph::new(&mut context, config).unwrap();
-                    set.set_text(&mut context, &text).map(|()| set)
+                    set_whole(&mut set, &mut context, &text, given).map(|()| set)
                 };
                 let compared = compare(&flat, &cold).and_then(|()| {
                     let set = set
                         .as_ref()
                         .map_err(|error| format!("set at once: {error:?}"))?;
-                    if Drawn::of(&flat)? != Drawn::of(set)? {
-                        return Err("the edited records are not the bits of a cold set".into());
+                    let (edited, set) = (Drawn::of(&flat)?, Drawn::of(set)?);
+                    let differs = |row: &usize| {
+                        edited.rows.get(*row) != set.rows.get(*row)
+                            || edited.placements.get(*row) != set.placements.get(*row)
+                    };
+                    if let Some(row) = (0..edited.rows.len().max(set.rows.len())).find(differs) {
+                        let of = |drawn: &Drawn| {
+                            let floats = drawn.rows.get(row).map(|row| row.map(f32::from_bits));
+                            format!("{floats:?} at {:?}", drawn.placements.get(row))
+                        };
+                        return Err(format!(
+                            "record {row} is not the bits of a cold set: {}, set {}",
+                            of(&edited),
+                            of(&set)
+                        ));
                     }
                     Ok(())
                 });
@@ -697,9 +843,14 @@ fn seeded_edits_equal_a_cold_layout() {
                 {
                     let mut fresh = Session::new(&library, &stacks).expect("session");
                     let output = fresh
-                        .step(&model(&text, width, spacing, 1), &[], Route::FULL)
+                        .step(
+                            &styled(model(&text, width, spacing, 1), &spans),
+                            &[],
+                            Route::FULL,
+                        )
                         .expect("cold");
                     let forward = capture(&fresh, &output).expect("capture");
+                    let styles = fresh.flat_styles().unwrap();
                     let config = FlatConfig {
                         width,
                         direction: 1,
@@ -707,8 +858,11 @@ fn seeded_edits_equal_a_cold_layout() {
                     };
                     let mut context = own.flat_context().unwrap();
                     let mut plain = FlatParagraph::new(&mut context, config).unwrap();
-                    plain.set_text(&mut context, &text).unwrap();
-                    if compare(&plain, &forward).is_ok() && moved_to_the_end(&plain, set, width) {
+                    let given = with_spans.then_some(&styles);
+                    set_whole(&mut plain, &mut context, &text, given).unwrap();
+                    if compare(&plain, &forward).is_ok()
+                        && moved_to_the_end(&plain, set, &cold, width)
+                    {
                         *counts
                             .entry("retained engine misplaces left-to-right lines".into())
                             .or_default() += 1;
@@ -720,52 +874,21 @@ fn seeded_edits_equal_a_cold_layout() {
                     let config = FlatConfig { width, ..config };
                     let mut context = own.flat_context().unwrap();
                     let mut again = FlatParagraph::new(&mut context, config).unwrap();
-                    again.set_text(&mut context, &text).unwrap();
+                    set_whole(&mut again, &mut context, &text, given).unwrap();
                     let whole = compare(&again, &cold);
-                    // Whether the retained engine has it too after the same edits.
-                    let mut kept = Session::new(&library, &stacks).expect("session");
-                    let mut replayed = original.clone();
-                    let mut output = kept
-                        .step(
-                            &model(&replayed, width, spacing, direction),
-                            &[],
-                            Route::FULL,
-                        )
-                        .expect("replay");
-                    for edit in &history {
-                        edit.apply(&mut replayed);
-                        let next = model(&replayed, width, spacing, direction);
-                        output = kept
-                            .step(&next, std::slice::from_ref(edit), Route::FULL)
-                            .expect("replay");
-                    }
-                    let kept = capture(&kept, &output).expect("capture");
-                    let advances: Vec<u64> = flat
-                        .cluster_advances()
-                        .iter()
-                        .map(|v| v.to_bits())
-                        .collect();
-                    let kept = f64_rows(&kept, "cluster.advance");
-                    // HarfBuzz compares a broken syllable with the last one by a four-bit serial,
-                    // so whether a stray mark gets a dotted circle depends on how many syllables
-                    // the run holds before it. No edit window sees that, in either engine.
-                    if whole.is_ok()
-                        && case.font == "devanagari"
-                        && kept == advances
-                        && advances != f64_rows(&cold, "cluster.advance")
-                    {
-                        *counts
-                            .entry("both engines differ from cold".into())
-                            .or_default() += 1;
-                        flat.set_text(&mut own.flat_context().unwrap(), &text)
-                            .unwrap();
-                        uploaded.read(&flat);
-                        (original, history) = (text.clone(), Vec::new());
-                        continue;
-                    }
-                    let whole = format!("{whole:?}; retained advances equal: {}", kept == advances);
                     let tail = String::from_utf16_lossy(&text[text.len().saturating_sub(12)..]);
-                    let error = format!("{error}; set at once: {whole}; text ends {tail:?}");
+                    let around = edit.as_ref().map_or(0, |edit| edit.start as usize);
+                    let around = around.saturating_sub(24)..(around + 24).min(text.len());
+                    let near: Vec<_> = spans
+                        .iter()
+                        .filter(|span| {
+                            (span.start as usize) < around.end && span.end as usize > around.start
+                        })
+                        .collect();
+                    let error = format!(
+                        "{error}; set at once: {whole:?}; text ends {tail:?}; units {around:?} {:?}, spans {near:?}",
+                        String::from_utf16_lossy(&text[around.clone()])
+                    );
                     failures.push(format!(
                         "{} {length} step {step} {action}: {error}",
                         case.font
@@ -781,8 +904,11 @@ fn seeded_edits_equal_a_cold_layout() {
                     .or_default() += 1;
             }
             println!(
-                "{:<15} {length:>5} units: {counts:?}, slowest step {} took {:?}",
-                case.font, slowest.1, slowest.0
+                "{:<15} {length:>5} units{}: {counts:?}, slowest step {} took {:?}",
+                case.font,
+                if with_spans { ", styled" } else { "" },
+                slowest.1,
+                slowest.0
             );
         }
     }
@@ -832,8 +958,6 @@ fn a_substitution_redraws_the_segment_around_it() {
     }
 }
 
-/// A right-to-left paragraph whose text is left to right breaks where shaping reaches across, and
-/// a newline, which alone has an odd level, does not change what its lines draw.
 /// UAX #9 by hand, for left-to-right words in a right-to-left paragraph. Their letters share one
 /// run, at level 2, which reads left to right on each line. The space that ends a line and the
 /// newline take the paragraph's level (rule L1), so they lie left of the letters, and the last
@@ -898,6 +1022,8 @@ fn left_to_right_words_end_at_the_right_edge() {
     assert!(lines > 1 && drawn.is_sorted_by(|a, b| a[1] <= b[1]));
 }
 
+/// A right-to-left paragraph whose text is left to right breaks where shaping reaches across, and
+/// a newline, which alone has an odd level, does not change what its lines draw.
 #[test]
 fn corrected_edges_in_a_right_to_left_paragraph() {
     let library = library("fredoka");

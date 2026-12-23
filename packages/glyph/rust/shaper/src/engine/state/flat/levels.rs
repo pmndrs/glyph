@@ -269,28 +269,45 @@ impl Levels {
         runs: &mut Vec<VisualRun>,
     ) -> Flat<LineOrder> {
         runs.clear();
-        if self.units.is_empty() || start == end {
+        let forced = lanes.styles.forced;
+        if self.units.is_empty() && !forced || start == end {
             return Ok(LineOrder::default());
         }
         let from = lanes.bounds[start] as usize;
         let units = from..lanes.bounds[end] as usize;
         let base = self.base(from);
-        let levels = &self.units[units.clone()];
-        if ltr || base & 1 == 0 && levels.iter().all(|level| level & 1 == 0) {
+        let levels = self.units.get(units.clone()).unwrap_or(&[]);
+        // Decided from this line alone, so that a span elsewhere does not cut it differently.
+        let even = || {
+            if !forced && levels.iter().all(|level| level & 1 == 0) {
+                return true;
+            }
+            // The newline is not drawn, so its level says nothing.
+            (start..end).all(|cluster| {
+                let text = lanes.bounds[cluster];
+                let level = levels.get(text as usize - from).copied().unwrap_or(0);
+                lanes.flags[cluster] & CLUSTER_HARD_BREAK != 0
+                    || lanes.styles.level(text, level) & 1 == 0
+            })
+        };
+        if ltr || base & 1 == 0 && even() {
             return Ok(LineOrder {
                 base,
                 hung_leads: false,
             });
         }
         self.line.clear();
-        grow(&mut self.line, levels.len())?;
+        grow(&mut self.line, units.len())?;
         self.line.extend_from_slice(levels);
+        // Text without levels is at level 0.
+        self.line.resize(units.len(), 0);
         bidi::reset_line_levels(&lanes.text[units], &mut self.line, base);
         for cluster in start..end {
             if lanes.flags[cluster] & CLUSTER_HARD_BREAK != 0 {
                 continue;
             }
-            let level = self.line[lanes.bounds[cluster] as usize - from];
+            let text = lanes.bounds[cluster];
+            let level = lanes.styles.level(text, self.line[text as usize - from]);
             let glyph_end = lanes.glyph_starts[cluster] + lanes.glyph_counts[cluster];
             if let Some(run) = runs.last_mut()
                 && run.end == cluster

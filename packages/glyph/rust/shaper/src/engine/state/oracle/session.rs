@@ -243,6 +243,12 @@ impl Session {
         &mut self.engine
     }
 
+    /// The resolved styles of the paragraph the engine holds.
+    #[cfg(feature = "flat")]
+    pub fn flat_styles(&self) -> Option<crate::engine::flat::FlatStyles> {
+        self.engine.flat_styles(PARAGRAPH_ID)
+    }
+
     /// The session's first font and codec, for a flat paragraph beside its own layout.
     #[cfg(feature = "flat")]
     pub fn flat_context(&mut self) -> Option<crate::engine::flat::FlatContext<'_>> {

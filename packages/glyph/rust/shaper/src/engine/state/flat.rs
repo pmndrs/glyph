@@ -12,7 +12,7 @@
 //! Glyphs lie in text order whichever way they were shaped, and a segment of right-to-left ones
 //! is drawn from its last to its first.
 //!
-//! Scope: one font, one style, one resource, one horizontal column, start aligned. Anything
+//! Scope: one font, one resource, one horizontal column, start aligned. Anything
 //! else is refused as `FlatError::Unsupported`. A refusal can arrive after the lanes moved, so the
 //! paragraph is then invalid until `set_text`: the text is the source and the rest is derived.
 
@@ -29,12 +29,13 @@ use crate::{
             InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
         },
         codec_gather::SRGB8_TO_LINEAR_BITS,
-        flow_composition::inline_line_extents,
+        flow_composition::{inline_line_extents, styled_line_extents},
         font_binding::MISSING_RESOURCE_INDEX,
         frame::*,
         layout_units::layout_units_from_scaled,
         line_composition::{ClusterLineFacts, LineCursor, layout_next_line_integer_facts},
-        shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK,
+        positioning::apply_opacity,
+        shaping_state::{GLYPH_FLAG_UNSAFE_TO_BREAK, forced_level},
         style_state::ResolvedStyle,
     },
     unicode::ScriptItem,
@@ -42,8 +43,11 @@ use crate::{
 
 mod islands;
 mod levels;
+mod styles;
 use islands::{Edges, Islands, Lanes, Pricing};
 use levels::{Levels, VisualRun};
+pub use styles::FlatStyles;
+use styles::{Restyle, Styles, join};
 
 /// UAX #14 offers an optional break after this cluster. Kept so that a change to the next
 /// cluster's shaping can re-derive this one's break without the break lane.
@@ -57,6 +61,8 @@ const RECORD_BATCH: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsupported {
     Fallback,
+    /// Spans of more than one font stack.
+    FontStacks,
     ClusterOrder,
     Resources,
 }
@@ -118,6 +124,14 @@ impl TextEngine {
             capability_set: CapabilitySetId(capability_set),
         })
     }
+
+    /// The styles a paragraph of this engine holds.
+    pub fn flat_styles(&self, paragraph: u32) -> Option<FlatStyles> {
+        let mut planners = self.planners.values();
+        let paragraph = planners.find_map(|planner| planner.paragraph(paragraph))?;
+        let styles = paragraph.state.styles.committed();
+        Some(FlatStyles::new(&styles.arena, styles.resolved.segments()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -127,6 +141,10 @@ pub struct FlatLine {
     pub hard_break: bool,
     pub advance: f64,
     pub hung_advance: f64,
+    /// Where it starts along the block axis, its baseline from there, and its extent.
+    pub top: f64,
+    pub above: f64,
+    pub height: f64,
     /// The line's placement segments.
     segment_start: u32,
     segment_count: u32,
@@ -160,6 +178,8 @@ struct Segment {
 const NO_SLOT: u32 = u32::MAX;
 /// The record start of a segment whose records are still to be written.
 const UNWRITTEN: u32 = u32::MAX;
+/// The level of a run whose style changed under it.
+const STALE: u8 = u8::MAX;
 /// Records are laid out in pages that start with an eighth of their room left.
 const RECORD_PAGE: u32 = 128;
 const RECORD_FILL: u32 = 112;
@@ -265,20 +285,22 @@ struct ClusterChange {
 
 #[derive(Default)]
 pub struct FlatParagraph {
-    style: ResolvedStyle,
+    styles: Styles,
     wrap: u8,
     width: f64,
     width_units: i64,
     units_per_em: f64,
-    line_above: f64,
-    line_height: f64,
+    metrics: Option<crate::FontMetrics>,
     valid: bool,
 
     text: Vec<u16>,
     scripts: Vec<ScriptItem>,
     runs: Vec<ShapingRun>,
     levels: Levels,
-    /// Whether no run is right to left. Only then can a line break where shaping reaches across.
+    /// The glyph shaping puts before a syllable that a syllabic script does not allow, or 0.
+    dotted_circle: u16,
+    /// Whether no run is right to left and no span sets a direction. Only then can a line break
+    /// where shaping reaches across, as in the retained engine.
     ltr: bool,
     /// Glyph lanes in text order: shaping order for a left-to-right run, its reverse for another.
     shape: ShapeArena,
@@ -389,8 +411,8 @@ macro_rules! lanes {
             glyph_starts: &$paragraph.glyph_starts,
             glyph_counts: &$paragraph.glyph_counts,
             glyph_ids: &$paragraph.shape.glyph_ids,
-            style: &$paragraph.style,
-            scale: f64::from($paragraph.style.font_size) / $paragraph.units_per_em,
+            styles: &$paragraph.styles,
+            units_per_em: $paragraph.units_per_em,
         }
     };
 }
@@ -405,29 +427,49 @@ impl FlatParagraph {
         style.word_spacing = config.word_spacing;
         style.raster_pixel_ratio = config.raster_pixel_ratio;
         style.foreground_rgba = config.foreground_rgba;
-        let font = context.font;
         let metrics = context
             .shaper
-            .font_metrics(font)
+            .font_metrics(context.font)
             .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-        let extents = inline_line_extents(
-            style,
-            |handle| context.shaper.font_metrics(handle),
-            |_| Some(font),
-        )?;
+        style.direction = config.direction;
         let mut paragraph = Self {
-            style,
             wrap: config.wrap,
             units_per_em: f64::from(metrics.units_per_em),
-            line_above: extents.above,
-            line_height: extents.height(),
+            metrics: Some(metrics),
             ..Self::default()
         };
-        paragraph.levels.direction = config.direction;
         paragraph.width_units = Self::measure(config.width)?;
         paragraph.width = f64::from(config.width);
-        paragraph.set_text(context, &[])?;
+        paragraph.set_styled(context, &[], FlatStyles::one(style))?;
+        paragraph.dotted_circle = Self::glyph_alone(context, 0x25cc)?;
         Ok(paragraph)
+    }
+
+    /// The glyph of a character by itself, 0 if the font has none.
+    fn glyph_alone(context: &mut FlatContext<'_>, unit: u16) -> Flat<u16> {
+        let glyph = context.shaper.with_shaped_range(
+            context.font,
+            &[unit],
+            ShapeRunRef {
+                text_start: 0,
+                text_end: 1,
+                script: u32::from_be_bytes(*b"Zyyy"),
+                language: None,
+                features: &[],
+                direction: 0,
+                cluster_level: 0,
+                flags: SHAPE_FLAGS,
+            },
+            ShapeRangeRef {
+                item_start: 0,
+                item_end: 1,
+                context_start: 0,
+                context_end: 1,
+                flags: SHAPE_FLAGS,
+            },
+            |shaped| Ok(shaped.glyphs.first().copied().unwrap_or(0)),
+        );
+        Ok(glyph.map_err(shaper_error)?)
     }
 
     fn measure(width: f32) -> Flat<i64> {
@@ -477,13 +519,36 @@ impl FlatParagraph {
         self.flags.iter().map(|flags| flags & !OPPORTUNITY)
     }
 
-    /// Replaces the whole text. This is also how a failed paragraph recovers.
+    /// Replaces the whole text, in the first style. This is also how a failed paragraph recovers.
     pub fn set_text(&mut self, context: &mut FlatContext<'_>, text: &[u16]) -> Flat<()> {
+        self.set(context, text, None)
+    }
+
+    /// Replaces the whole text and its styles.
+    pub fn set_styled(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        text: &[u16],
+        styles: FlatStyles,
+    ) -> Flat<()> {
+        self.set(context, text, Some(styles))
+    }
+
+    fn set(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        text: &[u16],
+        styles: Option<FlatStyles>,
+    ) -> Flat<()> {
         self.work = FlatWork::default();
         self.dirty = FlatDirty::default();
         self.clear();
+        if let Some(styles) = &styles {
+            self.levels.direction = styles.direction();
+        }
+        self.styles.reset();
         self.valid = true;
-        let result = self.edit(context, 0, 0, text);
+        let result = self.edit(context, 0, 0, text, styles);
         self.valid = result.is_ok();
         self.settle(result)
     }
@@ -515,13 +580,31 @@ impl FlatParagraph {
         self.valid = false;
     }
 
-    /// Replaces `removed` units at `start` by `inserted`.
+    /// Replaces `removed` units at `start` by `inserted`, which takes the style around it.
     pub fn replace(
         &mut self,
         context: &mut FlatContext<'_>,
         start: usize,
         removed: usize,
         inserted: &[u16],
+    ) -> Flat<()> {
+        self.update(context, start, removed, inserted, None)
+    }
+
+    /// Replaces the styles.
+    pub fn restyle(&mut self, context: &mut FlatContext<'_>, styles: FlatStyles) -> Flat<()> {
+        self.update(context, 0, 0, &[], Some(styles))
+    }
+
+    /// Replaces `removed` units at `start` by `inserted`, and the styles by `styles`, which cover
+    /// the text that comes out.
+    pub fn update(
+        &mut self,
+        context: &mut FlatContext<'_>,
+        start: usize,
+        removed: usize,
+        inserted: &[u16],
+        styles: Option<FlatStyles>,
     ) -> Flat<()> {
         let end = start.checked_add(removed);
         let splits = |offset: usize| {
@@ -537,14 +620,20 @@ impl FlatParagraph {
         {
             return Err(EngineError::InvalidRequest.into());
         }
-        if removed == 0 && inserted.is_empty() {
-            self.work = FlatWork::default();
-            self.dirty = FlatDirty::default();
-            return Ok(());
+        if let Some(next) = &styles
+            && next.direction() != self.levels.direction
+        {
+            // Every level can change.
+            let mut text = core::mem::take(&mut self.text);
+            splice(&mut text, start..start + removed, inserted)?;
+            return self.set(context, &text, styles);
         }
         self.work = FlatWork::default();
         self.dirty = FlatDirty::default();
-        let result = self.edit(context, start, removed, inserted);
+        if removed == 0 && inserted.is_empty() && styles.is_none() {
+            return Ok(());
+        }
+        let result = self.edit(context, start, removed, inserted, styles);
         self.settle(result)
     }
 
@@ -578,6 +667,7 @@ impl FlatParagraph {
         self.lines.clear();
         self.fit_lines(context, 0, usize::MAX, 0)?;
         let lines = self.lines.len();
+        self.stack_lines(0, lines)?;
         let placed = self.place(context, 0..lines, u32::MAX..u32::MAX)?;
         self.write_records(context, placed)?;
         self.valid = true;
@@ -594,12 +684,28 @@ impl FlatParagraph {
     fn edit(
         &mut self,
         context: &mut FlatContext<'_>,
-        start: usize,
+        mut start: usize,
         removed: usize,
         inserted: &[u16],
+        mut styles: Option<FlatStyles>,
     ) -> Flat<()> {
         self.valid = false;
-        let change = self.splice_clusters(context, start, removed, inserted)?;
+        let mut restyle = Restyle::default();
+        if removed == 0 && inserted.is_empty() && !self.text.is_empty() {
+            if let Some(next) = styles.take() {
+                restyle = self.adopt(next, 0, 0, 0)?;
+            }
+            if restyle.layout.is_empty() {
+                self.repaint(context, restyle.paint)?;
+                self.valid = true;
+                return Ok(());
+            }
+            start = restyle.layout.start as usize;
+        }
+        let paint = core::mem::take(&mut restyle.paint);
+        let (change, painted) =
+            self.splice_clusters(context, start, removed, inserted, styles, restyle.layout)?;
+        let paint = join(paint, painted);
         let delta = (change.end as u32).wrapping_sub(change.old_end as u32);
         self.islands
             .edit(change.start.saturating_sub(1), change.old_end + 1, delta);
@@ -614,8 +720,8 @@ impl FlatParagraph {
             .lines
             .partition_point(|line| line.cluster_start as usize <= first)
             .saturating_sub(3);
-        let old_lines = self.lines.len();
-        let settled = self.fit_lines(context, line, change.old_end, delta)?;
+        let (settled, fitted) = self.fit_lines(context, line, change.old_end, delta)?;
+        let moved = self.stack_lines(line, fitted)?;
         let all = self.lines.len();
         // A refit that reached the end also wrote the empty line after a last break.
         let end = if compacted || settled == self.flags.len() {
@@ -630,10 +736,9 @@ impl FlatParagraph {
             if compacted { 0 } else { line }..end,
             change.glyph_start..change.glyph_end,
         )?;
-        if old_lines != all {
-            self.move_lines(end);
-        }
+        self.move_lines(end..moved);
         self.write_records(context, placed)?;
+        self.repaint(context, paint)?;
         self.valid = true;
         Ok(())
     }
@@ -655,11 +760,13 @@ impl FlatParagraph {
         }
     }
 
-    /// Puts the lines from `from` on at their block positions, which is all that changed for them.
-    fn move_lines(&mut self, from: usize) {
-        let mut top = self.top_of(from);
-        for line in &self.lines[from..] {
-            let block = (top + self.line_above) as f32;
+    /// Puts `lines` at their block positions, which is all that changed for them.
+    fn move_lines(&mut self, lines: Range<usize>) {
+        if lines.is_empty() {
+            return;
+        }
+        for line in &self.lines[lines] {
+            let block = (line.top + line.above) as f32;
             for segment in &self.segments[line.segments()] {
                 let old = &mut self.placements[segment.slot as usize][1];
                 if old.to_bits() != block.to_bits() {
@@ -667,13 +774,121 @@ impl FlatParagraph {
                     self.dirty.placements.mark(segment.slot..segment.slot + 1);
                 }
             }
-            top += self.line_height;
         }
     }
 
-    /// A line's position is a repeated sum, so that it is the bits the flow gives it.
-    fn top_of(&self, line: usize) -> f64 {
-        (0..line).fold(0.0, |top, _| top + self.line_height)
+    /// Measures lines `from..fitted` and stacks the ones from `from` on. A line's position is a
+    /// repeated sum, so that it is the bits the flow gives it. Returns the first line past
+    /// `fitted` that stays where it was.
+    fn stack_lines(&mut self, from: usize, fitted: usize) -> Flat<usize> {
+        let mut top = from.checked_sub(1).map_or(0.0, |before| {
+            let before = &self.lines[before];
+            before.top + before.height
+        });
+        let first = inline_line_extents(*self.styles.first(), |_| self.metrics, |_| Some(0))?;
+        for at in from..self.lines.len() {
+            if at < fitted {
+                let (above, height) = if self.styles.is_uniform() {
+                    (first.above, first.height())
+                } else {
+                    self.line_extents(&self.lines[at])?
+                };
+                (self.lines[at].above, self.lines[at].height) = (above, height);
+            } else if self.lines[at].top.to_bits() == top.to_bits() {
+                return Ok(at);
+            }
+            self.lines[at].top = top;
+            top += self.lines[at].height;
+        }
+        Ok(self.lines.len())
+    }
+
+    /// The baseline and the extent of a line: the most any style on it asks for.
+    fn line_extents(&self, line: &FlatLine) -> Flat<(f64, f64)> {
+        let last = self.flags.len().saturating_sub(1);
+        let first = self.bounds[(line.cluster_start as usize).min(last)];
+        let end = self.bounds[line.cluster_end as usize];
+        let run = self.runs.partition_point(|run| run.text_end <= first);
+        let extents = styled_line_extents(
+            self.styles.at(first).style,
+            self.runs[run..]
+                .iter()
+                .take_while(|run| run.text_start < end)
+                .map(|run| run.style),
+            |_| self.metrics,
+            |_| Some(0),
+        )?;
+        Ok((extents.above, extents.height()))
+    }
+
+    /// Takes the styles of the text over, after an edit of it. Returns what differs.
+    fn adopt(
+        &mut self,
+        next: FlatStyles,
+        start: usize,
+        removed: usize,
+        inserted: usize,
+    ) -> Flat<Restyle> {
+        if !next.one_stack() {
+            return Err(FlatError::Unsupported(Unsupported::FontStacks));
+        }
+        let restyle = self.styles.adopt(next)?;
+        // The runs hold their styles. One whose layout changed is no longer like any new run.
+        let (start, end) = (start as u32, (start + removed) as u32);
+        let by = (inserted as u32).wrapping_sub(removed as u32);
+        for run in &mut self.runs {
+            let from = if run.text_start >= end {
+                run.text_start.wrapping_add(by)
+            } else {
+                run.text_start.min(start)
+            };
+            let to = if run.text_end >= end && run.text_end > start {
+                run.text_end.wrapping_add(by)
+            } else {
+                run.text_end.min(start)
+            };
+            if from < restyle.layout.end && to > restyle.layout.start {
+                run.bidi_level = STALE;
+            }
+            run.style = self.styles.at(from).style;
+        }
+        Ok(restyle)
+    }
+
+    /// Writes the records of `text` again where they are, after a change of colour or effects.
+    fn repaint(&mut self, context: &FlatContext<'_>, text: Range<u32>) -> Flat<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let clusters = self.bounds.partition_point(|bound| *bound < text.start)
+            ..self.bounds.partition_point(|bound| *bound < text.end);
+        let total = self.shape.glyph_ids.len();
+        let glyphs = self.glyph_at(clusters.start, total)..self.glyph_at(clusters.end, total);
+        let first = self
+            .lines
+            .partition_point(|line| line.cluster_end as usize <= clusters.start);
+        let last = self
+            .lines
+            .partition_point(|line| (line.cluster_start as usize) < clusters.end);
+        if first >= last {
+            return Ok(());
+        }
+        let segments = self.lines[first].segments().start..self.lines[last - 1].segments().end;
+        let mut written = segments.start;
+        for at in segments.clone() {
+            let segment = self.segments[at];
+            let drawn = segment.glyphs();
+            if !segment.is_island() && (drawn.end <= glyphs.start || drawn.start >= glyphs.end) {
+                if written < at {
+                    self.encode(context, written..at)?;
+                }
+                written = at + 1;
+            }
+        }
+        if written < segments.end {
+            self.encode(context, written..segments.end)?;
+        }
+        Ok(())
     }
 
     /// Text, scripts, shaping and the cluster lanes for one edit.
@@ -683,7 +898,9 @@ impl FlatParagraph {
         start: usize,
         removed: usize,
         inserted: &[u16],
-    ) -> Flat<ClusterChange> {
+        styles: Option<FlatStyles>,
+        restyled: Range<u32>,
+    ) -> Flat<(ClusterChange, Range<u32>)> {
         let hard_lines = inserted.iter().any(|unit| is_hard_unit(*unit))
             || self.text[start..start + removed]
                 .iter()
@@ -723,6 +940,16 @@ impl FlatParagraph {
         }
         shift(&mut self.bounds[last..], text_shift);
 
+        self.styles
+            .edit(start as u32, removed as u32, inserted.len() as u32);
+        let mut restyled = join(restyled, self.styles.align(&self.bounds));
+        let mut painted = 0..0;
+        if let Some(next) = styles {
+            let restyle = self.adopt(next, start, removed, inserted.len())?;
+            restyled = join(restyled, restyle.layout);
+            painted = restyle.paint;
+        }
+
         // Shape. The window in new text and the glyphs it replaced.
         let edit = TextEdit {
             old_start: start,
@@ -734,7 +961,7 @@ impl FlatParagraph {
             self.runs.iter().position(|run| {
                 run.text_start as usize <= start
                     && start + removed <= run.text_end as usize
-                    && (inserted.is_empty() || run.bidi_level == level)
+                    && (inserted.is_empty() || run.bidi_level == forced_level(run.style, level))
             })
         });
         // A run keeps its extent when its ends are still its level's and divide no grapheme.
@@ -744,11 +971,14 @@ impl FlatParagraph {
             end > run.text_start
                 && bound(run.text_start)
                 && bound(end)
-                && self.levels.at(run.text_start as usize) == run.bidi_level
-                && self.levels.at(end as usize - 1) == run.bidi_level
+                && self.shaped_level(run.text_start) == run.bidi_level
+                && self.shaped_level(end - 1) == run.bidi_level
+                && self.runs_natively(run.text_start, end, run.direction)
         };
         let whole = match run {
-            Some(run) if same_script && !hard_lines && holds(self.runs[run]) => {
+            Some(run)
+                if same_script && !hard_lines && restyled.is_empty() && holds(self.runs[run]) =>
+            {
                 self.shape_edit(context, run, edit, text_shift)?
             }
             _ => None,
@@ -757,11 +987,18 @@ impl FlatParagraph {
         let (new_text, old_glyphs, probe_glyphs) = match whole {
             Some(spliced) => spliced,
             None => {
-                let from = levels.resolved.start.min(window.analysed_from as usize);
-                let to = levels.resolved.end.max(window.analysed_to as usize);
+                let mut from = levels.resolved.start.min(window.analysed_from as usize);
+                let mut to = levels.resolved.end.max(window.analysed_to as usize);
+                if !restyled.is_empty() {
+                    from = from.min(restyled.start as usize);
+                    to = to.max(restyled.end as usize);
+                }
                 let spliced =
                     self.shape_runs(context, edit, from.min(start)..to.max(edit.new_end))?;
-                self.ltr = self.runs.iter().all(|run| run.direction == 0);
+                self.ltr = self
+                    .runs
+                    .iter()
+                    .all(|run| run.direction == 0 && !run.style.bidi_override);
                 spliced
             }
         };
@@ -789,14 +1026,6 @@ impl FlatParagraph {
         shift(&mut shape.clusters[glyph_end..], text_shift);
         if shape.glyph_ids[glyph_start..glyph_end].contains(&0) {
             return Err(FlatError::Unsupported(Unsupported::Fallback));
-        }
-        let ink = Drawable::new(&self.style, context)?;
-        for id in &shape.glyph_ids[glyph_start..glyph_end] {
-            if let Some(resource) = ink.resource(*id)
-                && *self.resource.get_or_insert(resource) != resource
-            {
-                return Err(FlatError::Unsupported(Unsupported::Resources));
-            }
         }
 
         // Rebuild every cluster the text window or the shaped window covers.
@@ -870,29 +1099,79 @@ impl FlatParagraph {
             (end, old_end)
         };
         // What places lines differently though their clusters are the same.
-        let replaced = if self.ltr == was_ltr {
-            levels.base.map_or(start..end, |text| {
-                let at = |unit: usize| {
-                    self.bounds
-                        .partition_point(|bound| (*bound as usize) < unit)
-                };
-                at(text.start).min(start)..at(text.end).min(clusters).max(end)
-            })
-        } else {
+        let base = levels
+            .base
+            .map_or(0..0, |text| text.start as u32..text.end as u32);
+        let anew = join(base, restyled);
+        let replaced = if self.ltr != was_ltr {
             0..clusters
+        } else if anew.is_empty() {
+            start..end
+        } else {
+            let at = |unit: u32| self.bounds.partition_point(|bound| *bound < unit);
+            at(anew.start).min(start)..at(anew.end).min(clusters).max(end)
         };
         let old_end = old_end + replaced.end - end;
         let Range { start, end } = replaced;
         let total = self.shape.glyph_ids.len();
-        let glyph_end = self.glyph_at(end, total) as u32;
-        Ok(ClusterChange {
+        let glyphs = self.glyph_at(start, total)..self.glyph_at(end, total);
+        self.check_resources(context, glyphs.clone())?;
+        let glyph_end = glyphs.end as u32;
+        let change = ClusterChange {
             start,
             end,
             old_end,
-            glyph_start: self.glyph_at(start, total) as u32,
+            glyph_start: glyphs.start as u32,
             glyph_end,
             old_glyph_end: glyph_end.wrapping_sub(glyph_shift),
-        })
+        };
+        Ok((change, painted))
+    }
+
+    /// Whether a run has the direction its letters have by nature. HarfRust turns any other run
+    /// around, and then reads the text before a window at its end and the text after it at its
+    /// start, so letters join otherwise than in the whole run.
+    fn runs_natively(&self, start: u32, end: u32, direction: u8) -> bool {
+        let text = &self.text[..end as usize];
+        let mut at = start as usize;
+        while at < text.len() {
+            let (reach, length) = crate::bidi::reach(text, at);
+            if let crate::bidi::Reach::Strong(natural) = reach {
+                return natural == direction;
+            }
+            at += length;
+        }
+        true
+    }
+
+    /// The level a unit is shaped at.
+    fn shaped_level(&self, text: u32) -> u8 {
+        self.styles.level(text, self.levels.at(text as usize))
+    }
+
+    /// Whether `glyphs` draw from the paragraph's one resource.
+    fn check_resources(&mut self, context: &FlatContext<'_>, glyphs: Range<usize>) -> Flat<()> {
+        let mut at = glyphs.start;
+        while at < glyphs.end {
+            let mut end = glyphs.end;
+            let mut style = self.styles.first();
+            if !self.styles.is_uniform() {
+                let segment = self.styles.at(self.shape.clusters[at]);
+                style = &segment.style;
+                end = at
+                    + self.shape.clusters[at..end].partition_point(|text| *text < segment.text_end);
+            }
+            let ink = Drawable::new(style, context)?;
+            for id in &self.shape.glyph_ids[at..end] {
+                if let Some(resource) = ink.resource(*id)
+                    && *self.resource.get_or_insert(resource) != resource
+                {
+                    return Err(FlatError::Unsupported(Unsupported::Resources));
+                }
+            }
+            at = end;
+        }
+        Ok(())
     }
 
     /// Splices the window's script items in place. Returns whether one script covers the window
@@ -998,6 +1277,14 @@ impl FlatParagraph {
         let delta = i64::from(new_run.text_end) - i64::from(old_run.text_end);
         let shaped = self.shape.runs[run];
         let (first, last) = shaped_run_glyph_range(&self.shape, shaped)?;
+        // HarfBuzz compares a broken syllable with the last one before it by a serial that repeats
+        // every 15 syllables, and puts no circle before it when they are equal. So a window with
+        // one, and an edit between two, depend on the whole run. The first always has its circle.
+        let circle = self.dotted_circle;
+        let broken = |glyphs: &[u16]| circle != 0 && glyphs.contains(&circle);
+        if broken(&self.shape.glyph_ids[first..last]) {
+            return Ok(None);
+        }
         let mut widen = (0, 0);
         loop {
             if !build_edit_shape_window(
@@ -1019,7 +1306,9 @@ impl FlatParagraph {
                 window.probe_start..window.probe_end,
                 true,
             )?;
-            if !kern_table_flags_hold(&self.shape, first..last, flagged) {
+            if broken(&self.probe.glyph_ids)
+                || !kern_table_flags_hold(&self.shape, first..last, flagged)
+            {
                 return Ok(None);
             }
             let fresh = RunClusters {
@@ -1087,8 +1376,8 @@ impl FlatParagraph {
                     text_start: run.text_start,
                     text_end: run.text_end,
                     script: run.script,
-                    language: None,
-                    features: &[],
+                    language: self.styles.arena.resolved_language(run.style),
+                    features: self.styles.arena.resolved_features(run.style),
                     direction: run.direction,
                     cluster_level: 0,
                     flags: SHAPE_FLAGS,
@@ -1124,11 +1413,13 @@ impl FlatParagraph {
         self.next_runs.clear();
         let mut next = core::mem::take(&mut self.next_runs);
         self.cut_runs(&mut next, analysed, by)?;
+        let arena = &self.styles.arena;
         let same = |old: &ShapingRun, new: &ShapingRun, by: u32| {
             old.text_start.wrapping_add(by) == new.text_start
                 && old.text_end.wrapping_add(by) == new.text_end
                 && old.script == new.script
                 && old.bidi_level == new.bidi_level
+                && arena.same_layout_style(old.style, new.style)
         };
         let before = self
             .runs
@@ -1183,7 +1474,7 @@ impl FlatParagraph {
         Ok((text, glyphs, fresh))
     }
 
-    /// One shaping run per script and level between hard breaks, each reaching its last
+    /// One shaping run per script, level and layout style between hard breaks, each reaching its last
     /// grapheme's end. Runs that end before `analysed` are kept, and so are the ones after the
     /// first run past it that is cut as it was, moved by `by`.
     fn cut_runs(
@@ -1203,11 +1494,12 @@ impl FlatParagraph {
             text_end: run.text_end.wrapping_add(by),
             ..*run
         };
-        let style = self.style;
+        let styles = &self.styles;
         let push = |runs: &mut Vec<ShapingRun>,
                     (start, end): (usize, usize),
                     script: u32,
-                    level: u8|
+                    level: u8,
+                    style: ResolvedStyle|
          -> Flat<()> {
             if start == end {
                 return Ok(());
@@ -1216,6 +1508,7 @@ impl FlatParagraph {
                 && last.text_end as usize == start
                 && last.script == script
                 && last.bidi_level == level
+                && styles.arena.same_layout_style(last.style, style)
             {
                 last.text_end = end as u32;
                 return Ok(());
@@ -1241,16 +1534,28 @@ impl FlatParagraph {
                 {
                     let start = last.text_start.wrapping_sub(by);
                     let old = self.runs.partition_point(|run| run.text_start < start);
-                    if self.runs.get(old).is_some_and(|run| moved(run) == *last) {
+                    if self.runs.get(old).is_some_and(|run| {
+                        run.text_end.wrapping_add(by) == last.text_end
+                            && run.text_start == start
+                            && run.script == last.script
+                            && run.bidi_level == last.bidi_level
+                    }) {
                         grow(runs, self.runs.len() - old)?;
                         runs.extend(self.runs[old + 1..].iter().map(moved));
                         return Ok(());
                     }
                 }
-                let level = self.levels.at(cursor);
+                let style = styles.at(cursor as u32);
+                let level = self.shaped_level(cursor as u32);
+                let style_end = if styles.is_uniform() {
+                    self.text.len()
+                } else {
+                    style.text_end as usize
+                };
                 let item_end = self
                     .levels
                     .level_end(cursor, self.text.len())
+                    .min(style_end)
                     .min(item.text_end as usize);
                 let bound = self
                     .bounds
@@ -1259,11 +1564,11 @@ impl FlatParagraph {
                 let mut start = cursor;
                 for offset in cursor..end {
                     if is_hard_unit(self.text[offset]) {
-                        push(runs, (start, offset), item.script, level)?;
+                        push(runs, (start, offset), item.script, level, style.style)?;
                         start = offset + 1;
                     }
                 }
-                push(runs, (start, end), item.script, level)?;
+                push(runs, (start, end), item.script, level, style.style)?;
                 cursor = end;
             }
         }
@@ -1307,15 +1612,33 @@ impl FlatParagraph {
 
     /// Glyph ranges, advances and break safety of rebuilt clusters from the glyph lanes.
     fn fold_glyphs(&mut self, clusters: Range<usize>, glyph_base: usize) -> Flat<()> {
-        let scale = f64::from(self.style.font_size) / self.units_per_em;
-        let plain = f64::from(self.style.letter_spacing + 0.0);
-        let spaced = f64::from(self.style.letter_spacing + self.style.word_spacing);
+        let mut run = self
+            .runs
+            .partition_point(|run| run.text_end <= self.bounds[clusters.start]);
+        // Of the run at hand: its end, its scale, its spacings and whether it is right to left.
+        let (mut run_end, mut scale, mut plain, mut spaced, mut rtl) = (0, 0.0, 0.0, 0.0, false);
         let mut glyph = glyph_base;
         let total = self.shape.glyph_ids.len();
         let mut floor = 0;
         for cluster in clusters {
             let end = self.bounds[cluster + 1];
             let first = glyph;
+            if self.bounds[cluster] >= run_end {
+                while let Some(at) = self.runs.get(run)
+                    && at.text_end <= self.bounds[cluster]
+                {
+                    run += 1;
+                }
+                // A hard break before the next run has no glyphs and no advance.
+                if let Some(at) = self.runs.get(run) {
+                    let style = &at.style;
+                    run_end = at.text_end;
+                    scale = f64::from(style.font_size) / self.units_per_em;
+                    plain = f64::from(style.letter_spacing + 0.0);
+                    spaced = f64::from(style.letter_spacing + style.word_spacing);
+                    rtl = at.direction != 0;
+                }
+            }
             let flags = self.flags[cluster] & !CLUSTER_SAFE_BEFORE;
             let mut advance = if flags & CLUSTER_HARD_BREAK != 0 {
                 0.0
@@ -1336,7 +1659,7 @@ impl FlatParagraph {
             // Summed in the order they were shaped, which decides the last bit.
             let mut add = |x_advance: &i32| advance += f64::from(*x_advance).abs() * scale;
             let x_advances = &self.shape.x_advances[first..glyph];
-            if self.levels.at(self.bounds[cluster] as usize) & 1 == 0 {
+            if !rtl {
                 x_advances.iter().for_each(&mut add);
             } else {
                 x_advances.iter().rev().for_each(&mut add);
@@ -1369,14 +1692,14 @@ impl FlatParagraph {
     }
 
     /// Refits lines from line `line` until a line starts where an old line past the edit did.
-    /// Returns the cluster the refit stopped at.
+    /// Returns the cluster the refit stopped at and the line after the last it fitted.
     fn fit_lines(
         &mut self,
         context: &mut FlatContext<'_>,
         mut line: usize,
         old_changed_end: usize,
         delta: u32,
-    ) -> Flat<usize> {
+    ) -> Flat<(usize, usize)> {
         let count = self.flags.len();
         let mut old = line;
         let mut cursor = if count == 0 {
@@ -1462,7 +1785,7 @@ impl FlatParagraph {
                 later.cluster_end = later.cluster_end.wrapping_add(delta);
             }
         }
-        Ok(settled)
+        Ok((settled, line + self.fitted.len()))
     }
 
     /// Whether a segment starts before `cluster` when one is open. Every rule reads the text
@@ -1497,10 +1820,8 @@ impl FlatParagraph {
                 .map_or(self.segments.len(), |line| line.segments().start);
         self.drawn_up.clear();
         let mut kept = old.start;
-        let mut top = self.top_of(lines.start);
         for line in lines.clone() {
-            let baseline = (top + self.line_above) as f32;
-            top += self.line_height;
+            let baseline = (self.lines[line].top + self.lines[line].above) as f32;
             let line_first = self.drawn_up.len();
             let (start, end) = (
                 self.lines[line].cluster_start as usize,
@@ -1569,18 +1890,36 @@ impl FlatParagraph {
                 self.erase(segment.record_start..segment.record_end());
             }
         }
-        let ink = Drawable::new(&self.style, context)?;
+        let mut style = self.styles.at(0);
+        let mut ink = Drawable::new(&style.style, context)?;
+        let mut near = 0;
         for (segment, placement) in &mut self.drawn_up {
             if segment.slot == NO_SLOT {
-                let ids = if segment.is_island() {
-                    &self.islands.shape.glyph_ids
+                let shape = if segment.is_island() {
+                    &self.islands.shape
                 } else {
-                    &self.shape.glyph_ids
+                    &self.shape
                 };
-                segment.record_count = ids[segment.glyphs()]
-                    .iter()
-                    .filter(|id| ink.resource(**id).is_some())
-                    .count() as u32;
+                let glyphs = segment.glyphs();
+                if self.styles.is_uniform() {
+                    segment.record_count = ink.count(&shape.glyph_ids[glyphs]);
+                } else {
+                    let moved = if segment.is_island() {
+                        self.islands
+                            .text_moved(segment.first_glyph(), &self.bounds, &mut near)
+                    } else {
+                        0
+                    };
+                    segment.record_count = 0;
+                    for glyph in glyphs {
+                        let text = shape.clusters[glyph].wrapping_add(moved);
+                        if !(style.text_start..style.text_end).contains(&text) {
+                            style = self.styles.at(text);
+                            ink = Drawable::new(&style.style, context)?;
+                        }
+                        segment.record_count += ink.count(&shape.glyph_ids[glyph..=glyph]);
+                    }
+                }
                 self.live_records += segment.record_count;
                 segment.slot = match self.free_slots.pop() {
                     Some(slot) => slot,
@@ -1627,6 +1966,10 @@ impl FlatParagraph {
         // The open segment: its first cluster in drawing order, its glyphs, and its origin.
         let mut open: Option<(usize, Range<u32>, f32)> = None;
         let mut flag = 0;
+        // The run at hand and its style, which is a segment's too.
+        let styled = !self.styles.is_uniform();
+        let mut run = 0..0;
+        let mut style: Option<ResolvedStyle> = None;
         for offset in 0..clusters.len() {
             let cluster = if backwards {
                 clusters.end - 1 - offset
@@ -1635,11 +1978,22 @@ impl FlatParagraph {
             };
             let hard = self.flags[cluster] & CLUSTER_HARD_BREAK != 0;
             // Rule L1 can lay out a space against the way it was shaped, which is one by one.
-            let shaped_backwards = !PLAIN && self.levels.at(self.bounds[cluster] as usize) & 1 != 0;
+            let text = self.bounds[cluster];
+            let shaped_backwards = !PLAIN && self.shaped_level(text) & 1 != 0;
             let alone = shaped_backwards != backwards;
+            let mut restyled = false;
+            if styled && !hard && !run.contains(&text) {
+                let next = &self.runs[self.runs.partition_point(|run| run.text_end <= text)];
+                run = next.text_start..next.text_end;
+                let next = next.style;
+                restyled = style
+                    .replace(next)
+                    .is_some_and(|style| !self.styles.arena.same_layout_style(style, next));
+            }
             if let Some((from, glyphs, at)) = &open
                 && (hard
                     || alone
+                    || restyled
                     || (flag != 0) != backwards
                     || from.abs_diff(cluster) >= SEGMENT_CAP
                     || self.cuts_before(cluster + usize::from(backwards)))
@@ -1843,9 +2197,6 @@ impl FlatParagraph {
     /// Writes the records of `segments` where they were given room.
     fn encode(&mut self, context: &FlatContext<'_>, segments: Range<usize>) -> Flat<()> {
         let binding = context.binding;
-        let strike = binding
-            .strike_for(self.style.font_size, self.style.raster_pixel_ratio)
-            .ok_or(EngineError::InvalidRequest)?;
         let program = context
             .codec
             .program(
@@ -1872,19 +2223,22 @@ impl FlatParagraph {
             grow(bytes, missing)?;
             bytes.resize(bytes.len() + missing, 0);
         }
-        let ink = Drawable::new(&self.style, context)?;
-        let scale = f64::from(self.style.font_size) / self.units_per_em;
+        let styled = !self.styles.is_uniform();
+        let mut styles = self.styles.at(0);
+        let mut near = 0;
         let mut encoder = Encoder {
             context,
             program,
-            style: &self.style,
-            strike_base: strike as usize * binding.glyph_count() as usize,
+            style: &styles.style,
+            ink: Drawable::new(&styles.style, context)?,
+            strike_base: 0,
             resource: self.resource.unwrap_or(0) as usize,
             rows: Rows::default(),
             columns_f32: &mut self.columns_f32,
             columns_u32: &mut self.columns_u32,
             buffers: &mut self.buffers,
         };
+        encoder.restyle(&styles.style)?;
         for segment in &self.segments[segments] {
             self.dirty
                 .records
@@ -1899,6 +2253,12 @@ impl FlatParagraph {
             };
             let glyphs = segment.glyphs();
             let reversed = segment.glyph_start & REVERSED_GLYPH != 0;
+            let moved = if styled && island {
+                self.islands
+                    .text_moved(segment.first_glyph(), &self.bounds, &mut near)
+            } else {
+                0
+            };
             let (mut root, mut pen) = (0.0, 0.0);
             let glyph_at = |index: usize| {
                 if reversed {
@@ -1933,18 +2293,24 @@ impl FlatParagraph {
                         cluster += 1;
                     }
                 }
+                if styled {
+                    let text = shape.clusters[glyph].wrapping_add(moved);
+                    if !(styles.text_start..styles.text_end).contains(&text) {
+                        styles = self.styles.at(text);
+                        encoder.restyle(&styles.style)?;
+                    }
+                }
+                let scale = f64::from(styles.style.font_size) / self.units_per_em;
                 let id = shape.glyph_ids[glyph];
-                if ink.resource(id).is_some() {
-                    encoder.push(
+                if encoder.ink.resource(id).is_some() {
+                    let row = encoder.ink.row(
                         id,
-                        segment.slot,
-                        ink.row(
-                            id,
-                            pen + f64::from(shape.x_offsets[glyph]) * scale,
-                            0.0 - f64::from(shape.y_offsets[glyph]) * scale,
-                            scale,
-                        ),
-                    )?;
+                        pen + f64::from(shape.x_offsets[glyph]) * scale,
+                        0.0 - f64::from(shape.y_offsets[glyph]) * scale
+                            - f64::from(styles.style.baseline_shift),
+                        scale,
+                    );
+                    encoder.push(id, segment.slot, row)?;
                 }
                 pen += f64::from(shape.x_advances[glyph]).abs() * scale;
             }
@@ -1987,6 +2353,13 @@ impl<'a> Drawable<'a> {
         (resource != MISSING_RESOURCE_INDEX && self.ink.units(id).1).then_some(resource)
     }
 
+    /// How many of `ids` are records.
+    fn count(&self, ids: &[u16]) -> u32 {
+        ids.iter()
+            .filter(|id| self.resource(**id).is_some())
+            .count() as u32
+    }
+
     /// A glyph's origin and ink from its segment's origin, as `SEMANTIC_F32_INLINE_START..=`
     /// `SEMANTIC_F32_BLOCK_ORIGIN` orders them.
     fn row(&self, id: u16, inline: f64, block: f64, scale: f64) -> [f32; 6] {
@@ -2027,6 +2400,7 @@ struct Encoder<'a> {
     context: &'a FlatContext<'a>,
     program: &'a ProgramDescriptor,
     style: &'a ResolvedStyle,
+    ink: Drawable<'a>,
     strike_base: usize,
     resource: usize,
     rows: Rows,
@@ -2035,7 +2409,20 @@ struct Encoder<'a> {
     buffers: &'a mut [Vec<u8>],
 }
 
-impl Encoder<'_> {
+impl<'a> Encoder<'a> {
+    /// Ends the batch: the records to come have another style.
+    fn restyle(&mut self, style: &'a ResolvedStyle) -> Flat<()> {
+        self.flush()?;
+        let binding = self.context.binding;
+        let strike = binding
+            .strike_for(style.font_size, style.raster_pixel_ratio)
+            .ok_or(EngineError::InvalidRequest)?;
+        self.style = style;
+        self.strike_base = strike as usize * binding.glyph_count() as usize;
+        self.ink = Drawable::new(style, self.context)?;
+        Ok(())
+    }
+
     /// Moves to `record`, which ends the batch unless it is the next one.
     fn seek(&mut self, record: usize) -> Flat<()> {
         if record != self.rows.start + self.rows.length {
@@ -2168,7 +2555,7 @@ impl Rows {
             }
             InputScope::Semantic => {}
         }
-        let foreground = style.foreground_rgba;
+        let foreground = apply_opacity(style.foreground_rgba, style.opacity);
         let linear =
             |at: u32| f32::from_bits(SRGB8_TO_LINEAR_BITS[((foreground >> at) & 0xff) as usize]);
         match field {
@@ -2187,8 +2574,16 @@ impl Rows {
             SEMANTIC_F32_FOREGROUND_ALPHA => {
                 out.fill((f64::from(foreground >> 24) / 255.0) as f32);
             }
-            // The slice carries no text effects.
-            _ => out.fill(0.0),
+            SEMANTIC_F32_OUTLINE_WIDTH_EM => {
+                out.fill(style.outline_width * (1.0 / style.font_size))
+            }
+            SEMANTIC_F32_SHADOW_OFFSET_X_EM => {
+                out.fill(style.shadow_offset_x * (1.0 / style.font_size));
+            }
+            SEMANTIC_F32_SHADOW_OFFSET_Y_EM => {
+                out.fill(style.shadow_offset_y * (1.0 / style.font_size));
+            }
+            _ => return Err(EngineError::InvalidRequest.into()),
         }
         Ok(())
     }
@@ -2220,7 +2615,15 @@ impl Rows {
             InputScope::Semantic => {}
         }
         match field {
-            SEMANTIC_U32_FOREGROUND_RGBA => out.fill(style.foreground_rgba),
+            SEMANTIC_U32_FOREGROUND_RGBA => {
+                out.fill(apply_opacity(style.foreground_rgba, style.opacity));
+            }
+            SEMANTIC_U32_OUTLINE_RGBA => {
+                out.fill(apply_opacity(style.outline_rgba, style.opacity));
+            }
+            SEMANTIC_U32_SHADOW_RGBA => {
+                out.fill(apply_opacity(style.shadow_rgba, style.opacity));
+            }
             SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(&self.slots[..out.len()]),
             // Identities would tie a record to the text before it; nothing here needs one.
             _ => out.fill(0),

@@ -41,6 +41,8 @@ mod threads;
 use convergence::*;
 use drop_cap::*;
 pub(crate) use extents::inline_line_extents;
+#[cfg(feature = "flat")]
+pub(crate) use extents::styled_line_extents;
 use extents::*;
 pub(crate) use threads::constraint_word_space_shrink;
 use threads::*;

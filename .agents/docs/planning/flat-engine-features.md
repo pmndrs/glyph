@@ -21,24 +21,24 @@ What the flat engine must do before the retained engine is deleted. A feature is
 paragraph edited step by step and a paragraph set at once both equal the retained engine laid out
 cold, in Latin, Arabic, Devanagari, CJK and mixed text.
 
-| Feature                                                  | Test                                                                           | Status                                       |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------ | -------------------------------------------- |
-| Text edits, wrapping, letter and word spacing, resizing  | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                      | done                                         |
-| Line edges that shaping reaches across                   | same, and `corrected_edges_in_a_right_to_left_paragraph`                       | done                                         |
-| Bidi: levels, runs, reordering, base direction           | same; Arabic (Amiri), Latin with controls and mixed cases, each base direction | done, except Hebrew and isolates (below)     |
-| Styles: size, spacing, baseline shift, font stack, paint |                                                                                | not started                                  |
-| Fallback fonts                                           |                                                                                | not started; throws `Unsupported::Fallback`  |
-| Multi-page atlases                                       |                                                                                | not started; throws `Unsupported::Resources` |
-| Decorations                                              |                                                                                | not started                                  |
-| Alignment and justification                              |                                                                                | not started; start aligned only              |
-| Ellipsis and line limits                                 |                                                                                | not started                                  |
-| Columns and regions                                      |                                                                                | not started; one column only                 |
-| Drop caps and first-line indent                          |                                                                                | not started                                  |
-| Exclusions                                               |                                                                                | not started                                  |
-| Inline objects                                           |                                                                                | not started                                  |
-| Caret, hit test, selection                               |                                                                                | not started                                  |
-| Measurement                                              |                                                                                | not started                                  |
-| Stable glyph ids and publication                         |                                                                                | not started                                  |
+| Feature                                                                                  | Test                                                                                           | Status                                                                                      |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Text edits, wrapping, letter and word spacing, resizing                                  | `flat_equals_cold.rs`: `seeded_edits_equal_a_cold_layout`                                      | done                                                                                        |
+| Line edges that shaping reaches across                                                   | same, and `corrected_edges_in_a_right_to_left_paragraph`                                       | done                                                                                        |
+| Bidi: levels, runs, reordering, base direction                                           | same; Arabic (Amiri), Latin with controls and mixed cases, each base direction                 | done, except Hebrew and isolates (below)                                                    |
+| Styles: size, line height, spacing, baseline shift, direction, language, features, paint | `seeded_styled_edits_equal_a_cold_layout`: nested spans that come, go and change between edits | done for one font stack; a second one throws `Unsupported::FontStacks` until fallback fonts |
+| Fallback fonts                                                                           |                                                                                                | not started; throws `Unsupported::Fallback`                                                 |
+| Multi-page atlases                                                                       |                                                                                                | not started; throws `Unsupported::Resources`                                                |
+| Decorations                                                                              |                                                                                                | not started                                                                                 |
+| Alignment and justification                                                              |                                                                                                | not started; start aligned only                                                             |
+| Ellipsis and line limits                                                                 |                                                                                                | not started                                                                                 |
+| Columns and regions                                                                      |                                                                                                | not started; one column only                                                                |
+| Drop caps and first-line indent                                                          |                                                                                                | not started                                                                                 |
+| Exclusions                                                                               |                                                                                                | not started                                                                                 |
+| Inline objects                                                                           |                                                                                                | not started                                                                                 |
+| Caret, hit test, selection                                                               |                                                                                                | not started                                                                                 |
+| Measurement                                                                              |                                                                                                | not started                                                                                 |
+| Stable glyph ids and publication                                                         |                                                                                                | not started                                                                                 |
 
 ## Not yet exercised
 
@@ -64,12 +64,27 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
   kerning reaches across the space at the break: of 324 pairs of one-letter words, 68 fail in Source
   Serif 4 and 102 in Fredoka. No text tried in Inter fails. Not reported anywhere yet.
 
-- **Stray Devanagari marks after an edit.** HarfBuzz compares syllables by a four-bit serial, so
-  a dotted circle can depend on how many syllables the run holds before it. No edit window sees
-  that. The test accepts it only when the retained engine, given the same edits, has the same
-  advances as flat.
-  Every accepted case is counted and printed as "both engines differ from cold". Check again when
-  the VM shapes Indic scripts: reshaping whole syllabic runs would remove the case.
+- **Text the retained engine refuses.** With tight lines and a baseline shift of about the line
+  height, for example `"\n\n"` at 9 px with line height 0.6 and a shift of -5, its layout returns
+  `InvalidRequest`. Flat lays such text out. The check that refuses it has not been found. The public
+  TypeScript styles have no baseline shift, so no application can meet it today. The test counts and
+  prints each case, and requires the same text without the shifts to be accepted.
+
+## Where flat was made more exact
+
+- **Stray Devanagari marks.** HarfBuzz puts a dotted circle before a syllable the script does not
+  allow, except when the last such syllable has the same serial, and serials repeat every 15
+  syllables. An edit between two of them can therefore add or drop a circle far away. An edit window
+  cannot see that, and the retained engine gets it wrong. The first such syllable of a run always has
+  its circle, so flat reshapes the whole run when the run or the window has one. The test no longer
+  excuses any case. Other text pays one scan of the run's glyph ids.
+- **Runs turned against their letters.** Latin text forced right to left joins its letters
+  differently in a window than in the whole run, so such runs are shaped whole.
+
+## Behaviour copied from the retained engine, to be decided
+
+- A span with a direction at the start of the text turns the whole paragraph, because the paragraph
+  takes its base direction from the first resolved style and not from the root.
 
 ## Open before the gate
 

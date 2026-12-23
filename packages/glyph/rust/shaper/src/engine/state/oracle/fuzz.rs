@@ -695,7 +695,7 @@ fn snap(text: &[u16], offset: u32) -> u32 {
 }
 
 /// Whether `span` is disjoint from, inside, or around every existing span.
-fn nests(spans: &[Span], span: Span) -> bool {
+pub fn nests(spans: &[Span], span: Span) -> bool {
     spans.iter().all(|other| {
         let disjoint = span.end <= other.start || span.start >= other.end;
         let inside = span.start >= other.start && span.end <= other.end;
