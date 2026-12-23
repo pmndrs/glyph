@@ -24,8 +24,6 @@ pub(super) struct Table<'a> {
     lookup_offsets: Vec<usize>,
 }
 
-/// Offsets of a conditions blob that never holds.
-
 impl<'a> Table<'a> {
     pub fn gsub(t: &Gsub<'a>, variations: bool) -> Self {
         let lookups = t.lookup_list().ok();
@@ -149,10 +147,11 @@ impl<'a> Table<'a> {
             let conditions = if record.condition_set_offset().is_null() {
                 0
             } else if let Some(Ok(set)) = record.condition_set(data) {
-                let conditions: Vec<_> = set.conditions().iter().filter_map(|c| c.ok()).collect();
+                let conditions: Vec<_> = set.conditions().iter().collect();
                 let mut blob = vec![conditions.len() as u16];
                 for condition in conditions {
-                    let Condition::Format1AxisRange(c) = condition else {
+                    // Nor does one of a kind that is not known.
+                    let Ok(Condition::Format1AxisRange(c)) = condition else {
                         blob = vec![NEVER];
                         break;
                     };
@@ -167,15 +166,14 @@ impl<'a> Table<'a> {
             push_d(&mut words, conditions);
             let mut blob = vec![0];
             if let Some(Ok(table)) = record.feature_table_substitution(data) {
-                let substitutions = table.substitutions();
-                let features: BTreeSet<u16> =
-                    substitutions.iter().map(|s| s.feature_index()).collect();
-                for index in features {
-                    let found = substitutions
-                        .binary_search_by_key(&index, |s| s.feature_index())
-                        .ok()
-                        .and_then(|i| substitutions[i].alternate_feature(table.offset_data()).ok());
-                    if let Some(feature) = found {
+                // The first for a feature counts, and some fonts have them out of order.
+                let mut seen = BTreeSet::new();
+                for other in table.substitutions() {
+                    let index = other.feature_index();
+                    if !seen.insert(index) {
+                        continue;
+                    }
+                    if let Ok(feature) = other.alternate_feature(table.offset_data()) {
                         blob[0] += 1;
                         blob.push(index);
                         let at = feature_words(out, &feature, reachable);
