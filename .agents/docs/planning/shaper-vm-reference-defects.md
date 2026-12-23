@@ -1,49 +1,54 @@
 ---
 type: Record
-title: 'Shaper VM: copied reference defects'
-description: 'Where the shaping VM copies a defect of HarfRust so that its output is the same.'
+title: 'Shaper VM: where it differs from HarfBuzz and HarfRust'
+description: 'Every known place where the shaping VM, HarfBuzz 15.2.0 and the vendored HarfRust fork give different output, and why.'
 status: draft
 ---
 
-# Where the shaping VM copies a defect of HarfRust
+# Where the shaping VM differs
 
-The vendored HarfRust 0.12 is what the VM must equal, defects included, until the user decides otherwise for a case.
-Each is one constant or one rule to change.
+HarfBuzz 15.2.0 is what the VM must equal, by the owner's decision of 2026-12. The vendored HarfRust 0.12 fork is no
+reference any more; it stays as a baseline for size and speed.
 
-| Case                                                                                              | HarfRust 0.12                                                        | HarfBuzz                                    | In the VM                                |
-| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------- |
-| Thai, Lao: sara am after two or more marks above the consonant, as in U+0E1C U+0E34 U+0E31 U+0E33 | Copies the first mark over the others, so marks of the text are lost | Keeps the marks (`hb-shape` 15.2 on Tahoma) | `COPIES_FIRST_MARK` in `steps/thai.step` |
+## Where the VM differs from HarfBuzz on purpose
 
-## Sara am after several upper marks
+| Case                                                              | HarfBuzz 15.2.0                                                                      | The VM                                                                                                              |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Dotted circles in long texts                                      | Its syllable numbers repeat after 15, so a circle can depend on text far before it   | Compares neighbors only. No unflagged place joins wrongly                                                           |
+| A glyph deleted inside a cluster                                  | Loses the flags of that glyph                                                        | Keeps them                                                                                                          |
+| Places where tatweel can go                                       | Allows some that a break of the VM's own rules out                                   | Allows fewer                                                                                                        |
+| Pairs within one cluster                                          | Sets unsafe-to-concat, which says nothing there                                      | The same or less. Required only where builds with and without its accelerators both set it                          |
+| Characters no font has, in a program with only the font's scripts | Shapes them by their own script                                                      | Shapes them as common characters. Only clusters with a missing glyph differ                                         |
+| State machines that never end (`TestMORXTwentyfour.ttf`)          | Stops after a number of steps that depends on the text's length, wherever it is then | `Error::Endless`                                                                                                    |
+| Layout tables with glyph numbers of 24 bits                       | Reads them                                                                           | Counts the table as broken, and leaves it out. Only a font made as a test is known to have one                      |
+| Text that becomes very long                                       | Stops growing at 512 glyphs for each unit, or 65,536, and returns what there is      | `Error::TooLong` at 64 for each unit, at least 65,536 and at most 1,048,576. Seen in `kerx-attachment-overflow.ttf` |
 
-Glyph ids; HarfRust 0.16.2 and HarfBuzz 13.0.0 and 15.2.0 agree with each other:
+## Where it differs and should not
 
-| Text                             | Font               | HarfRust 0.12 and the VM | The others             |
-| -------------------------------- | ------------------ | ------------------------ | ---------------------- |
-| Thai U+0E01 U+0E48 U+0E49 U+0E33 | Sarabun            | 432, 761, **735**, 488   | 432, 761, **738**, 488 |
-| Lao U+0E81 U+0EC8 U+0EC9 U+0EB3  | Noto Sans Lao Bold | 4, 73, **67**, 34        | 4, 73, **68**, 34      |
+| Case                                                            | Difference                                                                                                       |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| LavaDevanagari, `ss04` asked for                                | HarfBuzz sorts equal lookups with a sort that is not stable, so which feature a lookup belongs to is an accident |
+| `TestMORXFourteen.ttf`, "ABBDAEE"                               | HarfBuzz ends its loop in the state it began in; the VM fails with `Error::Endless`                              |
+| `cff1-truncated-charstrings.otf`, `cff1_cid_seac.otf`, vertical | Boxes of CFF glyphs that are cut short or made of two others                                                     |
+| Fonts without `head` or `hhea`                                  | The compiler refuses them; HarfBuzz takes 1,000 units to the em                                                  |
+| Fonts that map a character to glyph 65535                       | The compiler refuses them                                                                                        |
+| NotoSansMongolian, `1826 1822 182E 182A 183D`                   | A break of the VM's own takes away one place for tatweel                                                         |
 
-The cause is the loop in `preprocess_text` of `vendor/harfrust/src/hb/ot_shaper_thai.rs` that moves the marks one place on
-to make room for nikhahit: `for i in 0..(end - start - 2) { out[i + start + 1] = out[i + start]; }`. It runs upwards, so
-each record it copies has just been overwritten by the one before.
+## Where the HarfRust fork differs from HarfBuzz
 
-None of 276 sara am in the real text that was checked follows two upper marks.
+The VM is as HarfBuzz in all of these. None has been reported upstream from here.
 
-If the user decides for the corrected output: set `COPIES_FIRST_MARK` to 0. The tests then take what they expect of texts
-with two or more upper marks right before sara am from HarfRust 0.16.2, which `bench` already builds, for glyph ids,
-clusters and positions, and count those cases beside the stale kern ones; all other texts keep the vendored fork.
-
-# Where it does not
-
-HarfBuzz 15.2.0 decides these, by `hb-shape` on the same text.
-
-| Case                                                                               | HarfRust 0.12                                                                                                                                                                                         | HarfBuzz                                | In the VM                    |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------------------------- |
-| Fonts with `morx`, scripts of the default shaper: advances of marks                | In some builds keeps them, as it compares the address of a `const` (`ot_shape.rs`, `DEFAULT_SHAPER`); upstream #736, fixed by #737 and in the fork                                                    | Sets them to zero                       | As HarfBuzz                  |
-| `morx` non-contextual substitution under features for part of the text             | Decides for every glyph by the cluster of the one the subtable before stopped at (`layout_morx_table.rs`, `cur(0)` in the loop over `i`); right in 0.16.2 and fixed in the fork                       | By the glyph's own cluster              | As HarfBuzz                  |
-| `kern` machines and pairs in runs that substitution made shorter: unsafe-to-concat | Tests the records past the run's end too (`aat/layout_common.rs`, `buffer_intersects_machine`), so a subtable can run, and flag, for glyphs that are gone. Left in the fork, whose shipped path it is | Flags every run it kerns through `kern` | Only glyphs of the run count |
-
-Local faces the last one shows in, in windows of one to eight characters of real text (stock 0.12
-against one that stops at the run's end, 799 faces, 3,214,080 windows; only that flag differs): Avenir
-face 4, Avenir Black Oblique, Aviano Sans Bold, DearJoe face 1, Phosphate faces 0 and 1, Proxima Nova
-Bold, Shabash Pro Regular, Verdana, VIP.
+1. **Sara am after two upper marks**, as in U+0E01 U+0E48 U+0E49 U+0E33. A loop in `ot_shaper_thai.rs` copies records
+   upwards over each other, so the first mark is there twice and the second is lost. HarfRust 0.16.2 is right.
+2. **Advance of a glyph past the font's count.** The fork takes the last of `hmtx`, HarfBuzz zero.
+3. **`SequenceContextFormat3::would_apply`** looks one glyph off.
+4. **Copies that overlap** in `buffer.rs`.
+5. **Legacy `kern` in runs that got shorter.** The search for a pair goes on into records left behind the run, which
+   adds unsafe-to-concat flags.
+6. **Tatweel flags of a run of one cluster.**
+7. **A feature for a range and then for the whole text.** The range should be taken back.
+8. **Hebrew U+FB1F** is looked up with the wrong key, U+05D9.
+9. **Feature variations that hold at the default position** are not applied.
+10. **Advances of marks in fonts with `morx`** depend on the address of a constant in some builds (upstream #736, fixed
+    by #737).
+11. **`morx` substitution under features for part of the text** goes by the cluster of another glyph; right in 0.16.2.

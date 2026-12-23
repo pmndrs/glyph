@@ -1,6 +1,7 @@
 //! What hosts ask of a font besides glyphs: its line metrics, and where carets go in ligatures.
 
 use super::{refuse, Out, Result};
+use crate::compiler::sound;
 use read_fonts::tables::gdef::CaretValue;
 use read_fonts::tables::glyf::Glyph;
 use read_fonts::types::GlyphId;
@@ -34,6 +35,7 @@ pub fn write(font: &FontRef, out: &mut Out) -> Result<()> {
 
 /// Ligatures whose carets are all known, with their places in ascending order.
 fn carets(font: &FontRef) -> Option<Vec<(u32, Vec<i32>)>> {
+    sound::table(font, b"GDEF", sound::has_gdef)?;
     let list = font.gdef().ok()?.lig_caret_list()?.ok()?;
     let coverage = list.coverage().ok()?;
     let mut all = Vec::new();

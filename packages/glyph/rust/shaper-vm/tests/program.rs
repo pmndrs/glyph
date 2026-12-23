@@ -1011,3 +1011,86 @@ fn other_fonts() {
         "fonts that differ, or are refused"
     );
 }
+
+/// What a long text costs grows with its length only, also where steps put glyphs in or take some
+/// out all over it.
+#[test]
+fn work_grows_with_the_text_alone() {
+    let system = "/System/Library/Fonts/Supplemental";
+    let mut run = program::Run::default();
+    let cases: [(&str, &[u8; 4], u8, &str); 5] = [
+        (
+            "NotoSansBatak-Regular.ttf",
+            b"Batk",
+            0,
+            "\u{1BC2}\u{1BC2}\u{1BEE}\u{1BF2} ",
+        ),
+        (
+            "NotoSansModi-Regular.ttf",
+            b"Modi",
+            0,
+            "\u{11640} \u{11630}",
+        ),
+        (
+            "NotoSansSyriac-Regular.ttf",
+            b"Syrc",
+            1,
+            "\u{70F}\u{710}\u{712}\u{713} ",
+        ),
+        ("Khmer MN.ttc", b"Khmr", 0, "\u{17C1} \u{1780}\u{17D2}"),
+        ("Tahoma.ttf", b"Thai", 0, "\u{E01}\u{E48}\u{E33}"),
+    ];
+    for (name, script, direction, piece) in cases {
+        let Ok(font) = std::fs::read(format!("{system}/{name}")) else {
+            println!("{name} is not here");
+            continue;
+        };
+        let compiled = load_program(&FontRef::from_index(&font, 0).unwrap()).unwrap();
+        let mut spent = |units: usize| {
+            let text: String = piece.chars().cycle().take(units).collect();
+            let r = Request::new(&text, direction, script);
+            let plan = program_plan(&compiled, &r).unwrap();
+            let done = program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run);
+            assert_eq!(done, Ok(()), "{name}, {units} characters");
+            (r.text.len() * 4096 - run.work_left()) as f64 / r.text.len() as f64
+        };
+        let (short, long) = (spent(5_000), spent(320_000));
+        println!("{name}: {short:.1} for each unit, {long:.1} in a long text");
+        assert!(long < short * 1.5 + 32.0, "{name}: {short} becomes {long}");
+    }
+}
+
+/// Text that a font makes longer and longer ends in an error of its own.
+#[test]
+fn text_of_too_many_glyphs_is_refused() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let a = font.cmap().unwrap().map_codepoint('a').unwrap().to_u32() as u16;
+    let half = |t: [u8; 2]| u16::from_be_bytes(t);
+    let long = Request::new(&"a".repeat(1000), 0, b"Latn");
+    // Every lookup makes 60 glyphs of each.
+    for (count, expected) in [(1, Ok(())), (3, Err(program::Error::TooLong))] {
+        #[rustfmt::skip]
+        let mut gsub = vec![
+            1, 0, 10, 30, 42 + count * 2,
+            1, half(*b"DF"), half(*b"LT"), 8, 4, 0, 0, 0xFFFF, 1, 0,
+            1, half(*b"ca"), half(*b"lt"), 8, 0, count,
+        ];
+        gsub.extend(0..count);
+        gsub.push(count);
+        let lookup = [&[2, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 60][..], &[a; 60]].concat();
+        gsub.extend((0..count).map(|i| 2 + count * 2 + i * lookup.len() as u16 * 2));
+        (0..count).for_each(|_| gsub.extend(&lookup));
+        let changed = with_tables(&font, &[(*b"GSUB", &big_endian(&gsub))]);
+        let compiled = load_program(&FontRef::new(&changed).unwrap()).unwrap();
+        let plan = program_plan(&compiled, &long).unwrap();
+        let mut run = program::Run::default();
+        let done = program::shape(&compiled, &plan, &program_text(&long, &[], 0), &mut run);
+        assert_eq!(done, expected, "{count} lookups");
+        assert!(
+            run.glyphs().len() <= 64_000 * 17 / 16,
+            "{}",
+            run.glyphs().len()
+        );
+    }
+}

@@ -2,6 +2,7 @@
 //! the run in place.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::load::Program;
 use super::passes::{Seen, Switched};
@@ -161,14 +162,13 @@ pub struct Run {
     pub(super) work: usize,
     /// Whether a machine that would never go on did so for the first time: see `automaton::act`.
     pub(super) goes_on: bool,
+    /// How many glyphs the text may become. None once it has become more.
+    pub(super) most: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
     pub(super) has_spaces: bool,
 }
-
-/// The work any text may take.
-pub(super) const LEAST_WORK: usize = 65536;
 
 impl Run {
     pub(super) fn start(&mut self, text: &Text) {
@@ -186,7 +186,8 @@ impl Run {
         self.has_gone = false;
         self.goes_on = false;
         let length = text.units[0].len() + text.units[1].len();
-        self.work = length.saturating_mul(4096).max(LEAST_WORK);
+        self.work = length.saturating_mul(4096).max(65536);
+        self.most = length.saturating_mul(64).clamp(1 << 16, 1 << 20);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 
@@ -195,6 +196,11 @@ impl Run {
     #[inline]
     pub(super) fn spend(&mut self, work: usize) {
         self.work = self.work.saturating_sub(work);
+    }
+
+    /// How much more could have been done: see `spend`.
+    pub fn work_left(&self) -> usize {
+        self.work
     }
 
     pub fn glyphs(&self) -> &[Glyph] {
@@ -248,20 +254,11 @@ impl Run {
     pub(super) fn seek(&mut self, number: usize) {
         let gap = self.read - self.write;
         if gap != 0 {
+            let count = self.glyphs.len();
             if number > self.write {
-                let n = number - self.write;
-                self.glyphs
-                    .copy_within(self.read..self.read + n, self.write);
-                self.lane.copy_within(self.read..self.read + n, self.write);
-                if !self.side.is_empty() {
-                    self.side.copy_within(self.read..self.read + n, self.write);
-                }
+                self.slide(count, self.read..number + gap, self.write);
             } else {
-                self.glyphs.copy_within(number..self.write, number + gap);
-                self.lane.copy_within(number..self.write, number + gap);
-                if !self.side.is_empty() {
-                    self.side.copy_within(number..self.write, number + gap);
-                }
+                self.slide(count, number..self.write, number + gap);
             }
         }
         self.write = number;
@@ -275,17 +272,50 @@ impl Run {
             return;
         }
         let end = self.glyphs.len();
+        if self.len() + count > self.most {
+            (self.most, self.work) = (0, 0);
+        }
         // Room for later ones too, or each would move the rest of a long run.
         let more = count - room + (end - self.read) / 16;
-        self.glyphs.resize(end + more, Glyph::default());
-        self.lane.resize(end + more, 0);
-        self.glyphs.copy_within(self.read..end, self.read + more);
-        self.lane.copy_within(self.read..end, self.read + more);
-        if !self.side.is_empty() {
-            self.side.resize(end + more, 0);
-            self.side.copy_within(self.read..end, self.read + more);
-        }
+        self.slide(end + more, self.read..end, self.read + more);
         self.read += more;
+    }
+
+    /// Moves records to a place in arrays of a length, with all there is for each.
+    fn slide(&mut self, length: usize, from: Range<usize>, to: usize) {
+        fn one<T: Copy + Default>(
+            items: &mut Vec<T>,
+            length: usize,
+            from: Range<usize>,
+            to: usize,
+        ) {
+            if !items.is_empty() {
+                items.resize(length, T::default());
+                items.copy_within(from, to);
+            }
+        }
+        one(&mut self.glyphs, length, from.clone(), to);
+        one(&mut self.lane, length, from.clone(), to);
+        one(&mut self.side, length, from.clone(), to);
+        one(&mut self.positions, length, from, to);
+    }
+
+    /// Writes the record before the gap again, so many times.
+    pub(super) fn repeat(&mut self, times: usize) {
+        fn one<T: Copy>(items: &mut [T], from: usize, times: usize) {
+            if let Some(item) = items.get(from).copied() {
+                items[from + 1..][..times].fill(item);
+            }
+        }
+        let Some(from) = self.write.checked_sub(1) else {
+            return;
+        };
+        self.open(times + 1);
+        one(&mut self.glyphs, from, times);
+        one(&mut self.lane, from, times);
+        one(&mut self.side, from, times);
+        one(&mut self.positions, from, times);
+        self.write += times;
     }
 
     /// Deletes the current record, giving its cluster to a neighbour.
@@ -329,6 +359,7 @@ impl Run {
         self.glyphs.truncate(self.write);
         self.lane.truncate(self.write);
         self.side.truncate(self.write);
+        self.positions.truncate(self.write);
         (self.write, self.read) = (0, 0);
     }
 
@@ -378,10 +409,10 @@ impl Run {
         self.level = level;
     }
 
-    /// Moves records of a run without a gap about, and all that goes with them.
+    /// Moves records on one side of the gap about, and all that goes with them.
     pub(super) fn each_lane(
         &mut self,
-        range: core::ops::Range<usize>,
+        range: Range<usize>,
         lanes: impl Fn(&mut [u32]),
         glyphs: impl FnOnce(&mut [Glyph]),
     ) {
@@ -403,7 +434,7 @@ impl Run {
     }
 
     /// A range that starts at or before the gap as what lies on either side of it.
-    fn halves(&self, start: usize, end: usize) -> [core::ops::Range<usize>; 2] {
+    fn halves(&self, start: usize, end: usize) -> [Range<usize>; 2] {
         if end <= self.write || self.placing {
             [start..end, end..end]
         } else if start <= self.write {

@@ -57,11 +57,16 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
         return Ok(());
     };
     let (code, numbers) = &program.steps[at];
+    let count = run.glyphs.len();
+    (run.write, run.read) = (0, 0);
+    run.lane.resize(count, 0);
     let mut values = [0; 256];
-    values[0] = run.glyphs.len() as i32;
+    values[0] = count as i32;
     let keeps = if run.level > 1 { KEEPS_CLUSTERS } else { 0 };
     let turns = if run.backward { TURNS_AROUND } else { 0 };
-    values[1] = (run.flags | keeps | turns) as i32;
+    let more = if plan.mask != WHOLE { SETS_MORE } else { 0 };
+    // The host's flags are a number that may have any bit.
+    values[1] = (run.flags & !SETS_MORE | keeps | turns | more) as i32;
     values[2] = plan.version as i32;
     values[3..][..PARAMETERS].copy_from_slice(&plan.parameters);
     values[REGISTERS..][..numbers.len()].copy_from_slice(numbers);
@@ -72,13 +77,6 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
         values,
     };
     steps.run(code)
-}
-
-/// Puts more of an item after it, if there is one.
-fn repeat<T: Copy>(items: &mut Vec<T>, at: usize, times: usize) {
-    if let Some(item) = items.get(at).copied() {
-        items.splice(at..at, core::iter::repeat_n(item, times));
-    }
 }
 
 /// Whether a number is in a set of those below 64.
@@ -121,19 +119,48 @@ impl Steps<'_> {
         self.values[word.byte(1) as usize] = value;
     }
 
-    /// The first two operands as a range of glyphs, whose work is noted.
+    /// Where the record of a number is, past the last for none.
+    #[inline(always)]
+    fn place(&self, at: i32) -> usize {
+        let (at, run) = (at as usize, &*self.run);
+        if at < run.write {
+            at
+        } else {
+            at.saturating_add(run.read - run.write)
+        }
+    }
+
+    /// Moves the gap to after so many records.
+    fn seek(&mut self, number: usize) {
+        if self.run.read != self.run.write {
+            self.burn(number.abs_diff(self.run.write));
+        }
+        self.run.seek(number);
+    }
+
+    /// Makes room for records at the gap, as many as wanted.
+    fn make_room(&mut self, count: usize) {
+        if self.run.read - self.run.write < count {
+            self.burn(self.run.glyphs.len() - self.run.read);
+        }
+        self.burn(count);
+        self.run.open(count + 1);
+    }
+
+    /// The first two operands as a range of glyphs right before the gap, whose work is noted.
     fn range(&mut self, word: Word) -> (usize, usize) {
-        let count = self.run.glyphs.len();
+        let count = self.run.len();
         let end = (self.value(word, 2).max(0) as usize).min(count);
         let from = (self.value(word, 1).max(0) as usize).min(end);
         self.burn(end - from);
+        self.seek(end);
         (from, end)
     }
 
     /// A field of a record. There are none before the first or after the last.
     #[inline(always)]
     fn field(&self, field: u32, at: i32) -> i32 {
-        let at = at as usize;
+        let at = self.place(at);
         let side = self.run.side.get(at).copied().unwrap_or(0);
         if field <= ORIGIN {
             return (side >> (field * 8) & 255) as i32;
@@ -167,7 +194,7 @@ impl Steps<'_> {
     }
 
     fn put(&mut self, field: u32, at: i32, value: i32) {
-        let (at, value) = (at as usize, value as u32);
+        let (at, value) = (self.place(at), value as u32);
         let Some(glyph) = self.run.glyphs.get_mut(at) else {
             return;
         };
@@ -201,7 +228,7 @@ impl Steps<'_> {
 
     fn find(&mut self, word: Word, is_last: bool) -> i32 {
         let (from, to) = (self.value(word, 2).max(0), self.value(word, 3));
-        let to = to.min(self.run.glyphs.len() as i32);
+        let to = to.min(self.run.len() as i32);
         let (field, test) = (word.plain(4), word.plain(5));
         let (low, high) = (self.value(word, 6), self.value(word, 7));
         let passes = |at: &i32| {
@@ -236,7 +263,10 @@ impl Steps<'_> {
             let word = Word(code[at]);
             at += 1;
             let goes = match word.plain(0) {
-                END => return Ok(()),
+                END => {
+                    self.run.finish_pass();
+                    return Ok(());
+                }
                 JUMP => true,
                 LOAD | MOVE => {
                     self.set(word, self.value(word, 2));
@@ -340,29 +370,27 @@ impl Steps<'_> {
                     .each_lane(from..to, |lane| lane.reverse(), |glyphs| glyphs.reverse());
             }
             INSERT => {
-                let at = (self.value(word, 1).max(0) as usize).min(self.run.glyphs.len());
-                let from = self.value(word, 2) as usize;
+                let at = (self.value(word, 1).max(0) as usize).min(self.run.len());
                 let c = self.value(word, 3) as u32;
-                self.burn(self.run.glyphs.len() - at);
-                if let Some(glyph) = self.run.glyphs.get(from).copied() {
+                self.seek(at);
+                self.make_room(1);
+                let from = self.place(self.value(word, 2));
+                let run = &mut *self.run;
+                if let Some(glyph) = run.glyphs.get(from).copied() {
                     let id = self.program.glyph_of(c).unwrap_or(0) & 0xFFFF | self.program.put_in;
-                    self.run.glyphs.insert(at, Glyph { id, ..glyph });
-                    self.run.lane.insert(at, c);
-                    if let Some(side) = self.run.side.get(from).copied() {
-                        self.run.side.insert(at, side);
+                    run.glyphs[at] = Glyph { id, ..glyph };
+                    run.lane[at] = c;
+                    if let Some(side) = run.side.get(from).copied() {
+                        run.side[at] = side;
                     }
+                    run.write += 1;
                 }
-                self.values[0] = self.run.glyphs.len() as i32;
+                self.values[0] = self.run.len() as i32;
             }
             REMOVE => {
-                let (from, to) = self.range(word);
-                self.burn(self.run.glyphs.len() - from);
-                self.run.glyphs.drain(from..to);
-                self.run.lane.drain(from..to);
-                if !self.run.side.is_empty() {
-                    self.run.side.drain(from..to);
-                }
-                self.values[0] = self.run.glyphs.len() as i32;
+                let (from, _) = self.range(word);
+                self.run.write = from;
+                self.values[0] = self.run.len() as i32;
             }
             CLASSIFY => {
                 let table = self.program.categories.get(word.plain(1) as usize);
@@ -376,6 +404,7 @@ impl Steps<'_> {
             SCAN => {
                 let automaton = &self.program.automata[word.plain(1) as usize];
                 let outside = [2, 3].map(|i| u32::try_from(self.value(word, i)).ok());
+                self.run.finish_pass();
                 scan(automaton, outside, self.run);
             }
             FORGET => {
@@ -421,7 +450,7 @@ impl Steps<'_> {
             }
             PAIRED => {
                 let run = &*self.run;
-                let count = run.lane.len();
+                let count = run.len();
                 let from = (self.value(word, 2).max(0) as usize).min(count);
                 let says = self.value(word, 4) as u32;
                 let table = self.program.keys(word.plain(3) as usize);
@@ -429,15 +458,15 @@ impl Steps<'_> {
                 let half = |key: Option<&u32>| key.map_or(0, |key| key >> 16 & 0x7FFF);
                 let near = half(table.column(0).first())..=half(table.column(0).last());
                 let passes = |at: &usize| {
-                    let a = run.lane[*at];
+                    let a = run.lane[run.place(*at)];
                     if a & !0x17FFF != 0 || !near.contains(&(a & 0x7FFF)) {
                         return false;
                     }
-                    let seen = |at: &usize| run.glyphs[*at].props & IGNORABLE == 0;
+                    let seen = |at: &usize| run.glyphs[run.place(*at)].props & IGNORABLE == 0;
                     let Some(next) = (at + 1..count).find(seen) else {
                         return false;
                     };
-                    let b = run.lane[next];
+                    let b = run.lane[run.place(next)];
                     let key = a >> 16 << 31 | (a & 0x7FFF) << 16 | b & 0xFFFF;
                     a >> 16 == b >> 16 && table.find(key) == Some(says)
                 };
@@ -454,16 +483,14 @@ impl Steps<'_> {
                 }
             }
             REPEAT => {
-                let at = self.value(word, 1) as usize;
+                let at = self.value(word, 1).max(0) as usize;
                 let times = self.value(word, 2).clamp(0, 255) as usize;
-                self.burn(self.run.glyphs.len() + 16 * times);
-                if self.run.work != 0 {
-                    repeat(&mut self.run.glyphs, at, times);
-                    repeat(&mut self.run.side, at, times);
-                    repeat(&mut self.run.positions, at, times);
-                    self.run.lane.resize(self.run.glyphs.len(), 0);
+                if at < self.run.len() {
+                    self.seek(at + 1);
+                    self.make_room(times);
+                    self.run.repeat(times);
                 }
-                self.values[0] = self.run.glyphs.len() as i32;
+                self.values[0] = self.run.len() as i32;
             }
             // The loader has checked that there are no others.
             _ => {}

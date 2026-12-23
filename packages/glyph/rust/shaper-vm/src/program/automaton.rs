@@ -336,6 +336,10 @@ struct Acting<'a> {
     has_acted: bool,
 }
 
+/// How often a machine may read the same glyph before it is taken to do so for ever. Some put in
+/// thousands of glyphs that way.
+const LONGEST_STAY: usize = 1 << 16;
+
 /// Runs a transducer over a run whose glyphs are in the order it reads them.
 pub(super) fn act(
     program: &Program,
@@ -356,10 +360,10 @@ pub(super) fn act(
         places: [0; PLACES],
     };
     let mut state = START;
+    let mut stayed = 0;
     loop {
-        let run = &mut *acting.run;
-        // Nearly out of work: whether this step changes anything is worth knowing.
-        let before = (run.work == 1).then(|| acting.whole(state));
+        // About to be taken for one that never goes on: does this step change anything?
+        let before = (stayed == LONGEST_STAY - 1).then(|| acting.whole(state));
         let run = &mut *acting.run;
         let glyph = run.glyphs.get(run.read);
         let is_over = glyph.is_none();
@@ -383,13 +387,16 @@ pub(super) fn act(
             // One that comes back to where it was would do so for ever, and goes on instead. From
             // then on every one does, as in HarfBuzz when it has done all it may.
             if is_staying && before.is_some_and(|before| before == acting.whole(state)) {
-                (acting.run.goes_on, acting.run.work) = (true, LEAST_WORK);
+                acting.run.goes_on = true;
             }
             stays = is_staying && !acting.run.goes_on;
         }
         let run = &mut *acting.run;
-        // A machine that never goes on uses up what may be done.
-        run.spend(stays as usize);
+        stayed = if stays { stayed + 1 } else { 0 };
+        if stayed == LONGEST_STAY {
+            // It never goes on, and changes the text all the time.
+            run.work = 0;
+        }
         if run.read >= run.glyphs.len() || run.work == 0 {
             break;
         }

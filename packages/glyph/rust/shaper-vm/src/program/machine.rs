@@ -641,8 +641,7 @@ impl<'a> Machine<'a> {
         if glyphs.is_empty() {
             self.run.delete();
         } else {
-            // A record made counts for more than one looked at.
-            self.run.spend(16 * glyphs.len());
+            self.run.spend(glyphs.len());
             if self.run.work == 0 {
                 return self.run.seek(at + 1);
             }

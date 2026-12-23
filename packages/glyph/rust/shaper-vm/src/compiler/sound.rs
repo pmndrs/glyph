@@ -1,6 +1,9 @@
 //! Whether tables hold together. HarfBuzz reads a table with one bad offset in it as if the font
 //! did not have the table at all, so what is said here decides which tables a font has.
 
+mod layout;
+
+pub use layout::{has_gdef, has_gpos, has_gsub};
 use read_fonts::{types::Tag, FontData, FontRef, TableProvider};
 
 /// Bytes of a table, and which of them the part looked at now may use. Positions count from the

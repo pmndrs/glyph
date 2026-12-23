@@ -421,6 +421,8 @@ pub const FIELDS: u32 = 15;
 pub const KEEPS_CLUSTERS: u32 = 1 << 31;
 /// Another: the run is turned around once it is done.
 pub const TURNS_AROUND: u32 = 1 << 30;
+/// Another: features that are on for the whole text have bits other than the one they share.
+pub const SETS_MORE: u32 = 1 << 29;
 
 pub const REGISTERS: usize = 64;
 /// Registers after those for the glyph count and the buffer's flags: which of its tags the font
