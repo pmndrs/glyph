@@ -1,5 +1,6 @@
 //! How far glyphs move the pen, where vertical text hangs them, and how far they reach.
 
+use super::colors::is_sound;
 use super::cover::cover;
 use super::pictures::Pictures;
 use super::{Out, Set};
@@ -173,7 +174,9 @@ impl<'a> Shapes<'a> {
             outlines: font.loca(None).ok().zip(font.glyf().ok()),
             curves: cff2().or_else(cff),
             pictures: Pictures::new(font),
-            has_colors: font.colr().is_ok(),
+            has_colors: font
+                .colr()
+                .is_ok_and(|t| is_sound(t.offset_data().as_bytes())),
         }
     }
 
