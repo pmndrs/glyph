@@ -4,6 +4,11 @@
 //! can reach, and reports the output it wrote as spans; nothing keeps the state before it.
 //! Positions, breaks and instance fields are the bits a cold layout of the same text produces.
 //!
+//! A record says where its glyph is from the start of its segment, a word, and which placement slot
+//! holds that start. Neither depends on the text before it, and records keep slack between them, so
+//! an edit rewrites the words it reached and moves the rest through the placement lane at most.
+//! Slack is zeros: a record of zeros has no extent, and a renderer may draw it.
+//!
 //! Scope: one font, one style, one resource, one left-to-right column, start aligned. Anything
 //! else is refused as `FlatError::Unsupported`. A refusal can arrive after the lanes moved, so the
 //! paragraph is then invalid until `set_text`: the text is the source and the rest is derived.
@@ -17,20 +22,16 @@ use crate::{
     engine::{
         cluster_state::{
             CLUSTER_HARD_BREAK, CLUSTER_REQUIRED_BREAK, CLUSTER_SAFE_BEFORE, ISLAND_CAP,
-            LAYOUT_CHUNK,
         },
-        codec::{InputScope, InputSource, PhysicalBufferMut, SemanticInputBatch},
+        codec::{
+            InputScope, InputSource, PhysicalBufferMut, ProgramDescriptor, SemanticInputBatch,
+        },
         codec_gather::SRGB8_TO_LINEAR_BITS,
         flow_composition::inline_line_extents,
         font_binding::MISSING_RESOURCE_INDEX,
         frame::*,
         layout_units::layout_units_from_scaled,
         line_composition::{ClusterLineFacts, LineCursor, layout_next_line_integer_facts},
-        run_local::{LAYOUT_CUT, RowLanes},
-        run_local_kernel::{
-            BlockIndex, ClusterEnd, ClusterLanes, GlyphUnits, KernelScratch, RunInput, ScaleSpan,
-            layout_run,
-        },
         shaping_state::GLYPH_FLAG_UNSAFE_TO_BREAK,
         style_state::ResolvedStyle,
     },
@@ -44,7 +45,6 @@ use islands::{Edges, Islands, Lanes, Pricing};
 /// cluster's shaping can re-derive this one's break without the break lane.
 const OPPORTUNITY: u8 = 1 << 7;
 const DERIVED: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_BREAK_CORRECTION;
-const ANY_BREAK: u8 = CLUSTER_ALLOWED_BREAK | CLUSTER_REQUIRED_BREAK | CLUSTER_HARD_BREAK;
 /// Fitted lines held before they replace the lines they supersede.
 const LINE_BATCH: usize = 128;
 /// Records gathered per codec execution.
@@ -127,31 +127,108 @@ pub struct FlatLine {
     segment_count: u32,
 }
 
+impl FlatLine {
+    fn segments(&self) -> Range<usize> {
+        let start = self.segment_start as usize;
+        start..start + self.segment_count as usize
+    }
+}
+
 /// Set on a segment's first glyph when its glyphs are an island's.
 const ISLAND_GLYPH: u32 = 1 << 31;
 
-/// Consecutive glyphs drawn at one translation; its index is their placement slot.
+/// Consecutive glyphs drawn from one origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Segment {
     glyph_start: u32,
     glyph_count: u32,
+    /// Its row of the placement lane.
+    slot: u32,
+    /// Its records, one per drawn glyph.
+    record_start: u32,
+    record_count: u32,
 }
 
-/// A run of at most 64 clusters of one hard line whose rows share an anchor.
-#[derive(Clone, Copy, Debug, Default)]
-struct Block {
-    cluster_start: u32,
-    anchor_inline: f64,
-    anchor_block: f64,
+/// The slot of a segment that has none yet, or whose slot a new segment took over.
+const NO_SLOT: u32 = u32::MAX;
+/// The record start of a segment whose records are still to be written.
+const UNWRITTEN: u32 = u32::MAX;
+/// Records are laid out in pages that start with an eighth of their room left.
+const RECORD_PAGE: u32 = 128;
+const RECORD_FILL: u32 = 112;
+/// The most clusters one segment holds. Its glyphs stay near its origin, where `f32` is exact
+/// enough, even in a text without spaces.
+const SEGMENT_CAP: usize = 64;
+
+impl Segment {
+    fn record_end(&self) -> u32 {
+        self.record_start + self.record_count
+    }
+
+    fn glyphs(&self) -> Range<usize> {
+        let start = (self.glyph_start & !ISLAND_GLYPH) as usize;
+        start..start + self.glyph_count as usize
+    }
+
+    fn is_island(&self) -> bool {
+        self.glyph_start & ISLAND_GLYPH != 0
+    }
+}
+
+/// Rows a call wrote, as bits over pages of 16.
+#[derive(Clone, Debug, Default)]
+pub struct Dirty(Vec<u64>);
+
+impl Dirty {
+    const PAGE: u32 = 16;
+
+    fn mark(&mut self, rows: Range<u32>) {
+        if rows.is_empty() {
+            return;
+        }
+        let pages = rows.start / Self::PAGE..rows.end.div_ceil(Self::PAGE);
+        let words = pages.end.div_ceil(64) as usize;
+        if self.0.len() < words {
+            self.0.resize(words, 0);
+        }
+        for page in pages {
+            self.0[page as usize / 64] |= 1 << (page % 64);
+        }
+    }
+
+    /// Maximal runs of written pages, clipped to `rows` rows.
+    pub fn spans(&self, rows: u32) -> impl Iterator<Item = Range<u32>> + '_ {
+        let set = |page: u32| {
+            self.0
+                .get(page as usize / 64)
+                .is_some_and(|word| word >> (page % 64) & 1 != 0)
+        };
+        let mut page = 0;
+        let pages = rows.div_ceil(Self::PAGE);
+        core::iter::from_fn(move || {
+            while page < pages && !set(page) {
+                page += if self.0.get(page as usize / 64).is_none_or(|word| *word == 0) {
+                    64 - page % 64
+                } else {
+                    1
+                };
+            }
+            let start = page;
+            while page < pages && set(page) {
+                page += 1;
+            }
+            (start < page).then(|| start * Self::PAGE..(page * Self::PAGE).min(rows))
+        })
+    }
 }
 
 /// What the last call wrote and a renderer has to read again.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct FlatDirty {
     /// Records of every instance buffer.
-    pub records: Range<u32>,
+    pub records: Dirty,
     /// Rows of the placement lane.
-    pub placements: Range<u32>,
+    pub placements: Dirty,
 }
 
 /// Sizes of the work the last call did, for the measurement.
@@ -159,19 +236,19 @@ pub struct FlatDirty {
 pub struct FlatWork {
     pub shaped_units: u32,
     pub fitted_lines: u32,
-    pub laid_out_clusters: u32,
+    pub placed_clusters: u32,
     pub gathered_records: u32,
 }
 
-#[derive(Clone, Copy)]
+/// Clusters an edit rebuilt, and the glyphs they own.
 struct ClusterChange {
-    /// Clusters `start..end` were rebuilt; `old_end` is `end` before the edit.
     start: usize,
     end: usize,
     old_end: usize,
-    /// A hard break entered or left the window.
-    hard_lines: bool,
-    glyphs_changed: bool,
+    glyph_start: u32,
+    glyph_end: u32,
+    /// `glyph_end` before the edit.
+    old_glyph_end: u32,
 }
 
 #[derive(Default)]
@@ -189,9 +266,6 @@ pub struct FlatParagraph {
     runs: Vec<ShapingRun>,
     /// Glyph lanes in text order, which for left-to-right runs is shaping order.
     shape: ShapeArena,
-    ink: Vec<[i16; 4]>,
-    /// Whether each glyph has an outline and a raster: whether it is a record.
-    drawn: Vec<bool>,
     /// The one resource drawn glyphs read.
     resource: Option<u32>,
 
@@ -202,24 +276,20 @@ pub struct FlatParagraph {
     advance_units: Vec<i64>,
     glyph_starts: Vec<u32>,
     glyph_counts: Vec<u32>,
-    /// The pen at each cluster within its block's hard line stretch.
-    prefixes: Vec<f64>,
-    opportunities: usize,
-    dense: bool,
 
-    blocks: Vec<Block>,
-    rows: RowLanes,
     lines: Vec<FlatLine>,
+    /// In drawing order; each line owns a stretch.
     segments: Vec<Segment>,
-    /// Where each segment's glyphs draw.
+    /// Where each slot's segment starts.
     placements: Vec<[f32; 2]>,
-    /// The record after each segment's last.
-    record_ends: Vec<u32>,
+    free_slots: Vec<u32>,
     islands: Islands,
-    record_count: u32,
-    /// Whether the last placement gave later segments other indices.
-    slots_moved: bool,
+    /// The record after the last segment's last.
+    record_end: u32,
+    /// How many records are drawn, slack left out.
+    live_records: u32,
     buffers: Vec<Vec<u8>>,
+    strides: Vec<usize>,
 
     dirty: FlatDirty,
     work: FlatWork,
@@ -230,9 +300,11 @@ pub struct FlatParagraph {
     probe: ShapeArena,
     windows: Vec<ShapeWindow>,
     next_runs: Vec<ShapingRun>,
-    index: BlockIndex,
-    kernel: KernelScratch,
+    /// The analysed window's clusters before the edit.
+    old_bounds: Vec<u32>,
+    old_flags: Vec<u8>,
     fitted: Vec<FlatLine>,
+    drawn_up: Vec<(Segment, [f32; 2])>,
     columns_f32: Vec<Vec<f32>>,
     columns_u32: Vec<Vec<u32>>,
 }
@@ -298,48 +370,6 @@ macro_rules! lanes {
     };
 }
 
-/// Rewrites a range of the segment lanes in place.
-struct SegmentWriter<'a> {
-    segments: &'a mut Vec<Segment>,
-    placements: &'a mut Vec<[f32; 2]>,
-    record_ends: &'a mut Vec<u32>,
-    write: usize,
-    /// The end of the range being replaced.
-    limit: usize,
-    dirty: Range<usize>,
-    /// Whether a segment since the flag was last cleared names other glyphs than before.
-    moved: bool,
-}
-
-impl SegmentWriter<'_> {
-    fn push(&mut self, segment: Segment, placement: [f32; 2]) -> Flat<()> {
-        if segment.glyph_count == 0 {
-            return Ok(());
-        }
-        if self.write == self.limit {
-            let room = if self.limit == self.segments.len() {
-                1
-            } else {
-                64
-            };
-            regap(self.segments, self.limit, 0, room)?;
-            regap(self.placements, self.limit, 0, room)?;
-            regap(self.record_ends, self.limit, 0, room)?;
-            self.limit += room;
-        }
-        if core::mem::replace(&mut self.segments[self.write], segment) != segment {
-            self.moved = true;
-        }
-        let old = &mut self.placements[self.write];
-        if old.map(f32::to_bits) != placement.map(f32::to_bits) {
-            *old = placement;
-            self.dirty = self.dirty.start.min(self.write)..self.write + 1;
-        }
-        self.write += 1;
-        Ok(())
-    }
-}
-
 impl FlatParagraph {
     pub fn new(context: &mut FlatContext<'_>, config: FlatConfig) -> Flat<Self> {
         let mut style = ResolvedStyle::default();
@@ -392,8 +422,16 @@ impl FlatParagraph {
     pub fn lines(&self) -> &[FlatLine] {
         &self.lines
     }
+    /// The records a renderer draws, slack included.
     pub fn record_count(&self) -> u32 {
-        self.record_count
+        self.record_end
+    }
+    /// The records the instance buffers hold. The ones past `record_count` are zeros.
+    pub fn record_capacity(&self) -> u32 {
+        match (self.buffers.first(), self.strides.first()) {
+            (Some(bytes), Some(stride)) => (bytes.len() / stride) as u32,
+            _ => 0,
+        }
     }
     pub fn placements(&self) -> &[[f32; 2]] {
         &self.placements
@@ -414,6 +452,8 @@ impl FlatParagraph {
 
     /// Replaces the whole text. This is also how a failed paragraph recovers.
     pub fn set_text(&mut self, context: &mut FlatContext<'_>, text: &[u16]) -> Flat<()> {
+        self.work = FlatWork::default();
+        self.dirty = FlatDirty::default();
         self.clear();
         self.valid = true;
         let result = self.edit(context, 0, 0, text);
@@ -427,8 +467,6 @@ impl FlatParagraph {
         self.scripts.clear();
         self.runs.clear();
         self.shape.clear();
-        self.ink.clear();
-        self.drawn.clear();
         self.resource = None;
         self.bounds.clear();
         self.bounds.push(0);
@@ -437,15 +475,14 @@ impl FlatParagraph {
         self.advance_units.clear();
         self.glyph_starts.clear();
         self.glyph_counts.clear();
-        self.prefixes.clear();
-        self.opportunities = 0;
-        self.blocks.clear();
         self.lines.clear();
         self.segments.clear();
-        self.record_ends.clear();
+        self.free_slots.clear();
         self.islands.clear();
         self.placements.clear();
-        self.record_count = 0;
+        self.erase(0..self.record_capacity());
+        self.record_end = 0;
+        self.live_records = 0;
         self.valid = false;
     }
 
@@ -476,6 +513,8 @@ impl FlatParagraph {
             self.dirty = FlatDirty::default();
             return Ok(());
         }
+        self.work = FlatWork::default();
+        self.dirty = FlatDirty::default();
         let result = self.edit(context, start, removed, inserted);
         self.settle(result)
     }
@@ -509,17 +548,17 @@ impl FlatParagraph {
         self.lines.clear();
         self.fit_lines(context, 0, usize::MAX, 0)?;
         let lines = self.lines.len();
-        if let Some(line) = self.place(context, 0, lines)? {
-            self.gather(context, line, lines)?;
-        }
+        let placed = self.place(context, 0..lines, u32::MAX..u32::MAX)?;
+        self.write_records(context, placed)?;
         self.valid = true;
         Ok(())
     }
 
-    fn glyph_at(&self, cluster: usize) -> usize {
+    /// Where a cluster's glyphs start among `total`.
+    fn glyph_at(&self, cluster: usize, total: usize) -> usize {
         self.glyph_starts
             .get(cluster)
-            .map_or(self.shape.glyph_ids.len(), |start| *start as usize)
+            .map_or(total, |start| *start as usize)
     }
 
     fn edit(
@@ -529,8 +568,6 @@ impl FlatParagraph {
         removed: usize,
         inserted: &[u16],
     ) -> Flat<()> {
-        self.work = FlatWork::default();
-        self.dirty = FlatDirty::default();
         crate::bidi::analyze_into(inserted, DIRECTION_LTR, &mut self.bidi)
             .map_err(|_| EngineError::InvalidRequest)?;
         if self.bidi.levels.iter().any(|level| *level != 0)
@@ -540,50 +577,80 @@ impl FlatParagraph {
         }
         self.valid = false;
         let change = self.splice_clusters(context, start, removed, inserted)?;
-        let count = self.flags.len();
-        let cut = self.lay_out_blocks(&change)?;
         let delta = (change.end as u32).wrapping_sub(change.old_end as u32);
         self.islands
             .edit(change.start.saturating_sub(1), change.old_end + 1, delta);
         let compacted = self.islands.compact()?;
+        self.move_segments(&change, compacted);
 
-        // The break of the cluster before the window depends on the window's first cluster.
-        let first = change.start.saturating_sub(1);
-        let dense = count >= LAYOUT_CHUNK && self.opportunities * 2 >= count;
-        let all = core::mem::replace(&mut self.dense, dense) != dense || compacted;
+        // The break of the cluster before the window depends on the window's first cluster, and a
+        // line edge draws clusters shaped with the ones around it.
+        let reach = ISLAND_CAP + SHAPING_CONTEXT;
+        let first = change.start.saturating_sub(reach);
         let line = self
             .lines
             .partition_point(|line| line.cluster_start as usize <= first)
             .saturating_sub(3);
         let old_lines = self.lines.len();
         let settled = self.fit_lines(context, line, change.old_end, delta)?;
-        let line_at = |lines: &[FlatLine], cluster: usize| {
-            lines.partition_point(|line| (line.cluster_start as usize) < cluster)
-        };
-        let lines = self.lines.len();
-        let steady = delta == 0 && !change.hard_lines && !change.glyphs_changed && !all;
-        let end = if steady && lines == old_lines && settled < count {
-            line_at(&self.lines, settled.max(cut.end))
+        let all = self.lines.len();
+        // A refit that reached the end also wrote the empty line after a last break.
+        let end = if compacted || settled == self.flags.len() {
+            all
         } else {
-            lines
+            let last = settled.max(change.end + reach);
+            self.lines
+                .partition_point(|line| (line.cluster_start as usize) < last)
         };
-        let cut_line = self
-            .lines
-            .partition_point(|line| line.cluster_start as usize <= cut.start)
-            .saturating_sub(1);
-        let start = if all { 0 } else { line.min(cut_line) };
-        let moved = self.place(context, start, end)?;
-        self.gather(
+        let placed = self.place(
             context,
-            if all {
-                0
-            } else {
-                moved.map_or(cut_line, |line| line.min(cut_line))
-            },
-            end,
+            if compacted { 0 } else { line }..end,
+            change.glyph_start..change.glyph_end,
         )?;
+        if old_lines != all {
+            self.move_lines(end);
+        }
+        self.write_records(context, placed)?;
         self.valid = true;
         Ok(())
+    }
+
+    /// Follows the glyphs an edit moved, and forgets which glyphs the segments drew that it
+    /// rebuilt, or that drew islands which moved.
+    fn move_segments(&mut self, change: &ClusterChange, islands_moved: bool) {
+        let by = change.glyph_end.wrapping_sub(change.old_glyph_end);
+        for segment in &mut self.segments {
+            if segment.is_island() {
+                if islands_moved {
+                    segment.glyph_count = 0;
+                }
+            } else if segment.glyph_start >= change.old_glyph_end {
+                segment.glyph_start = segment.glyph_start.wrapping_add(by);
+            } else if segment.glyph_start >= change.glyph_start {
+                segment.glyph_count = 0;
+            }
+        }
+    }
+
+    /// Puts the lines from `from` on at their block positions, which is all that changed for them.
+    fn move_lines(&mut self, from: usize) {
+        let mut top = self.top_of(from);
+        for line in &self.lines[from..] {
+            let block = (top + self.line_above) as f32;
+            for segment in &self.segments[line.segments()] {
+                let old = &mut self.placements[segment.slot as usize][1];
+                if old.to_bits() != block.to_bits() {
+                    *old = block;
+                    self.dirty.placements.mark(segment.slot..segment.slot + 1);
+                }
+            }
+            top += self.line_height;
+        }
+    }
+
+    /// A line's position is a repeated sum, so that it is the bits the flow gives it.
+    fn top_of(&self, line: usize) -> f64 {
+        (0..line).fold(0.0, |top, _| top + self.line_height)
     }
 
     /// Text, scripts, shaping and the cluster lanes for one edit.
@@ -594,7 +661,7 @@ impl FlatParagraph {
         removed: usize,
         inserted: &[u16],
     ) -> Flat<ClusterChange> {
-        let mut hard_lines = inserted.iter().any(|unit| is_hard_unit(*unit))
+        let hard_lines = inserted.iter().any(|unit| is_hard_unit(*unit))
             || self.text[start..start + removed]
                 .iter()
                 .any(|unit| is_hard_unit(*unit));
@@ -614,6 +681,10 @@ impl FlatParagraph {
         let inner = analysed.partition_point(|bound| bound + base < window.from)
             ..analysed.partition_point(|bound| bound + base < window.to);
         let last = first + inner.len();
+        self.old_bounds.clear();
+        grow(&mut self.old_bounds, old_last - first)?;
+        self.old_bounds
+            .extend_from_slice(&self.bounds[first..old_last]);
         splice(&mut self.bounds, first..old_last, &analysed[inner])?;
         for bound in &mut self.bounds[first..last] {
             *bound += base;
@@ -643,10 +714,7 @@ impl FlatParagraph {
         };
         let (new_text, old_glyphs, probe_glyphs) = match whole {
             Some(spliced) => spliced,
-            None => {
-                hard_lines = true;
-                self.shape_runs(context, edit, text_shift)?
-            }
+            None => self.shape_runs(context, edit, text_shift)?,
         };
         let glyph_start = old_glyphs.start;
         let old_glyph_count = old_glyphs.len();
@@ -673,28 +741,13 @@ impl FlatParagraph {
         if shape.glyph_ids[glyph_start..glyph_end].contains(&0) {
             return Err(FlatError::Unsupported(Unsupported::Fallback));
         }
-        regap(&mut self.ink, glyph_start, old_glyph_count, new_glyph_count)?;
-        let table = context
-            .shaper
-            .font_ink_table(context.font)
-            .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-        regap(
-            &mut self.drawn,
-            glyph_start,
-            old_glyph_count,
-            new_glyph_count,
-        )?;
-        let resources = resources_of(&self.style, context)?;
-        for glyph in glyph_start..glyph_end {
-            let id = shape.glyph_ids[glyph];
-            let (ink, outlined) = table.units(id);
-            let resource = resources[usize::from(id)];
-            let drawn = outlined && resource != MISSING_RESOURCE_INDEX;
-            if drawn && *self.resource.get_or_insert(resource) != resource {
+        let ink = Drawable::new(&self.style, context)?;
+        for id in &shape.glyph_ids[glyph_start..glyph_end] {
+            if let Some(resource) = ink.resource(*id)
+                && *self.resource.get_or_insert(resource) != resource
+            {
                 return Err(FlatError::Unsupported(Unsupported::Resources));
             }
-            self.ink[glyph] = ink;
-            self.drawn[glyph] = drawn;
         }
 
         // Rebuild every cluster the text window or the shaped window covers.
@@ -709,23 +762,20 @@ impl FlatParagraph {
             .max(self.bounds.partition_point(|bound| *bound < new_text.end))
             .min(clusters);
         let old_end = end + old_last - last;
-        let lost = self.flags[start..old_end]
-            .iter()
-            .filter(|flags| **flags & ANY_BREAK != 0)
-            .count();
         let before = start.checked_sub(1);
-        let lost =
-            lost + before.map_or(0, |before| usize::from(self.flags[before] & ANY_BREAK != 0));
         // The cluster before the window keeps its glyphs, so the window's start after them.
         let glyph_base = before.map_or(0, |before| {
             (self.glyph_starts[before] + self.glyph_counts[before]) as usize
         });
+        self.old_flags.clear();
+        grow(&mut self.old_flags, old_last - first)?;
+        self.old_flags
+            .extend_from_slice(&self.flags[first..old_last]);
         regap(&mut self.flags, first, old_last - first, last - first)?;
         regap(&mut self.advances, start, old_end - start, end - start)?;
         regap(&mut self.advance_units, start, old_end - start, end - start)?;
         regap(&mut self.glyph_starts, start, old_end - start, end - start)?;
         regap(&mut self.glyph_counts, start, old_end - start, end - start)?;
-        regap(&mut self.prefixes, start, old_end - start, end - start)?;
         self.break_opportunities(window, first..last);
         let glyph_shift = (new_glyph_count as u32).wrapping_sub(old_glyph_count as u32);
         shift(&mut self.glyph_starts[end..], glyph_shift);
@@ -734,17 +784,46 @@ impl FlatParagraph {
         for cluster in before.unwrap_or(0)..end {
             self.derive_break(cluster);
         }
-        let gained = self.flags[before.unwrap_or(0)..end]
-            .iter()
-            .filter(|flags| **flags & ANY_BREAK != 0)
-            .count();
-        self.opportunities = self.opportunities + gained - lost;
+
+        // The analysis restarts only where nothing before can matter, which can be a whole line
+        // away. The change is what differs: the text, the shaped window, and clusters or breaks.
+        let reshaped =
+            new_text.start.min(edit.new_start as u32)..new_text.end.max(edit.new_end as u32);
+        let same = |new: usize, old: usize, by: u32| {
+            self.bounds[first + new] == self.old_bounds[old].wrapping_add(by)
+                && self.flags[first + new] == self.old_flags[old]
+        };
+        let (new_count, old_count) = (last - first, old_last - first);
+        let mut head = 0;
+        while head < new_count.min(old_count)
+            && self.bounds[first + head + 1] <= reshaped.start
+            && same(head, head, 0)
+        {
+            head += 1;
+        }
+        let mut tail = 0;
+        while head + tail < new_count.min(old_count)
+            && self.bounds[last - tail - 1] >= reshaped.end
+            && same(new_count - tail - 1, old_count - tail - 1, text_shift)
+        {
+            tail += 1;
+        }
+        // The window grew past the analysis only for glyphs that were shaped again.
+        let start = if start == first { first + head } else { start };
+        let (end, old_end) = if end == last {
+            (last - tail, old_last - tail)
+        } else {
+            (end, old_end)
+        };
+        let total = self.shape.glyph_ids.len();
+        let glyph_end = self.glyph_at(end, total) as u32;
         Ok(ClusterChange {
             start,
             end,
             old_end,
-            hard_lines,
-            glyphs_changed: old_glyph_count != new_glyph_count,
+            glyph_start: self.glyph_at(start, total) as u32,
+            glyph_end,
+            old_glyph_end: glyph_end.wrapping_sub(glyph_shift),
         })
     }
 
@@ -1052,11 +1131,12 @@ impl FlatParagraph {
         };
         let mut cursor = 0;
         for item in &self.scripts {
-            let mut start = cursor;
+            let cut = cursor;
+            let mut start = cut;
             let bound = self.bounds.partition_point(|bound| *bound < item.text_end);
             let end = self.bounds[bound] as usize;
             cursor = end;
-            for offset in start..end {
+            for offset in cut..end {
                 if is_hard_unit(self.text[offset]) {
                     push(start, offset, item.script)?;
                     start = offset + 1;
@@ -1071,8 +1151,8 @@ impl FlatParagraph {
     fn break_opportunities(&mut self, window: crate::unicode::EditWindow, clusters: Range<usize>) {
         for cluster in clusters.clone() {
             let unit = self.text[self.bounds[cluster] as usize];
-            self.flags[cluster] = u8::from(is_hard_unit(unit)) * CLUSTER_HARD_BREAK
-                | u8::from(unit == 0x20) * CLUSTER_SPACE;
+            self.flags[cluster] = (u8::from(is_hard_unit(unit)) * CLUSTER_HARD_BREAK)
+                | (u8::from(unit == 0x20) * CLUSTER_SPACE);
         }
         let mut cluster = clusters.start;
         for line_break in self.unicode.line_breaks() {
@@ -1136,7 +1216,7 @@ impl FlatParagraph {
             self.advances[cluster] = advance;
             self.advance_units[cluster] = layout_units_from_scaled(advance);
             self.flags[cluster] =
-                flags | u8::from(glyph != first && unsafe_before == 0) * CLUSTER_SAFE_BEFORE;
+                flags | (u8::from(glyph != first && unsafe_before == 0) * CLUSTER_SAFE_BEFORE);
         }
         Ok(())
     }
@@ -1158,115 +1238,6 @@ impl FlatParagraph {
                 self.flags[cluster] = flags | DERIVED;
             }
         }
-    }
-
-    /// Lays out the 64-cluster blocks an edit reached. Blocks are counted from the hard line's
-    /// first cluster, so an edit that changes the count moves every later cut of its line.
-    fn lay_out_blocks(&mut self, change: &ClusterChange) -> Flat<Range<usize>> {
-        let count = self.flags.len();
-        let line_start = last_hard_break(&self.flags[..change.start]).map_or(0, |at| at + 1);
-        let cut = line_start + (change.start - line_start) / LAYOUT_CHUNK * LAYOUT_CHUNK;
-        let same_phase = change.end == change.old_end && !change.hard_lines;
-        let line_end =
-            |from: usize| first_hard_break(&self.flags[from..]).map_or(count, |at| from + at);
-        let mut end = line_end(change.end.max(cut));
-        if same_phase {
-            // The window can reach into a later hard line, whose blocks count from its own start.
-            let from = last_hard_break(&self.flags[..change.end]).map_or(0, |at| at + 1);
-            end = end.min(from + (change.end - from).div_ceil(LAYOUT_CHUNK) * LAYOUT_CHUNK);
-        }
-        let cluster_shift = (change.end as u32).wrapping_sub(change.old_end as u32);
-        let old_end = (end as u32).wrapping_sub(cluster_shift);
-        let first = self
-            .blocks
-            .partition_point(|block| (block.cluster_start as usize) < cut);
-        let last = self
-            .blocks
-            .partition_point(|block| block.cluster_start < old_end)
-            .max(first);
-        self.index.clear();
-        self.work.laid_out_clusters = (end - cut) as u32;
-
-        // Rows of later hard lines keep their values; rows of this one are rewritten.
-        let glyphs = self.shape.glyph_ids.len();
-        let old_glyphs = self.rows.len();
-        let kept = glyphs - self.glyph_at(end);
-        let head = self.glyph_at(end);
-        for lane in self.rows.lanes_mut() {
-            if kept == 0 {
-                grow(lane, glyphs.saturating_sub(old_glyphs))?;
-                lane.resize(glyphs, 0.0);
-            } else {
-                let start = self.glyph_starts.get(cut).map_or(head, |at| *at as usize);
-                regap(lane, start, old_glyphs - kept - start, head - start)?;
-            }
-        }
-        let spans = [ScaleSpan {
-            glyph_end: glyphs as u32,
-            scale: f64::from(self.style.font_size) / self.units_per_em,
-            baseline_shift: f64::from(self.style.baseline_shift),
-        }];
-        let mut cluster_start = cut;
-        while cluster_start < end {
-            if self.flags[cluster_start] & CLUSTER_HARD_BREAK != 0 {
-                self.index.cluster_blocks.push(u32::MAX);
-                self.index.cluster_prefixes.push(0.0);
-                cluster_start += 1;
-                continue;
-            }
-            let cluster_end = first_hard_break(&self.flags[cluster_start..end])
-                .map_or(end, |at| cluster_start + at);
-            layout_run(
-                &mut self.index,
-                &mut self.rows,
-                &mut self.kernel,
-                &RunInput {
-                    units: GlyphUnits {
-                        inline_advance: &self.shape.x_advances,
-                        inline_offset: &self.shape.x_offsets,
-                        block_offset: &self.shape.y_offsets,
-                        ink: &self.ink,
-                    },
-                    spans: &spans,
-                    clusters: ClusterLanes {
-                        glyph_starts: &self.glyph_starts,
-                        glyph_counts: &self.glyph_counts,
-                        flags: &self.flags,
-                        detached_mask: CLUSTER_HARD_BREAK,
-                        end: ClusterEnd::Resync(&self.advances),
-                    },
-                    cluster_start,
-                    cluster_end,
-                    reverse: false,
-                    cut: LAYOUT_CUT,
-                },
-            )
-            .map_err(|_| EngineError::InvalidRequest)?;
-            cluster_start = cluster_end;
-        }
-        self.prefixes[cut..end].copy_from_slice(&self.index.cluster_prefixes);
-        for block in &mut self.blocks[last..] {
-            block.cluster_start = block.cluster_start.wrapping_add(cluster_shift);
-        }
-        regap(
-            &mut self.blocks,
-            first,
-            last - first,
-            self.index.blocks.len(),
-        )?;
-        let mut open = u32::MAX;
-        for (offset, block) in self.index.cluster_blocks.iter().enumerate() {
-            if *block != open && *block != u32::MAX {
-                let source = &self.index.blocks[*block as usize];
-                self.blocks[first + *block as usize] = Block {
-                    cluster_start: (cut + offset) as u32,
-                    anchor_inline: source.anchor_inline,
-                    anchor_block: source.anchor_block,
-                };
-            }
-            open = *block;
-        }
-        Ok(cut..end)
     }
 
     /// Refits lines from line `line` until a line starts where an old line past the edit did.
@@ -1366,194 +1337,302 @@ impl FlatParagraph {
         Ok(settled)
     }
 
-    /// Rewrites the placement segments of lines `from..end`. Returns the first line that names
-    /// other glyphs, or the same ones at other segment indices, than before.
+    /// Whether a segment starts before `cluster` when one is open. Every rule reads the text
+    /// around the cut alone, so an edit elsewhere leaves the cut where it is.
+    fn cuts_before(&self, cluster: usize) -> bool {
+        let (before, flags) = (self.flags[cluster - 1], self.flags[cluster]);
+        if before & CLUSTER_SPACE != 0 {
+            return flags & CLUSTER_SPACE == 0;
+        }
+        // Text without spaces offers a break almost everywhere; one in eight is a cut.
+        before & OPPORTUNITY != 0
+            && self.text[self.bounds[cluster - 1] as usize].wrapping_mul(0x9e37) >> 13 == 0
+    }
+
+    /// Draws up the segments of `lines` again. A segment of the glyphs an old one had keeps its
+    /// slot and its records unless it touches `edited`, the glyphs an edit rebuilt. Returns the
+    /// segments of the lines.
     fn place(
         &mut self,
         context: &mut FlatContext<'_>,
-        from: usize,
-        end: usize,
-    ) -> Flat<Option<usize>> {
-        let start_of = |lines: &[FlatLine], line: usize, all: usize| {
-            lines
-                .get(line)
-                .map_or(all, |line| line.segment_start as usize)
-        };
-        // Lines after the first are replaced by a refit, so only the ones around are asked.
-        let write = match from.checked_sub(1) {
-            Some(previous) => {
-                let previous = self.lines[previous];
-                previous.segment_start as usize + previous.segment_count as usize
-            }
-            None => 0,
-        };
-        let old_limit = start_of(
-            if end == self.lines.len() {
-                &[]
-            } else {
-                &self.lines
-            },
-            end,
-            self.segments.len(),
-        );
-        let mut writer = SegmentWriter {
-            segments: &mut self.segments,
-            placements: &mut self.placements,
-            record_ends: &mut self.record_ends,
-            write,
-            limit: old_limit,
-            dirty: usize::MAX..0,
-            moved: false,
-        };
-        let mut moved = None;
-        // `block_start` is a repeated sum, so a line's position is the bits the flow gives it.
-        let mut top = 0.0_f64;
-        for _ in 0..from {
+        lines: Range<usize>,
+        edited: Range<u32>,
+    ) -> Flat<Range<usize>> {
+        let first = lines
+            .start
+            .checked_sub(1)
+            .map_or(0, |line| self.lines[line].segments().end);
+        let old = first
+            ..self
+                .lines
+                .get(lines.end)
+                .map_or(self.segments.len(), |line| line.segments().start);
+        self.drawn_up.clear();
+        let mut kept = old.start;
+        let mut top = self.top_of(lines.start);
+        for line in lines.clone() {
+            let baseline = (top + self.line_above) as f32;
             top += self.line_height;
-        }
-        let first = self
-            .lines
-            .get(from)
-            .map_or(0, |line| line.cluster_start as usize);
-        let mut block = self
-            .blocks
-            .partition_point(|block| (block.cluster_start as usize) < first);
-        for line in from..end {
-            let current = self.lines[line];
-            let baseline = top + self.line_above;
-            let (start, stop) = (current.cluster_start as usize, current.cluster_end as usize);
-            let segment_start = writer.write;
+            let line_first = self.drawn_up.len();
+            let (start, end) = (
+                self.lines[line].cluster_start as usize,
+                self.lines[line].cluster_end as usize,
+            );
             let lanes = lanes!(self);
             let Edges { lead, tail } =
                 self.islands
-                    .edges(context, lanes, (start, stop), &mut self.work.shaped_units)?;
+                    .edges(context, lanes, (start, end), &mut self.work.shaped_units)?;
             let mut cursor = 0.0_f64;
-            let mut body = start..stop;
+            let mut body = start..end;
             if let Some((island, end)) = lead {
-                cursor = self
-                    .islands
-                    .draw(lanes, island, cursor, baseline, &mut writer)?;
+                let (glyphs, extent) = self.islands.placed(island);
+                self.draw_up(glyphs, true, [0.0, baseline], &mut kept, &old, &edited)?;
+                cursor = extent;
                 body.start = end;
             }
             if let Some((_, start)) = tail {
                 body.end = start;
             }
-            while self
-                .blocks
-                .get(block)
-                .is_some_and(|next| (next.cluster_start as usize) < body.start)
-            {
-                block += 1;
-            }
-            let visible = stop - usize::from(current.hard_break && stop > start);
-            let spaces = self.flags[start..visible]
-                .iter()
-                .rev()
-                .take_while(|flags| **flags & CLUSTER_SPACE != 0)
-                .count();
-            let hanging = visible - spaces;
-            let mut open: Option<(usize, [f32; 2])> = None;
-            let mut close = |open: &mut Option<(usize, [f32; 2])>, glyph: usize| -> Flat<()> {
-                match open.take() {
-                    Some((start, placement)) => writer.push(
-                        Segment {
-                            glyph_start: start as u32,
-                            glyph_count: (glyph - start) as u32,
-                        },
-                        placement,
-                    ),
-                    None => Ok(()),
-                }
-            };
-            for cluster in body.clone() {
-                let flags = self.flags[cluster];
-                if self
-                    .blocks
-                    .get(block)
-                    .is_some_and(|next| next.cluster_start as usize == cluster)
+            self.work.placed_clusters += body.len() as u32;
+            // The first cluster and glyph of the open segment, and its pen.
+            let mut open: Option<(usize, u32, f64)> = None;
+            for cluster in body {
+                let hard = self.flags[cluster] & CLUSTER_HARD_BREAK != 0;
+                if let Some((from, glyph, pen)) = open
+                    && (hard || cluster - from >= SEGMENT_CAP || self.cuts_before(cluster))
                 {
-                    block += 1;
-                    close(&mut open, self.glyph_starts[cluster] as usize)?;
+                    let glyphs = glyph..self.glyph_starts[cluster];
+                    let at = [pen as f32, baseline];
+                    self.draw_up(glyphs, false, at, &mut kept, &old, &edited)?;
+                    open = None;
                 }
-                if flags & CLUSTER_HARD_BREAK != 0 {
-                    close(&mut open, self.glyph_starts[cluster] as usize)?;
+                if hard {
                     continue;
                 }
-                if cluster == hanging {
-                    // The spaces that hang are placed on their own, at a pen that can round apart.
-                    let inline = (cursor - self.prefixes[cluster]
-                        + self.blocks[block - 1].anchor_inline)
-                        as f32;
-                    if open.is_some_and(|(_, [at, _])| at.to_bits() != inline.to_bits()) {
-                        close(&mut open, self.glyph_starts[cluster] as usize)?;
-                    }
-                }
-                if open.is_none() {
-                    let at = &self.blocks[block - 1];
-                    open = Some((
-                        self.glyph_starts[cluster] as usize,
-                        [
-                            (cursor - self.prefixes[cluster] + at.anchor_inline) as f32,
-                            (baseline + at.anchor_block) as f32,
-                        ],
-                    ));
+                if open.is_none() && self.glyph_counts[cluster] != 0 {
+                    open = Some((cluster, self.glyph_starts[cluster], cursor));
                 }
                 cursor += self.advances[cluster];
-                if !self.dense && flags & ANY_BREAK != 0 {
-                    close(
-                        &mut open,
-                        (self.glyph_starts[cluster] + self.glyph_counts[cluster]) as usize,
-                    )?;
-                }
             }
-            if let Some(last) = body.clone().last() {
-                close(
-                    &mut open,
-                    (self.glyph_starts[last] + self.glyph_counts[last]) as usize,
-                )?;
+            if let Some((_, glyph, pen)) = open {
+                let last = tail.map_or(end, |(_, start)| start) - 1;
+                let glyphs = glyph..self.glyph_starts[last] + self.glyph_counts[last];
+                let at = [pen as f32, baseline];
+                self.draw_up(glyphs, false, at, &mut kept, &old, &edited)?;
             }
             if let Some((island, _)) = tail {
-                self.islands
-                    .draw(lanes, island, cursor, baseline, &mut writer)?;
-            }
-            if writer.moved && moved.is_none() {
-                moved = Some(line);
+                let (glyphs, _) = self.islands.placed(island);
+                let at = [cursor as f32, baseline];
+                self.draw_up(glyphs, true, at, &mut kept, &old, &edited)?;
             }
             let written = &mut self.lines[line];
-            written.segment_start = segment_start as u32;
-            written.segment_count = (writer.write - segment_start) as u32;
-            top += self.line_height;
+            written.segment_start = (first + line_first) as u32;
+            written.segment_count = (self.drawn_up.len() - line_first) as u32;
         }
-        let SegmentWriter {
-            write,
-            limit,
-            mut dirty,
-            ..
-        } = writer;
-        regap(&mut self.segments, write, limit - write, 0)?;
-        regap(&mut self.placements, write, limit - write, 0)?;
-        regap(&mut self.record_ends, write, limit - write, 0)?;
-        if write != old_limit {
-            // Every later segment has another index, and its records another slot.
-            moved = moved.or(Some(end));
-            dirty = dirty.start.min(write.min(old_limit))..self.placements.len();
-            let by = (write as u32).wrapping_sub(old_limit as u32);
-            for later in &mut self.lines[end..] {
+
+        for at in old.clone() {
+            let segment = self.segments[at];
+            if segment.slot != NO_SLOT {
+                self.free_slots.push(segment.slot);
+                self.live_records -= segment.record_count;
+                self.erase(segment.record_start..segment.record_end());
+            }
+        }
+        let ink = Drawable::new(&self.style, context)?;
+        for (segment, placement) in &mut self.drawn_up {
+            if segment.slot == NO_SLOT {
+                let ids = if segment.is_island() {
+                    &self.islands.shape.glyph_ids
+                } else {
+                    &self.shape.glyph_ids
+                };
+                segment.record_count = ids[segment.glyphs()]
+                    .iter()
+                    .filter(|id| ink.resource(**id).is_some())
+                    .count() as u32;
+                self.live_records += segment.record_count;
+                segment.slot = match self.free_slots.pop() {
+                    Some(slot) => slot,
+                    None => {
+                        grow(&mut self.placements, 1)?;
+                        self.placements.push([f32::NAN; 2]);
+                        self.placements.len() as u32 - 1
+                    }
+                };
+            }
+            let old = &mut self.placements[segment.slot as usize];
+            if old.map(f32::to_bits) != placement.map(f32::to_bits) {
+                *old = *placement;
+                self.dirty.placements.mark(segment.slot..segment.slot + 1);
+            }
+        }
+        let new = self.drawn_up.len();
+        regap(&mut self.segments, old.start, old.len(), new)?;
+        for (segment, (drawn, _)) in self.segments[old.start..].iter_mut().zip(&self.drawn_up) {
+            *segment = *drawn;
+        }
+        let by = (new as u32).wrapping_sub(old.len() as u32);
+        if by != 0 {
+            for later in &mut self.lines[lines.end..] {
                 later.segment_start = later.segment_start.wrapping_add(by);
             }
         }
-        self.dirty.placements = if dirty.start < dirty.end {
-            dirty.start as u32..dirty.end as u32
-        } else {
-            0..0
-        };
-        self.slots_moved = write != old_limit;
-        Ok(moved)
+        Ok(old.start..old.start + new)
     }
 
-    /// Fills the codec's columns for the drawn glyphs of lines `from..end` and executes it over
-    /// them, and over the lines after them while their records are not where they were.
-    fn gather(&mut self, context: &FlatContext<'_>, from: usize, end: usize) -> Flat<()> {
+    /// Adds a segment to the ones drawn up, as the old one of the same glyphs if there is one
+    /// from `kept` on.
+    fn draw_up(
+        &mut self,
+        glyphs: Range<u32>,
+        island: bool,
+        placement: [f32; 2],
+        kept: &mut usize,
+        old: &Range<usize>,
+        edited: &Range<u32>,
+    ) -> Flat<()> {
+        let mut segment = Segment {
+            glyph_start: glyphs.start | if island { ISLAND_GLYPH } else { 0 },
+            glyph_count: glyphs.end - glyphs.start,
+            slot: NO_SLOT,
+            record_start: UNWRITTEN,
+            record_count: 0,
+        };
+        // An island's glyphs are its own: an edit that reaches them shapes another.
+        if island || glyphs.end < edited.start || glyphs.start > edited.end {
+            let mut at = *kept;
+            while at < old.end {
+                let candidate = self.segments[at];
+                if (candidate.glyph_start, candidate.glyph_count)
+                    == (segment.glyph_start, segment.glyph_count)
+                {
+                    segment = candidate;
+                    self.segments[at].slot = NO_SLOT;
+                    *kept = at + 1;
+                    break;
+                }
+                // Body segments ascend; islands stand between them in no order.
+                if !candidate.is_island()
+                    && candidate.glyph_count != 0
+                    && (island || candidate.glyph_start > segment.glyph_start)
+                {
+                    *kept = at;
+                    break;
+                }
+                at += 1;
+            }
+        }
+        grow(&mut self.drawn_up, 1)?;
+        self.drawn_up.push((segment, placement));
+        Ok(())
+    }
+
+    /// Zeros records nothing draws any more.
+    fn erase(&mut self, records: Range<u32>) {
+        if records.is_empty() {
+            return;
+        }
+        for (buffer, stride) in self.buffers.iter_mut().zip(&self.strides) {
+            buffer[records.start as usize * stride..records.end as usize * stride].fill(0);
+        }
+        self.dirty.records.mark(records);
+    }
+
+    /// Finds room for the unwritten records of segments `placed` and writes them.
+    fn write_records(&mut self, context: &FlatContext<'_>, placed: Range<usize>) -> Flat<()> {
+        let all = self.segments.len();
+        let mut range = placed;
+        let end = |segments: &[Segment]| segments.last().map_or(0, Segment::record_end);
+        if self
+            .segments
+            .last()
+            .is_some_and(|last| last.record_start != UNWRITTEN)
+            && end(&self.segments) > self.live_records * 2 + 1024
+        {
+            // Deletions left more slack than text.
+            for at in 0..all {
+                self.lift(at);
+            }
+            range = 0..all;
+        }
+        let mut at = range.start;
+        while at < range.end {
+            if self.segments[at].record_start != UNWRITTEN {
+                at += 1;
+                continue;
+            }
+            let stop = self.make_room(at);
+            self.encode(context, at..stop)?;
+            at = stop;
+        }
+        self.record_end = end(&self.segments);
+        Ok(())
+    }
+
+    /// Takes a segment's records away for them to be written elsewhere.
+    fn lift(&mut self, at: usize) {
+        let segment = self.segments[at];
+        if segment.record_start != UNWRITTEN {
+            self.erase(segment.record_start..segment.record_end());
+            self.segments[at].record_start = UNWRITTEN;
+        }
+    }
+
+    /// Gives the unwritten segments from `at` on their records: between the written ones around
+    /// them if those leave room, else by moving the ones after them until a sixteenth of what
+    /// moved is free. That slack ends up behind the new records, where the next edit needs it.
+    /// Returns the segment after the last that has to be written.
+    fn make_room(&mut self, at: usize) -> usize {
+        let low = at
+            .checked_sub(1)
+            .map_or(0, |before| self.segments[before].record_end());
+        let mut end = at;
+        let mut total = 0;
+        while let Some(segment) = self.segments.get(end)
+            && segment.record_start == UNWRITTEN
+        {
+            total += segment.record_count;
+            end += 1;
+        }
+        let fresh = end;
+        let mut slack = 0;
+        while let Some(next) = self.segments.get(end) {
+            if next.record_start != UNWRITTEN && next.record_start >= low + total + slack {
+                let mut record = low;
+                for segment in &mut self.segments[at..fresh] {
+                    segment.record_start = record;
+                    record += segment.record_count;
+                }
+                let mut record = self.segments[end].record_start;
+                for segment in self.segments[fresh..end].iter_mut().rev() {
+                    record -= segment.record_count;
+                    segment.record_start = record;
+                }
+                return end;
+            }
+            total += next.record_count;
+            slack = 8 + total / 16;
+            self.lift(end);
+            end += 1;
+        }
+        // Nothing follows, so the pages start over with their slack.
+        let mut record = low;
+        for (index, segment) in self.segments[at..end].iter_mut().enumerate() {
+            if index != 0 && at + index == fresh {
+                record += RECORD_PAGE - RECORD_FILL;
+            }
+            let used = record % RECORD_PAGE;
+            if used != 0 && used + segment.record_count > RECORD_FILL {
+                record = record.next_multiple_of(RECORD_PAGE);
+            }
+            segment.record_start = record;
+            record += segment.record_count;
+        }
+        end
+    }
+
+    /// Writes the records of `segments` where they were given room.
+    fn encode(&mut self, context: &FlatContext<'_>, segments: Range<usize>) -> Flat<()> {
         let binding = context.binding;
         let strike = binding
             .strike_for(self.style.font_size, self.style.raster_pixel_ratio)
@@ -1566,377 +1645,319 @@ impl FlatParagraph {
                 binding.program_variant(),
             )
             .ok_or(EngineError::InvalidRequest)?;
-        let f32_count = usize::from(program.f32_input_count);
-        let u32_count = usize::from(program.u32_input_count);
-        while self.columns_f32.len() < f32_count {
+        self.strides.clear();
+        self.strides
+            .extend(program.buffers.iter().map(|schema| schema.stride()));
+        while self.columns_f32.len() < usize::from(program.f32_input_count) {
             self.columns_f32.push(alloc::vec![0.0; RECORD_BATCH]);
         }
-        while self.columns_u32.len() < u32_count {
+        while self.columns_u32.len() < usize::from(program.u32_input_count) {
             self.columns_u32.push(alloc::vec![0; RECORD_BATCH]);
         }
         while self.buffers.len() < program.buffers.len() {
             self.buffers.push(Vec::new());
         }
-        let first_segment = self
-            .lines
-            .get(from)
-            .map_or(self.segments.len(), |line| line.segment_start as usize);
-        let mut record = first_segment
-            .checked_sub(1)
-            .map_or(0, |segment| self.record_ends[segment] as usize);
-        let first_record = record;
-        let end = if self.slots_moved {
-            self.lines.len()
-        } else {
-            end
+        let end = self.segments[segments.end - 1].record_end() as usize;
+        for (bytes, stride) in self.buffers.iter_mut().zip(&self.strides) {
+            let missing = (end * stride).saturating_sub(bytes.len());
+            grow(bytes, missing)?;
+            bytes.resize(bytes.len() + missing, 0);
+        }
+        let ink = Drawable::new(&self.style, context)?;
+        let scale = f64::from(self.style.font_size) / self.units_per_em;
+        let mut encoder = Encoder {
+            context,
+            program,
+            style: &self.style,
+            strike_base: strike as usize * binding.glyph_count() as usize,
+            resource: self.resource.unwrap_or(0) as usize,
+            rows: Rows::default(),
+            columns_f32: &mut self.columns_f32,
+            columns_u32: &mut self.columns_u32,
+            buffers: &mut self.buffers,
         };
-        let sources_of = |island: bool| {
-            if island {
-                (
-                    &self.islands.rows,
-                    &self.islands.shape.glyph_ids,
-                    &self.islands.drawn,
-                )
+        for segment in &self.segments[segments] {
+            self.dirty
+                .records
+                .mark(segment.record_start..segment.record_end());
+            self.work.gathered_records += segment.record_count;
+            encoder.seek(segment.record_start as usize)?;
+            let island = segment.is_island();
+            let shape = if island {
+                &self.islands.shape
             } else {
-                (&self.rows, &self.shape.glyph_ids, &self.drawn)
-            }
-        };
-        let mut batch = Batch::default();
-        let mut execute = |batch: &mut Batch, record: usize| -> Flat<()> {
-            let length = batch.length;
-            if length == 0 {
-                return Ok(());
-            }
-            batch.close();
-            for piece in 0..batch.piece_count {
-                let (range, island) = batch.piece(piece);
-                let (rows, glyph_ids, _) = sources_of(island);
-                let lanes = GatherLanes {
-                    rows,
-                    glyph_ids,
-                    sources: &batch.sources[range.clone()],
-                    slots: &batch.slots[range.clone()],
-                    binding,
-                    strike_base: strike as usize * binding.glyph_count() as usize,
-                    resource: self.resource.unwrap_or(0) as usize,
-                    style: &self.style,
-                };
-                let (f32_inputs, u32_inputs) = program.inputs.split_at(f32_count);
-                for (source, column) in f32_inputs.iter().zip(&mut self.columns_f32) {
-                    lanes.f32s(*source, &mut column[range.clone()])?;
-                }
-                for (source, column) in u32_inputs.iter().zip(&mut self.columns_u32) {
-                    lanes.u32s(*source, &mut column[range.clone()])?;
-                }
-            }
-            let mut f32_fields: [&[f32]; 32] = [&[]; 32];
-            let mut u32_fields: [&[u32]; 32] = [&[]; 32];
-            for (field, column) in f32_fields.iter_mut().zip(&self.columns_f32[..f32_count]) {
-                *field = &column[..length];
-            }
-            for (field, column) in u32_fields.iter_mut().zip(&self.columns_u32[..u32_count]) {
-                *field = &column[..length];
-            }
-            let mut outputs: Vec<PhysicalBufferMut<'_>> = Vec::new();
-            grow(&mut outputs, program.buffers.len())?;
-            for (bytes, schema) in self.buffers.iter_mut().zip(&program.buffers) {
-                let needed = (record + length) * schema.stride();
-                if bytes.len() < needed {
-                    grow(bytes, needed - bytes.len())?;
-                    bytes.resize(needed, 0);
-                }
-                outputs.push(PhysicalBufferMut {
-                    schema: *schema,
-                    bytes,
-                });
-            }
-            context
-                .codec
-                .execute(
-                    context.capability_set,
-                    binding.technique(),
-                    binding.program_variant(),
-                    SemanticInputBatch {
-                        f32_fields: &f32_fields[..f32_count],
-                        u32_fields: &u32_fields[..u32_count],
-                        record_count: length,
-                    },
-                    record,
-                    &mut outputs,
-                )
-                .map_err(|_| EngineError::InvalidRequest)?;
-            *batch = Batch::default();
-            Ok(())
-        };
-        let mut finished = true;
-        let mut shifted = false;
-        for (at, line) in self.lines.iter().enumerate().skip(from) {
-            if at >= end && !shifted {
-                finished = false;
-                break;
-            }
-            let segments = line.segment_start as usize
-                ..line.segment_start as usize + line.segment_count as usize;
-            for slot in segments {
-                let segment = self.segments[slot];
-                let island = segment.glyph_start & ISLAND_GLYPH != 0;
-                let mut glyph = (segment.glyph_start & !ISLAND_GLYPH) as usize;
-                let stop = glyph + segment.glyph_count as usize;
-                let drawn = sources_of(island).2;
-                while glyph < stop {
-                    if batch.length == RECORD_BATCH {
-                        execute(&mut batch, record)?;
-                        record += RECORD_BATCH;
-                    }
-                    batch.open(island);
-                    let take = (stop - glyph).min(RECORD_BATCH - batch.length);
-                    for drawn in &drawn[glyph..glyph + take] {
-                        batch.sources[batch.length] = glyph as u32;
-                        batch.slots[batch.length] = slot as u32;
-                        batch.length += usize::from(*drawn);
-                        glyph += 1;
-                        // `take` leaves room for every glyph, so the index stays inside.
-                        if batch.length == RECORD_BATCH {
-                            break;
-                        }
+                &self.shape
+            };
+            let glyphs = segment.glyphs();
+            let (mut root, mut pen) = (0.0, 0.0);
+            // The cluster that owns the segment's first glyph is the last to start there.
+            let mut cluster = if island {
+                0
+            } else {
+                self.glyph_starts
+                    .partition_point(|start| *start as usize <= glyphs.start)
+                    - 1
+            };
+            for glyph in glyphs {
+                if island {
+                    pen = self.islands.pens[glyph];
+                } else {
+                    while (self.glyph_starts[cluster] + self.glyph_counts[cluster]) as usize
+                        <= glyph
+                    {
+                        root += self.advances[cluster];
+                        pen = root;
+                        cluster += 1;
                     }
                 }
-                let record_end = (record + batch.length) as u32;
-                shifted = core::mem::replace(&mut self.record_ends[slot], record_end) != record_end;
+                let id = shape.glyph_ids[glyph];
+                if ink.resource(id).is_some() {
+                    encoder.push(
+                        id,
+                        segment.slot,
+                        ink.row(
+                            id,
+                            pen + f64::from(shape.x_offsets[glyph]) * scale,
+                            0.0 - f64::from(shape.y_offsets[glyph]) * scale,
+                            scale,
+                        ),
+                    )?;
+                }
+                pen += f64::from(shape.x_advances[glyph]).abs() * scale;
             }
         }
-        let length = batch.length;
-        execute(&mut batch, record)?;
-        record += length;
-        self.work.gathered_records = (record - first_record) as u32;
-        self.dirty.records = first_record as u32..record as u32;
-        if finished {
-            self.record_count = record as u32;
+        encoder.flush()
+    }
+
+    /// Every record drawn, in drawing order.
+    #[cfg(feature = "oracle")]
+    pub fn drawn_records(&self) -> impl Iterator<Item = u32> + '_ {
+        self.segments
+            .iter()
+            .flat_map(|segment| segment.record_start..segment.record_end())
+    }
+}
+
+/// What decides whether a glyph is a record: an outline and a raster of it.
+struct Drawable<'a> {
+    resources: &'a [u32],
+    ink: crate::FontInkTable<'a>,
+}
+
+impl<'a> Drawable<'a> {
+    fn new(style: &ResolvedStyle, context: &'a FlatContext<'_>) -> Flat<Self> {
+        Ok(Self {
+            resources: context
+                .binding
+                .strike_for(style.font_size, style.raster_pixel_ratio)
+                .and_then(|strike| context.binding.strike_resource_indices(strike))
+                .ok_or(EngineError::InvalidRequest)?,
+            ink: context
+                .shaper
+                .font_ink_table(context.font)
+                .ok_or(EngineError::InvalidRequest)?,
+        })
+    }
+
+    fn resource(&self, id: u16) -> Option<u32> {
+        let resource = *self.resources.get(usize::from(id))?;
+        (resource != MISSING_RESOURCE_INDEX && self.ink.units(id).1).then_some(resource)
+    }
+
+    /// A glyph's origin and ink from its segment's origin, as `SEMANTIC_F32_INLINE_START..=`
+    /// `SEMANTIC_F32_BLOCK_ORIGIN` orders them.
+    fn row(&self, id: u16, inline: f64, block: f64, scale: f64) -> [f32; 6] {
+        let [inline_min, block_min, inline_max, block_max] = self.ink.units(id).0.map(f64::from);
+        [
+            (inline + inline_min * scale) as f32,
+            (block - block_max * scale) as f32,
+            ((inline_max - inline_min) * scale) as f32,
+            ((block_max - block_min) * scale) as f32,
+            inline as f32,
+            block as f32,
+        ]
+    }
+}
+
+/// Consecutive records waiting for the codec.
+struct Rows {
+    start: usize,
+    length: usize,
+    ids: [u16; RECORD_BATCH],
+    slots: [u32; RECORD_BATCH],
+    lanes: [[f32; RECORD_BATCH]; 6],
+}
+
+impl Default for Rows {
+    fn default() -> Self {
+        Self {
+            start: 0,
+            length: 0,
+            ids: [0; RECORD_BATCH],
+            slots: [0; RECORD_BATCH],
+            lanes: [[0.0; RECORD_BATCH]; 6],
+        }
+    }
+}
+
+struct Encoder<'a> {
+    context: &'a FlatContext<'a>,
+    program: &'a ProgramDescriptor,
+    style: &'a ResolvedStyle,
+    strike_base: usize,
+    resource: usize,
+    rows: Rows,
+    columns_f32: &'a mut [Vec<f32>],
+    columns_u32: &'a mut [Vec<u32>],
+    buffers: &'a mut [Vec<u8>],
+}
+
+impl Encoder<'_> {
+    /// Moves to `record`, which ends the batch unless it is the next one.
+    fn seek(&mut self, record: usize) -> Flat<()> {
+        if record != self.rows.start + self.rows.length {
+            self.flush()?;
+            self.rows.start = record;
         }
         Ok(())
     }
 
-    /// The codec inputs of every record, for the comparison with a cold gather.
-    #[cfg(feature = "oracle")]
-    pub fn semantic_f32(&self, context: &FlatContext<'_>, field: u8) -> Flat<Vec<f32>> {
-        let mut out = Vec::new();
-        for segment in &self.segments {
-            let island = segment.glyph_start & ISLAND_GLYPH != 0;
-            let start = segment.glyph_start & !ISLAND_GLYPH;
-            let (rows, glyph_ids, drawn) = if island {
-                (
-                    &self.islands.rows,
-                    &self.islands.shape.glyph_ids,
-                    &self.islands.drawn,
-                )
-            } else {
-                (&self.rows, &self.shape.glyph_ids, &self.drawn)
-            };
-            let sources: Vec<u32> = (start..start + segment.glyph_count)
-                .filter(|glyph| drawn[*glyph as usize])
-                .collect();
-            let at = out.len();
-            out.resize(at + sources.len(), 0.0);
-            GatherLanes {
-                rows,
-                glyph_ids,
-                sources: &sources,
-                slots: &[],
-                binding: context.binding,
-                strike_base: 0,
-                resource: 0,
-                style: &self.style,
-            }
-            .f32s(InputSource::semantic(field), &mut out[at..])?;
+    fn push(&mut self, id: u16, slot: u32, row: [f32; 6]) -> Flat<()> {
+        if self.rows.length == RECORD_BATCH {
+            self.flush()?;
         }
-        Ok(out)
+        let at = self.rows.length;
+        self.rows.ids[at] = id;
+        self.rows.slots[at] = slot;
+        for (lane, value) in self.rows.lanes.iter_mut().zip(row) {
+            lane[at] = value;
+        }
+        self.rows.length += 1;
+        Ok(())
     }
 
-    /// Where each record's placement puts it.
-    #[cfg(feature = "oracle")]
-    pub fn drawn_placements(&self) -> Vec<[f32; 2]> {
-        let mut out = Vec::new();
-        for (segment, placement) in self.segments.iter().zip(&self.placements) {
-            let start = (segment.glyph_start & !ISLAND_GLYPH) as usize;
-            let drawn = if segment.glyph_start & ISLAND_GLYPH != 0 {
-                &self.islands.drawn
-            } else {
-                &self.drawn
-            };
-            let count = drawn[start..start + segment.glyph_count as usize]
-                .iter()
-                .filter(|drawn| **drawn)
-                .count();
-            out.resize(out.len() + count, *placement);
+    /// Runs the codec over the waiting records.
+    fn flush(&mut self) -> Flat<()> {
+        let length = self.rows.length;
+        if length == 0 {
+            return Ok(());
         }
-        out
-    }
-}
-
-/// Records waiting for the codec, in stretches that read the same glyph lanes.
-struct Batch {
-    sources: [u32; RECORD_BATCH],
-    slots: [u32; RECORD_BATCH],
-    length: usize,
-    /// Where each stretch ends and whether it reads the islands' lanes.
-    pieces: [(u32, bool); RECORD_BATCH + 1],
-    piece_count: usize,
-    island: bool,
-}
-
-impl Default for Batch {
-    fn default() -> Self {
-        Self {
-            sources: [0; RECORD_BATCH],
-            slots: [0; RECORD_BATCH],
-            length: 0,
-            pieces: [(0, false); RECORD_BATCH + 1],
-            piece_count: 0,
-            island: false,
+        let binding = self.context.binding;
+        let f32_count = usize::from(self.program.f32_input_count);
+        let u32_count = usize::from(self.program.u32_input_count);
+        let (f32_inputs, u32_inputs) = self.program.inputs.split_at(f32_count);
+        for (source, column) in f32_inputs.iter().zip(self.columns_f32.iter_mut()) {
+            self.rows.f32s(
+                *source,
+                binding,
+                self.strike_base,
+                self.resource,
+                self.style,
+                &mut column[..length],
+            )?;
         }
-    }
-}
-
-impl Batch {
-    fn open(&mut self, island: bool) {
-        if island != self.island {
-            self.close();
-            self.island = island;
+        for (source, column) in u32_inputs.iter().zip(self.columns_u32.iter_mut()) {
+            self.rows.u32s(
+                *source,
+                binding,
+                self.strike_base,
+                self.resource,
+                self.style,
+                &mut column[..length],
+            )?;
         }
-    }
-
-    fn close(&mut self) {
-        let start = self
-            .piece_count
-            .checked_sub(1)
-            .map_or(0, |last| self.pieces[last].0 as usize);
-        if start < self.length {
-            self.pieces[self.piece_count] = (self.length as u32, self.island);
-            self.piece_count += 1;
+        let mut f32_fields: [&[f32]; 32] = [&[]; 32];
+        let mut u32_fields: [&[u32]; 32] = [&[]; 32];
+        for (field, column) in f32_fields.iter_mut().zip(&self.columns_f32[..f32_count]) {
+            *field = &column[..length];
         }
-    }
-
-    fn piece(&self, index: usize) -> (Range<usize>, bool) {
-        let start = index
-            .checked_sub(1)
-            .map_or(0, |last| self.pieces[last].0 as usize);
-        let (end, island) = self.pieces[index];
-        (start..end as usize, island)
+        for (field, column) in u32_fields.iter_mut().zip(&self.columns_u32[..u32_count]) {
+            *field = &column[..length];
+        }
+        let mut outputs: Vec<PhysicalBufferMut<'_>> = Vec::new();
+        grow(&mut outputs, self.program.buffers.len())?;
+        outputs.extend(self.buffers.iter_mut().zip(&self.program.buffers).map(
+            |(bytes, schema)| PhysicalBufferMut {
+                schema: *schema,
+                bytes,
+            },
+        ));
+        self.context
+            .codec
+            .execute(
+                self.context.capability_set,
+                binding.technique(),
+                binding.program_variant(),
+                SemanticInputBatch {
+                    f32_fields: &f32_fields[..f32_count],
+                    u32_fields: &u32_fields[..u32_count],
+                    record_count: length,
+                },
+                self.rows.start,
+                &mut outputs,
+            )
+            .map_err(|_| EngineError::InvalidRequest)?;
+        self.rows.start += length;
+        self.rows.length = 0;
+        Ok(())
     }
 }
 
 /// The new text of a shaped window, the glyphs it replaces and its glyphs in `probe`.
 type Spliced = (Range<u32>, Range<usize>, Range<usize>);
 
-fn resources_of<'a>(style: &ResolvedStyle, context: &FlatContext<'a>) -> Flat<&'a [u32]> {
-    context
-        .binding
-        .strike_for(style.font_size, style.raster_pixel_ratio)
-        .and_then(|strike| context.binding.strike_resource_indices(strike))
-        .ok_or(FlatError::Engine(EngineError::InvalidRequest))
-}
-
-fn first_hard_break(flags: &[u8]) -> Option<usize> {
-    let mut base = 0;
-    for chunk in flags.chunks(LAYOUT_CHUNK) {
-        if chunk.iter().fold(0, |any, flags| any | flags) & CLUSTER_HARD_BREAK != 0 {
-            return chunk
-                .iter()
-                .position(|flags| flags & CLUSTER_HARD_BREAK != 0)
-                .map(|at| base + at);
-        }
-        base += chunk.len();
-    }
-    None
-}
-
-fn last_hard_break(flags: &[u8]) -> Option<usize> {
-    let mut end = flags.len();
-    for chunk in flags.rchunks(LAYOUT_CHUNK) {
-        if chunk.iter().fold(0, |any, flags| any | flags) & CLUSTER_HARD_BREAK != 0 {
-            return chunk
-                .iter()
-                .rposition(|flags| flags & CLUSTER_HARD_BREAK != 0)
-                .map(|at| end - chunk.len() + at);
-        }
-        end -= chunk.len();
-    }
-    None
-}
-
-struct GatherLanes<'a> {
-    rows: &'a RowLanes,
-    glyph_ids: &'a [u16],
-    sources: &'a [u32],
-    slots: &'a [u32],
-    binding: &'a FontRenderBinding,
-    strike_base: usize,
-    resource: usize,
-    style: &'a ResolvedStyle,
-}
-
-impl GatherLanes<'_> {
-    fn lane<T: Copy>(&self, lane: &[T], out: &mut [T]) {
-        // Drawn glyphs are mostly consecutive, so whole batches are often one copy.
-        let first = self.sources.first().map_or(0, |first| *first as usize);
-        let last = self.sources.last().map_or(0, |last| *last as usize);
-        if last - first + 1 == self.sources.len() {
-            out.copy_from_slice(&lane[first..=last]);
-            return;
-        }
-        for (out, source) in out.iter_mut().zip(self.sources) {
-            *out = lane[*source as usize];
-        }
-    }
-
+impl Rows {
     fn table<T: Copy>(&self, table: Option<&[T]>, base: usize, out: &mut [T]) -> Flat<()> {
         let table = table
             .and_then(|table| table.get(base..))
             .ok_or(EngineError::InvalidRequest)?;
-        for (out, source) in out.iter_mut().zip(self.sources) {
+        for (out, id) in out.iter_mut().zip(&self.ids) {
             *out = *table
-                .get(usize::from(self.glyph_ids[*source as usize]))
+                .get(usize::from(*id))
                 .ok_or(EngineError::InvalidRequest)?;
         }
         Ok(())
     }
 
-    fn f32s(&self, source: InputSource, out: &mut [f32]) -> Flat<()> {
+    fn f32s(
+        &self,
+        source: InputSource,
+        binding: &FontRenderBinding,
+        strike_base: usize,
+        resource: usize,
+        style: &ResolvedStyle,
+        out: &mut [f32],
+    ) -> Flat<()> {
         let field = source.field;
         match source.scope {
-            InputScope::Glyph => return self.table(self.binding.glyph_f32().field(field), 0, out),
+            InputScope::Glyph => return self.table(binding.glyph_f32().field(field), 0, out),
             InputScope::Strike => {
-                return self.table(
-                    self.binding.strike_f32().field(field),
-                    self.strike_base,
-                    out,
-                );
+                return self.table(binding.strike_f32().field(field), strike_base, out);
             }
             InputScope::Resource => {
-                let value = self
-                    .binding
+                let value = binding
                     .resource_f32()
                     .field(field)
-                    .and_then(|table| table.get(self.resource))
+                    .and_then(|table| table.get(resource))
                     .ok_or(EngineError::InvalidRequest)?;
                 out.fill(*value);
                 return Ok(());
             }
             InputScope::Semantic => {}
         }
-        let foreground = self.style.foreground_rgba;
+        let foreground = style.foreground_rgba;
         let linear =
             |at: u32| f32::from_bits(SRGB8_TO_LINEAR_BITS[((foreground >> at) & 0xff) as usize]);
         match field {
-            SEMANTIC_F32_INLINE_START => self.lane(&self.rows.ink_inline_start, out),
-            SEMANTIC_F32_BLOCK_START => self.lane(&self.rows.ink_block_start, out),
-            SEMANTIC_F32_INLINE_EXTENT => self.lane(&self.rows.ink_inline_extent, out),
-            SEMANTIC_F32_BLOCK_EXTENT => self.lane(&self.rows.ink_block_extent, out),
-            SEMANTIC_F32_INLINE_ORIGIN => self.lane(&self.rows.inline_origin, out),
-            SEMANTIC_F32_BLOCK_ORIGIN => self.lane(&self.rows.block_origin, out),
-            SEMANTIC_F32_FONT_SIZE => out.fill(self.style.font_size),
-            SEMANTIC_F32_RASTER_PIXEL_RATIO => out.fill(self.style.raster_pixel_ratio),
-            SEMANTIC_F32_INVERSE_FONT_SIZE => out.fill(1.0 / self.style.font_size),
+            SEMANTIC_F32_INLINE_START => out.copy_from_slice(&self.lanes[0][..out.len()]),
+            SEMANTIC_F32_BLOCK_START => out.copy_from_slice(&self.lanes[1][..out.len()]),
+            SEMANTIC_F32_INLINE_EXTENT => out.copy_from_slice(&self.lanes[2][..out.len()]),
+            SEMANTIC_F32_BLOCK_EXTENT => out.copy_from_slice(&self.lanes[3][..out.len()]),
+            SEMANTIC_F32_INLINE_ORIGIN => out.copy_from_slice(&self.lanes[4][..out.len()]),
+            SEMANTIC_F32_BLOCK_ORIGIN => out.copy_from_slice(&self.lanes[5][..out.len()]),
+            SEMANTIC_F32_FONT_SIZE => out.fill(style.font_size),
+            SEMANTIC_F32_RASTER_PIXEL_RATIO => out.fill(style.raster_pixel_ratio),
+            SEMANTIC_F32_INVERSE_FONT_SIZE => out.fill(1.0 / style.font_size),
             SEMANTIC_F32_FOREGROUND_RED => out.fill(linear(0)),
             SEMANTIC_F32_FOREGROUND_GREEN => out.fill(linear(8)),
             SEMANTIC_F32_FOREGROUND_BLUE => out.fill(linear(16)),
@@ -1949,23 +1970,26 @@ impl GatherLanes<'_> {
         Ok(())
     }
 
-    fn u32s(&self, source: InputSource, out: &mut [u32]) -> Flat<()> {
+    fn u32s(
+        &self,
+        source: InputSource,
+        binding: &FontRenderBinding,
+        strike_base: usize,
+        resource: usize,
+        style: &ResolvedStyle,
+        out: &mut [u32],
+    ) -> Flat<()> {
         let field = source.field;
         match source.scope {
-            InputScope::Glyph => return self.table(self.binding.glyph_u32().field(field), 0, out),
+            InputScope::Glyph => return self.table(binding.glyph_u32().field(field), 0, out),
             InputScope::Strike => {
-                return self.table(
-                    self.binding.strike_u32().field(field),
-                    self.strike_base,
-                    out,
-                );
+                return self.table(binding.strike_u32().field(field), strike_base, out);
             }
             InputScope::Resource => {
-                let value = self
-                    .binding
+                let value = binding
                     .resource_u32()
                     .field(field)
-                    .and_then(|table| table.get(self.resource))
+                    .and_then(|table| table.get(resource))
                     .ok_or(EngineError::InvalidRequest)?;
                 out.fill(*value);
                 return Ok(());
@@ -1973,12 +1997,9 @@ impl GatherLanes<'_> {
             InputScope::Semantic => {}
         }
         match field {
-            SEMANTIC_U32_FOREGROUND_RGBA => out.fill(self.style.foreground_rgba),
-            SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(self.slots),
-            // Identities are positions here: nothing outlives the text they index.
-            SEMANTIC_U32_CLUSTER_ID | SEMANTIC_U32_STABLE_GLYPH_ID | SEMANTIC_U32_GLYPH_INDEX => {
-                out.copy_from_slice(self.sources);
-            }
+            SEMANTIC_U32_FOREGROUND_RGBA => out.fill(style.foreground_rgba),
+            SEMANTIC_U32_PLACEMENT_SLOT => out.copy_from_slice(&self.slots[..out.len()]),
+            // Identities would tie a record to the text before it; nothing here needs one.
             _ => out.fill(0),
         }
         Ok(())

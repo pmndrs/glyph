@@ -41,8 +41,8 @@ struct Island {
     space: i32,
     glyph_start: u32,
     glyph_end: u32,
-    piece_start: u32,
-    piece_end: u32,
+    /// The pen after it, from its start.
+    extent: f64,
 }
 
 impl Island {
@@ -51,32 +51,14 @@ impl Island {
     }
 }
 
-/// The glyphs of one island cluster and where their block puts them.
-#[derive(Clone, Copy, Debug, Default)]
-struct Piece {
-    glyph_start: u32,
-    glyph_end: u32,
-    /// The cluster from the island's first.
-    cluster: u32,
-    block: u32,
-    offset: f64,
-    anchor_block: f64,
-    prefix: f64,
-    anchor_inline: f64,
-}
-
 #[derive(Default)]
 pub(super) struct Islands {
     /// Ascending by key.
     islands: Vec<Island>,
     pub shape: ShapeArena,
-    pub drawn: Vec<bool>,
-    pub rows: RowLanes,
-    ink: Vec<[i16; 4]>,
-    pieces: Vec<Piece>,
+    /// The pen before each glyph of a placed island, from the island's start.
+    pub pens: Vec<f64>,
     dropped: usize,
-    index: BlockIndex,
-    kernel: KernelScratch,
 }
 
 /// What a line draws in place of its clusters' own glyphs.
@@ -182,7 +164,6 @@ impl Islands {
             island.placed = false;
         }
         self.shape = kept;
-        self.pieces.clear();
         self.dropped = 0;
         Ok(true)
     }
@@ -286,8 +267,7 @@ impl Islands {
                 space: unit(space)?,
                 glyph_start: glyph_start as u32,
                 glyph_end: self.shape.glyph_ids.len() as u32,
-                piece_start: 0,
-                piece_end: 0,
+                extent: 0.0,
             },
         );
         Ok(at)
@@ -323,13 +303,13 @@ impl Islands {
             let stop = if whole { end } else { lead_end.min(end) };
             let trail = if whole || stop < lead_end { TRAIL } else { 0 };
             let island = self.shaped(context, lanes, (start, stop), LEAD | trail, shaped_units)?;
-            self.place(context, lanes, island)?;
+            self.place(lanes, island)?;
             edges.lead = Some((island, stop));
         }
         if let Some(first) = tail_start.filter(|first| !whole && *first < end) {
             let count = self.islands.len();
             let island = self.shaped(context, lanes, (first, end), TRAIL, shaped_units)?;
-            self.place(context, lanes, island)?;
+            self.place(lanes, island)?;
             // Shaping it can have moved the island before it.
             if let Some((lead, _)) = &mut edges.lead
                 && self.islands.len() != count
@@ -342,175 +322,50 @@ impl Islands {
         Ok(edges)
     }
 
-    /// Lays an island's glyphs out as a run of its own.
-    fn place(&mut self, context: &FlatContext<'_>, lanes: Lanes<'_>, island: usize) -> Flat<()> {
+    /// Runs the pen through an island's glyphs. HarfRust can start a cluster inside a grapheme;
+    /// its glyphs are the grapheme's.
+    fn place(&mut self, lanes: Lanes<'_>, island: usize) -> Flat<()> {
         let island = &mut self.islands[island];
         if core::mem::replace(&mut island.placed, true) {
             return Ok(());
         }
         let total = self.shape.glyph_ids.len();
-        let table = context
-            .shaper
-            .font_ink_table(context.font)
-            .ok_or(EngineError::FontMetricsMissing(FrameFault::default()))?;
-        let resources = resources_of(lanes.style, context)?;
-        self.ink.resize(total, [0; 4]);
-        self.drawn.resize(total, false);
-        self.rows
-            .grow(total)
-            .map_err(|_| EngineError::ResultTooLarge)?;
-        for lane in self.rows.lanes_mut() {
-            lane.truncate(total);
-        }
-        let glyphs = island.glyph_start as usize..island.glyph_end as usize;
-        let mut starts: Vec<u32> = Vec::new();
-        let mut counts: Vec<u32> = Vec::new();
-        let mut clusters: Vec<u32> = Vec::new();
-        let mut letter: Vec<f64> = Vec::new();
-        let mut word: Vec<f64> = Vec::new();
-        for glyph in glyphs {
-            let id = self.shape.glyph_ids[glyph];
-            if id == 0 {
-                return Err(FlatError::Unsupported(Unsupported::Fallback));
-            }
-            let (ink, outlined) = table.units(id);
-            self.ink[glyph] = ink;
-            self.drawn[glyph] = outlined && resources[usize::from(id)] != MISSING_RESOURCE_INDEX;
-            let text = self.shape.clusters[glyph] - island.text_start
-                + lanes.bounds[island.start as usize];
-            // HarfRust can start a cluster inside a grapheme; its glyphs are the grapheme's.
-            let cluster = lanes.bounds.partition_point(|bound| *bound <= text) - 1;
-            if clusters.last() == Some(&(cluster as u32 - island.start)) {
-                if let Some(count) = counts.last_mut() {
-                    *count += 1;
+        let missing = total.saturating_sub(self.pens.len());
+        grow(&mut self.pens, missing)?;
+        self.pens.resize(total, 0.0);
+        let moved = lanes.bounds[island.start as usize].wrapping_sub(island.text_start);
+        let mut glyph = island.glyph_start as usize;
+        let mut pen = 0.0;
+        for cluster in island.start as usize..island.end as usize {
+            let first = glyph;
+            while glyph < island.glyph_end as usize
+                && self.shape.clusters[glyph].wrapping_add(moved) < lanes.bounds[cluster + 1]
+            {
+                if self.shape.glyph_ids[glyph] == 0 {
+                    return Err(FlatError::Unsupported(Unsupported::Fallback));
                 }
+                self.pens[glyph] = pen;
+                pen += f64::from(self.shape.x_advances[glyph]).abs() * lanes.scale;
+                glyph += 1;
+            }
+            if glyph == first {
+                // A ligature's later component still advances by its spacing.
+                pen += lanes.advances[cluster];
                 continue;
             }
-            starts.push(glyph as u32);
-            counts.push(1);
-            clusters.push(cluster as u32 - island.start);
-            letter.push(f64::from(lanes.style.letter_spacing));
-            word.push(if lanes.flags[cluster] & CLUSTER_SPACE != 0 {
-                f64::from(lanes.style.word_spacing)
-            } else {
-                0.0
-            });
+            pen += f64::from(lanes.style.letter_spacing);
+            if lanes.flags[cluster] & CLUSTER_SPACE != 0 {
+                pen += f64::from(lanes.style.word_spacing);
+            }
         }
-        let detached = alloc::vec![0; starts.len()];
-        self.index.clear();
-        layout_run(
-            &mut self.index,
-            &mut self.rows,
-            &mut self.kernel,
-            &RunInput {
-                units: GlyphUnits {
-                    inline_advance: &self.shape.x_advances,
-                    inline_offset: &self.shape.x_offsets,
-                    block_offset: &self.shape.y_offsets,
-                    ink: &self.ink,
-                },
-                spans: &[ScaleSpan {
-                    glyph_end: total as u32,
-                    scale: lanes.scale,
-                    baseline_shift: f64::from(lanes.style.baseline_shift),
-                }],
-                clusters: ClusterLanes {
-                    glyph_starts: &starts,
-                    glyph_counts: &counts,
-                    flags: &detached,
-                    detached_mask: 1,
-                    end: ClusterEnd::Continue {
-                        letter: &letter,
-                        word: &word,
-                    },
-                },
-                cluster_start: 0,
-                cluster_end: starts.len(),
-                reverse: false,
-                cut: LAYOUT_CUT,
-            },
-        )
-        .map_err(|_| EngineError::InvalidRequest)?;
-        island.piece_start = self.pieces.len() as u32;
-        for (at, block) in self.index.cluster_blocks.iter().enumerate() {
-            let anchor = &self.index.blocks[*block as usize];
-            self.pieces.push(Piece {
-                glyph_start: starts[at],
-                glyph_end: starts[at] + counts[at],
-                cluster: clusters[at],
-                block: *block,
-                offset: letter[at],
-                prefix: self.index.cluster_prefixes[at],
-                anchor_inline: anchor.anchor_inline,
-                anchor_block: anchor.anchor_block,
-            });
-        }
-        island.piece_end = self.pieces.len() as u32;
+        island.extent = pen;
         Ok(())
     }
 
-    /// Emits the segments of a placed island from `cursor` and returns the pen after it.
-    pub fn draw(
-        &self,
-        lanes: Lanes<'_>,
-        island: usize,
-        mut cursor: f64,
-        baseline: f64,
-        writer: &mut SegmentWriter<'_>,
-    ) -> Flat<f64> {
+    /// The glyphs of a placed island and the pen after them.
+    pub fn placed(&self, island: usize) -> (Range<u32>, f64) {
         let island = self.islands[island];
-        let pieces = &self.pieces[island.piece_start as usize..island.piece_end as usize];
-        let mut next = pieces.iter().peekable();
-        let mut open: Option<(u32, Segment, [f32; 2])> = None;
-        for cluster in island.start..island.end {
-            let mut any = false;
-            while let Some(piece) = next.next_if(|piece| piece.cluster == cluster - island.start) {
-                any = true;
-                let placement = [
-                    (cursor - piece.prefix + piece.anchor_inline) as f32,
-                    (baseline + piece.anchor_block) as f32,
-                ];
-                let count = piece.glyph_end - piece.glyph_start;
-                match &mut open {
-                    Some((block, segment, at))
-                        if *block == piece.block
-                            && at.map(f32::to_bits) == placement.map(f32::to_bits) =>
-                    {
-                        segment.glyph_count += count;
-                    }
-                    _ => {
-                        if let Some((_, segment, at)) = open.take() {
-                            writer.push(segment, at)?;
-                        }
-                        open = Some((
-                            piece.block,
-                            Segment {
-                                glyph_start: piece.glyph_start | ISLAND_GLYPH,
-                                glyph_count: count,
-                            },
-                            placement,
-                        ));
-                    }
-                }
-                for x_advance in
-                    &self.shape.x_advances[piece.glyph_start as usize..piece.glyph_end as usize]
-                {
-                    cursor += f64::from(*x_advance).abs() * lanes.scale;
-                }
-                cursor += piece.offset;
-                if lanes.flags[cluster as usize] & CLUSTER_SPACE != 0 {
-                    cursor += f64::from(lanes.style.word_spacing);
-                }
-            }
-            if !any {
-                // A ligature's later component still advances by its spacing.
-                cursor += lanes.advances[cluster as usize];
-            }
-        }
-        if let Some((_, segment, at)) = open {
-            writer.push(segment, at)?;
-        }
-        Ok(cursor)
+        (island.glyph_start..island.glyph_end, island.extent)
     }
 }
 

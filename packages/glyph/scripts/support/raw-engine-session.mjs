@@ -32,6 +32,7 @@ export function rawEngineCases(corpus) {
 export async function createRawEngineSession({
   techniqueName = 'bitmap',
   corpus = 'latin',
+  flow = false,
   glyphs = 22_000,
   wasmPath,
 } = {}) {
@@ -57,7 +58,9 @@ export async function createRawEngineSession({
   registerStack();
   registerCodec();
 
-  const text = paragraphTextForGlyphs(glyphs, corpus);
+  const corpusText = paragraphTextForGlyphs(glyphs, corpus);
+  // One hard line, where every edit is in the middle of the paragraph's only flow.
+  const text = flow ? corpusText.replaceAll(/\s*\n\s*/g, ' ') : corpusText;
   const utf16 = stringToUtf16(text);
   const limits = { maxClusters: utf16.length + 1, maxLines: utf16.length + 1, maxOutputBytes: outputCapacity };
   const baseGeometry = { width: 600, height: 10_000_000, maxLines: utf16.length + 1, revision: 1 };
@@ -173,14 +176,13 @@ export async function createRawEngineSession({
       const status = call();
       const ms = performance.now() - started;
       requireStatus(status, 'flat update');
-      const [from, to, placementFrom, placementTo, records, lines, shaped, fitted, laidOut, gathered, , bytes] =
+      const [dirty, spans, placements, placementSpans, records, lines, shaped, fitted, placed, gathered, , stride] =
         report();
-      const stride = records === 0 ? 0 : bytes / records;
       return {
         ms,
-        writeBytes: (to - from) * stride + (placementTo - placementFrom) * 8,
+        writeBytes: dirty * stride + placements * 8,
         glyphs: records,
-        work: { shaped, fitted, laidOut, gathered, lines },
+        work: { shaped, fitted, placed, gathered, lines, spans: spans + placementSpans },
       };
     }
   }

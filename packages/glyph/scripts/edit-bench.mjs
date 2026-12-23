@@ -1,7 +1,7 @@
 /* @workflow {
   "name": "glyph:edit-bench",
   "summary": "Time cumulative edits and a width sweep of one paragraph through the raw engine, interleaving shaper builds.",
-  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus and repeated --wasm label=path; a label starting with flat drives the flat paragraph.",
+  "requirements": "Built @pmndrs/glyph. Accepts --glyphs, --rounds, --steps, --corpus, --flow for a text without line breaks, and repeated --wasm label=path; a label starting with flat drives the flat paragraph.",
   "writes": "Nothing."
 } */
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ const { values } = parseArgs({
     rounds: { type: 'string', default: '3' },
     steps: { type: 'string', default: '100' },
     corpus: { type: 'string', default: 'latin' },
+    flow: { type: 'boolean', default: false },
     only: { type: 'string' },
     wasm: {
       type: 'string',
@@ -49,6 +50,7 @@ for (let round = 0; round < Number(values.rounds); round += 1) {
       if (values.only !== undefined && !values.only.split(',').includes(name)) continue;
       const engine = await createRawEngineSession({
         corpus: values.corpus,
+        flow: values.flow,
         glyphs: Number(values.glyphs),
         wasmPath: path,
       });

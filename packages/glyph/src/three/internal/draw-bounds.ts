@@ -460,6 +460,11 @@ class DrawBounds {
     let bottom = -Infinity;
     let transform = -1;
     for (let record = start; record < start + count; record += 1) {
+      const sizeOffset = record * sizeStride + sizeLane;
+      const width = sizeArray[sizeOffset]!;
+      const height = sizeArray[sizeOffset + 1]!;
+      // Slack between records is zeros and draws nothing, wherever its slot and transform would put it.
+      if (width === 0 && height === 0) continue;
       const recordTransform = indices === undefined ? 0 : indices[record]!;
       if (recordTransform !== transform) {
         if (transform !== -1) this.#unionQuadExtent(transform, left, top, right, bottom);
@@ -468,11 +473,8 @@ class DrawBounds {
         right = bottom = -Infinity;
       }
       const originOffset = record * originStride + originLane;
-      const sizeOffset = record * sizeStride + sizeLane;
       let x = originArray[originOffset]!;
       let y = originArray[originOffset + 1]!;
-      const width = sizeArray[sizeOffset]!;
-      const height = sizeArray[sizeOffset + 1]!;
       if (slotArray !== undefined && tableArray !== undefined) {
         const slot = slotArray[record * slotStride + slotLane]!;
         const offsetX = tableArray[slot * 2]!;

@@ -1,11 +1,18 @@
 //! A flat paragraph after any edit must hold the bits the retained engine's cold layout of the
-//! same text holds: clusters, breaks, advances, lines, gathered fields, drawn records and the
-//! translation of every drawn glyph.
+//! same text holds: clusters, breaks, advances, lines and every stored field of every record.
+//! Positions are the exception: the two engines measure them from different origins, so they agree
+//! to the rounding of the `f32`s they are stored in. Against a flat paragraph set at once, an
+//! edited one draws the same bits, positions included.
 //!
 //! `FLAT_STEPS` and `FLAT_SEED` widen or replay a run.
 //! `cargo test --release --features oracle,flat --test flat_equals_cold -- --nocapture`
 
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use pmndrs_glyph_shaper::engine::{
     flat::{FlatConfig, FlatError, FlatParagraph},
@@ -212,7 +219,7 @@ fn same<T: PartialEq + std::fmt::Debug>(name: &str, flat: &[T], cold: &[T]) -> R
     ))
 }
 
-fn compare(flat: &FlatParagraph, session: &mut Session, cold: &Capture) -> Result<(), String> {
+fn compare(flat: &FlatParagraph, cold: &Capture) -> Result<(), String> {
     if cold.lane("cluster.flags").is_some() {
         same(
             "starts",
@@ -267,69 +274,144 @@ fn compare(flat: &FlatParagraph, session: &mut Session, cold: &Capture) -> Resul
             &f64_rows(cold, "flow.fragment.hung_advance"),
         )?;
     }
-    let context = session.flat_context().ok_or("no context")?;
-    let drawn = flat.drawn_placements();
-    if drawn.len() != flat.record_count() as usize {
+    let drawn = Drawn::of(flat)?;
+    let translations =
+        ["inline", "block"].map(|axis| cold.u32_rows(&format!("gpu.glyph.translation_{axis}")));
+    if drawn.placements.len() != translations[0].len() {
         return Err(format!(
-            "{} drawn, {} records",
-            drawn.len(),
-            flat.record_count()
+            "{} drawn, cold {}",
+            drawn.placements.len(),
+            translations[0].len()
         ));
     }
-    for field in 0..16 {
-        let bits: Vec<u32> = flat
-            .semantic_f32(&context, field)
-            .map_err(|e| format!("{e:?}"))?
-            .iter()
-            .map(|value| value.to_bits())
-            .collect();
-        same(
-            &format!("f32 {field}"),
-            &bits,
-            &cold.u32_rows(&format!("gather.f32.{field:02}")),
-        )?;
+    for field in 0..FIELDS {
+        let rows = cold.u32_rows(&format!("gather.f32.{field:02}"));
+        let bits: Vec<u32> = drawn.rows.iter().map(|row| row[field]).collect();
+        // A field that is a position on an axis; the two engines split it differently.
+        let axis = match field {
+            0 | 6 => 0,
+            1 | 7 => 1,
+            _ => {
+                same(&format!("f32 {field}"), &bits, &rows)?;
+                continue;
+            }
+        };
+        for (at, (bits, row)) in bits.iter().zip(&rows).enumerate() {
+            let (flat, flat_origin) = (f32::from_bits(*bits), drawn.placements[at][axis]);
+            let (cold, cold_origin) =
+                (f32::from_bits(*row), f32::from_bits(translations[axis][at]));
+            let apart =
+                f64::from(flat) + f64::from(flat_origin) - f64::from(cold) - f64::from(cold_origin);
+            // Each side rounds two values to f32; nothing else may differ.
+            let reach = flat_origin.abs().max(cold_origin.abs()) + flat.abs().max(cold.abs());
+            if apart.abs() > f64::from(reach) * f64::from(f32::EPSILON) {
+                return Err(format!(
+                    "f32 {field} row {at}: {flat} from {flat_origin}, cold {cold} from {cold_origin}"
+                ));
+            }
+        }
     }
-    for (axis, lane) in ["inline", "block"].into_iter().enumerate() {
-        let bits: Vec<u32> = drawn.iter().map(|at| at[axis].to_bits()).collect();
-        same(
-            lane,
-            &bits,
-            &cold.u32_rows(&format!("gpu.glyph.translation_{lane}")),
-        )?;
-    }
-    let bytes = flat
-        .buffers()
-        .first()
-        .map_or(&[][..], |bytes| &bytes[..drawn.len() * 4]);
-    same("drawn bytes", bytes, &u8_rows(cold, "gpu.drawn"))
+    Ok(())
 }
 
+/// Fields the flat test codec stores, four to a buffer, before the placement slot.
+const FIELDS: usize = 16;
+
+/// What a renderer that reads the buffers draws, record by record.
+#[derive(PartialEq)]
+struct Drawn {
+    rows: Vec<[u32; FIELDS]>,
+    placements: Vec<[f32; 2]>,
+}
+
+impl Drawn {
+    fn of(flat: &FlatParagraph) -> Result<Self, String> {
+        let words = |buffer: usize| -> Vec<u32> {
+            flat.buffers().get(buffer).map_or_else(Vec::new, |bytes| {
+                bytes
+                    .chunks_exact(4)
+                    .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+                    .collect()
+            })
+        };
+        let lanes: Vec<Vec<u32>> = (0..=FIELDS / 4).map(words).collect();
+        let mut drawn = Self {
+            rows: Vec::new(),
+            placements: Vec::new(),
+        };
+        let mut next = 0;
+        let empty = |records: std::ops::Range<usize>| {
+            records.into_iter().all(|record| {
+                (0..FIELDS).all(|field| lanes[field / 4][record * 4 + field % 4] == 0)
+                    && lanes[FIELDS / 4][record] == 0
+            })
+        };
+        for record in flat.drawn_records() {
+            let record = record as usize;
+            if record < next {
+                return Err(format!("record {record} is drawn out of order"));
+            }
+            if !empty(next..record) {
+                return Err(format!("slack before record {record} is not zero"));
+            }
+            next = record + 1;
+            drawn.rows.push(std::array::from_fn(|field| {
+                lanes[field / 4][record * 4 + field % 4]
+            }));
+            let slot = lanes[FIELDS / 4][record] as usize;
+            drawn.placements.push(flat.placements()[slot]);
+        }
+        // A last segment without records can leave slack before it, which is drawn as nothing.
+        if next > flat.record_count() as usize {
+            return Err(format!("{next} records, {} counted", flat.record_count()));
+        }
+        if !empty(next..flat.record_capacity() as usize) {
+            return Err("the records past the last are not zero".into());
+        }
+        Ok(drawn)
+    }
+}
+
+/// What a renderer holds that reads only the dirty rows. Its buffers never shrink.
 #[derive(Default)]
 struct Uploaded {
-    records: Vec<u8>,
+    buffers: Vec<Vec<u8>>,
     placements: Vec<[f32; 2]>,
 }
 
 impl Uploaded {
     fn read(&mut self, flat: &FlatParagraph) {
-        let records = flat.record_count() as usize * 4;
-        let bytes = flat
-            .buffers()
-            .first()
-            .map_or(&[][..], |bytes| &bytes[..records]);
-        self.records.resize(records, 0);
-        self.placements.resize(flat.placements().len(), [0.0; 2]);
-        let dirty = flat.dirty();
-        let range = dirty.records.start as usize * 4..dirty.records.end as usize * 4;
-        self.records[range.clone()].copy_from_slice(&bytes[range]);
-        let range = dirty.placements.start as usize..dirty.placements.end as usize;
-        self.placements[range.clone()].copy_from_slice(&flat.placements()[range]);
-        assert!(self.records == bytes, "dirty records miss a change");
+        let capacity = flat.record_capacity();
+        self.buffers.resize(flat.buffers().len(), Vec::new());
+        for (held, bytes) in self.buffers.iter_mut().zip(flat.buffers()) {
+            assert!(held.len() <= bytes.len(), "a buffer shrank");
+            held.resize(bytes.len(), 0);
+            let stride = bytes.len() / capacity.max(1) as usize;
+            for span in flat.dirty().records.spans(capacity) {
+                let span = span.start as usize * stride..span.end as usize * stride;
+                held[span.clone()].copy_from_slice(&bytes[span]);
+            }
+            assert!(held == bytes, "dirty records miss a change");
+        }
+        let placements = flat.placements();
+        if placements.len() < self.placements.len() {
+            self.placements.clear();
+        }
+        self.placements.resize(placements.len(), [0.0; 2]);
+        for span in flat.dirty().placements.spans(placements.len() as u32) {
+            let span = span.start as usize..span.end as usize;
+            self.placements[span.clone()].copy_from_slice(&placements[span]);
+        }
         assert!(
-            self.placements == flat.placements(),
+            self.placements == placements,
             "dirty placements miss a change"
         );
     }
+}
+
+/// A character that is one unit and one cluster.
+fn is_plain(unit: u16) -> bool {
+    matches!(unit, 0x61..=0x7a | 0x3040..=0x30ff | 0x4e00..=0x9fff)
 }
 
 fn setting(name: &str, default: u64) -> u64 {
@@ -344,6 +426,7 @@ fn seeded_edits_equal_a_cold_layout() {
     let steps = setting("FLAT_STEPS", 120);
     let seed = setting("FLAT_SEED", 1);
     let mut failures = Vec::new();
+    let trace = std::env::var_os("FLAT_TRACE").is_some();
     let only = std::env::var("FLAT_FONT").ok();
     for case in CASES {
         if only.as_ref().is_some_and(|only| only != case.font) {
@@ -377,9 +460,13 @@ fn seeded_edits_equal_a_cold_layout() {
             // What a renderer holds that reads only the dirty ranges.
             let mut uploaded = Uploaded::default();
             let mut valid = false;
+            // The run is a function of its seed, so a step that hangs hangs every time.
+            let (mut slowest, mut began) = ((Duration::ZERO, 0), Instant::now());
             for step in 0..steps {
+                slowest = slowest.max((began.elapsed(), step.saturating_sub(1)));
+                began = Instant::now();
                 let mut action = String::from("set");
-                if std::env::var_os("FLAT_TRACE").is_some() {
+                if trace {
                     println!("{} {length} step {step} units {}", case.font, text.len());
                 }
                 let mut context = own.flat_context().unwrap();
@@ -415,6 +502,19 @@ fn seeded_edits_equal_a_cold_layout() {
                     let mut insert = Vec::new();
                     for _ in 0..if rng.chance(1, 10) { 20 } else { rng.below(3) } {
                         insert.extend(utf16(rng.pick(case.pieces).unwrap()));
+                    }
+                    // As many characters as were there, which moves no later glyph.
+                    if rng.chance(1, 4)
+                        && start < end
+                        && text[start..end].iter().all(|unit| is_plain(*unit))
+                    {
+                        insert = text[start..end].to_vec();
+                        for unit in &mut insert {
+                            let other = text[rng.below(text.len())];
+                            if is_plain(other) && (other < 0x80) == (*unit < 0x80) {
+                                *unit = other;
+                            }
+                        }
                     }
                     action = format!(
                         "replace {start}..{end} by {:?}",
@@ -454,13 +554,26 @@ fn seeded_edits_equal_a_cold_layout() {
                     .step(&model(&text, width, spacing), &[], Route::FULL)
                     .expect("cold");
                 let cold = capture(&fresh, &output).expect("capture");
-                if let Err(error) = compare(&flat, &mut own, &cold) {
+                let set = {
+                    let mut context = own.flat_context().unwrap();
+                    let config = FlatConfig { width, ..config };
+                    let mut set = FlatParagraph::new(&mut context, config).unwrap();
+                    set.set_text(&mut context, &text).map(|()| set)
+                };
+                let compared = compare(&flat, &cold).and_then(|()| {
+                    let set = set.map_err(|error| format!("set at once: {error:?}"))?;
+                    if Drawn::of(&flat)? != Drawn::of(&set)? {
+                        return Err("the edited records are not the bits of a cold set".into());
+                    }
+                    Ok(())
+                });
+                if let Err(error) = compared {
                     // Whether a flat paragraph set at once has the same difference.
                     let config = FlatConfig { width, ..config };
                     let mut context = own.flat_context().unwrap();
                     let mut again = FlatParagraph::new(&mut context, config).unwrap();
                     again.set_text(&mut context, &text).unwrap();
-                    let whole = compare(&again, &mut own, &cold);
+                    let whole = compare(&again, &cold);
                     // Whether the retained engine has it too after the same edits.
                     let mut kept = Session::new(&library, &stacks).expect("session");
                     let mut replayed = original.clone();
@@ -515,8 +628,53 @@ fn seeded_edits_equal_a_cold_layout() {
                     })
                     .or_default() += 1;
             }
-            println!("{:<15} {length:>5} units: {counts:?}", case.font);
+            println!(
+                "{:<15} {length:>5} units: {counts:?}, slowest step {} took {:?}",
+                case.font, slowest.1, slowest.0
+            );
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn a_substitution_redraws_the_segment_around_it() {
+    for (font, text, other) in [
+        ("cjk-jp", "\u{5b57}\u{3042}\u{6f22}".repeat(20), "\u{30a2}"),
+        ("cjk-jp", "\u{5b57}".repeat(60), "\u{30a2}"),
+        ("cjk-jp", "\u{3042}".repeat(60), "\u{5b57}"),
+        ("cjk-jp", "\u{6f22}".repeat(60), "\u{30a2}"),
+        ("inter", "extraordinarily".repeat(3), "o"),
+        ("fredoka", "extraordinarily".repeat(3), "o"),
+    ] {
+        let library = library(font);
+        let stack = [font];
+        let stacks: [&[&str]; 1] = [&stack];
+        let mut own = Session::new(&library, &stacks).expect("session");
+        let mut context = own.flat_context().unwrap();
+        let config = FlatConfig {
+            font_size: FONT_SIZE,
+            line_height: 1.2,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            raster_pixel_ratio: 1.0,
+            foreground_rgba: FOREGROUND,
+            width: 2000.0,
+            wrap: 2,
+        };
+        let other = utf16(other)[0];
+        for at in 0..utf16(&text).len() {
+            let mut units = utf16(&text);
+            let mut edited = FlatParagraph::new(&mut context, config).unwrap();
+            edited.set_text(&mut context, &units).unwrap();
+            edited.replace(&mut context, at, 1, &[other]).unwrap();
+            units[at] = other;
+            let mut set = FlatParagraph::new(&mut context, config).unwrap();
+            set.set_text(&mut context, &units).unwrap();
+            assert!(
+                Drawn::of(&edited).unwrap() == Drawn::of(&set).unwrap(),
+                "{font}: unit {at}"
+            );
+        }
+    }
 }

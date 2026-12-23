@@ -196,6 +196,10 @@ impl Session {
         engine
             .register_codec(CODEC_HANDLE, every_field_codec()?)
             .map_err(debug)?;
+        #[cfg(feature = "flat")]
+        engine
+            .register_codec(FLAT_CODEC_HANDLE, stored_field_codec()?)
+            .map_err(debug)?;
         let mut keys: Vec<&str> = Vec::new();
         for (stack_index, stack) in stacks.iter().enumerate() {
             let mut bindings = Vec::new();
@@ -242,8 +246,12 @@ impl Session {
     /// The session's first font and codec, for a flat paragraph beside its own layout.
     #[cfg(feature = "flat")]
     pub fn flat_context(&mut self) -> Option<crate::engine::flat::FlatContext<'_>> {
-        self.engine
-            .flat_context(&mut self.registry, FIRST_BINDING_HANDLE, CODEC_HANDLE, 1)
+        self.engine.flat_context(
+            &mut self.registry,
+            FIRST_BINDING_HANDLE,
+            FLAT_CODEC_HANDLE,
+            1,
+        )
     }
 
     pub fn document(&self) -> Option<&Document> {
@@ -799,6 +807,10 @@ fn render_binding(glyph_count: u32) -> Result<FontRenderBinding, String> {
 /// A codec whose one program declares every semantic field as an input, so the gather
 /// materializes every column the engine can project and the oracle can capture all of them.
 fn every_field_codec() -> Result<ValidatedCodec, String> {
+    ValidatedCodec::new(every_field_descriptor()).map_err(debug)
+}
+
+fn every_field_descriptor() -> CodecDescriptor {
     let capability_set = |id| CapabilitySet {
         id: CapabilitySetId(id),
         flags: CAP_ORDERED_DIRECT,
@@ -813,7 +825,7 @@ fn every_field_codec() -> Result<ValidatedCodec, String> {
         whole_buffer_threshold_basis_points: 10_000,
     };
     let storage_key = BATCH_TECHNIQUE | BATCH_PROGRAM | BATCH_RESOURCE | BATCH_DEPTH;
-    ValidatedCodec::new(CodecDescriptor {
+    CodecDescriptor {
         capability_sets: vec![capability_set(1)],
         programs: vec![ProgramDescriptor {
             primitive_kind: 1,
@@ -851,8 +863,62 @@ fn every_field_codec() -> Result<ValidatedCodec, String> {
                 },
             ],
         }],
-    })
-    .map_err(debug)
+    }
+}
+
+#[cfg(feature = "flat")]
+const FLAT_CODEC_HANDLE: u32 = CODEC_HANDLE + 1;
+
+/// A codec that stores what the flat paragraph is compared by: the first sixteen float fields,
+/// four to a buffer, then the placement slot.
+#[cfg(feature = "flat")]
+fn stored_field_codec() -> Result<ValidatedCodec, String> {
+    let mut descriptor = every_field_descriptor();
+    let program = &mut descriptor.programs[0];
+    let slot = crate::engine::frame::SEMANTIC_U32_PLACEMENT_SLOT;
+    (program.f32_input_count, program.u32_input_count) = (16, 1);
+    program.inputs = (0..16).chain([slot]).map(InputSource::semantic).collect();
+    let usage = BUFFER_USAGE_STORAGE | BUFFER_USAGE_COPY_DST;
+    program.buffers = (1..=4)
+        .map(|id| BufferSchema::packed(BufferId(id), ScalarType::F32, 4, usage, 1))
+        .chain([BufferSchema::packed(
+            BufferId(5),
+            ScalarType::U32,
+            1,
+            usage,
+            1,
+        )])
+        .collect();
+    program.operations = (0..16_u8)
+        .flat_map(|field| {
+            [
+                Operation::LoadF32 {
+                    target: field,
+                    field,
+                },
+                Operation::StoreF32 {
+                    source: field,
+                    buffer: BufferId(u16::from(field / 4) + 1),
+                    lane: field % 4,
+                },
+            ]
+        })
+        .chain([
+            Operation::LoadU32 {
+                target: 16,
+                field: 0,
+            },
+            Operation::StoreU32 {
+                source: 16,
+                buffer: BufferId(5),
+                lane: 0,
+            },
+        ])
+        .collect();
+    for set in &mut descriptor.capability_sets {
+        set.max_buffers_per_draw = 5;
+    }
+    ValidatedCodec::new(descriptor).map_err(debug)
 }
 
 fn status(code: u32) -> String {
