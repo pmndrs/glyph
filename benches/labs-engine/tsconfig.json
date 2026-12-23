@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.scripts.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "types": ["node", "../../packages/glyph/node_modules/@webgpu/types", "vite/client"]
+  },
+  "include": ["*.ts", "*.mts", "renderer/*.ts"]
+}
