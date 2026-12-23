@@ -43,6 +43,24 @@ test('a damaged Slug artifact is refused or read, the same way twice', async () 
   await assertDamageIsContained(embedded.bytes, outcome);
 });
 
+test('refuses a context that does not describe the artifact', async () => {
+  for (const [override, code] of [
+    [{ descriptor: { ...slugDescriptor(), generatorVersion: 'other' } }, 'SLUG_DESCRIPTOR'],
+    [{ rasterKey: '0'.repeat(32) }, 'RASTER_KEY'],
+    [{ shapingFingerprint: shapingFingerprint.toUpperCase() }, 'SHAPING_FINGERPRINT'],
+    [{ glyphCount: 0 }, 'GLYPH_COUNT'],
+    [{ glyphCount: 65_536 }, 'GLYPH_COUNT'],
+    [{ limits: { maxGpuBytes: 0 } }, 'VALIDATION_LIMIT'],
+    [{ limits: { maxTextureDimension2D: 1.5 } }, 'VALIDATION_LIMIT'],
+  ]) {
+    await assert.rejects(
+      validateSlugArtifact(embedded.bytes, { ...context, ...override }),
+      (error) => error instanceof SlugArtifactValidationError && error.issues.some((issue) => issue.code === code),
+      code,
+    );
+  }
+});
+
 test('rejects identity, exact record, bounds, overflow, and address mutations', async () => {
   const wrongIdentity = structuredClone(embedded.document);
   wrongIdentity.extensions.PMNDRS_font_slug.fingerprint = '0'.repeat(32);
