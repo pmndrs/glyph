@@ -6,6 +6,7 @@ import { GlyphInputError } from '@pmndrs/glyph';
 import { path } from '@pmndrs/glyph/shape';
 import { defineShapeMaterial, Shape, ShapeGroup, Svg } from '@pmndrs/glyph/three/shape';
 import * as THREE from 'three/webgpu';
+import { reportsOf } from '../support/reported-failures.mjs';
 
 const square = path('M0 0H10V10H0Z');
 const draws = (object) => {
@@ -158,6 +159,36 @@ test('setting a shape to what it already is uploads nothing', () => {
     Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', uploads);
   }
   group.dispose();
+});
+
+test('a material that cannot be made is reported once, and only its own shapes draw nothing', () => {
+  const failure = new Error('material failed');
+  let attempts = 0;
+  const broken = defineShapeMaterial(() => {
+    attempts += 1;
+    throw failure;
+  });
+  const group = groupOf(3);
+  const middle = group.children.filter((child) => child instanceof Shape)[1];
+  middle.set({ material: broken });
+  const lone = new Shape({ path: square, material: broken });
+  const reports = reportsOf(() => {
+    for (let frame = 0; frame < 3; frame += 1) {
+      group.updateMatrixWorld();
+      lone.updateMatrixWorld();
+    }
+  });
+  assert.deepEqual(reports, [failure], 'the traversal of a render never throws it');
+  assert.equal(attempts, 1);
+  assert.deepEqual(
+    draws(group).map((draw) => draw.material.visible),
+    [true, false, true],
+  );
+  middle.set({ material: undefined });
+  group.updateMatrixWorld();
+  assert.ok(draws(group).every((draw) => draw.material.visible));
+  group.dispose();
+  lone.dispose();
 });
 
 test('render order sorts shapes and equal orders keep the scene order', () => {

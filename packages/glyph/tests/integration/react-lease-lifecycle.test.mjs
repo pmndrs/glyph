@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { StrictMode, Suspense, createElement, useLayoutEffect } from 'react';
+import { StrictMode, Suspense, createElement, useLayoutEffect, useState } from 'react';
+import { peek } from 'suspend-react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
 
@@ -70,6 +71,31 @@ test('Text and TextGroup retain their hosts after an application factory extensi
   } finally {
     fixture.dispose();
   }
+});
+
+test('a font a Text loaded leaves nothing in the Suspense cache, nested fonts included', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const bytes = await readFile(fontUrl);
+  const faces = [0, 1].map(() => glyph.fontFace(new Blob([bytes]), { format: bitmap({ strikes: [16] }) }));
+  const cached = () => faces.map((face) => peek(['@pmndrs/glyph/react:font', r3fHandle, face]) !== undefined);
+  let text;
+  const renderer = await create(
+    createElement(
+      GlyphProvider,
+      { handle: r3fHandle, fallback: null },
+      createElement(
+        Text,
+        { font: faces[0], ref: (value) => void (text = value ?? text) },
+        'outer',
+        createElement(Text, { font: faces[1] }, 'nested'),
+      ),
+    ),
+  );
+  await act(() => Promise.all(faces.map((face) => face.load())));
+  assert.equal(text?.text, 'outernested');
+  assert.deepEqual(cached(), [false, false]);
+  await renderer.unmount();
+  for (const face of faces) face.dispose();
 });
 
 test('GlyphProvider reuses equal inline source tables and releases its declarations after StrictMode unmount', async () => {
@@ -300,6 +326,29 @@ test('preload, StrictMode consumers, clear, and remount share one font resource 
     useBitmap.clear(input, options);
     createdFaces.restore();
   }
+});
+
+test('a component keeps the font of its hook when it renders after its handle was disposed', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const handle = glyph.handle('three:react-hook-disposed-handle', ThreeConfig);
+  const source = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  const fonts = [];
+  let render;
+  function Consumer() {
+    const [, setCount] = useState(0);
+    useLayoutEffect(() => void (render = setCount), [setCount]);
+    fonts.push(useBitmap(source, { strikes: [16] }));
+    return null;
+  }
+  const renderer = await create(
+    createElement(GlyphProvider, { handle }, createElement(Suspense, { fallback: null }, createElement(Consumer))),
+    { frameloop: 'never' },
+  );
+  const mounted = fonts.at(-1);
+  handle.dispose();
+  await act(async () => render(1));
+  assert.ok(mounted !== undefined && fonts.at(-1) === mounted);
+  await renderer.unmount();
 });
 
 test('a rejected hook resource stays stable for the error boundary and a later preload can retry', async () => {

@@ -33,7 +33,8 @@ A module from a `0.1.0-canary` build made after the version export was added fai
 `glyph.initialized` stays `false`, and the promise you received stays rejected. Fix the deployment, then call
 `glyph.init()` again: a call after a rejection starts a new attempt with its own options (calls made while an attempt is
 in flight share it). Under React, `GlyphErrorBoundary`'s `reset` does this for Text that started the initialization
-itself; with another error boundary, or in Vue, await `glyph.init()` and then remount the text.
+itself; with another error boundary, await `glyph.init()` and then remount the text. In Vue, mounted text appears once
+`glyph.init()` succeeds.
 
 ### Why the shaper must match exactly
 
@@ -285,7 +286,7 @@ and `TextGroup` (written `:on-error`, `:onError` or `@error`), `Text.error`, `Te
 
 **A failure found while rendering is thrown from the render.** A paragraph the engine refused, a publication the
 renderer rejected, an engine restart, a fixed capacity exceeded and an exception from your own `onLayout` are thrown
-from `renderer.render(scene, camera)` (TypeGPU: from the root's `draw()`; PixiJS 3D: from `glyph.shape()`), after the
+from `renderer.render(scene, camera)` (TypeGPU: from the root's `draw()`), after the
 frame was drawn and once per failure: the same standing failure is not thrown again on later frames, and the failed
 text draws nothing until its input changes while its siblings draw. Catch it where you render, or let it reach your
 global error handler:
@@ -296,6 +297,13 @@ try {
 } catch (error) {
   report(error); // e.g. 'Glyph text "Hello" was not drawn: …' (the engine's error is `cause`)
 }
+```
+
+In React, Vue and PixiJS 3D the framework calls the render and a throw would end its loop, so Glyph reports the failure
+as an uncaught error and drawing goes on. Error reporters receive it, and so does a listener of your own:
+
+```ts
+window.addEventListener('error', ({ error }) => report(error));
 ```
 
 The message quotes the first 40 UTF-16 units of the failed text, so a console or error report alone finds it; a refused
@@ -358,27 +366,8 @@ onErrorCaptured((error) => {
 </TresCanvas>
 ```
 
-A failure found while rendering does not reach `onErrorCaptured`. TresJS calls `renderer.render()` from its own loop
-and does not catch what it throws: the error reaches the window's `error` event, and the loop schedules no further
-frame (TresJS 5.12). To report the failure and keep rendering, replace the render function from a component inside the
-canvas:
-
-```vue
-<script setup lang="ts">
-import { useLoop, useTres } from '@tresjs/core';
-
-const { renderer, scene, camera } = useTres();
-useLoop().render((notifySuccess) => {
-  if (camera.value === undefined) return;
-  try {
-    renderer.render(scene.value, camera.value);
-    notifySuccess();
-  } catch (error) {
-    report(error);
-  }
-});
-</script>
-```
+A failure found while rendering does not reach `onErrorCaptured`: it goes to the window's `error` event, as above, and
+the TresJS loop goes on.
 
 ## Expect layout when you read, not when you set
 

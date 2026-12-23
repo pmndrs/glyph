@@ -127,7 +127,7 @@ handle.
 - There is no `error` event. A prop that is not valid input throws a `GlyphInputError` to `onErrorCaptured` and
   `app.config.errorHandler`, and the component stays mounted with its previous value. A FontFace that fails to load
   reaches the same handlers once, and the component keeps rendering what it rendered. A failure found while rendering
-  (a refused paragraph, a rejected publication) is thrown from the render of the Tres Scene, once.
+  (a refused paragraph, a rejected publication) is reported to the window's `error` event, once, and the loop goes on.
 - `@layout="(text, layout) => …"` is the layout callback: the text and what its `measure()` returns, after it is
   first prepared and whenever that summary changes, before the frame that draws it. Only a text with a listener is
   measured every frame. An exception thrown by the handler goes to Vue's error handling like any event handler's.

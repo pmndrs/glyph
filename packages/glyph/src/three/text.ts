@@ -81,7 +81,7 @@ import {
   validatingInput,
 } from '../glyph-error.js';
 import { changesLayoutStyle, LAYOUT_PHASE_WRITE_MESSAGE } from '../text-mutation.js';
-import { layoutCallbackFailure, RenderFailures } from '../render-failures.js';
+import { layoutCallbackFailure, RenderFailures, reportUncaught } from '../render-failures.js';
 
 /** Package-private construction capability used by the Three handle and R3F adapter. */
 export const threeTextConstructionToken: unique symbol = Symbol('pmndrs.glyph.three.construct');
@@ -403,6 +403,19 @@ class ThreePublicRoot implements ThreeRoot {
   }
 }
 
+/**
+ * The Scenes of React Three Fiber and Tres canvases a Glyph root was mounted in. Their loops call the render, and a throw
+ * from it unmounts the one and stops the other, so a render of these Scenes reports failures instead of throwing them. A
+ * Scene stays marked: a root whose texts are hidden or gone still takes part in its canvas's renders.
+ */
+const frameworkScenes = new WeakSet<object>();
+
+/** @internal Marks the Scene `object` is, or is in: a Scene nested in a canvas's own may be rendered by itself. */
+export function markFrameworkScene(object: THREE.Object3D): void {
+  const scene = nearestScene(object);
+  if (scene !== undefined) frameworkScenes.add(scene);
+}
+
 /** @internal Package-owned implementation behind one public Three root. */
 export class ThreeRootHost {
   readonly name: string | undefined;
@@ -643,11 +656,6 @@ export class ThreeRootHost {
   /** @internal Acquire one mounted immutable Font from this handle's loaded FontFace cache. */
   acquireFont<const Selection extends FontFaceSelection>(selection: Selection): Font<FontFaceRasterOf<Selection>> {
     return this.#fonts.acquire(selection);
-  }
-
-  /** @internal Borrow the store-owned immutable source for a React render snapshot. */
-  fontSource<const Selection extends FontFaceSelection>(selection: Selection): Font<FontFaceRasterOf<Selection>> {
-    return this.#fonts.peek(selection);
   }
 
   /** @internal Read readiness for React without observing or creating a Promise. */
@@ -1129,6 +1137,15 @@ export class ThreeRootHost {
     this.#renderFailures.defer(error);
   }
 
+  #throwRenderFailures(scene: THREE.Scene): void {
+    try {
+      this.#renderFailures.throwFound();
+    } catch (error) {
+      if (!frameworkScenes.has(scene)) throw error;
+      reportUncaught(error);
+    }
+  }
+
   #finishPublicationCycle(): void {
     this.#publicationCycleActive = false;
     this.#deferredTraversalFailure = undefined;
@@ -1283,7 +1300,7 @@ export class ThreeRootHost {
         host.#renderDepth = Math.max(0, host.#renderDepth - 1);
         after.apply(this, parameters);
         // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#renderFailures.throwFound();
+        if (host.#renderDepth === 0) host.#throwRenderFailures(scene);
       },
     };
     scene.onBeforeRender = counted.onBeforeRender;

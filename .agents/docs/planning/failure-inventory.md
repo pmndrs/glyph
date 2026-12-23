@@ -29,8 +29,9 @@ The model has three kinds of failure. A **caller error** throws from the call th
 **paragraph failure** belongs to one text: the text draws nothing, the thrown message quotes it, and its
 siblings are unaffected. A **frame failure** belongs to one frame of one root: the previous frame stays drawn, and
 the next frame retries without a setter. Paragraph and frame failures found while rendering are thrown from that
-render, once: from the end of `renderer.render()` for Three, R3F and Vue, from the root's next `draw()` for TypeGPU,
-and from `glyph.shape()` for PixiJS 3D. A failure the next frame finds again is not thrown again
+render, once: from the end of `renderer.render()` for Three, from the root's next `draw()` for TypeGPU, and from
+`glyph.shape()` for PixiJS 3D. A React or Vue canvas, and PixiJS 3D's automatic publication, report it as an uncaught
+error instead ([decision](decisions/framework-canvases-report-render-failures.md)). A failure the next frame finds again is not thrown again
 ([decision](decisions/render-time-errors-throw.md)). Nothing takes a root down permanently, and no setter fails for a
 layout reason.
 
