@@ -16,7 +16,7 @@ stage run_local repr 16 f5b91e57a08f8084
 stage flow value 35 61ffea190315ade5
 stage positioned identity 3 eac340fbafe89e33
 stage positioned value 13 1516889d6fdeb849
-stage positioned repr 17 c6f6d1e06be61189
+stage positioned repr 16 941b54c2d87b8224
 stage public value 13 bde38a201b17a352
 stage public identity 1 a569d7c340dc685f
 stage view identity 4 13ad4191c44f0368
@@ -29,15 +29,15 @@ stage gpu value 3 daf060265baa3f1b
 step 01 add span 8..45
 class value 230 d4d9fff967b9ef6c
 class identity 22 fc3a5808e55bc0b6
-class repr 41 c51d2ca137e93493
+class repr 40 b79be666eb70e66c
 class wire 1 fea7008913028c22
 step 02 delete 1 at 45
 class value 230 df3c7bf431ce83b9
 class identity 22 bdc319a0d7a49da5
-class repr 41 00762752e5323745
+class repr 40 63b0a15b30edee4e
 class wire 1 8421f3c3e280d3af
 step 03 insert Word (7 units) at 6
 class value 230 7b4fbc272c26cae6
 class identity 22 f368bd947af7453c
-class repr 41 420bdcd519fc31dc
+class repr 40 2a98d4692cabfa7f
 class wire 1 25b54e11b518e708

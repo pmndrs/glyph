@@ -16,7 +16,7 @@ stage run_local repr 16 bf706fb4a8fb5eb6
 stage flow value 35 0452d06a20df6922
 stage positioned identity 3 9a1887195ba51870
 stage positioned value 13 feed6bcb477770ee
-stage positioned repr 17 2f128b278dcb15f2
+stage positioned repr 16 69d9458597395906
 stage public value 13 c2411d91ac12d1ee
 stage public identity 1 58c3da09c9788ebb
 stage view identity 4 2fcab168274c1a5f
@@ -31,35 +31,35 @@ stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
 class value 233 23492a60712a2140
 class identity 27 6ec62f9550eb529e
-class repr 44 4c7283ae89044d12
+class repr 43 6fce833249359ba8
 class wire 1 fc24214a8986f8ab
 step 02 delete in a later region
 class value 233 1d902f31ee1fa667
 class identity 27 2c274741514d7a68
-class repr 44 ece23415904ea28f
+class repr 43 3b10de83ad72f2fa
 class wire 1 8290f09697357784
 step 03 narrower measure
 class value 233 49154d743c980a63
 class identity 27 3ed9b7da33887e23
-class repr 44 4279615ccfdfd785
+class repr 43 3eb7f7c44cb7b2e2
 class wire 1 a0ae046bd07ddf42
 step 04 shorter regions
 class value 233 c91a774dfb0d6d4b
 class identity 27 fdb6987f3675c31b
-class repr 44 445ad9d495a6ad4e
+class repr 43 33220f6044e514a8
 class wire 1 c38ef5d3ceabe123
 step 05 three columns, wider gap
 class value 233 3502ee83a99d7d31
 class identity 27 09c9c6902f76d2b4
-class repr 44 1cea425966d47dc5
+class repr 43 014cada3b223bf21
 class wire 1 f498eff05871b620
 step 06 one region
 class value 233 864a8b97843826ab
 class identity 27 23b4d46d1e32355a
-class repr 44 3a46feab6a9177e1
+class repr 43 3560bf5947620522
 class wire 1 9ad50866889fd35e
 step 07 the starting regions
 class value 233 1d902f31ee1fa667
 class identity 27 3b22334ce50676a7
-class repr 44 ece23415904ea28f
+class repr 43 3b10de83ad72f2fa
 class wire 1 96b47f803cec791d

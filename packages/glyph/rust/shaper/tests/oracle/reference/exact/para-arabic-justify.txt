@@ -10,54 +10,54 @@ stage style value 26 97310a081f23d310
 stage shaping_run value 5 2a2ab56d69b0ec95
 stage shape value 14 ccc84c9d892ecf3f
 stage cluster value 29 eab60b0e9dfd61e6
-stage cluster identity 4 4a4d1c81be2f2d3b
+stage cluster identity 4 f9f8257276357680
 stage cluster repr 11 7f209c304efeead3
 stage run_local repr 16 01f1c13c9fd9e69e
 stage flow value 35 db48240b652d4310
-stage positioned identity 3 b8d956500bb49354
+stage positioned identity 3 0077374efe0a6e92
 stage positioned value 13 1fdf2cddc06a433c
-stage positioned repr 17 6da03d2acc844312
+stage positioned repr 16 61a20b128d38ff75
 stage public value 13 dc1f88e78721c92e
 stage public identity 1 37cc247c9fb347fc
 stage view identity 4 b2885d4e83914ce3
 stage view value 40 dc94a19567fc1c01
-stage wire wire 1 9935759b1721cfea
-stage gather identity 7 7e6c3dd051572fc8
+stage wire wire 1 f7652cd92d1a22a9
+stage gather identity 7 fa7cfe46ce0bc670
 stage gather value 36 92633a1aea4ea20c
-stage gpu identity 2 8bcda7aff4bb4c6c
+stage gpu identity 2 e327fc1a8e2eda07
 stage gpu value 3 f90d2a09cedafd72
 step 01 width 417
 class value 230 2569ada487702b5e
-class identity 22 3857c0eec6dd3de9
-class repr 44 2c891d2418c6c71a
-class wire 1 8ef30fb780747d62
+class identity 22 2238e99389c1add0
+class repr 43 73bb1f5798ad51b9
+class wire 1 97aa83607b1d7c2c
 step 02 width 418
 class value 230 89bf9a6b4e824b4b
-class identity 22 d6e530d3c3693f82
-class repr 44 a3f76ee6b5fdb29c
-class wire 1 590594239e88a65c
+class identity 22 dd3f8b08c90f53f7
+class repr 43 e45212ff20c8c559
+class wire 1 134553dfea771622
 step 03 width 233.5
 class value 230 c0117f1dcd061777
-class identity 22 13dc2a4634b24b0e
-class repr 44 44f537088832db66
-class wire 1 59a0080f2b1a730d
+class identity 22 813d90f34ff8ff3d
+class repr 43 05e46fb71a1da2ee
+class wire 1 f4831882a7b29bd2
 step 04 width 600
 class value 230 fc15e78b1d32dfa2
-class identity 22 82e3b7e6c291b40b
-class repr 44 a1999f53fd5f8e5e
-class wire 1 21be4758e103bd88
+class identity 22 38b4c7e5317fd82e
+class repr 43 2d1acca32c593e3e
+class wire 1 87223e9647d82b30
 step 05 insert Space (1 units) at 825
 class value 230 d8bb03a828794a03
-class identity 22 ec2d6423dd3ba45c
-class repr 44 6560b4767002ed06
-class wire 1 2e92bdec2236c108
+class identity 22 42e8b7bdbbd05314
+class repr 43 f42f40802fe2b29e
+class wire 1 5ceaa7170979ec72
 step 06 replace 3 at 56 + delete 8 at 785
 class value 230 e5b1e5ffbec1f4a4
-class identity 22 f20a07bb514c7ce8
-class repr 44 211a224f7cae1c91
-class wire 1 d1269cd790a5beb5
+class identity 22 e9a1540c3464fd87
+class repr 43 cdab18d11d5b5c8c
+class wire 1 80da0ee74e4fb59b
 step 07 delete 5 at 360 + max lines 3 + direction 2
 class value 266 426349f5f76db4e0
-class identity 24 ec0065583a2b2acd
-class repr 64 25316604767447ed
-class wire 1 736b2922ff4e9c4d
+class identity 24 5fd6e99ec247bd59
+class repr 63 f8229d94bc1cbe20
+class wire 1 763f843bda10d3cc

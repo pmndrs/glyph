@@ -16,7 +16,7 @@ stage run_local repr 16 98a103cd923529b1
 stage flow value 35 e1d3c3ef7e1212d4
 stage positioned identity 3 756ed9fc6941926c
 stage positioned value 13 88bd77d6f404ed89
-stage positioned repr 17 1e716c48a6035ad8
+stage positioned repr 16 949499d5484d5cfa
 stage public value 13 19463be133db82e1
 stage public identity 1 9e41fa81cbf8ada8
 stage p2:owner value 1 344ba45791786151
@@ -28,34 +28,34 @@ stage p2:style value 26 bef4e54114eaf9d1
 stage p2:shaping_run value 5 8ea5b0981ee0afb3
 stage p2:shape value 14 67db48cf9f9de8d2
 stage p2:cluster value 29 bfb5bb8bc258c8d8
-stage p2:cluster identity 4 f0a1c5c9e64abdbe
+stage p2:cluster identity 4 bba77f9890db5190
 stage p2:cluster repr 11 362199228e6c6caf
 stage p2:run_local repr 16 8c84a03f8a7d629b
 stage p2:flow value 35 eb2bd6133475790a
-stage p2:positioned identity 3 573bdec17152ca33
+stage p2:positioned identity 3 3a059d6a42bca3f4
 stage p2:positioned value 13 fac5b497c2c7dfd3
-stage p2:positioned repr 17 667822417f6552a0
+stage p2:positioned repr 16 3f74cffd80c94f95
 stage p2:public value 13 90e454bfdb2162ea
 stage p2:public identity 1 6aecd93a0b212e32
 stage view identity 4 722b6e676e338581
 stage view value 40 e6456f1a63dec256
 stage p2:view identity 2 87ce3d9525f306c4
 stage p2:view value 20 cba35379b518b783
-stage wire wire 1 327fd5b0b74cf0cf
-stage gather identity 7 2f9386cf03dfa699
+stage wire wire 1 6417aa91519cc655
+stage gather identity 7 8c4e40112cc4a92c
 stage gather value 36 b91c732e57859298
-stage gpu identity 2 ae526d698312cf86
+stage gpu identity 2 20de40b465669d8d
 stage gpu value 3 984a2d3a98c56346
 stage plan value 23 c9873158d9838c16
 stage plan identity 7 e4589a0e40621213
 stage doc value 3 78f7e067128eb5cb
 step 01 edit the last paragraph
 class value 427 049ba5ca21a079a6
-class identity 40 4936f942b8c3ba02
-class repr 88 346a8fd7539d2381
-class wire 1 7854bf7ee980129f
+class identity 40 a9a81d79bf1e8e1f
+class repr 86 a9c4081eba65cf72
+class wire 1 4c02a7e683559b41
 step 02 nothing changes
 class value 427 af5cfd2827be4f59
-class identity 40 6bb3a4d8feeaa663
-class repr 88 346a8fd7539d2381
+class identity 40 feed118121913065
+class repr 86 a9c4081eba65cf72
 class wire 1 fbb592b5158a9110

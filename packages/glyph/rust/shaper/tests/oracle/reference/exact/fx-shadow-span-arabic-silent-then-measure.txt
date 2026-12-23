@@ -16,7 +16,7 @@ stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 8884b6899fd77e80
 stage positioned identity 3 4d4842675b4b514a
 stage positioned value 13 630154b42c0161b5
-stage positioned repr 17 a6c14b4ca4465c3c
+stage positioned repr 16 0a116956a1b86ec5
 stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
@@ -31,25 +31,25 @@ stage plan identity 7 c0abddf879e48152
 step 01 shadow on
 class value 233 c3082ba5992e39ab
 class identity 27 77fdeda7a55e4f1e
-class repr 44 1f7067cb2da010c7
+class repr 43 dbf8a8ffed6a97ea
 class wire 1 94644a64afc43f2a
 step 02 moved
 class value 233 2b1192b3efe801d9
 class identity 27 ee434d53f12aaebe
-class repr 44 1f7067cb2da010c7
+class repr 43 dbf8a8ffed6a97ea
 class wire 1 6889dcc9c8c868ab
 step 03 recolour and same-length edit
 class value 233 28333141ed488e1e
 class identity 27 80b3cd824a46784b
-class repr 44 d6199617fc3ac9a6
+class repr 43 7d58155732b06579
 class wire 1 6903dd7e0a846cf7
 step 04 shadow off and edit
 class value 233 1e5ec73de3ac5a8d
 class identity 27 4bde98a9cba18fbc
-class repr 44 29b4eef7e4cce421
+class repr 43 34177a5ab40825a1
 class wire 1 cb3866131c80dd06
 step 05 shadow and outline on
 class value 233 b8af6bf0a6bcec72
 class identity 27 5b67bc55f27f5075
-class repr 44 29b4eef7e4cce421
+class repr 43 34177a5ab40825a1
 class wire 1 1485eb364e4cb1c5

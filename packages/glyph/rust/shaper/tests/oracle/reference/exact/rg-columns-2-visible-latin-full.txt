@@ -16,7 +16,7 @@ stage run_local repr 16 3526bdbc4050a086
 stage flow value 35 0747cc3c8fd7aec5
 stage positioned identity 3 4f594c68d226e68d
 stage positioned value 13 e3702a9ce59058c4
-stage positioned repr 17 a0299898c83398a3
+stage positioned repr 16 c12dd7e3f83406ab
 stage public value 13 c895a312f12ab7f3
 stage public identity 1 f39259b72d6bbe33
 stage view identity 4 51150e14c13e8c30
@@ -31,50 +31,50 @@ stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
 class value 253 47e0b580fdc87c3a
 class identity 29 490c2605a6b81305
-class repr 44 43f362fcfeeba3fb
+class repr 43 dc47d13b521743b6
 class wire 1 41e85d7a7b6ddd23
 step 02 delete in a later region
 class value 253 912e13c986ee48e5
 class identity 29 b18f7e31a91c0fe8
-class repr 44 34eb3a12426617c0
+class repr 43 a974750b1b0afb2c
 class wire 1 d0e6b23c3d2e32d7
 step 03 narrower measure
 class value 253 c8236caebf8db56a
 class identity 29 1c999afc9a683c57
-class repr 44 60c740103e476b6b
+class repr 43 acdf7f2fb312be1f
 class wire 1 34f47f89326a47b2
 step 04 shorter regions
 class value 253 2e120cc19e5f816b
 class identity 29 2cdff54966b1a13b
-class repr 44 f4d766681780fad4
+class repr 43 41302fa41cefe021
 class wire 1 11ea2085ba99261c
 step 05 three columns, wider gap
 class value 253 8e2358f004a9bc1f
 class identity 29 931be44501b60346
-class repr 44 79ac7a465c501d24
+class repr 43 9e6d50c035672b32
 class wire 1 dd1dcacd5c00f864
 step 06 one region
 class value 253 6c32ed3b7644d6b0
 class identity 29 a04ba6b10e427756
-class repr 44 d411f086a77823dc
+class repr 43 26cd98d2f5add279
 class wire 1 164dd501a7b002b0
 step 07 the starting regions
 class value 253 912e13c986ee48e5
 class identity 29 69ecc411b16360b2
-class repr 44 34eb3a12426617c0
+class repr 43 a974750b1b0afb2c
 class wire 1 7397576ceaaacaf0
 step 08 insert Space (218 units) at 995
 class value 253 4c6c092fde26c8de
 class identity 29 230a9f3660c48d4f
-class repr 44 588fd0d01d5a5c09
+class repr 43 c474cf65218c0818
 class wire 1 89303aa34d0f2393
 step 09 delete 7 at 50
 class value 253 6420d7b75e4f1d9d
 class identity 29 5e5f1cd9243877ce
-class repr 44 91a8e6eb376730f1
+class repr 43 a3ef02fe6018e1b6
 class wire 1 a4e26f951ced3f23
 step 10 insert HardBreak (1 units) at 870
 class value 253 d8924e0a72d6c89e
 class identity 29 ca7ac8c66e720a01
-class repr 44 33aca21305f83b7f
+class repr 43 c8235b165b0a42c0
 class wire 1 26bc8295122a2998

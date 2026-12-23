@@ -16,7 +16,7 @@ stage run_local repr 16 512bece2931038f6
 stage flow value 35 243cc82e5bfb7b99
 stage positioned identity 3 6f6a5095e8b80027
 stage positioned value 13 1953070187db6686
-stage positioned repr 17 396cc29ec790bb90
+stage positioned repr 16 df5ff2833f969387
 stage public value 13 85d7178177279f4a
 stage public identity 1 3e6f45a07aced491
 stage p2:owner value 1 344ba45791786151
@@ -34,7 +34,7 @@ stage p2:run_local repr 16 3a749bc5c85f8294
 stage p2:flow value 35 ee6f83c0c9cfbbc2
 stage p2:positioned identity 3 742fc4cb74c0d3e8
 stage p2:positioned value 13 5d395f4ec9f6bf1f
-stage p2:positioned repr 17 9dcb8d4e04257cd3
+stage p2:positioned repr 16 04539bf5da242d60
 stage p2:public value 13 cbe80987a5548201
 stage p2:public identity 1 4aa761695d51cdce
 stage p3:owner value 1 39fb75f4abad5a21
@@ -52,7 +52,7 @@ stage p3:run_local repr 16 8247197dbbe9157e
 stage p3:flow value 35 2b2aef5900d294f0
 stage p3:positioned identity 3 c1b97e881c762179
 stage p3:positioned value 13 2be7117e7f00b693
-stage p3:positioned repr 17 20cbd9145865184c
+stage p3:positioned repr 16 c8a73dc9caf994a7
 stage p3:public value 13 15ea81a7ca4f99cf
 stage p3:public identity 1 5079e2180ba15526
 stage p4:owner value 1 de0ba8b4163ac6bb
@@ -70,7 +70,7 @@ stage p4:run_local repr 16 f8d1409874d430b1
 stage p4:flow value 35 7991340d5fa24867
 stage p4:positioned identity 3 009d4e01d88f8938
 stage p4:positioned value 13 aff602f2fc21b682
-stage p4:positioned repr 17 be28b65df440d730
+stage p4:positioned repr 16 0e8bbbd092db4a29
 stage p4:public value 13 6009a3f5427fe78b
 stage p4:public identity 1 af8f28bb78e4c36b
 stage p5:owner value 1 f3e7b8111ef74d5f
@@ -88,7 +88,7 @@ stage p5:run_local repr 16 ddc4b2f49ab0efb9
 stage p5:flow value 35 028cce4d6ae22f5b
 stage p5:positioned identity 3 bbf0da3b62804b4c
 stage p5:positioned value 13 4cb134ebaa889125
-stage p5:positioned repr 17 b85af521b89e4567
+stage p5:positioned repr 16 10c62aa4eded8d03
 stage p5:public value 13 b8c76c441daa165e
 stage p5:public identity 1 ed5efff432c51993
 stage p6:owner value 1 24fd2bdabf6088db
@@ -106,7 +106,7 @@ stage p6:run_local repr 16 8d5d7613233c87f8
 stage p6:flow value 35 27b8d943a25d6d33
 stage p6:positioned identity 3 f59b393147d88635
 stage p6:positioned value 13 de2bc5c42621cd47
-stage p6:positioned repr 17 a4d25f67771d0aae
+stage p6:positioned repr 16 3b60f737fc207b8a
 stage p6:public value 13 306a928a835bad3d
 stage p6:public identity 1 733b8098b2e1a5ad
 stage p7:owner value 1 720d1c557b47ba4b
@@ -124,7 +124,7 @@ stage p7:run_local repr 16 0d84a6a7dd6983f1
 stage p7:flow value 35 9885ab91971697bd
 stage p7:positioned identity 3 711d973d4c1f2c9c
 stage p7:positioned value 13 9cfb2c4a7db20087
-stage p7:positioned repr 17 0e9529ffb78db732
+stage p7:positioned repr 16 d10507d8c3931517
 stage p7:public value 13 6ad50d7a3e97ae57
 stage p7:public identity 1 31e6ed4a0ee405d0
 stage p8:owner value 1 e9ba9f3a1163647f
@@ -142,7 +142,7 @@ stage p8:run_local repr 16 a0d1ef8317f24e6b
 stage p8:flow value 35 87138db726a2b31a
 stage p8:positioned identity 3 27e78d05d4373989
 stage p8:positioned value 13 d469b59c34e760ec
-stage p8:positioned repr 17 fd05857cedb75c12
+stage p8:positioned repr 16 1999ed348d76e0f2
 stage p8:public value 13 bef33b26e784fd50
 stage p8:public identity 1 b2751bba3a0da375
 stage p9:owner value 1 d5a172427c683431
@@ -160,7 +160,7 @@ stage p9:run_local repr 16 8fe950da9296a21e
 stage p9:flow value 35 d48e7e1907eb9925
 stage p9:positioned identity 3 617bd2051eb9a810
 stage p9:positioned value 13 ddc704693e8db340
-stage p9:positioned repr 17 b82c83cbc33762b8
+stage p9:positioned repr 16 c8a622013fe9837c
 stage p9:public value 13 fb3217cb15189032
 stage p9:public identity 1 d8fcd9386442c774
 stage p10:owner value 1 787dd2be5daa8943
@@ -178,7 +178,7 @@ stage p10:run_local repr 16 7d2d8793ea3df84a
 stage p10:flow value 35 b18eb162a028df23
 stage p10:positioned identity 3 9cdcbe19d07072df
 stage p10:positioned value 13 64c4ff936d7044a4
-stage p10:positioned repr 17 e82d4bd0d4331053
+stage p10:positioned repr 16 68f7825e2dc81df2
 stage p10:public value 13 6393aa0752295b3f
 stage p10:public identity 1 59e6b939a979466d
 stage p11:owner value 1 1dfbe0e05b1c160d
@@ -196,7 +196,7 @@ stage p11:run_local repr 16 10b3b6a95df2444c
 stage p11:flow value 35 dbb1f9b0fdb5876b
 stage p11:positioned identity 3 ab3922b48400f314
 stage p11:positioned value 13 2febb9a751631671
-stage p11:positioned repr 17 c66e328c4c4f2dcc
+stage p11:positioned repr 16 2523f49a6a39a426
 stage p11:public value 13 1fac762931f9ae63
 stage p11:public identity 1 cefc7810f605c7c6
 stage p12:owner value 1 01976ec46d92d7c8
@@ -214,7 +214,7 @@ stage p12:run_local repr 16 cd67dc0cc8d45966
 stage p12:flow value 35 1df862a5d730b3f7
 stage p12:positioned identity 3 5305d2cbb07b99bb
 stage p12:positioned value 13 09db2da1b45cf1f8
-stage p12:positioned repr 17 9e4c9ad3b936ade0
+stage p12:positioned repr 16 833e7b1e9ec0ac82
 stage p12:public value 13 3522e0d2ad6cca55
 stage p12:public identity 1 08ece1e41f54e275
 stage p13:owner value 1 fee34d88dc30a962
@@ -232,7 +232,7 @@ stage p13:run_local repr 16 7d106767b325298b
 stage p13:flow value 35 d6a1fb2abd817058
 stage p13:positioned identity 3 137a0f4a904b5e77
 stage p13:positioned value 13 86d865d12128e56c
-stage p13:positioned repr 17 382918bd819a445c
+stage p13:positioned repr 16 70330bf60a8c598b
 stage p13:public value 13 3e628dd6d7ece1f6
 stage p13:public identity 1 ae4120bc4bc1cc61
 stage p14:owner value 1 d157025debeaf80e
@@ -250,7 +250,7 @@ stage p14:run_local repr 16 516a657410f559df
 stage p14:flow value 35 febcc6adb55a2748
 stage p14:positioned identity 3 9ca664ab8463b029
 stage p14:positioned value 13 7e1b3d77e2975269
-stage p14:positioned repr 17 1f80de44da172004
+stage p14:positioned repr 16 5bcffe5686b0eead
 stage p14:public value 13 166562f69939f9c8
 stage p14:public identity 1 1cda97126a240fd6
 stage p15:owner value 1 2872918110dabc81
@@ -268,7 +268,7 @@ stage p15:run_local repr 16 981ad27e6a269b5e
 stage p15:flow value 35 08254f41a84f4f68
 stage p15:positioned identity 3 ad66f1b10f093eec
 stage p15:positioned value 13 c1e1d9b3cc0bcce7
-stage p15:positioned repr 17 32650c4f98fd32c9
+stage p15:positioned repr 16 6bf151e48ff5b7b2
 stage p15:public value 13 cb18bf06edd2d5c4
 stage p15:public identity 1 538fb385e7678162
 stage p16:owner value 1 1aa0257950e28c6d
@@ -286,7 +286,7 @@ stage p16:run_local repr 16 59f2bf8c0f144f4d
 stage p16:flow value 35 cc7f99f78c2c58b5
 stage p16:positioned identity 3 f8994b4766f4f6ec
 stage p16:positioned value 13 3201265c7e105fa6
-stage p16:positioned repr 17 6c93584ecd3cc0a2
+stage p16:positioned repr 16 5ffde2014304d018
 stage p16:public value 13 ceb030e66802b617
 stage p16:public identity 1 37927a597513c6d7
 stage p17:owner value 1 85a517095acf3a04
@@ -304,7 +304,7 @@ stage p17:run_local repr 16 ce9e8a814d18713f
 stage p17:flow value 35 2cb7cc4da078d9be
 stage p17:positioned identity 3 e4b552ddbf8ecb89
 stage p17:positioned value 13 51b5261502ae6edd
-stage p17:positioned repr 17 9b0d6f604256c365
+stage p17:positioned repr 16 03594159c0b119b9
 stage p17:public value 13 af05bcb5e7aa39b7
 stage p17:public identity 1 c2abb381ed3b47e1
 stage p18:owner value 1 6e2143e26f2278ff
@@ -322,7 +322,7 @@ stage p18:run_local repr 16 83fbab0c259ed31f
 stage p18:flow value 35 75be22ee68ad92eb
 stage p18:positioned identity 3 1403d0a574acd954
 stage p18:positioned value 13 e0a6c6c8be59896e
-stage p18:positioned repr 17 6c87ebb488eced9f
+stage p18:positioned repr 16 02386b4ba04dacd2
 stage p18:public value 13 98929436f49ddc84
 stage p18:public identity 1 e3c65858055fe18b
 stage p19:owner value 1 a2160846d6383450
@@ -340,7 +340,7 @@ stage p19:run_local repr 16 9806140e81f26da2
 stage p19:flow value 35 e7a4337e6cc22e2b
 stage p19:positioned identity 3 debc01f98cfa830f
 stage p19:positioned value 13 dbb7661bfe06d350
-stage p19:positioned repr 17 66b75eea515b16c2
+stage p19:positioned repr 16 761edb6530e85597
 stage p19:public value 13 8030b25c7f169fb7
 stage p19:public identity 1 51e8b9071a3d8c90
 stage p20:owner value 1 9408008816c48a53
@@ -358,7 +358,7 @@ stage p20:run_local repr 16 a5c9fceb4072eef7
 stage p20:flow value 35 1b4a18b1d0134eef
 stage p20:positioned identity 3 e90b2d9eff25dd38
 stage p20:positioned value 13 a2271550dad47743
-stage p20:positioned repr 17 e417d131caf8025f
+stage p20:positioned repr 16 4bcd47045f407240
 stage p20:public value 13 eeca291a392bf2ea
 stage p20:public identity 1 d79fad7952b57717
 stage p21:owner value 1 e41b412fc491212b
@@ -376,7 +376,7 @@ stage p21:run_local repr 16 1b5c4ee6d50b35e8
 stage p21:flow value 35 9e3f85b2044c17c9
 stage p21:positioned identity 3 c02306e40653494e
 stage p21:positioned value 13 705e2ea2a8f25f04
-stage p21:positioned repr 17 cc75bfc14cb3c238
+stage p21:positioned repr 16 ee343709235b3712
 stage p21:public value 13 b7b37977c4ce734e
 stage p21:public identity 1 f871064925747846
 stage p22:owner value 1 b970075ee59f64e0
@@ -394,7 +394,7 @@ stage p22:run_local repr 16 6e12529eabb334d1
 stage p22:flow value 35 2fba5ee3802bc205
 stage p22:positioned identity 3 bca91e1ca63390ef
 stage p22:positioned value 13 1ac244775772be2f
-stage p22:positioned repr 17 59f6523228194baa
+stage p22:positioned repr 16 45dbee77a4bc17ca
 stage p22:public value 13 5b8738a7bb3ee8f0
 stage p22:public identity 1 bfdff98803cecbec
 stage p23:owner value 1 c9290914a3a6291e
@@ -412,7 +412,7 @@ stage p23:run_local repr 16 1805bcb47748ff30
 stage p23:flow value 35 3ba415341379aa14
 stage p23:positioned identity 3 648189c2681837e4
 stage p23:positioned value 13 27c085251bd5d68e
-stage p23:positioned repr 17 505771008cf7a202
+stage p23:positioned repr 16 81a422897fc795c1
 stage p23:public value 13 1195b6efa3d6ada0
 stage p23:public identity 1 ec806029fad2ce69
 stage p24:owner value 1 7c92b598cd5a0ef9
@@ -430,7 +430,7 @@ stage p24:run_local repr 16 0abb8622192a3b4b
 stage p24:flow value 35 6b16c792c3e1216a
 stage p24:positioned identity 3 abd4dcde1196cded
 stage p24:positioned value 13 c4f130fcb064ee93
-stage p24:positioned repr 17 c4c02877d3b92f2e
+stage p24:positioned repr 16 8033587b404f293c
 stage p24:public value 13 2694b75d001e2afe
 stage p24:public identity 1 7e1aefd73127259e
 stage view identity 4 774e24341ba7cb3d
@@ -492,10 +492,10 @@ stage doc value 3 3953c7aa5d3e7fca
 step 01 edit the last paragraph
 class value 4209 25271d3751086b12
 class identity 284 76584aeae0d0904d
-class repr 984 6558ac37b5f6236d
+class repr 960 9d77e8461a0fb398
 class wire 1 cbf27b9a2651f95d
 step 02 nothing changes
 class value 4189 894c809256eded03
 class identity 282 27a16196435768a1
-class repr 984 6558ac37b5f6236d
+class repr 960 9d77e8461a0fb398
 class wire 1 28cabc547af1be5b

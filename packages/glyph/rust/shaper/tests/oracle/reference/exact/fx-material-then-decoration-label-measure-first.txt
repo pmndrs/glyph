@@ -10,7 +10,7 @@ stage style value 26 6e561db66fd234ae
 stage shaping_run value 5 31477ea3d3df3570
 stage inline value 81 44ed03465aaeea0a
 stage inline identity 5 8f6aff6d6bef7546
-stage inline repr 21 8f1718588ca49665
+stage inline repr 20 aee38574ebf5b79a
 stage public value 13 0073e209450629ad
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -25,25 +25,25 @@ stage plan identity 7 b65a14036160df65
 step 01 material on
 class value 223 f647d20b98acc4b8
 class identity 25 aadacce54298dcf1
-class repr 21 8f1718588ca49665
+class repr 20 aee38574ebf5b79a
 class wire 1 94644a64afc43f2a
 step 02 material swapped
 class value 223 c6b10debe6628d16
 class identity 25 17a61fdf1ecf66e7
-class repr 21 8f1718588ca49665
+class repr 20 aee38574ebf5b79a
 class wire 1 6889dcc9c8c868ab
 step 03 underline on
 class value 245 841720f175fa9416
 class identity 27 e2d2d800f78c025d
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 d1584aacf6bcb96c
 step 04 material swapped under decoration
 class value 245 bf978f52215aef44
 class identity 27 d0ad016dbcbe095b
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 52d8fd3e7cbf69ca
 step 05 underline off
 class value 233 d3ac176d46dc373b
 class identity 27 d0ad016dbcbe095b
-class repr 41 001fd5e207ca91a8
+class repr 40 2515bff0baf0e257
 class wire 1 1485eb364e4cb1c5

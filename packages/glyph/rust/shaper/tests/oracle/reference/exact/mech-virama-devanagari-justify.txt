@@ -16,7 +16,7 @@ stage run_local repr 16 2a242f30fc12c6dc
 stage flow value 35 01131396d81036b1
 stage positioned identity 3 04bc1acdd0eb204a
 stage positioned value 13 5d8921edaefd6170
-stage positioned repr 17 50be939adbff0d63
+stage positioned repr 16 46942e56a7c7e138
 stage public value 13 2d5f90b15e149474
 stage public identity 1 8db892aa8a87db79
 stage view identity 4 f809f631f9577d9f
@@ -29,10 +29,10 @@ stage gpu value 3 fbf47b53db57a85c
 step 01 join a conjunct
 class value 230 47a9261c45c306e3
 class identity 22 c69c9d08c79f60e4
-class repr 44 39ac2d05bc9cf4a8
+class repr 43 31e49361c1f0e03e
 class wire 1 7b08d6c0d834b784
 step 02 restore
 class value 230 cddbd92ba4885912
 class identity 22 e4def50c213fb48f
-class repr 44 1effc15b4c1aaa24
+class repr 43 1f11d411c0bcf101
 class wire 1 08b71c3c68b17929

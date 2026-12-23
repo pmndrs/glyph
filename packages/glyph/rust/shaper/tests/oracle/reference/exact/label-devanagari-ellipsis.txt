@@ -19,7 +19,7 @@ stage boundary value 28 7adde70b93d438a8
 stage boundary identity 1 11d1ded1a8b80833
 stage positioned identity 4 1fbe34211b29ca76
 stage positioned value 20 f2edde32772b72c1
-stage positioned repr 37 b79ac6ac395d16f0
+stage positioned repr 36 f7d250458c41d537
 stage public value 13 b2781004087d1afa
 stage public identity 1 bd997cab524646a9
 stage view identity 4 49697b3e23072455
@@ -32,18 +32,18 @@ stage gpu value 3 6ced820e3130e247
 step 01 width 130
 class value 266 2b2169da5d13f4dc
 class identity 24 b8ea7580edc29813
-class repr 61 18533116a9fa26ae
+class repr 60 a00d7600d79ff1c1
 class cache 3 49549f27aede8451
 class wire 1 8bdba74cd81244ca
 step 02 add span 41..47
 class value 266 ea09992d97c89d26
 class identity 24 b8ea7580edc29813
-class repr 61 18533116a9fa26ae
+class repr 60 a00d7600d79ff1c1
 class cache 3 49549f27aede8451
 class wire 1 9e0b883c775ba1ca
 step 03 insert SpacedWord (3 units) at 21
 class value 266 e247e66acbea3053
 class identity 24 16da3a1e3510c581
-class repr 61 9945d76771b1d9bf
+class repr 60 bf5e10da84348f41
 class cache 3 5d5a147e2ceefe46
 class wire 1 8ddca88db0cccc99

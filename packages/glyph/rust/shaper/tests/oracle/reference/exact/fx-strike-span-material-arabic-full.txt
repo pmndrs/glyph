@@ -16,7 +16,7 @@ stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 8884b6899fd77e80
 stage positioned identity 3 4d4842675b4b514a
 stage positioned value 25 c1e377679c573178
-stage positioned repr 17 a6c14b4ca4465c3c
+stage positioned repr 16 0a116956a1b86ec5
 stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
@@ -31,40 +31,40 @@ stage plan identity 7 c0abddf879e48152
 step 01 material swapped
 class value 265 f2d6e50fc6534655
 class identity 29 c7422fd082c998b2
-class repr 44 1f7067cb2da010c7
+class repr 43 dbf8a8ffed6a97ea
 class wire 1 9bd080e390078d5f
 step 02 recolour
 class value 265 9d0f8fb36710c05f
 class identity 29 0ef27985e6aa344b
-class repr 44 1f7067cb2da010c7
+class repr 43 dbf8a8ffed6a97ea
 class wire 1 379fcc49a8cb78d7
 step 03 material and edit
 class value 265 e45da9d4dcddc41e
 class identity 29 ddcbfb27e4d3b461
-class repr 44 42927674e2cefe2a
+class repr 43 0d708132b1d3984b
 class wire 1 b06c581e95e75d52
 step 04 material and same-length edit
 class value 265 18566d39bd703ca4
 class identity 29 c31068681081b09a
-class repr 44 6f82963e98eed8d5
+class repr 43 3685b2a9703aef55
 class wire 1 bbb2f4919b0fb930
 step 05 material and width
 class value 265 e11e666eb8e33975
 class identity 29 b888164bf4753d20
-class repr 44 a1791f1c550c0da1
+class repr 43 143b3db4bd9e1c78
 class wire 1 de598f775d8f9b62
 step 06 replace 6 at 127
 class value 265 d67d8c129fa3fe24
 class identity 29 f748731318d5f25a
-class repr 44 533f323d820b46d1
+class repr 43 dfa1f7d0d96bb802
 class wire 1 cd2259b40048f964
 step 07 width 247 + outline of the root
 class value 265 b62b2016616a9a1a
 class identity 29 d24a4ece1c4c8655
-class repr 44 8d62347384b8912d
+class repr 43 91eb673196c29bf7
 class wire 1 15321762c0de4575
 step 08 outline of span 2
 class value 245 251ac1af17660474
 class identity 27 6900175e4cfca6a8
-class repr 44 8d62347384b8912d
+class repr 43 91eb673196c29bf7
 class wire 1 e2f63f80ee234f67

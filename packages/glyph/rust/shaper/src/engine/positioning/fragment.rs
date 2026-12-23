@@ -480,7 +480,7 @@ impl PositionedGlyphArena {
                 cluster + 1,
                 clusters,
                 placement_cluster,
-                (false, direction),
+                direction,
                 state.cursor,
                 state.baseline,
             )?
@@ -559,7 +559,7 @@ impl PositionedGlyphArena {
                 cluster + 1,
                 clusters,
                 placement_cluster,
-                (false, direction),
+                direction,
                 state.cursor,
                 state.baseline,
             )?;

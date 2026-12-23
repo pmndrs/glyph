@@ -5,8 +5,8 @@ use alloc::vec::Vec;
 use crate::{FontGlyphExtents, FontMetrics, bidi::BidiAnalysis};
 
 use super::placement_state::{
-    GlyphSource, LayoutRunOwner, PlacementIdentity, PlacementState, RetainedLinePlacement,
-    RetainedRunCorrespondence, RetainedSegmentRemap, SegmentTranslation,
+    GlyphSource, LayoutRunOwner, PlacementState, RetainedLinePlacement, RetainedRunCorrespondence,
+    RetainedSegmentRemap, SegmentTranslation,
 };
 
 use super::{
@@ -1901,7 +1901,7 @@ mod tests {
                         cluster + 1,
                         &clusters,
                         placement_cluster,
-                        (false, 0),
+                        0,
                         cursor,
                         line.baseline,
                     )
@@ -3737,7 +3737,13 @@ mod tests {
 
     #[test]
     fn placement_binding_rejects_bad_segment_cardinality_atomically() {
-        let mut positioned = fixture_position_results(0, 11, |_, _, _| {});
+        // Without most of the breaks between the ideographs, their run is placed by word.
+        let mut positioned = fixture_position_results(0, 11, |clusters, _, _| {
+            for flags in &mut clusters.flags[8..] {
+                *flags &= !crate::engine::cluster_state::CLUSTER_ALLOWED_BREAK;
+            }
+            clusters.placement_segment_anchors.clear();
+        });
         let count = positioned.placement_segments().len();
         assert!(count >= 3);
         let mut keys = (1..=u32::try_from(count).unwrap()).collect::<Vec<_>>();

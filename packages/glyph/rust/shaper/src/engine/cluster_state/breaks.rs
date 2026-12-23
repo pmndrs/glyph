@@ -15,18 +15,13 @@ impl ClusterArena {
             self.word_sidecar_mode = WordSidecarMode::Short;
             return Ok(());
         }
-        let mut opportunity_count = 0usize;
-        for &flags in &self.flags {
-            opportunity_count +=
-                usize::from(flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0);
-        }
         // Dense break streams stay on chunk/scalar composition; sparse records would rival the
         // source lanes, while negative-prefix summaries preserve first-overflow semantics.
-        if opportunity_count.saturating_mul(2) >= self.flags.len() {
+        let Some(break_count) = sparse_break_count(self.flags.iter().copied()) else {
             self.word_sidecar_mode = WordSidecarMode::Dense;
             return Ok(());
-        }
-        reserve(&mut self.word_breaks, opportunity_count.saturating_add(1))?;
+        };
+        reserve(&mut self.word_breaks, break_count + 1)?;
         let mut advance_units = 0_i64;
         let mut space_units = 0_i64;
         for (index, (&advance, &flags)) in self.advance_units.iter().zip(&self.flags).enumerate() {

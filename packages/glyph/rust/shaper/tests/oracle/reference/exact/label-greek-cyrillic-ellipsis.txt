@@ -18,7 +18,7 @@ stage boundary value 28 b004ee2e192f10e2
 stage boundary identity 1 28803b518ac44076
 stage positioned identity 4 52bc99fccde90a2a
 stage positioned value 20 4c9cbb3581ff34c7
-stage positioned repr 37 53ffa28068d07c1f
+stage positioned repr 36 fec15b5f4738d62e
 stage public value 13 787baecfcfd61f30
 stage public identity 1 6ade88c09c906ed6
 stage view identity 4 29faa2d94ddb628f
@@ -31,15 +31,15 @@ stage gpu value 3 bb03fe20c9e75afb
 step 01 metrics size 16 spacing 0 line 1.2 word 0
 class value 246 1e91ebeae203fe52
 class identity 22 6fab61db97356474
-class repr 61 0741fc3a68620634
+class repr 60 da98a734fe044548
 class wire 1 e6719149d6032289
 step 02 width 119
 class value 266 84d4d0ce3dc604ef
 class identity 24 384e8e8ac025ab44
-class repr 61 0741fc3a68620634
+class repr 60 da98a734fe044548
 class wire 1 d78cad12e4fbc324
 step 03 width 126 + max lines 3 + replace 1 at 42 + insert SpacedWord (4 units) at 27
 class value 230 95105e7043768bca
 class identity 22 98e9cb7ec9e35cfe
-class repr 41 9248c3525060f3bd
+class repr 40 d15851310ad87d9c
 class wire 1 6d23d2d0592e5785

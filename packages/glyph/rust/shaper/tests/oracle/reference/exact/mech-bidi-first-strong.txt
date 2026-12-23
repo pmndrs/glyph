@@ -16,7 +16,7 @@ stage run_local repr 16 a37e3d6880f3ca25
 stage flow value 35 3fda57d5f40a9db3
 stage positioned identity 3 67f0421250b5e91e
 stage positioned value 13 18f07d052f68a1d1
-stage positioned repr 17 2bc3f027b680148d
+stage positioned repr 16 d360a4ac63f300b3
 stage public value 13 c4300e78a4e1440d
 stage public identity 1 a09ee6e81fe5b3ab
 stage view identity 4 86f3bf566a793791
@@ -29,25 +29,25 @@ stage gpu value 3 7068fceda19b20bb
 step 01 prepend a Hebrew letter
 class value 230 653e30192600bccd
 class identity 22 30a4e5cf8e9936f1
-class repr 41 c2dae3fb5ab119d1
+class repr 40 d97d2d32401bdea7
 class wire 1 b2fefcdf03f2dda4
 step 02 restore
 class value 230 e11d78db3bcaec45
 class identity 22 35d5f26044fb005a
-class repr 41 ee60607cb6045641
+class repr 40 55370cf96fec6199
 class wire 1 1f8437e5c84056a1
 step 03 delete 2 at 8
 class value 230 d180eb45c997390f
 class identity 22 0b811831542b11e5
-class repr 41 1e03c9284ad5a90c
+class repr 40 9016e6a9ae5388b2
 class wire 1 76e03c65efc574a2
 step 04 width 119.75 + width 86.75 + insert Bidi (1 units) at 0 + insert Word (211 units) at 9
 class value 230 32e78bf7bcef586d
-class identity 22 6cb952496b7148ca
-class repr 44 1679e3fec7016fda
-class wire 1 3ea6033b0af5cdf3
+class identity 22 85f68c0f9e3787c6
+class repr 43 f85863b9efaa51f9
+class wire 1 3ab508516fc94f18
 step 05 flip case at 188
 class value 230 622674f3027b1be0
-class identity 22 d6b4b9076b6a6cc8
-class repr 44 bbc575eb4107511e
-class wire 1 89361c6f5042ba9f
+class identity 22 4aa710674145813d
+class repr 43 72b0399cbbe4aa7f
+class wire 1 2b5683534bcf9dfc

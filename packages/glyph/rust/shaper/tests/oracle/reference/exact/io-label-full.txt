@@ -16,7 +16,7 @@ stage run_local repr 16 261467766c4e53b5
 stage flow value 35 59d12708b7a71214
 stage positioned identity 3 4aa0b4dc83c26bed
 stage positioned value 13 0b58b56c1647045c
-stage positioned repr 17 f6fce73aceecc15a
+stage positioned repr 16 bd185ad33102eb5d
 stage public value 13 d6fcc3e5b58cc62e
 stage public identity 1 a7565d089b77c68d
 stage view identity 4 1214032c5184c4a2
@@ -31,50 +31,50 @@ stage plan identity 7 b65a14036160df65
 step 01 add one at the end
 class value 253 97d23af4c52d8e1a
 class identity 29 411a69fc26952ca7
-class repr 41 1c2f5865de72e184
+class repr 40 571d29ad4238e1d7
 class wire 1 c72a0640a8a54452
 step 02 move and grow the middle one
 class value 253 97d23af4c52d8e1a
 class identity 29 411a69fc26952ca7
-class repr 41 1c2f5865de72e184
+class repr 40 571d29ad4238e1d7
 class wire 1 a1d5943de7304179
 step 03 align to the text top with margins
 class value 253 97d23af4c52d8e1a
 class identity 29 411a69fc26952ca7
-class repr 41 1c2f5865de72e184
+class repr 40 571d29ad4238e1d7
 class wire 1 22442407cd35e39e
 step 04 edit the text and leave the objects
 class value 253 7de88b6d1d5dc867
 class identity 29 982639c0d240b114
-class repr 41 06e100a9acaf86fb
+class repr 40 9b6e7a8223175fc9
 class wire 1 d85db86ffca76db6
 step 05 narrow the measure and re-anchor
 class value 253 a687199ea709bd1f
 class identity 29 f9866038d7b7f93e
-class repr 41 525202897d04bbfe
+class repr 40 a3c10f939d5a4be0
 class wire 1 30726bb71a371824
 step 06 remove every object
 class value 253 a687199ea709bd1f
 class identity 29 f9866038d7b7f93e
-class repr 41 525202897d04bbfe
+class repr 40 a3c10f939d5a4be0
 class wire 1 25d864093caabb79
 step 07 put two back
 class value 253 a687199ea709bd1f
 class identity 29 f9866038d7b7f93e
-class repr 41 525202897d04bbfe
+class repr 40 a3c10f939d5a4be0
 class wire 1 5cde50947bec5dd8
 step 08 alter inline object 1
 class value 253 a687199ea709bd1f
 class identity 29 f9866038d7b7f93e
-class repr 41 525202897d04bbfe
+class repr 40 a3c10f939d5a4be0
 class wire 1 2236d1b7599e1a62
 step 09 metrics size 16 spacing 0 line 1.2 word 0
 class value 233 ab776c63e00d28f3
 class identity 27 bda2889fdec32e5e
-class repr 41 525202897d04bbfe
+class repr 40 a3c10f939d5a4be0
 class wire 1 956299db36e3c2be
 step 10 insert Word (1 units) at 29 + alter inline object 0
 class value 253 23ddea4641a90c45
 class identity 29 23348318a4a28453
-class repr 41 4bcf0ee91e232794
+class repr 40 f24d5942bc314135
 class wire 1 96457221b5f24b2e

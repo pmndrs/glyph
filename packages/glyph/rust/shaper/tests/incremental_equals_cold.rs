@@ -684,3 +684,24 @@ fn a_line_is_no_taller_than_what_is_left_on_it() {
         }],
     );
 }
+
+/// Whether an untouched line is placed by word or by run is decided by its own run: here one letter
+/// in the second paragraph takes the text below one break in two clusters.
+#[test]
+fn an_edit_elsewhere_keeps_the_placement_of_a_retained_line() {
+    let model = Model {
+        text: utf16(&format!("a b\n\n\n{}", "a ".repeat(29))),
+        ..Model::default()
+    };
+    let edits = vec![replace(9, 1, "a")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}

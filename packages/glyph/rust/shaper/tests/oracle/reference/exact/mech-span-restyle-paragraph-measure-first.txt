@@ -16,7 +16,7 @@ stage run_local repr 16 15bd10492a3bc10d
 stage flow value 35 0469302e19d6b162
 stage positioned identity 3 24f3f5a5ba482a86
 stage positioned value 25 a40fda85f3112005
-stage positioned repr 17 06a2404ad43d1b64
+stage positioned repr 16 ab43fab560bb13c0
 stage public value 13 e073fca7cba59189
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 0fca4905afcfe500
@@ -29,10 +29,10 @@ stage gpu value 3 5ec63874457e2573
 step 01 change the span
 class value 210 1eeeee4b57f84fcc
 class identity 20 dbb270a68bc9be2a
-class repr 44 2a4cf490f0f7c807
+class repr 43 214a1b073bf9a2c2
 class wire 1 5892d4a2635c9cd5
 step 02 restore
 class value 222 3cf9257c590fb298
 class identity 20 4380746b648fbb67
-class repr 44 4c7d0f70a8264ec2
+class repr 43 b7b9924c66d26333
 class wire 1 d00bfc11552afde1
