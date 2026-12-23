@@ -236,10 +236,24 @@ function viewIndex(value: unknown): number {
   return asInteger(value, 'bufferView', 0, Number.MAX_SAFE_INTEGER);
 }
 
-/** A page's first variant: built-in bakers write one. */
+/**
+ * A compressed page holds one variant. The built-in bakers write one; a caller's baker under a built-in extension name
+ * may write more, and rewriting one of them would leave an invalid file.
+ */
+function onlyVariant(value: unknown): Record<string, unknown> {
+  const variants = asArray(value, 'variants');
+  if (variants.length !== 1) {
+    throw new NodeBakeError(
+      'RASTER_VARIANT_COUNT',
+      `a compressed raster page holds one variant and this one has ${variants.length}; bake with compression "none"`,
+    );
+  }
+  return requireNonArrayObject(variants[0], 'variant');
+}
+
 function texturePage(value: unknown) {
   const page = requireNonArrayObject(value, 'page');
-  const variant = requireNonArrayObject(asArray(page.variants, 'variants')[0], 'variant');
+  const variant = onlyVariant(page.variants);
   const source = requireNonArrayObject(variant.source, 'source');
   return {
     variant,
@@ -259,7 +273,7 @@ function bitmapPage(value: unknown): readonly Payload[] {
 function slugPage(value: unknown): readonly Payload[] {
   const page = requireNonArrayObject(value, 'page');
   const curve = requireNonArrayObject(page.curve, 'curve');
-  const variant = requireNonArrayObject(asArray(curve.variants, 'variants')[0], 'variant');
+  const variant = onlyVariant(curve.variants);
   const width = asInteger(curve.width, 'width', 1, 16_384);
   const height = asInteger(curve.height, 'height', 1, 16_384);
   const view = (entry: unknown): number =>

@@ -1163,6 +1163,45 @@ function redeflate(bytes, deflate) {
   );
 }
 
+test('a second variant under a built-in extension name bakes with none and is refused with deflate', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-variants-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const input = join(root, 'Inter-Regular.ttf');
+  await writeFile(input, await readFile(fontUrl));
+  const output = join(root, 'Inter.font.glb');
+  // A caller's baker that adds a block-compressed variant beside the built-in baker's R8 page.
+  const twoVariants = {
+    ...bitmapBaker,
+    bake: async (request) => {
+      const result = await bitmapBaker.bake(request);
+      const [artifact] = result.artifacts;
+      const bytes = rewriteDocument(Buffer.from(artifact.bytes), (document) => {
+        const [variant] = document.extensions.PMNDRS_font_bitmap.strikes[0].pages[0].variants;
+        document.extensions.PMNDRS_font_bitmap.strikes[0].pages[0].variants.push({
+          ...variant,
+          gpuFormat: 'bc4-r-unorm',
+          quality: 'quality-gated',
+          requiredFeature: 'texture-compression-bc',
+        });
+      });
+      const fingerprint = fingerprint128(bytes, fingerprintDomain.artifact);
+      return { ...result, artifacts: [{ ...artifact, bytes, fingerprint }] };
+    },
+  };
+  const bake = (compression) =>
+    bakeFont({
+      input,
+      output,
+      font: { fontFaceIndex: 0 },
+      unicodeRanges: [{ start: 65, end: 67 }],
+      rasters: [{ baker: twoVariants, packaging: { artifact: 'external' }, options: { strikes: [16] } }],
+      compression,
+    });
+  await assert.rejects(bake(undefined), { name: 'NodeBakeError', reason: 'RASTER_VARIANT_COUNT' });
+  await assert.rejects(readFile(output), { code: 'ENOENT' });
+  await bake('none');
+});
+
 test('compression names one of two values and defaults to deflate', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'pmndrs-glyph-compression-option-'));
   t.after(() => rm(root, { recursive: true, force: true }));
