@@ -10,7 +10,7 @@ step indic_letters {
     classify(IN_WORDS)
     for i in 0..count {
         p = without(g[i].props, JOINING)
-        if g[i].category || p & MARK { p |= 1 }
+        if g[i].category { p |= 1 }
         g[i].props = p
     }
     classify(SYLLABIC_LETTERS)
@@ -44,7 +44,8 @@ step indic_arrange {
             if g[i].position == BASE { place_consonant(i, virama) }
         }
     }
-    insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END)
+    # A circle counts as part of a word.
+    insert_circles(BROKEN, Repha, DOTTEDCIRCLE, END, 1)
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)

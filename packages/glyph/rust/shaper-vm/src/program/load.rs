@@ -429,6 +429,8 @@ impl Program {
         self.facts
     }
 
+    /// One more than the last glyph shaping can give: most often how many the font has, but some
+    /// fonts have rules that write glyphs beyond those.
     pub fn glyph_count(&self) -> usize {
         self.glyphs.len()
     }

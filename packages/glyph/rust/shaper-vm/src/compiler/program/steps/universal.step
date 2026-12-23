@@ -120,7 +120,7 @@ step universal_prebase {
 }
 
 step universal_arrange {
-    insert_circles(U_BROKEN, U_R, U_B, 0)
+    insert_circles(U_BROKEN, U_R, U_B, 0, 0)
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)

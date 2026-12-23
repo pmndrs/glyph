@@ -177,20 +177,29 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
         ..options
     };
     let words = super::compile(font, options)?;
-    lower_with(font, &words, &Passes::read(font)?)
+    lower_with(font, &words, Passes::read(font)?)
 }
 
 /// Lowers a font from the front end's words, which say nothing of Apple's tables.
 pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
-    lower_with(font, words, &Passes::default())
+    lower_with(font, words, Passes::default())
 }
 
-fn lower_with(font: &FontRef, words: &[u16], passes: &Passes) -> Result<Vec<u8>> {
-    let ir = Ir(words);
+fn lower_with(font: &FontRef, words: &[u16], mut passes: Passes) -> Result<Vec<u8>> {
+    // Fonts may write glyphs they do not have. Rules go on with these as with others.
+    let real = Ir(words).glyphs();
+    let top = last_glyph(Ir(words))?.max(passes.last_glyph());
+    let widened = (top >= real).then(|| {
+        let mut words = words.to_vec();
+        words[H_NUM_GLYPHS] = top + 1;
+        words
+    });
+    let ir = Ir(widened.as_deref().unwrap_or(words));
+    passes.glyphs = ir.glyphs();
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
-    let mut systems = systems(ir, &tables, passes)?;
+    let mut systems = systems(ir, &tables, &passes)?;
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
@@ -435,8 +444,12 @@ fn lower_with(font: &FontRef, words: &[u16], passes: &Passes) -> Result<Vec<u8>>
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
-    metrics(ir, &mut out);
-    extents(ir, &mut out)?;
+    metrics(ir, real as usize, &mut out);
+    let places_marks = systems.setups.iter().any(|setup| {
+        let asks = systems.styles[setup.style].asks();
+        setup.how & !REWRITES == FROM_NOWHERE && asks & FALLS_BACK != 0
+    });
+    extents(ir, places_marks, &mut out)?;
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -625,12 +638,48 @@ fn points(ops: &mut Out, points: impl Iterator<Item = Option<Point>> + Clone) ->
     Ok(())
 }
 
-fn metrics(ir: Ir, out: &mut Out) {
+/// The last glyph characters or substitutions lead to.
+fn last_glyph(ir: Ir) -> Result<u16> {
+    let mut last = 0;
+    let mut see = |g: u16| last = last.max(g);
+    let (runs, sequences) = characters(ir)?;
+    runs.iter().for_each(|r| see((r[2] + r[1] - 1) as u16));
+    sequences.iter().for_each(|s| see(s.2 as u16));
+    for lookup in ir.lookups(S_GSUB)?.values() {
+        match &lookup.work {
+            Work::Single(map) => map.values().for_each(|g| see(*g)),
+            Work::Alternate(map) | Work::Multiple(map) => {
+                map.values().flatten().for_each(|g| see(*g))
+            }
+            Work::Reverse(tables) => {
+                let maps = tables.iter().flat_map(|t| t.map.values());
+                maps.for_each(|g| see(*g))
+            }
+            Work::Match(rules) => rules.iter().for_each(|rule| {
+                if let Action::Ligate(g) = rule.action {
+                    see(g)
+                }
+            }),
+            _ => {}
+        }
+    }
+    if last == u16::MAX {
+        return refuse("glyph 65535 in a substitution or for a character");
+    }
+    Ok(last)
+}
+
+/// `real` glyphs are the font's own; others have no advance.
+fn metrics(ir: Ir, real: usize, out: &mut Out) {
     let glyphs = ir.glyphs() as usize;
     let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
     let at = ir.section(S_ADVANCES);
     let half = ir.w(H_UPEM) as i32 / 2;
-    let advance = |g| if ir.w(at) == 0 { half } else { last(at, g) };
+    let advance = |g| match ir.w(at) {
+        _ if g >= real => 0,
+        0 => half,
+        _ => last(at, g),
+    };
     out.deltas((0..glyphs).map(advance));
     let at = ir.section(S_VERTICAL);
     out.num((at != 0) as u32);
@@ -641,10 +690,10 @@ fn metrics(ir: Ir, out: &mut Out) {
     }
 }
 
-/// Glyph boxes, for a font that leaves placing marks to the shaper.
-fn extents(ir: Ir, out: &mut Out) -> Result<()> {
+/// Glyph boxes, for a font that leaves placing marks to the shaper in some script.
+fn extents(ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
     let flags = ir.w(H_FLAGS);
-    if ir.section(S_GPOS) != 0 || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
+    if !places_marks || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
         out.num(0);
         return Ok(());
     }
@@ -652,8 +701,12 @@ fn extents(ir: Ir, out: &mut Out) -> Result<()> {
     if at == 0 {
         return refuse("a font without positioning, compiled without glyph boxes");
     }
-    let bounds =
-        |g: usize| -> [i32; 4] { std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32) };
+    let bounds = |g: usize| -> [i32; 4] {
+        if g >= ir.w(at) as usize {
+            return [i16::MAX as i32, 0, i16::MIN as i32, 0];
+        }
+        std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32)
+    };
     let boxes = || (0..ir.glyphs() as usize).map(bounds);
     let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);
     out.num(ir.glyphs() as u32);
@@ -665,8 +718,10 @@ fn extents(ir: Ir, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
-/// Characters as runs of consecutive glyphs, then variation sequences.
-fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
+/// Runs as first character, length and first glyph, then sequences of selector, character and glyph.
+type Characters = (Vec<[u32; 3]>, Vec<(u32, u32, u32)>);
+
+fn characters(ir: Ir) -> Result<Characters> {
     let Some(font) = crate::Font::new(ir.0) else {
         return refuse("words the reference reader does not load");
     };
@@ -679,18 +734,6 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
             Some([first, n, start]) if *first + *n == c && *start + *n == g => *n += 1,
             _ => runs.push([c, 1, g]),
         }
-    }
-    out.num(runs.len() as u32);
-    let mut end = 0;
-    for [first, n, _] in &runs {
-        out.num(first - end);
-        end = first + n;
-    }
-    out.all(runs.iter().map(|r| r[1] - 1));
-    let mut end = 0;
-    for [_, n, start] in &runs {
-        out.signed(*start as i32 - end);
-        end = (start + n) as i32;
     }
     let mut sequences = Vec::new();
     let at = ir.section(S_UVS);
@@ -710,6 +753,24 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
         }
     }
     sequences.sort();
+    Ok((runs, sequences))
+}
+
+/// Characters as runs of consecutive glyphs, then variation sequences.
+fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
+    let (runs, sequences) = characters(ir)?;
+    out.num(runs.len() as u32);
+    let mut end = 0;
+    for [first, n, _] in &runs {
+        out.num(first - end);
+        end = first + n;
+    }
+    out.all(runs.iter().map(|r| r[1] - 1));
+    let mut end = 0;
+    for [_, n, start] in &runs {
+        out.signed(*start as i32 - end);
+        end = (start + n) as i32;
+    }
     out.num(sequences.len() as u32);
     for (selector, c, g) in sequences {
         out.all([selector, c, g]);
@@ -853,7 +914,7 @@ impl Lists<'_> {
                     let has_context = !rule.back.is_empty() || !rule.ahead.is_empty();
                     if (1..=2).contains(&rule.input.len()) && !(alone && has_context) {
                         let sets = [&rule.start].into_iter().chain(&rule.input);
-                        tests.push((slot(&tag(name)) as u32 + 1, sets.cloned().collect()));
+                        tests.push((slot(&tag(name)) as u32, sets.cloned().collect()));
                     }
                 }
             }

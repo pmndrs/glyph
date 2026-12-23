@@ -6,10 +6,6 @@ const MAI_HAN_AKAT = 0xE31
 # Marks above the base, counted from mai han-akat.
 const ABOVE = {0, 3..7, 10, 22..30}
 
-# HarfRust 0.12 moves several marks by copying each onto the next, which leaves the first in the
-# place of all. HarfBuzz keeps them.
-const COPIES_FIRST_MARK = 1
-
 step thai_text {
     i = 0
     while i < count {
@@ -27,12 +23,6 @@ step thai_text {
             if start < i - 1 {
                 if (flags & KEEPS_CLUSTERS) == 0 { merge(start, i + 1) }
                 rotate(start, i, i - 1 - start)
-                if COPIES_FIRST_MARK {
-                    for k in start + 2..i {
-                        remove(k, k + 1)
-                        insert(k, start + 1, g[start + 1].char)
-                    }
-                }
             }
             if start > 0 { merge_grapheme(start - 1, i + 1) }
         }

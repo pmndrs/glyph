@@ -19,6 +19,9 @@ const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
 /// Refused requests by script, which are not compared.
 type Refused = BTreeMap<String, usize>;
 
+/// Texts HarfBuzz judges instead of the reference, whose command line cannot be asked them.
+const UNASKED: &str = "defects not asked of HarfBuzz";
+
 /// Among them, cases the reference decides by glyphs that are no longer there. To see whether a
 /// kern subtable matters to a run it searches its whole array, past the end that ligatures and
 /// deletions have moved; what it finds there makes it mark every glyph unsafe to concatenate.
@@ -46,6 +49,36 @@ fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
     is
 }
 
+/// A font as a file, for the command line of HarfBuzz, without Apple's tables, which would go first.
+struct OnDisk<'a>(&'a [u8], std::sync::OnceLock<std::path::PathBuf>);
+
+impl<'a> OnDisk<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self(data, Default::default())
+    }
+
+    fn path(&self) -> &str {
+        let path = self.1.get_or_init(|| {
+            let name = format!("glyph-{}-{:p}.ttf", std::process::id(), self.0);
+            let path = env::temp_dir().join(name);
+            let font = FontRef::from_index(self.0, 0).unwrap();
+            let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
+            fs::write(&path, with_tables(&font, &without)).unwrap();
+            path
+        });
+        path.to_str().unwrap()
+    }
+}
+
+impl Drop for OnDisk<'_> {
+    fn drop(&mut self) {
+        if let Some(path) = self.1.get() {
+            // A file left behind harms nothing.
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
 fn fuzz_program(
     data: &[u8],
     seed: u64,
@@ -60,6 +93,9 @@ fn fuzz_program(
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
+    let count = |what: &str| *refused.lock().unwrap().entry(what.into()).or_default() += 1;
+    let defects = defects::Defects::new(&font);
+    let on_disk = OnDisk::new(data);
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
         let expected = harfrust(&reference.shaper(&font).build(), r);
@@ -77,7 +113,18 @@ fn fuzz_program(
                 .expect("shapes");
             let mut actual = program_shaped(run);
             if is_stale(&expected, &mut actual, r.flags) {
-                *refused.lock().unwrap().entry(STALE.into()).or_default() += 1;
+                count(STALE);
+            }
+            if difference(&expected, &actual).is_some() {
+                if let Some(defect) = defects.of(r, &expected) {
+                    if let Some(expected) = defects::corrected(on_disk.path(), r, &actual) {
+                        count(defect);
+                        return (expected, actual);
+                    }
+                    // Nothing says what is right here.
+                    count(UNASKED);
+                    return (program_shaped(run), actual);
+                }
             }
             (expected, actual)
         })
@@ -289,7 +336,8 @@ fn assert_facts(font: &FontRef, program: &program::Program) {
     };
     assert_eq!(program.facts(), expected);
     let glyphs = font.maxp().unwrap().num_glyphs();
-    assert_eq!(program.glyph_count(), glyphs as usize);
+    // More where rules write glyphs the font does not have.
+    assert!(program.glyph_count() >= glyphs as usize);
     let list = font.gdef().ok().and_then(|t| t.lig_caret_list()?.ok());
     for glyph in 0..glyphs {
         let expected = list.as_ref().and_then(|list| {
@@ -402,7 +450,13 @@ fn other_fonts() {
     let (mut cases, mut all_refused) = (0, Refused::new());
     for path in paths.split(':') {
         let name = path.rsplit('/').next().unwrap();
-        let data = fs::read(path).unwrap();
+        let mut data = fs::read(path).unwrap();
+        // Tables to leave out, so that scripts a font covers without listing them are tried too.
+        if let Ok(without) = env::var("GLYPH_VM_WITHOUT") {
+            let names = without.split(',').map(|t| t.as_bytes().try_into().unwrap());
+            let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
+            data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
+        }
         let font = FontRef::from_index(&data, 0).unwrap();
         let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
         let apple = if APPLE_TABLES.iter().any(has) {

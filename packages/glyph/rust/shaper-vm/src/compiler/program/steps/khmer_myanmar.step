@@ -4,7 +4,7 @@ step khmer_syllables {
 
 # Signs on the left and ra under a coeng go before the base.
 step khmer_arrange {
-    insert_circles(1, Repha, DOTTEDCIRCLE, 0)
+    insert_circles(1, Repha, DOTTEDCIRCLE, 0, 0)
     forms = mask(blwf) | mask(abvf) | mask(pstf)
     start = 0
     while start < count {
@@ -42,7 +42,7 @@ step myanmar_syllables {
 }
 
 step myanmar_arrange {
-    insert_circles(2, NO_REPHA, DOTTEDCIRCLE, 0)
+    insert_circles(2, NO_REPHA, DOTTEDCIRCLE, 0, 0)
     start = 0
     while start < count {
         end = first(start, count, syllable != g[start].syllable)

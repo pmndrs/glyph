@@ -229,15 +229,20 @@ fn runs(out: &mut Out, other: u32, of: impl Fn(u32) -> u32) {
     out.all(runs.iter().map(|r| r[2]));
 }
 
-/// Characters that count as part of a word when they come before a syllable. Marks do as well,
-/// but the machine knows those.
+/// Characters that count as part of a word when they come before a syllable. Controls
+/// count, in HarfBuzz as well.
 fn is_in_word(c: u32) -> bool {
     use GeneralCategory as Of;
     let Some(c) = char::from_u32(c) else {
         return true;
     };
     let of = (c as u32).general_category();
-    of.is_letter() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
+    of.is_letter()
+        || of.is_mark()
+        || matches!(
+            of,
+            Of::CONTROL | Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE
+        )
 }
 
 /// Edges as next state, flags and operand, by state and then class.

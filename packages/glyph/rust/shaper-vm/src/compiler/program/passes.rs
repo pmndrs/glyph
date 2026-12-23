@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a font's own tables add to a program.
 #[derive(Default)]
 pub struct Passes {
-    glyphs: u16,
+    /// One more than the last glyph of the program.
+    pub glyphs: u16,
     chains: Vec<aat::Chain>,
     placements: Vec<aat::Placement>,
     choices: Vec<aat::Choice>,
@@ -50,7 +51,7 @@ impl Passes {
             Vec::new()
         };
         Ok(Self {
-            glyphs: font.maxp().map_or(0, |maxp| maxp.num_glyphs()),
+            glyphs: 0,
             chains,
             placements: aat::placements(font)?,
             choices: aat::choices(font),
@@ -68,6 +69,36 @@ impl Passes {
         });
         // One nothing starts never runs.
         all.filter(|s| !s.1.starts.is_empty())
+    }
+
+    /// The last glyph they write.
+    pub fn last_glyph(&self) -> u16 {
+        let mut last = 0;
+        let mut see = |glyph: u16| {
+            if glyph != DELETED {
+                last = last.max(glyph);
+            }
+        };
+        for (_, pass) in self.rewriting() {
+            let machine = match &pass.rewrite {
+                Rewrite::Each(map) => {
+                    map.values().for_each(|glyph| see(*glyph));
+                    continue;
+                }
+                Rewrite::Machine(machine, _) => machine,
+            };
+            machine.sums.iter().for_each(|glyph| see(*glyph));
+            for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
+                match action {
+                    Action::Replace(_, map) => {
+                        machine.maps[*map].values().for_each(|glyph| see(*glyph));
+                    }
+                    Action::Insert(_, _, glyphs, _) => glyphs.iter().for_each(|g| see(*g)),
+                    _ => {}
+                }
+            }
+        }
+        last
     }
 
     fn placing(&self) -> impl Iterator<Item = &aat::Placement> {
@@ -111,7 +142,7 @@ impl Passes {
             match &pass.rewrite {
                 Rewrite::Each(map) => {
                     ops.all([SINGLE as u32, marks]);
-                    self.map(map, ops)?;
+                    self.map(map, ops);
                 }
                 Rewrite::Machine(..) => ops.all([MACHINE as u32, marks, MARKS_ALL]),
             }
@@ -150,20 +181,10 @@ impl Passes {
         Ok(all)
     }
 
-    /// Glyphs of a map that can be in a run, and that it can put there.
-    fn map(&self, map: &Map, out: &mut Out) -> Result<()> {
-        let is = |glyph: &u16| *glyph < self.glyphs || *glyph == DELETED;
-        if !map.values().all(is) {
-            return refuse("a substitute that is no glyph");
-        }
-        self.numbers(map, |_| true, out);
-        Ok(())
-    }
-
-    fn numbers(&self, map: &Map, is_wanted: impl Fn(u16) -> bool, out: &mut Out) {
-        let of = map.iter().filter(|(glyph, _)| {
-            (**glyph < self.glyphs || **glyph == DELETED) && is_wanted(**glyph)
-        });
+    /// Glyphs of a map that can be in a run, and their values.
+    fn map(&self, map: &Map, out: &mut Out) {
+        let is = |glyph: u16| glyph < self.glyphs || glyph == DELETED;
+        let of = map.iter().filter(|(glyph, _)| is(**glyph));
         out.num(of.clone().count() as u32);
         out.ascending(of.clone().map(|(glyph, _)| *glyph as u32));
         out.deltas(of.map(|(_, value)| *value as i32));
@@ -244,24 +265,8 @@ impl Passes {
         for word in 0..3 {
             out.all(edges.items.iter().map(|edge| edge[word]));
         }
-        // Maps of glyphs that others replace, and of what sums add up.
-        let replaces: BTreeSet<usize> = lists
-            .items
-            .iter()
-            .flat_map(|list| list.iter())
-            .filter_map(|action| match action {
-                Action::Replace(_, map) => Some(*map),
-                _ => None,
-            })
-            .collect();
         out.num(machine.maps.len() as u32);
-        for (i, map) in machine.maps.iter().enumerate() {
-            if replaces.contains(&i) {
-                self.map(map, out)?;
-            } else {
-                self.numbers(map, |_| true, out);
-            }
-        }
+        machine.maps.iter().for_each(|map| self.map(map, out));
         out.num(machine.points.len() as u32);
         for points in &machine.points {
             let points = points
@@ -297,9 +302,6 @@ impl Passes {
             }
             Action::Replace(place, map) => out.all([REPLACE, at(place), *map as u32]),
             Action::Insert(place, before, glyphs, falls_short) => {
-                if glyphs.iter().any(|g| *g >= self.glyphs && *g != DELETED) {
-                    return refuse("an insertion that is no glyph");
-                }
                 let how = at(place) | bits(&[(*before, BEFORE), (*falls_short, SHORT)]);
                 out.all([PUT_IN, how, glyphs.len() as u32]);
                 out.all(glyphs.iter().map(|glyph| *glyph as u32));
