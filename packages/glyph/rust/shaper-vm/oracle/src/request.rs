@@ -325,10 +325,15 @@ pub(crate) fn safe_places(r: &Request, glyphs: &[Glyph]) -> Vec<u32> {
 /// stops and U+093E, in the script Deva. A text would then change when it is cut and joined again.
 ///
 /// `None` unless that is all that is different. Between places HarfBuzz calls safe to break, each
-/// stretch of `actual` has to be what HarfBuzz gives in `whole`; or else `whole` has there what
-/// HarfBuzz gives for the stretch when told to insert no circles, or some of the circles, and `actual`
-/// what it gives when not.
-/// The number is that of such stretches.
+/// stretch of `actual` has to be what HarfBuzz gives in `whole`; or else
+///
+/// - `actual` is there exactly what HarfBuzz gives for the stretch alone, places and clusters too,
+/// - `whole` has fewer dotted circles there, or is what HarfBuzz gives when told to insert none, for
+///   fonts that join a circle with what follows, and
+/// - the run is at least 16 characters long up to the end of the stretch, as the number needs to wrap.
+///
+/// So nothing passes that HarfBuzz does not give itself. The flags of the result are HarfBuzz's own
+/// everywhere, in a mended stretch those for the stretch alone. The number is that of such stretches.
 pub fn unwrapped(
     r: &Request,
     whole: &[Glyph],
@@ -355,12 +360,7 @@ pub fn unwrapped(
         let plain = |g: &Glyph| Glyph { flags: 0, ..*g };
         a.iter().map(plain).eq(b.iter().map(plain))
     };
-    // Of several circles in a stretch, only some can be left out.
-    let has_all = |glyphs: &[Glyph], some: &[Glyph]| {
-        let mut ids = glyphs.iter().map(|g| g.id);
-        glyphs.len() > some.len() && some.iter().all(|g| ids.any(|id| id == g.id))
-    };
-    let (mut expected, mut circles) = (Vec::new(), 0);
+    let (mut expected, mut circles, mut circle) = (Vec::new(), 0, None);
     for ends in cuts.windows(2) {
         let (was, is) = (
             part(&whole, ends[0], ends[1]),
@@ -373,11 +373,23 @@ pub fn unwrapped(
         let mut one = r.clone();
         one.item = ends[0] as usize..ends[1] as usize;
         let with = in_order(&shape(&one));
-        one.flags |= NO_CIRCLES;
-        let without = in_order(&shape(&one));
-        let is_between = has_all(&with, &was) && has_all(&was, &without);
-        if !drawn(&with, &is) || !(drawn(&without, &was) || is_between) {
+        let circle = *circle.get_or_insert_with(|| {
+            (one.text, one.item) = (vec![0x25CC], 0..1);
+            shape(&one).first().map(|g| g.id)
+        });
+        let count = |glyphs: &[Glyph]| glyphs.iter().filter(|g| Some(g.id) == circle).count();
+        let before = &r.text[r.item.start..ends[1] as usize];
+        let is_long = char::decode_utf16(before.iter().copied()).count() >= 16;
+        if !drawn(&with, &is) || !is_long {
             return None;
+        }
+        if count(&was) >= count(&with) {
+            let mut one = r.clone();
+            one.item = ends[0] as usize..ends[1] as usize;
+            one.flags |= NO_CIRCLES;
+            if !drawn(&in_order(&shape(&one)), &was) {
+                return None;
+            }
         }
         expected.extend(with);
         circles += 1;
