@@ -270,18 +270,18 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
     let mut moved = positions[at];
     if link & 1 != 0 {
         // Joined letters share a line, and keep their places along it.
-        if horizontal {
-            moved.y_offset += on.y_offset;
-        } else {
-            moved.x_offset += on.x_offset;
-        }
+        moved.space(
+            !horizontal,
+            0,
+            if horizontal { on.y_offset } else { on.x_offset },
+        );
     } else {
         // Across the line it was moved when it was attached.
-        if horizontal {
-            moved.x_offset += on.x_offset;
-        } else {
-            moved.y_offset += on.y_offset;
-        }
+        moved.space(
+            horizontal,
+            0,
+            if horizontal { on.x_offset } else { on.y_offset },
+        );
         // The pen has moved on from the one to the other.
         let (between, sign) = match (base < at, backward) {
             (true, false) => (base..at, -1),
@@ -290,8 +290,8 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
             (false, true) => (at + 1..base + 1, -1),
         };
         for between in &positions[between] {
-            moved.x_offset += sign * between.x_advance;
-            moved.y_offset += sign * between.y_advance;
+            let by = [between.x_advance, between.y_advance].map(|by| by.saturating_mul(sign));
+            moved.add([[0; 2], by]);
         }
     }
     positions[at] = moved;
@@ -1164,13 +1164,11 @@ impl<'a> Machine<'a> {
         let [x, y, x_advance, y_advance, says_across, says_down] =
             self.program.numbers.values[value];
         let position = &mut self.run.positions[at];
-        position.x_offset += x;
-        position.y_offset += y;
         if self.horizontal {
-            position.x_advance += x_advance;
+            position.add([[x_advance, 0], [x, y]]);
             says_across != 0
         } else {
-            position.y_advance -= y_advance;
+            position.add([[0, y_advance.saturating_neg()], [x, y]]);
             says_down != 0
         }
     }
@@ -1287,20 +1285,17 @@ impl<'a> Machine<'a> {
         let positions = &mut self.run.positions;
         let [mut a, mut b] = [last, at].map(|i| positions[i]);
         if !self.horizontal {
-            a.y_advance = exit_y + a.y_offset;
-            let cut = entry_y + b.y_offset;
-            b.y_advance -= cut;
-            b.y_offset -= cut;
+            a.y_advance = exit_y.saturating_add(a.y_offset);
+            let cut = entry_y.saturating_add(b.y_offset).saturating_neg();
+            b.space(false, cut, cut);
         } else if backward {
-            let cut = exit_x + a.x_offset;
-            a.x_advance -= cut;
-            a.x_offset -= cut;
-            b.x_advance = entry_x + b.x_offset;
+            let cut = exit_x.saturating_add(a.x_offset).saturating_neg();
+            a.space(true, cut, cut);
+            b.x_advance = entry_x.saturating_add(b.x_offset);
         } else {
-            a.x_advance = exit_x + a.x_offset;
-            let cut = entry_x + b.x_offset;
-            b.x_advance -= cut;
-            b.x_offset -= cut;
+            a.x_advance = exit_x.saturating_add(a.x_offset);
+            let cut = entry_x.saturating_add(b.x_offset).saturating_neg();
+            b.space(true, cut, cut);
         }
         (positions[last], positions[at]) = (a, b);
         // One of the two moves across the line to meet the other.
@@ -1308,7 +1303,7 @@ impl<'a> Machine<'a> {
         self.turn(child, parent);
         let link = (parent as i32 - child as i32) * 2 + 1;
         self.run.positions[child].link = link;
-        *self.across(child) = sign * across;
+        *self.across(child) = across.saturating_mul(sign);
         if self.run.positions[parent].link >> 1 == -(link >> 1) {
             // The parent hung on the child: now it is the other way round.
             self.run.positions[parent].link &= 1;
@@ -1341,7 +1336,7 @@ impl<'a> Machine<'a> {
             let back = -(link >> 1) * 2 + 1;
             self.run.positions[next].link = back;
             let across = self.across(next);
-            offset = core::mem::replace(across, -offset);
+            offset = core::mem::replace(across, offset.saturating_neg());
             (at, link) = (next, old);
         }
     }
@@ -1533,8 +1528,9 @@ impl<'a> Machine<'a> {
                     self.cross(second, kern);
                 } else {
                     let half = kern >> 1;
-                    self.space(at, half, 0);
-                    self.space(second, kern - half, kern - half);
+                    let positions = &mut self.run.positions;
+                    positions[at].space(self.horizontal, half, 0);
+                    positions[second].space(self.horizontal, kern - half, kern - half);
                 }
                 if is_simple {
                     self.run.mark_inside(at, second + 1, BREAK | CONCAT);
@@ -1543,18 +1539,6 @@ impl<'a> Machine<'a> {
                 }
             }
             at = second;
-        }
-    }
-
-    /// Adds to a glyph's advance and offset along the line.
-    fn space(&mut self, at: usize, advance: i32, offset: i32) {
-        let position = &mut self.run.positions[at];
-        if self.horizontal {
-            position.x_advance += advance;
-            position.x_offset += offset;
-        } else {
-            position.y_advance += advance;
-            position.y_offset += offset;
         }
     }
 }

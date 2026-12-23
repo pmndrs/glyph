@@ -620,13 +620,7 @@ impl Acting<'_> {
                 self.run.attached = true;
             }
         } else if self.run.glyphs[at].mask & mask != 0 {
-            if horizontal {
-                position.x_advance = position.x_advance.saturating_add(by);
-                position.x_offset = position.x_offset.saturating_add(by);
-            } else {
-                position.y_advance = position.y_advance.saturating_add(by);
-                position.y_offset = position.y_offset.saturating_add(by);
-            }
+            position.space(horizontal, by, by);
         }
     }
 

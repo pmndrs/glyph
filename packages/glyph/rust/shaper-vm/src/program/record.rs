@@ -105,6 +105,19 @@ pub struct Position {
 }
 
 impl Position {
+    /// Adds to all four, which stay at the ends of what a number holds.
+    pub(super) fn add(&mut self, [advance, offset]: [[i32; 2]; 2]) {
+        self.x_advance = self.x_advance.saturating_add(advance[0]);
+        self.y_advance = self.y_advance.saturating_add(advance[1]);
+        self.x_offset = self.x_offset.saturating_add(offset[0]);
+        self.y_offset = self.y_offset.saturating_add(offset[1]);
+    }
+    /// Adds to the advance and the offset along the line.
+    #[inline(never)]
+    pub(super) fn space(&mut self, horizontal: bool, advance: i32, offset: i32) {
+        let along = |by| if horizontal { [by, 0] } else { [0, by] };
+        self.add([along(advance), along(offset)]);
+    }
     /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
     pub(super) fn flatten(&mut self, back: bool) {
         if back {

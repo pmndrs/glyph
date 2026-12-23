@@ -147,8 +147,7 @@ fn around(
             (position.x_offset, position.y_offset) =
                 stack_mark(&mut stack, mark, class, program.upem / 16, double);
         }
-        position.x_offset = position.x_offset.saturating_add(pen.0);
-        position.y_offset = position.y_offset.saturating_add(pen.1);
+        position.add([[0; 2], pen.into()]);
         (position.x_advance, position.y_advance) = (0, 0);
     }
 }
