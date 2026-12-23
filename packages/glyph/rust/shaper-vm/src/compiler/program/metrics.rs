@@ -2,6 +2,7 @@
 
 use super::colors::is_sound;
 use super::cover::cover;
+use super::drawn::Pen;
 use super::pictures::Pictures;
 use super::{Out, Set};
 use crate::program::wire::{HAS_VERTICAL, LISTS_HEIGHTS, LISTS_ORIGINS};
@@ -184,7 +185,7 @@ impl<'a> Shapes<'a> {
         if let Some(shape) = self.pictures.shape(glyph) {
             return Some(shape);
         }
-        let outline = |glyph| self.outline(glyph);
+        let outline = |glyph| self.drawn(glyph);
         let painted = self.has_colors.then(|| cover(self.font, glyph, &outline));
         let sides = match painted.flatten() {
             // The whole units nearest to what is painted, and those around an outline.
@@ -196,6 +197,16 @@ impl<'a> Shapes<'a> {
         };
         let [left, bottom, right, top] = sides.map(|v| v as i32);
         Some([left, top, right - left, bottom - top])
+    }
+
+    /// How far what is drawn of a glyph reaches, whatever box it says it has.
+    fn drawn(&self, glyph: u32) -> Option<Sides> {
+        let id = GlyphId::new(glyph);
+        let Some((loca, glyf)) = &self.outlines else {
+            return self.curve(id);
+        };
+        let hmtx = self.hmtx.as_ref();
+        Pen { loca, glyf, hmtx }.reach(id)
     }
 
     fn outline(&self, glyph: u32) -> Option<Sides> {

@@ -2,6 +2,7 @@
 
 mod colors;
 mod cover;
+mod drawn;
 mod facts;
 mod grammar;
 mod ir;

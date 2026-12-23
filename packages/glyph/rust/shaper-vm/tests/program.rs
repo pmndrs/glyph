@@ -587,11 +587,28 @@ fn colors_that_are_broken_anywhere_count_for_nothing() {
         .to_vec();
     draft[30..34].copy_from_slice(&0x20000u32.to_be_bytes());
     let draft = with_tables(&font, &[(*b"COLR", &draft)]);
+    // What layers say of their own boxes does not matter either way.
+    let mut stale = font
+        .table_data(Tag::new(b"glyf"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    let loca = font.loca(None).unwrap();
+    for at in (3..loca.len()).filter_map(|glyph| loca.get_raw(glyph)) {
+        if let Some(top) = stale.get_mut(at as usize + 8..at as usize + 10) {
+            top.copy_from_slice(&2000i16.to_be_bytes());
+        }
+    }
+    let stale = with_tables(&font, &[(*b"glyf", &stale)]);
     let texts = [
         Request::new("\u{1F9D4}", 2, b"Zyyy"),
         Request::new("\u{1F3FB}\u{301}", 0, b"Zyyy"),
     ];
-    for (data, places) in [(&data[..], [-1128, 1056]), (&draft, [-1126, 1088])] {
+    for (data, places) in [
+        (&data[..], [-1128, 1056]),
+        (&stale, [-1128, 1056]),
+        (&draft, [-1126, 1088]),
+    ] {
         let compiled = load_program(&FontRef::new(data).unwrap()).unwrap();
         let reference = oracle::Font::new(data, 0).unwrap();
         let mut run = program::Run::default();
