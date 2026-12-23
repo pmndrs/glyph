@@ -221,10 +221,9 @@ Fallow identifies two accepted helper extractions:
 - The R3F probe repeats root/scene/world/draw-root lookup in its success loop and timeout report. One read-only snapshot
   helper should feed both the predicate and diagnostic.
 
-Fallow also finds nearly identical seeded mutation engines in `tests/support/artifact-mutations.mjs` and
-`tests/font-baker/support/font-artifact-mutations.mjs`. They differ primarily in whether mutation offsets are capped to
-the first 64 KiB. A shared deterministic mutation primitive with an explicit maximum span can remove the copied PRNG and
-mutation modes while keeping separate font and raster wrappers/seeds.
+Fallow also found nearly identical seeded mutation engines in the font and raster fuzz support. Resolved:
+`tests/support/artifact-damage.mjs` is one `fast-check` damage arbitrary and property for every artifact reader and for
+`scripts/font-baker/fuzz-validator.mjs`.
 
 ### F8 — Clean finding: duplicated ABI writers are an independent oracle
 
