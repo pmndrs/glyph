@@ -57,7 +57,8 @@ pub fn vertical(
     let lists = [vmtx.is_some(), !(centers && has_boxes)];
     let flag = |lists, flag| if lists { flag } else { 0 };
     out.num(HAS_VERTICAL | flag(lists[0], LISTS_HEIGHTS) | flag(lists[1], LISTS_ORIGINS));
-    [above, below].map(|side| out.signed(side));
+    out.signed(above);
+    out.signed(below);
     if lists[0] {
         mostly_one(&(0..all).map(height).collect::<Vec<_>>(), out);
     }
