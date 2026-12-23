@@ -107,12 +107,12 @@ function readSlugPage(value: JsonValue, pageIndex: number, compressed: boolean) 
   const variants = jsonArray(curve.variants, `${path} curve variants`);
   if (variants.length !== 1) throw new TypeError(`${path} must contain one curve variant`);
   const variant = jsonObject(variants[0], `${path} curve variant`);
-  if (
-    variant.container !== (compressed ? undefined : 'ktx2') ||
-    variant.gpuFormat !== 'rgba16float' ||
-    variant.quality !== 'lossless' ||
-    variant.requiredFeature !== undefined
-  ) {
+  if (variant.container !== (compressed ? undefined : 'ktx2')) {
+    throw new TypeError(
+      `this font declares its compression inconsistently (${path} curve container against payloadEncoding)`,
+    );
+  }
+  if (variant.gpuFormat !== 'rgba16float' || variant.quality !== 'lossless' || variant.requiredFeature !== undefined) {
     throw new TypeError(`${path} curve does not match the lossless RGBA16F baseline`);
   }
 

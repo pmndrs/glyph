@@ -141,7 +141,7 @@ for (const spec of formats) {
           error.issues.some((issue) => issue.code === code && issue.message.includes(message)),
       );
 
-    async function decode(bytes, version = 0) {
+    async function decode(bytes, version = 0, signal) {
       const { document, views } = glb(bytes);
       const data = await spec.format.decode(
         { handle: 7, ...font },
@@ -157,6 +157,7 @@ for (const spec of formats) {
           resource: async (resource) => views[resource.bufferView],
           dispose() {},
         },
+        signal,
       );
       t.after(() => spec.format.dispose(data));
       return data;
@@ -247,8 +248,12 @@ for (const spec of formats) {
       [edit(artifact.bytes, (raster) => (raster.compression = 'none')), 'PAYLOAD_STORAGE', ...inconsistent],
       [edit(artifact.bytes, (raster) => (raster.payloadEncoding = 'ktx2')), 'PAYLOAD_STORAGE', ...inconsistent],
       // The page container has to agree with the payload encoding.
-      [edit(plain.artifacts[0].bytes, (raster) => delete spec.variant(raster).container), 'SCHEMA_REQUIRED', TypeError],
-      [edit(artifact.bytes, (raster) => (spec.variant(raster).container = 'ktx2')), 'SCHEMA_NOT', TypeError],
+      [
+        edit(plain.artifacts[0].bytes, (raster) => delete spec.variant(raster).container),
+        'SCHEMA_REQUIRED',
+        ...inconsistent,
+      ],
+      [edit(artifact.bytes, (raster) => (spec.variant(raster).container = 'ktx2')), 'SCHEMA_NOT', ...inconsistent],
       [edit(artifact.bytes, (raster) => (raster.version = 1)), 'SCHEMA_ENUM', TypeError],
     ];
     for (const [bytes, code, ErrorType, message = /./] of cases) {
@@ -270,6 +275,14 @@ for (const spec of formats) {
     assert.deepEqual(await decode(older), await decode(plain.artifacts[0].bytes));
     await rejectsValidation(older, 'SCHEMA_REQUIRED');
 
+    if (kind === 'bitmap') {
+      const second = edit(artifact.bytes, (raster) => {
+        const [page] = raster.strikes[0].pages;
+        page.variants.push({ ...page.variants[0] });
+      });
+      await rejectsValidation(second, 'VARIANT_COUNT');
+    }
+
     // The budget is checked before anything is inflated: a damaged stream is never reached.
     const [, select] = spec.streams[0];
     const damaged = rewrite(artifact.bytes, (_, views) => (views[select(extension).bufferView] = new Uint8Array(4)));
@@ -277,6 +290,66 @@ for (const spec of formats) {
     const oversized = rewrite(damaged, (document) => spec.enlarge(document.extensions[spec.extension]));
     await assert.rejects(decode(oversized), /memory limit/);
   });
+
+  if (kind !== 'slug') {
+    test(`aborting while a compressed ${kind} page is read stops before the next page`, async (t) => {
+      const packaging = { artifact: 'external' };
+      const source = new Uint8Array(await readFile(fontPath));
+      const font = {
+        sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
+        shapingFingerprint: '0e83f1eecef0d421fa6c592495eb46f5',
+        glyphCount: GLYPHS,
+      };
+      const plan = await resolveRasterBakePlan({ baker: spec.baker, packaging, options: spec.options });
+      const [compressedPlan] = compressRasterPlans([plan], 'deflate');
+      const baked = await compressedPlan.baker.bake({
+        font: { ...font, source, fontFaceIndex: 0 },
+        packaging,
+        descriptor: plan.descriptor,
+        rasterKey: plan.rasterKey,
+      });
+      // A second page after the first, holding bytes that are not a stream.
+      const { document, views } = glb(baked.artifacts[0].bytes);
+      const extension = document.extensions[spec.extension];
+      const pages = kind === 'msdf' ? extension.pages : extension.strikes[0].pages;
+      const later = structuredClone(pages[0]);
+      later.variants[0].source.bufferView = views.push(new Uint8Array(4)) - 1;
+      pages.push(later);
+
+      // MSDF inflates its records, then its pages; Bitmap the first strike's records, then its pages.
+      const controller = new AbortController();
+      const Original = globalThis.DecompressionStream;
+      t.after(() => (globalThis.DecompressionStream = Original));
+      let streams = 0;
+      globalThis.DecompressionStream = class extends Original {
+        constructor(format) {
+          super(format);
+          streams += 1;
+          if (streams === 2) controller.abort();
+        }
+      };
+      await assert.rejects(
+        spec.format.decode(
+          { handle: 7, ...font },
+          {
+            font: 7,
+            handle: 11,
+            kind,
+            extension: spec.extension,
+            version: 0,
+            rasterKey: plan.rasterKey,
+            extensionData: extension,
+            view: (index) => views[index],
+            resource: async (resource) => views[resource.bufferView],
+            dispose() {},
+          },
+          controller.signal,
+        ),
+        { name: 'AbortError' },
+      );
+      assert.equal(streams, 2);
+    });
+  }
 
   test(`a FontFace loads a ${kind} font with either compression or from before the fields, and clones it`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), `pmndrs-glyph-${kind}-storage-`));
@@ -408,3 +481,58 @@ function rewrite(source, edit) {
   for (const [index, view] of views.entries()) binary.set(view, document.bufferViews[index].byteOffset);
   return encodeGlb(document, binary);
 }
+
+test('Slug references survive the zigzag filter across the whole u16 range', async (t) => {
+  // Deltas of -1, +1, -32768 and -32767 once read as i16.
+  const references = [0, 65_535, 0, 32_768, 1];
+  const source = new Uint8Array(await readFile(fontPath));
+  const font = {
+    sourceFingerprint: fingerprint128(source, fingerprintDomain.source),
+    shapingFingerprint: '0e83f1eecef0d421fa6c592495eb46f5',
+    glyphCount: GLYPHS,
+  };
+  const packaging = { artifact: 'external' };
+  const plan = await resolveRasterBakePlan({ baker: slugBaker, packaging, options: undefined });
+  // The real baker's artifact with its first references replaced before the filter sees them.
+  const patched = {
+    ...plan,
+    baker: {
+      ...plan.baker,
+      bake: async (request) => {
+        const result = await plan.baker.bake(request);
+        const [artifact] = result.artifacts;
+        const bytes = rewrite(artifact.bytes, (document, views) => {
+          const view = document.extensions.PMNDRS_font_slug.pages[0].referenceResource.source.bufferView;
+          new Uint8Array(views[view].buffer).set(new Uint8Array(new Uint16Array(references).buffer));
+        });
+        return { ...result, artifacts: [{ ...artifact, bytes }] };
+      },
+    },
+  };
+  const [compressedPlan] = compressRasterPlans([patched], 'deflate');
+  const baked = await compressedPlan.baker.bake({
+    font: { ...font, source, fontFaceIndex: 0 },
+    packaging,
+    descriptor: plan.descriptor,
+    rasterKey: plan.rasterKey,
+  });
+  const { document, views } = glb(baked.artifacts[0].bytes);
+  const data = await slug.decode(
+    { handle: 7, ...font },
+    {
+      font: 7,
+      handle: 11,
+      kind: 'slug',
+      extension: 'PMNDRS_font_slug',
+      version: 0,
+      rasterKey: plan.rasterKey,
+      extensionData: document.extensions.PMNDRS_font_slug,
+      view: (index) => views[index],
+      resource: async (resource) => views[resource.bufferView],
+      dispose() {},
+    },
+  );
+  t.after(() => slug.dispose(data));
+  const decoded = data.pages[0].referenceBytes.slice(0, references.length * 2);
+  assert.deepEqual([...new Uint16Array(decoded.buffer)], references);
+});
