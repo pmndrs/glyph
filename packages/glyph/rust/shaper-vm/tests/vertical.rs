@@ -71,14 +71,20 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, Stri
         r.direction = 2 + (case % 2) as u8;
         let way = ["down", "up"][case % 2];
         let Some(plan) = program_plan(&compiled, &r) else {
-            let script = String::from_utf8_lossy(&r.script);
-            found.count(format!("texts skipped, {way}: no plan for {script}"));
+            match refusal_of(&font, &r) {
+                Ok(why) => found.count(format!("texts left out: {why}")),
+                Err(why) => {
+                    found.count(format!("texts wrong, {way}: {why}"));
+                    found.wrong.push(format!("{why}: {r:?}"));
+                }
+            }
             continue;
         };
         let ranges = ranges(&r);
         let text = program_text(&r, &ranges, 0);
         if let Err(why) = program::shape(&compiled, &plan, &text, &mut run) {
-            found.count(format!("texts refused, {way}: {why}"));
+            found.count(format!("texts wrong, {way}: {why}"));
+            found.wrong.push(format!("{way}, {why}: {r:?}"));
             continue;
         }
         let actual = program_shaped(&run).glyphs;
@@ -143,6 +149,7 @@ fn places_glyphs_like_harfbuzz() {
             .map(|name| repository(&format!("benches/fixtures/fonts/{name}")))
             .collect(),
     };
+    let is_list = std::env::var("GLYPH_VM_FACES").is_ok();
     let (seed, cases) = (
         number("GLYPH_VM_SEED", 1),
         number("GLYPH_VM_CASES", 100) as usize,
@@ -163,7 +170,11 @@ fn places_glyphs_like_harfbuzz() {
                 Ok(found) => found,
                 Err(why) => {
                     println!("REFUSED {face}: {why}");
+                    let is_expected = is_list && may_refuse(&why);
                     total.count(format!("fonts refused: {why}"));
+                    if !is_expected {
+                        total.count("fonts wrong");
+                    }
                     continue;
                 }
             };

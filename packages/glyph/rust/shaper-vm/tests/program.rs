@@ -49,7 +49,10 @@ fn harfbuzz(font: &oracle::Font, r: &Request, actual: &Shaped) -> Shaped {
         // calls unsafe to concatenate depends on them too, so there only the join check counts.
         let mut glyphs = plain(actual);
         glyphs.iter_mut().for_each(|g| g.flags |= 2);
-        if font.check(&request, &glyphs).is_ok_and(|extra| extra.circles != 0) {
+        if font
+            .check(&request, &glyphs)
+            .is_ok_and(|extra| extra.circles != 0)
+        {
             return actual.clone();
         }
     }
@@ -102,7 +105,11 @@ fn fuzz_program(
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
         let Some(plan) = program_plan(&compiled, r) else {
-            *refused.lock().unwrap().entry(refusal(&font, r)).or_default() += 1;
+            *refused
+                .lock()
+                .unwrap()
+                .entry(refusal(&font, r))
+                .or_default() += 1;
             let nothing = || Shaped {
                 glyphs: Vec::new(),
                 kern_flagged: None,
