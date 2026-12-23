@@ -231,8 +231,10 @@ impl Plan {
             else {
                 continue;
             };
+            let is_kept_from_some = says & KEPT_FROM_SOME != 0;
+            let max = max.max(is_kept_from_some as u32);
             // A plain switch over the whole text shares one bit that every glyph has.
-            let shared = whole && max == 1;
+            let shared = whole && max == 1 && !is_kept_from_some;
             let bits = if shared {
                 0
             } else {
@@ -341,10 +343,12 @@ impl Plan {
         let ranged = ranged.map(|f| {
             // A last setting for the whole text takes back all ranges before it.
             let last = features.iter().rfind(|other| other.tag == f.tag);
+            let slot = program.features.binary_search(&f.tag).ok();
+            let says = slot.map_or(0, |slot| style.features[slot]);
+            let is_taken_back =
+                last.is_some_and(|last| last.is_whole) && says & KEPT_FROM_SOME == 0;
             // And what a script insists on is on throughout.
-            let slot = program.features.binary_search(&f.tag);
-            let is_forced = slot.is_ok_and(|slot| style.features[slot] & WHEN == FORCED);
-            if is_forced || last.is_some_and(|last| last.is_whole) {
+            if is_taken_back || says & WHEN == FORCED {
                 return (0, 0);
             }
             let (mask, shift) = named(&f.tag.to_be_bytes());
