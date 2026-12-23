@@ -918,6 +918,12 @@ impl Program {
         (found != NO_BOX).then_some(found)
     }
 
+    /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
+    pub fn vertical_metrics(&self, glyph: u16) -> Option<[i32; 2]> {
+        let (height, origin) = self.vertical.get(glyph as usize)?;
+        Some([*height as i32, *origin as i32])
+    }
+
     /// Whether vertical runs can be positioned.
     pub fn has_vertical_metrics(&self) -> bool {
         !self.vertical.is_empty()

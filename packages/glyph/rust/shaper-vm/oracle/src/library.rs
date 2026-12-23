@@ -73,6 +73,8 @@ library! {
     hb_language_from_string: fn(*const c_char, c_int) -> Ptr;
     hb_font_get_face: fn(Ptr) -> Ptr;
     hb_font_get_var_coords_normalized: fn(Ptr, *mut c_uint) -> *const c_int;
+    hb_font_get_glyph_v_advance: fn(Ptr, u32) -> i32;
+    hb_font_get_glyph_v_origin: fn(Ptr, u32, *mut i32, *mut i32) -> c_int;
     hb_buffer_get_segment_properties: fn(Ptr, *mut Properties);
     hb_shape_plan_create2: fn(Ptr, *const Properties, *const Setting, c_uint, *const c_int, c_uint, *const *const c_char) -> Ptr;
     hb_shape_plan_reference: fn(Ptr) -> Ptr;
@@ -258,6 +260,16 @@ impl<'a> Font<'a> {
             )
         };
         self.without_plans()
+    }
+
+    /// How far down a glyph moves the pen, and how far above the baseline it hangs from.
+    pub fn vertical_metrics(&self, glyph: u32) -> [i32; 2] {
+        let (mut x, mut y) = (0, 0);
+        // SAFETY: the numbers outlive the call.
+        unsafe {
+            (self.hb.hb_font_get_glyph_v_origin)(self.font, glyph, &mut x, &mut y);
+            [-(self.hb.hb_font_get_glyph_v_advance)(self.font, glyph), y]
+        }
     }
 
     /// Plans depend on the position.
