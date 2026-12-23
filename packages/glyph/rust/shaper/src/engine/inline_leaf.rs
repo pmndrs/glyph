@@ -1105,7 +1105,7 @@ impl InlineShape {
         font_handle: u32,
         text_start: u32,
         text_end: u32,
-        shaped: &harfrust::GlyphBuffer,
+        shaped: &pmndrs_glyph_shaper_vm::Glyphs<'_>,
     ) -> Result<bool, u32> {
         self.clear();
         if shaped.len() > LAYOUT_CHUNK {
@@ -1116,7 +1116,7 @@ impl InlineShape {
         self.glyphs
             .try_reserve_exact_cold(shaped.len())
             .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?;
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        for (info, position) in shaped.infos().iter().zip(shaped.positions()) {
             self.glyphs.push(RawShapedGlyph {
                 glyph_id: u16::try_from(info.glyph_id)
                     .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?,

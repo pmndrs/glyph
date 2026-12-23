@@ -324,7 +324,7 @@ impl ShapeArena {
         binding_handle: u32,
         text_start: u32,
         text_end: u32,
-        shaped: &harfrust::GlyphBuffer,
+        shaped: &pmndrs_glyph_shaper_vm::Glyphs<'_>,
     ) -> Result<(), u32> {
         let glyph_start =
             u32::try_from(self.glyph_ids.len()).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?;
@@ -341,7 +341,7 @@ impl ShapeArena {
             glyph_start,
             glyph_count,
         });
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        for (info, position) in shaped.infos().iter().zip(shaped.positions()) {
             self.glyph_ids
                 .push(u16::try_from(info.glyph_id).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?);
             self.clusters.push(info.cluster);

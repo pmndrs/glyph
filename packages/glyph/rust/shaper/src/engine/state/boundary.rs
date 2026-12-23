@@ -152,7 +152,7 @@ pub(super) fn prepare_boundary_candidate(
                     flags: 0x40,
                 },
                 |shaped| {
-                    let missing = shaped.glyph_infos().iter().any(|info| info.glyph_id == 0);
+                    let missing = shaped.infos().iter().any(|info| info.glyph_id == 0);
                     ellipsis_shape.append(source_run, font_handle, binding_handle, 0, 1, shaped)?;
                     Ok(missing)
                 },

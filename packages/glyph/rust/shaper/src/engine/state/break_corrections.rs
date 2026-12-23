@@ -51,7 +51,7 @@ impl ShapedBreakCorrections<'_, '_> {
         &mut self,
         (start, end): (usize, usize),
         (lead, trail): (bool, bool),
-        consume: &mut dyn FnMut(&harfrust::GlyphBuffer) -> Result<(), u32>,
+        consume: &mut dyn FnMut(&pmndrs_glyph_shaper_vm::Glyphs<'_>) -> Result<(), u32>,
     ) -> Result<(), EngineError> {
         let c = self.clusters;
         let run = self.runs[c.source_runs[start] as usize];

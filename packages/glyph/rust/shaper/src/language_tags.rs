@@ -6,7 +6,7 @@
 //! as data. It reproduces HarfRust's `tags_from_script_and_language` language half exactly,
 //! quirks included, and the differential test below proves that against HarfRust itself.
 
-use harfrust::Tag;
+use pmndrs_glyph_shaper_vm::Tag;
 
 mod generated {
     include!("generated/language_tag_data.rs");
@@ -296,7 +296,10 @@ mod tests {
         };
         let expected = harfrust::opentype_language_tags(&language);
         let actual = resolve(language.as_bytes());
-        assert_eq!(actual.as_slice(), expected.as_slice(), "language {input:?}");
+        let bytes =
+            |tags: &[harfrust::Tag]| tags.iter().map(|t| t.to_be_bytes()).collect::<Vec<_>>();
+        let actual: Vec<_> = actual.as_slice().iter().map(|t| t.to_be_bytes()).collect();
+        assert_eq!(actual, bytes(expected.as_slice()), "language {input:?}");
     }
 
     /// Every rule's text, every table key and the subtags HarfRust's resolution branches on.

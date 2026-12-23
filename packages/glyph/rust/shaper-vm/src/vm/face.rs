@@ -27,8 +27,8 @@ pub(crate) struct Layout {
 #[derive(Clone)]
 pub struct hb_font_t<'a> {
     pub(crate) w: &'a [u16],
-    /// Glyph extents supplied by the host, four `i16` each: x min, y min, x max, y max.
-    pub(crate) extents: Option<&'a [i16]>,
+    /// Glyph extents the host keeps, read instead of the font's own.
+    pub(crate) extents: Option<HostExtents<'a>>,
     pub(crate) units_per_em: u16,
     pub(crate) flags: u16,
     pub(crate) layout: [Layout; 2],
@@ -42,7 +42,32 @@ pub struct hb_font_t<'a> {
     pub(crate) coords: &'a [i16],
 }
 
+/// Glyph ink boxes a host already holds: four little-endian `i16` per glyph (x min, y min, x max,
+/// y max) and one bit per glyph that has a box.
+#[derive(Clone, Copy)]
+pub struct HostExtents<'a> {
+    pub records: &'a [u8],
+    pub availability: &'a [u8],
+}
+
+impl HostExtents<'_> {
+    fn bounds(&self, glyph: usize) -> Option<[i32; 4]> {
+        if self.availability.get(glyph / 8)? >> (glyph % 8) & 1 == 0 {
+            return None;
+        }
+        let record = self.records.get(glyph * 8..glyph * 8 + 8)?;
+        let side = |i: usize| i16::from_le_bytes([record[i * 2], record[i * 2 + 1]]) as i32;
+        Some([side(0), side(1), side(2), side(3)])
+    }
+}
+
 impl<'a> hb_font_t<'a> {
+    /// Uses the host's glyph extents.
+    pub fn with_extents(mut self, extents: HostExtents<'a>) -> Self {
+        self.extents = Some(extents);
+        self
+    }
+
     /// Wraps a compiled font. `None` when the words are not a compiled font of this version.
     pub fn new(w: &'a [u16]) -> Option<Self> {
         let mut font = Self {
@@ -312,19 +337,19 @@ impl<'a> hb_font_t<'a> {
     pub(crate) fn extents(&self, glyph: u32) -> Option<GlyphExtents> {
         let at = glyph as usize * 4;
         let bounds: [i32; 4] = if let Some(host) = self.extents {
-            let b = host.get(at..at + 4)?;
-            [b[0] as i32, b[1] as i32, b[2] as i32, b[3] as i32]
+            host.bounds(glyph as usize)?
         } else {
             let section = self.section(S_EXTENTS);
             if section == 0 || glyph >= self.w(section) as u32 {
                 return None;
             }
-            core::array::from_fn(|i| self.w(section + 1 + at + i) as i16 as i32)
+            let bounds = core::array::from_fn(|i| self.w(section + 1 + at + i) as i16 as i32);
+            // Fonts do hold boxes with min above max, so only the extreme one is "unavailable".
+            if (bounds[0], bounds[2]) == (i16::MAX as i32, i16::MIN as i32) {
+                return None;
+            }
+            bounds
         };
-        // Fonts do hold boxes with min above max, so only the extreme one means "unavailable".
-        if (bounds[0], bounds[2]) == (i16::MAX as i32, i16::MIN as i32) {
-            return None;
-        }
         Some(GlyphExtents {
             x_bearing: bounds[0],
             y_bearing: bounds[3],

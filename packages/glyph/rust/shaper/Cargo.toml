@@ -59,14 +59,18 @@ required-features = ["std", "oracle"]
 
 [features]
 default = ["std"]
-std = ["serde_json/std"]
+std = ["serde_json/std", "compiler"]
 simd128 = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
-oracle = []
+oracle = ["compiler", "dep:harfrust"]
+# Compiles fonts at registration when their SFNT holds no compiled table. Native tools and tests.
+compiler = ["pmndrs-glyph-shaper-vm/compiler"]
 
 [dependencies]
-harfrust = { version = "0.12.0", default-features = false, features = ["libm"] }
+pmndrs-glyph-shaper-vm = { path = "../shaper-vm" }
+# The layout oracle's reference shaper; never part of the runtime.
+harfrust = { version = "0.12.0", default-features = false, features = ["libm"], optional = true }
 read-fonts = { version = "0.41.0", default-features = false, features = ["libm"] }
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 unicode-bidi = { version = "0.3.18", default-features = false }

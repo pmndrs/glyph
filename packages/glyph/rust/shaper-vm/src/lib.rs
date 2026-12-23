@@ -19,7 +19,7 @@ mod vm;
 pub use shape::{shape, Buffer, Glyphs, Lanes};
 pub use types::{GlyphId, Tag};
 pub use vm::common::{script, Direction, Feature, Language, Script};
-pub use vm::face::hb_font_t as Font;
+pub use vm::face::{hb_font_t as Font, HostExtents};
 pub use vm::ot_shape_plan::hb_ot_shape_plan_t as Plan;
 
 bitflags::bitflags! {

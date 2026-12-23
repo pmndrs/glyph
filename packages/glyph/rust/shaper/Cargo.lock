@@ -143,11 +143,22 @@ version = "0.0.0"
 dependencies = [
  "flate2",
  "harfrust",
+ "pmndrs-glyph-shaper-vm",
  "read-fonts",
  "serde_json",
  "talc",
  "unicode-bidi",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "pmndrs-glyph-shaper-vm"
+version = "0.0.0"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
 ]
 
 [[package]]

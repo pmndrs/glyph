@@ -27,7 +27,8 @@ impl Buffer {
     /// is read as U+FFFD.
     pub fn set_text(&mut self, before: &[u16], after: &[u16], first_cluster: u32) {
         self.0.clear();
-        self.0.ensure(before.len() + after.len());
+        // Growth that fails leaves the buffer unsuccessful, which shaping reports.
+        let _ = self.0.ensure(before.len() + after.len());
         let mut cluster = first_cluster;
         for c in char::decode_utf16(units(before, after)) {
             let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -39,6 +40,12 @@ impl Buffer {
     /// Adds one character, for callers that decode their own text.
     pub fn add(&mut self, c: char, cluster: u32) {
         self.0.add(c as u32, cluster);
+    }
+
+    /// Makes room for a run of `units` characters; false when memory runs out.
+    #[must_use]
+    pub fn reserve(&mut self, units: usize) -> bool {
+        self.0.ensure(units)
     }
 
     pub fn clear(&mut self) {
@@ -173,5 +180,36 @@ impl Glyphs<'_> {
             y_offsets[i] = pos.y_offset;
         }
         Some(n)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    /// Every split of every short text over a letter and both halves of a surrogate pair.
+    #[test]
+    fn context_keeps_the_nearest_five_characters_of_either_side() {
+        let alphabet = [0x0041, 0xD83D, 0xDE00];
+        let mut buffer = Buffer::default();
+        for length in 0..=7u32 {
+            for encoded in 0..alphabet.len().pow(length) {
+                let digit = |i| encoded / alphabet.len().pow(i) % alphabet.len();
+                let text: Vec<u16> = (0..length).map(|i| alphabet[digit(i)]).collect();
+                let characters: Vec<u32> = char::decode_utf16(text.iter().copied())
+                    .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER) as u32)
+                    .collect();
+                let after: Vec<u32> = characters.iter().copied().take(5).collect();
+                let before: Vec<u32> = characters.iter().rev().copied().take(5).collect();
+                for split in 0..=text.len() {
+                    let (a, b) = text.split_at(split);
+                    buffer.set_pre_context(a, b);
+                    buffer.set_post_context(a, b);
+                    let kept = |i: usize| &buffer.0.context[i][..buffer.0.context_len[i]];
+                    assert_eq!((kept(0), kept(1)), (&before[..], &after[..]), "{text:x?}");
+                }
+            }
+        }
     }
 }
