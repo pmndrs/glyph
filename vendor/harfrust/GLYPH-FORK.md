@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, and one upstream fix backported. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -17,7 +17,7 @@ with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## What the fork changes
 
-With default features the fork shapes exactly like the release. The features are on by default so
+With default features the fork shapes exactly like the release, apart from the backported fix below. The features are on by default so
 the same patch can be offered upstream; pmndrs/glyph depends on the crate with
 `default-features = false` and turns all four off in the shipped shaper.
 
@@ -234,6 +234,19 @@ never set and every other flag is as upstream sets it.
 | `src/hb/ot/gpos/pair.rs` | `PairPosFormat1` and `PairPosFormat2` call the `_pair` forms for a simple pair (`simple_pair`), and for a first glyph with nothing after it yet.                                                                                          |
 | `src/hb/kerning.rs`      | `machine_kern` flags the whole buffer through `unsafe_to_concat_pair` and marks only pairs that are not simple; the cross-stream chain and `apply_state_machine_kerning` call `unsafe_beyond_pairs`; the two scratch flags below are set. |
 | `src/hb/buffer.rs`       | `unsafe_beyond_pairs`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED` and `GlyphBuffer::kern_table_flagged`.                                                                                            |
+
+### `would_apply` of a coverage-based context lookup (backport)
+
+`SequenceContextFormat3::would_apply` wanted one glyph more than the lookup has coverages and so
+never matched. The Indic shaper asks it which consonants have a below-base form, so fonts that build
+one with such a lookup lost it: Noto Sans Bengali drew গ্রহণ and দ্বারা with a visible hasant.
+Reported in <https://github.com/harfbuzz/harfrust/issues/482> and fixed by Chris Van Emmerik in
+<https://github.com/harfbuzz/harfrust/pull/483> (released in 0.14.0); this is that change to the
+source, unmodified. Drop it when the fork moves to a release that has it.
+
+| File                      | Change                                                                      |
+| ------------------------- | --------------------------------------------------------------------------- |
+| `src/hb/ot/contextual.rs` | `SequenceContextFormat3::would_apply` compares glyph `i` with coverage `i`. |
 
 ## Checks
 
