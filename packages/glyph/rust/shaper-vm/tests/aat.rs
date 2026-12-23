@@ -644,7 +644,7 @@ fn compare(
     inventory.features.sort();
     inventory.features.dedup();
     let chains = aat::substitutions(font).map_err(|e| e.to_string())?;
-    let languages = aat::languages(font, &chains).map_err(|e| e.to_string())?;
+    let languages = aat::languages(font, &chains);
     let languages = languages.iter().filter(|(tag, _)| *tag != 0);
     inventory
         .languages

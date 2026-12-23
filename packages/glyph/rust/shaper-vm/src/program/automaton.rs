@@ -328,6 +328,8 @@ struct Acting<'a> {
     /// How many places were remembered, and the last of them.
     depth: usize,
     places: [usize; PLACES],
+    /// Whether it did more than remember places.
+    has_acted: bool,
 }
 
 /// Runs a transducer over a run whose glyphs are in the order it reads them.
@@ -339,6 +341,7 @@ pub(super) fn act(
     mut gate: Option<Gate<'_>>,
 ) {
     let mut acting = Acting {
+        has_acted: run.goes_on,
         program,
         run,
         moves,
@@ -350,6 +353,9 @@ pub(super) fn act(
     };
     let mut state = START;
     loop {
+        let run = &mut *acting.run;
+        // Nearly out of work: whether this step changes anything is worth knowing.
+        let before = (run.work == 1).then(|| acting.whole(state));
         let run = &mut *acting.run;
         let glyph = run.glyphs.get(run.read);
         let is_over = glyph.is_none();
@@ -366,10 +372,16 @@ pub(super) fn act(
                 run.unsafe_to_break(run.write - 1, run.read + 1);
             }
             state = edge.next;
-            stays = edge.flags & STAY != 0;
+            let is_staying = edge.flags & STAY != 0;
             if edge.operand != 0 {
-                acting.list(edge.operand as usize, stays);
+                acting.list(edge.operand as usize, is_staying);
             }
+            // One that comes back to where it was would do so for ever, and goes on instead. From
+            // then on every one does, as in HarfBuzz when it has done all it may.
+            if is_staying && before.is_some_and(|before| before == acting.whole(state)) {
+                (acting.run.goes_on, acting.run.work) = (true, LEAST_WORK);
+            }
+            stays = is_staying && !acting.run.goes_on;
         }
         let run = &mut *acting.run;
         // A machine that never goes on uses up what may be done.
@@ -379,11 +391,25 @@ pub(super) fn act(
         }
         run.seek(run.write + !stays as usize);
     }
+    // HarfBuzz leaves machines out that have nothing to do in a text. Here they run for their flags.
+    run.goes_on &= acting.has_acted;
     run.finish_pass();
     (run.write, run.read) = (0, 0);
 }
 
 impl Acting<'_> {
+    /// All that decides what a machine does next.
+    fn whole(&self, state: u32) -> impl PartialEq {
+        let run = &*self.run;
+        let marks = (self.mark, self.is_marked, self.end, self.depth, self.places);
+        (
+            state,
+            run.write,
+            run.glyphs.clone(),
+            run.positions.clone(),
+            marks,
+        )
+    }
     /// Does what a list says at the current glyph.
     fn list(&mut self, mut at: usize, stays: bool) {
         let program = self.program;
@@ -393,6 +419,7 @@ impl Acting<'_> {
             let [action, a, map, more] = [0, 1, 2, 3].map(|i| program.code[at + i]);
             let words = &program.code[at + 4..][..more as usize];
             at += 4 + words.len();
+            self.has_acted |= action > PUSH;
             match action {
                 DONE => return,
                 NEEDS if self.is_marked != (a != 0) => return,
@@ -426,6 +453,7 @@ impl Acting<'_> {
                         run.put(program, place, new);
                     }
                 }
+                PUT_IN if self.run.goes_on => return,
                 PUT_IN => self.put_in(a, words, stays),
                 FOLD => self.fold(a != 0, &program.code[map as usize..], words),
                 SHIFT => self.shift(a, words),

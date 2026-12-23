@@ -130,6 +130,7 @@ fn compose_or_split(i, end, c) {
         merge_grapheme(start, i)
         return
     }
+    if tail == 0 && next_kind == TAIL_JAMO { unsafe_to_break(i, i + 2) }
     if has >= 0 {
         i += 1
         end = i

@@ -54,7 +54,7 @@ impl Passes {
         };
         Ok(Self {
             glyphs: 0,
-            languages: aat::languages(font, &chains)?,
+            languages: aat::languages(font, &chains),
             chains,
             placements: aat::placements(font)?,
             choices: aat::choices(font),
@@ -159,8 +159,8 @@ impl Passes {
                 }
                 aat::Kerning::Machine(machine) => {
                     let mut says = says;
-                    if pass.crosses && machine.can_idle {
-                        let (set, gone) = start(low, &machine.does());
+                    if let Some(does) = machine.does.as_ref().filter(|_| pass.crosses) {
+                        let (set, gone) = start(low, does);
                         let gone = bits(&[(gone != 0, DOES_GONE)]);
                         says |= IDLES | gone | set << DOES_SHIFT;
                     }
@@ -442,7 +442,6 @@ pub fn legacy(
                 next: *next as usize,
                 halts: is(KERN_ENTRY_INVALID),
                 stays: is(KERN_ENTRY_STAY),
-                acts: false,
                 cuts: !is(KERN_ENTRY_SAFE) && cell % classes as usize != aat::END,
                 actions,
             })

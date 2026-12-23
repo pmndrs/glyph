@@ -1,6 +1,6 @@
 //! From characters to the first glyphs: clusters, direction, normalization and feature masks.
 
-use super::load::{Program, SPECIAL};
+use super::load::{Program, Table, SPECIAL};
 use super::marks;
 use super::plan::{Direction, Plan};
 use super::record::*;
@@ -8,7 +8,6 @@ use super::script;
 use super::unicode::*;
 use super::wire::*;
 use super::{Error, Text};
-use alloc::vec::Vec;
 
 const SLASH: u32 = 0x2044;
 const JOINER_OF_GRAPHEMES: u32 = 0x034F;
@@ -96,7 +95,7 @@ pub(super) fn load(
             _ => run.unsafe_to_break(start, end),
         });
     }
-    let style = &program.styles[plan.style];
+    let style = &plan.style;
     let (across, backward) = match plan.direction {
         Direction::LeftToRight => (true, false),
         Direction::RightToLeft => (true, true),
@@ -268,7 +267,7 @@ fn each_grapheme(run: &mut Run, mut each: impl FnMut(&mut Run, usize, usize)) {
 struct Rewrite<'a> {
     program: &'a Program,
     /// The style's own way to split some characters.
-    splits: Option<&'a Vec<(u32, u32)>>,
+    splits: Option<Table<'a>>,
     run: &'a mut Run,
     at: usize,
     /// Whether some character was split, which may have to be put together again.
@@ -299,7 +298,7 @@ impl Rewrite<'_> {
     /// decomposed as those allow, or as much.
     fn split(&mut self, c: u32, little: bool) -> bool {
         let program = self.program;
-        let own = self.splits.and_then(|table| script::find(table, c));
+        let own = self.splits.and_then(|table| table.find(c));
         let halves = match own {
             Some(0) => None,
             Some(first) => Some((first, c)),
@@ -407,8 +406,8 @@ impl Rewrite<'_> {
 }
 
 fn normalize(program: &Program, plan: &Plan, order: u32, run: &mut Run) -> Result<(), Error> {
-    let style = &program.styles[plan.style];
-    let table = |place: u32| program.tables.get((place as usize).wrapping_sub(1));
+    let style = &plan.style;
+    let table = |place: u32| program.keys((place as usize).wrapping_sub(1));
     let count = run.glyphs.len();
     run.spare.0.clear();
     run.spare.1.clear();
@@ -505,14 +504,14 @@ fn order_marks(run: &mut Run) {
 }
 
 /// Puts marks back together with their base where the font has a glyph for both.
-fn compose(program: &Program, own: Option<&Vec<(u32, u32)>>, marks_apart: bool, run: &mut Run) {
+fn compose(program: &Program, own: Option<Table>, marks_apart: bool, run: &mut Run) {
     let join = |first: u32, second: u32| {
         if marks_apart && program.props(first) & CHARACTER_MARK != 0 {
             return None;
         }
         program.unicode.join(first, second).or_else(|| {
             let key = (first < 1 << 16 && second < 1 << 16).then_some(first << 16 | second)?;
-            script::find(own?, key)
+            own?.find(key)
         })
     };
     let mut starter = 0;

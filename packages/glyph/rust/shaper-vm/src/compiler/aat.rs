@@ -111,8 +111,6 @@ pub struct Edge {
     pub stays: bool,
     /// The text cannot be broken before the glyph.
     pub cuts: bool,
-    /// The reference takes it for one that does something.
-    pub acts: bool,
     pub actions: Vec<Action>,
 }
 
@@ -137,8 +135,8 @@ pub struct Machine {
     pub sums: Map,
     /// Cells of the table in the font that can be reached, before merging.
     pub cells: usize,
-    /// The reference leaves it out for text without a glyph it does anything at.
-    pub can_idle: bool,
+    /// The reference leaves it out for text without any of these, if they can be listed.
+    pub does: Option<BTreeSet<u16>>,
 }
 
 impl Machine {
@@ -149,13 +147,6 @@ impl Machine {
         self.class_of
             .get(&glyph)
             .is_some_and(|class| self.starts[*class as usize])
-    }
-    /// Glyphs the reference takes the machine to do something at, in some state.
-    pub fn does(&self) -> BTreeSet<u16> {
-        let acts = |column| (0..self.table.len()).any(|state| self.edge(state, column).acts);
-        let acts: Vec<bool> = (0..self.starts.len()).map(acts).collect();
-        let glyphs = 0..=DELETED;
-        glyphs.filter(|glyph| acts[self.column(*glyph)]).collect()
     }
     pub fn edge(&self, state: usize, column: usize) -> &Edge {
         &self.edges[self.table[state][column]]
@@ -228,7 +219,7 @@ trait Lower<T> {
 
 /// A state table, of either way to write one.
 trait States<T> {
-    /// Whether the reference leaves such machines out: see `can_idle`.
+    /// Whether the reference leaves such machines out: see `acting`.
     const CAN_IDLE: bool;
     /// How many classes there are.
     fn count(&self) -> usize;
@@ -467,7 +458,13 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     for (class, column) in class_of.values_mut().zip(&columns[2..]) {
         *class = *column as u16;
     }
-    let can_idle = can_idle::<T, L, _>(table);
+    let does = acting::<T, L, _>(table).map(|acting| {
+        let mut does = table.listed(glyphs, &|class| acting.contains(&class));
+        if acting.contains(&GONE) {
+            does.insert(DELETED);
+        }
+        does
+    });
     let mut numbered: HashMap<u16, usize> = HashMap::from([(0, 0)]);
     let mut states = vec![0u16];
     let mut cells: Vec<Vec<Edge>> = Vec::new();
@@ -516,7 +513,6 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
                 halts: false,
                 stays: stays && goes_on,
                 cuts: !is_safe && !at_end,
-                acts: can_idle && L::acts(&found),
                 actions,
             });
         }
@@ -524,32 +520,36 @@ fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -
     }
     let starts: Vec<bool> = classes.iter().map(|class| class.1).collect();
     Ok(Machine {
-        can_idle,
+        does,
         ..merge(class_of, &starts, cells)
     })
 }
 
-/// Whether the glyphs a machine does something at can be listed: not where it can at the end of the
-/// text or at glyphs without a class, nor for tables of very many classes.
-fn can_idle<T, L: Lower<T>, S: States<T>>(table: &S) -> bool {
+/// The classes at which a machine does something in some state. Nothing where it can at the end of
+/// the text or at glyphs without a class, which are not listed, and for tables of very many classes.
+fn acting<T, L: Lower<T>, S: States<T>>(table: &S) -> Option<BTreeSet<u16>> {
     if !S::CAN_IDLE || !(4..=MOST_SORTED).contains(&table.count()) {
-        return false;
+        return None;
     }
+    let mut acting = BTreeSet::new();
     let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
     while let Some(state) = to_do.pop() {
         for class in 0..table.count() as u16 {
             let Some(entry) = table.entry(state, class) else {
-                return false;
+                return None;
             };
-            if class <= OUTSIDE && L::acts(&entry) {
-                return false;
+            if L::acts(&entry) {
+                if class <= OUTSIDE {
+                    return None;
+                }
+                acting.insert(class);
             }
             if seen.insert(entry.new_state) {
                 to_do.push(entry.new_state);
             }
         }
     }
-    true
+    Some(acting)
 }
 
 /// Joins states that nothing tells apart, then columns.
@@ -1317,7 +1317,7 @@ pub fn choices(font: &FontRef) -> Vec<Choice> {
 pub const LANGUAGES: u16 = 39;
 
 /// Settings by the language that turns them on, as an OpenType tag: zero for text without one.
-pub fn languages(font: &FontRef, chains: &[Chain]) -> Result<Vec<(u32, u16)>> {
+pub fn languages(font: &FontRef, chains: &[Chain]) -> Vec<(u32, u16)> {
     let bytes = sound::table(font, b"ltag", sound::has_ltag);
     let bytes = bytes.as_ref().map_or(&[][..], |bytes| bytes.as_bytes());
     let word = |at: usize| {
@@ -1351,16 +1351,12 @@ pub fn languages(font: &FontRef, chains: &[Chain]) -> Result<Vec<(u32, u16)>> {
             all.push((0, setting));
             continue;
         };
-        let tags = languages::within(&name);
-        if tags.is_empty() {
-            return refuse("forms for a language without an OpenType tag");
-        }
-        all.extend(
-            tags.into_iter()
-                .map(|tag| (u32::from_be_bytes(tag), setting)),
-        );
+        // A request names its language by an OpenType tag, so none can ask for the forms of one that
+        // has no tag.
+        let tags = languages::within(&name).into_iter();
+        all.extend(tags.map(|tag| (u32::from_be_bytes(tag), setting)));
     }
-    Ok(all)
+    all
 }
 
 /// Settings that turn a switch: its own, and the one it was replaced by.

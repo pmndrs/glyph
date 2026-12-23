@@ -90,8 +90,12 @@ fonts, TestMORXFourteen and TestMORXTwentyfour do, in 78 of 15,112 texts.
 ## Texts that never end
 
 HarfBuzz stops a state machine after 65,536 operations a character, at least 524,288. From then on each step moves on by
-one glyph, so the glyphs depend on that number. `hb_shape_full` still returns 1; for texts of two letters and more
-`hb_buffer_allocation_successful` was 0. The program fails with `Error::Endless`.
+one glyph, so the glyphs can depend on that number. `hb_shape_full` still returns 1; for texts of two letters and more
+`hb_buffer_allocation_successful` was 0.
+
+A machine that is back where it was after a single step, with the same text and marks, gives the same glyphs whatever the
+number is. The program finds that out one step before its own limit, and from then on each step moves on too. Any other
+machine without an end fails with `Error::Endless`.
 
 A separate simulation of the tables, outside the compiler and the VM, looked for a repeated state, place, marks and glyphs:
 
@@ -122,6 +126,8 @@ The compiler follows these. Each was found by a difference in a font or in made 
 
 ## Gaps
 
+- A request names its language by an OpenType tag. `ltag` can name one that has none, as HarfBuzz's test font
+  morx-long-language-tag does with 63 letters. Nothing can then ask for its forms. No local font has such a name.
 - Kerning of deleted glyphs by pairs: the compiler refuses the font.
 - Where a machine never goes on, this one fails and HarfBuzz can end with a result.
 - PingFangUI faces 5 to 9 need the variable branch.

@@ -52,7 +52,7 @@ pub(crate) const WANT_CONCAT: u32 = 0x40;
 pub(crate) const WANT_TATWEEL: u32 = 0x80;
 pub(crate) const WANT_BEYOND: u32 = 0x100;
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Glyph {
     /// The glyph number, and above it the glyph's class.
     pub(super) id: u32,
@@ -92,7 +92,7 @@ impl Glyph {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct Position {
     pub x_advance: i32,
     pub y_advance: i32,
@@ -159,11 +159,16 @@ pub struct Run {
     pub(super) switched: Switched,
     /// How much more may be done, in records looked at or made: see `spend`.
     pub(super) work: usize,
+    /// Whether a machine that would never go on did so for the first time: see `automaton::act`.
+    pub(super) goes_on: bool,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
     pub(super) has_spaces: bool,
 }
+
+/// The work any text may take.
+pub(super) const LEAST_WORK: usize = 65536;
 
 impl Run {
     pub(super) fn start(&mut self, text: &Text) {
@@ -179,8 +184,9 @@ impl Run {
         (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
         self.has_gone = false;
+        self.goes_on = false;
         let length = text.units[0].len() + text.units[1].len();
-        self.work = length.saturating_mul(4096).max(65536);
+        self.work = length.saturating_mul(4096).max(LEAST_WORK);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 

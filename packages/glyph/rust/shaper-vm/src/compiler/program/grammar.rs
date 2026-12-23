@@ -133,13 +133,22 @@ impl Machine {
     }
 }
 
-pub fn compile(names: &[(&str, u8)], rules: &str) -> Table {
+/// Text only has the categories `present`; what others do is left open.
+pub fn compile(names: &[(&str, u8)], rules: &str, present: &dyn Fn(u8) -> bool) -> Table {
     let categories = 1 + names.iter().map(|n| n.1).max().unwrap();
     let mut known: HashMap<String, Node> = names
         .iter()
-        .map(|(n, v)| (n.to_string(), Node::Set(vec![*v])))
+        .map(|(n, v)| {
+            (
+                n.to_string(),
+                Node::Set([*v].into_iter().filter(|v| present(*v)).collect()),
+            )
+        })
         .collect();
-    known.insert("any".into(), Node::Set((0..categories).collect()));
+    known.insert(
+        "any".into(),
+        Node::Set((0..categories).filter(|v| present(*v)).collect()),
+    );
     let mut machine = Machine::default();
     let start = machine.state();
     let mut ends = Vec::new();
@@ -220,6 +229,9 @@ pub fn compile(names: &[(&str, u8)], rules: &str) -> Table {
     let mut columns: Vec<Vec<usize>> = Vec::new();
     let classes = (0..usize::from(categories))
         .map(|c| {
+            if !present(c as u8) {
+                return 0;
+            }
             let column: Vec<usize> = rows.iter().map(|r| r[c]).collect();
             columns
                 .iter()

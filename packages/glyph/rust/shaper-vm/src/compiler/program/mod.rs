@@ -3,6 +3,7 @@
 mod colors;
 mod cover;
 mod drawn;
+mod evaluate;
 mod facts;
 mod grammar;
 mod ir;
@@ -20,12 +21,13 @@ use super::{aat, refuse, Result};
 use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
+use evaluate::Bits;
 use ir::*;
 use own::Own;
 use passes::Passes;
 use read_fonts::FontRef;
 use scripts::{Script, Style};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const fn tag(t: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*t)
@@ -67,6 +69,57 @@ impl Out {
     }
 }
 
+/// A column of a table as `SECTIONS` describes them: numbers, or a table for each row.
+pub enum Column {
+    Numbers(Vec<u32>),
+    Tables(Vec<Vec<Column>>),
+}
+
+impl<T: IntoIterator<Item = u32>> From<T> for Column {
+    fn from(numbers: T) -> Self {
+        Self::Numbers(numbers.into_iter().collect())
+    }
+}
+
+impl Out {
+    /// Writes one of `SECTIONS`, or a table inside of it.
+    pub fn section(&mut self, number: usize, columns: Vec<Column>) {
+        self.table(SECTIONS[number].0, &columns);
+    }
+
+    fn table(&mut self, layout: &[u8], columns: &[Column]) {
+        let mut columns = columns.iter();
+        let mut depth = 0;
+        for (i, what) in layout.iter().enumerate() {
+            depth -= (*what == b')') as i32;
+            if depth < 0 {
+                break;
+            }
+            match what {
+                b'N' if depth == 0 => self.num(match &columns.as_slice()[0] {
+                    Column::Numbers(numbers) => numbers.len(),
+                    Column::Tables(tables) => tables.len(),
+                } as u32),
+                b'=' | b'+' | b'(' if depth == 0 => match columns.next().unwrap() {
+                    Column::Numbers(numbers) if *what == b'=' => self.all(numbers.iter().copied()),
+                    Column::Numbers(numbers) => self.ascending(numbers.iter().copied()),
+                    Column::Tables(tables) => {
+                        tables.iter().for_each(|t| self.table(&layout[i + 1..], t))
+                    }
+                },
+                _ => {}
+            }
+            depth += (*what == b'(') as i32;
+        }
+    }
+}
+
+/// Rows of numbers as columns.
+pub fn turned(rows: &[Vec<u32>], columns: usize) -> Vec<Column> {
+    let column = |column: usize| rows.iter().map(|row| row[column]).into();
+    (0..columns).map(column).collect()
+}
+
 /// Interned values in order of first use.
 pub struct Pool<T> {
     pub items: Vec<T>,
@@ -101,6 +154,25 @@ pub fn partition(glyphs: u32, keys: impl Fn(u16) -> Vec<u64>) -> (Vec<u16>, Vec<
         class as u16
     });
     (of.collect(), members)
+}
+
+/// The same, where keys are sets of glyphs.
+fn partition_by<'a>(glyphs: u32, sets: impl Iterator<Item = &'a Set>) -> Vec<u64> {
+    let mut classes = vec![0; glyphs as usize];
+    let mut last = 0;
+    let mut halves = HashMap::new();
+    for set in sets {
+        halves.clear();
+        for g in set.glyphs() {
+            if let Some(class) = classes.get_mut(g as usize) {
+                *class = *halves.entry(*class).or_insert_with(|| {
+                    last += 1;
+                    last
+                });
+            }
+        }
+    }
+    classes
 }
 
 /// Gives the lowest numbers to the classes of some glyphs. Returns how many those are.
@@ -146,23 +218,6 @@ pub struct Lowering {
     numbers: [HashMap<u16, u32>; 2],
 }
 
-fn union<'a>(sets: impl IntoIterator<Item = &'a Set>) -> Set {
-    let mut all = Set::default();
-    for set in sets {
-        if all.0.len() < set.0.len() {
-            all.0.resize(set.0.len(), 0);
-        }
-        all.0.iter_mut().zip(&set.0).for_each(|(a, b)| *a |= b);
-    }
-    all
-}
-
-fn minus(a: &Set, b: &Set) -> Set {
-    let mut left = a.clone();
-    left.0.iter_mut().zip(&b.0).for_each(|(a, b)| *a &= !b);
-    left
-}
-
 impl Lowering {
     /// A set that does not depend on the kind of glyph.
     fn group(&self, set: &Set) -> Group {
@@ -203,7 +258,7 @@ impl Lowering {
         let all = Set::of(0..ir.glyphs());
         let when = |on: bool| if on { all.clone() } else { Set::default() };
         let marks = match filter {
-            Some(filter) if flags & 8 == 0 => minus(&all, &filter),
+            Some(filter) if flags & 8 == 0 => all.minus(&filter),
             // These marks have no attachment class to match.
             _ => when(flags & 0xFF08 != 0),
         };
@@ -353,10 +408,9 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             Work::Reverse(_) => REVERSE,
             Work::Pair(tables) if kern::adjusts_both(tables) => PAIR_BOTH,
             Work::Pair(_) => PAIR,
-            Work::Cursive(_) => CURSIVE,
-            Work::MarkLigature(_) => MARK_LIGATURE,
-            Work::MarkBase(_) => MARK_BASE,
-            Work::MarkMark(_) => MARK_MARK,
+            Work::Cursive(_) | Work::MarkBase(_) | Work::MarkLigature(_) | Work::MarkMark(_) => {
+                ATTACH
+            }
         } as u32);
         ops.num(low.sets.add(skip.clone()) as u32);
         match &lookup.work {
@@ -397,37 +451,24 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
                 }
             }
             Work::Cursive(tables) => {
-                let entering = |t: &BTreeMap<u16, [Option<Point>; 2]>| {
-                    let entering = t.iter().filter(|p| p.1[0].is_some());
-                    entering.map(|p| *p.0).collect::<Vec<_>>()
-                };
-                wanted = any(Set::of(tables.iter().flat_map(entering)));
+                // Glyphs with an entry come to those with an exit.
+                let tables: Vec<Marks> = tables.iter().map(joined).collect();
+                wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
                 // Whether the line is anchored at the last glyph.
-                ops.num(lookup.props & 1);
-                ops.num(tables.len() as u32);
-                for table in tables {
-                    ops.num(table.len() as u32);
-                    ops.ascending(table.keys().map(|g| *g as u32));
-                    for side in 0..2 {
-                        points(&mut ops, table.values().map(|p| p[side]))?;
-                    }
-                }
+                attach(&mut ops, &tables, [TO_LAST, lookup.props & 1])?;
             }
             Work::MarkBase(tables) | Work::MarkMark(tables) | Work::MarkLigature(tables) => {
                 wanted = any(Set::of(tables.iter().flat_map(|t| t.marks.keys().copied())));
-                if matches!(lookup.work, Work::MarkMark(_)) {
-                    // Another mark is looked for past the marks filtered out only.
-                    let filtered = low.ignored(ir, &props, lookup.props & !0xE);
-                    ops.num(low.sets.add(filtered) as u32);
-                }
-                ops.num(tables.len() as u32);
-                for table in tables {
-                    marks(
-                        &mut ops,
-                        table,
-                        matches!(lookup.work, Work::MarkLigature(_)),
-                    )?;
-                }
+                let to = match lookup.work {
+                    Work::MarkBase(_) => [TO_BASE, 0],
+                    Work::MarkLigature(_) => [TO_PART, 0],
+                    _ => {
+                        // Another mark is looked for past the marks filtered out only.
+                        let filtered = low.ignored(ir, &props, lookup.props & !0xE);
+                        [TO_MARK, low.sets.add(filtered) as u32]
+                    }
+                };
+                attach(&mut ops, tables, to)?;
             }
             Work::Match(rules) => {
                 wanted = rule_triggers(rules, glyphs);
@@ -438,13 +479,14 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
             let start = low.with_circle(&start);
             let next = next.map(|next| low.with_circle(&next));
             // A glyph the lookup passes over leaves the next one unknown.
-            let next = next.map(|next| Group(skip.0.iter().map(|s| union([&next, s])).collect()));
+            let next =
+                next.map(|next| Group(skip.0.iter().map(|s| Set::union([&next, s])).collect()));
             Trigger {
-                start: Group(skip.0.iter().map(|s| minus(&start, s)).collect()),
+                start: Group(skip.0.iter().map(|s| start.minus(s)).collect()),
                 next,
             }
         });
-        let starts = |t: &Trigger| t.start.0.iter().flat_map(|s| &s.0).any(|w| *w != 0);
+        let starts = |t: &Trigger| t.start.0.iter().any(|set| !set.is_empty());
         triggers.push(wanted.filter(starts).collect());
     }
     // Passes and subtables of the kern table, whose operations pass over marks.
@@ -494,14 +536,11 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
         }
     }
     keys.extend(&starts);
-    keys.sort_by_key(|s| s.0.clone());
-    keys.dedup();
+    let keys: HashSet<&Set> = keys.into_iter().collect();
     let all = glyphs as u32 + circle.is_some() as u32;
+    let told_apart = partition_by(all, keys.into_iter());
     let (mut classes, mut members) = partition(all, |g| {
-        let mut bits = vec![0; keys.len().div_ceil(64)];
-        for (i, key) in keys.iter().enumerate() {
-            bits[i / 64] |= (key.has(g) as u64) << (i % 64);
-        }
+        let mut bits = vec![told_apart[g as usize]];
         let g = low
             .circle
             .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
@@ -608,24 +647,6 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
     for (machine, moves) in machines {
         passes.machine(machine, moves, &members, &mut out)?;
     }
-    for wanted in &triggers {
-        out.num(wanted.len() as u32);
-        for trigger in wanted {
-            let mut start = listed(&trigger.start);
-            // A deleted glyph's class is the one after all others.
-            if trigger.start.0.iter().any(|set| set.has(aat::DELETED)) {
-                start.push((members.len() * low.kinds) as u32);
-            }
-            out.num(start.len() as u32);
-            out.ascending(start);
-            // Zero stands for any glyph; a trigger without a next glyph never comes here.
-            let next = trigger.next.as_ref().map(&listed);
-            out.num(next.as_ref().map_or(0, |n| n.len() as u32 + 1));
-            out.ascending(next.unwrap_or_default());
-        }
-    }
-    out.num(kerns.len() as u32);
-    out.all(kerns.iter().map(|k| k.horizontal as u32));
     let mut kern_table = 0;
     if ir.section(S_KERN) != 0 {
         kern_table = HAS_KERN;
@@ -640,6 +661,28 @@ fn lower_with(font: &FontRef, mut passes: Passes, options: super::Options) -> Re
     out.num(kern_table);
     passes.write(&lowered, &mut out);
     systems.write(&mut out, &low.numbers, &own);
+    let across = kerns.iter().map(|k| k.horizontal as u32);
+    out.section(KERNS, vec![across.into()]);
+    let triggers = triggers.iter().map(|wanted| {
+        let start = wanted.iter().map(|trigger| {
+            let mut start = listed(&trigger.start);
+            // A deleted glyph's class is the one after all others.
+            if trigger.start.0.iter().any(|set| set.has(aat::DELETED)) {
+                start.push((members.len() * low.kinds) as u32);
+            }
+            vec![start.into()]
+        });
+        // None stands for any glyph; a trigger without a next glyph never comes here.
+        let next = wanted.iter().map(|trigger| {
+            let next = trigger.next.as_ref().map(&listed).unwrap_or_default();
+            vec![next.into()]
+        });
+        vec![
+            Column::Tables(start.collect()),
+            Column::Tables(next.collect()),
+        ]
+    });
+    out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     // What the reader refuses is a font that says something this does not foresee.
     if crate::program::Program::new(&out.0).is_err() {
         return refuse("a program that does not load");
@@ -654,11 +697,11 @@ fn rule_triggers(rules: &[Rule], glyphs: u16) -> Vec<(Set, Option<Set>)> {
         Kind::LigatureFiltered => Some(rule.seconds.clone()),
         _ => None,
     };
-    let always = union(rules.iter().filter(|r| next(r).is_none()).map(|r| &r.start));
-    let some = union(rules.iter().filter(|r| next(r).is_some()).map(|r| &r.start));
+    let always = Set::union(rules.iter().filter(|r| next(r).is_none()).map(|r| &r.start));
+    let some = Set::union(rules.iter().filter(|r| next(r).is_some()).map(|r| &r.start));
     let nexts: Vec<Set> = rules.iter().filter_map(next).collect();
-    let some = minus(&some, &always);
-    let nexts = union(&nexts);
+    let some = some.minus(&always);
+    let nexts = Set::union(&nexts);
     let next = (nexts != Set::of(0..glyphs)).then_some(nexts);
     vec![(always, None), (some, next)]
 }
@@ -677,9 +720,6 @@ fn rules_out(ops: &mut Out, rules: &[Rule], low: &mut Lowering, table: usize) ->
         }
         ops.num(set.len() as u32);
         for rule in *set {
-            if rule.input.len() > 63 {
-                return refuse("a rule of more than 64 glyphs");
-            }
             ops.all([&rule.input, &rule.ahead, &rule.back].map(|s| s.len() as u32));
             for operand in rule.input.iter().chain(&rule.ahead).chain(&rule.back) {
                 ops.num(low.add(operand));
@@ -699,37 +739,46 @@ fn rules_out(ops: &mut Out, rules: &[Rule], low: &mut Lowering, table: usize) ->
     Ok(())
 }
 
-fn marks(ops: &mut Out, table: &Marks, has_parts: bool) -> Result<()> {
-    ops.num(table.marks.len() as u32);
-    ops.ascending(table.marks.keys().map(|g| *g as u32));
-    let classes = table.classes as u32;
-    ops.num(classes);
-    // The class count stands for a mark that never attaches.
-    ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
-    ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
-    ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
-    ops.num(table.bases.len() as u32);
-    ops.ascending(table.bases.keys().map(|g| *g as u32));
-    if has_parts {
+/// Entry points as those of marks, all of one class, and exits as those of bases of one part.
+fn joined(table: &BTreeMap<u16, [Option<Point>; 2]>) -> Marks {
+    let side = |side: usize| {
+        let points = table.iter();
+        points.filter_map(move |(glyph, points)| Some((*glyph, points[side]?)))
+    };
+    Marks {
+        classes: 1,
+        marks: side(0).map(|(g, point)| (g, (0, point))).collect(),
+        bases: side(1)
+            .map(|(g, point)| (g, Some((1, vec![Some(point)]))))
+            .collect(),
+    }
+}
+
+fn attach(ops: &mut Out, tables: &[Marks], to: [u32; 2]) -> Result<()> {
+    ops.all(to);
+    ops.num(tables.len() as u32);
+    for table in tables {
+        let classes = table.classes as u32;
+        ops.all([table.marks.len() as u32, classes, table.bases.len() as u32]);
+        ops.ascending(table.marks.keys().map(|g| *g as u32));
+        // The class count stands for a mark that never attaches.
+        ops.all(table.marks.values().map(|m| (m.0 as u32).min(classes)));
+        ops.deltas(table.marks.values().map(|m| m.1 .0 as i32));
+        ops.deltas(table.marks.values().map(|m| m.1 .1 as i32));
+        ops.ascending(table.bases.keys().map(|g| *g as u32));
         // One more than the parts there are, zero for a base that attaches nothing.
         let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(0, |b| b.0 as u32 + 1);
         if table.bases.values().any(|b| parts(b) > 255) {
             return refuse("a ligature of more than 254 parts");
         }
         ops.all(table.bases.values().map(parts));
+        let all = table.bases.values().flatten().flat_map(|base| &base.1);
+        if all.clone().count() >= 1 << 24 {
+            return refuse("more than 16 million attachment points");
+        }
+        points(ops, all.copied())?;
     }
-    let parts = |b: &Option<(u16, _)>| b.as_ref().map_or(1, |b| b.0 as usize);
-    let parts: usize = table.bases.values().map(parts).sum();
-    if parts * table.classes >= 1 << 24 {
-        return refuse("more than 16 million attachment points");
-    }
-    // A base without parts to say so of has none of its points.
-    let none = vec![None; if has_parts { 0 } else { table.classes as usize }];
-    let of = table.bases.values().flat_map(|base| match base {
-        Some(base) => &base.1,
-        None => &none,
-    });
-    points(ops, of.copied())
+    Ok(())
 }
 
 /// Which points there are, and then where.
@@ -831,7 +880,7 @@ fn follow(mut found: Set, tables: &BTreeMap<u16, Lookup>) -> Set {
     loop {
         let before = pairs.len();
         pairs.retain(|(from, to)| {
-            let reached = from.0.iter().zip(&found.0).any(|(a, b)| a & b != 0);
+            let reached = from.meets(&found);
             if reached {
                 to.iter().for_each(|g| found.insert(*g));
             }
@@ -1337,48 +1386,104 @@ impl Systems {
         self.sets = self.systems.iter().map(of).collect();
     }
 
-    fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2], own: &Own) {
-        let linked = library::Linked::new(&self.styles);
-        out.num(self.features.len() as u32);
-        out.all(self.features.iter().copied());
-        out.num(self.systems.len() as u32);
-        for (system, sets) in self.systems.iter().zip(&self.sets) {
-            out.num(system.features.len() as u32);
-            out.ascending(system.features.iter().map(|f| *f as u32));
-            out.num(system.doing.len() as u32);
-            for doing in &system.doing {
-                match doing {
-                    Doing::Lookup(lookup, slots) => {
-                        out.num(numbers[system.table][lookup]);
-                        out.num(slots.len() as u32);
-                        out.ascending(slots.iter().map(|s| *s as u32));
-                    }
-                    // Without features.
-                    Doing::Step(step) => out.all([linked.step(step), 0]),
-                }
-            }
-            out.num(sets.len() as u32);
-            for ((slot, _), sets) in system.tests.iter().zip(sets) {
-                out.all([*slot, sets.len() as u32]);
-                out.all(sets.iter().copied());
-            }
-        }
-        out.num(self.setups.len() as u32);
-        for setup in &self.setups {
-            out.all([setup.style as u32, setup.version]);
-            for (default, languages) in &setup.tables {
-                out.num(*default as u32);
-                out.num(languages.len() as u32);
-                for (language, system) in languages {
-                    out.num(*language);
-                    out.num(*system as u32);
-                }
-            }
-            out.num(setup.how);
-        }
-        out.num(self.scripts.len() as u32);
+    /// Whether a feature can be on where a style is used: the font lists it there, or the style
+    /// does without the font.
+    fn does(&self, style: usize, name: u32) -> bool {
+        let Ok(slot) = self.features.binary_search(&name) else {
+            return false;
+        };
+        let lists = |system: usize| self.systems[system].features.contains(&(slot as u16));
+        let setups = self.setups.iter().filter(|setup| setup.style == style);
+        let mut tables = setups.flat_map(|setup| &setup.tables);
+        self.styles[style].known().any(|known| known == name)
+            || tables.any(|(default, languages)| {
+                lists(*default) || languages.iter().any(|(_, system)| lists(*system))
+            })
+    }
+
+    /// What steps of each style are told in all scripts that have it.
+    fn told(&self) -> Vec<library::Told> {
+        let mut all: Vec<Option<library::Told>> = vec![None; self.styles.len()];
         for (script, setups) in &self.scripts {
-            out.num(tag(&script.name));
+            for setup in setups.iter().flatten().map(|s| &self.setups[*s]) {
+                let mut told = [Bits::NONE; FIRST_FREE as usize];
+                told[2] = Bits::all(setup.version);
+                let parameters = told[3..].iter_mut().zip(script.parameters());
+                parameters.for_each(|(told, value)| *told = Bits::all(value));
+                let all = &mut all[setup.style];
+                *all = Some(all.map_or(told, |all| library::join(all, told)));
+            }
+        }
+        all.into_iter()
+            .map(|told| told.unwrap_or(library::NOTHING))
+            .collect()
+    }
+
+    fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2], own: &Own) {
+        let linked = library::Linked::new(&self.styles, &self.told(), &|style, name| {
+            self.does(style, name)
+        });
+        out.section(FEATURE_NAMES, vec![self.features.iter().copied().into()]);
+        linked.write(out, &self.styles, own, &self.features);
+        // Those of either table are counted apart.
+        let mut places = Vec::new();
+        for table in [0, 1] {
+            let own: Vec<_> = self.systems.iter().zip(&self.sets).collect();
+            let own: Vec<_> = own.into_iter().filter(|s| s.0.table == table).collect();
+            // Operations that move glyphs come after those that change them, and steps after these.
+            let first = [0, numbers[0].len() as u32][table];
+            let doing = own.iter().map(|(system, _)| {
+                let ops = system.doing.iter().map(|doing| match doing {
+                    Doing::Lookup(lookup, _) => numbers[table][lookup] - first,
+                    Doing::Step(step) => numbers[0].len() as u32 + linked.step(step) - 1,
+                });
+                let slots = system.doing.iter().map(|doing| match doing {
+                    Doing::Lookup(_, slots) => vec![slots.iter().map(|s| *s as u32).into()],
+                    Doing::Step(_) => vec![[].into()],
+                });
+                vec![ops.into(), Column::Tables(slots.collect())]
+            });
+            let features = own.iter().map(|(system, _)| {
+                let features = system.features.iter().map(|f| *f as u32);
+                vec![features.into()]
+            });
+            let mut columns = vec![
+                Column::Tables(features.collect()),
+                Column::Tables(doing.collect()),
+            ];
+            if table == 0 {
+                let tests = own.iter().map(|(system, sets)| {
+                    let slots = system.tests.iter().map(|test| test.0);
+                    let sets = sets.iter().map(|sets| vec![sets.iter().copied().into()]);
+                    vec![slots.into(), Column::Tables(sets.collect())]
+                });
+                columns.push(Column::Tables(tests.collect()));
+            }
+            out.section(SUBSTITUTING + table, columns);
+        }
+        for (at, system) in self.systems.iter().enumerate() {
+            let before = self.systems[..at].iter();
+            places.push(before.filter(|s| s.table == system.table).count() as u32);
+        }
+        let all = || self.setups.iter();
+        let mut columns = vec![
+            all().map(|setup| setup.style as u32).into(),
+            all().map(|setup| setup.version).into(),
+            all().map(|setup| setup.how).into(),
+        ];
+        for table in [0, 1] {
+            columns.push(all().map(|setup| places[setup.tables[table].0]).into());
+            let languages = all().map(|setup| {
+                let all = setup.tables[table].1.iter();
+                vec![
+                    all.clone().map(|language| language.0).into(),
+                    all.map(|language| places[language.1]).into(),
+                ]
+            });
+            columns.push(Column::Tables(languages.collect()));
+        }
+        out.section(SETUPS, columns);
+        let scripts = self.scripts.iter().map(|(script, setups)| {
             let styles = setups
                 .iter()
                 .flatten()
@@ -1394,10 +1499,14 @@ impl Systems {
             } else {
                 [0; PARAMETERS]
             };
-            out.all(parameters);
-            out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
-        }
-        linked.write(out, &self.styles, own);
+            let setups = setups.map(|setup| setup.map_or(0, |at| at as u32 + 1));
+            let name = [tag(&script.name)].into_iter();
+            name.chain(parameters).chain(setups).collect::<Vec<_>>()
+        });
+        out.section(
+            SCRIPTS,
+            turned(&scripts.collect::<Vec<_>>(), 4 + PARAMETERS),
+        );
     }
 }
 
