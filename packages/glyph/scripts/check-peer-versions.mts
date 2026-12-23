@@ -149,6 +149,8 @@ try {
     await run('pnpm', ['exec', 'tsc', '-p', project, '--noEmit'], glyph);
   }
   await run('pnpm', ['exec', 'tsc', '-p', 'tsconfig.json', '--noEmit'], example);
+  // React exports `Activity` since 19.2.
+  const activity = Number(versions.react?.split('.')[1]) >= 2 ? ['tests/integration/react-activity.test.mjs'] : [];
   await run(
     process.execPath,
     [
@@ -161,6 +163,7 @@ try {
       // The workspace tests run on the newest Three; this is where the r185/r186 storage-release path runs.
       'tests/integration/three-v1.test.mjs',
       'tests/integration/react-lease-lifecycle.test.mjs',
+      ...activity,
       'tests/integration/react-init-retry.test.mjs',
       'tests/integration/react-init-app-retry.test.mjs',
       'tests/integration/text-mutation-span-alignment.test.mjs',
@@ -176,6 +179,7 @@ try {
       [
         '--test',
         'tests/integration/react-lease-lifecycle.test.mjs',
+        ...activity,
         'tests/integration/react-init-retry.test.mjs',
         'tests/integration/react-init-app-retry.test.mjs',
         'tests/integration/text-mutation-span-alignment.test.mjs',

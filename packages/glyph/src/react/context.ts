@@ -1,6 +1,6 @@
 /** The provider context and the default handle of `@pmndrs/glyph/react`, shared by its components and font hooks. */
 import { useStore } from '@react-three/fiber';
-import { createContext, use, useLayoutEffect, type Context } from 'react';
+import { createContext, use, useInsertionEffect, type Context } from 'react';
 
 import type { FontFace } from '../font-face.js';
 import { glyph } from '../glyph.js';
@@ -22,7 +22,7 @@ const defaultThreeHandleName = '@pmndrs/glyph/react:default';
 type R3fRootStore = ReturnType<typeof useStore>;
 export interface DefaultGlyphContextResource {
   readonly context: GlyphReactContext;
-  retain(): () => void;
+  readonly retain: () => () => void;
 }
 const defaultContexts = new WeakMap<R3fRootStore, DefaultGlyphContextResource>();
 const defaultRootNames = new WeakMap<R3fRootStore, string>();
@@ -45,10 +45,19 @@ export function useSelectedGlyphContext(): GlyphReactContext {
   const provided = use(GlyphHandleContext);
   const handle = provided === undefined ? use(defaultThreeHandle.load()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
-  useLayoutEffect(() => resource?.retain(), [resource]);
+  useHold(resource?.retain);
   if (provided !== undefined) return provided;
   if (resource === undefined) throw new Error('R3F default Glyph context was not created');
   return resource.context;
+}
+
+/**
+ * Holds what `retain` retains from the commit that mounts the component until it unmounts. Only an insertion effect
+ * lasts that long: a Suspense boundary ends the layout effects of the tree it hides, and an `Activity` the passive ones
+ * too, while both keep its texts.
+ */
+export function useHold(retain: (() => () => void) | undefined): void {
+  useInsertionEffect(() => retain?.(), [retain]);
 }
 
 export function defaultGlyphContext(store: R3fRootStore, handle: ThreeHandle): DefaultGlyphContextResource {

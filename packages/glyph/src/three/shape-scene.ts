@@ -363,7 +363,7 @@ export class SceneSvg<Drawn extends SceneShape = SceneShape> extends SceneShapeG
       typeof source === 'string' ? parseSvg(source, currentColor === undefined ? {} : { currentColor }) : source;
     const { x, y } = this.document.viewBox;
     this.shapes = this.document.shapes.map((description) => {
-      const shape = kit.create({ ...svgStyle(description), material });
+      const shape = this.#create({ ...svgStyle(description), material }, kit);
       const [a, b, c, d, e, f] = description.transform;
       // Both the path's y and the document's point down; mirroring both leaves these signs.
       // oxfmt-ignore
@@ -384,6 +384,16 @@ export class SceneSvg<Drawn extends SceneShape = SceneShape> extends SceneShapeG
       this.add(shape);
       return shape;
     });
+  }
+
+  #create(properties: ShapeProperties, kit: ShapeKit<Drawn>): Drawn {
+    try {
+      return kit.create(properties);
+    } catch (error) {
+      // The shapes before this one hold their outlines.
+      this.dispose();
+      throw error;
+    }
   }
 
   override copy(source: this, recursive = true): this {

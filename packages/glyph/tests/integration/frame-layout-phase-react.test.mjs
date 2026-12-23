@@ -7,10 +7,13 @@ import test from 'node:test';
 
 import { createElement, Suspense, use } from 'react';
 import { create } from '@react-three/test-renderer/webgpu';
-import { glyph, GlyphInputError } from '@pmndrs/glyph';
+import { createFontStack, glyph, GlyphInputError } from '@pmndrs/glyph';
 import { ThreeConfig } from '@pmndrs/glyph/three';
-import { GlyphErrorBoundary, GlyphProvider, Text as ReactText } from '@pmndrs/glyph/react';
-import { adapterFont } from '../support/adapter-behavior.mjs';
+import { GlyphErrorBoundary, GlyphProvider, Text as ReactText, TextGroup } from '@pmndrs/glyph/react';
+import { immutableFontVariantIdentity } from '../../dist/loaded-font.js';
+import { acquireThreeHandleFont, loadThreeHandleFont } from '../../dist/three/internal/handle-access.js';
+import { adapterFont, adapterIconFont } from '../support/adapter-behavior.mjs';
+import { assertFirstMountError } from '../support/first-mount-errors.mjs';
 import { reportsOf } from '../support/reported-failures.mjs';
 import { renderScene } from '../support/three-render.mjs';
 import { assertCanvasReportsRenderFailures } from '../support/framework-render-failures.mjs';
@@ -184,6 +187,45 @@ test('React: GlyphErrorBoundary keeps an invalid Text from unmounting the canvas
   }
 });
 
+test('React: an invalid prop of the first mount reaches a GlyphErrorBoundary that mounts with it', async (context) => {
+  const adapter = await adapterFont();
+  const icons = await adapterIconFont();
+  const invalid = [
+    [ReactText, { font: adapter.face, style: { fontSize: -1 }, children: 'label' }, /^Text style fontSize must be /],
+    [ReactText, { font: adapter.face, onLayout: false, children: 'label' }, /^Text onLayout must be a function$/],
+    [
+      ReactText,
+      { font: createFontStack(adapter.face, icons.face), rasterPixelRatio: 0, children: 'label' },
+      /^Text rasterPixelRatio must be positive/,
+    ],
+    [TextGroup, { batching: 'none' }, /^TextGroup batching must be /],
+    [TextGroup, { renderOrder: Number.NaN }, /^TextGroup renderOrder must be finite$/],
+  ];
+  const handle = glyph.handle('r3f:first-mount', ThreeConfig);
+  const leases = ({ face }) => {
+    const font = acquireThreeHandleFont(handle, face);
+    try {
+      return immutableFontVariantIdentity(font).leases;
+    } finally {
+      font.dispose();
+    }
+  };
+  await Promise.all([adapter, icons].map(({ face }) => loadThreeHandleFont(handle, face)));
+  const idle = [adapter, icons].map(leases);
+  try {
+    for (const [component, props, message] of invalid) {
+      const element = createElement(GlyphProvider, { handle }, createElement(component, props));
+      await assertFirstMountError(context, create, element, message);
+    }
+    assert.equal(handle.textCount, 0);
+    assert.deepEqual([adapter, icons].map(leases), idle, 'no render that threw kept a font');
+  } finally {
+    handle.dispose();
+    adapter.dispose();
+    icons.dispose();
+  }
+});
+
 async function crossingsOfAsync(operation) {
   let pending;
   const crossings = crossingsOf(() => {
@@ -212,7 +254,7 @@ test('React: two canvases of one root leave in the order they came and restore i
   }
 });
 
-test('React: a Scene nested in the canvas reports its failures when it is rendered by itself', async () => {
+test('React: a Scene nested in the canvas reports its failures, rendered by the canvas or by itself', async () => {
   const adapter = await adapterFont();
   const handle = glyph.handle('r3f:nested-scene', ThreeConfig);
   let text;
@@ -230,17 +272,19 @@ test('React: a Scene nested in the canvas reports its failures when it is render
     { frameloop: 'never' },
   );
   try {
-    renderScene(scene);
-    text.text = 'changed';
-    trapNextCall(/engine_prepare_batch/);
-    assert.equal(
-      reportsOf(() => {
-        scene.updateMatrixWorld();
-        scene.onBeforeRender();
-        scene.onAfterRender();
-      }).length,
-      1,
-    );
+    for (const rendered of [scene, scene.parent]) {
+      renderScene(rendered);
+      text.text = rendered === scene ? 'changed' : 'changed again';
+      trapNextCall(/engine_prepare_batch/);
+      assert.equal(
+        reportsOf(() => {
+          rendered.updateMatrixWorld();
+          rendered.onBeforeRender();
+          rendered.onAfterRender();
+        }).length,
+        1,
+      );
+    }
   } finally {
     await canvas.unmount();
     handle.dispose();

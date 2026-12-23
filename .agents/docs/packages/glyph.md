@@ -180,10 +180,12 @@ one package-owned `RenderFailures` per root (`src/render-failures.ts`) and throw
 entry: a Three root's outermost `Scene.onAfterRender`, after Three restored its output target and drew the frame; a
 TypeGPU root's `draw()`, after recording. In a Scene of a React Three Fiber or Tres canvas
 (`frameworkScenes`), it is reported with `reportError` instead, since a throw would end the framework's loop
-([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the Scene's `onBeforeRender`/`onAfterRender` pairs to
+([decision](../planning/decisions/framework-canvases-report-render-failures.md)). The Three root counts the `onBeforeRender`/`onAfterRender` pairs of its
+Scene, and of every Scene that one is nested in, since Three calls only the hooks of the Scene it renders, to
 tell the outermost render from a shadow, reflection or pass render nested in it, and returns the count to zero in a
 microtask queued by the first `onBeforeRender` of a task: Three skips `onAfterRender` when a render throws, and a count
-left above zero would read every later frame as nested and publish nothing. A failure the next frame finds again is standing and is not rethrown; Glyph's
+left above zero would read every later frame as nested and publish nothing. The roots that count one Scene share one pair
+of hooks, removed with the last of them. A failure the next frame finds again is standing and is not rethrown; Glyph's
 bookkeeping settles when the failure is found, so the failed text draws nothing until its input changes and its
 siblings draw. Explicit `glyph.shape()`/`glyph.prepare()` still throw what their roots reject; a Three traversal catches
 that throw and defers it to its render. A text whose own request
@@ -3735,7 +3737,8 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 `/react`'s does, as `Pixi3DText` does. A text belongs to one
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
+its other hooks and in the same order on a replay; a failed
 load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
 `/react`'s: it catches every error below it, and its `reset` follows the one retry rule.
@@ -3747,9 +3750,17 @@ Glyph system. `GlyphProvider` selects a handle, a root or a named root of the en
 It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` table (a change throws), string `font`
 names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
-`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
-and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
-texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Each
+entry's `useHold` keeps a provider's faces, a font hook's lease and `/react`'s default root and text leases until the
+component unmounts.
+A Suspense boundary ends the layout effects of the tree it hides and React `Activity` the passive ones too, so `/react`
+holds in an insertion effect, which neither ends. `@pixi/react` 9 cannot render an `Activity`, and its React renderer never
+ends an insertion effect in a tree removed while hidden, so `/pixi3d/react` holds in both a layout and a passive effect:
+the last other user can leave before the passive one runs. `/react` applies props to a text or group only when they or
+the object changed, so what the application wrote through a ref outlives hiding.
+A mounting provider or font hook calls `expectMount` in its render, because the last mounted user can leave before React
+commits that render; an abandoned one keeps the font until its next user
+leaves, a hook's until `useFont.clear` and a provider's until its table is collected. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
 `preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload

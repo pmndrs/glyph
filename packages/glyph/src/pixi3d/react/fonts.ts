@@ -6,7 +6,7 @@ import { msdf, type MsdfOptions } from '../../raster/msdf.js';
 import { slug, type SlugOptions } from '../../raster/slug.js';
 
 import { pixi3dRootFonts } from '../config.js';
-import { defaultHandle, useSelectedRoot } from './context.js';
+import { defaultHandle, useHold, useSelectedRoot } from './context.js';
 
 export type { UseBitmap, UseFont, UseMsdf, UseSlug } from '../../internal/react/font-hooks.js';
 
@@ -15,6 +15,7 @@ export const useFont: UseFont = createUseFont({
   defaultHandle,
   fontsOf: pixi3dRootFonts,
   useSelectedFonts: () => pixi3dRootFonts(useSelectedRoot()),
+  useHold,
 });
 
 /** Load one MSDF font through the shared `useFont` Suspense resource. */
