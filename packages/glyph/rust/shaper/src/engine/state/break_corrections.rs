@@ -211,14 +211,7 @@ impl ShapedBreakCorrections<'_, '_> {
             let mut glyphs = (0, 0);
             self.with_island((start, end), edges, slot, &mut |shaped, run| {
                 glyphs = out.shape.append_from(shaped, run)?;
-                let run = shaped.runs[run];
-                let range = run.glyph_start as usize..(run.glyph_start + run.glyph_count) as usize;
-                append_boundary_source_ids(
-                    &mut out.stable_ids,
-                    &shaped.clusters[range],
-                    (c, previous),
-                    next_glyph_id,
-                )
+                append_boundary_source_ids(out, (c, previous), next_glyph_id)
             })?;
             let (glyph_start, glyph_count) = glyphs;
             let record =
@@ -275,7 +268,7 @@ impl ShapedBreakCorrections<'_, '_> {
                 .iter()
                 .zip(&shaped.x_advances[glyphs])
             {
-                let owner = c.starts.partition_point(|s| *s <= *cluster) - 1;
+                let owner = c.index_at[*cluster as usize] as usize;
                 advances[owner - start] += f64::from(advance.unsigned_abs()) * scale;
             }
             Ok(())

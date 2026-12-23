@@ -299,16 +299,15 @@ impl ParagraphState {
                     .shape
                     .append_from(source_shape, 0)?
             };
+            append_boundary_source_ids(
+                &mut self.pending_boundary_shape,
+                (clusters, &self.previous_edge_ids),
+                next_glyph_id,
+            )?;
             let ellipsis_span = self
                 .pending_boundary_shape
                 .shape
                 .append_from(ellipsis_shape, 0)?;
-            append_boundary_source_ids(
-                &mut self.pending_boundary_shape.stable_ids,
-                &source_shape.clusters,
-                (clusters, &self.previous_edge_ids),
-                next_glyph_id,
-            )?;
             let previous = self
                 .boundary_shape
                 .records

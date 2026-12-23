@@ -117,6 +117,7 @@ fn text_arena(text: &[u16]) -> ClusterArena {
     let mut c = corrected_arena(text.len());
     for (i, unit) in text.iter().enumerate() {
         c.units_per_em.push(1000.0);
+        c.index_at.push(i as u32);
         c.glyph_starts.push(i as u32);
         c.glyph_counts.push(1);
         c.glyph_ids.push(0);
