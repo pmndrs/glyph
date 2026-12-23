@@ -179,10 +179,8 @@ Rules:
     whose program has a placement column reads it, and no draw names it.
 13. **Draw ids are never used again** and are unique across the engine. The engine sends `order` for the whole root, joined
     across its paragraphs.
-14. **After an engine restart ids go on from the old ones.** The flat engine is getting an export for it
-    (`pmndrs_glyph_flat_ids`, not committed yet): core asks the crashed instance for its next id and gives it to the new
-    one before the first update. Until then ids start again, and a full publication must leave nothing standing that it
-    does not state.
+14. **After an engine restart ids start again,** and the first publication is `full`. Core must keep nothing of what it
+    held under the old ids that this publication does not state anew.
 
 Open, without effect on the format: whether one draw may cover several paragraphs. The flat engine agent measures it when
 several texts share a root.
@@ -348,6 +346,17 @@ should time such a loop too and compare only samples of one speed.
   - After an engine crash TypeGPU draws every text again, with the right font, colour and order
     (`typegpu-engine-restart.test.mjs`). That passed without a change: resource ids are made from the content, buffers
     are written whole, and a draw is made again when what it draws from is another value.
-  - For step 5: Three draws the last text of a root once more when it is disposed and rendered in one task without
-    `glyph.shape()`. Three also loses texts after a crash. The flat engine agent suspects that `create-engine.ts` takes a
-    buffer from before the crash for the new one with the same id and generation. Step 6 deletes that code.
+  - Three drew the last text of a root once more when it was disposed and rendered in one task, lost texts after a crash,
+    and kept the storage textures of disposed roots on WebGL2. Fixed, with the viewport upload, in four commits for main
+    (`fix/renderer-faults`), and here. The crash fix is in `typed-command-tree.ts`, which step 6 deletes. The other two
+    must survive step 5; their tests are `three-last-text-disposed.test.mjs` and `three-storage-textures.test.mjs`.
+- 2026-12-23, **GPU time of TypeGPU**, `benchmark:typegpu-parity --perf`, both builds in the same folder, five runs each in
+  turn, medians in microseconds. No difference beyond the spread between runs. The WGSL of the picture scenes is
+  the same, by digest. A first comparison in two folders showed up to 47 % more GPU time and 30 % less time for a batch;
+  either build shows that when it runs in the other folder, so it does not come from the code.
+
+| Latin subset, one draw     | GPU pass, before / after | Batch per frame, before / after | CPU per frame, before / after |
+| -------------------------- | ------------------------ | ------------------------------- | ----------------------------- |
+| 1 text                     | 20.5 / 20.3              | 46.6 / 47.0                     | 3.5 / 3.8                     |
+| 200 labels, 1,690 glyphs   | 35.6 / 34.5              | 55.4 / 54.4                     | 3.6 / 3.6                     |
+| 1,000 labels, 8,890 glyphs | 97.5 / 97.5              | 71.5 / 72.5                     | 3.6 / 3.7                     |
