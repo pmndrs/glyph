@@ -255,6 +255,7 @@ async function renderResources(resources: ExternalRasterResources, signal?: Abor
   signal?.throwIfAborted();
   let litPixels = 0;
   let layeringPixels = 0;
+  let firstRow = Infinity;
   for (let offset = 0; offset < bytes.byteLength; offset += 4) {
     if (bytes[offset] !== 0 || bytes[offset + 1] !== 0 || bytes[offset + 2] !== 0) litPixels += 1;
     if (
@@ -264,6 +265,7 @@ async function renderResources(resources: ExternalRasterResources, signal?: Abor
       bytes[offset + 3] !== coverBytes[offset + 3]
     ) {
       layeringPixels += 1;
+      firstRow = Math.min(firstRow, Math.floor(offset / 4 / Math.round(WIDTH * resources.dpr)));
     }
   }
   if (litPixels < 100) {
@@ -273,6 +275,12 @@ async function renderResources(resources: ExternalRasterResources, signal?: Abor
     throw new Error(
       `external raster proof changed only ${layeringPixels} pixels over the cover frame (${litPixels} visible pixels)`,
     );
+  }
+  // Each frame starts a tenth of an em above its glyph's origin, which counts down the page from the Text's own.
+  const { y: baselines } = resources.text.glyphs();
+  const expectedRow = (36 + Math.min(...baselines) - 48 * 0.1) * resources.dpr;
+  if (Math.abs(firstRow - expectedRow) > 1) {
+    throw new Error(`external raster proof drew its first row at ${firstRow}; its layout starts at ${expectedRow}`);
   }
   const liveMesh = exactlyOne(rootDraws(resources.scene, resources.backend), 'retained external raster draw mesh');
   if (liveMesh !== resources.retainedMesh || resources.retainedMesh.geometry !== resources.retainedGeometry) {

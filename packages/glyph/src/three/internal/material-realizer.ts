@@ -481,7 +481,9 @@ export class ThreeMaterialRealizer {
         instance,
         material: selection?.material,
         root: this.#root(selection),
-        transformPosition: (position) => place(position.add(TSL.vec3(placementOffset, 0))),
+        // Placements count down the page, as the codec's own lanes do; a program's positions count up.
+        transformPosition: (position) =>
+          place(position.add(TSL.vec3(placementOffset.x, placementOffset.y.negate(), 0))),
       }),
     );
     castByText(material, shadows);
