@@ -1,6 +1,7 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
 mod area;
+pub(super) mod cases;
 mod cells;
 mod colors;
 mod cover;
@@ -27,6 +28,7 @@ use crate::format::*;
 use crate::program::record::{CHARACTER_MARK, IGNORABLE};
 use crate::program::wire::*;
 use crate::program::Program;
+use cases::Case;
 use design::Design;
 use evaluate::Bits;
 use ir::*;
@@ -313,7 +315,11 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
             (tag(name), index)
         });
     let made_up: Vec<_> = made_up.collect();
-    let mut systems = systems(ir, &tables, passes, &own, varies, &made_up)?;
+    let cases = [
+        cases::read(font, ir, S_GSUB)?,
+        cases::read(font, ir, S_GPOS)?,
+    ];
+    let mut systems = systems(ir, &tables, passes, &own, varies, &cases, &made_up)?;
     let has_circle = |run: &&[u32; 3]| (run[0]..run[0] + run[1]).contains(&0x25CC);
     let run = characters.0.iter().find(has_circle);
     let circle = run.map(|run| (run[2] + 0x25CC - run[0]) as u16);
@@ -582,6 +588,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let asks = design::Asks {
         vertical: options.vertical,
         varies,
+        cases: &cases,
         boxed,
     };
     let mut design = Design::new(font, ir, real as u32, asks)?;
@@ -1033,8 +1040,8 @@ struct Lists<'a> {
     tables: &'a [BTreeMap<u16, Lookup>; 2],
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
-    /// For either table, lists of lookups that stand in for those of features, in each case.
-    cases: [Vec<BTreeMap<u16, usize>>; 2],
+    /// For either table, lookups that stand in for those of features.
+    cases: &'a [Vec<Case>; 2],
     /// For a font that stays at its default position, the case that holds there, if any.
     only: Option<[Option<usize>; 2]>,
     names: Vec<u32>,
@@ -1092,12 +1099,13 @@ impl Lists<'_> {
         whom: &For,
     ) -> Result<System> {
         let ir = self.ir;
-        let case = case.map(|case| &self.cases[table][case]);
+        let case = case.map(|case| &self.cases[table][case].lists);
         let list_of = |feature: usize| {
             let found = self.lists[table].1.get(feature);
             let (name, list) = found.copied()?;
             let other = case.and_then(|case| case.get(&(feature as u16)));
-            Some((name, other.copied().unwrap_or(list)))
+            let own = || ir.words(list + 1, ir.w(list) as usize).to_vec();
+            Some((name, other.cloned().unwrap_or_else(own)))
         };
         let features = &self.lists[table].1;
         let mut found = BTreeMap::new();
@@ -1131,7 +1139,7 @@ impl Lists<'_> {
             } else {
                 0
             };
-            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(*list) as usize).iter().collect();
+            let lookups: BTreeSet<_> = list.iter().collect();
             for lookup in lookups {
                 // Features take part in plans even where passes stand in for their lookups.
                 let work = self.tables[table].get(lookup);
@@ -1163,7 +1171,7 @@ impl Lists<'_> {
                 0 => vec![(0, count * 3)],
                 late => vec![(late, count + slot(&name)), (0, count * 2 + slot(&name))],
             };
-            let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(list) as usize).iter().collect();
+            let lookups: BTreeSet<_> = list.iter().collect();
             for lookup in lookups {
                 if self.tables[table].contains_key(lookup) {
                     for (stage, when) in &whens {
@@ -1192,7 +1200,7 @@ impl Lists<'_> {
             let Some(list) = found.get(&tag(name)) else {
                 continue;
             };
-            for lookup in ir.words(list + 1, ir.w(*list) as usize) {
+            for lookup in list {
                 let Some(Work::Match(rules)) = self.tables[0].get(lookup).map(|l| &l.work) else {
                     continue;
                 };
@@ -1298,6 +1306,7 @@ fn systems(
     passes: &Passes,
     own: &Own,
     varies: bool,
+    cases: &[Vec<Case>; 2],
     made_up: &[(u32, u16)],
 ) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
@@ -1316,21 +1325,15 @@ fn systems(
             .filter(|script| own.has(&script.name))
             .flat_map(|script| script.style(None, false).known()),
     );
-    let cases = [S_GSUB, S_GPOS].map(|table| {
-        let cases = design::variations(ir, table).into_iter();
-        cases
-            .map(|(_, at)| {
-                let of = |i: usize| (ir.w(at + 1 + i * 3), ir.d(at + 2 + i * 3));
-                (0..ir.w(at) as usize).map(of).collect()
-            })
-            .collect()
-    });
     let mut lists = Lists {
         ir,
         tables,
         lists,
         cases,
-        only: (!varies).then(|| [S_GSUB, S_GPOS].map(|table| design::case_at_rest(ir, table))),
+        only: (!varies).then(|| {
+            let at_rest = |all: &Vec<Case>| all.iter().position(|c| c.condition.holds_at_rest());
+            cases.each_ref().map(at_rest)
+        }),
         names: names.into_iter().collect(),
         made_up,
         systems: Pool::new(),

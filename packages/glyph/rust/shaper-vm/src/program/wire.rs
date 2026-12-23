@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -127,6 +127,9 @@ pub const KNOWN: u32 = 32;
 pub const PER_SYLLABLE: u32 = 256;
 /// A step keeps it from some of the glyphs.
 pub const KEPT_FROM_SOME: u32 = 512;
+
+/// Set with the count of a block's rows where they are summed in double precision.
+pub const FINE: u32 = 1;
 
 /// How a column of a block is added: with those right before it first, and not with those after.
 pub const JOINS: u32 = 1;

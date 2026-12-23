@@ -39,8 +39,8 @@ type Columns = Vec<(usize, bool)>;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Cell {
-    /// What regions add, in this order.
-    Row(Vec<Added>),
+    /// What regions add, in this order, and whether in double precision.
+    Row(Vec<Added>, bool),
     /// A step and the cells it takes.
     Step(u32, Vec<usize>),
 }
@@ -57,7 +57,7 @@ pub struct Cells {
 impl Cells {
     pub fn new() -> Self {
         let mut all = Pool::new();
-        all.add(Cell::Row(Vec::new()));
+        all.add(Cell::Row(Vec::new(), false));
         Self {
             regions: Pool::new(),
             all,
@@ -78,7 +78,7 @@ impl Cells {
     }
 
     pub fn row(&mut self, row: Vec<Added>) -> usize {
-        self.all.add(Cell::Row(row))
+        self.all.add(Cell::Row(row, false))
     }
 
     /// A number that does not vary.
@@ -88,6 +88,49 @@ impl Cells {
         }
         let row = vec![self.added(&[], false, number)];
         self.row(row)
+    }
+
+    /// A place along an axis as a number, in the same order as places.
+    pub fn along(place: i16) -> f32 {
+        let whole = if place < 0 { 1 << 15 } else { i16::MAX as i32 };
+        place as f32 / whole as f32
+    }
+
+    /// Where the font is along an axis, by `along`.
+    pub fn coordinate(&mut self, axis: u16) -> usize {
+        let axis = axis as i16;
+        let above = self.added(&[[axis, 0, i16::MAX, i16::MAX]], false, 1.0);
+        let below = self.added(&[[axis, i16::MIN, i16::MIN, 0]], false, -1.0);
+        self.row(vec![above, below])
+    }
+
+    /// A number and what is added to it anywhere but at the default position, which is nowhere
+    /// rounded.
+    pub fn exact(&mut self, axes: usize, number: i16, terms: &[(Vec<Tent>, i32)]) -> usize {
+        let mut row = vec![self.added(&[], false, number as f32)];
+        for (tents, by) in terms {
+            let mut region: Region = tents.iter().map(|tent| Factor::Tent(*tent)).collect();
+            if region.is_empty() {
+                region.push(self.away(axes));
+            }
+            // The part there is no room for in single precision is added on its own.
+            let most = *by as f32;
+            let rest = (*by as i64 - most as i64) as f32;
+            for by in [most, rest].into_iter().filter(|by| *by != 0.0) {
+                row.push(self.added_in(region.clone(), false, by));
+            }
+        }
+        self.all.add(Cell::Row(row, true))
+    }
+
+    /// Everywhere but at the default position.
+    fn away(&mut self, axes: usize) -> Factor {
+        let mut at_rest = Vec::new();
+        for axis in 0..axes {
+            let moved = vec![Factor::Tent([axis as i16, 0, 0, 0])];
+            at_rest.push(Factor::Without(self.regions.add(moved)));
+        }
+        Factor::Without(self.regions.add(at_rest))
     }
 
     /// The cell of a number that is added up as `sum` says.
@@ -153,7 +196,7 @@ impl Cells {
 
     /// What a row adds where the font has its default position.
     pub fn at_rest(&self, cell: usize) -> f32 {
-        let Cell::Row(row) = &self.all.items[cell] else {
+        let Cell::Row(row, _) = &self.all.items[cell] else {
             return 0.0;
         };
         let everywhere = row
@@ -164,7 +207,7 @@ impl Cells {
 
     /// The number of a cell that does not vary.
     pub fn fixed(&self, cell: usize) -> Option<f32> {
-        let Cell::Row(row) = &self.all.items[cell] else {
+        let Cell::Row(row, false) = &self.all.items[cell] else {
             return None;
         };
         let is_everywhere = |added: &Added| self.regions.items[added.region].is_empty();
@@ -221,12 +264,13 @@ impl Cells {
     }
 
     /// The places cells are written at: rows over the same regions stand together, before steps.
-    fn places(&self) -> (Vec<u32>, BTreeMap<Columns, Vec<&[Added]>>) {
-        let mut blocks: BTreeMap<Columns, Vec<usize>> = BTreeMap::new();
+    fn places(&self) -> (Vec<u32>, BTreeMap<(Columns, bool), Vec<&[Added]>>) {
+        let mut blocks: BTreeMap<_, Vec<usize>> = BTreeMap::new();
         for (id, cell) in self.all.items.iter().enumerate().skip(1) {
-            if let Cell::Row(row) = cell {
+            if let Cell::Row(row, is_fine) = cell {
                 let columns = row.iter().map(|added| (added.region, added.joins));
-                blocks.entry(columns.collect()).or_default().push(id);
+                let columns: Columns = columns.collect();
+                blocks.entry((columns, *is_fine)).or_default().push(id);
             }
         }
         let steps = self.all.items.iter().enumerate();
@@ -237,7 +281,7 @@ impl Cells {
             places[id] = place;
         }
         let row = |id: usize| match &self.all.items[id] {
-            Cell::Row(row) => &row[..],
+            Cell::Row(row, _) => &row[..],
             Cell::Step(..) => &[],
         };
         let blocks = blocks
@@ -264,9 +308,9 @@ impl Cells {
             }
         }
         out.num(blocks.len() as u32);
-        for (columns, rows) in blocks {
+        for ((columns, is_fine), rows) in blocks {
             out.num(columns.len() as u32);
-            out.num(rows.len() as u32);
+            out.num((rows.len() as u32) << 1 | if is_fine { FINE } else { 0 });
             for (i, (region, joins)) in columns.into_iter().enumerate() {
                 let stands_alone = regions[region].is_empty() && !joins;
                 let says = if joins { JOINS } else { 0 };
@@ -277,7 +321,7 @@ impl Cells {
         }
         let steps = self.all.items.iter().filter_map(|cell| match cell {
             Cell::Step(step, of) => Some((step, of)),
-            Cell::Row(_) => None,
+            Cell::Row(..) => None,
         });
         out.num(steps.clone().count() as u32);
         let here = places.len() - steps.clone().count();

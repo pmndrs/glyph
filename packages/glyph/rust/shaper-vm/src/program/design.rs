@@ -5,8 +5,9 @@
 //! the sums where the font asks for more than that, and puts the results in the lanes the machine
 //! reads. The machine never knows of any of this.
 //!
-//! All sums are of 32-bit floats in the order the compiler gives, since the results have to equal
-//! what HarfBuzz rounds. What is read never depends on the position, so that a program that loads
+//! Sums are of 32-bit floats in the order the compiler gives, but for some that decide what applies,
+//! since the results have to equal what HarfBuzz rounds. Such a sum is made in double precision and
+//! then cut, which comes to the same. What is read never depends on the position, so that a program that loads
 //! can be moved anywhere.
 
 use super::load::{Program, Reader, Shared};
@@ -164,7 +165,7 @@ fn reach(at: i32, [start, peak, end]: [i32; 3]) -> f32 {
 }
 
 /// Every sum and step at a position, after a zero.
-fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
+fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f64>> {
     let mut regions = Vec::new();
     for _ in 0..r.count() {
         let mut all = 1.0;
@@ -181,8 +182,15 @@ fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
     let mut cells = vec![0.0];
     for _ in 0..r.count() {
         let columns = r.count();
-        let rows = r.count();
-        let rows = r.table(rows, 1)?;
+        let says = r.num();
+        let rows = r.table(says as usize >> 1, 1)?;
+        let keep = |sum: f64| {
+            if says & FINE != 0 {
+                sum
+            } else {
+                sum as f32 as f64
+            }
+        };
         let first = cells.len();
         cells.resize(first + rows, 0.0);
         let mut parts = vec![0.0; rows];
@@ -196,16 +204,16 @@ fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
             let sums = cells[first..].iter_mut().zip(&mut parts);
             for ((sum, part), difference) in sums.zip(differences) {
                 if says & JOINS == 0 {
-                    *sum += core::mem::take(part);
+                    *sum = keep(*sum + core::mem::take(part));
                 }
-                *part += region * difference;
+                *part = keep(*part + keep(region as f64 * difference as f64));
                 if says & STANDS_ALONE != 0 {
-                    *sum += core::mem::take(part);
+                    *sum = keep(*sum + core::mem::take(part));
                 }
             }
         }
         for (sum, part) in cells[first..].iter_mut().zip(parts) {
-            *sum += part;
+            *sum = keep(*sum + part);
         }
     }
     for _ in 0..r.count() {
@@ -224,27 +232,11 @@ fn cells(r: &mut Reader, position: &[i16]) -> Option<Vec<f32>> {
                 d
             }
         } else {
-            combine(step, a, b)
+            combine(step, a as f32, b as f32) as f64
         };
         cells.push(result);
     }
     Some(cells)
-}
-
-/// One more than the first case that holds at a position, or zero.
-fn case(r: &mut Reader, position: &[i16]) -> u32 {
-    let mut first = 0;
-    for case in 1..=r.count() as u32 {
-        let mut holds = true;
-        for _ in 0..r.count() {
-            let at = position.get(r.num() as usize).map_or(0, |at| *at as i32);
-            holds &= (r.signed()..=r.signed()).contains(&at);
-        }
-        if holds && first == 0 {
-            first = case;
-        }
-    }
-    first
 }
 
 impl Design {
@@ -306,7 +298,7 @@ impl Design {
             let cells = cells(&mut Reader::new(&self.moves), &rough)?;
             for (cell, place) in leans.iter().zip(&mut places) {
                 if let Some(cell) = cell.checked_sub(1) {
-                    let by = round(cells.get(cell as usize)? * 4.0);
+                    let by = round(*cells.get(cell as usize)? as f32 * 4.0);
                     *place = place.wrapping_add(by).clamp(-ONE, ONE);
                 }
             }
@@ -363,7 +355,9 @@ impl Program {
             let is_origin = at.iter().all(|at| *at == 0);
             let r = &mut Reader::new(&design.moves);
             let cells = cells(r, &at)?;
-            self.cases = [0; 2].map(|_| case(r, &at));
+            for case in &mut self.cases {
+                *case = *cells.get(r.num() as usize)? as u32;
+            }
             let (base, mut lanes) = (
                 base.lanes(&shared.advances),
                 self.numbers.lanes_mut(&mut self.advances),
@@ -376,7 +370,7 @@ impl Program {
                 let (from, to) = (base.get(lane)?, lanes.get_mut(lane)?);
                 for (number, cell) in numbers.into_iter().zip(r.deltas(n)) {
                     let (from, to) = (*from.get(number as usize)?, to.get_mut(number as usize)?);
-                    let by = *cells.get(cell as usize)?;
+                    let by = *cells.get(cell as usize)? as f32;
                     *to = match way {
                         // Nothing varies here, not even by a region that is everywhere.
                         _ if is_origin => from,

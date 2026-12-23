@@ -42,6 +42,11 @@ impl Bytes {
         let at = self.table(table) as u32;
         self.0[from..from + 4].copy_from_slice(&at.to_be_bytes());
     }
+    /// The same for a pointer of three bytes.
+    fn hang_near(&mut self, from: usize, table: &Bytes) {
+        let at = self.table(table) as u32;
+        self.0[from..from + 3].copy_from_slice(&at.to_be_bytes()[1..]);
+    }
 }
 
 const ONE: i32 = 0x4000;
@@ -272,11 +277,7 @@ fn change_features(rng: &mut Rng, old: &[u8], axes: usize) -> Bytes {
             let mut set = Bytes::words([count as i32]);
             set.0.resize(2 + count * 4, 0);
             for i in 0..count {
-                let format = if rng.chance(95) { 1 } else { 9 };
-                let mut ends = [place(rng), place(rng)];
-                ends.sort();
-                let axis = rng.below(axes) as i32;
-                set.hang_far(2 + i * 4, &Bytes::words([format, axis, ends[0], ends[1]]));
+                set.hang_far(2 + i * 4, &condition(rng, axes, 0));
             }
             variations.hang_far(8 + case * 8, &set);
         }
@@ -294,8 +295,83 @@ fn change_features(rng: &mut Rng, old: &[u8], axes: usize) -> Bytes {
         }
         variations.hang_far(12 + case * 8, &substitution);
     }
+    let changed: Vec<_> = (0..features).filter(|_| rng.chance(25)).take(2).collect();
+    if rng.chance(50) && !changed.is_empty() {
+        // Newer tables list lookups with conditions of their own after the records.
+        let mut newer = Bytes(variations.0[..8 + cases * 8].to_vec());
+        newer.0[3] = 1;
+        newer.long(changed.len());
+        let first = newer.0.len();
+        newer.0.resize(first + changed.len() * 6, 0);
+        let moved = newer.0.len() - (8 + cases * 8);
+        for at in (8..8 + cases * 8).step_by(4) {
+            let offset = u32::from_be_bytes(newer.0[at..at + 4].try_into().unwrap());
+            if offset != 0 {
+                newer.0[at..at + 4].copy_from_slice(&(offset + moved as u32).to_be_bytes());
+            }
+        }
+        newer.0.extend(&variations.0[8 + cases * 8..]);
+        for (i, feature) in changed.into_iter().enumerate() {
+            let at = first + i * 6;
+            newer.0[at..at + 2].copy_from_slice(&(feature as u16).to_be_bytes());
+            let count = rng.below(3);
+            let mut gains = Bytes::words([1, 0, rng.below(2) as i32]);
+            gains.long(count);
+            gains.0.resize(10 + count * 8, 0);
+            for i in 0..count {
+                if rng.chance(85) {
+                    gains.hang_far(10 + i * 8, &condition(rng, axes, 0));
+                }
+                let count = rng.below(3) as i32;
+                let mut list = Bytes::words([count]);
+                list.all((0..count).map(|_| rng.below(lookups as usize) as i32));
+                gains.hang_far(14 + i * 8, &list);
+            }
+            newer.hang_far(at + 2, &gains);
+        }
+        variations = newer;
+    }
     table.hang_far(10, &variations);
     table
+}
+
+/// A range of an axis, a number that varies, others joined or turned round, or an unknown kind.
+fn condition(rng: &mut Rng, axes: usize, depth: usize) -> Bytes {
+    let kinds = if depth < 3 { 100 } else { 60 };
+    match rng.below(kinds) {
+        0..35 => {
+            let mut ends = [place(rng), place(rng)];
+            ends.sort();
+            Bytes::words([1, rng.below(axes) as i32, ends[0], ends[1]])
+        }
+        35..57 => {
+            let number = *rng.pick(&[0, 1, -1, 100, -100, 32767, -32768]);
+            let at = match rng.chance(80) {
+                true => [rng.below(OUTER) as i32, rng.below(INNER) as i32],
+                false => [-1; 2],
+            };
+            Bytes::words([2, number, at[0], at[1]])
+        }
+        57..60 => Bytes::words([9, 0, 0, 0]),
+        kind @ 60..88 => {
+            let count = rng.below(4);
+            let mut all = Bytes::words([if kind < 74 { 3 } else { 4 }]);
+            all.0.push(count as u8);
+            all.0.resize(3 + count * 3, 0);
+            for i in 0..count {
+                if rng.chance(95) {
+                    all.hang_near(3 + i * 3, &condition(rng, axes, depth + 1));
+                }
+            }
+            all
+        }
+        _ => {
+            let mut not = Bytes::words([5]);
+            not.0.resize(5, 0);
+            not.hang_near(2, &condition(rng, axes, depth + 1));
+            not
+        }
+    }
 }
 
 fn varying(rng: &mut Rng) -> Bytes {

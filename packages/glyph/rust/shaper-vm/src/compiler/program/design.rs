@@ -5,6 +5,7 @@
 //! it is used. Metrics and synthetic values follow HarfBuzz.
 
 use super::area::Step;
+use super::cases::{self, Case};
 use super::cells::{Added, Bounds, Cells, Painted};
 use super::cover::{Cover, Given, Number, Shape};
 use super::ir::{Ir, Value};
@@ -69,14 +70,17 @@ pub struct Design {
     covers: BTreeMap<u32, Cover>,
     /// Cells the front end's rows stand for.
     front: Vec<usize>,
-    cases: [Vec<Vec<[i16; 3]>>; 2],
+    /// The cell of the case that applies to either table: see `cases`.
+    cases: [usize; 2],
 }
 
 /// What a program is to have.
-pub struct Asks {
+pub struct Asks<'a> {
     pub vertical: bool,
     /// Whether the font is to move from its default position.
     pub varies: bool,
+    /// Lookups that stand in for others, for either table.
+    pub cases: &'a [Vec<Case>; 2],
     /// Glyphs whose boxes marks are placed by.
     pub boxed: Option<Boxed>,
 }
@@ -85,6 +89,22 @@ pub struct Asks {
 pub fn varies(font: &FontRef) -> bool {
     let fvar = font.fvar().ok();
     fvar.is_some_and(|fvar| fvar.axes().is_ok_and(|axes| !axes.is_empty()))
+}
+
+/// Regions and what a delta set adds in each. One that cannot be read adds nothing.
+fn terms_of(store: &ItemVariationStore, at: DeltaSetIndex) -> Vec<(Vec<[i16; 4]>, i32)> {
+    let Some(Ok(data)) = store.item_variation_data().get(at.outer as usize) else {
+        return Vec::new();
+    };
+    let Ok(regions) = store.variation_region_list() else {
+        return Vec::new();
+    };
+    let regions = regions.variation_regions();
+    let terms = data.delta_set(at.inner).zip(data.region_indexes());
+    terms
+        .filter(|(by, _)| *by != 0)
+        .filter_map(|(by, index)| Some((tents_of(&regions.get(index.get() as usize).ok()?), by)))
+        .collect()
 }
 
 /// A store and the ways into it.
@@ -141,7 +161,7 @@ impl Design {
             boxes,
             covers: BTreeMap::new(),
             front: vec![0],
-            cases: Default::default(),
+            cases: [0; 2],
         };
         let axes = font.fvar().ok().filter(|_| asks.varies);
         if let Some(fvar) = &axes {
@@ -152,7 +172,7 @@ impl Design {
             design.facts(font)?;
             design.carets(font);
             design.front_rows(ir)?;
-            design.cases = [S_GSUB, S_GPOS].map(|table| cases(ir, table));
+            design.decide(font, asks.cases);
         }
         Ok(design)
     }
@@ -190,6 +210,23 @@ impl Design {
         }
     }
 
+    fn decide(&mut self, font: &FontRef, all: &[Vec<Case>; 2]) {
+        let axes = self.axes.len();
+        let store = font.gdef().ok().and_then(|gdef| gdef.item_var_store());
+        let store = store.and_then(|store| store.ok());
+        let mut row = |cells: &mut Cells, number: i16, at: DeltaSetIndex| {
+            let at = Some(at).filter(|at| *at != DeltaSetIndex::NO_VARIATION_INDEX);
+            let terms = store
+                .as_ref()
+                .zip(at)
+                .map(|(store, at)| terms_of(store, at));
+            cells.exact(axes, number, &terms.unwrap_or_default())
+        };
+        self.cases = all
+            .each_ref()
+            .map(|all| cases::first(all, &mut self.cells, axes, &mut row));
+    }
+
     fn moves(&mut self, lane: usize, way: u32, number: usize, by: usize) {
         // Where nothing is added, nothing has to be said.
         if by != 0 || way >= ANEW {
@@ -200,23 +237,9 @@ impl Design {
 
     /// The row of a delta set, times `sign`. What cannot be read adds nothing.
     fn store_row(&mut self, store: &ItemVariationStore, at: DeltaSetIndex, sign: f32) -> usize {
-        let Some(Ok(data)) = store.item_variation_data().get(at.outer as usize) else {
-            return 0;
-        };
-        let Ok(regions) = store.variation_region_list() else {
-            return 0;
-        };
-        let regions = regions.variation_regions();
-        let mut row = Vec::new();
-        for (difference, index) in data.delta_set(at.inner).zip(data.region_indexes()) {
-            let Ok(region) = regions.get(index.get() as usize) else {
-                continue;
-            };
-            if difference != 0 {
-                let by = difference as f32 * sign;
-                row.push(self.cells.added(&tents_of(&region), false, by));
-            }
-        }
+        let terms = terms_of(store, at).into_iter();
+        let row = terms.map(|(tents, by)| self.cells.added(&tents, false, by as f32 * sign));
+        let row = row.collect();
         self.cells.row(row)
     }
 
@@ -725,17 +748,7 @@ impl Design {
         bends.all(self.leans.iter().map(lean));
         out.num(bends.0.len() as u32);
         out.0.extend(bends.0);
-        for cases in &self.cases {
-            moves.num(cases.len() as u32);
-            for case in cases {
-                moves.num(case.len() as u32);
-                for [axis, least, most] in case {
-                    moves.num(*axis as u16 as u32);
-                    moves.signed(*least as i32);
-                    moves.signed(*most as i32);
-                }
-            }
-        }
+        moves.all(self.cases.map(|case| places[case]));
         moves.num(self.moves.len() as u32);
         for ((lane, way), numbers) in &self.moves {
             let mut numbers = numbers.clone();
@@ -872,39 +885,4 @@ fn mvar_place(mvar: &read_fonts::tables::mvar::Mvar, name: &[u8; 4]) -> Option<D
             }
         };
     }
-}
-
-/// Axis, least and most of what has to hold in each case. One that never holds asks for the
-/// impossible, so that those after it keep their places.
-fn cases(ir: Ir, table: usize) -> Vec<Vec<[i16; 3]>> {
-    let records = variations(ir, table);
-    let of = |(conditions, _): (usize, usize)| match conditions {
-        0 => Vec::new(),
-        at if ir.w(at) == crate::format::NEVER => vec![[0, 1, 0]],
-        at => (0..ir.w(at) as usize)
-            .map(|i| [1, 2, 3].map(|side| ir.w(at + i * 3 + side) as i16))
-            .collect(),
-    };
-    records.into_iter().map(of).collect()
-}
-
-/// The case that holds at the default position.
-pub fn case_at_rest(ir: Ir, table: usize) -> Option<usize> {
-    let holds = |case: &Vec<[i16; 3]>| {
-        case.iter()
-            .all(|[_, least, most]| (*least..=*most).contains(&0))
-    };
-    cases(ir, table).iter().position(holds)
-}
-
-/// Conditions and substitutions of a table's feature variations.
-pub fn variations(ir: Ir, table: usize) -> Vec<(usize, usize)> {
-    let at = match ir.section(table) {
-        0 => 0,
-        section => ir.d(section + 6),
-    };
-    let count = if at == 0 { 0 } else { ir.w(at) as usize };
-    (0..count)
-        .map(|i| (ir.d(at + 1 + i * 4), ir.d(at + 3 + i * 4)))
-        .collect()
 }

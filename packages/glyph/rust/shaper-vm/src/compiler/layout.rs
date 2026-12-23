@@ -2,6 +2,7 @@
 
 use super::lookups::{Anchors, LookupSource};
 use super::out::{push_d, Out};
+use super::program::cases::gained;
 use super::variations::Deltas;
 use super::{OrRefuse, Result};
 use crate::format::NEVER;
@@ -184,6 +185,7 @@ impl<'a> Table<'a> {
             let at = out.blob(blob);
             push_d(&mut words, at);
         }
+        reachable.extend(gained(self.data.as_bytes()));
         Ok(out.blob(words))
     }
 
