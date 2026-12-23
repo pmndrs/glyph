@@ -370,7 +370,7 @@ Both pairs hold the same data: the raster version stays 0, and `rasterKey` and `
 
 ### Streams
 
-With `deflate`, each payload is one zlib stream (RFC 1950, `DecompressionStream('deflate')`) occupying its own buffer view. The decoded length comes only from declared dimensions and counts, never from the stream. A stream that inflates to any other length is rejected. Records, pages, curves, headers, and references are separate streams. Coverage and shaping data are not compressed.
+With `deflate`, each payload is one zlib stream (RFC 1950, `DecompressionStream('deflate')`) occupying its own buffer view. The decoded length comes only from declared dimensions and counts, never from the stream. A stream that inflates to any other length is rejected. A payload's stream fills its whole buffer view; a reader MUST reject bytes after it. A compressed Bitmap page has exactly one variant. Records, pages, curves, headers, and references are separate streams. Coverage and shaping data are not compressed.
 
 Multi-byte integers are little-endian, and every subtraction and addition wraps at the element's width. `split(k)` of `n` elements of `k` bytes stores byte 0 of every element in order, then byte 1 of every element, through byte `k - 1`: element `i`'s byte `b` is at offset `b × n + i`.
 
