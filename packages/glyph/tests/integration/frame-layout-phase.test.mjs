@@ -247,6 +247,93 @@ test('Three: a render inside another of the outer Scene does not prepare the nes
   assert.equal(text.commitState().status, 'committed');
 });
 
+for (const nested of [true, false]) {
+  test(`Three: roots that replace each other ${nested ? 'in nested Scenes' : 'in one Scene'} share its render hooks`, (t) => {
+    const rendered = new THREE.Scene();
+    const application = [() => {}, () => {}];
+    [rendered.onBeforeRender, rendered.onAfterRender] = application;
+    const hooks = () => [rendered.onBeforeRender, rendered.onAfterRender];
+    const mount = () => {
+      const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+      const scene = nested ? new THREE.Scene() : new THREE.Group();
+      rendered.add(scene);
+      const text = handle.createText({ font, text: 'label' });
+      scene.add(text);
+      renderLikeThree(rendered);
+      return { text, unmount: () => (scene.removeFromParent(), handle.dispose()) };
+    };
+    t.after(() => trapCallsWhen(undefined));
+    let previous = mount();
+    const shared = hooks();
+    for (let index = 0; index < 5; index += 1) {
+      const next = mount();
+      previous.unmount();
+      previous = next;
+      renderLikeThree(rendered);
+      assert.ok(hooks().every((hook, at) => hook === shared[at]));
+    }
+    trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+    previous.text.text = 'refused';
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    trapCallsWhen(undefined);
+
+    // An application that wraps the hooks keeps its own, and a root that comes later still counts the renders.
+    let calls = 0;
+    const wrapped = rendered.onAfterRender;
+    const wrapper = function (...parameters) {
+      calls += 1;
+      wrapped.apply(this, parameters);
+    };
+    rendered.onAfterRender = wrapper;
+    const later = mount();
+    previous.unmount();
+    trapCallsWhen((name) => (name === 'engine_prepare_batch' ? 7 : undefined));
+    later.text.text = 'refused';
+    assert.throws(() => renderLikeThree(rendered), /was not drawn|status 7/);
+    trapCallsWhen(undefined);
+    later.unmount();
+    assert.ok(rendered.onAfterRender === wrapper);
+    assert.equal(calls, 2);
+    rendered.onAfterRender = wrapped;
+  });
+
+  test(`Three: the last root to leave ${nested ? 'nested Scenes' : 'a Scene'} gives the application its hooks back`, () => {
+    const rendered = new THREE.Scene();
+    const application = [() => {}, () => {}];
+    [rendered.onBeforeRender, rendered.onAfterRender] = application;
+    const handles = [0, 1, 2].map(() => {
+      const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
+      const scene = nested ? new THREE.Scene() : new THREE.Group();
+      rendered.add(scene);
+      scene.add(handle.createText({ font, text: 'label' }));
+      renderLikeThree(rendered);
+      return handle;
+    });
+    for (const handle of handles) handle.dispose();
+    assert.ok(rendered.onBeforeRender === application[0] && rendered.onAfterRender === application[1]);
+  });
+}
+
+test('Three: a Scene moved while an outer one renders is still inside that render', (t) => {
+  const { handle, scene } = threeScene(t);
+  const outer = new THREE.Scene();
+  const middle = new THREE.Scene();
+  outer.add(middle);
+  middle.add(scene);
+  const text = handle.createText({ font, text: 'label' });
+  scene.add(text);
+  renderLikeThree(outer);
+  outer.updateMatrixWorld();
+  outer.onBeforeRender();
+  text.text = 'changed by a hook of the render';
+  outer.add(scene);
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'pending', 'a pass inside the render publishes nothing');
+  outer.onAfterRender();
+  renderLikeThree(outer);
+  assert.equal(text.commitState().status, 'committed');
+});
+
 test('Three: the first render of a nested Scene nobody attached throws what it found', (t) => {
   const handle = glyph.handle(`three:frame-layout-phase:${String(nextHandle++)}`, ThreeConfig);
   const outer = new THREE.Scene();

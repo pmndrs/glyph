@@ -14,7 +14,8 @@ validation while they render, so the error reaches the boundary or an `onErrorCa
 A failure found while rendering a Scene nested in the rendered one, where React Three Fiber's `createPortal` puts its
 children, was never thrown or reported: Three calls the hooks of the outer Scene only. It now leaves the render
 as any other failure does: a root counts the renders of every Scene its own is nested in, so plain Three throws and a
-React or Vue canvas reports.
+React or Vue canvas reports. The roots that count a Scene share one pair of hooks on it. Each used to add its own, and one
+added over another stayed for the life of the Scene when roots left in any other order than last in, first out.
 
 An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does.
 

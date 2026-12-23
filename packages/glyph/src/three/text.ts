@@ -429,10 +429,11 @@ export class ThreeRootHost {
   /** A Scene named by `attach()` before any traversal discovered it. */
   #attachedScene: THREE.Scene | undefined;
   /**
-   * How many `renderer.render` calls are inside one another on the counted Scenes; above zero is a nested pass.
+   * How many `renderer.render` calls are inside one another on each counted Scene; any at all makes a traversal a nested
+   * pass, and a Scene no longer counted takes its own with it.
    * A render is a synchronous call, so the count is only meaningful until the code that began it returns.
    */
-  #renderDepth = 0;
+  readonly #renderDepths = new Map<THREE.Scene, number>();
   #renderDepthExpires = false;
   /**
    * Runs once the call stack that began a render has unwound, when no render can still be in progress. Three
@@ -440,7 +441,7 @@ export class ThreeRootHost {
    */
   readonly #expireRenderDepth = (): void => {
     this.#renderDepthExpires = false;
-    this.#renderDepth = 0;
+    this.#renderDepths.clear();
   };
   /** The Scenes whose renders are counted, each with what puts its hooks back. */
   readonly #countedScenes = new Map<THREE.Scene, () => void>();
@@ -1099,7 +1100,7 @@ export class ThreeRootHost {
       }
     }
     // A nested shadow or pass render only needs current transforms; the frame was published by the outer one.
-    if (sceneTraversal && this.#renderDepth > 0) {
+    if (sceneTraversal && (this.#resynchronizing || this.#renderDepths.size !== 0)) {
       try {
         this.#flushTransforms(worldMatricesCurrent, texts);
       } catch (error) {
@@ -1299,44 +1300,42 @@ export class ThreeRootHost {
    * otherwise name.
    */
   #countRendersOf(scene: THREE.Scene): () => void {
-    const before = scene.onBeforeRender;
-    const after = scene.onAfterRender;
-    const host = this;
-    const counted = {
-      onBeforeRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
-        const [renderer, compiled] = parameters;
-        if (compiling(renderer)) {
-          compiled.traverse((object) => trackDrawRenderer(object, renderer));
-        } else {
-          host.#renderDepth += 1;
-          if (!host.#renderDepthExpires) {
-            host.#renderDepthExpires = true;
-            queueMicrotask(host.#expireRenderDepth);
-          }
-        }
-        before.apply(this, parameters);
-      },
-      onAfterRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onAfterRender']>): void {
-        host.#renderDepth = Math.max(0, host.#renderDepth - 1);
-        after.apply(this, parameters);
-        // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
-        if (host.#renderDepth === 0) host.#throwRenderFailures();
-      },
-    };
-    scene.onBeforeRender = counted.onBeforeRender;
-    scene.onAfterRender = counted.onAfterRender;
+    let counted = sceneRenders.get(scene);
+    if (counted === undefined || !counted.current()) sceneRenders.set(scene, (counted = countSceneRenders(scene)));
+    const { counters } = counted;
+    counters.add(this.#renderCounter);
     return () => {
-      if (scene.onBeforeRender === counted.onBeforeRender) scene.onBeforeRender = before;
-      if (scene.onAfterRender === counted.onAfterRender) scene.onAfterRender = after;
-      host.#renderDepth = 0;
+      counters.delete(this.#renderCounter);
+      this.#renderDepths.delete(scene);
+      if (counters.size !== 0 || !counted.current()) return;
+      counted.restore();
+      sceneRenders.delete(scene);
     };
   }
+
+  readonly #renderCounter: RenderCounter = {
+    begin: (scene) => {
+      this.#renderDepths.set(scene, (this.#renderDepths.get(scene) ?? 0) + 1);
+      if (this.#renderDepthExpires) return;
+      this.#renderDepthExpires = true;
+      queueMicrotask(this.#expireRenderDepth);
+    },
+    end: (scene) => {
+      const depth = (this.#renderDepths.get(scene) ?? 0) - 1;
+      if (depth > 0) this.#renderDepths.set(scene, depth);
+      else this.#renderDepths.delete(scene);
+    },
+    // Glyph's bookkeeping settled when each failure was found, so the next frame renders normally.
+    throwFound: () => {
+      if (this.#renderDepths.size === 0) this.#throwRenderFailures();
+    },
+  };
 
   /** The front of a traversal: prepare every dirty text and run layout callbacks before any matrix is computed. */
   #prepareTraversal(): void {
     if (this.#disposed || !this.#placedInScene()) return;
     // Visited after the publication object, this traversal has already prepared and published its frame.
-    if (this.#keepPrepareObjectFirst() || this.#renderDepth > 0) return;
+    if (this.#keepPrepareObjectFirst() || this.#resynchronizing || this.#renderDepths.size !== 0) return;
     this.prepareFrame();
     // No matrix of this traversal is computed yet, so whatever the callbacks moved is seen as it goes.
     this.#layoutCallbacksRan = false;
@@ -1363,11 +1362,9 @@ export class ThreeRootHost {
     const scene = this.#scene;
     if (scene === undefined || this.#resynchronizing) return;
     this.#resynchronizing = true;
-    this.#renderDepth += 1;
     try {
       scene.updateMatrixWorld(true);
     } finally {
-      this.#renderDepth -= 1;
       this.#resynchronizing = false;
     }
   }
@@ -3542,6 +3539,53 @@ function sameDesiredExceptAnchor(
     Object.is(previous.rasterPixelRatio ?? 1, next.rasterPixelRatio ?? 1) &&
     sameConstraintSizes(previous.constraints, next.constraints)
   );
+}
+
+/** What one root learns of the renders of a Scene it counts. */
+interface RenderCounter {
+  readonly begin: (scene: THREE.Scene) => void;
+  readonly end: (scene: THREE.Scene) => void;
+  readonly throwFound: () => void;
+}
+
+interface CountedSceneRenders {
+  readonly counters: Set<RenderCounter>;
+  /** Whether the Scene still has these hooks: an application may have replaced or wrapped them since. */
+  readonly current: () => boolean;
+  readonly restore: () => void;
+}
+
+/** One pair of hooks for each Scene, whichever roots count it: roots come and go in any order. */
+const sceneRenders = new WeakMap<THREE.Scene, CountedSceneRenders>();
+
+function countSceneRenders(scene: THREE.Scene): CountedSceneRenders {
+  const before = scene.onBeforeRender;
+  const after = scene.onAfterRender;
+  const counters = new Set<RenderCounter>();
+  const onBeforeRender = function (this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
+    const [renderer, compiled] = parameters;
+    if (compiling(renderer)) {
+      if (counters.size !== 0) compiled.traverse((object) => trackDrawRenderer(object, renderer));
+    } else {
+      for (const counter of counters) counter.begin(scene);
+    }
+    before.apply(this, parameters);
+  };
+  const onAfterRender = function (this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onAfterRender']>): void {
+    for (const counter of counters) counter.end(scene);
+    after.apply(this, parameters);
+    for (const counter of counters) counter.throwFound();
+  };
+  scene.onBeforeRender = onBeforeRender;
+  scene.onAfterRender = onAfterRender;
+  return {
+    counters,
+    current: () => scene.onBeforeRender === onBeforeRender && scene.onAfterRender === onAfterRender,
+    restore: () => {
+      scene.onBeforeRender = before;
+      scene.onAfterRender = after;
+    },
+  };
 }
 
 /**
