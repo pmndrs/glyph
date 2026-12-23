@@ -166,15 +166,14 @@ impl<'a> Table<'a> {
             push_d(&mut words, conditions);
             let mut blob = vec![0];
             if let Some(Ok(table)) = record.feature_table_substitution(data) {
-                let substitutions = table.substitutions();
-                let features: BTreeSet<u16> =
-                    substitutions.iter().map(|s| s.feature_index()).collect();
-                for index in features {
-                    let found = substitutions
-                        .binary_search_by_key(&index, |s| s.feature_index())
-                        .ok()
-                        .and_then(|i| substitutions[i].alternate_feature(table.offset_data()).ok());
-                    if let Some(feature) = found {
+                // The first for a feature counts, and some fonts have them out of order.
+                let mut seen = BTreeSet::new();
+                for other in table.substitutions() {
+                    let index = other.feature_index();
+                    if !seen.insert(index) {
+                        continue;
+                    }
+                    if let Ok(feature) = other.alternate_feature(table.offset_data()) {
                         blob[0] += 1;
                         blob.push(index);
                         let at = feature_words(out, &feature, reachable);
