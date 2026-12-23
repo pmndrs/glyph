@@ -269,7 +269,11 @@ impl Plan {
             used: 32,
         };
         for (table, system) in systems.iter().enumerate() {
+            // What comes next starts a round of its own.
             rounds.used = 32;
+            if table == 1 && !setup.positions {
+                break;
+            }
             for (op, slots) in &system.ops {
                 if slots.is_empty() {
                     rounds.script(*op);

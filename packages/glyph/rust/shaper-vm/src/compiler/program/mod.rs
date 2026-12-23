@@ -442,7 +442,11 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
     metrics(ir, &mut out);
-    extents(ir, &mut out)?;
+    let places_marks = systems
+        .setups
+        .iter()
+        .any(|setup| !setup.positions && systems.styles[setup.style].asks() & FALLS_BACK != 0);
+    extents(ir, places_marks, &mut out)?;
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -638,10 +642,10 @@ fn metrics(ir: Ir, out: &mut Out) {
     }
 }
 
-/// Glyph boxes, for a font that leaves placing marks to the shaper.
-fn extents(ir: Ir, out: &mut Out) -> Result<()> {
+/// Glyph boxes, for a font that leaves placing marks to the shaper in some script.
+fn extents(ir: Ir, places_marks: bool, out: &mut Out) -> Result<()> {
     let flags = ir.w(H_FLAGS);
-    if ir.section(S_GPOS) != 0 || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
+    if !places_marks || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
         out.num(0);
         return Ok(());
     }

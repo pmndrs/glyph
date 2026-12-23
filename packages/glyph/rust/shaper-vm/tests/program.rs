@@ -417,7 +417,13 @@ fn other_fonts() {
     let (mut cases, mut all_refused) = (0, Refused::new());
     for path in paths.split(':') {
         let name = path.rsplit('/').next().unwrap();
-        let data = fs::read(path).unwrap();
+        let mut data = fs::read(path).unwrap();
+        // Tables to leave out, so that scripts a font covers without listing them are tried too.
+        if let Ok(without) = env::var("GLYPH_VM_WITHOUT") {
+            let names = without.split(',').map(|t| t.as_bytes().try_into().unwrap());
+            let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
+            data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
+        }
         let font = FontRef::from_index(&data, 0).unwrap();
         let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
         let apple = if APPLE_TABLES.iter().any(has) {
