@@ -1,0 +1,632 @@
+// The page Bombadil tests. It holds a model of every text, edits a retained Glyph scene to follow it, and after each
+// frame compares that scene with a fresh one made from the model. Everything a run chose is in `log`.
+//
+// ?renderer=three|typegpu|pixi3d &backend=webgpu|webgl2 &seed=N &formats=slug,bitmap,msdf &carets=all (default: a sample) &pixels=N (compare every Nth
+// frame) &loop=shape|render (Three: whether the page calls glyph.shape() itself) &fault=<name from faults.ts> &known=<names from known-faults.ts>
+// &log=1 (send the log and the state to the server that serves the page)
+import { activityOf, observedErrors, resources, takeBackTrap, trapEngineAfter } from './instrument';
+
+import { glyph, GlyphInputError, TextOffsetError, type TextPosition } from '@pmndrs/glyph';
+
+import { ACTIONS, type World } from './actions';
+import { checkCarets as judgeCarets, comparePixels, compareLayouts, type LayoutDifference } from './checks';
+import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
+import { plantedFault } from './faults';
+import { loadStacks } from './fonts';
+import { avoid, type KnownFault } from './known-faults';
+import { boundaries, editSpans, random, textModel } from './model';
+import { patchedProperties, properties, type Stage, type StageRenderer, type StageText, type Stacks } from './stage';
+
+const query = new URLSearchParams(location.search);
+const rendererName = (query.get('renderer') ?? 'three') as RendererName;
+const backend = (query.get('backend') ?? 'webgpu') as Backend;
+const formats = (query.get('formats') ?? 'slug,bitmap').split(',') as Format[];
+const seed = Number(query.get('seed') ?? 1);
+const everyCaret = query.get('carets') === 'all';
+const pixelsEvery = Number(query.get('pixels') ?? 1);
+const fault = plantedFault(query.get('fault'));
+const known = new Set((query.get('known') ?? '').split(',').filter((name) => name !== '') as KnownFault[]);
+const sendsLog = query.get('log') === '1';
+
+const IDLE_EVERY = 4;
+const CARETS_PER_FRAME = 6;
+const MOST_UNITS = 4_000;
+const CALLBACK_FAILURE = 'thrown by a layout callback of the Bombadil page';
+
+interface LiveText {
+  model: TextModel;
+  readonly text: StageText;
+}
+interface Selection {
+  readonly id: number;
+  readonly anchor: number;
+  readonly focus: number;
+}
+/** Decides its operations when its turn comes, from the texts as they are then. */
+type Intent = () => readonly Op[];
+interface Pending {
+  readonly intent: Intent;
+  readonly done: () => void;
+}
+
+const choose = random(seed);
+const checking = random(seed ^ 0x5eed);
+const log: (readonly Op[])[] = [];
+const texts = new Map<number, LiveText>();
+const unexpected: string[] = [];
+const pending: Pending[] = [];
+let nextId = 1;
+let selection: Selection | undefined;
+let goalX: number | undefined;
+let scrollY = 0;
+let running = false;
+let stacks: Stacks;
+let renderer: StageRenderer;
+let live: Stage;
+let stages = 0;
+let failureProblem: string | null = null;
+let provoked = 0;
+let releasedFirst: Resources | null = null;
+
+const view = document.querySelector<HTMLCanvasElement>('#view')!;
+const keyboard = document.querySelector<HTMLTextAreaElement>('#keyboard')!;
+
+let state: PageState = {
+  ready: false,
+  fatal: null,
+  requested: 0,
+  finished: 0,
+  known: [...known],
+  ops: 0,
+  texts: 0,
+  layout: { compared: 0, structure: null, delta: 0, where: null },
+  pixels: { checks: 0, lit: 0, different: 0, channel: 0, where: null },
+  caret: { checked: 0, problem: null },
+  selection: null,
+  errors: { uncaught: [], gpu: [], unexpected: [] },
+  failures: { provoked: 0, problem: null },
+  idle: { checks: 0, wasmCalls: 0, uploads: 0, uploadBytes: 0 },
+  released: { checks: 0, first: null, latest: null },
+};
+const publishState = (next: Partial<PageState>): void => void (state = { ...state, ...next });
+
+const message = (error: unknown): string =>
+  error instanceof Error
+    ? `${error.name}: ${error.message}${error instanceof AggregateError ? ` [${error.errors.map(message).join('; ')}]` : ''}`
+    : String(error);
+
+// ---- applying operations ----
+
+const models = (): TextModel[] => Array.from(texts.values(), (entry) => entry.model);
+const createStage = (): Stage => renderer.createStage(`bombadil-${String((stages += 1))}`);
+const mount = (stage: Stage, model: TextModel): StageText => stage.add(properties(model, stacks), model.x, model.y);
+
+function removeText(id: number): void {
+  const entry = texts.get(id);
+  if (entry === undefined) return;
+  if (fault !== 'ghost-text') entry.text.dispose();
+  texts.delete(id);
+  if (selection?.id === id) selection = undefined;
+}
+
+/** The nearest caret stop at or after `offset`, as Glyph tells it. */
+function snapped(entry: LiveText, offset: number): number {
+  const inside = Math.max(0, Math.min(offset, entry.model.text.length));
+  try {
+    entry.text.object.caret({ offset: inside, affinity: 'downstream' });
+    return inside;
+  } catch (error) {
+    if (error instanceof TextOffsetError) return error.after ?? 0;
+    throw error;
+  }
+}
+
+function select(id: number, anchor: number, focus: number): void {
+  const entry = texts.get(id);
+  if (entry === undefined) return;
+  selection = { id, anchor: snapped(entry, anchor), focus: snapped(entry, focus) };
+  if (fault === 'caret-drift') selection = { ...selection, focus: selection.focus + 1 };
+}
+
+function replaceText(entry: LiveText, start: number, end: number, insert: string): void {
+  const { model } = entry;
+  const text = model.text.slice(0, start) + insert + model.text.slice(end);
+  const stale = fault === 'late-edit' && insert.length > 2;
+  entry.text.object.replace(start, end, stale ? insert.slice(0, -1) : insert);
+  entry.model = { ...model, text, spans: editSpans(model, start, end, insert) };
+  if (selection?.id !== model.id) return;
+  const caret = start + insert.length;
+  select(model.id, caret, caret);
+}
+
+/** Gives a text input Glyph must refuse, and says what is wrong when it does not. */
+function refuse(entry: LiveText, input: Extract<Op, { op: 'refuse' }>['input']): string | null {
+  const { object } = entry.text;
+  const { text } = entry.model;
+  const stops = new Set(boundaries(text));
+  const inside = Array.from({ length: text.length }, (_, offset) => offset).find((offset) => !stops.has(offset));
+  if (input === 'inside-grapheme' && inside === undefined) return null;
+  const offsets = input === 'inside-grapheme' || input === 'out-of-range';
+  provoked += 1;
+  try {
+    if (fault === 'silent-refusal') return `${input} was accepted`;
+    if (input === 'font-size') entry.text.update({ style: { ...entry.model.style, fontSize: -1 } });
+    else if (input === 'width') entry.text.update({ constraints: { width: { mode: 'exact', size: Number.NaN } } });
+    else if (input === 'max-lines') entry.text.update({ layout: { maxLines: 0 } });
+    else if (input === 'inside-grapheme') object.replace(inside!, inside!, 'x');
+    else object.replace(0, text.length + 1, 'x');
+  } catch (error) {
+    if (fault === 'half-applied') entry.text.update({ style: { ...entry.model.style, fontSize: 40 } });
+    if (offsets ? error instanceof TextOffsetError : error instanceof GlyphInputError) return null;
+    return `${input} threw ${message(error)}`;
+  }
+  return `${input} was accepted`;
+}
+
+interface FrameNotes {
+  /** Times a throwing layout callback ran during the frame; each must come out of the frame as one error. */
+  callbackRuns: number;
+  readonly detach: (() => void)[];
+  trap: number | undefined;
+  /** The scene was emptied or something failed: compare pixels whatever the rate. */
+  comparePixels: boolean;
+}
+
+function apply(op: Op, notes: FrameNotes): void {
+  if (op.op === 'add') {
+    nextId = Math.max(nextId, op.model.id + 1);
+    texts.set(op.model.id, { model: op.model, text: mount(live, op.model) });
+    return;
+  }
+  if (op.op === 'clear') {
+    for (const id of [...texts.keys()]) removeText(id);
+    notes.comparePixels = true;
+    return;
+  }
+  if (op.op === 'recreate') return recreate();
+  if (op.op === 'resize') return renderer.resize(op.width, op.height);
+  if (op.op === 'scroll') return void (scrollY = op.y);
+  if (op.op === 'trap') return void (notes.trap = op.after);
+  // A logged operation may name a text that a shortened log no longer adds.
+  const entry = texts.get(op.id);
+  if (entry === undefined) return;
+  switch (op.op) {
+    case 'remove':
+      return removeText(op.id);
+    case 'replace':
+      return replaceText(entry, op.start, op.end, op.insert);
+    case 'set': {
+      const { fontSize } = entry.model.style;
+      entry.model = { ...entry.model, ...op.patch };
+      const drawn =
+        fault === 'stale-style' ? { ...entry.model, style: { ...entry.model.style, fontSize } } : entry.model;
+      const update = patchedProperties(drawn, op.patch, stacks);
+      if (Object.keys(update).length !== 0) entry.text.update(update);
+      if ('x' in op.patch || 'y' in op.patch) entry.text.place(entry.model.x, entry.model.y);
+      if ('text' in op.patch && selection?.id === op.id) select(op.id, selection.anchor, selection.focus);
+      return;
+    }
+    case 'read':
+      entry.text.object.measure();
+      return;
+    case 'select':
+      return select(op.id, op.anchor, op.focus);
+    case 'refuse':
+      failureProblem ??= refuse(entry, op.input);
+      notes.comparePixels = true;
+      return;
+    case 'layout-throws':
+      return throwInLayout(entry, notes);
+  }
+}
+
+function throwInLayout(entry: LiveText, notes: FrameNotes): void {
+  const attach = entry.text.onLayout;
+  if (attach === undefined) return;
+  provoked += 1;
+  attach(() => {
+    notes.callbackRuns += 1;
+    throw new Error(CALLBACK_FAILURE);
+  });
+  notes.detach.push(() => attach(undefined));
+  notes.comparePixels = true;
+  // A callback is told about a new layout only, so give it one.
+  replaceText(entry, entry.model.text.length, entry.model.text.length, ' end');
+  if (fault === 'spreading-failure') for (const other of texts.values()) if (other !== entry) other.text.place(-999, 0);
+}
+
+let firstSize: readonly [number, number] = [0, 0];
+
+function recreate(): void {
+  if (fault !== 'kept-handle') live.dispose();
+  glyph.shape();
+  renderer.resize(...firstSize);
+  scrollY = 0;
+  const latest = resources();
+  releasedFirst ??= latest;
+  publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
+  live = createStage();
+  for (const entry of [...texts.values()])
+    texts.set(entry.model.id, { model: entry.model, text: mount(live, entry.model) });
+}
+
+// ---- one frame ----
+
+async function frame(batch: readonly Pending[]): Promise<void> {
+  const notes: FrameNotes = { callbackRuns: 0, detach: [], trap: undefined, comparePixels: false };
+  const applied: Op[] = [];
+  for (const { intent } of batch) {
+    let ops: readonly Op[] = [];
+    try {
+      ops = intent().map((op) => avoid(op, known));
+    } catch (error) {
+      unexpected.push(`deciding: ${message(error)}`);
+    }
+    for (const op of ops) {
+      applied.push(op);
+      try {
+        apply(op, notes);
+      } catch (error) {
+        unexpected.push(`${op.op}: ${message(error)}`);
+      }
+    }
+  }
+  log.push(applied);
+  send('log', applied);
+  plantErrors();
+
+  draw(notes);
+  const pixelTurn = notes.comparePixels || log.length % pixelsEvery === 0;
+  const drawn = pixelTurn ? await renderer.read() : undefined;
+  if (drawn !== undefined) show(drawn);
+
+  const fresh = createStage();
+  try {
+    const copies = models().map((model) => [model.id, mount(fresh, model)] as const);
+    const layout = compareAllLayouts(copies);
+    if (drawn !== undefined) {
+      const errors = fresh.draw(scrollY);
+      if (errors.length !== 0) unexpected.push(`fresh frame: ${errors.map(message).join('; ')}`);
+      const compared = comparePixels(drawn, await renderer.read(), renderer.width);
+      publishState({ pixels: { ...compared, checks: state.pixels.checks + 1 } });
+    }
+    publishState({ layout });
+  } finally {
+    fresh.dispose();
+  }
+  checkCarets();
+  if (log.length % IDLE_EVERY === 0) checkIdle();
+
+  const errors = observedErrors();
+  const entry = selection === undefined ? undefined : texts.get(selection.id);
+  publishState({
+    ops: state.ops + applied.length,
+    texts: texts.size,
+    selection:
+      selection === undefined || entry === undefined
+        ? null
+        : {
+            ...selection,
+            units: entry.model.text.length,
+            onBoundary: selectionOnBoundary(entry.model.text, selection),
+          },
+    errors: { uncaught: [...errors.uncaught], gpu: [...errors.gpu], unexpected: [...unexpected] },
+    failures: { provoked, problem: failureProblem },
+  });
+}
+
+function draw(notes: FrameNotes): void {
+  if (notes.trap !== undefined) trapEngineAfter(notes.trap);
+  const errors = live.draw(fault === 'shifted-frame' ? scrollY + 1 : scrollY);
+  const trapped = notes.trap !== undefined && takeBackTrap();
+  if (trapped) {
+    provoked += 1;
+    notes.comparePixels = true;
+    if (!errors.some((error) => /trapped/u.test(message(error)))) {
+      failureProblem ??= `a crash of the engine was reported as ${errors.map(message).join('; ') || 'nothing'}`;
+    }
+    // The frame after a crash draws every text again, without a setter.
+    const next = live.draw(scrollY);
+    if (next.length !== 0) failureProblem ??= `the frame after a crash threw ${next.map(message).join('; ')}`;
+    return;
+  }
+  const told = errors.map(message).join('; ').split(CALLBACK_FAILURE).length - 1;
+  if (notes.callbackRuns > 0 && (told !== notes.callbackRuns || errors.length !== 1)) {
+    failureProblem ??= `${String(notes.callbackRuns)} layout callbacks threw and the frame threw ${errors.map(message).join('; ') || 'nothing'}`;
+  }
+  if (notes.callbackRuns === 0 && errors.length !== 0) unexpected.push(`frame: ${errors.map(message).join('; ')}`);
+  for (const detach of notes.detach) detach();
+}
+
+function compareAllLayouts(copies: readonly (readonly [number, StageText])[]): PageState['layout'] {
+  let worst: LayoutDifference = { structure: null, delta: 0, where: null };
+  for (const [id, copy] of copies) {
+    const found = compareLayouts(texts.get(id)!.text.object.glyphs(), copy.object.glyphs());
+    const named = { ...found, where: found.where === null ? null : `text ${String(id)}: ${found.where}` };
+    if (found.structure !== null) {
+      worst = { ...named, structure: `text ${String(id)}: ${found.structure}` };
+      break;
+    }
+    if (found.delta > worst.delta) worst = named;
+  }
+  return { ...worst, compared: copies.length };
+}
+
+function checkCarets(): void {
+  const entries = [...texts.values()];
+  let { checked, problem } = state.caret;
+  for (let count = 0; count < CARETS_PER_FRAME && entries.length !== 0; count += 1) {
+    const { model, text } = everyCaret ? entries[count % entries.length]! : checking.pick(entries);
+    const { object } = text;
+    const asked =
+      fault === 'hit-drift'
+        ? Object.assign(Object.create(object) as typeof object, {
+            caret: (position: TextPosition) => object.caret(position),
+            hitTest: (point: { x: number; y: number }) =>
+              object.move(object.hitTest(point), 'forward', 'grapheme').position,
+            move: object.move.bind(object),
+            rangeRects: object.rangeRects.bind(object),
+          })
+        : object;
+    try {
+      const found = judgeCarets(asked, model.text, checking, {
+        every: everyCaret,
+        skipsInvisible: known.has('invisible-caret'),
+      });
+      if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
+    } catch (error) {
+      problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${message(error)}`;
+    }
+    checked += 1;
+  }
+  publishState({ caret: { checked, problem } });
+}
+
+function selectionOnBoundary(text: string, { anchor, focus }: Selection): boolean {
+  const stops = boundaries(text);
+  return stops.includes(anchor) && stops.includes(focus);
+}
+
+/** Draws once so nothing is owed, then counts what a second, unchanged frame does. */
+function checkIdle(): void {
+  const errors = live.draw(scrollY);
+  const spent = activityOf(() => {
+    const [first] = texts.values();
+    if (fault === 'busy-idle') first?.text.update({ style: { ...first.model.style, letterSpacing: Math.random() } });
+    errors.push(...live.draw(scrollY));
+  });
+  if (errors.length !== 0) unexpected.push(`idle frame: ${errors.map(message).join('; ')}`);
+  publishState({ idle: { ...spent, checks: state.idle.checks + 1 } });
+}
+
+function plantErrors(): void {
+  if (log.length !== 3) return;
+  if (fault === 'uncaught-error')
+    setTimeout(() => {
+      throw new Error('planted');
+    });
+  if (fault === 'rejected-promise') void Promise.reject(new Error('planted'));
+  if (fault === 'gpu-error') {
+    void navigator.gpu
+      .requestAdapter()
+      .then((adapter) => adapter!.requestDevice())
+      .then((device) => device.createBuffer({ size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.VERTEX }));
+  }
+}
+
+function show(pixels: Uint8Array): void {
+  const { width, height } = renderer;
+  if (view.width !== width || view.height !== height) Object.assign(view, { width, height });
+  const image = new ImageData(new Uint8ClampedArray(pixels), width, height);
+  view.getContext('2d')!.putImageData(image, 0, 0);
+}
+
+// ---- the queue ----
+
+function enqueue(intent: Intent): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  pending.push({ intent, done: resolve });
+  publishState({ requested: state.requested + 1 });
+  if (!running && state.ready) void run();
+  return promise;
+}
+
+/** Everything that arrives while a frame is checked goes into the next frame together, as in a busy application. */
+async function run(): Promise<void> {
+  running = true;
+  try {
+    while (pending.length !== 0) {
+      if (fault === 'stall' && log.length === 5) return;
+      const batch = pending.splice(0);
+      await frame(batch);
+      publishState({ finished: state.finished + batch.length });
+      send('state', state);
+      for (const { done } of batch) done();
+    }
+  } catch (error) {
+    publishState({ fatal: `${message(error)}\n${error instanceof Error ? (error.stack ?? '') : ''}` });
+  } finally {
+    running = false;
+  }
+}
+
+let sending: Promise<unknown> = Promise.resolve();
+function send(kind: 'log' | 'state', content: readonly Op[] | PageState): void {
+  if (!sendsLog) return;
+  const body = JSON.stringify(content);
+  sending = sending.then(() => fetch(`/__bombadil/${kind}`, { method: 'POST', body }));
+}
+
+// ---- real input ----
+
+type Unit = Parameters<StageText['object']['move']>[2];
+
+function navigate(direction: Parameters<StageText['object']['move']>[1], unit: Unit, extend: boolean): readonly Op[] {
+  const entry = selection === undefined ? undefined : texts.get(selection.id);
+  if (selection === undefined || entry === undefined) return [];
+  const vertical = direction === 'up' || direction === 'down';
+  const from = { offset: selection.focus, affinity: 'downstream' } as const;
+  const moved = entry.text.object.move(from, direction, unit, vertical ? goalX : undefined);
+  goalX = vertical ? moved.goalX : undefined;
+  const focus = moved.position.offset;
+  return [{ op: 'select', id: selection.id, anchor: extend ? selection.anchor : focus, focus }];
+}
+
+/** Replaces the selection, or the grapheme on one side of it when it is empty and `erase` names a side. */
+function type(insert: string, erase?: 'backward' | 'forward'): readonly Op[] {
+  const entry = selection === undefined ? undefined : texts.get(selection.id);
+  if (selection === undefined || entry === undefined || entry.model.text.length > MOST_UNITS) return [];
+  let [start, end] = [selection.anchor, selection.focus].sort((left, right) => left - right) as [number, number];
+  if (start === end && erase !== undefined) {
+    const to = entry.text.object.move({ offset: start, affinity: 'downstream' }, erase, 'grapheme').position.offset;
+    [start, end] = [Math.min(start, to), Math.max(start, to)];
+  }
+  return [{ op: 'replace', id: selection.id, start, end, insert }];
+}
+
+/** The text whose box is nearest a point of the canvas, and the caret there. */
+function hit(x: number, y: number, only?: number): readonly [number, number] | undefined {
+  let best: readonly [number, LiveText] | undefined;
+  for (const entry of texts.values()) {
+    if (only !== undefined && entry.model.id !== only) continue;
+    const { width, height } = entry.text.object.measure();
+    const outside = (at: number, size: number): number => Math.max(0, -at, at - size);
+    const distance = outside(x - entry.model.x, width) + outside(y + scrollY - entry.model.y, height);
+    if (best === undefined || distance < best[0]) best = [distance, entry];
+  }
+  if (best === undefined) return undefined;
+  const { model, text } = best[1];
+  return [model.id, text.object.hitTest({ x: x - model.x, y: y + scrollY - model.y }).offset];
+}
+
+function canvasSize(): readonly [number, number] {
+  const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, Math.floor(value)));
+  return [clamp(innerWidth, 320, 1024), clamp(innerHeight - 48, 240, 720)];
+}
+
+function listen(): void {
+  let dragging: number | undefined;
+  const point = (event: PointerEvent): readonly [number, number] => {
+    const box = view.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  };
+  view.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    keyboard.focus();
+    const [x, y] = point(event);
+    const { shiftKey } = event;
+    void enqueue(() => {
+      const found = hit(x, y);
+      if (found === undefined) return [];
+      const [id, focus] = found;
+      dragging = id;
+      goalX = undefined;
+      return [{ op: 'select', id, anchor: shiftKey && selection?.id === id ? selection.anchor : focus, focus }];
+    });
+  });
+  view.addEventListener('pointermove', (event) => {
+    if (event.buttons === 0) return;
+    const [x, y] = point(event);
+    void enqueue(() => {
+      const found = dragging === undefined ? undefined : hit(x, y, dragging);
+      if (found === undefined || selection === undefined) return [];
+      return [{ op: 'select', id: found[0], anchor: selection.anchor, focus: found[1] }];
+    });
+  });
+  view.addEventListener(
+    'wheel',
+    (event) => {
+      event.preventDefault();
+      const { deltaY } = event;
+      void enqueue(() => [{ op: 'scroll', y: Math.max(-100, Math.min(400, Math.round(scrollY + deltaY))) }]);
+    },
+    { passive: false },
+  );
+  window.addEventListener('resize', () => {
+    void enqueue(() => {
+      const [width, height] = canvasSize();
+      return width === renderer.width && height === renderer.height ? [] : [{ op: 'resize', width, height }];
+    });
+  });
+  keyboard.addEventListener('input', () => {
+    const { value } = keyboard;
+    keyboard.value = '';
+    if (value !== '') void enqueue(() => type(value));
+  });
+  const arrows = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as const;
+  keyboard.addEventListener('keydown', (event) => {
+    const { key, shiftKey, altKey } = event;
+    const erase = key === 'Backspace' ? 'backward' : key === 'Delete' ? 'forward' : undefined;
+    if (key in arrows) {
+      const direction = arrows[key as keyof typeof arrows];
+      const unit = direction === 'up' || direction === 'down' ? 'line' : altKey ? 'word' : 'grapheme';
+      void enqueue(() => navigate(direction, unit, shiftKey));
+    } else if (key === 'Home' || key === 'End') {
+      void enqueue(() => navigate(key === 'Home' ? 'backward' : 'forward', 'line', shiftKey));
+    } else if (erase !== undefined) void enqueue(() => type('', erase));
+    else if (key === 'Enter') void enqueue(() => type('\n'));
+    else return;
+    event.preventDefault();
+  });
+}
+
+// ---- start ----
+
+async function createRenderer(): Promise<StageRenderer> {
+  const canvas = document.querySelector<HTMLCanvasElement>('#gpu')!;
+  if (rendererName === 'three')
+    return (await import('./stage-three')).createThreeRenderer(canvas, backend, query.get('loop') !== 'render');
+  if (rendererName === 'pixi3d') return (await import('./stage-pixi3d')).createPixi3DRenderer(canvas, backend);
+  if (backend !== 'webgpu') throw new Error('TypeGPU text draws on WebGPU only');
+  return (await import('./stage-typegpu')).createTypeGpuRenderer();
+}
+
+const world: World = {
+  choose,
+  known,
+  formats,
+  get models() {
+    return models();
+  },
+  nextId: () => nextId++,
+};
+
+window.glyphBombadil = {
+  get state() {
+    return state;
+  },
+  log,
+  actions: Object.keys(ACTIONS),
+  act(name) {
+    const action = ACTIONS[name];
+    if (action === undefined) throw new Error(`unknown action ${name}`);
+    return enqueue(() => action(world));
+  },
+  async replay(frames) {
+    for (const ops of frames) await enqueue(() => ops);
+    return state;
+  },
+};
+
+async function boot(): Promise<void> {
+  await glyph.init();
+  [stacks, renderer] = await Promise.all([loadStacks(formats), createRenderer()]);
+  firstSize = canvasSize();
+  renderer.resize(...firstSize);
+  // One text of every format, drawn and released, so pipelines and fonts are not counted as growth later.
+  live = createStage();
+  for (const format of formats) mount(live, textModel(random(0), 0, [format]));
+  live.draw(0);
+  await renderer.read();
+  if (query.get('empty') !== '1') {
+    pending.push({ intent: () => [...ACTIONS['add']!(world), ...ACTIONS['add']!(world)], done: () => {} });
+    publishState({ requested: 1 });
+  }
+  live.dispose();
+  live = createStage();
+  listen();
+  publishState({ ready: true });
+  void run();
+}
+
+boot().catch((error: unknown) => publishState({ fatal: message(error) }));
