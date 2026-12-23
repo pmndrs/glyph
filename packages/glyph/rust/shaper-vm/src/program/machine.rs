@@ -1188,7 +1188,6 @@ impl<'a> Machine<'a> {
     }
 
     /// Adjusts the current glyph for the one after, and that one too when the operation can.
-    #[inline(always)]
     fn pair(&mut self, op: &Op, both: bool) -> bool {
         let program = self.program;
         let from = self.run.read;
