@@ -1,8 +1,8 @@
 /** Builds every arm of the engine benches, natively and as Wasm, and proves that they shape the same. See README.md. */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -44,18 +44,17 @@ const commit = execFileSync('git', ['rev-parse', '--verify', `${values.vm}^{comm
 const checkout = join(cache, 'vm', commit.slice(0, 12));
 const crate = join(checkout, 'harness');
 mkdirSync(crate, { recursive: true });
-if (!existsSync(join(crate, 'source'))) {
-  const partial = join(crate, 'source.partial');
-  rmSync(partial, { recursive: true, force: true });
-  mkdirSync(partial);
-  const archive = execFileSync(
-    'git',
-    ['archive', commit, 'packages/glyph/rust/shaper-vm', 'packages/glyph/scripts/support', 'vendor/harfrust'],
-    { cwd: root, maxBuffer: 1 << 30 },
-  );
-  run('tar', ['-x', '-C', partial], { input: archive, stdio: ['pipe', 'inherit', 'inherit'] });
-  renameSync(partial, join(crate, 'source'));
-}
+// Unpacked anew each time, with the time of now (`-m`): the revisions share their target folders, and Cargo takes sources
+// older than the last build of another revision for built.
+const unpacked = join(crate, 'source');
+rmSync(unpacked, { recursive: true, force: true });
+mkdirSync(unpacked);
+const archive = execFileSync(
+  'git',
+  ['archive', commit, 'packages/glyph/rust/shaper-vm', 'packages/glyph/scripts/support', 'vendor/harfrust'],
+  { cwd: root, maxBuffer: 1 << 30 },
+);
+run('tar', ['-x', '-m', '-C', unpacked], { input: archive, stdio: ['pipe', 'inherit', 'inherit'] });
 for (const file of ['Cargo.toml', 'Cargo.lock']) copyFileSync(join(harness, file), join(crate, file));
 cpSync(join(harness, 'src'), join(crate, 'src'), { recursive: true });
 
@@ -156,7 +155,7 @@ function buildFlat(tree: string): { revision: string; session: string; wasm: str
   const revision = execFileSync('git', ['describe', '--always', '--dirty', '--exclude', '*'], { cwd: tree })
     .toString()
     .trim();
-  const target = join(cache, 'target/flat');
+  const target = join(cache, 'target/flat', basename(tree));
   const wasm = join(cache, `flat-${revision}.wasm`);
   const cargoArguments = shaperCargoArguments(true);
   cargoArguments[cargoArguments.indexOf('simd128')] = 'simd128,flat';
