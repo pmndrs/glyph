@@ -91,8 +91,8 @@ function sample(bytes: Uint8Array): number {
   return bytes.byteLength + bytes[0]! + bytes[Math.floor(bytes.byteLength / 2)]! + bytes[bytes.byteLength - 1]!;
 }
 
-function benchmarkFrame(name: string, frame: PlannerFrame, backing: 'wasm' | 'owned' = 'wasm'): void {
-  bench(name, function* () {
+function benchmarkFrame(name: string, batch: boolean, frame: PlannerFrame, backing: 'wasm' | 'owned' = 'wasm'): void {
+  bench(name, { batch }, function* () {
     const expected = frameWire.compilePlannerFrameUpdate(frame);
     const arenaOffset = 64;
     const buffer =
@@ -122,9 +122,9 @@ function benchmarkFrame(name: string, frame: PlannerFrame, backing: 'wasm' | 'ow
 }
 
 group('direct request-arena encoding @engine @layout', () => {
-  benchmarkFrame('write one paragraph and text mutation @single-semantic', singleSemanticFrame);
-  benchmarkFrame('write 1000 paragraph-order mutations @order', orderFrame);
-  benchmarkFrame('write 1000 paragraph and text mutations @bulk-semantic', semanticFrame);
+  benchmarkFrame('write one paragraph and text mutation @single-semantic', true, singleSemanticFrame);
+  benchmarkFrame('write 1000 paragraph-order mutations @order', true, orderFrame);
+  benchmarkFrame('write 1000 paragraph and text mutations @bulk-semantic', false, semanticFrame);
   const insert = 'ab漢🙂'.repeat(4_400);
   const longTextFrame: PlannerFrame = {
     ...singleSemanticFrame,
@@ -134,6 +134,6 @@ group('direct request-arena encoding @engine @layout', () => {
   const encoded = frameWire.compilePlannerFrameUpdate(longTextFrame);
   const payload = Buffer.from(insert, 'utf16le');
   deepStrictEqual(encoded.subarray(encoded.byteLength - payload.byteLength), new Uint8Array(payload));
-  benchmarkFrame('write 22k UTF16 text into Wasm request arena @reflow @long-payload', longTextFrame);
-  benchmarkFrame('write 22k UTF16 text into owned array control @reflow @long-payload', longTextFrame, 'owned');
+  benchmarkFrame('write 22k UTF16 text into Wasm request arena @reflow @long-payload', false, longTextFrame);
+  benchmarkFrame('write 22k UTF16 text into owned array control @reflow @long-payload', false, longTextFrame, 'owned');
 });

@@ -118,70 +118,78 @@ function registerAssignments(
       kind === 'unchanged' && options.fontFace === undefined && options.material === undefined
         ? ' @unchanged-span-preparation'
         : '';
-    bench(`${namePrefix}${kind} setter preparation in one large paragraph with 8192 paint spans @preparation @encoding${kind === 'broad' && options.broadPreparationTag !== undefined ? ` ${options.broadPreparationTag}` : ''}${materialTag}${unchangedPreparationTag}`, function* () {
-      const created = createParagraph(original, 600, options.fontFace);
-      const desired = [formatted(original, options.material), formatted(alternate, options.material)];
-      const expected = options.material === undefined ? undefined : coldAssignmentStates(desired, options.fontFace);
-      let selected = 0;
-      const glyphCount = yield () => {
-        selected = 1 - selected;
-        created.paragraph.set({ text: desired[selected]! });
-        return created.paragraph.measure().glyphCount;
-      };
-      assert(glyphCount > 0, 'setter-owned preparation must be immediately measurable');
-      assert.equal(created.paragraph.text, desired[selected]!.text);
-      if (expected !== undefined) {
-        assert.equal(glyphCount, expected[selected]!.measuredGlyphs);
-        created.scene.updateMatrixWorld(true);
-        endFrame(created.scene);
-        deepStrictEqual(
-          visiblePaintState(created.paragraph, created.scene),
-          expected[selected],
-          'shared-material measured assignment must match a fresh paragraph',
-        );
-      }
-      disposeParagraph(created);
-    });
+    bench(
+      `${namePrefix}${kind} setter preparation in one large paragraph with 8192 paint spans @preparation @encoding${kind === 'broad' && options.broadPreparationTag !== undefined ? ` ${options.broadPreparationTag}` : ''}${materialTag}${unchangedPreparationTag}`,
+      { batch: false },
+      function* () {
+        const created = createParagraph(original, 600, options.fontFace);
+        const desired = [formatted(original, options.material), formatted(alternate, options.material)];
+        const expected = options.material === undefined ? undefined : coldAssignmentStates(desired, options.fontFace);
+        let selected = 0;
+        const glyphCount = yield () => {
+          selected = 1 - selected;
+          created.paragraph.set({ text: desired[selected]! });
+          return created.paragraph.measure().glyphCount;
+        };
+        assert(glyphCount > 0, 'setter-owned preparation must be immediately measurable');
+        assert.equal(created.paragraph.text, desired[selected]!.text);
+        if (expected !== undefined) {
+          assert.equal(glyphCount, expected[selected]!.measuredGlyphs);
+          created.scene.updateMatrixWorld(true);
+          endFrame(created.scene);
+          deepStrictEqual(
+            visiblePaintState(created.paragraph, created.scene),
+            expected[selected],
+            'shared-material measured assignment must match a fresh paragraph',
+          );
+        }
+        disposeParagraph(created);
+      },
+    );
 
-    bench(`${namePrefix}${kind} end-to-end setter and publication with 8192 paint spans @preparation @encoding @publication${materialTag}`, function* () {
-      const created = createParagraph(original, 600, options.fontFace);
-      const scene = attachToScene(created.textGroup);
-      const desired = [formatted(original, options.material), formatted(alternate, options.material)];
-      const expectedPaint =
-        options.material === undefined ? undefined : coldAssignmentStates(desired, options.fontFace);
-      let selected = 0;
-      const publish = () => {
-        selected = 1 - selected;
-        created.paragraph.set({ text: desired[selected]! });
-        scene.updateMatrixWorld(true);
-        endFrame(scene);
-        return created.paragraph.commitState().status;
-      };
-      publish();
-      const expected =
-        expectedPaint?.map((state) => state.geometry) ??
-        desired.map((text) => {
-          created.paragraph.set({ text });
+    bench(
+      `${namePrefix}${kind} end-to-end setter and publication with 8192 paint spans @preparation @encoding @publication${materialTag}`,
+      { batch: false },
+      function* () {
+        const created = createParagraph(original, 600, options.fontFace);
+        const scene = attachToScene(created.textGroup);
+        const desired = [formatted(original, options.material), formatted(alternate, options.material)];
+        const expectedPaint =
+          options.material === undefined ? undefined : coldAssignmentStates(desired, options.fontFace);
+        let selected = 0;
+        const publish = () => {
+          selected = 1 - selected;
+          created.paragraph.set({ text: desired[selected]! });
           scene.updateMatrixWorld(true);
           endFrame(scene);
-          return renderedChecksum(created.paragraph);
-        });
-      const initialDraws = inspectDraws(scene);
-      const status = yield publish;
-      assert.equal(status, 'committed');
-      assert.equal(created.paragraph.text, desired[selected]!.text);
-      assert.equal(renderedChecksum(created.paragraph), expected[selected]);
-      assert.equal(inspectDraws(scene).glyphs, initialDraws.glyphs);
-      if (expectedPaint !== undefined) {
-        deepStrictEqual(
-          visiblePaintState(created.paragraph, scene),
-          expectedPaint[selected],
-          'shared-material published assignment must match a fresh paragraph',
-        );
-      }
-      if (kind === 'scattered') assert.equal(expected[0] === expected[1], false);
-      disposeParagraph(created);
-    });
+          return created.paragraph.commitState().status;
+        };
+        publish();
+        const expected =
+          expectedPaint?.map((state) => state.geometry) ??
+          desired.map((text) => {
+            created.paragraph.set({ text });
+            scene.updateMatrixWorld(true);
+            endFrame(scene);
+            return renderedChecksum(created.paragraph);
+          });
+        const initialDraws = inspectDraws(scene);
+        const status = yield publish;
+        assert.equal(status, 'committed');
+        assert.equal(created.paragraph.text, desired[selected]!.text);
+        assert.equal(renderedChecksum(created.paragraph), expected[selected]);
+        assert.equal(inspectDraws(scene).glyphs, initialDraws.glyphs);
+        if (expectedPaint !== undefined) {
+          deepStrictEqual(
+            visiblePaintState(created.paragraph, scene),
+            expectedPaint[selected],
+            'shared-material published assignment must match a fresh paragraph',
+          );
+        }
+        if (kind === 'scattered') assert.equal(expected[0] === expected[1], false);
+        disposeParagraph(created);
+      },
+    );
   }
 }
 
@@ -213,34 +221,38 @@ group('paint-only style partition assignments @style', () => {
 
   for (const publish of [false, true]) {
     const boundary = publish ? 'publication' : 'preparation only';
-    bench(`split move and merge paint boundaries ${boundary} @preparation @style${publish ? ' @publication' : ''}`, function* () {
-      const created = createParagraph(original);
-      let selected = paintPartitions.length - 1;
-      const update = () => {
-        selected = (selected + 1) % paintPartitions.length;
-        created.paragraph.set({ text: paintPartitions[selected]! });
-        if (publish) {
+    bench(
+      `split move and merge paint boundaries ${boundary} @preparation @style${publish ? ' @publication' : ''}`,
+      { batch: false },
+      function* () {
+        const created = createParagraph(original);
+        let selected = paintPartitions.length - 1;
+        const update = () => {
+          selected = (selected + 1) % paintPartitions.length;
+          created.paragraph.set({ text: paintPartitions[selected]! });
+          if (publish) {
+            created.scene.updateMatrixWorld(true);
+            endFrame(created.scene);
+          }
+          return created.paragraph.measure().glyphCount;
+        };
+        const glyphCount = yield update;
+        assert.equal(glyphCount, expected[0]!.measuredGlyphs);
+        if (publish) assert.equal(created.paragraph.commitState().status, 'committed');
+
+        for (let index = 0; index < paintPartitions.length; index += 1) {
+          created.paragraph.set({ text: paintPartitions[index]! });
+          assert.equal(created.paragraph.measure().glyphCount, expected[index]!.measuredGlyphs);
           created.scene.updateMatrixWorld(true);
           endFrame(created.scene);
+          deepStrictEqual(
+            visiblePaintState(created.paragraph, created.scene),
+            expected[index],
+            `paint partition ${String(index)} must match independently initialized glyph geometry and paint`,
+          );
         }
-        return created.paragraph.measure().glyphCount;
-      };
-      const glyphCount = yield update;
-      assert.equal(glyphCount, expected[0]!.measuredGlyphs);
-      if (publish) assert.equal(created.paragraph.commitState().status, 'committed');
-
-      for (let index = 0; index < paintPartitions.length; index += 1) {
-        created.paragraph.set({ text: paintPartitions[index]! });
-        assert.equal(created.paragraph.measure().glyphCount, expected[index]!.measuredGlyphs);
-        created.scene.updateMatrixWorld(true);
-        endFrame(created.scene);
-        deepStrictEqual(
-          visiblePaintState(created.paragraph, created.scene),
-          expected[index],
-          `paint partition ${String(index)} must match independently initialized glyph geometry and paint`,
-        );
-      }
-      disposeParagraph(created);
-    });
+        disposeParagraph(created);
+      },
+    );
   }
 });

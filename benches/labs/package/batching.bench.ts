@@ -19,7 +19,7 @@ import {
 } from './prepare-spans.ts';
 
 group('batched text operations @batch @publication', () => {
-  bench('edit and measure one of 100 retained labels @layout @measure', function* () {
+  bench('edit and measure one of 100 retained labels @layout @measure', { batch: false }, function* () {
     const created = createLabels();
     const target = created.labels[0]!;
     let alternate = false;
@@ -37,6 +37,7 @@ group('batched text operations @batch @publication', () => {
       const frontier = count === 512 && span === 'frame' ? ' @frontier' : '';
       spanBench(
         splitRowName(`rewrite ${String(count)} labels in one group`, span, `@batch @publication${frontier}`),
+        { batch: false },
         function* () {
           const cold = (['alpha', 'bravo'] as const).map((prefix) =>
             coldLabelLayouts(

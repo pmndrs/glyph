@@ -136,9 +136,9 @@ type SpanGenerator = () => Generator<SpanStep, void, unknown>;
 /** Every three-span row registered by the imported bench files, for the deterministic generator check. */
 export const spanRows: { readonly name: string; readonly run: SpanGenerator }[] = [];
 
-export function spanBench(name: string, run: SpanGenerator): void {
+export function spanBench(name: string, options: { readonly batch: boolean }, run: SpanGenerator): void {
   spanRows.push({ name, run });
-  bench(name, function* () {
+  bench(name, options, function* () {
     return yield* run();
   });
 }

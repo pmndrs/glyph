@@ -31,7 +31,7 @@ function createTypeGpuLabels(count: number) {
 }
 
 group('TypeGPU adapter CPU publication @publication', () => {
-  bench('move 1000 retained TypeGPU labels @position', function* () {
+  bench('move 1000 retained TypeGPU labels @position', { batch: false }, function* () {
     const count = 1_000;
     const created = createTypeGpuLabels(count);
     let y = 0;

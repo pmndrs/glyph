@@ -35,32 +35,36 @@ function editSizedTextPublication(
   const tag = kind === 'same-length' ? '@same-length' : '@length-change';
   const boundary = engineOnly ? 'engine' : 'scene';
   const frontier = count === 1000 && position === 'first' && kind === 'same-length' && !engineOnly ? ' @frontier' : '';
-  bench(`${String(count)} labels ${position} ${kind} ${boundary} publication ${tag}${frontier}`, function* () {
-    const created = createLabels(count);
-    const target = created.labels[targetIndex]!;
-    let alternate = false;
-    const publish = () => {
-      alternate = !alternate;
-      target.text = texts[alternate ? 0 : 1];
-      if (engineOnly) glyph.shape();
-      else {
-        created.scene.updateMatrixWorld(true);
-        endFrame(created.scene);
-      }
-      return created.textGroup.textCount;
-    };
+  bench(
+    `${String(count)} labels ${position} ${kind} ${boundary} publication ${tag}${frontier}`,
+    { batch: false },
+    function* () {
+      const created = createLabels(count);
+      const target = created.labels[targetIndex]!;
+      let alternate = false;
+      const publish = () => {
+        alternate = !alternate;
+        target.text = texts[alternate ? 0 : 1];
+        if (engineOnly) glyph.shape();
+        else {
+          created.scene.updateMatrixWorld(true);
+          endFrame(created.scene);
+        }
+        return created.textGroup.textCount;
+      };
 
-    publish();
-    const first = committedGlyphSnapshot(target);
-    publish();
-    const second = committedGlyphSnapshot(target);
-    assert(first !== second, 'the two target texts must produce distinguishable renderer glyph output');
+      publish();
+      const first = committedGlyphSnapshot(target);
+      publish();
+      const second = committedGlyphSnapshot(target);
+      assert(first !== second, 'the two target texts must produce distinguishable renderer glyph output');
 
-    const textCount = yield publish;
-    assert.equal(textCount, count);
-    assert.equal(committedGlyphSnapshot(target), alternate ? first : second);
-    disposeLabels(created);
-  });
+      const textCount = yield publish;
+      assert.equal(textCount, count);
+      assert.equal(committedGlyphSnapshot(target), alternate ? first : second);
+      disposeLabels(created);
+    },
+  );
 }
 
 const labelColors = ['#f97316', '#38bdf8'] as const;
@@ -87,6 +91,7 @@ function editSizedColorPublication(
   const boundary = span === 'frame' ? ` ${engineOnly ? 'engine' : 'scene'} publication` : '';
   spanBench(
     splitRowName(`${String(count)} labels ${position} color-only${boundary}`, span, '@color-only @style'),
+    { batch: false },
     function* () {
       const created = createLabels(count);
       const target = created.labels[targetIndex]!;
@@ -125,7 +130,7 @@ function editSizedColorPublication(
 
 group('edit-sized root publication @publication @edit-sized @edit', () => {
   for (const count of [10, 100, 1_000]) {
-    bench(`${String(count)} labels no-op scene traversal`, function* () {
+    bench(`${String(count)} labels no-op scene traversal`, { batch: false }, function* () {
       const created = createLabels(count);
       const textCount = yield () => {
         created.scene.updateMatrixWorld(true);
@@ -153,48 +158,52 @@ group('edit-sized root publication @publication @edit-sized @edit', () => {
   for (const count of [100, 1_000]) {
     for (const publishRenderer of [false, true]) {
       const boundary = publishRenderer ? 'with publication' : 'without publication';
-      bench(`${String(count)} labels 100 edits immediate measurements ${boundary} @interleaved-read`, function* () {
-        const texts = ['ticker 000', 'quote! 000'] as const;
-        const expected = texts.map((text) => {
-          const cold = createLabels(1);
-          cold.labels[0]!.text = text;
-          if (publishRenderer) glyph.shape();
-          const measurement = cold.labels[0]!.measure();
-          disposeLabels(cold);
-          return measurement;
-        });
-        assert(
-          JSON.stringify(expected[0]) !== JSON.stringify(expected[1]),
-          'the edited values must produce distinct measurements',
-        );
-        const created = createLabels(count);
-        const stride = count / 100;
-        const edited = created.labels.filter((_, index) => index % stride === 0);
-        const untouched = created.labels.filter((_, index) => index % stride !== 0);
-        const untouchedMeasurements = untouched.map((label) => JSON.stringify(label.measure()));
-        let alternate = false;
-        const updateAndRead = () => {
-          alternate = !alternate;
-          let glyphCount = 0;
-          for (const label of edited) {
-            label.text = texts[alternate ? 0 : 1];
+      bench(
+        `${String(count)} labels 100 edits immediate measurements ${boundary} @interleaved-read`,
+        { batch: false },
+        function* () {
+          const texts = ['ticker 000', 'quote! 000'] as const;
+          const expected = texts.map((text) => {
+            const cold = createLabels(1);
+            cold.labels[0]!.text = text;
             if (publishRenderer) glyph.shape();
-            glyphCount += label.measure().glyphCount;
+            const measurement = cold.labels[0]!.measure();
+            disposeLabels(cold);
+            return measurement;
+          });
+          assert(
+            JSON.stringify(expected[0]) !== JSON.stringify(expected[1]),
+            'the edited values must produce distinct measurements',
+          );
+          const created = createLabels(count);
+          const stride = count / 100;
+          const edited = created.labels.filter((_, index) => index % stride === 0);
+          const untouched = created.labels.filter((_, index) => index % stride !== 0);
+          const untouchedMeasurements = untouched.map((label) => JSON.stringify(label.measure()));
+          let alternate = false;
+          const updateAndRead = () => {
+            alternate = !alternate;
+            let glyphCount = 0;
+            for (const label of edited) {
+              label.text = texts[alternate ? 0 : 1];
+              if (publishRenderer) glyph.shape();
+              glyphCount += label.measure().glyphCount;
+            }
+            return glyphCount;
+          };
+          const glyphCount = yield updateAndRead;
+          assert(glyphCount > 0, 'immediate measurements must contain glyphs');
+          assert.equal(edited.length, 100);
+          for (const label of edited) {
+            deepStrictEqual(label.measure(), expected[alternate ? 0 : 1]);
           }
-          return glyphCount;
-        };
-        const glyphCount = yield updateAndRead;
-        assert(glyphCount > 0, 'immediate measurements must contain glyphs');
-        assert.equal(edited.length, 100);
-        for (const label of edited) {
-          deepStrictEqual(label.measure(), expected[alternate ? 0 : 1]);
-        }
-        deepStrictEqual(
-          untouched.map((label) => JSON.stringify(label.measure())),
-          untouchedMeasurements,
-        );
-        disposeLabels(created);
-      });
+          deepStrictEqual(
+            untouched.map((label) => JSON.stringify(label.measure())),
+            untouchedMeasurements,
+          );
+          disposeLabels(created);
+        },
+      );
     }
     for (const interleaved of [false, true]) {
       const mode = interleaved ? 'interleaved edit-read' : 'batched edit-read';
@@ -203,6 +212,7 @@ group('edit-sized root publication @publication @edit-sized @edit', () => {
       for (const span of interleaved ? prepareSpans : (['frame'] as const)) {
         spanBench(
           splitRowName(`${String(count)} labels${edits} ${mode} publication`, span, '@interleaved-read'),
+          { batch: false },
           function* () {
             const textAt = (ticker: boolean, index: number) =>
               `${ticker ? 'ticker' : 'quote!'} ${String(index).padStart(3, '0')}`;

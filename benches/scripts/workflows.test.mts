@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { Project, SyntaxKind } from 'ts-morph';
 import { version as reactVersion } from 'react';
 
 import { forwardedWorkflowArguments, workflowCommandArguments } from './workflow-arguments.mts';
@@ -516,4 +517,20 @@ test('appends to the Actions job summary only when it is configured', async () =
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+// Labs otherwise picks batched or unbatched timing per run, and a slowdown that flips the choice would leave the two
+// arms uncomparable, so the release gate could not fail on it.
+test('pins the batching mode of every bench case', () => {
+  const project = new Project({ useInMemoryFileSystem: false, skipAddingFilesFromTsConfig: true });
+  const files = project.addSourceFilesAtPaths(fileURLToPath(new URL('../labs/**/*.ts', import.meta.url)));
+  const unpinned = files.flatMap((file) =>
+    file
+      .getDescendantsOfKind(SyntaxKind.CallExpression)
+      .filter((call) => ['bench', 'spanBench'].includes(call.getExpression().getText()))
+      .filter((call) => !/^(options$|\{\s*batch\b)/u.test(call.getArguments()[1]?.getText() ?? ''))
+      .map((call) => `${file.getBaseName()}:${call.getStartLineNumber()}`),
+  );
+  assert.ok(files.length > 0);
+  assert.deepEqual(unpinned, []);
 });
