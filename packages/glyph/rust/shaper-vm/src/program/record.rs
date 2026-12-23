@@ -187,7 +187,7 @@ impl Run {
         self.has_gone = false;
         let length = text.units[0].len() + text.units[1].len();
         self.work = length.saturating_mul(4096).max(65536);
-        self.most = length.saturating_mul(64).clamp(3 << 15, 1 << 20);
+        self.most = length.saturating_mul(256).clamp(3 << 15, 1 << 20);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 

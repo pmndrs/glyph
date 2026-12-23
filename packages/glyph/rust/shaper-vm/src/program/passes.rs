@@ -225,7 +225,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
                     continue;
                 }
                 let glyph = run.glyphs[at].id & 0xFFFF;
-                if let Some(new) = automaton::find(&program.code[op.at..], glyph) {
+                if let Some(new) = machine::single(&program.words[op.at..], glyph) {
                     run.put(program, at, new);
                 }
             }
@@ -253,7 +253,7 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
     for pass in &program.placing {
         // Beside lookups only pairs along the line count.
         let op = &program.ops[pass.op];
-        let is_simple = op.kind == KERN && program.code[op.at] & CROSSES == 0;
+        let is_simple = op.kind == KERN && op.at as u32 & CROSSES == 0;
         if pass.along[!horizontal as usize]
             && (is_simple || !plan.adds_kerning)
             && run.seen.wants(program, &run.glyphs, pass)

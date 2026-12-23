@@ -1189,8 +1189,8 @@ fn text_of_too_many_glyphs_is_refused() {
     let font = FontRef::new(&data).unwrap();
     let a = font.cmap().unwrap().map_codepoint('a').unwrap().to_u32() as u16;
     let half = |t: [u8; 2]| u16::from_be_bytes(t);
-    let long = Request::new(&"a".repeat(1000), 0, b"Latn");
-    // Every lookup makes 60 glyphs of each.
+    let long = Request::new(&"a".repeat(1200), 0, b"Latn");
+    // Every lookup makes 132 glyphs of each, as Noto Sans Duployan does of U+1BC18.
     for (count, expected) in [(1, Ok(())), (3, Err(program::Error::TooLong))] {
         #[rustfmt::skip]
         let mut gsub = vec![
@@ -1200,7 +1200,7 @@ fn text_of_too_many_glyphs_is_refused() {
         ];
         gsub.extend(0..count);
         gsub.push(count);
-        let lookup = [&[2, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 60][..], &[a; 60]].concat();
+        let lookup = [&[2, 0, 1, 8, 1, 8, 1, 14, 1, 1, a, 132][..], &[a; 132]].concat();
         gsub.extend((0..count).map(|i| 2 + count * 2 + i * lookup.len() as u16 * 2));
         (0..count).for_each(|_| gsub.extend(&lookup));
         let changed = with_tables(&font, &[(*b"GSUB", &big_endian(&gsub))]);
@@ -1210,7 +1210,7 @@ fn text_of_too_many_glyphs_is_refused() {
         let done = program::shape(&compiled, &plan, &program_text(&long, &[], 0), &mut run);
         assert_eq!(done, expected, "{count} lookups");
         assert!(
-            run.glyphs().len() <= 98_304 * 17 / 16,
+            run.glyphs().len() <= 1200 * 256 * 17 / 16,
             "{}",
             run.glyphs().len()
         );

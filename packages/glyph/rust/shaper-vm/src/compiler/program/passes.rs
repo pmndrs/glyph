@@ -145,7 +145,7 @@ impl Passes {
             match &pass.rewrite {
                 Rewrite::Each(map) => {
                     ops.all([SINGLE as u32, marks]);
-                    self.map(map, ops);
+                    ops.runs(self.within(map));
                 }
                 Rewrite::Machine(machine) => {
                     let says = MARKS_ALL | bits(&[(machine.can_idle, IDLES)]);
@@ -198,9 +198,13 @@ impl Passes {
     }
 
     /// Glyphs of a map that can be in a run, and their values.
-    fn map(&self, map: &Map, out: &mut Out) {
+    fn within<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = (&'a u16, &'a u16)> + Clone {
         let is = |glyph: u16| glyph < self.glyphs || glyph == DELETED;
-        let of = map.iter().filter(|(glyph, _)| is(**glyph));
+        map.iter().filter(move |(glyph, _)| is(**glyph))
+    }
+
+    fn map(&self, map: &Map, out: &mut Out) {
+        let of = self.within(map);
         out.num(of.clone().count() as u32);
         out.ascending(of.clone().map(|(glyph, _)| *glyph as u32));
         out.deltas(of.map(|(_, value)| *value as i32));

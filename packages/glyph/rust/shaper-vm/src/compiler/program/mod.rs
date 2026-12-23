@@ -83,6 +83,28 @@ impl Out {
             values.for_each(|v| self.0.extend(v.to_bits().to_le_bytes()));
         }
     }
+    /// What glyphs become, as runs in which both go up by one: firsts, lengths, and what the firsts
+    /// become. Deleted glyphs are runs of their own.
+    pub fn runs<'a>(&mut self, map: impl IntoIterator<Item = (&'a u16, &'a u16)>) {
+        let mut runs: Vec<[u32; 3]> = Vec::new();
+        for (from, to) in map {
+            let [from, to] = [*from, *to].map(u32::from);
+            match runs.last_mut() {
+                Some([first, n, start])
+                    if *first + *n == from
+                        && *start + *n == to
+                        && from.max(to) != crate::program::wire::GONE =>
+                {
+                    *n += 1
+                }
+                _ => runs.push([from, 1, to]),
+            }
+        }
+        self.num(runs.len() as u32);
+        self.ascending(runs.iter().map(|run| run[0]));
+        self.all(runs.iter().map(|run| run[1]));
+        self.deltas(runs.iter().map(|run| run[2] as i32));
+    }
     /// Any values as signed differences.
     pub fn deltas(&mut self, values: impl IntoIterator<Item = i32>) {
         let mut last = 0;
@@ -224,12 +246,8 @@ fn number_first(
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Group(Vec<Set>);
 
-/// Positions an operation has to visit: those of a `start` glyph before a `next` one, before one
-/// that may be passed over, or last. `None` accepts any next glyph.
-struct Trigger {
-    start: Group,
-    next: Option<Group>,
-}
+/// Classes worth telling apart only to visit fewer glyphs. Tables of classes grow with them.
+const FINE_CLASSES: usize = 4096;
 
 pub struct Lowering {
     /// One, or three where glyphs are what their characters make them.
@@ -435,7 +453,9 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     let mut kerning = kern::Kerning::new(glyphs);
     let mut points = Points::default();
     let mut ops = Out::default();
-    let mut triggers: Vec<Vec<Trigger>> = Vec::new();
+    // Where operations start: as `TRIGGERS` says, or for those that say it themselves the glyphs.
+    let mut triggers: Vec<Vec<Vec<u32>>> = Vec::new();
+    let mut visited: Vec<Group> = Vec::new();
     let kerns = ir.kerns();
     // Those that change glyphs, all that rules and features run, and all there are.
     ops.num(order.iter().filter(|op| op.0 == 0).count() as u32);
@@ -463,9 +483,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         match &lookup.work {
             Work::Single(map) => {
                 wanted = any(Set::of(map.keys().copied()));
-                ops.num(map.len() as u32);
-                ops.ascending(map.keys().map(|g| *g as u32));
-                ops.deltas(map.values().map(|g| *g as i32));
+                ops.runs(map);
             }
             Work::Alternate(map) | Work::Multiple(map) => {
                 wanted = any(Set::of(map.keys().copied()));
@@ -528,13 +546,26 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
             // A glyph the lookup passes over leaves the next one unknown.
             let next =
                 next.map(|next| Group(skip.0.iter().map(|s| Set::union([&next, s])).collect()));
-            Trigger {
-                start: Group(skip.0.iter().map(|s| start.minus(s)).collect()),
-                next,
-            }
+            let start = Group(skip.0.iter().map(|s| start.minus(s)).collect());
+            (start, next)
         });
-        let starts = |t: &Trigger| t.start.0.iter().any(|set| !set.is_empty());
-        triggers.push(wanted.filter(starts).collect());
+        let wanted: Vec<_> = wanted
+            .filter(|(start, _)| start.0.iter().any(|set| !set.is_empty()))
+            .collect();
+        let has_keys = matches!(
+            lookup.work,
+            Work::Single(_) | Work::Alternate(_) | Work::Multiple(_) | Work::Position(_)
+        );
+        if has_keys {
+            visited.extend(wanted.into_iter().map(|wanted| wanted.0));
+            triggers.push(Vec::new());
+        } else {
+            let rows = wanted.into_iter().map(|(start, next)| {
+                let next = next.map_or(0, |next| low.sets.add(next) as u32 + 1);
+                vec![low.sets.add(start) as u32, next, 0]
+            });
+            triggers.push(rows.collect());
+        }
     }
     // Passes and subtables of the kern table, whose operations pass over marks.
     let marks = low.ignored(ir, &props, 8);
@@ -560,10 +591,8 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                 entries,
             } => legacy.push(passes::legacy(glyphs, *classes, entries)),
         }
-        triggers.push(vec![Trigger {
-            start: low.group(&kern.first),
-            next: None,
-        }]);
+        let is_gone = kern.first.has(aat::DELETED);
+        triggers.push(vec![vec![low.add(&kern.first), 0, is_gone as u32]]);
     }
 
     systems.intern(&mut low);
@@ -572,10 +601,6 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
 
     // Glyph classes: one for every combination of sets, starts and nexts, and of rule starts.
     let mut keys: Vec<&Set> = low.sets.items.iter().flat_map(|g| &g.0).collect();
-    for trigger in triggers.iter().flatten() {
-        keys.extend(&trigger.start.0);
-        keys.extend(trigger.next.iter().flat_map(|g| &g.0));
-    }
     let mut starts: Vec<Set> = Vec::new();
     for lookup in order.iter().map(|(table, index)| &tables[*table][index]) {
         if let Work::Match(rules) = &lookup.work {
@@ -583,17 +608,26 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
         }
     }
     keys.extend(&starts);
-    let keys: HashSet<&Set> = keys.into_iter().collect();
     let all = glyphs as u32 + circle.is_some() as u32;
-    let told_apart = partition_by(all, keys.into_iter());
-    let (mut classes, mut members) = partition(all, |g| {
-        let mut bits = vec![told_apart[g as usize]];
-        let g = low
-            .circle
-            .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
-        bits.extend(machines.iter().map(|(machine, _)| machine.column(g) as u64));
-        bits
-    });
+    let classed = |keys: &[&Set]| {
+        let keys: HashSet<&Set> = keys.iter().copied().collect();
+        let told_apart = partition_by(all, keys.into_iter());
+        partition(all, |g| {
+            let mut bits = vec![told_apart[g as usize]];
+            let g = low
+                .circle
+                .map_or(g, |[circle, put_in]| if g == put_in { circle } else { g });
+            bits.extend(machines.iter().map(|(machine, _)| machine.column(g) as u64));
+            bits
+        })
+    };
+    // Operations that find their glyphs themselves only visit fewer for classes of their own.
+    let mut finer = keys.clone();
+    finer.extend(visited.iter().flat_map(|g| &g.0));
+    let (mut classes, mut members) = classed(&finer);
+    if members.len() > FINE_CLASSES {
+        (classes, members) = classed(&keys);
+    }
     // One more is for deleted glyphs.
     if members.len() * low.kinds + 1 > 1 << 16 {
         return refuse("more glyph classes than 16 bits number");
@@ -659,6 +693,8 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     kerning.write(&mut out);
     out.0.extend(ops.0);
     // Rules by the class they start at and machines, written now that classes are known.
+    let mut maps: Pool<Vec<[u32; 2]>> = Pool::new();
+    let mut lists_out = Out::default();
     for (table, index) in &order {
         if let Work::Match(rules) = &tables[*table][index].work {
             let mut sets: Vec<Vec<u32>> = vec![Vec::new(); members.len()];
@@ -670,23 +706,24 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
                     }
                 }
             }
-            let starting = sets.iter().enumerate().filter(|s| !s.1.is_empty());
-            let starting: Vec<_> = starting.collect();
-            out.num(starting.len() as u32);
-            out.ascending(starting.iter().map(|s| s.0 as u32));
+            let starting = sets.into_iter().enumerate().filter(|s| !s.1.is_empty());
             let mut lists: Pool<Vec<u32>> = Pool::new();
-            let ids: Vec<_> = starting
-                .iter()
-                .map(|s| lists.add(s.1.clone()) as u32)
-                .collect();
-            out.all(ids);
-            out.num(lists.items.len() as u32);
+            let map = starting.map(|(class, list)| [class as u32, lists.add(list) as u32]);
+            lists_out.num(maps.add(map.collect()) as u32);
+            lists_out.num(lists.items.len() as u32);
             for list in &lists.items {
-                out.num(list.len() as u32);
-                out.ascending(list.iter().copied());
+                lists_out.num(list.len() as u32);
+                lists_out.ascending(list.iter().copied());
             }
         }
     }
+    out.num(maps.items.len() as u32);
+    for map in &maps.items {
+        out.num(map.len() as u32);
+        out.ascending(map.iter().map(|m| m[0]));
+        out.all(map.iter().map(|m| m[1]));
+    }
+    out.0.extend(lists_out.0);
     for (machine, moves) in machines {
         passes.machine(machine, moves, &members, &mut out)?;
     }
@@ -706,25 +743,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     systems.write(&mut out, &low.numbers, &own);
     let across = kerns.iter().map(|k| k.horizontal as u32);
     out.section(KERNS, vec![across.into()]);
-    let triggers = triggers.iter().map(|wanted| {
-        let start = wanted.iter().map(|trigger| {
-            let mut start = listed(&trigger.start);
-            // A deleted glyph's class is the one after all others.
-            if trigger.start.0.iter().any(|set| set.has(aat::DELETED)) {
-                start.push((members.len() * low.kinds) as u32);
-            }
-            vec![start.into()]
-        });
-        // None stands for any glyph; a trigger without a next glyph never comes here.
-        let next = wanted.iter().map(|trigger| {
-            let next = trigger.next.as_ref().map(&listed).unwrap_or_default();
-            vec![next.into()]
-        });
-        vec![
-            Column::Tables(start.collect()),
-            Column::Tables(next.collect()),
-        ]
-    });
+    let triggers = triggers.iter().map(|rows| turned(rows, 3));
     out.section(TRIGGERS, vec![Column::Tables(triggers.collect())]);
     systems.write_others(&mut out);
     design.write(&mut out);
@@ -735,7 +754,9 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     Ok(out.0)
 }
 
-/// Rules whose failure on the next glyph leaves no trace need no visit there.
+/// Positions an operation has to visit: those of a glyph of the first set before one of the second,
+/// before one that may be passed over, or last. `None` accepts any next glyph. Rules whose failure on
+/// the next glyph leaves no trace need no visit there.
 fn rule_triggers(rules: &[Rule], glyphs: u16) -> Vec<(Set, Option<Set>)> {
     let next = |rule: &Rule| match rule.kind {
         Kind::Chain => rule.input.first().cloned(),
@@ -799,10 +820,44 @@ fn joined(table: &BTreeMap<u16, [Option<Point>; 2]>) -> Marks {
     }
 }
 
+/// Points above which a table is taken apart: 16 bits number them.
+const ATTACHED: usize = 1 << 15;
+
+/// Tables that say the same between them, by the classes of marks.
+fn apart(table: &Marks) -> Vec<Marks> {
+    let rows = table.bases.values().flatten().map(|base| base.0 as usize);
+    let points = table.marks.len() + table.classes * rows.sum::<usize>();
+    let parts = points.div_ceil(ATTACHED).min(table.classes).max(1);
+    let size = table.classes.div_ceil(parts).max(1);
+    let part = |first: usize| {
+        let end = (first + size).min(table.classes);
+        // Marks of no class are in the first.
+        let is_in =
+            |class: usize| (first..end).contains(&class) || first == 0 && class >= table.classes;
+        let marks = table.marks.iter().filter(|mark| is_in(mark.1 .0 as usize));
+        let marks = marks.map(|(g, (class, point))| (*g, (*class - first as u16, *point)));
+        let bases = table.bases.iter().map(|(g, base)| {
+            let base = base.as_ref().map(|(parts, points)| {
+                let rows = points.chunks(table.classes.max(1));
+                let rows = rows.flat_map(|row| row[first..end].iter().copied());
+                (*parts, rows.collect())
+            });
+            (*g, base)
+        });
+        Marks {
+            classes: end - first,
+            marks: marks.collect(),
+            bases: bases.collect(),
+        }
+    };
+    (0..table.classes.max(1)).step_by(size).map(part).collect()
+}
+
 fn attach(ops: &mut Out, points: &mut Points, tables: &[Marks], to: [u32; 2]) -> Result<()> {
     ops.all(to);
+    let tables: Vec<Marks> = tables.iter().flat_map(apart).collect();
     ops.num(tables.len() as u32);
-    for table in tables {
+    for table in &tables {
         let classes = table.classes as u32;
         ops.all([table.marks.len() as u32, classes, table.bases.len() as u32]);
         ops.ascending(table.marks.keys().map(|g| *g as u32));
@@ -817,9 +872,6 @@ fn attach(ops: &mut Out, points: &mut Points, tables: &[Marks], to: [u32; 2]) ->
         }
         ops.all(table.bases.values().map(parts));
         let all = table.bases.values().flatten().flat_map(|base| &base.1);
-        if all.clone().count() >= 1 << 24 {
-            return refuse("more than 16 million attachment points");
-        }
         points.write(ops, all.copied());
     }
     Ok(())
