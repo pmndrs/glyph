@@ -25,7 +25,7 @@ const SOURCES: [&str; 8] = [
 ];
 
 /// Numbers of the machine steps may name.
-const MACHINE: [(&str, i64); 9] = [
+const MACHINE: &[(&str, i64)] = &[
     ("MARK", bits::CHARACTER_MARK as i64),
     ("NONSPACING", bits::NONSPACING as i64),
     ("CONTINUES", bits::CONTINUES as i64),
@@ -34,6 +34,7 @@ const MACHINE: [(&str, i64); 9] = [
     ("LIGATED", bits::LIGATED as i64),
     ("MULTIPLIED", bits::MULTIPLIED as i64),
     ("WHOLE", WHOLE as i64),
+    ("KEEPS_CLUSTERS", KEEPS_CLUSTERS as i64),
     ("NO_DOTTED_CIRCLE", bits::NO_DOTTED_CIRCLE as i64),
 ];
 
@@ -462,7 +463,11 @@ impl Library {
     /// `numbers` are what steps call tables and the like.
     pub fn new(numbers: impl IntoIterator<Item = (String, i64)>) -> Self {
         let mut constants: HashMap<String, i64> = numbers.into_iter().collect();
-        constants.extend(MACHINE.map(|(name, value)| (name.to_string(), value)));
+        constants.extend(
+            MACHINE
+                .iter()
+                .map(|(name, value)| (name.to_string(), *value)),
+        );
         let (mut functions, mut steps) = (HashMap::new(), HashMap::new());
         for source in SOURCES {
             let mut p = Parser {

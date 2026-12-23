@@ -152,6 +152,8 @@ Flags common to all: `STAY` reads the same symbol again, `CUTS` makes the place 
 `ACCEPTS`, `LINKS`, `WAITS` and `REACHES`, and its operand is two labels. A font's machine takes the operand as the place
 of an action list.
 
+Where HarfRust itself is wrong the VM copies it for now: see [copied reference defects](shaper-vm-reference-defects.md).
+
 ### Decisions on requests so far
 
 1. **`KERN_STATES` becomes a general `MACHINE` operation**, with a stack of places, an accumulator and action lists. Built

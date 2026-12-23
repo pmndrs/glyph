@@ -215,6 +215,10 @@ pub const PART: u32 = 10;
 pub const ORDER: u32 = 11;
 pub const FIELDS: u32 = 12;
 
+/// A flag steps see beside those of the buffer: clusters are never merged, and what would have been
+/// is only unsafe to break.
+pub const KEEPS_CLUSTERS: u32 = 1 << 31;
+
 pub const REGISTERS: usize = 64;
 /// Registers after those for the glyph count and the buffer's flags: which of its tags the font
 /// lists the script under, then what the library says of the script.
