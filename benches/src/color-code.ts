@@ -61,10 +61,26 @@ try {
     text.dispose();
   };
 
-  const text = add(colored, LINES.join('\n'), SIZE);
   const first = performance.now();
-  await stage.pixels(WIDTH, HEIGHT);
-  report['first frame'] = { ms: performance.now() - first };
+  const text = add(colored, LINES.join('\n'), SIZE);
+  const split: Record<string, number> = { create: performance.now() - first };
+  const step = async (name: string, run: () => unknown) => {
+    const start = performance.now();
+    await run();
+    split[name] = performance.now() - start;
+  };
+  await step('publish', () => stage.scene.updateMatrixWorld(true));
+  const onto = new THREE.RenderTarget(WIDTH, HEIGHT, { depthBuffer: false });
+  stage.look(WIDTH, HEIGHT);
+  stage.renderer.setRenderTarget(onto);
+  await step('render', () => stage.renderer.render(stage.scene, stage.camera));
+  await step('gpu', () => stage.settle());
+  await step('shaders', () => colorGlyphsReady(stage.renderer));
+  await step('render shown', () => stage.renderer.render(stage.scene, stage.camera));
+  await step('gpu shown', () => stage.settle());
+  stage.renderer.setRenderTarget(null);
+  onto.dispose();
+  report['first frame'] = split;
   await colorGlyphsReady(stage.renderer);
   const ours = await stage.pixels(WIDTH, HEIGHT);
   remove(text);

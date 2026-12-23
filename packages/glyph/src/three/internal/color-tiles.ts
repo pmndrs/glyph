@@ -195,17 +195,18 @@ export class ColorTiles {
     return pending;
   }
 
+  /** Compiles the shader that draws tiles, the first time one is needed. */
+  prepare(renderer: THREE.Renderer, font: FontTiles): void {
+    if (this.#state !== 'idle') return;
+    this.#state = 'compiling';
+    void this.compile(renderer, this.target, () => renderer.compileAsync(font.scene, this.#camera)).then(() => {
+      this.#state = 'ready';
+    });
+  }
+
   /** Makes the tiles of these rows ready for the pass, unless the shader that draws them is still compiling. */
   use(renderer: THREE.Renderer, font: FontTiles, rows: readonly number[], pass: number): void {
-    if (this.#state !== 'ready') {
-      if (this.#state === 'idle') {
-        this.#state = 'compiling';
-        void this.compile(renderer, this.target, () => renderer.compileAsync(font.scene, this.#camera)).then(() => {
-          this.#state = 'ready';
-        });
-      }
-      return;
-    }
+    if (this.#state !== 'ready') return;
     const missing: number[] = [];
     for (const row of rows) {
       const tile = font.tiles[row];

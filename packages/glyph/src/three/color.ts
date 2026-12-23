@@ -7,7 +7,8 @@ import { colorSetSource } from '../color/set.js';
 import type { PortableBufferPayload } from '../config/resources.js';
 import { color, colorCodec } from '../raster/color.js';
 import { colorTextShader, type TslColorTextResources } from '../shaders/tsl/color-text.js';
-import { ColorFontTextures, ColorTiles, objectHook } from './internal/color-tiles.js';
+import { ColorFontTextures, ColorTiles, objectHook, type FontTiles } from './internal/color-tiles.js';
+import { renderListeners } from './internal/render-listeners.js';
 import { registerThreeRasterProgram, type ThreeRasterMaterialContext } from './raster-program.js';
 
 export { registerColorFontReader, type ColorFontReader, type ColorFontRequest } from '../color/reader.js';
@@ -18,7 +19,7 @@ const tilesOf = new WeakMap<THREE.Renderer, ColorTiles>();
 /** Materials whose shader draws more than glyphs of one outline in one color. */
 const complete = new WeakSet<THREE.Material>();
 
-/** Resolves once this renderer can draw color glyphs that need tiles; the next frame shows them. */
+/** Resolves once this renderer has compiled what the color glyphs drawn so far need; the next frame shows them. */
 export function colorGlyphsReady(renderer: THREE.Renderer): Promise<void> {
   return rendererTiles(renderer).settled();
 }
@@ -74,9 +75,8 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
   let material: THREE.NodeMaterial;
   let othersSeen = false;
 
-  const hook = objectHook((frame) => {
-    const { object, renderer } = frame as unknown as { object: THREE.Mesh; renderer: THREE.Renderer };
-    const pass = (frame as unknown as { renderId: number }).renderId;
+  /** Reads which glyphs the mesh draws, when they have changed. */
+  const admit = (object: THREE.Mesh): Admitted => {
     const start = (object.userData.pmndrsGlyphRunStart as number | undefined) ?? 0;
     const count = (object.geometry as THREE.InstancedBufferGeometry).instanceCount;
     let admitted = seen.get(object);
@@ -99,16 +99,31 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
       seen.set(object, admitted);
       font.update();
     }
-    const cache = rendererTiles(renderer);
-    const own = cache.font(font);
-    if (othersSeen) {
-      cache.use(renderer, own, admitted.tiled, pass);
-      completeShader(renderer, frame.camera!, frame.scene!, object, material, cache);
-    }
+    return admitted;
+  };
+  const show = (cache: ColorTiles, own: FontTiles) => {
     for (const name of ['index', 'rows', 'table', 'headers', 'curves'] as const) nodes[name].value = font[name].texture;
     nodes.places.value = own.texture.texture;
     nodes.tiles.value = cache.target.texture;
     tilesSize.value = cache.target.width;
+  };
+  /** Asks for the shaders the mesh needs. */
+  const ask = (renderer: THREE.Renderer, scene: THREE.Object3D, camera: THREE.Camera, mesh: THREE.Mesh) => {
+    const cache = rendererTiles(renderer);
+    compileStage(false, renderer, camera, scene as THREE.Scene, mesh, material, cache);
+    if (!othersSeen) return;
+    cache.prepare(renderer, cache.font(font));
+    compileStage(true, renderer, camera, scene as THREE.Scene, mesh, material, cache);
+  };
+
+  const hook = objectHook((frame) => {
+    const { object, renderer } = frame as unknown as { object: THREE.Mesh; renderer: THREE.Renderer };
+    const { tiled } = admit(object);
+    const cache = rendererTiles(renderer);
+    const own = cache.font(font);
+    ask(renderer, frame.scene!, frame.camera!, object);
+    if (othersSeen) cache.use(renderer, own, tiled, (frame as unknown as { renderId: number }).renderId);
+    show(cache, own);
   });
 
   const place = read(places, 'vec4');
@@ -162,13 +177,42 @@ function createMaterial(context: ThreeRasterMaterialContext): THREE.NodeMaterial
     } as never) as THREE.NodeMaterial | undefined) ?? createDefaultMaterial();
   const programKey = material.customProgramCacheKey.bind(material);
   material.customProgramCacheKey = () => `${programKey()}:${complete.has(material)}`;
+  waiting.set(material, {
+    visible: material.visible,
+    ask(renderer, scene, camera, mesh) {
+      admit(mesh);
+      const cache = rendererTiles(renderer);
+      show(cache, cache.font(font));
+      ask(renderer, scene, camera, mesh);
+    },
+  });
+  material.visible = false;
+  material.addEventListener('dispose', () => waiting.delete(material));
   return material;
 }
 
-const upgrading = new WeakSet<THREE.Material>();
+interface Waiting {
+  /** What the material's own visibility was before it had a shader. */
+  readonly visible: boolean;
+  ask(renderer: THREE.Renderer, scene: THREE.Object3D, camera: THREE.Camera, mesh: THREE.Mesh): void;
+}
 
-/** Compiles, beside the frames that go on, the shader that draws every glyph, then changes to it. */
-function completeShader(
+/** Materials without a shader yet. They are invisible, so that no renderer compiles one while a frame waits. */
+const waiting = new Map<THREE.Material, Waiting>();
+renderListeners.add((renderer, scene, camera) => {
+  if (waiting.size === 0) return;
+  scene.traverseVisible((object) => {
+    const { material } = object as THREE.Mesh;
+    if (material !== undefined && !Array.isArray(material))
+      waiting.get(material)?.ask(renderer as unknown as THREE.Renderer, scene, camera, object as THREE.Mesh);
+  });
+});
+
+const asked = new WeakMap<THREE.Material, Set<boolean>>();
+
+/** Compiles a shader beside the frames that go on, then changes to it, so that no other text waits for it. */
+function compileStage(
+  whole: boolean,
   renderer: THREE.Renderer,
   camera: THREE.Camera,
   scene: THREE.Scene,
@@ -176,13 +220,16 @@ function completeShader(
   material: THREE.NodeMaterial,
   tiles: ColorTiles,
 ): void {
-  if (upgrading.has(material)) return;
-  upgrading.add(material);
-  const larger = material.clone();
-  complete.add(larger);
+  let before = asked.get(material);
+  if (before === undefined) asked.set(material, (before = new Set()));
+  if (before.has(whole)) return;
+  before.add(whole);
+  const copy = material.clone();
+  copy.visible = true;
+  if (whole) complete.add(copy);
   const programKey = material.customProgramCacheKey;
-  larger.customProgramCacheKey = () => programKey().replace(/false$/, 'true');
-  const twin = new THREE.Mesh(mesh.geometry, larger);
+  copy.customProgramCacheKey = () => programKey().replace(/[^:]*$/, String(whole));
+  const twin = new THREE.Mesh(mesh.geometry, copy);
   twin.userData = mesh.userData;
   twin.matrixAutoUpdate = twin.matrixWorldAutoUpdate = false;
   twin.matrixWorld.copy(mesh.matrixWorld);
@@ -190,10 +237,15 @@ function completeShader(
   void tiles
     .compile(renderer, renderer.getRenderTarget(), () => renderer.compileAsync(twin, camera, scene))
     .then(() => {
-      complete.add(material);
+      const held = waiting.get(material);
+      if (held !== undefined) {
+        waiting.delete(material);
+        material.visible = held.visible;
+      }
+      if (whole) complete.add(material);
       material.needsUpdate = true;
       // Kept until frames that use the new shader have taken it over.
-      setTimeout(() => larger.dispose(), 1000);
+      setTimeout(() => copy.dispose(), 1000);
     });
 }
 

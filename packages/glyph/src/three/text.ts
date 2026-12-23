@@ -69,6 +69,7 @@ import { cullingScopeChanged, cullingTreeChanged, registerCullingScope } from '.
 import { trackDrawRenderer } from './internal/draw-realizer.js';
 import { mapTextSpanBindings, ownTextSpanRecords } from '../config/text-span-owner.js';
 import type { ThreePublicationBoundary } from './internal/publication-boundary.js';
+import { renderListeners } from './internal/render-listeners.js';
 import type { ThreeRendererResources } from './internal/renderer-resources.js';
 import { measureGlyphLayout, type ThreeGlyphGeometrySource, type ThreeGlyphMeasurement } from './glyph-measurement.js';
 import { createGlyphs, setGlyphDrawOrder, type Glyphs } from './glyphs.js';
@@ -1284,7 +1285,7 @@ export class ThreeRootHost {
     const host = this;
     const counted = {
       onBeforeRender(this: THREE.Scene, ...parameters: Parameters<THREE.Scene['onBeforeRender']>): void {
-        const [renderer, compiled] = parameters;
+        const [renderer, compiled, camera] = parameters;
         if (compiling(renderer)) {
           compiled.traverse((object) => trackDrawRenderer(object, renderer));
         } else {
@@ -1293,6 +1294,7 @@ export class ThreeRootHost {
             host.#renderDepthExpires = true;
             queueMicrotask(host.#expireRenderDepth);
           }
+          for (const listener of renderListeners) listener(renderer, compiled, camera);
         }
         before.apply(this, parameters);
       },
