@@ -5,8 +5,8 @@
 
 mod support;
 
-use pmndrs_glyph_shaper_vm::program;
 use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
+use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
 use read_fonts::tables::{kerx, morx};
 use read_fonts::types::{FixedSize, Tag};
@@ -387,7 +387,11 @@ fn limits() {
             let glyphs = font.maxp().unwrap().num_glyphs();
             let gdef = font.gdef().ok();
             let classes = gdef.as_ref().and_then(|t| t.glyph_class_def()?.ok());
-            let class = |g: u16| classes.as_ref().map_or(0, |c| c.get(read_fonts::types::GlyphId::from(g)));
+            let class = |g: u16| {
+                classes
+                    .as_ref()
+                    .map_or(0, |c| c.get(read_fonts::types::GlyphId::from(g)))
+            };
             let mut say = |what: &'static str, size: usize| {
                 let entry = found.entry(what).or_default();
                 entry.0 += 1;
@@ -419,7 +423,14 @@ fn limits() {
                                 continue;
                             }
                             let at_end = column == aat::END;
-                            say(if at_end { "insertions at the end" } else { "insertions" }, state);
+                            say(
+                                if at_end {
+                                    "insertions at the end"
+                                } else {
+                                    "insertions"
+                                },
+                                state,
+                            );
                             if *short {
                                 say("insertions that fall short", 0);
                             }
@@ -437,8 +448,8 @@ fn limits() {
                             }
                             if *before || at_end {
                                 let last = class(*new.last().unwrap());
-                                let differs = (0..glyphs)
-                                    .any(|g| m.column(g) == column && class(g) != last);
+                                let differs =
+                                    (0..glyphs).any(|g| m.column(g) == column && class(g) != last);
                                 if *at == At::Mark || differs {
                                     say("insertions before with another class", 0);
                                 }
@@ -447,7 +458,11 @@ fn limits() {
                     }
                 }
             };
-            for sub in aat::substitutions(font).unwrap().iter().flat_map(|c| &c.substitutions) {
+            for sub in aat::substitutions(font)
+                .unwrap()
+                .iter()
+                .flat_map(|c| &c.substitutions)
+            {
                 match &sub.rewrite {
                     Rewrite::Machine(m, _) => machine(m, &mut say),
                     Rewrite::Each(map) => {
@@ -544,8 +559,7 @@ fn compare(font: &FontRef, seed: u64, cases: usize) -> Result<Tally, String> {
     let options = Default::default();
     let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
     let bytes = bytes.map_err(|e| e.to_string())?;
-    let compiled =
-        program::Program::new(program::LIBRARY, &bytes).map_err(|e| e.to_string())?;
+    let compiled = program::Program::new(&bytes).map_err(|e| e.to_string())?;
     let reference = harfrust::ShaperData::new(font);
     let mut inventory = Inventory::new(font).with_absent();
     inventory.vertical = true;
@@ -589,19 +603,31 @@ fn fonts_match() {
                 Ok(tally) => {
                     if let Some(first) = &tally.first {
                         wrong += 1;
-                        println!("{name}: {} of {}, {:?}", tally.mismatches(), tally.cases, tally.classes);
+                        println!(
+                            "{name}: {} of {}, {:?}",
+                            tally.mismatches(),
+                            tally.cases,
+                            tally.classes
+                        );
                         if wrong <= number("GLYPH_VM_SHOW", 1) {
                             println!("{first}");
                         }
                     }
                     total.merge(tally);
                 }
-                Err(reason) => refused.entry(reason).or_insert_with(Vec::new).push(name.to_string()),
+                Err(reason) => refused
+                    .entry(reason)
+                    .or_insert_with(Vec::new)
+                    .push(name.to_string()),
             }
         },
     );
     for (reason, names) in &refused {
-        println!("REFUSED {reason}: {} fonts, {:?}", names.len(), &names[..names.len().min(4)]);
+        println!(
+            "REFUSED {reason}: {} fonts, {:?}",
+            names.len(),
+            &names[..names.len().min(4)]
+        );
     }
     println!(
         "{fonts} fonts, {} cases, {} glyphs, {wrong} fonts differ: {:?}",

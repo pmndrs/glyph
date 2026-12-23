@@ -81,13 +81,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
 }
 
 /// Runs an operation that places glyphs over the whole run, where glyphs have one of the bits.
-pub(super) fn place_pass(
-    program: &Program,
-    run: &mut Run,
-    op: &Op,
-    mask: u32,
-    horizontal: bool,
-) {
+pub(super) fn place_pass(program: &Program, run: &mut Run, op: &Op, mask: u32, horizontal: bool) {
     let mut machine = Machine::new(program, &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
@@ -668,11 +662,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Marks what a rule looked at before it failed, from the current glyph on.
+    /// Marks what rules that failed looked at, from the current glyph on.
     #[inline]
     fn look(&mut self, end: usize) {
         let start = self.run.read;
-        if end - start <= 255 {
+        // One that applied may have moved past what the ones before it looked at.
+        if end > start && end - start <= 255 {
             self.look_within(start, end);
         }
     }

@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
-use super::passes::{Seen, Switched};
 use super::load::Program;
+use super::passes::{Seen, Switched};
 use super::wire::{GONE, MARKS};
 use super::{Lanes, Text};
 

@@ -177,7 +177,8 @@ impl Plan {
         if !horizontal && !program.has_vertical_metrics() {
             return None;
         }
-        let (_, parameters, setups) = program.scripts.iter().find(|s| s.0 == script)?;
+        let mut listed = program.scripts.iter();
+        let (_, parameters, setups) = listed.find(|s| s.0 == script).or(program.scripts.first())?;
         let setup = &program.setups[setups[!horizontal as usize].checked_sub(1)?];
         let style = &program.styles[setup.style];
         let chosen = [0, 1].map(|table| {

@@ -280,8 +280,8 @@ pub struct Program {
 }
 
 impl Program {
-    /// Unpacks a compiled font, with the library it was compiled for.
-    pub fn new(library: &[u8], bytes: &[u8]) -> Result<Self, Error> {
+    /// Unpacks a compiled font.
+    pub fn new(bytes: &[u8]) -> Result<Self, Error> {
         let r = &mut Reader {
             bytes,
             short: false,
@@ -289,16 +289,7 @@ impl Program {
         if r.num() != VERSION {
             return Err(Error::Version);
         }
-        if r.num() != fingerprint(library) {
-            return Err(Error::Library);
-        }
-        let mut program = Self::font(r).ok_or(Error::Malformed)?;
-        let r = &mut Reader {
-            bytes: library,
-            short: false,
-        };
-        program.library(r).ok_or(Error::Malformed)?;
-        Ok(program)
+        Self::font(r).ok_or(Error::Malformed)
     }
 
     fn font(r: &mut Reader) -> Option<Self> {
@@ -429,6 +420,7 @@ impl Program {
         program.kern_table = r.num();
         program.passes(r)?;
         program.languages(r);
+        program.behaviour(r)?;
         program.settle_characters();
         (!r.short && r.bytes.is_empty()).then_some(program)
     }
@@ -817,14 +809,16 @@ impl Program {
             });
         }
         for _ in 0..r.count() {
+            let name = r.num();
+            let parameters = [0; PARAMETERS].map(|_| r.num() as i32);
             let setups = [0; 2].map(|_| r.num() as usize);
-            self.scripts.push((0, [0; PARAMETERS], setups));
+            self.scripts.push((name, parameters, setups));
         }
     }
 
-    /// Reads what fonts share: characters' categories, automata, tables and steps, and what the
-    /// scripts ask for.
-    fn library(&mut self, r: &mut Reader) -> Option<()> {
+    /// Reads what its scripts need: categories of characters, automata, tables and steps, and what
+    /// each style of shaping asks for.
+    fn behaviour(&mut self, r: &mut Reader) -> Option<()> {
         for _ in 0..r.count() {
             let other = r.num();
             self.categories.push((r.runs(), other));
@@ -870,12 +864,7 @@ impl Program {
                 features: self.features.iter().map(of).collect(),
             });
         }
-        // The font lists its setups in the order the library does the scripts.
-        for script in &mut self.scripts {
-            script.0 = r.num();
-            script.1 = [0; PARAMETERS].map(|_| r.num() as i32);
-        }
-        (!r.short && r.bytes.is_empty()).then_some(())
+        Some(())
     }
 
     /// Checks the instructions of a step, and has them name features by their places in the font.
@@ -978,12 +967,6 @@ impl Program {
     pub fn has_vertical_metrics(&self) -> bool {
         !self.vertical.is_empty()
     }
-}
-
-/// What tells one library from another.
-pub fn fingerprint(library: &[u8]) -> u32 {
-    let mix = |hash: u32, byte: &u8| (hash ^ *byte as u32).wrapping_mul(0x0100_0193);
-    library.iter().fold(0x811C_9DC5, mix)
 }
 
 const NO_BOX: [i32; 4] = [i32::MIN; 4];

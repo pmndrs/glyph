@@ -4,7 +4,7 @@ mod facts;
 mod grammar;
 mod ir;
 mod kern;
-pub mod library;
+mod library;
 mod passes;
 mod scripts;
 mod steps;
@@ -429,7 +429,6 @@ fn lower_with(font: &FontRef, words: &[u16], passes: &Passes) -> Result<Vec<u8>>
     let mut out = Out::default();
     out.all([
         crate::program::wire::VERSION,
-        crate::program::fingerprint(crate::program::LIBRARY),
         glyphs as u32,
         members.len() as u32,
         low.kinds as u32,
@@ -718,7 +717,7 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Doing {
     Lookup(u16, Vec<u16>),
-    Step(u32),
+    Step(&'static str),
 }
 
 /// A feature, one more than its place, and glyphs it replaces when they stand side by side.
@@ -747,12 +746,14 @@ struct Setup {
 struct Systems {
     features: Vec<u32>,
     used: [BTreeSet<u16>; 2],
+    styles: Vec<Style>,
     systems: Vec<System>,
     /// Sets of each system's tests.
     sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Setups of each script across and down, none where it needs what is not finished.
-    scripts: Vec<[Option<usize>; 2]>,
+    /// Scripts the program has, with their setups across and down, none where it needs what is not
+    /// finished.
+    scripts: Vec<(Script, [Option<usize>; 2])>,
 }
 
 struct Lists<'a> {
@@ -832,7 +833,7 @@ impl Lists<'_> {
                 .steps
                 .iter()
                 .filter(|s| table == 0 && s.0 == stage);
-            doing.extend(steps.map(|s| Doing::Step(library::step(s.1))));
+            doing.extend(steps.map(|s| Doing::Step(s.1)));
         }
         let mut tests = Vec::new();
         for name in if table == 0 { whom.style.tested() } else { &[] } {
@@ -873,7 +874,7 @@ impl Lists<'_> {
     fn setup(
         &mut self,
         script: &Script,
-        styles: &[Style],
+        styles: &mut Pool<Style>,
         vertical: bool,
         passes: &Passes,
     ) -> Result<Option<Setup>> {
@@ -927,7 +928,7 @@ impl Lists<'_> {
             }
         }
         Ok(Some(Setup {
-            style: styles.iter().position(|s| *s == style).unwrap(),
+            style: styles.add(style),
             version,
             tables,
             how: from | if rewrites { REWRITES } else { 0 },
@@ -949,8 +950,7 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], passes: &Passes) -> Resu
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
-    let styles = scripts::styles();
-    names.extend(styles.iter().flat_map(|style| style.known()));
+    names.extend(scripts::all().flat_map(|script| script.style(None, false).known()));
     let mut lists = Lists {
         ir,
         tables,
@@ -961,11 +961,16 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], passes: &Passes) -> Resu
     };
     let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
+    let mut styles = Pool::new();
     let mut scripts = Vec::new();
-    for script in scripts::all() {
+    // Scripts that are shaped as common characters are not listed.
+    let mut all: Vec<_> = scripts::all().collect();
+    all.sort_by_key(|script| script.name != b"Zyyy");
+    for script in all {
+        let is_first = scripts.is_empty();
         let mut both = [None; 2];
         for (vertical, place) in both.iter_mut().enumerate() {
-            let Some(setup) = lists.setup(&script, &styles, vertical == 1, passes)? else {
+            let Some(setup) = lists.setup(&script, &mut styles, vertical == 1, passes)? else {
                 continue;
             };
             // Letters that stretch are not finished either.
@@ -974,16 +979,23 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2], passes: &Passes) -> Resu
             let has = |s: usize| {
                 stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
             };
-            let stretches =
-                setup.how & REWRITES == 0 && !matches!(styles[setup.style].kind, scripts::Kind::Plain) && all.any(has);
+            let stretches = setup.how & REWRITES == 0
+                && !matches!(styles.items[setup.style].kind, scripts::Kind::Plain)
+                && all.any(has);
             *place = (!stretches).then(|| setups.add(setup));
         }
-        scripts.push(both);
+        let is_same = scripts
+            .first()
+            .is_some_and(|first: &(Script, _)| first.1 == both);
+        if is_first || !is_same {
+            scripts.push((script, both));
+        }
     }
     Ok(Systems {
         features: lists.names,
         used: lists.used,
         sets: Vec::new(),
+        styles: styles.items,
         systems: lists.systems.items,
         setups: setups.items,
         scripts,
@@ -1004,6 +1016,7 @@ impl Systems {
     }
 
     fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2]) {
+        let linked = library::Linked::new(&self.styles);
         out.num(self.features.len() as u32);
         out.all(self.features.iter().copied());
         out.num(self.systems.len() as u32);
@@ -1019,7 +1032,7 @@ impl Systems {
                         out.ascending(slots.iter().map(|s| *s as u32));
                     }
                     // Without features.
-                    Doing::Step(step) => out.all([*step, 0]),
+                    Doing::Step(step) => out.all([linked.step(step), 0]),
                 }
             }
             out.num(sets.len() as u32);
@@ -1042,8 +1055,26 @@ impl Systems {
             out.num(setup.how);
         }
         out.num(self.scripts.len() as u32);
-        for setups in &self.scripts {
+        for (script, setups) in &self.scripts {
+            out.num(tag(script.name));
+            let styles = setups
+                .iter()
+                .flatten()
+                .map(|s| self.styles[self.setups[*s].style]);
+            let has_steps = styles.into_iter().any(|style| {
+                !matches!(
+                    style.kind,
+                    scripts::Kind::Plain | scripts::Kind::Untaught(_)
+                )
+            });
+            let parameters = if has_steps {
+                script.parameters()
+            } else {
+                [0; PARAMETERS]
+            };
+            out.all(parameters);
             out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
+        linked.write(out, &self.styles);
     }
 }

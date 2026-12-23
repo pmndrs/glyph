@@ -35,7 +35,8 @@ pub(super) fn step(program: &Program, plan: &Plan, run: &mut Run, step: u32) -> 
     let count = run.glyphs.len();
     let mut registers = [0; REGISTERS];
     registers[0] = count as i32;
-    registers[1] = run.flags as i32;
+    let keeps = if run.level > 1 { KEEPS_CLUSTERS } else { 0 };
+    registers[1] = (run.flags | keeps) as i32;
     registers[2] = plan.version as i32;
     registers[3..][..PARAMETERS].copy_from_slice(&plan.parameters);
     let steps = Steps {

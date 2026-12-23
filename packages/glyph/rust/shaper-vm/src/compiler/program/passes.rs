@@ -264,7 +264,9 @@ impl Passes {
         }
         out.num(machine.points.len() as u32);
         for points in &machine.points {
-            let points = points.iter().filter(|p| *p.0 < self.glyphs || *p.0 == DELETED);
+            let points = points
+                .iter()
+                .filter(|p| *p.0 < self.glyphs || *p.0 == DELETED);
             out.num(points.clone().count() as u32);
             out.ascending(points.clone().map(|p| *p.0 as u32));
             out.deltas(points.clone().map(|p| p.1 .0 as i32));
@@ -307,7 +309,11 @@ impl Passes {
             Action::Clear => out.num(CLEAR),
             Action::Fold(terms, falls_short) => {
                 out.all([FOLD, (terms.len() * 2 + *falls_short as usize) as u32]);
-                out.all(terms.iter().map(|t| (t.map * 2 + t.ends_sum as usize) as u32));
+                out.all(
+                    terms
+                        .iter()
+                        .map(|t| (t.map * 2 + t.ends_sum as usize) as u32),
+                );
             }
             Action::Shift(list) => {
                 // Only the last can be missing.

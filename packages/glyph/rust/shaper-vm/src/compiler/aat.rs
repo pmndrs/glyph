@@ -1147,7 +1147,10 @@ pub fn turned_by(switch: &Switch) -> impl Iterator<Item = (u16, u16)> {
 
 /// Whether text is shaped by the font's `morx` table where it can be. One font has a broken one.
 pub fn substitutes(font: &FontRef) -> bool {
-    let length = |tag| font.table_data(tag).map_or(0, |table| table.as_bytes().len());
+    let length = |tag| {
+        font.table_data(tag)
+            .map_or(0, |table| table.as_bytes().len())
+    };
     let tags = [*b"morx", *b"GSUB", *b"GDEF"];
     font.morx().is_ok() && tags.map(|t| length(Tag::new(&t))) != [19892, 2794, 340]
 }
