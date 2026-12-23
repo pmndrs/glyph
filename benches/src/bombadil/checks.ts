@@ -111,8 +111,11 @@ const INVISIBLE_AFTER = /^\p{Default_Ignorable_Code_Point}/u;
 export interface CaretQuestions {
   /** Ask about every position, not about one. */
   readonly every: boolean;
-  /** Accept that a move passes over a stop beside a character no font draws (known fault `invisible-caret`). */
-  readonly skipsInvisible: boolean;
+  /**
+   * Accepts that a move passes over a stop beside a character no font draws, and is told each time (known fault
+   * `invisible-caret`).
+   */
+  readonly passedInvisible?: (() => void) | undefined;
 }
 
 /** Asks a text about one caret position, or about every one. Returns the first broken answer. */
@@ -120,17 +123,18 @@ export function checkCarets(
   object: Queries,
   text: string,
   choose: Random,
-  { every, skipsInvisible }: CaretQuestions,
+  { every, passedInvisible }: CaretQuestions,
 ): string | null {
   const stops = boundaries(text);
-  const certain = skipsInvisible
-    ? stops.filter((stop) => !INVISIBLE_BEFORE.test(text.slice(0, stop)) && !INVISIBLE_AFTER.test(text.slice(stop)))
-    : stops;
+  const certain =
+    passedInvisible !== undefined
+      ? stops.filter((stop) => !INVISIBLE_BEFORE.test(text.slice(0, stop)) && !INVISIBLE_AFTER.test(text.slice(stop)))
+      : stops;
   if (certain.length === 0) return null;
   const offsets = every ? certain : [choose.pick(certain)];
   for (const offset of offsets) {
     for (const affinity of every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
-      const found = checkCaret(object, stops, certain, offset, affinity, choose);
+      const found = checkCaret(object, stops, certain, offset, affinity, choose, passedInvisible);
       if (found !== null) return found;
     }
   }
@@ -144,6 +148,7 @@ function checkCaret(
   offset: number,
   affinity: (typeof AFFINITIES)[number],
   choose: Random,
+  passedInvisible: (() => void) | undefined,
 ): string | null {
   const position = { offset, affinity } as const;
   const at = `${affinity} ${String(offset)}`;
@@ -155,6 +160,7 @@ function checkCaret(
   const furthest = certain.find((stop) => stop > offset) ?? stops.at(-1)!;
   const expected = stops.includes(next) && next <= furthest && (next > offset || offset === stops.at(-1));
   if (!expected) return `forward from ${at} is ${String(next)}, not ${String(furthest)}`;
+  if (next !== (stops.find((stop) => stop > offset) ?? offset)) passedInvisible?.();
   if (next !== offset) {
     const back = object.move({ offset: next, affinity: 'downstream' }, 'backward', 'grapheme').position.offset;
     if (back !== offset) return `forward and back from ${at} is ${String(back)}`;

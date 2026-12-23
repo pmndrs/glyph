@@ -28,12 +28,10 @@ export const RULES = {
       : `${String(selection.anchor)}..${String(selection.focus)} of ${String(selection.units)} units`,
   errors: ({ errors, fatal }) => fatal ?? [...errors.uncaught, ...errors.gpu, ...errors.unexpected][0] ?? null,
   failures: ({ failures }) => failures.problem,
-  idle: ({ idle, known }) =>
-    known.includes('viewport-upload') && idle.wasmCalls === 0 && idle.uploads <= 1 && idle.uploadBytes <= 8
+  idle: ({ idle }) =>
+    idle.wasmCalls === 0 && idle.uploads === 0
       ? null
-      : idle.wasmCalls === 0 && idle.uploads === 0
-        ? null
-        : `${String(idle.wasmCalls)} engine calls and ${String(idle.uploads)} uploads (${String(idle.uploadBytes)} bytes)`,
+      : `${String(idle.wasmCalls)} engine calls and ${String(idle.uploads)} uploads (${String(idle.uploadBytes)} bytes)`,
   released: ({ released: { first, latest } }) => (first === null || latest === null ? null : growth(first, latest)),
 } as const satisfies Record<string, Rule>;
 export type Property = keyof typeof RULES;

@@ -71,8 +71,8 @@ export interface PageState {
   /** Frames asked for and frames finished; they are equal when the page is idle. */
   readonly requested: number;
   readonly finished: number;
-  /** Unfixed faults of Glyph whose trigger this run avoids. */
-  readonly known: readonly string[];
+  /** Unfixed faults of Glyph whose trigger this run avoids, and how often each came up. */
+  readonly known: Readonly<Record<string, number>>;
   readonly ops: number;
   readonly texts: number;
   readonly layout: {
