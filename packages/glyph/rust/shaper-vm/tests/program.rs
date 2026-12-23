@@ -271,21 +271,6 @@ fn inter_file() -> Vec<u8> {
     .unwrap()
 }
 
-#[test]
-fn apple_tables_are_refused() {
-    let data = inter_file();
-    let font = FontRef::new(&data).unwrap();
-    let options = pmndrs_glyph_shaper_vm::compiler::Options::default();
-    let compile =
-        |font: &FontRef| pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
-    assert!(compile(&font).is_ok());
-    for table in APPLE_TABLES {
-        let data = with_tables(&font, &[(**table, &[0; 8])]);
-        let refused = compile(&FontRef::new(&data).unwrap()).unwrap_err();
-        assert!(refused.to_string().contains("Apple"), "{refused}");
-    }
-}
-
 /// Line metrics and ligature carets are what the engine reads from the SFNT itself.
 fn assert_facts(font: &FontRef, program: &program::Program) {
     let (head, hhea, os2) = (font.head().unwrap(), font.hhea().unwrap(), font.os2().ok());
@@ -406,8 +391,8 @@ fn rules_that_fail_mark_what_they_saw() {
 }
 
 /// Shapes `GLYPH_VM_FONTS`, printing which fonts and scripts are refused. Fonts with Apple's
-/// tables are compared without them, as the reference here is built, and listed apart: the
-/// compiler refuses them.
+/// tables are compared without them, as the reference here is built, and listed apart: `aat`
+/// compares them with those.
 #[test]
 fn other_fonts() {
     let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
@@ -421,7 +406,7 @@ fn other_fonts() {
         let font = FontRef::from_index(&data, 0).unwrap();
         let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
         let apple = if APPLE_TABLES.iter().any(has) {
-            " REFUSED for Apple tables, without them"
+            " without its Apple tables"
         } else {
             ""
         };

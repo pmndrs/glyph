@@ -12,9 +12,10 @@
 use super::{refuse, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
+use read_fonts::tables::trak::TrackData;
 use read_fonts::tables::{kerx, morx};
-use read_fonts::types::{BigEndian, FixedSize, GlyphId};
-use read_fonts::{FontRef, TableProvider};
+use read_fonts::types::{BigEndian, FixedSize, GlyphId, Tag};
+use read_fonts::{FontData, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
 
@@ -61,7 +62,8 @@ pub enum Action {
     /// Takes places back, adding up what a map says of the glyph at each. Where a term ends a sum,
     /// the glyph there becomes what the sum stands for, and those after it that were remembered are
     /// deleted.
-    Fold(Vec<Term>),
+    /// The flag says that the list ends without its last term, and then takes one more place back.
+    Fold(Vec<Term>, bool),
     /// Takes places back and moves the glyph at each. An odd number ends the list, and one that is
     /// missing does so before it moves anything.
     Shift(Vec<Option<i16>>),
@@ -295,7 +297,7 @@ fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
 
 /// What a lookup says of every glyph.
 fn values(lookup: &LookupU16) -> Map {
-    let all = (0..DELETED).filter_map(|glyph| Some((glyph, lookup.value(glyph).ok()?)));
+    let all = (0..=DELETED).filter_map(|glyph| Some((glyph, lookup.value(glyph).ok()?)));
     all.collect()
 }
 
@@ -584,6 +586,7 @@ impl Lower<BigEndian<u16>> for Ligature<'_> {
         }
         if entry.flags & 0x2000 != 0 && !at_end {
             let mut terms = Vec::new();
+            let mut falls_short = true;
             let mut at = entry.payload.get() as usize;
             // A list that runs out of the table, or outlasts the places that can be remembered,
             // ends there.
@@ -596,13 +599,14 @@ impl Lower<BigEndian<u16>> for Ligature<'_> {
                 });
                 at += 1;
                 if word & LAST != 0 {
+                    falls_short = false;
                     break;
                 }
                 if terms.len() > LONGEST_FOLD {
                     return refuse("an endless list of ligature actions");
                 }
             }
-            actions.push(Action::Fold(terms));
+            actions.push(Action::Fold(terms, falls_short));
         }
         Ok(actions)
     }
@@ -861,7 +865,7 @@ fn components(table: &morx::LigatureSubtable, offsets: &[i32], machine: &mut Mac
     let lists: BTreeSet<Vec<(usize, bool)>> = edges()
         .flat_map(|edge| &edge.actions)
         .filter_map(|action| match action {
-            Action::Fold(terms) => Some(terms.iter().map(|t| (t.map, t.ends_sum)).collect()),
+            Action::Fold(terms, _) => Some(terms.iter().map(|t| (t.map, t.ends_sum)).collect()),
             _ => None,
         })
         .collect();
@@ -1066,4 +1070,148 @@ fn pairs(
         rows,
         columns,
     }
+}
+
+/// What the value of a feature asks for, by the number of a kind of setting above that of the
+/// setting: at values from `least` on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Choice {
+    pub tag: [u8; 4],
+    pub least: u32,
+    pub kind: u16,
+    pub setting: u16,
+    /// The value is the setting.
+    pub is_value: bool,
+    /// Whether only one setting of the kind can be on, rather than one of each pair.
+    pub is_exclusive: bool,
+}
+
+/// Features and the settings that turn each on and off, as Apple maps them.
+#[rustfmt::skip]
+const MAPPING: [(&[u8; 4], u16, u16, u16); 78] = [
+    (b"afrc", 11, 1, 0), (b"c2pc", 38, 2, 0), (b"c2sc", 38, 1, 0), (b"calt", 36, 0, 1), (b"case", 33, 0, 1), (b"clig", 1, 18, 19), (b"cpsp", 33, 2, 3), (b"cswh", 36, 4, 5), (b"dlig", 1, 4, 5), (b"expt", 20, 10, 16), (b"frac", 11, 2, 0), (b"fwid", 22, 1, 7), (b"halt", 22, 6, 7), (b"hist", 40, 0, 1), (b"hkna", 34, 0, 1), (b"hlig", 1, 20, 21), (b"hngl", 23, 1, 0), (b"hojo", 20, 12, 16), (b"hwid", 22, 2, 7), (b"ital", 32, 2, 3), (b"jp04", 20, 11, 16), (b"jp78", 20, 2, 16), (b"jp83", 20, 3, 16), (b"jp90", 20, 4, 16), (b"liga", 1, 2, 3), (b"lnum", 21, 1, 2), (b"mgrk", 15, 10, 11), (b"nlck", 20, 13, 16), (b"onum", 21, 0, 2), (b"ordn", 10, 3, 0), (b"palt", 22, 5, 7), (b"pcap", 37, 2, 0), (b"pkna", 22, 0, 7), (b"pnum", 6, 1, 4), (b"pwid", 22, 0, 7), (b"qwid", 22, 4, 7), (b"rlig", 1, 0, 1), (b"ruby", 28, 2, 3), (b"sinf", 10, 4, 0), (b"smcp", 37, 1, 0), (b"smpl", 20, 1, 16), (b"ss01", 35, 2, 3), (b"ss02", 35, 4, 5), (b"ss03", 35, 6, 7), (b"ss04", 35, 8, 9), (b"ss05", 35, 10, 11), (b"ss06", 35, 12, 13), (b"ss07", 35, 14, 15), (b"ss08", 35, 16, 17), (b"ss09", 35, 18, 19), (b"ss10", 35, 20, 21), (b"ss11", 35, 22, 23), (b"ss12", 35, 24, 25), (b"ss13", 35, 26, 27), (b"ss14", 35, 28, 29), (b"ss15", 35, 30, 31), (b"ss16", 35, 32, 33), (b"ss17", 35, 34, 35), (b"ss18", 35, 36, 37), (b"ss19", 35, 38, 39), (b"ss20", 35, 40, 41), (b"subs", 10, 2, 0), (b"sups", 10, 1, 0), (b"swsh", 36, 2, 3), (b"titl", 19, 4, 0), (b"tnam", 20, 14, 16), (b"tnum", 6, 0, 4), (b"trad", 20, 0, 16), (b"twid", 22, 3, 7), (b"unic", 3, 14, 15), (b"valt", 22, 5, 7), (b"vert", 4, 0, 1), (b"vhal", 22, 6, 7), (b"vkna", 34, 2, 3), (b"vpal", 22, 5, 7), (b"vrt2", 4, 0, 1), (b"vrtr", 4, 2, 3), (b"zero", 14, 4, 5),
+];
+const CHARACTER_ALTERNATIVES: u16 = 17;
+const LETTER_CASE: u16 = 3;
+const LOWER_CASE: u16 = 37;
+const SMALL_CAPS: u16 = 1;
+const OLD_SMALL_CAPS: u16 = 3;
+
+/// What features ask a font for, by the settings its `feat` table lists.
+pub fn choices(font: &FontRef) -> Vec<Choice> {
+    let Ok(feat) = font.feat() else {
+        return Vec::new();
+    };
+    let find = |kind: u16| {
+        let found = feat.find(kind).filter(|name| name.n_settings() != 0);
+        found.map(|name| name.is_exclusive())
+    };
+    let mut all = Vec::new();
+    if find(CHARACTER_ALTERNATIVES).is_some() {
+        all.push(Choice {
+            tag: *b"aalt",
+            least: 0,
+            kind: CHARACTER_ALTERNATIVES,
+            setting: 0,
+            is_value: true,
+            is_exclusive: true,
+        });
+    }
+    for (tag, kind, on, off) in MAPPING {
+        let is_small_caps = (kind, on) == (LOWER_CASE, SMALL_CAPS);
+        // Small capitals were once a letter case.
+        let old = || find(LETTER_CASE).filter(|_| is_small_caps);
+        let Some(is_exclusive) = find(kind).or_else(old) else {
+            continue;
+        };
+        all.extend([(0, off), (1, on)].map(|(least, setting)| Choice {
+            tag: *tag,
+            least,
+            kind,
+            setting,
+            is_value: false,
+            is_exclusive,
+        }));
+    }
+    all
+}
+
+/// Settings that turn a switch: its own, and the one it was replaced by.
+pub fn turned_by(switch: &Switch) -> impl Iterator<Item = (u16, u16)> {
+    let own = (switch.kind, switch.setting);
+    let is_old = own == (LETTER_CASE, OLD_SMALL_CAPS);
+    [own]
+        .into_iter()
+        .chain(is_old.then_some((LOWER_CASE, SMALL_CAPS)))
+}
+
+/// Whether text is shaped by the font's `morx` table where it can be. One font has a broken one.
+pub fn substitutes(font: &FontRef) -> bool {
+    let length = |tag| font.table_data(tag).map_or(0, |table| table.as_bytes().len());
+    let tags = [*b"morx", *b"GSUB", *b"GDEF"];
+    font.morx().is_ok() && tags.map(|t| length(Tag::new(&t))) != [19892, 2794, 340]
+}
+
+/// How much every grapheme's advance grows in horizontal and in vertical text. The font says it
+/// by size; without one it is that of twelve points.
+pub fn tracking(font: &FontRef) -> [i32; 2] {
+    const SIZE: f32 = 12.0;
+    let (Ok(trak), Ok(_)) = (font.trak(), font.stat()) else {
+        return [0; 2];
+    };
+    let tracks = [trak.horiz(), trak.vert()].map(|data| data.transpose().ok().flatten());
+    tracks.map(|data| {
+        let data = data.and_then(|data| track(&data, trak.offset_data(), SIZE));
+        data.unwrap_or(0.0).round() as i32
+    })
+}
+
+/// The value of the normal track, number zero, at a size: between the two tracks and the two sizes
+/// around it, computed as the reference does.
+fn track(data: &TrackData, offsets: FontData, size: f32) -> Option<f32> {
+    let sizes = data.size_table(offsets).ok()?;
+    let tracks = data.track_table();
+    if sizes.is_empty() {
+        return None;
+    }
+    let value = |at: usize| {
+        let values = tracks[at].per_size_values(offsets, sizes.len() as u16);
+        let values = values.unwrap_or(&[]);
+        let count = sizes.len().min(values.len());
+        let [size_of, value_of] = [
+            &|at: usize| sizes[at].get().to_f32() as f32,
+            &|at: usize| values[at].get() as f32,
+        ] as [&dyn Fn(usize) -> f32; 2];
+        let Some(last) = count.checked_sub(1) else {
+            return 0.0;
+        };
+        let Some(after) = (0..count).find(|at| size_of(*at) >= size) else {
+            return value_of(last);
+        };
+        let Some(before) = after.checked_sub(1) else {
+            return value_of(0);
+        };
+        let (from, to) = (value_of(before), value_of(after));
+        let (start, end) = (size_of(before), size_of(after));
+        if (end - start).abs() < f32::EPSILON {
+            return (from + to) * 0.5;
+        }
+        from + (size - start) / (end - start) * (to - from)
+    };
+    let number = |at: usize| tracks[at].track().to_f32();
+    let last = tracks.len().checked_sub(1)?;
+    let before = (1..=last).take_while(|at| number(*at) <= 0.0).last();
+    let after = (0..last).rev().take_while(|at| number(*at) >= 0.0).last();
+    let (before, after) = (before.unwrap_or(0), after.unwrap_or(last));
+    if last == 0 || before == after {
+        return Some(value(before));
+    }
+    let (start, end) = (number(before), number(after));
+    let part = if (end - start).abs() < f32::EPSILON {
+        0.0
+    } else {
+        (0.0 - start) / (end - start)
+    };
+    let (from, to) = (value(before), value(after));
+    Some(from + part * (to - from))
 }

@@ -2,9 +2,12 @@
 //!
 //! An automaton reads one symbol after another. A symbol has a class, and state and class name an
 //! edge: the next state, flags, and an operand that whoever runs the automaton gives its meaning.
+//! `scan` reads categories and labels syllables with it. A `Transducer` reads glyphs, and its
+//! operands name lists of actions.
 
-use super::load::Reader;
-use super::record::Run;
+use super::load::{split, Program, Reader};
+use super::passes::Gate;
+use super::record::*;
 use super::script::{CATEGORY_SHIFT, POSITION_SHIFT};
 use super::wire::*;
 use alloc::vec::Vec;
@@ -24,6 +27,17 @@ pub(super) struct Automaton {
     /// The number of an edge, by state and then class.
     cells: Vec<u32>,
     edges: Vec<Edge>,
+}
+
+/// An automaton over classes of glyphs that acts on the run it reads.
+pub(super) struct Transducer {
+    automaton: Automaton,
+    /// The class of a deleted glyph; that of the end of the text is zero.
+    gone: u32,
+    /// Whether it writes glyphs anew, which can make them more, or acts on them where they are.
+    is_writer: bool,
+    /// Where the list of glyphs that sums stand for starts.
+    sums: usize,
 }
 
 impl Automaton {
@@ -55,6 +69,14 @@ impl Automaton {
             cells,
             edges,
         })
+    }
+
+    /// Links operands that count lists from one to where those are.
+    fn link(&mut self, lists: &[u32]) -> Option<()> {
+        for edge in self.edges.iter_mut().filter(|edge| edge.operand != 0) {
+            edge.operand = *lists.get(edge.operand as usize - 1)?;
+        }
+        Some(())
     }
 
     /// Symbols it does not know are looked past.
@@ -159,5 +181,474 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
         } else if edge.flags & WAITS != 0 {
             run.unsafe_to_concat(last, count);
         }
+    }
+}
+
+impl Transducer {
+    /// Reads one, whose lists go to the code. `classes` of glyphs repeat for each of `kinds`.
+    pub fn read(r: &mut Reader, classes: usize, kinds: usize, code: &mut Vec<u32>) -> Option<Self> {
+        let is_writer = r.num() != 0;
+        let gone = r.num();
+        let mut automaton = Automaton::read(r)?;
+        let is_total = automaton.classes.len() == classes
+            && (automaton.classes.iter().chain([&gone])).all(|c| (*c as usize) < automaton.width);
+        if !is_total {
+            return None;
+        }
+        automaton.classes = automaton.classes.repeat(kinds);
+        // The class of glyphs of no class.
+        automaton.classes.push(gone);
+        let mut maps = [Vec::new(), Vec::new()];
+        for (points, places) in maps.iter_mut().enumerate() {
+            for _ in 0..r.count() {
+                places.push(code.len() as u32);
+                let n = r.count();
+                code.push(n as u32);
+                code.extend(r.ascending(n));
+                let mut values = r.deltas(n);
+                if points != 0 {
+                    for (x, y) in values.iter_mut().zip(r.deltas(n)) {
+                        *x = *x & 0xFFFF | y << 16;
+                    }
+                }
+                code.extend(values);
+            }
+        }
+        let sums = code.len();
+        let n = r.count();
+        code.push(n as u32);
+        code.extend(r.deltas(n));
+        let mut lists = Vec::new();
+        for _ in 0..r.count() {
+            lists.push(code.len() as u32);
+            loop {
+                let action = r.num();
+                code.push(action);
+                if action == DONE {
+                    break;
+                }
+                for kind in *ACTIONS.get(action as usize)? {
+                    let word = r.num();
+                    let map = |maps: &[u32], number: u32| maps.get(number as usize).copied();
+                    code.push(match kind {
+                        b's' => signed(word),
+                        b'm' => map(&maps[0], word)?,
+                        b'p' => map(&maps[1], word)?,
+                        _ => word,
+                    });
+                    let count = match kind {
+                        b'g' => word,
+                        b't' | b'd' => word >> 1,
+                        _ => 0,
+                    };
+                    for _ in 0..count {
+                        let word = r.num();
+                        code.push(match kind {
+                            b't' => map(&maps[0], word >> 1)? << 1 | word & 1,
+                            b'd' => signed(word),
+                            _ => word,
+                        });
+                        if r.short {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+        automaton.link(&lists)?;
+        Some(Self {
+            automaton,
+            gone,
+            is_writer,
+            sums,
+        })
+    }
+
+    fn class(&self, glyph: &Glyph) -> u32 {
+        if glyph.id & 0xFFFF == GONE {
+            self.gone
+        } else {
+            self.automaton.classes[glyph.class() as usize]
+        }
+    }
+}
+
+fn signed(word: u32) -> u32 {
+    word >> 1 ^ (word & 1).wrapping_neg()
+}
+
+/// What the code says of a number: a count, that many numbers in order, and what each has.
+pub(super) fn find(code: &[u32], number: u32) -> Option<u32> {
+    let (numbers, rest) = code[1..].split_at(code[0] as usize);
+    Some(rest[numbers.binary_search(&number).ok()?])
+}
+
+/// Places a transducer remembers.
+const PLACES: usize = 64;
+/// Those it forgets when there is one more, with `PUSH_OR_CLEAR`.
+const FEW: usize = 8;
+/// Glyphs a marked range can have to be turned.
+const TURNED: usize = 64;
+
+/// How a transducer moves glyphs.
+#[derive(Clone, Copy)]
+pub(super) struct Moves {
+    pub horizontal: bool,
+    /// Across the line.
+    pub crosses: bool,
+    /// Glyphs move along the line only with one of these bits.
+    pub mask: u32,
+}
+
+struct Acting<'a> {
+    program: &'a Program,
+    run: &'a mut Run,
+    sums: usize,
+    moves: Moves,
+    /// The marked place, if one was, and the end of the marked range.
+    mark: usize,
+    is_marked: bool,
+    end: usize,
+    /// How many places were remembered, and the last of them.
+    depth: usize,
+    places: [usize; PLACES],
+}
+
+/// Runs a transducer over a run whose glyphs are in the order it reads them. Returns the place it
+/// stopped at, or zero when it wrote the glyphs anew.
+pub(super) fn act(
+    program: &Program,
+    transducer: &Transducer,
+    run: &mut Run,
+    moves: Moves,
+    mut gate: Option<Gate<'_>>,
+) -> usize {
+    let automaton = &transducer.automaton;
+    let placing = run.placing;
+    // Without a gap a range has no halves.
+    run.placing = !transducer.is_writer;
+    let mut acting = Acting {
+        program,
+        run,
+        sums: transducer.sums,
+        moves,
+        mark: 0,
+        is_marked: false,
+        end: 0,
+        depth: 0,
+        places: [0; PLACES],
+    };
+    let mut state = START;
+    loop {
+        let run = &mut *acting.run;
+        let at = run.read;
+        let glyph = run.glyphs.get(at);
+        if gate.as_mut().is_some_and(|gate| !gate.is_open(glyph)) {
+            if glyph.is_none() {
+                break;
+            }
+            state = START;
+            run.seek(run.write + 1);
+            continue;
+        }
+        let class = glyph.map_or(0, |glyph| transducer.class(glyph));
+        let edge = automaton.edge(state, class);
+        if edge.next == 0 {
+            break;
+        }
+        let is_over = glyph.is_none();
+        if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
+            let start = run.write - 1;
+            if run.reaches_back(start, at + 1) {
+                run.break_inside(start, at + 1);
+            }
+        }
+        if edge.operand != 0 {
+            acting.list(edge.operand as usize, edge.flags & STAY != 0);
+        }
+        let run = &mut *acting.run;
+        state = edge.next;
+        if run.read >= run.glyphs.len() || run.work == 0 {
+            break;
+        }
+        if edge.flags & STAY == 0 {
+            run.seek(run.write + 1);
+        } else {
+            run.spend(1);
+        }
+    }
+    let stopped = core::mem::take(&mut run.read);
+    run.placing = placing;
+    if transducer.is_writer {
+        run.read = stopped;
+        run.finish_pass();
+        return 0;
+    }
+    run.write = 0;
+    stopped
+}
+
+impl Acting<'_> {
+    /// Does what a list says at the current glyph.
+    fn list(&mut self, mut at: usize, stays: bool) {
+        let program = self.program;
+        let here = self.run.write;
+        loop {
+            let code = &program.code[at..];
+            let count = self.run.glyphs.len();
+            let read = self.run.read;
+            let mut size = 1 + ACTIONS[code[0] as usize].len();
+            match code[0] {
+                DONE => return,
+                NEEDS_MARK if !self.is_marked => return,
+                NEEDS_NONE if self.is_marked => return,
+                MARK => (self.mark, self.is_marked) = (here, true),
+                CLOSE => self.end = (here + 1).min(count),
+                SWAP => self.swap([code[1], code[2]], [code[3], code[4]]),
+                REPLACE => {
+                    let after = (read + 1).min(count);
+                    let is_marked = code[1] & AT_MARK != 0;
+                    let at = if is_marked { self.mark } else { after - 1 };
+                    let glyph = self.run.glyphs[at].id & 0xFFFF;
+                    if let Some(new) = find(&program.code[code[2] as usize..], glyph) {
+                        if is_marked {
+                            self.run.unsafe_to_break(at, after);
+                        }
+                        self.run.put(program, at, new);
+                    }
+                }
+                PUT_IN => {
+                    size += code[2] as usize;
+                    if !self.put_in(code[1], &code[3..size], stays) {
+                        return;
+                    }
+                }
+                PUSH => {
+                    if self.depth != 0 && self.places[(self.depth - 1) % PLACES] == here {
+                        self.depth -= 1;
+                    }
+                    self.places[self.depth % PLACES] = here;
+                    self.depth += 1;
+                }
+                PUSH_OR_CLEAR if self.depth < FEW => {
+                    self.places[self.depth] = here;
+                    self.depth += 1;
+                }
+                PUSH_OR_CLEAR | CLEAR => self.depth = 0,
+                FOLD => {
+                    size += code[1] as usize >> 1;
+                    self.fold(&code[2..size], code[1] & 1 != 0);
+                }
+                SHIFT => {
+                    size += code[1] as usize >> 1;
+                    self.shift(&code[2..size], code[1] & 1 != 0);
+                }
+                HANG if self.is_marked => {
+                    self.hang(Some((code[1] as i32, code[2] as i32)));
+                }
+                HANG_AS_IS if self.is_marked => self.hang(None),
+                HANG_BY if self.is_marked => {
+                    // Glyphs without a point have it at the origin.
+                    let point = |at: usize, map: u32| {
+                        let glyph = self.run.glyphs[at].id & 0xFFFF;
+                        split(find(&program.code[map as usize..], glyph).unwrap_or(0))
+                    };
+                    let (on, by) = (point(self.mark, code[1]), point(read, code[2]));
+                    self.hang(Some((on.0 - by.0, on.1 - by.1)));
+                }
+                _ => {}
+            }
+            at += size;
+        }
+    }
+
+    fn swap(&mut self, [first, last]: [u32; 2], flips: [u32; 2]) {
+        let (start, end) = (self.mark, self.end);
+        let [first, last] = [first, last].map(|n| n as usize);
+        if start >= end || end - start < first + last || end - start > TURNED {
+            return;
+        }
+        let run = &mut *self.run;
+        run.merge_after(start, (run.read + 1).min(run.glyphs.len()));
+        run.merge_after(start, end);
+        let glyphs = &mut run.glyphs[start..end];
+        let middle = glyphs.len() - last;
+        if flips[0] != 0 {
+            glyphs[..first].reverse();
+        }
+        if flips[1] != 0 {
+            glyphs[middle..].reverse();
+        }
+        glyphs.reverse();
+        let middle = glyphs.len() - first;
+        glyphs[..last].reverse();
+        glyphs[last..middle].reverse();
+        glyphs[middle..].reverse();
+    }
+
+    /// Writes glyphs beside the current one or the marked one. `false` when they fall short.
+    fn put_in(&mut self, how: u32, glyphs: &[u32], stays: bool) -> bool {
+        let program = self.program;
+        let run = &mut *self.run;
+        let end = run.write;
+        let is_marked = how & AT_MARK != 0;
+        if is_marked {
+            run.seek(self.mark);
+        }
+        // A record made counts for more than one looked at.
+        run.spend(16 * glyphs.len());
+        run.open(glyphs.len() + 1);
+        let current = run.glyphs.get(run.read).copied();
+        let is_after = current.is_some() && how & BEFORE == 0;
+        let Some(mut glyph) = current.or_else(|| run.glyphs[..run.write].last().copied()) else {
+            return true;
+        };
+        if is_after {
+            run.glyphs[run.write] = glyph;
+            run.write += 1;
+        }
+        for new in glyphs {
+            glyph = run.changed(program, glyph, *new);
+            run.glyphs[run.write] = glyph;
+            run.write += 1;
+        }
+        let is_short = how & SHORT != 0;
+        if is_after && !is_short {
+            run.read += 1;
+        } else if current.is_some() {
+            // One put in as deleted takes the glyph it is put before with it.
+            run.glyphs[run.read].props = glyph.props;
+        }
+        if is_short {
+            return false;
+        }
+        if is_marked {
+            run.seek(end + glyphs.len());
+            let after = (run.read + 1).min(run.glyphs.len());
+            if run.reaches_back(self.mark, after) {
+                run.break_inside(self.mark, after);
+            }
+        } else {
+            run.seek(if stays { end } else { end + glyphs.len() });
+        }
+        true
+    }
+
+    fn fold(&mut self, terms: &[u32], is_short: bool) {
+        let program = self.program;
+        let run = &mut *self.run;
+        let end = run.write;
+        if self.depth == 0 || run.read >= run.glyphs.len() {
+            return;
+        }
+        let place = |places: &[usize; PLACES], at: usize| places[at % PLACES];
+        let mut at = self.depth;
+        let mut sum = 0u16;
+        let mut terms = terms.iter();
+        loop {
+            let term = terms.next();
+            if term.is_none() && !is_short {
+                break;
+            }
+            let Some(last) = at.checked_sub(1) else {
+                self.depth = 0;
+                break;
+            };
+            at = last;
+            let start = place(&self.places, at);
+            run.spend(end.abs_diff(start));
+            run.seek(start);
+            let Some(term) = term else { break };
+            let glyph = run.glyphs[run.read].id & 0xFFFF;
+            let Some(value) = find(&program.code[*term as usize >> 1..], glyph) else {
+                break;
+            };
+            sum = sum.wrapping_add(value as u16);
+            if term & 1 == 0 {
+                continue;
+            }
+            let count = program.code[self.sums] as usize;
+            let sums = &program.code[self.sums + 1..][..count];
+            let Some(whole) = sums.get(sum as usize) else {
+                break;
+            };
+            run.put(program, run.read, *whole);
+            let after = place(&self.places, self.depth - 1) + 1;
+            while self.depth - 1 > at {
+                self.depth -= 1;
+                run.seek(place(&self.places, self.depth));
+                run.glyphs[run.read].vanish();
+                run.has_gone = true;
+            }
+            run.seek(after);
+            if run.level < 2 {
+                run.merge(start, run.write);
+            }
+        }
+        run.seek(end);
+    }
+
+    fn shift(&mut self, distances: &[u32], is_short: bool) {
+        for distance in distances {
+            let Some(top) = self.depth.checked_sub(1) else {
+                return;
+            };
+            self.depth = top;
+            let place = self.places[top];
+            if place >= self.run.glyphs.len() {
+                continue;
+            }
+            self.shift_one(place, *distance as i32 & !1);
+            if distance & 1 != 0 {
+                return;
+            }
+        }
+        if is_short {
+            self.depth = self.depth.saturating_sub(1);
+        }
+    }
+
+    fn shift_one(&mut self, at: usize, by: i32) {
+        /// Puts a glyph back on the line.
+        const BACK: i32 = -0x8000;
+        let Moves {
+            horizontal,
+            crosses,
+            mask,
+        } = self.moves;
+        let position = &mut self.run.positions[at];
+        if crosses {
+            let across = if horizontal {
+                &mut position.y_offset
+            } else {
+                &mut position.x_offset
+            };
+            if by == BACK {
+                (*across, position.link) = (0, 0);
+            } else if position.link != 0 {
+                *across += by;
+                self.run.attached = true;
+            }
+        } else if self.run.glyphs[at].mask & mask != 0 {
+            if horizontal {
+                position.x_advance += by;
+                position.x_offset += by;
+            } else if position.y_offset == 0 {
+                position.y_advance += by;
+                position.y_offset += by;
+            }
+        }
+    }
+
+    fn hang(&mut self, offset: Option<(i32, i32)>) {
+        let run = &mut *self.run;
+        let position = &mut run.positions[run.read];
+        if let Some(offset) = offset {
+            (position.x_offset, position.y_offset) = offset;
+        }
+        // Glyphs that run backward are read from the end.
+        let ahead = self.mark as i32 - run.read as i32;
+        position.link = if run.backward { -ahead } else { ahead } * 2;
+        run.attached = true;
     }
 }

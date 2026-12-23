@@ -699,7 +699,7 @@ pub fn run(
     both: impl Fn(&Request, &mut vm::Buffer, usize) -> (Shaped, Shaped) + Sync,
 ) -> Result<Tally, String> {
     let both = &both;
-    let threads = 6;
+    let threads = number("GLYPH_VM_THREADS", 6) as usize;
     let mut total = Tally::default();
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
@@ -808,8 +808,8 @@ const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
     variations: false,
 };
 
-/// Lowers a font to a shaping program. The reference here is built without Apple's tables, so fonts
-/// that `program::compile` refuses for them are compared all the same.
+/// Lowers a font to a shaping program without Apple's tables, as the reference here is built.
+/// `aat` is where they are compared.
 pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
     let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
     let bytes = vm::compiler::program::lower(font, &words).map_err(|e| e.to_string())?;

@@ -3,7 +3,9 @@
 
 use alloc::vec::Vec;
 
+use super::passes::{Seen, Switched};
 use super::load::Program;
+use super::wire::{GONE, MARKS};
 use super::{Lanes, Text};
 
 // Properties of a glyph, mostly those of its character.
@@ -27,6 +29,8 @@ pub(crate) const MULTIPLIED: u32 = 1 << 13;
 pub(crate) const NONSPACING: u32 = 1 << 14;
 /// Has a mirrored form.
 pub(crate) const MIRRORED: u32 = 1 << 15;
+/// The same bit once text is prepared: the glyph is deleted, and its record is to go.
+pub(crate) const VANISHED: u32 = 1 << 15;
 /// Eight bits: a mark's reordering class, or the width of a space the font lacks.
 pub(crate) const CLASS_SHIFT: u32 = 16;
 /// Eight bits: ligature number in three, whether this is the ligature itself, and its component
@@ -72,6 +76,12 @@ impl Glyph {
     }
     pub(super) fn is_ignorable(&self) -> bool {
         self.props & (IGNORABLE | SUBSTITUTED) == IGNORABLE
+    }
+    /// Is deleted, but keeps its record and its class.
+    pub(super) fn vanish(&mut self) {
+        self.id |= GONE;
+        self.props &= !(CHARACTER_MARK | NONSPACING | SPACE | JOINER | NON_JOINER);
+        self.props |= VANISHED | HIDDEN;
     }
     /// Moves to another cluster, whose boundary the old flags say nothing about.
     fn join(&mut self, cluster: u32, flags: u32) {
@@ -144,6 +154,11 @@ pub struct Run {
     /// Whether the kern table has hung every glyph on its neighbour.
     pub(super) crossed: bool,
     pub(super) kern_table: Option<bool>,
+    /// Whether some glyph is deleted that still has its record.
+    pub(super) has_gone: bool,
+    /// What passes know of the run: see `passes`.
+    pub(super) seen: Seen,
+    pub(super) switched: Switched,
     /// How much more may be done, in records looked at or made: see `spend`.
     pub(super) work: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
@@ -165,6 +180,7 @@ impl Run {
         (self.mixed, self.backward) = (false, false);
         (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
+        self.has_gone = false;
         let length = text.units[0].len() + text.units[1].len();
         self.work = length.saturating_mul(4096).max(65536);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
@@ -301,7 +317,16 @@ impl Run {
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
     /// with either end.
-    pub(super) fn merge(&mut self, mut start: usize, mut end: usize) {
+    pub(super) fn merge(&mut self, start: usize, end: usize) {
+        self.merge_from(start, end, 0);
+    }
+
+    /// The same, but for records before the start, which stay as they are.
+    pub(super) fn merge_after(&mut self, start: usize, end: usize) {
+        self.merge_from(start, end, start);
+    }
+
+    fn merge_from(&mut self, mut start: usize, mut end: usize, first: usize) {
         if end - start < 2 {
             return;
         }
@@ -318,7 +343,7 @@ impl Run {
             }
         }
         if of(start) != cluster {
-            while start > 0 && of(start) == of(start - 1) {
+            while start > first && of(start) == of(start - 1) {
                 start -= 1;
             }
         }
@@ -492,21 +517,67 @@ impl Run {
         }
     }
 
+    /// The record of a glyph once it is another, or deleted.
+    pub(super) fn changed(&mut self, program: &Program, mut glyph: Glyph, new: u32) -> Glyph {
+        if new == GONE {
+            glyph.vanish();
+            self.has_gone = true;
+            self.seen.gone = true;
+        } else {
+            glyph.id = program.over(new, glyph.class(), None);
+            self.has_marks |= program.has(MARKS as u32, glyph.class());
+            self.seen.add(glyph.class());
+        }
+        glyph
+    }
+
+    /// Makes the glyph at a place another, or deletes it.
+    pub(super) fn put(&mut self, program: &Program, at: usize, new: u32) {
+        let mut glyph = self.changed(program, self.glyphs[at], new);
+        if new == GONE && program.kinds == 1 {
+            // The font has no class for it.
+            glyph.id = GONE | (program.classes as u32) << 16;
+        }
+        self.glyphs[at] = glyph;
+    }
+
+    /// Turns the order of glyphs around, and of their positions if they have some.
+    pub(super) fn reverse(&mut self) {
+        self.glyphs.reverse();
+        self.positions.reverse();
+    }
+
     /// Deletes ignorable glyphs, giving their clusters to a neighbour.
     pub(super) fn drop_ignorables(&mut self) {
+        self.drop(Glyph::is_ignorable);
+    }
+
+    /// The same for records of deleted glyphs.
+    pub(super) fn drop_gone(&mut self) {
+        if core::mem::take(&mut self.has_gone) {
+            self.drop(|glyph| glyph.props & VANISHED != 0);
+        }
+    }
+
+    fn drop(&mut self, is_out: impl Fn(&Glyph) -> bool) {
+        let has_positions = !self.positions.is_empty();
         (self.write, self.read) = (0, 0);
         while self.read < self.glyphs.len() {
-            if self.glyphs[self.read].is_ignorable() {
+            if is_out(&self.glyphs[self.read]) {
                 self.delete();
             } else {
                 self.glyphs[self.write] = self.glyphs[self.read];
-                self.positions[self.write] = self.positions[self.read];
+                if has_positions {
+                    self.positions[self.write] = self.positions[self.read];
+                }
                 self.write += 1;
                 self.read += 1;
             }
         }
         self.glyphs.truncate(self.write);
+        self.lane.truncate(self.write);
         self.positions.truncate(self.write);
+        (self.write, self.read) = (0, 0);
     }
 
     /// Gives all glyphs of a cluster the flags of each.
@@ -536,7 +607,8 @@ impl Run {
     pub(super) fn place_glyphs(&mut self, program: &Program, horizontal: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
-            let glyph = glyph.glyph() as usize;
+            // One that is deleted has the metrics of the last.
+            let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
             let advance = program.advances[glyph] as i32;
             if horizontal {
                 return Position {

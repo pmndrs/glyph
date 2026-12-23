@@ -20,6 +20,9 @@ pub enum Kind {
     Zawgyi,
     /// The Universal Shaping Engine.
     Universal,
+    /// Any script of a font that knows all about it, and whether marks are placed without its
+    /// help.
+    Untaught(bool),
 }
 
 /// How a script is shaped, and `FORWARD`, `BACKWARD` or `EITHER`.
@@ -207,8 +210,10 @@ pub fn styles() -> Vec<Style> {
         for listed in listed.chain([None]) {
             for vertical in [false, true] {
                 let style = script.style(listed, vertical);
-                if !styles.contains(&style) {
-                    styles.push(style);
+                for style in [style, style.untaught()] {
+                    if !styles.contains(&style) {
+                        styles.push(style);
+                    }
                 }
             }
         }
@@ -406,6 +411,16 @@ impl Stages {
 }
 
 impl Style {
+    /// The style for text a font shapes by passes, which take the script's steps on themselves.
+    pub fn untaught(self) -> Self {
+        let falls_back = self.asks() & FALLS_BACK != 0;
+        let kind = match self.kind {
+            Kind::Plain => Kind::Plain,
+            _ => Kind::Untaught(falls_back),
+        };
+        Self { kind, ..self }
+    }
+
     /// `is_replaced` is whether the font has the feature contextual forms are replaced by.
     pub fn stages(self, is_replaced: bool) -> Stages {
         let mut all = Stages {
@@ -441,7 +456,10 @@ impl Style {
 
     /// Whether the machine can do all it asks for.
     pub fn is_finished(self) -> bool {
-        matches!(self.kind, Kind::Plain | Kind::Arabic | Kind::Syriac)
+        matches!(
+            self.kind,
+            Kind::Plain | Kind::Arabic | Kind::Syriac | Kind::Untaught(_)
+        )
     }
 
     /// What it says of each feature it names.
@@ -489,6 +507,8 @@ impl Style {
             Kind::Thai => GENERAL & !FALLS_BACK,
             Kind::Hangul => FALLS_BACK,
             Kind::Zawgyi => 0,
+            Kind::Untaught(false) => SPLITS_MARKED | COMPOSES,
+            Kind::Untaught(true) => SPLITS_MARKED | COMPOSES | FALLS_BACK,
             Kind::Indic | Kind::Khmer => SYLLABIC | KEEPS_MARKS_APART,
             Kind::Myanmar => SYLLABIC | FLATTENS_EARLY,
             Kind::Universal => SYLLABIC | KEEPS_MARKS_APART | FLATTENS_EARLY,
@@ -500,7 +520,7 @@ impl Style {
     /// Steps before normalization, once marks are in order, and once glyphs have their masks.
     pub fn steps(self) -> [Option<&'static str>; 3] {
         match self.kind {
-            Kind::Plain | Kind::Zawgyi => [None; 3],
+            Kind::Plain | Kind::Zawgyi | Kind::Untaught(_) => [None; 3],
             Kind::Arabic | Kind::Syriac => [None, Some("arabic_marks"), Some("arabic_forms")],
             Kind::Hebrew => [None, Some("hebrew_marks"), None],
             Kind::Thai => [Some("thai_text"), None, None],

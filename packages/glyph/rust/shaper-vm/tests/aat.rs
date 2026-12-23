@@ -3,6 +3,9 @@
 //! The fonts belong to the system and are read where they are; on a machine without them the tests
 //! that need them have nothing to do.
 
+mod support;
+
+use pmndrs_glyph_shaper_vm::program;
 use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
 use read_fonts::tables::{kerx, morx};
@@ -10,6 +13,7 @@ use read_fonts::types::{FixedSize, Tag};
 use read_fonts::{FileRef, FontRef, TableProvider};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use support::*;
 
 fn collect(folder: &Path, files: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -369,4 +373,239 @@ fn breaks_are_one_bit() {
         },
     );
     println!("{fonts} fonts: {walked:?}");
+}
+
+/// Prints how close fonts come to what the program does not express, for the research log.
+#[test]
+#[ignore = "a report, not a check"]
+fn limits() {
+    use aat::{At, Kerning};
+    let mut found: BTreeMap<&str, (usize, usize, String)> = BTreeMap::new();
+    each_font(
+        |font| has(font, b"morx") || has(font, b"kerx"),
+        |name, font| {
+            let glyphs = font.maxp().unwrap().num_glyphs();
+            let gdef = font.gdef().ok();
+            let classes = gdef.as_ref().and_then(|t| t.glyph_class_def()?.ok());
+            let class = |g: u16| classes.as_ref().map_or(0, |c| c.get(read_fonts::types::GlyphId::from(g)));
+            let mut say = |what: &'static str, size: usize| {
+                let entry = found.entry(what).or_default();
+                entry.0 += 1;
+                if size >= entry.1 {
+                    (entry.1, entry.2) = (size, name.to_string());
+                }
+            };
+            let far = |g: &u16| *g >= glyphs && *g != aat::DELETED;
+            let machine = |m: &Machine, say: &mut dyn FnMut(&'static str, usize)| {
+                say("columns", m.starts.len());
+                say("states", m.table.len());
+                say("edges", m.edges.len());
+                if m.class_of.keys().any(far) {
+                    say("classes of glyphs that are not there", 0);
+                }
+                if m.maps.iter().flat_map(|m| m.values()).any(|g| far(g)) {
+                    say("(maps to numbers that are no glyphs)", 0);
+                }
+                if m.sums.iter().any(far) {
+                    say("sums that are no glyphs", 0);
+                }
+                for (state, row) in m.table.iter().enumerate() {
+                    for (column, edge) in row.iter().enumerate() {
+                        for action in &m.edges[*edge].actions {
+                            let Action::Insert(at, before, new, short) = action else {
+                                continue;
+                            };
+                            if new.is_empty() {
+                                continue;
+                            }
+                            let at_end = column == aat::END;
+                            say(if at_end { "insertions at the end" } else { "insertions" }, state);
+                            if *short {
+                                say("insertions that fall short", 0);
+                            }
+                            if new.iter().any(far) {
+                                say("inserts what is no glyph", 0);
+                            }
+                            if new.contains(&aat::DELETED) {
+                                say("inserts a deleted glyph", 0);
+                            }
+                            if classes.is_none() {
+                                continue;
+                            }
+                            if at_end {
+                                say("insertions at the end with glyph classes", 0);
+                            }
+                            if *before || at_end {
+                                let last = class(*new.last().unwrap());
+                                let differs = (0..glyphs)
+                                    .any(|g| m.column(g) == column && class(g) != last);
+                                if *at == At::Mark || differs {
+                                    say("insertions before with another class", 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            for sub in aat::substitutions(font).unwrap().iter().flat_map(|c| &c.substitutions) {
+                match &sub.rewrite {
+                    Rewrite::Machine(m, _) => machine(m, &mut say),
+                    Rewrite::Each(map) => {
+                        if map.values().any(far) {
+                            say("replaces by what is no glyph", 0);
+                        }
+                    }
+                }
+            }
+            for place in aat::placements(font).unwrap() {
+                match &place.kerning {
+                    Kerning::Machine(m) => machine(m, &mut say),
+                    Kerning::Pairs(p) => {
+                        say("kerning cells", p.cells.len() * p.columns.len());
+                        if p.cells.iter().flatten().any(|v| i16::try_from(*v).is_err()) {
+                            say("long kerning", 0);
+                        }
+                    }
+                }
+            }
+        },
+    );
+    for (what, (count, most, name)) in found {
+        println!("{count:7} {what}: at most {most}, {name}");
+    }
+}
+
+/// Sentences by script and direction, of the first article of the Universal Declaration of Human
+/// Rights and things people type.
+#[rustfmt::skip]
+const SENTENCES: &[(&[u8; 4], u8, &str)] = &[
+    (b"Latn", 0, "All human beings are born free and equal in dignity and rights. They are endowed with reason and conscience and should act towards one another in a spirit of brotherhood."),
+    (b"Latn", 0, "Office affluent fjord, 1/2 and 3/4 of 1234567890; \u{201C}AVATAR Wave To Type\u{201D} -- 10:30 (A) [b] {c}"),
+    (b"Latn", 0, "Tất cả mọi người sinh ra đều được tự do và bình đẳng về nhân phẩm và quyền. e\u{301}a\u{308}\u{304}o\u{31B}\u{323}"),
+    (b"Latn", 0, "Zażółć gęślą jaźń. Þórður Ægir. Straße, l·l, ĳ, ŉ. The quick brown fox jumps over the lazy dog."),
+    (b"Grek", 0, "Όλοι οι άνθρωποι γεννιούνται ελεύθεροι και ίσοι στην αξιοπρέπεια και τα δικαιώματα. ᾅ ᾯ"),
+    (b"Cyrl", 0, "Все люди рождаются свободными и равными в своем достоинстве и правах. Ђорђе, Їжак, и\u{306}"),
+    (b"Arab", 1, "يولد جميع الناس أحرارًا متساوين في الكرامة والحقوق. وقد وهبوا عقلًا وضميرًا وعليهم أن يعامل بعضهم بعضًا بروح الإخاء."),
+    (b"Arab", 1, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ ١٢٣٤ لا إله إلا الله محمد"),
+    (b"Arab", 1, "تمام انسان آزاد اور حقوق و عزت کے اعتبار سے برابر پیدا ہوئے ہیں۔ پښتو ژبه ڳالھ"),
+    (b"Hebr", 1, "כל בני האדם נולדו בני חורין ושווים בערכם ובזכויותיהם. בְּרֵאשִׁית בָּרָא אֱלֹהִים"),
+    (b"Syrc", 1, "ܟܠ ܒܪܢܫܐ ܒܪܝܠܗ ܚܐܪܐ ܘܒܪܒܪ ܓܘ ܐܝܩܪܐ ܘܙܕܩܐ"),
+    (b"Nkoo", 1, "ߡߐ߱ ߓߍ߯ ߘߏ߲߬ ߠߊ߫ ߟߊߝߎ߬ߣߍ߲߫ ߠߋ߬"),
+    (b"Deva", 0, "सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता और समानता प्राप्त है। क्षत्रिय र्कि श्री द्ध्र्य"),
+    (b"Beng", 0, "সমস্ত মানুষ স্বাধীনভাবে সমান মর্যাদা এবং অধিকার নিয়ে জন্মগ্রহণ করে। ক্ষ জ্ঞ র্কো ৎ"),
+    (b"Guru", 0, "ਸਾਰਾ ਮਨੁੱਖੀ ਪਰਿਵਾਰ ਆਪਣੀ ਮਹਿਮਾ, ਸ਼ਾਨ ਅਤੇ ਹੱਕਾਂ ਦੇ ਪੱਖੋਂ ਜਨਮ ਤੋਂ ਹੀ ਆਜ਼ਾਦ ਹੈ। ਪ੍ਰ ਸ੍ਵ"),
+    (b"Gujr", 0, "પ્રતિષ્ઠા અને અધિકારોની દૃષ્ટિએ સર્વ માનવો જન્મથી સ્વતંત્ર અને સમાન હોય છે. ક્ષ ર્કિ શ્રી"),
+    (b"Orya", 0, "ସମସ୍ତ ମନୁଷ୍ୟ ଜନ୍ମକାଳରୁ ସ୍ୱାଧୀନ ଏବଂ ମର୍ଯ୍ୟାଦା ଓ ଅଧିକାରରେ ସମାନ। କ୍ଷ"),
+    (b"Taml", 0, "மனிதப் பிறிவியினர் சகலரும் சுதந்திரமாகவே பிறக்கின்றனர்; அவர்கள் மதிப்பிலும் உரிமைகளிலும் சமமானவர்கள். ஸ்ரீ க்ஷ கொ"),
+    (b"Telu", 0, "ప్రతిపత్తిస్వత్వముల విషయమున మానవులెల్లరును జన్మతః స్వతంత్రులును సమానులును నగుదురు. క్ష్మి"),
+    (b"Knda", 0, "ಎಲ್ಲಾ ಮಾನವರೂ ಸ್ವತಂತ್ರರಾಗಿಯೇ ಜನಿಸಿದ್ದಾರೆ. ಹಾಗೂ ಘನತೆ ಮತ್ತು ಹಕ್ಕುಗಳಲ್ಲಿ ಸಮಾನರಾಗಿದ್ದಾರೆ. ರ್ಕ ಕ್ಷೋ"),
+    (b"Mlym", 0, "മനുഷ്യരെല്ലാവരും തുല്യാവകാശങ്ങളോടും അന്തസ്സോടും സ്വാതന്ത്ര്യത്തോടുംകൂടി ജനിച്ചിട്ടുള്ളവരാണ്. ക്രൊ ൎ"),
+    (b"Sinh", 0, "සියලු මනුෂ්‍යයෝ නිදහස්ව උපත ලබා ඇත. ගරුත්වයෙන් හා අයිතිවාසිකම්වලින් සමාන වෙති. ශ්‍රී ක්ෂ"),
+    (b"Thai", 0, "มนุษย์ทั้งปวงเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ น้ำ ปู่ ฐุ ญู"),
+    (b"Laoo", 0, "ມະນຸດທຸກຄົນເກີດມາມີກຽດສັກສີ ສິດທິ ເສລີພາບ ແລະ ຄວາມສະເໝີພາບເທົ່າທຽມກັນ. ນ້ຳ"),
+    (b"Khmr", 0, "មនុស្សទាំងអស់កើតមកមានសេរីភាព និងភាពស្មើៗគ្នាក្នុងសិទ្ធិ និងសេចក្ដីថ្លៃថ្នូរ។ ស្ត្រី ប៊ី"),
+    (b"Mymr", 0, "လူတိုင်းသည် တူညီလွတ်လပ်သော ဂုဏ်သိက္ခာဖြင့်လည်းကောင်း၊ တူညီလွတ်လပ်သော အခွင့်အရေးများဖြင့်လည်းကောင်း မွေးဖွားလာသူများဖြစ်သည်။ ကြွေး"),
+    (b"Tibt", 0, "འགྲོ་བ་མིའི་རིགས་རྒྱུད་ཡོངས་ལ་སྐྱེས་ཙམ་ཉིད་ནས་ཆེ་མཐོངས་དང༌། ཐོབ་ཐངགི་རང་དབང་འདྲ་མཉམ་དུ་ཡོད་ལ། ཧཱུྃ"),
+    (b"Mong", 0, "ᠬᠦᠮᠦᠨ ᠪᠦᠷ ᠲᠥᠷᠥᠵᠦ ᠮᠡᠨᠳᠡᠯᠡᠬᠦ ᠡᠷᠬᠡ ᠴᠢᠯᠥᠭᠡ ᠲᠡᠢ᠂ ᠠᠳᠠᠯᠢᠬᠠᠨ"),
+    (b"Ethi", 0, "የሰው ልጅ ሁሉ ሲወለድ ነጻና በክብርና በመብትም እኩልነት ያለው ነው።"),
+    (b"Armn", 0, "Բոլոր մարդիկ ծնվում են ազատ ու հավասար իրենց արժանապատվությամբ ու իրավունքներով։ մն մե մի վն մխ"),
+    (b"Geor", 0, "ყველა ადამიანი იბადება თავისუფალი და თანასწორი თავისი ღირსებითა და უფლებებით."),
+    (b"Hani", 0, "人人生而自由，在尊严和权利上一律平等。他们赋有理性和良心，並應以兄弟關係的精神相對待。（一）「二」……"),
+    (b"Hira", 0, "すべての人間は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。「ー」ッ、が\u{3099}か\u{3099}"),
+    (b"Kana", 0, "スベテノ人間ハ、生マレナガラニシテ自由デアリ、ヴ、㌔、１２３ＡＢＣ、ｱｲｳｶﾞ、ト\u{309A}"),
+    (b"Hang", 0, "모든 인간은 태어날 때부터 자유로우며 그 존엄과 권리에 있어 동등하다. \u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}"),
+    (b"Zyyy", 0, "👨\u{200D}👩\u{200D}👧\u{200D}👦 👍🏽 🇫🇷🇯🇵🇺 1\u{FE0F}\u{20E3} ❤\u{FE0F}\u{200D}🔥 🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} 🧑🏿\u{200D}🤝\u{200D}🧑🏻 ☺\u{FE0E} 😀"),
+    (b"Zyyy", 0, "\u{2211}(x\u{2081}+x\u{2082})=\u{222B}\u{221A}\u{3C0} \u{2192} \u{2264} \u{2260} 12\u{2044}345 \u{2460}\u{24EA} \u{A9}\u{2122}"),
+];
+
+/// The sentences a font has the letters of, in every direction and cluster level.
+fn sentences(inventory: &Inventory) -> Vec<Request> {
+    let mut all = Vec::new();
+    for (script, direction, text) in SENTENCES {
+        let has = inventory.scripts.iter().any(|s| s.0 == **script);
+        if !has && *script != b"Zyyy" {
+            continue;
+        }
+        for level in 0..4 {
+            for direction in [*direction, 1 - *direction, 2, 3] {
+                let mut request = Request::new(text, direction, script);
+                request.level = level;
+                all.push(request);
+            }
+        }
+    }
+    all
+}
+
+thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
+
+/// Compares both shapers on a font with Apple's tables: sentences, then seeded requests.
+fn compare(font: &FontRef, seed: u64, cases: usize) -> Result<Tally, String> {
+    let options = Default::default();
+    let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
+    let bytes = bytes.map_err(|e| e.to_string())?;
+    let compiled =
+        program::Program::new(program::LIBRARY, &bytes).map_err(|e| e.to_string())?;
+    let reference = harfrust::ShaperData::new(font);
+    let mut inventory = Inventory::new(font).with_absent();
+    inventory.vertical = true;
+    let choices = aat::choices(font).into_iter().map(|choice| choice.tag);
+    inventory.features.extend(choices.collect::<HashSet<_>>());
+    inventory.features.sort();
+    inventory.features.dedup();
+    let sentences = sentences(&inventory);
+    run(&inventory, seed, cases, &sentences, |r, _, gap| {
+        let expected = harfrust(&reference.shaper(font).build(), r);
+        let Some(plan) = program_plan(&compiled, r) else {
+            // A script that is not finished without passes.
+            let same = Shaped {
+                glyphs: expected.glyphs.clone(),
+                ..expected
+            };
+            return (expected, same);
+        };
+        RUN.with_borrow_mut(|run| {
+            let done = program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run);
+            done.unwrap_or_else(|e| panic!("{e}: {r:?}"));
+            (expected, program_shaped(run))
+        })
+    })
+}
+
+/// `AAT_ONLY` picks fonts by a part of their file's name.
+#[test]
+fn fonts_match() {
+    let only = std::env::var("AAT_ONLY").unwrap_or_default();
+    let seed = number("GLYPH_VM_SEED", 1);
+    let cases = number("GLYPH_VM_CASES", 1000) as usize;
+    let (mut total, mut wrong, mut refused) = (Tally::default(), 0, BTreeMap::new());
+    let fonts = each_font(
+        |font| [b"morx", b"kerx", b"trak"].iter().any(|tag| has(font, tag)),
+        |name, font| {
+            if !name.contains(&only) {
+                return;
+            }
+            match compare(font, seed, cases) {
+                Ok(tally) => {
+                    if let Some(first) = &tally.first {
+                        wrong += 1;
+                        println!("{name}: {} of {}, {:?}", tally.mismatches(), tally.cases, tally.classes);
+                        if wrong <= number("GLYPH_VM_SHOW", 1) {
+                            println!("{first}");
+                        }
+                    }
+                    total.merge(tally);
+                }
+                Err(reason) => refused.entry(reason).or_insert_with(Vec::new).push(name.to_string()),
+            }
+        },
+    );
+    for (reason, names) in &refused {
+        println!("REFUSED {reason}: {} fonts, {:?}", names.len(), &names[..names.len().min(4)]);
+    }
+    println!(
+        "{fonts} fonts, {} cases, {} glyphs, {wrong} fonts differ: {:?}",
+        total.cases, total.glyphs, total.classes
+    );
+    assert!(wrong == 0 && refused.is_empty());
 }

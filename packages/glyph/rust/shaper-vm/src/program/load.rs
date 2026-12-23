@@ -1,6 +1,7 @@
 //! Unpacks a program into the tables the machine indexes.
 
-use super::automaton::Automaton;
+use super::automaton::{Automaton, Transducer};
+use super::passes::{Choice, Group, Pass};
 use super::script;
 use super::unicode::Unicode;
 use super::wire::*;
@@ -129,7 +130,7 @@ pub(super) struct Op {
     pub skip: u32,
     pub at: usize,
     /// `Match`: the rules each class starts, one more than their place in `code`. `Pair`: the
-    /// entry of each first glyph.
+    /// entry of each first glyph. `Machine`: which transducer it is.
     pub starts: usize,
 }
 
@@ -173,8 +174,10 @@ pub(super) struct Setup {
     pub style: usize,
     /// For substitution and positioning, the default system and those of languages.
     pub systems: [(u32, Vec<(u32, u32)>); 2],
-    /// Whether positions come from the font's own table.
-    pub positions: bool,
+    /// Where positions come from: `FROM_LOOKUPS` and the like.
+    pub from: u32,
+    /// Whether the font's passes substitute glyphs.
+    pub rewrites: bool,
     /// Which of its tags the font lists the script under: see `PARAMETERS`.
     pub version: u32,
 }
@@ -260,6 +263,13 @@ pub struct Program {
     /// Operations of the legacy kern table, and whether each is for lines across.
     pub(super) kerns: Vec<(u32, bool)>,
     pub(super) kern_table: u32,
+    pub(super) transducers: Vec<Transducer>,
+    pub(super) rewriting: Vec<Pass>,
+    pub(super) placing: Vec<Pass>,
+    pub(super) choices: Vec<Choice>,
+    pub(super) groups: Vec<Group>,
+    /// What every grapheme's advance grows by, across and down.
+    pub(super) tracking: [i32; 2],
     pub(super) features: Vec<u32>,
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
@@ -335,7 +345,8 @@ impl Program {
             steps: Vec::new(),
             sequences: Vec::new(),
             sets: Vec::new(),
-            stride: (classes * kinds).div_ceil(32),
+            // A deleted glyph can have the class after the last.
+            stride: (classes * kinds + 1).div_ceil(32),
             kern_class: Vec::new(),
             columns: Vec::new(),
             cells: Vec::new(),
@@ -349,6 +360,12 @@ impl Program {
             triggers: Vec::new(),
             kerns: Vec::new(),
             kern_table: 0,
+            transducers: Vec::new(),
+            rewriting: Vec::new(),
+            placing: Vec::new(),
+            choices: Vec::new(),
+            groups: Vec::new(),
+            tracking: [0; 2],
             features: Vec::new(),
             styles: Vec::new(),
             systems: Vec::new(),
@@ -388,7 +405,7 @@ impl Program {
             }
         }
         program.kerning(r);
-        program.operations(r);
+        program.operations(r)?;
         for _ in 0..program.ops.len() {
             let triggers = (0..r.count()).map(|_| {
                 let n = r.count();
@@ -410,6 +427,7 @@ impl Program {
             .map(|(op, across)| (op, across != 0))
             .collect();
         program.kern_table = r.num();
+        program.passes(r)?;
         program.languages(r);
         program.settle_characters();
         (!r.short && r.bytes.is_empty()).then_some(program)
@@ -527,7 +545,7 @@ impl Program {
         self.both = r.all(n).into_iter().zip(r.all(n)).collect();
     }
 
-    fn operations(&mut self, r: &mut Reader) {
+    fn operations(&mut self, r: &mut Reader) -> Option<()> {
         for _ in 0..r.count() {
             let kind = r.num() as u8;
             let skip = r.num();
@@ -633,36 +651,7 @@ impl Program {
                         points(r, n, code);
                     }
                 }
-                KERN_STATES => {
-                    // Whether it moves glyphs across the line, classes, entries, glyphs and
-                    // their classes; three words an entry, and lists of values.
-                    code.push(r.num());
-                    let head = code.len();
-                    code.resize(head + 3, 0);
-                    let n = r.count();
-                    r.column(n, Shape::Ascending, code);
-                    r.column(n, Shape::Plain, code);
-                    let classes = r.num();
-                    let entries = r.count();
-                    let [next, flags] = [0; 2].map(|_| r.all(entries));
-                    let at = code.len();
-                    code[head] = n as u32;
-                    code[head + 1] = classes;
-                    code[head + 2] = (at - op.at) as u32;
-                    for (next, flags) in next.into_iter().zip(flags) {
-                        code.extend([next, flags, 0]);
-                    }
-                    for entry in 0..entries {
-                        if code[at + entry * 3 + 1] & ENTRY_VALUES != 0 {
-                            code[at + entry * 3 + 2] = code.len() as u32;
-                            let n = r.num();
-                            code.push(n);
-                            for _ in 0..n {
-                                code.push(r.signed() as u32);
-                            }
-                        }
-                    }
-                }
+                MACHINE => code.push(r.num()),
                 _ => {
                     // The set a mark is looked for past.
                     code.push(if kind == MARK_MARK { r.num() } else { 0 });
@@ -705,7 +694,15 @@ impl Program {
             }
             self.ops.push(op);
         }
-        for op in self.ops.iter_mut().filter(|op| op.kind == MATCH) {
+        for op in &mut self.ops {
+            if op.kind == MACHINE {
+                op.starts = self.transducers.len();
+                let transducer = Transducer::read(r, self.classes, self.kinds, &mut self.code)?;
+                self.transducers.push(transducer);
+            }
+            if op.kind != MATCH {
+                continue;
+            }
             op.starts = self.starts.len();
             self.starts.resize(op.starts + self.classes * self.kinds, 0);
             let n = r.count();
@@ -729,6 +726,54 @@ impl Program {
                 }
             }
         }
+        Some(())
+    }
+
+    fn passes(&mut self, r: &mut Reader) -> Option<()> {
+        let sets = self.sets.len() / self.stride;
+        let groups = r.count();
+        for list in [&mut self.rewriting, &mut self.placing] {
+            for _ in 0..r.count() {
+                let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
+                let is = |bit: u32| says & bit != 0;
+                list.push(Pass {
+                    op: op as usize,
+                    starts,
+                    starts_gone: is(STARTS_GONE),
+                    along: [is(ACROSS), is(DOWN)],
+                    turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
+                    group: group as usize,
+                    bits,
+                });
+                let kind = self.ops.get(op as usize)?.kind;
+                if !matches!(kind, SINGLE | KERN | MACHINE) || starts as usize >= sets {
+                    return None;
+                }
+            }
+        }
+        if self.rewriting.iter().any(|pass| pass.group >= groups) {
+            return None;
+        }
+        for _ in 0..r.count() {
+            let [tag, least, key, step, family] = [0; 5].map(|_| r.num());
+            self.choices.push(Choice {
+                tag,
+                least,
+                key,
+                step,
+                family,
+            });
+        }
+        for _ in 0..groups {
+            let flags = r.num();
+            let switches = (0..r.count()).map(|_| [0; 3].map(|_| r.num()));
+            self.groups.push(Group {
+                flags,
+                switches: switches.collect(),
+            });
+        }
+        self.tracking = [0; 2].map(|_| r.signed());
+        Some(())
     }
 
     fn languages(&mut self, r: &mut Reader) {
@@ -762,11 +807,13 @@ impl Program {
                 let languages = (0..r.count()).map(|_| (r.num(), r.num()));
                 (default, languages.collect())
             });
+            let how = r.num();
             self.setups.push(Setup {
                 style: style as usize,
                 version,
                 systems,
-                positions: r.num() != 0,
+                from: how & !REWRITES,
+                rewrites: how & REWRITES != 0,
             });
         }
         for _ in 0..r.count() {
@@ -911,6 +958,11 @@ impl Program {
         Some(self.sequences[i][2])
     }
 
+    /// The classes of a set, as bits.
+    pub(super) fn row(&self, set: u32) -> &[u32] {
+        &self.sets[set as usize * self.stride..][..self.stride]
+    }
+
     #[inline(always)]
     pub(super) fn has(&self, set: u32, class: u32) -> bool {
         let word = self.sets[set as usize * self.stride + (class >> 5) as usize];
@@ -955,6 +1007,11 @@ fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
 /// An absent attachment point. Coordinates are packed in half words and no font reaches the
 /// corner this one packs.
 pub(super) const ABSENT: u32 = 0x8000_8000;
+
+/// The coordinates packed in a point.
+pub(super) fn split(point: u32) -> (i32, i32) {
+    (point as i16 as i32, point as i32 >> 16)
+}
 
 /// Points as two columns of differences, packed in words.
 #[inline(never)]
