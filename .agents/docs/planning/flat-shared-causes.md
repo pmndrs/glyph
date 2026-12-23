@@ -127,7 +127,10 @@ check, on both shapers.
 
 ## Open
 
-- A and B need proof that the VM equals HarfBuzz at cluster level 1, joins and splices included, over the checks agent's fonts.
+- The VM at cluster level 1, reported by the checks agent (core `ca8637255`, 5,690 faces listed, 19 refused): 0 wrong of 6.6 million
+  joins, 0 wrong of about 300,000 splices. Of 1.49 million breaks called safe, 25 in 13 faces are wrong, and HarfBuzz is wrong in
+  the same way; those that could be repeated also fail at level 0. Not covered: other axis positions, joins and splices of
+  default programs, and the breaks of GeistMonoHighlight.
 - The trial of A and B has run, without the shaper fix of F. Letter before joiner and emoji: 4 of 4. Caret: 8 of 9, the rest is
   C. Character wrap: 2 of 3, the rest is D (`कहिन्दीक`: HarfBuzz calls the place before `हि` unsafe). Two of 940 random edit runs
   differ from a fresh layout; one by a dotted circle, the other probably too. Repeat with F.
