@@ -84,6 +84,9 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
         }
     }
     settle(program, plan, run, horizontal);
+    if run.work == 0 {
+        return Err(Error::Endless);
+    }
     run.spread_flags();
     Ok(())
 }
@@ -305,6 +308,9 @@ impl<'a> Machine<'a> {
                 self.retrigger(number);
                 seen |= self.run.lane[number];
             }
+        }
+        if self.run.allowance < 0 && seen != 0 {
+            self.run.work = 0;
         }
         if round.positions && self.run.has_gone {
             // Deleted glyphs can start operations too, but not as the glyphs they were.

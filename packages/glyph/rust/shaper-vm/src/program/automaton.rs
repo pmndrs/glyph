@@ -388,6 +388,7 @@ pub(super) fn act(
         depth: 0,
         places: [0; PLACES],
     };
+    acting.run.taken = 0;
     let mut state = START;
     loop {
         let run = &mut *acting.run;
@@ -398,7 +399,7 @@ pub(super) fn act(
                 break;
             }
             state = START;
-            run.seek(run.write + 1);
+            run.advance();
             continue;
         }
         let class = glyph.map_or(0, |glyph| transducer.class(glyph));
@@ -409,7 +410,7 @@ pub(super) fn act(
         let is_over = glyph.is_none();
         if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
             let start = run.write - 1;
-            run.unsafe_to_break(start, at + 1);
+            run.unsafe_from(start, at + 1);
         }
         if edge.operand != 0 {
             acting.list(edge.operand as usize, edge.flags & STAY != 0);
@@ -419,10 +420,11 @@ pub(super) fn act(
         if run.read >= run.glyphs.len() || run.work == 0 {
             break;
         }
-        if edge.flags & STAY == 0 {
-            run.seek(run.write + 1);
-        } else {
-            run.spend(1);
+        if edge.flags & STAY != 0 {
+            run.allowance -= 1;
+        }
+        if edge.flags & STAY == 0 || run.allowance < 0 {
+            run.advance();
         }
     }
     run.placing = placing;
@@ -464,7 +466,9 @@ impl Acting<'_> {
                 }
                 PUT_IN => {
                     size += code[2] as usize;
-                    self.put_in(code[1], &code[3..size], stays);
+                    if !self.put_in(code[1], &code[3..size], stays) {
+                        return;
+                    }
                 }
                 PUSH => {
                     if self.depth != 0 && self.places[(self.depth - 1) % PLACES] == here {
@@ -540,22 +544,24 @@ impl Acting<'_> {
         glyphs[middle..].reverse();
     }
 
-    /// Writes glyphs beside the current one or the marked one.
-    fn put_in(&mut self, how: u32, glyphs: &[u32], stays: bool) {
+    /// Writes glyphs beside the current one or the marked one, if there is any allowance left.
+    fn put_in(&mut self, how: u32, glyphs: &[u32], stays: bool) -> bool {
         let program = self.program;
         let run = &mut *self.run;
         let end = run.write;
         let is_marked = how & AT_MARK != 0;
-        if is_marked {
-            run.seek(self.mark);
+        run.allowance -= glyphs.len() as i64;
+        if run.allowance <= 0 {
+            return false;
         }
-        // A record made counts for more than one looked at.
-        run.spend(16 * glyphs.len());
+        if is_marked {
+            run.go(self.mark);
+        }
         run.open(glyphs.len() + 1);
         let current = run.glyphs.get(run.read).copied();
         let is_after = current.is_some() && how & BEFORE == 0;
         let Some(mut glyph) = current.or_else(|| run.glyphs[..run.write].last().copied()) else {
-            return;
+            return true;
         };
         if is_after {
             run.glyphs[run.write] = glyph;
@@ -568,17 +574,19 @@ impl Acting<'_> {
         }
         if is_after {
             run.read += 1;
+            run.taken += 1;
         } else if current.is_some() {
             // One put in as deleted takes the glyph it is put before with it.
             run.glyphs[run.read].props = glyph.props;
         }
         if is_marked {
-            run.seek(end + glyphs.len());
+            run.go(end + glyphs.len());
             let after = (run.read + 1).min(run.glyphs.len());
-            run.unsafe_to_break(self.mark, after);
+            run.unsafe_from(self.mark, after);
         } else {
-            run.seek(if stays { end } else { end + glyphs.len() });
+            run.go(if stays { end } else { end + glyphs.len() });
         }
+        true
     }
 
     fn fold(&mut self, terms: &[u32], is_short: bool) {
@@ -603,8 +611,7 @@ impl Acting<'_> {
             };
             at = last;
             let start = place(&self.places, at);
-            run.spend(end.abs_diff(start));
-            run.seek(start);
+            run.go(start);
             let Some(term) = term else { break };
             let glyph = run.glyphs[run.read].id & 0xFFFF;
             let Some(value) = find(&program.code[*term as usize >> 1..], glyph) else {
@@ -620,20 +627,22 @@ impl Acting<'_> {
                 break;
             };
             run.put(program, run.read, *whole);
+            run.advance();
             let after = place(&self.places, self.depth - 1) + 1;
             while self.depth - 1 > at {
                 self.depth -= 1;
-                run.seek(place(&self.places, self.depth));
+                run.go(place(&self.places, self.depth));
                 run.glyphs[run.read].vanish();
                 run.has_gone = true;
                 run.seen.gone = true;
+                run.advance();
             }
-            run.seek(after);
+            run.go(after);
             if run.level < 2 {
                 run.merge(start, run.write);
             }
         }
-        run.seek(end);
+        run.go(end);
     }
 
     fn shift(&mut self, distances: &[u32]) {
@@ -660,7 +669,7 @@ impl Acting<'_> {
         }
         let here = (self.run.read + 1).min(self.run.glyphs.len());
         for (back, distance) in distances.iter().enumerate() {
-            self.run.spend(1);
+            self.run.charge(1);
             let place = self.places[(self.depth + FEW * back - 1 - back) % FEW];
             if place < self.run.glyphs.len() {
                 self.run.unsafe_to_break(place, here);
