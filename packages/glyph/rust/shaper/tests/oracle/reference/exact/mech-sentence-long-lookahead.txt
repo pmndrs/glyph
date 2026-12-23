@@ -9,9 +9,9 @@ stage bidi value 8 f6945fb1f790b91d
 stage style value 26 8715efee655953e6
 stage shaping_run value 5 c9f3a0db959c2e76
 stage shape value 14 e7617c2ca12fbdc8
-stage cluster value 29 fb70aebb1d0573e7
+stage cluster value 29 f80b83775dcd231b
 stage cluster identity 4 186dab5542b7b0de
-stage cluster repr 11 cdb9749ca9bdc6fe
+stage cluster repr 11 5c98457581a150ff
 stage run_local repr 16 5679fd76956a2a15
 stage flow value 35 a690254d0ed30594
 stage positioned identity 3 d2feeefa96fef179
@@ -27,27 +27,27 @@ stage gather value 36 fcafe909ddf62ac3
 stage gpu identity 2 e94dbbbe3c4a77a1
 stage gpu value 3 e389c02bacc888f4
 step 01 capitalize
-class value 230 5fca2d53de8567f1
+class value 230 0bfbdaf2d1ff6d25
 class identity 22 87109953cadaf008
-class repr 44 c98dbe8d5016c1ea
+class repr 44 2e1be33812bb1ff7
 class wire 1 2336a2879837b376
 step 02 restore
-class value 230 52a75e34ef2739a2
+class value 230 ad2016b67501fed2
 class identity 22 84534515b526578b
-class repr 44 04c30caf52ab262c
+class repr 44 c5dfabc3aa85dbe4
 class wire 1 8f576a1dca2cb59d
 step 03 delete 7 at 77
-class value 230 d61ca52986796949
+class value 230 abe9ed4ac134ebc0
 class identity 22 dab842e81ecc38c9
-class repr 44 602e3a2788620e05
+class repr 44 1d148e8cd0a54cf2
 class wire 1 0f635d68618da202
 step 04 width 149
-class value 230 a59fc8f567cdb9c0
+class value 230 bac5d5d2c24a139e
 class identity 22 52a6145e188a5077
-class repr 44 039f8450343f3ab6
+class repr 44 35fcf10242353918
 class wire 1 b9a668e07f1c57b6
 step 05 width 149.01563
-class value 230 9d7150587046e68d
+class value 230 1af7095674ef9ee9
 class identity 22 52a6145e188a5077
-class repr 44 039f8450343f3ab6
+class repr 44 35fcf10242353918
 class wire 1 d2fb69dd37f15e60

@@ -9,9 +9,9 @@ stage bidi value 8 ddbe36d7e028b482
 stage style value 26 62453dfa1d28857f
 stage shaping_run value 5 9b6e39fcf7d56f63
 stage shape value 14 72f08538dc05c0ae
-stage cluster value 29 ad0486c0c5e00710
+stage cluster value 29 219b19cc6f9e0ed1
 stage cluster identity 4 2cdf0da2d3e1e83e
-stage cluster repr 11 8df6de148caba80e
+stage cluster repr 11 01d7fa02440dd866
 stage run_local repr 16 3526bdbc4050a086
 stage flow value 35 7b9360265d3bf21b
 stage positioned identity 3 381ee3db462073cd
@@ -29,52 +29,52 @@ stage gpu value 3 8d58caf6e9d68be5
 stage plan value 23 6bae3a3bb7fd0ec8
 stage plan identity 7 b65a14036160df65
 step 01 insert in the first region
-class value 253 710ae92d86a47683
+class value 253 b025f1304af834cf
 class identity 29 b57481a11e111867
-class repr 44 0b42814b06e9fb15
+class repr 44 479ee4a4929b528c
 class wire 1 803282ddc542151a
 step 02 delete in a later region
-class value 253 cea41bea88d690fb
+class value 253 c83cbd687b98bb5a
 class identity 29 ee87a670d25fa40b
-class repr 44 e0b02a649db50d40
+class repr 44 928fe03b3488b990
 class wire 1 64cb1312a15d4d6d
 step 03 narrower measure
-class value 253 0e5a276dd899fa0f
+class value 253 e595c71d30316632
 class identity 29 ee87a670d25fa40b
-class repr 44 e0b02a649db50d40
+class repr 44 928fe03b3488b990
 class wire 1 c228cb572d2b143b
 step 04 shorter regions
-class value 253 48c6a80ab52db2e9
+class value 253 6bda8523420e7bc3
 class identity 29 ee87a670d25fa40b
-class repr 44 e0b02a649db50d40
+class repr 44 928fe03b3488b990
 class wire 1 1f8414fdd154b72b
 step 05 three columns, wider gap
-class value 253 255d8f05cdf2100b
+class value 253 218a5a0da710bcbd
 class identity 29 859b330738b71879
-class repr 44 c3b0ed7e3a26d061
+class repr 44 8156494b79ca102e
 class wire 1 3ebe05feccf6e433
 step 06 one region
-class value 253 1914c8ce97ad3043
+class value 253 ba1891ab620bcba3
 class identity 29 7672b6dea5ba047b
-class repr 44 0e485dcbfde0a59d
+class repr 44 2f6f3914d92aad1d
 class wire 1 aa8c291fe62c2790
 step 07 the starting regions
-class value 253 cea41bea88d690fb
+class value 253 c83cbd687b98bb5a
 class identity 29 673e793b1d32b8bf
-class repr 44 e0b02a649db50d40
+class repr 44 928fe03b3488b990
 class wire 1 14f47e054e16dc9c
 step 08 regions Boxes { boxes: [RegionBox { inline_start: 0.0, block_start: 0.0, inline_end: 252.0, block_end: 90.0 }, RegionBox { inline_start: 20.0, block_start: 100.0, inline_end: 332.0, block_end: 260.0 }, RegionBox { inline_start: 0.0, block_start: 0.0, inline_end: 0.0, block_end: 0.0 }], count: 2 } height 400
-class value 253 5c67ccf88b473785
+class value 253 d51dcacee7799731
 class identity 29 a03910b4626402aa
-class repr 44 4c7ab8e897d0f5dc
+class repr 44 d45908e8a4f908ed
 class wire 1 0ff4a9326b08b05f
 step 09 replace 1 at 0
-class value 253 c38ae82063e98d70
+class value 253 8c078f169f81bea0
 class identity 29 4e2481b9742370e1
-class repr 44 4d9b50bb5f6b9c24
+class repr 44 e6ddb0c2345f862e
 class wire 1 d59d81531fe90057
 step 10 add span 33..52
-class value 265 5cd65eae6ed7e030
+class value 265 a989293278554e9b
 class identity 29 3ce042a11dbec2ce
-class repr 44 4d9b50bb5f6b9c24
+class repr 44 e6ddb0c2345f862e
 class wire 1 9c5c91afc5341568

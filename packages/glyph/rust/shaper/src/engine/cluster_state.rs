@@ -40,7 +40,6 @@ use super::{
 };
 
 pub(crate) const CLUSTER_SAFE_BEFORE: u8 = 1 << 0;
-pub(crate) const CLUSTER_REQUIRED_BREAK: u8 = 1 << 1;
 pub(crate) const CLUSTER_HARD_BREAK: u8 = 1 << 2;
 pub(crate) const CLUSTER_ALLOWED_BREAK: u8 = 1 << 3;
 /// The cluster starts with U+0020 — a justifiable, shrinkable word space.
@@ -1034,10 +1033,7 @@ mod tests {
             CLUSTER_SAFE_BEFORE | CLUSTER_ALLOWED_BREAK | CLUSTER_SPACE
         );
         assert_eq!(clusters.flags[2], CLUSTER_SAFE_BEFORE);
-        assert_eq!(
-            clusters.flags[3],
-            CLUSTER_HARD_BREAK | CLUSTER_REQUIRED_BREAK
-        );
+        assert_eq!(clusters.flags[3], CLUSTER_HARD_BREAK);
 
         let capacities = (
             clusters.starts.capacity(),
@@ -1083,11 +1079,7 @@ mod tests {
         assert_eq!(clusters.flags[2], 0);
         assert_eq!(
             clusters.chunk_flags_or,
-            [CLUSTER_SAFE_BEFORE
-                | CLUSTER_SPACE
-                | CLUSTER_HARD_BREAK
-                | CLUSTER_REQUIRED_BREAK
-                | CLUSTER_ALLOWED_BREAK],
+            [CLUSTER_SAFE_BEFORE | CLUSTER_SPACE | CLUSTER_HARD_BREAK | CLUSTER_ALLOWED_BREAK],
             "chunk summaries never fold the correction marker"
         );
     }
@@ -1412,6 +1404,31 @@ mod tests {
             ends,
             ..Default::default()
         }
+    }
+
+    /// Layout reads forced breaks from `CLUSTER_HARD_BREAK` alone. That holds because every break UAX #14 requires
+    /// inside a text follows a control that is a cluster of its own, and sets that flag.
+    #[test]
+    fn every_required_break_inside_a_text_ends_a_hard_break_cluster() {
+        let mut unicode = UnicodeAnalysis::default();
+        for unit in (0..=u16::MAX).filter(|unit| !(0xd800..0xe000).contains(unit)) {
+            for next in [0x61, 0x301, 0x200d] {
+                unicode.analyze(&[0x61, unit, next]).unwrap();
+                let required = unicode
+                    .line_breaks()
+                    .iter()
+                    .filter(|line_break| line_break.required && line_break.position < 3)
+                    .map(|line_break| line_break.position);
+                let hard = build::is_hard_break_unit(unit);
+                assert!(required.eq(hard.then_some(2)), "U+{unit:04X} {next:04X}");
+                assert!(
+                    !hard || unicode.grapheme_boundaries() == [0, 1, 2, 3],
+                    "U+{unit:04X} {next:04X}"
+                );
+            }
+        }
+        unicode.analyze(&[0x61, 0x0d, 0x0a, 0x61]).unwrap();
+        assert_eq!(unicode.grapheme_boundaries(), [0, 1, 3, 4]);
     }
 
     #[test]

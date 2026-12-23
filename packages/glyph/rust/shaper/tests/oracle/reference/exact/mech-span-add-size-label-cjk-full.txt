@@ -9,9 +9,9 @@ stage bidi value 8 35d360cea33b14f4
 stage style value 26 5ff587fa053c2e5e
 stage shaping_run value 5 ccfe9723decea694
 stage shape value 14 25be8a392dff4013
-stage cluster value 29 4614072b9daa7932
+stage cluster value 29 35f32f9a89f61633
 stage cluster identity 4 e5f7a2260d02eabc
-stage cluster repr 8 ad7c653b943f5588
+stage cluster repr 8 a37724858da2feea
 stage run_local repr 16 d785ae4d03b40cf6
 stage flow value 35 8f20c5efe748e706
 stage positioned identity 3 50ad2d41159b0f05
@@ -27,12 +27,12 @@ stage gather value 36 1e14fc1c2a1ffc46
 stage gpu identity 2 37519f6fab1b8bf7
 stage gpu value 3 cbf1e67a12b1af9d
 step 01 change the span
-class value 230 562357cd5a9ba17b
+class value 230 8d20dbd92240882b
 class identity 22 51ce9a4a67d39f08
-class repr 41 f4d817bccd1b64df
+class repr 41 b77106aa56ccb925
 class wire 1 68ebc180fb4cd1ea
 step 02 restore
-class value 230 2249915a752e30ae
+class value 230 9b7bba5abdb86672
 class identity 22 a7a82f21be69bb71
-class repr 41 eaeb10b80b01da74
+class repr 41 49a249520a0718e9
 class wire 1 508d5df8fa222066

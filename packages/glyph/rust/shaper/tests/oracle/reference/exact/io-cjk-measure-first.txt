@@ -9,9 +9,9 @@ stage bidi value 8 c7822a61a8f51fc4
 stage style value 26 5d99685323fa37b8
 stage shaping_run value 5 eaac046e3e44b5af
 stage shape value 14 c01de73fa52f1128
-stage cluster value 29 479d7b1c91179164
+stage cluster value 29 7e56b1b2e6217f27
 stage cluster identity 4 02caf21fe339d80c
-stage cluster repr 8 4068c9d1445023fb
+stage cluster repr 8 b7d5c98d6f51ff6f
 stage run_local repr 16 40bdae4f10ed78fd
 stage flow value 35 b23a2339f6341acb
 stage positioned identity 3 eb77ed9b2b49240f
@@ -29,37 +29,37 @@ stage gpu value 3 6701e08efb56adc1
 stage plan value 23 88883c491a72c2b9
 stage plan identity 7 b65a14036160df65
 step 01 add one at the end
-class value 233 8c0bec8e29a273d8
+class value 233 daa5bf432931f347
 class identity 27 9db4e18ebbe83b9b
-class repr 41 8dd0aa8f31a9700f
+class repr 41 0bf2a86c01b13143
 class wire 1 94644a64afc43f2a
 step 02 move and grow the middle one
-class value 233 8c0bec8e29a273d8
+class value 233 daa5bf432931f347
 class identity 27 9db4e18ebbe83b9b
-class repr 41 8dd0aa8f31a9700f
+class repr 41 0bf2a86c01b13143
 class wire 1 6889dcc9c8c868ab
 step 03 align to the text top with margins
-class value 233 8c0bec8e29a273d8
+class value 233 daa5bf432931f347
 class identity 27 9db4e18ebbe83b9b
-class repr 41 8dd0aa8f31a9700f
+class repr 41 0bf2a86c01b13143
 class wire 1 d1584aacf6bcb96c
 step 04 edit the text and leave the objects
-class value 233 e0971eb8347dbae4
+class value 233 077c21a102980945
 class identity 27 f2c159f5784946d5
-class repr 41 df1b1f840ba27b80
+class repr 41 f58a3a7159ad6e23
 class wire 1 2db30811ab727133
 step 05 narrow the measure and re-anchor
-class value 233 524b42ea64cb6c2f
+class value 233 bb6e63a48579d5fa
 class identity 27 f505e7b1fba18ae2
-class repr 41 99bcffec3bb3b8c6
+class repr 41 3d4e05397ccc083e
 class wire 1 53e76e7e8a4307c4
 step 06 remove every object
-class value 233 524b42ea64cb6c2f
+class value 233 bb6e63a48579d5fa
 class identity 27 f505e7b1fba18ae2
-class repr 41 99bcffec3bb3b8c6
+class repr 41 3d4e05397ccc083e
 class wire 1 092cd7f4e719d47e
 step 07 put two back
-class value 233 524b42ea64cb6c2f
+class value 233 bb6e63a48579d5fa
 class identity 27 f505e7b1fba18ae2
-class repr 41 99bcffec3bb3b8c6
+class repr 41 3d4e05397ccc083e
 class wire 1 4e77c336b1d547fc
