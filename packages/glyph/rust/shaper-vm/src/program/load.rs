@@ -311,9 +311,11 @@ impl Program {
         let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
         // Deleted glyphs have metrics too, the last.
         let advances = r.deltas(count + 1);
-        let upright = Upright::read(r, count + 1);
-        let extents = extents(r);
-        let vertical = upright.map_or(Vec::new(), |upright| upright.place(count + 1, &extents));
+        let mut vertical = Vec::new();
+        if r.num() != 0 {
+            let heights = r.deltas(count + 1);
+            vertical = heights.into_iter().zip(r.deltas(count + 1)).collect();
+        }
         let mut program = Self {
             unicode: Unicode::new(),
             facts,
@@ -325,7 +327,7 @@ impl Program {
             glyphs,
             advances,
             vertical,
-            extents,
+            extents: extents(r),
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
@@ -582,8 +584,13 @@ impl Program {
                     self.starts.resize(op.starts + self.glyphs.len(), 0);
                     let n = r.count();
                     let firsts = r.ascending(n);
+                    let starts = &mut self.starts[op.starts..];
                     for (first, entry) in firsts.into_iter().zip(r.deltas(n)) {
-                        self.starts[op.starts + first as usize] = entry as u16 + 1;
+                        let Some(start) = starts.get_mut(first as usize) else {
+                            r.short = true;
+                            break;
+                        };
+                        *start = entry as u16 + 1;
                     }
                 }
                 MATCH => {
@@ -979,64 +986,6 @@ impl Program {
     pub fn has_vertical_metrics(&self) -> bool {
         !self.vertical.is_empty()
     }
-}
-
-/// What a program says of vertical text.
-struct Upright {
-    /// How far the line reaches above and below.
-    line: [i32; 2],
-    heights: Option<Vec<u32>>,
-    origins: Option<Vec<u32>>,
-}
-
-impl Upright {
-    #[inline(never)]
-    fn read(r: &mut Reader, count: usize) -> Option<Self> {
-        let says = r.num();
-        if says == 0 {
-            return None;
-        }
-        Some(Self {
-            line: [r.signed(), r.signed()],
-            heights: (says & LISTS_HEIGHTS != 0).then(|| mostly_one(r, count)),
-            origins: (says & LISTS_ORIGINS != 0).then(|| mostly_one(r, count)),
-        })
-    }
-
-    /// The height and origin of each glyph.
-    fn place(self, count: usize, extents: &[[i32; 4]]) -> Vec<(u32, u32)> {
-        let [above, below] = self.line;
-        let high = above.wrapping_add(below);
-        let height = |g: usize| self.heights.as_ref().map_or(high as u32, |all| all[g]);
-        let center = |g: usize| match extents.get(g) {
-            Some([_, top, _, height]) if *height != i32::MIN => {
-                top.wrapping_add(high.wrapping_add(*height) >> 1)
-            }
-            _ => above,
-        };
-        let origin = |g| {
-            self.origins
-                .as_ref()
-                .map_or_else(|| center(g) as u32, |all| all[g])
-        };
-        (0..count).map(|g| (height(g), origin(g))).collect()
-    }
-}
-
-/// A column of which most values may be the same.
-#[inline(never)]
-fn mostly_one(r: &mut Reader, count: usize) -> Vec<u32> {
-    let Some(others) = r.count().checked_sub(1) else {
-        return r.deltas(count);
-    };
-    let mut column = vec![r.signed() as u32; count];
-    for (glyph, value) in r.ascending(others).into_iter().zip(r.deltas(others)) {
-        match column.get_mut(glyph as usize) {
-            Some(place) => *place = value,
-            None => r.short = true,
-        }
-    }
-    column
 }
 
 const NO_BOX: [i32; 4] = [i32::MIN; 4];

@@ -9,7 +9,7 @@
 //! that can be reached, so a malformed table means here what it means there. States nothing leads
 //! to, classes that act alike and states that act alike are gone from the result.
 
-use super::{refuse, OrRefuse, Result};
+use super::{refuse, sound, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
 use read_fonts::tables::feat::FeatureName;
@@ -52,9 +52,8 @@ pub enum Action {
     Swap([u8; 2], [bool; 2]),
     /// Replaces a glyph by what a map says of it, if anything.
     Replace(At, usize),
-    /// Puts glyphs beside another: whether before it, and whether the list stops short, which
-    /// leaves the glyph itself behind them.
-    Insert(At, bool, Vec<u16>, bool),
+    /// Puts glyphs beside another: whether before it.
+    Insert(At, bool, Vec<u16>),
     /// Remembers the place, once.
     Push,
     /// Remembers the place, or forgets all when that is one too many.
@@ -85,7 +84,6 @@ pub struct Term {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Hang {
-    AsIs,
     By(i32, i32),
     /// Maps of points, of the marked glyph and of this one. A glyph without a point has it at the
     /// origin.
@@ -320,6 +318,30 @@ fn all_listed<T: LookupValue>(lookup: &Lookup, glyphs: u32) -> BTreeSet<u16> {
         Lookup::Format8(_) | Lookup::Format10(_) => BTreeSet::new(),
         _ => listed::<T>(lookup, glyphs, |_| true),
     }
+}
+
+/// What a lookup says of a glyph where its values can have any width, and zero where it does not.
+/// Lists from one glyph on have values as wide as `size`, not of two bytes at most.
+fn any_value<T: LookupValue + Into<u32>>(lookup: &Lookup, size: usize, glyph: u16) -> u32 {
+    let from = |first: u16| glyph.checked_sub(first).map(usize::from);
+    let number = |data: FontData, at: usize, size: usize| {
+        let bytes = data.as_bytes().get(at..at + size)?;
+        Some(bytes.iter().fold(0, |n, byte| n << 8 | *byte as u32))
+    };
+    let found = match lookup {
+        Lookup::Format8(l) => {
+            let place = from(l.first_glyph()).filter(|i| *i < l.glyph_count() as usize);
+            place.and_then(|i| number(l.offset_data(), 6 + i * size, size))
+        }
+        Lookup::Format10(l) => {
+            let place = from(l.first_glyph()).filter(|i| *i < l.glyph_count() as usize);
+            let size = l.unit_size() as usize;
+            place.and_then(|i| number(l.offset_data(), 8 + i * size, size))
+        }
+        _ if glyph == DELETED => None,
+        _ => lookup.value::<T>(glyph).ok().map(T::into),
+    };
+    found.unwrap_or(0)
 }
 
 /// What a lookup says of every glyph.
@@ -721,18 +743,15 @@ impl Lower<morx::InsertionEntryData> for Insertion<'_> {
         let insert = |at: At, index: u16, count: u16, before: bool| {
             let glyphs = (0..count).map_while(|i| self.0.get(index as usize + i as usize));
             let glyphs: Vec<u16> = glyphs.map(|g| g.get().to_u16()).collect();
-            let falls_short = glyphs.len() < count as usize;
-            (Action::Insert(at, before, glyphs, falls_short), falls_short)
+            // All of them or none.
+            let is_whole = glyphs.len() == count as usize;
+            Action::Insert(at, before, if is_whole { glyphs } else { Vec::new() })
         };
         let (flags, payload) = (entry.flags, &entry.payload);
         let mut actions = Vec::new();
         let index = payload.marked_insert_index.get();
         if index != 0xFFFF {
-            let (action, falls_short) = insert(At::Mark, index, flags & 31, flags & 0x400 != 0);
-            actions.push(action);
-            if falls_short {
-                return Ok(actions);
-            }
+            actions.push(insert(At::Mark, index, flags & 31, flags & 0x400 != 0));
         }
         if flags & MARKS != 0 {
             actions.push(Action::Mark);
@@ -740,7 +759,7 @@ impl Lower<morx::InsertionEntryData> for Insertion<'_> {
         let index = payload.current_insert_index.get();
         if index != 0xFFFF {
             let count = flags >> 5 & 31;
-            actions.push(insert(At::Here, index, count, flags & 0x800 != 0).0);
+            actions.push(insert(At::Here, index, count, flags & 0x800 != 0));
         }
         Ok(actions)
     }
@@ -819,7 +838,7 @@ impl Lower<BigEndian<u16>> for Anchors<'_> {
                 }
                 // Points of the outlines, which the reference does not look up.
                 ControlPoints(_) => None,
-                AnchorPoints(_) => Some(Hang::AsIs),
+                AnchorPoints(_) => Some(Hang::By(0, 0)),
             };
             match (hang, &self.table.actions) {
                 (Some(hang), _) => actions.push(Action::Hang(hang)),
@@ -841,14 +860,14 @@ fn starts_of(machine: &Machine) -> BTreeSet<u16> {
 
 /// The chains of a `morx` table, or nothing without one.
 pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
-    let Ok(table) = font.morx() else {
+    let bytes = sound::table(font, b"morx", sound::has_morx);
+    let (Some(bytes), Ok(table)) = (bytes, font.morx()) else {
         return Ok(Vec::new());
     };
     let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
-    let bytes = font.table_data(Tag::new(b"morx")).unwrap_or_default();
     let mut chains = Vec::new();
     let mut end = 8;
-    for chain in table.chains().iter() {
+    for chain in table.chains().iter().take(table.n_chains() as usize) {
         let Ok(chain) = chain else {
             continue;
         };
@@ -861,7 +880,7 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
             add: f.enable_flags(),
         });
         let mut substitutions = Vec::new();
-        for subtable in chain.subtables().iter() {
+        for subtable in chain.subtables().iter().take(chain.n_subtables() as usize) {
             let Ok(subtable) = subtable else {
                 continue;
             };
@@ -1016,15 +1035,15 @@ fn components(table: &morx::LigatureSubtable, offsets: &[i32], machine: &mut Mac
 
 /// The subtables of a `kerx` table, or nothing without one.
 pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
-    let Ok(table) = font.kerx() else {
+    let bytes = sound::table(font, b"kerx", sound::has_kerx);
+    let (Some(bytes), Ok(table)) = (bytes, font.kerx()) else {
         return Ok(Vec::new());
     };
     let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
-    let ankr = font.ankr().ok();
-    let bytes = font.table_data(Tag::new(b"kerx")).unwrap_or_default();
+    let ankr = sound::table(font, b"ankr", sound::has_ankr).and(font.ankr().ok());
     let (mut start, mut left) = (8, table.n_tables());
     let mut all = Vec::new();
-    for subtable in table.subtables().iter() {
+    for subtable in table.subtables().iter().take(left as usize) {
         let Ok(subtable) = subtable else {
             continue;
         };
@@ -1078,9 +1097,11 @@ fn kerning(
     let of = GlyphId::new;
     // With tuples a distance says where in the subtable its own are, of which the first is that of
     // the font as it is.
-    let settled = |value: i32| {
-        let is_there = |at: &usize| at.checked_add(tuples as usize * 2) <= Some(whole.len());
-        match usize::try_from(value).ok().filter(is_there) {
+    let settled = |list: usize, value: i32| {
+        let end = |at: usize| at.checked_add((tuples as usize).checked_mul(2)?);
+        let is_there = |at: &usize| end(*at).is_some_and(|end| end <= whole.len());
+        let at = list.checked_add_signed(value as isize);
+        match at.filter(is_there) {
             _ if tuples == 0 => value,
             Some(at) => whole.read_at::<i16>(at).unwrap_or(0) as i32,
             None => 0,
@@ -1101,7 +1122,7 @@ fn kerning(
             for pair in table.pairs() {
                 let (left, right) = (pair.left(), pair.right());
                 let value = table.kerning(left.into(), right.into());
-                let value = settled(value.unwrap_or(0));
+                let value = settled(0, value.unwrap_or(0));
                 let row = pairs.rows[&left.to_u16()] as usize;
                 pairs.cells[row][pairs.columns[&right.to_u16()] as usize] = value;
             }
@@ -1119,29 +1140,46 @@ fn kerning(
                 // that for its number.
                 &|a, b| {
                     let at = (row(a) + column(b)) as usize / 2;
-                    Some(settled(table.array.get(at)?.get() as i32))
+                    Some(settled(0, table.array.get(at)?.get() as i32))
                 },
             ))
         }
         Format6(table) => {
-            let value = |a: u16, b: u16| table.kerning(of(a as u32), of(b as u32));
+            // Where the distances of several masters are goes by a list of its own.
+            let list = whole.read_at::<u32>(32).unwrap_or(0) as usize;
+            let array = whole.read_at::<u32>(28).unwrap_or(0) as usize;
+            let grid = |[rows, columns]: [&dyn Fn(u16) -> u32; 2], size: usize| {
+                let value = |left: u16, right: u16| {
+                    let cell = rows(left).checked_add(columns(right))? as usize;
+                    let at = cell.checked_mul(size)?.checked_add(array)?;
+                    let value = if size == 4 {
+                        whole.read_at::<i32>(at).ok()?
+                    } else {
+                        whole.read_at::<i16>(at).ok()? as i32
+                    };
+                    Some(settled(list, value))
+                };
+                let [starts, seconds] = match table {
+                    kerx::Subtable6::ShortValues(rows, columns, ..) => {
+                        [rows, columns].map(|side| all_listed::<u16>(&side.lookup, glyphs))
+                    }
+                    kerx::Subtable6::LongValues(rows, columns, ..) => {
+                        [rows, columns].map(|side| all_listed::<u32>(&side.lookup, glyphs))
+                    }
+                };
+                pairs(starts, seconds, [rows, columns], &value)
+            };
             Kerning::Pairs(match table {
-                kerx::Subtable6::ShortValues(rows, columns, ..) => pairs(
-                    all_listed::<u16>(&rows.lookup, glyphs),
-                    all_listed::<u16>(&columns.lookup, glyphs),
-                    [&|g| rows.value(g).unwrap_or(0) as u32, &|g| {
-                        columns.value(g).unwrap_or(0) as u32
-                    }],
-                    &value,
-                ),
-                kerx::Subtable6::LongValues(rows, columns, ..) => pairs(
-                    all_listed::<u32>(&rows.lookup, glyphs),
-                    all_listed::<u32>(&columns.lookup, glyphs),
-                    [&|g| rows.value(g).unwrap_or(0), &|g| {
-                        columns.value(g).unwrap_or(0)
-                    }],
-                    &value,
-                ),
+                kerx::Subtable6::ShortValues(rows, columns, ..) => {
+                    let [row, column] =
+                        [rows, columns].map(|side| |g| any_value::<u16>(&side.lookup, 2, g));
+                    grid([&row, &column], 2)
+                }
+                kerx::Subtable6::LongValues(rows, columns, ..) => {
+                    let [row, column] =
+                        [rows, columns].map(|side| |g| any_value::<u32>(&side.lookup, 4, g));
+                    grid([&row, &column], 4)
+                }
             })
         }
         Format1(table) => {
@@ -1295,7 +1333,8 @@ pub fn substitutes(font: &FontRef) -> bool {
             .map_or(0, |table| table.as_bytes().len())
     };
     let tags = [*b"morx", *b"GSUB", *b"GDEF"];
-    font.morx().is_ok() && tags.map(|t| length(Tag::new(&t))) != [19892, 2794, 340]
+    sound::table(font, b"morx", sound::has_morx).is_some()
+        && tags.map(|t| length(Tag::new(&t))) != [19892, 2794, 340]
 }
 
 /// How much every grapheme's advance grows in horizontal and in vertical text. The font says it
@@ -1305,8 +1344,14 @@ pub fn tracking(font: &FontRef) -> [i32; 2] {
     let (Ok(trak), Ok(_)) = (font.trak(), font.stat()) else {
         return [0; 2];
     };
-    let tracks = [trak.horiz(), trak.vert()].map(|data| data.transpose().ok().flatten());
-    tracks.map(|data| {
+    let bytes = trak.offset_data().as_bytes();
+    let sides = [
+        (trak.horiz_offset(), trak.horiz()),
+        (trak.vert_offset(), trak.vert()),
+    ];
+    sides.map(|(offset, data)| {
+        let is_sound = sound::has_tracks(bytes, offset.offset().to_u32() as usize);
+        let data = data.transpose().ok().flatten().filter(|_| is_sound);
         let data = data.and_then(|data| track(&data, trak.offset_data(), SIZE));
         data.unwrap_or(0.0).round() as i32
     })

@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -130,34 +130,22 @@ pub const TURNED_BACKWARD: u32 = 16;
 /// A deleted glyph is among those it needs besides one that starts it.
 pub const NEEDS_GONE: u32 = 32;
 
-/// Attaches the glyph to the marked one, where it is.
-pub const HANG_AS_IS: u32 = 15;
-
 /// Remembers the place in a ring of eight, which starts out full of the first place.
-pub const NOTE: u32 = 16;
+pub const NOTE: u32 = 15;
 /// Moves the glyphs at the places in that ring, going back from the last and around: a count
 /// doubled, then distances. Nothing is forgotten.
-pub const RETRACE: u32 = 17;
+pub const RETRACE: u32 = 16;
 
 /// What the words of each action are: number as `i`t is, `s`igned one, `m`ap, map of `p`oints,
 /// several `g`lyphs after their count, and after a doubled count `t`erms or `d`istances.
-pub const ACTIONS: [&[u8]; 18] = [
+pub const ACTIONS: [&[u8]; 17] = [
     b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"id", b"ss", b"pp", b"", b"",
-    b"", b"d",
+    b"d",
 ];
 
 pub const AT_MARK: u32 = 1;
 /// Before the glyph rather than after it.
 pub const BEFORE: u32 = 2;
-/// The list falls short, and the glyph it goes after comes once more behind it.
-pub const SHORT: u32 = 4;
-
-// What a program says of vertical text.
-pub const HAS_VERTICAL: u32 = 1;
-/// How far the pen moves for each glyph, which otherwise is as far as the line is high.
-pub const LISTS_HEIGHTS: u32 = 2;
-/// Where each glyph starts above the baseline. Glyphs are otherwise centered by their boxes.
-pub const LISTS_ORIGINS: u32 = 4;
 
 /// How a rule's failed attempts mark the glyphs they examined.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -265,15 +253,17 @@ pub const ADVANCE_OF: u32 = 40;
 pub const AROUND: u32 = 41;
 /// A register and a character: its properties.
 pub const PROPERTIES: u32 = 42;
+/// A range of places whose outcome could be another one with other text around it.
+pub const UNSAFE_TO_CONCAT: u32 = 43;
 
 /// What the words of each instruction are: `r`egister, `v`alue, `f`ield, feature `n`ame, `t`est,
 /// number of a `c`lass table, `a`utomaton or `l`ookup table, place to `g`o, number as `i`t is, and
 /// `s`everal names after their count.
-pub const SHAPES: [&[u8]; 43] = [
+pub const SHAPES: [&[u8]; 44] = [
     b"", b"g", b"ri", b"rv", b"rfv", b"fvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"rvv",
     b"rvv", b"rvv", b"rvv", b"rvv", b"rvv", b"vvg", b"vvg", b"vvg", b"vvg", b"vvvg", b"vvvg",
     b"rvvftvv", b"rvvftvv", b"vv", b"vv", b"vv", b"vvv", b"vv", b"vvv", b"vv", b"c", b"avv", b"s",
-    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv",
+    b"", b"rn", b"rnvvv", b"rlv", b"rv", b"rv", b"rvv", b"rv", b"vv",
 ];
 
 pub const FIND_IN: u32 = 0;
@@ -329,9 +319,9 @@ pub const CUTS: u32 = 2;
 pub const ACCEPTS: u32 = 4;
 /// This record changed the last one, so the two belong together.
 pub const LINKS: u32 = 8;
-/// The last record could still have been changed.
+/// The last record could still have been changed, or a syllable that ends here gone on.
 pub const WAITS: u32 = 16;
-/// This record could have been changed by one before.
+/// This record could have been changed by one before, or belonged to a syllable before.
 pub const REACHES: u32 = 32;
 
 // Bits of what a style asks for.

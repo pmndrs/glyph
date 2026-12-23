@@ -13,6 +13,7 @@ mod macroman;
 mod metrics;
 mod out;
 pub mod program;
+pub(crate) mod sound;
 mod variations;
 
 use crate::format::*;
@@ -124,9 +125,10 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     }
     sections[S_ANCHORS] = anchors.write(&mut out);
     measure(&out, "gpos");
-    if let Ok(kern) = font.kern() {
+    let has_kern = sound::table(font, b"kern", sound::has_kern).is_some();
+    if let (true, Ok(kern)) = (has_kern, font.kern()) {
         flags |= F_KERN;
-        sections[S_KERN] = kern::write(&mut out, &kern, &mut flags)?;
+        sections[S_KERN] = kern::write(&mut out, &kern, metrics.num_glyphs as u32, &mut flags)?;
     }
     measure(&out, "kern");
     if options.extents {

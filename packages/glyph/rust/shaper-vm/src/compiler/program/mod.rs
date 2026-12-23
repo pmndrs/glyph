@@ -1,6 +1,5 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
-mod boxes;
 mod cover;
 mod facts;
 mod grammar;
@@ -442,13 +441,32 @@ fn lower_with(font: &FontRef, words: &[u16], mut passes: Passes) -> Result<Vec<u
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     facts::write(font, &mut out)?;
+    advances(ir, real as usize, &mut out);
+    let shapes = metrics::Shapes::new(font);
+    let has_vertical = ir.section(S_VERTICAL) != 0;
+    out.num(has_vertical as u32);
+    if has_vertical {
+        let em = ir.w(H_UPEM) as i32;
+        metrics::vertical(
+            font,
+            &shapes,
+            em,
+            real as u32,
+            ir.glyphs() as u32 + 1,
+            &mut out,
+        );
+    }
     let places_marks = systems.setups.iter().any(|setup| {
         let asks = systems.styles[setup.style].asks();
         setup.how & !REWRITES == FROM_NOWHERE && asks & FALLS_BACK != 0
     });
-    let flags = ir.w(H_FLAGS);
-    let places_marks = places_marks && (flags & F_KERN == 0 || flags & F_KERN_CROSS == 0);
-    metrics::write(font, ir, real as usize, places_marks, &mut out);
+    // The boxes of glyphs, for a font that leaves placing marks to the shaper in some script.
+    let kerns_across = ir.w(H_FLAGS) & F_KERN != 0 && ir.w(H_FLAGS) & F_KERN_CROSS != 0;
+    if places_marks && !kerns_across {
+        metrics::write_boxes(&shapes, ir.glyphs() as u32, &mut out);
+    } else {
+        out.num(0);
+    }
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -666,6 +684,20 @@ fn last_glyph(ir: Ir) -> Result<u16> {
         return refuse("glyph 65535 in a substitution or for a character");
     }
     Ok(last)
+}
+
+/// `real` glyphs are the font's own; others have no advance. The last is for deleted ones.
+fn advances(ir: Ir, real: usize, out: &mut Out) {
+    let glyphs = ir.glyphs() as usize;
+    let last = |at: usize, g: usize| ir.w(at + 1 + g.min(ir.w(at) as usize - 1)) as i32;
+    let at = ir.section(S_ADVANCES);
+    let half = ir.w(H_UPEM) as i32 / 2;
+    let advance = |g| match ir.w(at) {
+        _ if g >= real => 0,
+        0 => half,
+        _ => last(at, g),
+    };
+    out.deltas((0..=glyphs).map(advance));
 }
 
 /// Runs as first character, length and first glyph, then sequences of selector, character and glyph.

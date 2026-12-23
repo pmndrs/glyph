@@ -115,8 +115,8 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
     let mut state = outside(START, before).map_or(START, |edge| edge.next.max(START));
     let mut start = following(run, 0);
     let (mut at, mut last) = (start, None);
-    // The longest syllable so far: where it ends and its type.
-    let mut found: Option<(usize, u32)> = None;
+    // The longest syllable so far: where it ends, its last record, and the edge to that.
+    let mut found: Option<(usize, usize, Edge)> = None;
     let mut serial = 1;
     loop {
         let edge = if at < count {
@@ -135,6 +135,8 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
                 label(run, at, operand & 255);
             }
             match last {
+                // What a syllable has in it is marked when it ends.
+                _ if accepts && last.is_some() => {}
                 Some(last) => {
                     label(run, last, operand >> 8 & 255);
                     if flags & LINKS != 0 {
@@ -143,19 +145,27 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
                         run.unsafe_to_concat(last, at + 1);
                     }
                 }
-                None if flags & REACHES != 0 => run.unsafe_to_concat(0, at + 1),
+                None if flags & REACHES != 0 => {
+                    let from = if accepts { start.saturating_sub(1) } else { 0 };
+                    run.unsafe_to_concat(from, at + 1);
+                }
                 None => {}
             }
             last = Some(at);
             state = next;
             at = following(run, at + 1);
             if accepts {
-                found = Some((at, operand));
+                found = last.map(|last| (at, last, edge));
             }
             continue;
         }
         // The text cannot go on, or is over.
-        let Some((end, kind)) = found.take() else {
+        let accepted = found.take();
+        if accepted.is_some_and(|found| found.0 < at) {
+            // It read on for nothing, and stopped here.
+            run.unsafe_to_concat(start, (at + 1).min(count));
+        }
+        let Some((end, last_in, edge)) = accepted else {
             if at < count {
                 // Nothing starts with this record. It is passed over.
                 start = following(run, start + 1);
@@ -165,9 +175,12 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
             break;
         };
         for side in &mut run.side[start..end] {
-            *side = *side & !255 | serial << 4 | kind & 15;
+            *side = *side & !255 | serial << 4 | edge.operand & 15;
         }
         run.unsafe_to_break(start, end);
+        if edge.flags & WAITS != 0 {
+            run.unsafe_to_concat(last_in, (end + 1).min(count));
+        }
         serial = serial % 15 + 1;
         (start, at, state, last) = (end, end, START, None);
         if start == count {
@@ -360,9 +373,7 @@ pub(super) fn act(
         let is_over = glyph.is_none();
         if edge.flags & CUTS != 0 && run.write > 0 && !is_over {
             let start = run.write - 1;
-            if run.reaches_back(start, at + 1) {
-                run.break_inside(start, at + 1);
-            }
+            run.unsafe_to_break(start, at + 1);
         }
         if edge.operand != 0 {
             acting.list(edge.operand as usize, edge.flags & STAY != 0);
@@ -417,9 +428,7 @@ impl Acting<'_> {
                 }
                 PUT_IN => {
                     size += code[2] as usize;
-                    if !self.put_in(code[1], &code[3..size], stays) {
-                        return;
-                    }
+                    self.put_in(code[1], &code[3..size], stays);
                 }
                 PUSH => {
                     if self.depth != 0 && self.places[(self.depth - 1) % PLACES] == here {
@@ -454,9 +463,8 @@ impl Acting<'_> {
                     self.shift(&code[3..size]);
                 }
                 HANG if self.is_marked => {
-                    self.hang(Some((code[1] as i32, code[2] as i32)));
+                    self.hang((code[1] as i32, code[2] as i32));
                 }
-                HANG_AS_IS if self.is_marked => self.hang(None),
                 HANG_BY if self.is_marked => {
                     // Glyphs without a point have it at the origin.
                     let point = |at: usize, map: u32| {
@@ -464,7 +472,7 @@ impl Acting<'_> {
                         split(find(&program.code[map as usize..], glyph).unwrap_or(0))
                     };
                     let (on, by) = (point(self.mark, code[1]), point(read, code[2]));
-                    self.hang(Some((on.0 - by.0, on.1 - by.1)));
+                    self.hang((on.0 - by.0, on.1 - by.1));
                 }
                 _ => {}
             }
@@ -496,8 +504,8 @@ impl Acting<'_> {
         glyphs[middle..].reverse();
     }
 
-    /// Writes glyphs beside the current one or the marked one. `false` when they fall short.
-    fn put_in(&mut self, how: u32, glyphs: &[u32], stays: bool) -> bool {
+    /// Writes glyphs beside the current one or the marked one.
+    fn put_in(&mut self, how: u32, glyphs: &[u32], stays: bool) {
         let program = self.program;
         let run = &mut *self.run;
         let end = run.write;
@@ -511,7 +519,7 @@ impl Acting<'_> {
         let current = run.glyphs.get(run.read).copied();
         let is_after = current.is_some() && how & BEFORE == 0;
         let Some(mut glyph) = current.or_else(|| run.glyphs[..run.write].last().copied()) else {
-            return true;
+            return;
         };
         if is_after {
             run.glyphs[run.write] = glyph;
@@ -522,26 +530,19 @@ impl Acting<'_> {
             run.glyphs[run.write] = glyph;
             run.write += 1;
         }
-        let is_short = how & SHORT != 0;
-        if is_after && !is_short {
+        if is_after {
             run.read += 1;
         } else if current.is_some() {
             // One put in as deleted takes the glyph it is put before with it.
             run.glyphs[run.read].props = glyph.props;
         }
-        if is_short {
-            return false;
-        }
         if is_marked {
             run.seek(end + glyphs.len());
             let after = (run.read + 1).min(run.glyphs.len());
-            if run.reaches_back(self.mark, after) {
-                run.break_inside(self.mark, after);
-            }
+            run.unsafe_to_break(self.mark, after);
         } else {
             run.seek(if stays { end } else { end + glyphs.len() });
         }
-        true
     }
 
     fn fold(&mut self, terms: &[u32], is_short: bool) {
@@ -620,7 +621,7 @@ impl Acting<'_> {
         if self.depth == 0 {
             return;
         }
-        let here = self.run.read + 1;
+        let here = (self.run.read + 1).min(self.run.glyphs.len());
         for (back, distance) in distances.iter().enumerate() {
             self.run.spend(1);
             let place = self.places[(self.depth + FEW * back - 1 - back) % FEW];
@@ -663,7 +664,7 @@ impl Acting<'_> {
         }
     }
 
-    fn hang(&mut self, offset: Option<(i32, i32)>) {
+    fn hang(&mut self, offset: (i32, i32)) {
         let Moves {
             horizontal,
             is_turned,
@@ -673,6 +674,6 @@ impl Acting<'_> {
         // Links count in the order of the text.
         let ahead = self.mark as i32 - run.read as i32;
         let ahead = if is_turned { -ahead } else { ahead };
-        run.hang(run.read, self.mark, ahead, offset, horizontal);
+        run.hang([run.read, self.mark], ahead, offset, is_turned, horizontal);
     }
 }

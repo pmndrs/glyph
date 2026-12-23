@@ -62,15 +62,17 @@ impl Kerning {
             self.both.add((first, second, moves_on)) as u32
         };
         let mut firsts: BTreeMap<u16, (BTreeMap<u16, u32>, u32)> = BTreeMap::new();
+        // Fonts also kern glyphs they do not have, which text never comes to.
+        let glyphs = self.glyphs;
         for (table, moves_on) in tables {
             match table {
                 PairTable::Glyphs(sets) => {
-                    for (first, seconds) in sets {
+                    for (first, seconds) in sets.range(..glyphs) {
                         let entry = firsts.entry(*first).or_default();
                         if entry.1 != 0 {
                             continue;
                         }
-                        for (second, v) in seconds {
+                        for (second, v) in seconds.range(..glyphs) {
                             let v = value(v, *moves_on);
                             entry.0.entry(*second).or_insert(v);
                         }
@@ -88,7 +90,7 @@ impl Kerning {
                         let row = row.iter().map(|v| value(v, *moves_on)).collect();
                         ids.push(self.rows.add((map, row)) as u32 + 1);
                     }
-                    for (first, row) in rows {
+                    for (first, row) in rows.range(..glyphs) {
                         let entry = firsts.entry(*first).or_default();
                         if entry.1 == 0 {
                             entry.1 = ids[*row as usize];

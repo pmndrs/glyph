@@ -4,9 +4,9 @@ use super::ir::*;
 use super::kern::Kerning;
 use super::{Lowering, Out, Pool};
 use crate::compiler::aat::{self, Action, Hang, Machine, Map, Rewrite, DELETED};
-use crate::compiler::{refuse, Result};
+use crate::compiler::{refuse, sound, Result};
 use crate::program::wire::*;
-use read_fonts::{FontRef, TableProvider};
+use read_fonts::FontRef;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a font's own tables add to a program.
@@ -58,7 +58,7 @@ impl Passes {
             choices: aat::choices(font),
             tracking: aat::tracking(font),
             rewrites,
-            places: font.kerx().is_ok(),
+            places: sound::table(font, b"kerx", sound::has_kerx).is_some(),
         })
     }
 
@@ -94,7 +94,7 @@ impl Passes {
                     Action::Replace(_, map) => {
                         machine.maps[*map].values().for_each(|glyph| see(*glyph));
                     }
-                    Action::Insert(_, _, glyphs, _) => glyphs.iter().for_each(|g| see(*g)),
+                    Action::Insert(_, _, glyphs) => glyphs.iter().for_each(|g| see(*g)),
                     _ => {}
                 }
             }
@@ -323,8 +323,8 @@ impl Passes {
                 out.all(flips.map(u32::from));
             }
             Action::Replace(place, map) => out.all([REPLACE, at(place), *map as u32]),
-            Action::Insert(place, before, glyphs, falls_short) => {
-                let how = at(place) | bits(&[(*before, BEFORE), (*falls_short, SHORT)]);
+            Action::Insert(place, before, glyphs) => {
+                let how = at(place) | bits(&[(*before, BEFORE)]);
                 out.all([PUT_IN, how, glyphs.len() as u32]);
                 out.all(glyphs.iter().map(|glyph| *glyph as u32));
             }
@@ -340,11 +340,13 @@ impl Passes {
                 );
             }
             Action::Shift(list) => {
-                // An odd one is the last, but room for more counts too.
+                // An odd one is the last, unless it is for the end of the text, which can only be the
+                // first. Room for more counts too.
                 let count = list
                     .iter()
+                    .skip(1)
                     .position(|d| d & 1 != 0)
-                    .map_or(list.len(), |i| i + 1);
+                    .map_or(list.len(), |i| i + 2);
                 out.all([SHIFT, list.len() as u32, count as u32 * 2]);
                 list[..count]
                     .iter()
@@ -356,7 +358,6 @@ impl Passes {
                 list.iter()
                     .for_each(|distance| out.signed(*distance as i32));
             }
-            Action::Hang(Hang::AsIs) => out.num(HANG_AS_IS),
             Action::Hang(Hang::By(x, y)) => {
                 out.num(HANG);
                 out.signed(*x);

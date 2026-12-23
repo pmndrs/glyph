@@ -23,12 +23,11 @@ pub fn cover(font: &FontRef, glyph: u32) -> Option<Cover> {
     let colr = font.colr().ok()?;
     let id = GlyphId::new(glyph);
     if let Ok(Some(clip)) = colr.v1_clip_box(id) {
-        let [left, bottom, right, top] = match clip {
+        let sides = match clip {
             ClipBox::Format1(clip) => [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
             ClipBox::Format2(clip) => [clip.x_min(), clip.y_min(), clip.x_max(), clip.y_max()],
-        }
-        .map(|v| v.to_i16() as i32);
-        return Some(Cover::Box([left, bottom, right, top]));
+        };
+        return Some(Cover::Box(sides.map(|v| v.to_i16() as i32)));
     }
     let mut glyphs = Vec::new();
     if let Ok(Some((paint, _))) = colr.v1_base_glyph(id) {

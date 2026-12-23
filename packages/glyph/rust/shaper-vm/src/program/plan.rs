@@ -359,10 +359,14 @@ impl Plan {
             }
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
-        let ranged = features.iter().filter(|f| !f.is_whole).map(|f| {
-            let slot = program.features.binary_search(&f.tag).ok();
-            let slot = slot.filter(|slot| !settled[*slot]);
-            let (mask, shift) = slot.map_or((0, 0), |slot| masks[slot]);
+        let ranged = features.iter().filter(|f| !f.is_whole);
+        let ranged = ranged.map(|f| {
+            // A last setting for the whole text takes back all ranges before it.
+            let last = features.iter().rfind(|other| other.tag == f.tag);
+            if last.is_some_and(|last| last.is_whole) {
+                return (0, 0);
+            }
+            let (mask, shift) = named(&f.tag.to_be_bytes());
             (mask, f.value << shift & mask)
         });
         let ranged: Vec<_> = ranged.collect();

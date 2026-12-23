@@ -19,6 +19,7 @@ const NOWHERE: (usize, usize) = (usize::MAX, 0);
 struct Machine<'a> {
     program: &'a Program,
     triggers: &'a [(u32, u32)],
+    steps: &'a [Step],
     run: &'a mut Run,
     horizontal: bool,
     /// The running step's mask, and the properties that keep an ignorable character in view of
@@ -48,6 +49,10 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     );
     run.lane.resize(run.glyphs.len(), 0);
     run.kern_table = plan.kerns.then_some(false);
+    if plan.kerns && run.flags & WANT_CONCAT != 0 {
+        // Which pairs it has is only looked up where a run has a first glyph of one.
+        run.glyphs.iter_mut().for_each(|g| g.mask |= CONCAT);
+    }
     if plan.rewrites {
         passes::rewrite(program, run, horizontal);
     }
@@ -61,7 +66,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
             place(program, plan, run, horizontal);
             placed = true;
         }
-        Machine::new(program, &round.triggers, run, horizontal).round(round);
+        Machine::new(program, &round.triggers, &round.steps, run, horizontal).round(round);
     }
     if run.work == 0 {
         return Err(Error::Endless);
@@ -90,7 +95,7 @@ pub(super) fn place_pass(
 ) {
     let op = &program.ops[pass.op];
     let is_turned = pass.turned[run.backward as usize];
-    let mut machine = Machine::new(program, &[], run, horizontal);
+    let mut machine = Machine::new(program, &[], &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
     machine.kerns(op, is_turned);
@@ -180,7 +185,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     }
     if run.crossed && run.attached {
         // What moves one glyph across the line moves all after it.
-        run.break_inside(0, run.glyphs.len());
+        run.unsafe_to_break(0, run.glyphs.len());
     }
     if run.attached {
         let count = run.positions.len();
@@ -250,12 +255,14 @@ impl<'a> Machine<'a> {
     fn new(
         program: &'a Program,
         triggers: &'a [(u32, u32)],
+        steps: &'a [Step],
         run: &'a mut Run,
         horizontal: bool,
     ) -> Self {
         Self {
             program,
             triggers,
+            steps,
             run,
             horizontal,
             mask: 0,
@@ -273,6 +280,7 @@ impl<'a> Machine<'a> {
 
     fn round(&mut self, round: &Round) {
         let mut seen = 0;
+        let mut turned_away = 0;
         // Backwards, since a glyph's bits depend on the one after.
         let mut next = ANY;
         let mixed = self.run.mixed;
@@ -280,6 +288,7 @@ impl<'a> Machine<'a> {
             for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
                 let (start, follow) = self.triggers[glyph.class() as usize];
                 *bits = start & next;
+                turned_away |= start & !next;
                 seen |= *bits;
                 next = if mixed || glyph.props & IGNORABLE != 0 {
                     ANY
@@ -302,6 +311,11 @@ impl<'a> Machine<'a> {
                     *bits = gone;
                 }
                 seen |= *bits;
+            }
+        }
+        if turned_away != 0 && self.run.flags & WANT_CONCAT != 0 {
+            for number in 0..self.run.glyphs.len() {
+                self.retrigger(number);
             }
         }
         for step in &round.steps {
@@ -330,6 +344,27 @@ impl<'a> Machine<'a> {
         let place = self.run.place(number);
         let start = self.triggers[self.run.glyphs[place].class() as usize].0;
         self.run.lane[place] = start & next;
+        if start & !next != 0 && self.run.flags & WANT_CONCAT != 0 {
+            self.turn_away(place, self.run.place(number + 1), start & !next);
+        }
+    }
+
+    /// Marks two glyphs whose second keeps operations from starting at the first: with another
+    /// after it they might.
+    #[inline(never)]
+    fn turn_away(&mut self, place: usize, next: usize, bits: u32) {
+        let glyph = self.run.glyphs[place];
+        let turned = |step: &&Step| step.bits & bits != 0 && step.mask & glyph.mask != 0;
+        let program = self.program;
+        let mut steps = self.steps.iter().filter(turned).peekable();
+        if steps.peek().is_some() {
+            if steps.all(|step| program.ops[step.op as usize].kind == PAIR) {
+                self.run.glyphs[place].mask |= CONCAT;
+                self.run.glyphs[next].mask |= CONCAT;
+            } else {
+                self.run.unsafe_to_concat(place, next + 1);
+            }
+        }
     }
 
     /// Visits every position the step's operation can start at. Returns all trigger bits when
@@ -392,12 +427,9 @@ impl<'a> Machine<'a> {
         if self.program.code[op.at] & MARKS_ALL == 0 {
             // The legacy table, which marks what it might touch.
             if op.kind == MACHINE {
-                self.run.beyond_pairs(0, self.run.glyphs.len(), true);
+                self.run.beyond_pairs(0, self.run.glyphs.len());
             } else {
                 self.run.kern_table = Some(true);
-                if self.run.flags & WANT_CONCAT != 0 {
-                    self.run.glyphs.iter_mut().for_each(|g| g.mask |= CONCAT);
-                }
             }
         }
         self.kerns(op, self.run.backward);
@@ -409,7 +441,7 @@ impl<'a> Machine<'a> {
         let program = self.program;
         let crosses = program.code[op.at] & CROSSES != 0;
         if crosses && !core::mem::replace(&mut self.run.crossed, true) {
-            self.run.beyond_pairs(0, self.run.glyphs.len(), true);
+            self.run.beyond_pairs(0, self.run.glyphs.len());
             // Every glyph hangs on the one before it in the line.
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
@@ -476,7 +508,7 @@ impl<'a> Machine<'a> {
                     return true;
                 }
                 // Without its left context a rule never looks right.
-                (Err(_), _) => {}
+                (Err(first), _) => self.run.unsafe_to_concat(first, at + 1),
                 (Ok(first), Err(end)) => self.run.unsafe_to_concat(first, end),
             }
         }
@@ -692,17 +724,13 @@ impl<'a> Machine<'a> {
     /// Marks what rules that failed looked at, from the current glyph on.
     #[inline]
     fn look(&mut self, end: usize) {
-        let start = self.run.read;
-        // One that applied may have moved past what the ones before it looked at.
-        if end > start && end - start <= 255 {
-            self.look_within(start, end);
-        }
+        self.look_within(self.run.read, end);
     }
 
     #[inline]
     fn look_within(&mut self, start: usize, end: usize) {
         if !self.run.at_once {
-            self.run.concat(start, end);
+            self.run.unsafe_to_concat(start, end);
         } else {
             self.looked = (self.looked.0.min(start), self.looked.1.max(end));
         }
@@ -747,6 +775,7 @@ impl<'a> Machine<'a> {
             if let Some((next, false)) = self.peek(from) {
                 let class = self.run.glyphs[next].class();
                 if !program.has(program.code[at - 2], class) {
+                    self.look(next + 1);
                     return false;
                 }
                 looks = 1;
@@ -766,8 +795,8 @@ impl<'a> Machine<'a> {
                 }
             }
         }
-        // The end of what a rule was ruled out by.
-        let mut seen = None;
+        // How far rules that were ruled out had to look.
+        let mut seen = 0;
         let mut applied = false;
         while left > 0 && !applied {
             left -= 1;
@@ -782,6 +811,8 @@ impl<'a> Machine<'a> {
             };
             at += 4 + operands + records;
             if alone && (input > 1 || lookahead > 0) {
+                let end = self.next(from, self.in_context, ANY, None);
+                self.look(end.map_or_else(|end| end, |at| at + 1));
                 continue;
             }
             // The last glyph an unchained rule matches is left for matching to find.
@@ -793,27 +824,25 @@ impl<'a> Machine<'a> {
                 let (place, class) = ahead[i].filter(|_| i < looks && i < compared)?;
                 (!program.has(code[4 + i], class)).then_some(place + 1)
             };
-            if let Some(end) = differs(0) {
-                seen = seen.or(Some(end));
-            } else if let Some(end) = differs(1) {
-                seen = Some(end);
+            if let Some(end) = differs(0).or_else(|| differs(1)) {
+                // Before a later rule applies and moves on.
+                if end > seen {
+                    self.look(end);
+                    seen = end;
+                }
             } else {
-                applied = self.rule(rule, kind);
+                applied = self.rule(rule);
             }
-        }
-        if let Some(end) = seen {
-            self.look(end);
         }
         applied
     }
 
     /// Tries one rule: `inputs aheads backs action operands… records…`.
-    fn rule(&mut self, at: usize, kind: u32) -> bool {
+    fn rule(&mut self, at: usize) -> bool {
         let program = self.program;
         let code = &program.code[at..];
         let [inputs, aheads, backs, action] = [0, 1, 2, 3].map(|i| code[i] as usize);
         let from = self.run.read;
-        let chained = kind <= Kind::ChainFiltered as u32;
         let (input, rest) = code[4..].split_at(inputs);
         let (ahead, rest) = rest.split_at(aheads);
         let (back, rest) = rest.split_at(backs);
@@ -828,13 +857,12 @@ impl<'a> Machine<'a> {
             match self.next(last, self.in_input, self.mask, Some(*set)) {
                 Ok(place) => last = place,
                 Err(end) => {
-                    if !chained && kind != Kind::Context as u32 {
-                        self.look(end);
-                    }
+                    self.look(end);
                     return false;
                 }
             }
             if self.run.serial != 0 && !self.may_join(from, last) {
+                self.look(last + 1);
                 return false;
             }
             self.places[i + 1] = last as u32;
@@ -854,9 +882,7 @@ impl<'a> Machine<'a> {
             match self.previous(first, self.in_context, ANY, Some(*set)) {
                 Ok(place) => first = place,
                 Err(start) => {
-                    if self.run.reaches_back(start, last + 1) {
-                        self.look_within(start, last + 1);
-                    }
+                    self.look_within(start, last + 1);
                     return false;
                 }
             }
@@ -867,11 +893,9 @@ impl<'a> Machine<'a> {
         if action as u32 & LIGATE != 0 {
             self.ligate(&places[..=inputs], end, action as u32 & !LIGATE);
         } else {
-            if !chained {
-                self.run.unsafe_to_break(from, last + 1);
-            } else if self.run.reaches_back(first, last + 1) {
-                self.run.break_inside(first, last + 1);
-            }
+            // A rule without context starts where it is.
+            let first = if backs == 0 { from } else { first };
+            self.run.unsafe_to_break(first, last + 1);
             self.nested(&mut places, inputs + 1, end, &rest[..action * 2]);
         }
         true
@@ -1107,6 +1131,13 @@ impl<'a> Machine<'a> {
             }
         };
         let Some(value) = self.pair_value(entry, self.run.glyphs[second].id & 0xFFFF) else {
+            // Another glyph after this one might have a value.
+            if second == from + 1 {
+                self.run.glyphs[from].mask |= concat >> 5;
+                self.run.glyphs[second].mask |= concat >> 5;
+            } else {
+                self.run.unsafe_to_concat(from, second + 1);
+            }
             return false;
         };
         let mut adjusted;
@@ -1128,9 +1159,13 @@ impl<'a> Machine<'a> {
                 glyphs[1].mask |= concat >> 5;
             } else if a != b {
                 glyphs[(a < b) as usize].mask |= BREAK | CONCAT;
+                glyphs[(a > b) as usize].mask |= concat >> 5;
             }
         } else if adjusted {
             self.run.unsafe_to_break(from, second + 1);
+            // At either end, whichever comes later in the text.
+            self.run.glyphs[from].mask |= concat >> 5;
+            self.run.glyphs[second].mask |= concat >> 5;
         } else {
             self.run.unsafe_to_concat(from, second + 1);
         }
@@ -1171,6 +1206,7 @@ impl<'a> Machine<'a> {
                 }
             };
             let Some(i) = place(&self.run.glyphs[last]) else {
+                self.run.unsafe_to_concat(last, at + 1);
                 continue;
             };
             let exit = code[2 * n + i];
@@ -1358,14 +1394,10 @@ impl<'a> Machine<'a> {
             };
             let row = covered.binary_search(&glyph_at(self.run, base)).ok();
             let count = row.map_or(1, |row| parts[row] & 255);
-            if count == 1 {
-                // Not in the table, or of no parts.
-                if op.kind != MARK_MARK {
-                    self.run.unsafe_to_concat(base, at + 1);
-                }
-                continue;
-            }
-            let Some(parts) = row.map(|row| parts[row]).filter(|_| count != 0) else {
+            // Not in the table, or of no parts.
+            let has_parts = |_: &u32| count != 0 && count != 1;
+            let Some(parts) = row.map(|row| parts[row]).filter(has_parts) else {
+                self.run.unsafe_to_concat(base, at + 1);
                 continue;
             };
             let mut before_end = 1;
@@ -1379,6 +1411,7 @@ impl<'a> Machine<'a> {
             let class = class_of[mark] as usize;
             let row = (parts >> 8) as usize - before_end as usize * classes;
             if class >= classes || anchors[row + class] == ABSENT {
+                self.run.unsafe_to_concat(base, at + 1);
                 continue;
             }
             let [point, anchor] = [points[mark], anchors[row + class]].map(split);
@@ -1386,7 +1419,7 @@ impl<'a> Machine<'a> {
             let offset = (anchor.0 - point.0, anchor.1 - point.1);
             let ahead = base as i32 - at as i32;
             let horizontal = self.horizontal;
-            self.run.hang(at, base, ahead, Some(offset), horizontal);
+            self.run.hang([at, base], ahead, offset, false, horizontal);
             self.run.seek(self.run.write + 1);
             return true;
         }
@@ -1427,7 +1460,7 @@ impl<'a> Machine<'a> {
             };
             let is_simple = !marks_all && !crosses && second == at + 1;
             if !marks_all && !is_simple {
-                self.run.beyond_pairs(at, second + 1, false);
+                self.run.beyond_pairs(at, second + 1);
             }
             let other = self.run.glyphs[second].id & 0xFFFF;
             let is_gone = glyph.id & 0xFFFF == GONE || other == GONE;

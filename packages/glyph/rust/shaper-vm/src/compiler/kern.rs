@@ -9,13 +9,13 @@ use read_fonts::types::{GlyphId, GlyphId16};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `n subtable d…`
-pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> {
+pub(super) fn write(out: &mut Out, kern: &Kern, glyphs: u32, flags: &mut u16) -> Result<u32> {
     let mut subtables = Vec::new();
     let (whole, listed) = match kern {
         Kern::Ot(table) => (table.offset_data(), table.n_tables() as usize),
         Kern::Aat(table) => (table.offset_data(), table.n_tables() as usize),
     };
-    for (i, subtable) in kern.subtables().enumerate() {
+    for (i, subtable) in kern.subtables().take(listed).enumerate() {
         let Ok(subtable) = subtable else {
             continue;
         };
@@ -59,18 +59,39 @@ pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> 
                 machine(out, head, &t, bytes)?
             }
             SubtableKind::Format2(t) => {
-                let side = |first: GlyphId16, count: u16| {
+                let side = |first: GlyphId16, count: u16| -> BTreeMap<u32, Vec<u32>> {
                     let first = first.to_u32();
-                    first..first + (count as u32).max(1)
+                    let glyphs = first..first + (count as u32).max(1);
+                    glyphs.map(|glyph| (glyph, vec![glyph])).collect()
                 };
                 let (l, r) = (&t.left_offset_table, &t.right_offset_table);
                 let left = side(l.first_glyph(), l.n_glyphs());
                 let right = side(r.first_glyph(), r.n_glyphs());
-                matrix(out, head, left, right, |l, r| t.kerning(l, r))?
+                matrix(out, head, &left, &right, |l, r| {
+                    t.kerning((*l).into(), (*r).into())
+                })?
             }
             SubtableKind::Format3(t) => {
-                let glyphs = 0..(t.glyph_count() as u32).max(1);
-                matrix(out, head, glyphs.clone(), glyphs, |l, r| t.kerning(l, r))?
+                // Glyphs the subtable has no class for are in the first.
+                let alike = |classes: &[u8]| {
+                    let mut groups: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
+                    for glyph in 0..glyphs {
+                        let class = classes.get(glyph as usize).copied().unwrap_or(0);
+                        groups.entry(class).or_default().push(glyph);
+                    }
+                    groups
+                };
+                let (left, right) = (alike(t.left_class()), alike(t.right_class()));
+                let (rows, columns) = (t.left_class_count(), t.right_class_count());
+                let distance = |left: &u8, right: &u8| {
+                    if *left >= rows || *right >= columns {
+                        return None;
+                    }
+                    let at = *left as usize * columns as usize + *right as usize;
+                    let index = *t.kern_index().get(at)? as usize;
+                    Some(t.kern_value().get(index)?.get() as i32)
+                };
+                matrix(out, head, &left, &right, distance)?
             }
         };
         subtables.push(out.blob(words));
@@ -119,24 +140,28 @@ fn pairs(
     Ok(words)
 }
 
-fn matrix(
+/// Distances between groups of glyphs that are alike on the left and on the right.
+fn matrix<G>(
     out: &mut Out,
     head: u16,
-    left: std::ops::Range<u32>,
-    right: std::ops::Range<u32>,
-    kerning: impl Fn(GlyphId, GlyphId) -> Option<i32>,
+    left: &BTreeMap<G, Vec<u32>>,
+    right: &BTreeMap<G, Vec<u32>>,
+    kerning: impl Fn(&G, &G) -> Option<i32>,
 ) -> Result<Vec<u16>> {
-    // Glyphs with equal rows (columns) share one.
-    let column = |r: u32| -> Result<Vec<u16>> {
-        left.clone()
-            .map(|l| value(kerning(l.into(), r.into())))
-            .collect()
+    let place = |map: &mut Map, glyphs: &[u32], index: usize| -> Result<()> {
+        for glyph in glyphs {
+            let glyph = (*glyph).try_into().or_refuse("a kern glyph above 0xFFFF")?;
+            map.insert(glyph, index as u16);
+        }
+        Ok(())
     };
+    // Those with equal rows (columns) share one.
     let mut columns: Vec<Vec<u16>> = Vec::new();
     let mut seen = BTreeMap::new();
     let mut second = Map::new();
-    for r in right {
-        let values = column(r)?;
+    for (r, glyphs) in right {
+        let values = left.keys().map(|l| value(kerning(l, r)));
+        let values: Vec<u16> = values.collect::<Result<_>>()?;
         if values.iter().all(|v| *v == 0) {
             continue;
         }
@@ -144,25 +169,19 @@ fn matrix(
             columns.push(values.clone());
             columns.len() - 1
         });
-        second.insert(
-            r.try_into().or_refuse("a kern glyph above 0xFFFF")?,
-            index as u16,
-        );
+        place(&mut second, glyphs, index)?;
     }
     let mut rows: Vec<u16> = Vec::new();
     let mut seen = BTreeMap::new();
     let mut first = Map::new();
-    for (i, l) in left.clone().enumerate() {
+    for (i, glyphs) in left.values().enumerate() {
         let row: Vec<u16> = columns.iter().map(|c| c[i]).collect();
         let count = seen.len();
         let index = *seen.entry(row).or_insert_with_key(|row| {
             rows.extend(row);
             count
         });
-        first.insert(
-            l.try_into().or_refuse("a kern glyph above 0xFFFF")?,
-            index as u16,
-        );
+        place(&mut first, glyphs, index)?;
     }
     let mut words = vec![head, KERN_MATRIX];
     push_d(&mut words, out.map(&first)?);

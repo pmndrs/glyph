@@ -40,6 +40,8 @@ pub struct Maker<'a> {
     /// The glyphs of the texts, ascending.
     pub glyphs: &'a [u16],
     pub count: u16,
+    /// Whether some subtable made so far puts glyphs in.
+    pub inserts: bool,
 }
 
 pub type Tables = Vec<([u8; 4], Vec<u8>)>;
@@ -94,7 +96,8 @@ impl Maker<'_> {
         };
         let has_end = self.rng.chance(50);
         let of = |glyph: u16| values.iter().find(|v| v.0 == glyph).map_or(0, |v| v.1);
-        match *self.rng.pick(&[0, 2, 4, 6, 6, 8, 10]) {
+        let kind = *self.rng.pick(&[0, 2, 4, 6, 6, 8, 10]);
+        match super::number("LOOKUP", kind) as u16 {
             0 => {
                 out.u16(0);
                 (0..self.count).for_each(|glyph| put(&mut out, of(glyph)));
@@ -124,7 +127,7 @@ impl Maker<'_> {
                     out.u16(start + i as u16 * size);
                 }
                 if has_end {
-                    [END, END, 0].map(|word| out.u16(word));
+                    let _ = [END, END, 0].map(|word| out.u16(word));
                 }
                 values.iter().for_each(|(_, value)| put(&mut out, *value));
             }
@@ -225,6 +228,7 @@ impl Maker<'_> {
 
     fn rewriting(&mut self) -> (u32, Bytes) {
         let kind = super::number("MORX", *self.rng.pick(&[0u64, 1, 2, 4, 5])) as u32;
+        self.inserts |= kind == 5;
         let body = match kind {
             0 => self.extended(
                 &mut |m, state| {
@@ -303,7 +307,9 @@ impl Maker<'_> {
                         let mut at = [END; 2];
                         for (at, shift) in at.iter_mut().zip([5, 0]) {
                             if m.rng.chance(35) {
-                                *at = m.rng.below(6) as u16;
+                                // Now and then some or all are missing.
+                                let range = if m.rng.chance(95) { 6 } else { 40 };
+                                *at = m.rng.below(range) as u16;
                                 flags |= (m.rng.below(3) as u16) << shift;
                             }
                         }
@@ -335,7 +341,7 @@ impl Maker<'_> {
     /// A chain of up to four subtables, some under a feature.
     pub fn morx(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
-        [2, 0].map(|word| out.u16(word));
+        let _ = [2, 0].map(|word| out.u16(word));
         out.u32(1);
         let mut subtables = Bytes::default();
         let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
@@ -349,7 +355,7 @@ impl Maker<'_> {
                     coverage |= 1 << bit;
                 }
             }
-            [12 + body.len(), coverage, 1 << i].map(|word| subtables.u32(word));
+            let _ = [12 + body.len(), coverage, 1 << i].map(|word| subtables.u32(word));
             subtables.0.extend(body.0);
         }
         let flags = self.rng.below(16) as u32 | 1;
@@ -371,10 +377,10 @@ impl Maker<'_> {
     pub fn feat(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
         out.u32(0x10000);
-        [1, 0, 0, 0].map(|word| out.u16(word));
-        [1, 2].map(|word| out.u16(word));
+        let _ = [1, 0, 0, 0].map(|word| out.u16(word));
+        let _ = [1, 2].map(|word| out.u16(word));
         out.u32(24);
-        [0, 256, 2, 256, 3, 257].map(|word| out.u16(word));
+        let _ = [0, 256, 2, 256, 3, 257].map(|word| out.u16(word));
         out.0
     }
 
@@ -392,7 +398,7 @@ impl Maker<'_> {
                 let least = count.max(1).ilog2();
                 let range = 6 << least;
                 let shift = (count * 6).saturating_sub(range);
-                [count, range, least, shift].map(|word| out.u32(word));
+                let _ = [count, range, least, shift].map(|word| out.u32(word));
                 for (left, right) in pairs {
                     out.u16(left);
                     out.u16(right);
@@ -438,7 +444,7 @@ impl Maker<'_> {
                 let of = self.some(&mut |rng| rng.below(columns as usize) as u32 * 2);
                 let right = self.lookup(&of, false);
                 let mut out = Bytes::default();
-                [width, 0, 0, 0].map(|word| out.u32(word));
+                let _ = [width, 0, 0, 0].map(|word| out.u32(word));
                 for (i, part) in [left, right, array].iter().enumerate() {
                     out.link(4 + i * 4, 12, part);
                 }
@@ -515,7 +521,7 @@ impl Maker<'_> {
 
     pub fn kerx(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
-        [2, 0].map(|word| out.u16(word));
+        let _ = [2, 0].map(|word| out.u16(word));
         let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
         out.u32(count);
         for _ in 0..count {
@@ -528,7 +534,7 @@ impl Maker<'_> {
                     coverage |= 1 << bit;
                 }
             }
-            [12 + body.len(), coverage, 0].map(|word| out.u32(word));
+            let _ = [12 + body.len(), coverage, 0].map(|word| out.u32(word));
             out.0.extend(body.0);
         }
         out.0
@@ -548,7 +554,7 @@ impl Maker<'_> {
         let lookup = self.lookup(&of, false);
         let mut out = Bytes::default();
         out.u32(0);
-        [0, 0].map(|word| out.u32(word));
+        let _ = [0, 0].map(|word| out.u32(word));
         out.link(4, 0, &lookup);
         out.link(8, 0, &points);
         out.0
@@ -558,7 +564,7 @@ impl Maker<'_> {
     pub fn kern(&mut self) -> Vec<u8> {
         let mut out = Bytes::default();
         let count = super::number("MADE_COUNT", 1 + self.rng.below(4) as u64) as u32;
-        [0x10000, count].map(|word| out.u32(word));
+        let _ = [0x10000, count].map(|word| out.u32(word));
         for _ in 0..count {
             let crosses = self.rng.chance(35);
             let (kind, mut body) = self.old_placing(crosses);
@@ -589,7 +595,7 @@ impl Maker<'_> {
                 let least = count.max(1).ilog2();
                 let range = 6 << least;
                 let shift = (count * 6).saturating_sub(range);
-                [count, range, least as u16, shift].map(|word| out.u16(word));
+                let _ = [count, range, least as u16, shift].map(|word| out.u16(word));
                 for (left, right) in pairs {
                     out.u16(left);
                     out.u16(right);
@@ -639,7 +645,7 @@ impl Maker<'_> {
                 let left_at = 16;
                 let right_at = left_at + 4 + span * 2;
                 let array_at = right_at + 4 + span * 2;
-                [width, left_at, right_at, array_at].map(|word| out.u16(word));
+                let _ = [width, left_at, right_at, array_at].map(|word| out.u16(word));
                 for side in 0..2 {
                     out.u16(first);
                     out.u16(span);
@@ -656,7 +662,7 @@ impl Maker<'_> {
             _ => {
                 let (values, classes) = (4, 3);
                 out.u16(last + 1);
-                [values, classes, classes, 0].map(|v| out.u8(v));
+                let _ = [values, classes, classes, 0].map(|v| out.u8(v));
                 (0..values).for_each(|_| out.i16(self.distance()));
                 for _ in 0..2 {
                     (0..=last).for_each(|_| out.u8(self.rng.below(classes as usize) as u8));

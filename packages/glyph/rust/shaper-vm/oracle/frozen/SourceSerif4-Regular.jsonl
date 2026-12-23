@@ -1,4 +1,4 @@
-{"font":"benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf","harfbuzz":"15.2.0","hash":"df961dca6fac77ab"}
+{"font":"benches/fixtures/fonts/source-serif-4.005/SourceSerif4-Regular.ttf","harfbuzz":"15.2.0","hash":"df961dca6fac77ab","library":"/opt/homebrew/Cellar/harfbuzz/15.2.0/lib/libharfbuzz.0.dylib"}
 {"dir":"ltr","features":[["pnum",2,0,1],["kern",1],["pnum",2]],"glyphs":"160=0+707#2","script":"Latn","text":"Ỏ"}
 {"dir":"ltr","features":[["c2sc",3],["sups",1,1,3],["mark",2,3,6]],"glyphs":"1245=0+638#2|1297=1+852#3|300=2+298#2|265=3+510#2|1231=4+658#2|615=5+351#2|300=6+298#2","script":"Latn","text":"ỌẂịêÒªị"}
 {"dir":"ltr","glyphs":"127=0+555#2|398=1+764#3","script":"Latn","text":"Ĺẁ"}

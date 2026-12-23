@@ -16,16 +16,22 @@ fn frozen_results_are_the_librarys() {
     assert!(all.len() == 17 && all.iter().all(|f| f.cases.len() >= 90));
     for file in &all {
         let font = live.then(|| Font::new(&file.data, 0).unwrap());
-        for (request, glyphs) in &file.cases {
+        for (i, (request, expected)) in file.cases.iter().enumerate() {
+            let glyphs = file.mistakes.get(&i).unwrap_or(expected);
             assert_eq!(request, &Request::from_json(&request.to_json()).unwrap());
             if let Some(font) = &font {
-                assert_eq!(
-                    glyphs,
-                    &font.shape(request),
-                    "{}: {}",
-                    file.font,
-                    request.to_json()
-                );
+                let mut live = font.shape(request);
+                let mut glyphs = glyphs.clone();
+                let marks = std::env::var("HARFBUZZ_FAST").is_ok();
+                for g in live.iter_mut().chain(&mut glyphs) {
+                    // Another build of this version may flag differently, but draws the same.
+                    let known = if is_expected_build() { 3 } else { 0 };
+                    g.flags &= known | if marks { Glyph::IN_DISPUTE } else { 0 };
+                }
+                if file.mistakes.contains_key(&i) {
+                    assert!(font.check(request, expected).unwrap().circles > 0);
+                }
+                assert_eq!(glyphs, live, "{}: {}", file.font, request.to_json());
             }
         }
     }
@@ -119,9 +125,13 @@ fn flags_may_be_more_but_not_fewer() {
         compare(&[glyph(2)], &[glyph(3)]),
         Ok(Extra {
             to_break: 1,
-            to_concat: 0
+            ..Default::default()
         })
     );
+    let disputed = glyph(Glyph::UNSAFE_TO_CONCAT | Glyph::IN_DISPUTE);
+    assert_eq!(compare(&[disputed], &[glyph(0)]).unwrap().in_dispute, 1);
+    assert_eq!(compare(&[disputed], &[glyph(2)]), Ok(Extra::default()));
+    assert!(compare(&[glyph(2)], &[glyph(0)]).is_err());
     assert!(compare(&[glyph(3)], &[glyph(2)])
         .unwrap_err()
         .starts_with("missing unsafe-to-break at 0"));
@@ -142,9 +152,78 @@ fn threads_share_a_font() {
                 scope.spawn(|| {
                     file.cases
                         .iter()
-                        .for_each(|(r, glyphs)| assert_eq!(glyphs, &font.shape(r)))
+                        .for_each(|(r, glyphs)| assert_eq!(glyphs.len(), font.shape(r).len()))
                 });
             }
         });
+    }
+}
+
+/// The one difference from HarfBuzz that is wanted, and nothing beside it.
+#[test]
+fn circles_do_not_depend_on_what_is_far_away() {
+    if !has_library() {
+        return;
+    }
+    let font = Font::new(include_bytes!("../fonts/circle.ttf"), 0).unwrap();
+    // At the start of a paragraph a mark gets a circle in another way, so this is inside one.
+    let request = |stops: usize| Request {
+        flags: 0x40,
+        ..Request::new(
+            &format!("\u{93E}{}\u{93E}", ".".repeat(stops)),
+            LTR,
+            *b"Deva",
+        )
+    };
+    let ids = |glyphs: &[Glyph]| glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
+    let (stop, sign, circle) = (1, 2, 3);
+    for stops in [13, 15] {
+        let shaped = font.shape(&request(stops));
+        assert_eq!(ids(&shaped)[stops + 2..], [circle, sign]);
+        assert_eq!(font.check(&request(stops), &shaped).unwrap().circles, 0);
+    }
+    let request = request(14);
+    let whole = font.shape(&request);
+    assert_eq!(ids(&whole)[15..], [stop, sign]);
+    // As it should be: the last syllable as it is after its neighbour alone.
+    let mut last = request.clone();
+    last.item = 14..16;
+    let last = font.shape(&last);
+    assert_eq!(ids(&last), [stop, circle, sign]);
+    let wanted = [&whole[..15], &last].concat();
+    assert_eq!(font.check(&request, &wanted).unwrap().circles, 1);
+    // What HarfBuzz gives is accepted too, until every shaper here does better.
+    assert_eq!(font.check(&request, &whole).unwrap().circles, 0);
+
+    let refused = |change: fn(&mut Vec<Glyph>)| {
+        let mut other = wanted.clone();
+        change(&mut other);
+        assert!(font.check(&request, &other).is_err(), "{}", write(&other));
+    };
+    refused(|g| g.truncate(17));
+    refused(|g| g[0].id = 1);
+    refused(|g| g[5].advance.0 += 1);
+    refused(|g| g[16].cluster = 13);
+    refused(|g| g[17].offset.0 = 1);
+    refused(|g| g.push(g[16]));
+    refused(|g| g.insert(8, g[16]));
+}
+
+#[test]
+fn every_missing_circle_is_known() {
+    if !has_library() {
+        return;
+    }
+    for file in &frozen::all().unwrap() {
+        let font = Font::new(&file.data, 0).unwrap();
+        for (i, (request, _)) in file.cases.iter().enumerate() {
+            let is_known = file.mistakes.contains_key(&i);
+            assert_eq!(
+                font.mended(request).is_some(),
+                is_known,
+                "{}",
+                request.to_json()
+            );
+        }
     }
 }

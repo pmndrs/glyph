@@ -249,6 +249,8 @@ impl Steps<'_> {
                 let (from, to) = self.range(word[0], word[1]);
                 if matches!(self.run.level, 0 | 3) {
                     self.run.merge_grapheme(from, to);
+                } else {
+                    self.run.unsafe_to_break(from, to);
                 }
                 2
             }
@@ -256,6 +258,12 @@ impl Steps<'_> {
                 let (from, to) = self.range(word[0], word[1]);
                 self.burn(to - from);
                 self.run.unsafe_to_break(from, to);
+                2
+            }
+            UNSAFE_TO_CONCAT => {
+                let (from, to) = self.range(word[0], word[1]);
+                self.burn(to - from);
+                self.run.unsafe_to_concat(from, to);
                 2
             }
             ROTATE => {

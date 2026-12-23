@@ -138,7 +138,7 @@ const DAGESH: [u32; 27] = [
 /// Other letters and points with a character of their own.
 #[rustfmt::skip]
 const HEBREW: [[u32; 3]; 14] = [
-    [0x5D9, 0x5B4, 0xFB1D], [0x5D9, 0x5B7, 0xFB1F], [0x5D0, 0x5B7, 0xFB2E],
+    [0x5D9, 0x5B4, 0xFB1D], [0x5F2, 0x5B7, 0xFB1F], [0x5D0, 0x5B7, 0xFB2E],
     [0x5D0, 0x5B8, 0xFB2F], [0x5D5, 0x5B9, 0xFB4B], [0xFB2A, 0x5BC, 0xFB2C],
     [0xFB2B, 0x5BC, 0xFB2D], [0x5D1, 0x5BF, 0xFB4C], [0x5DB, 0x5BF, 0xFB4D],
     [0x5E4, 0x5BF, 0xFB4E], [0x5E9, 0x5C1, 0xFB2A], [0xFB49, 0x5C1, 0xFB2C],
@@ -229,20 +229,14 @@ fn runs(out: &mut Out, other: u32, of: impl Fn(u32) -> u32) {
     out.all(runs.iter().map(|r| r[2]));
 }
 
-/// Characters that count as part of a word when they come before a syllable. Controls
-/// count, in HarfBuzz as well.
+/// Characters that count as part of a word when they come before a syllable.
 fn is_in_word(c: u32) -> bool {
     use GeneralCategory as Of;
     let Some(c) = char::from_u32(c) else {
         return true;
     };
     let of = (c as u32).general_category();
-    of.is_letter()
-        || of.is_mark()
-        || matches!(
-            of,
-            Of::CONTROL | Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE
-        )
+    of.is_letter() || of.is_mark() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
 }
 
 /// Edges as next state, flags and operand, by state and then class.
@@ -269,12 +263,33 @@ impl Automaton {
     }
 }
 
-/// A grammar as an automaton. A record of a category that is looked past has no class.
-fn syllables(names: Names, rules: &str, past: Option<u8>) -> Automaton {
+/// A grammar as an automaton. A record of a category that is looked past has no class. `loose` are
+/// the types of what is no proper syllable.
+///
+/// Text can be cut between two syllables only where the first would not take in the start of the
+/// second. Most would take in a sign, and no sign starts a proper syllable. So what starts with one
+/// `REACHES` back, and a syllable `WAITS` for more only where it would take in something else.
+fn syllables(names: Names, rules: &str, past: Option<u8>, loose: &[u8]) -> Automaton {
     let table = grammar::compile(names, rules);
-    let edge = |next: &u8| match table.accept[*next as usize] {
-        255 => [*next as u32, 0, 0],
-        kind => [*next as u32, ACCEPTS, kind as u32],
+    let row = |state: usize| &table.next[state * table.columns..][..table.columns];
+    let starts = |class: usize| {
+        let alone = table.accept[row(START as usize)[class] as usize];
+        !loose.contains(&alone)
+    };
+    let goes_on = |state: usize, class: usize| state > START as usize && row(state)[class] != 0;
+    let states = table.next.len() / table.columns;
+    let edge = |(at, next): (usize, &u8)| {
+        let (state, class, to) = (at / table.columns, at % table.columns, *next as usize);
+        let waits = (0..table.columns).any(|c| starts(c) && goes_on(to, c));
+        let reaches = state == START as usize
+            && !starts(class)
+            && (0..states).any(|state| goes_on(state, class));
+        let mut flags = if waits { WAITS } else { 0 };
+        flags |= if reaches { REACHES } else { 0 };
+        match table.accept[to] {
+            255 => [to as u32, 0, 0],
+            kind => [to as u32, ACCEPTS | flags, kind as u32],
+        }
     };
     let mut classes: Vec<u32> = table.classes.iter().map(|c| *c as u32).collect();
     if let Some(past) = past {
@@ -283,7 +298,7 @@ fn syllables(names: Names, rules: &str, past: Option<u8>) -> Automaton {
     Automaton {
         classes,
         width: table.columns,
-        cells: table.next.iter().map(edge).collect(),
+        cells: table.next.iter().enumerate().map(edge).collect(),
     }
 }
 
@@ -451,11 +466,11 @@ impl Linked {
         for number in &automata.1 {
             let automaton = match AUTOMATA[*number as usize] {
                 "LETTER_FORMS" => joining(),
-                "INDIC_SYLLABLES" => syllables(CATEGORIES, INDIC, None),
-                "KHMER_SYLLABLES" => syllables(CATEGORIES, KHMER, None),
-                "MYANMAR_SYLLABLES" => syllables(CATEGORIES, MYANMAR, None),
+                "INDIC_SYLLABLES" => syllables(CATEGORIES, INDIC, None, &[4, 5]),
+                "KHMER_SYLLABLES" => syllables(CATEGORIES, KHMER, None, &[1, 2]),
+                "MYANMAR_SYLLABLES" => syllables(CATEGORIES, MYANMAR, None, &[1, 2, 3]),
                 // The grapheme joiner is looked past.
-                _ => syllables(UNIVERSAL_CATEGORIES, UNIVERSAL, Some(6)),
+                _ => syllables(UNIVERSAL_CATEGORIES, UNIVERSAL, Some(6), &[8, 9]),
             };
             automaton.write(out);
         }

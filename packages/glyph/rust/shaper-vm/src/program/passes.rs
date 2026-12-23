@@ -210,7 +210,7 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
         return;
     }
     run.glyphs.iter_mut().for_each(|g| g.props &= !VANISHED);
-    run.concat(0, count);
+    run.unsafe_to_concat(0, count);
     run.seen.start(program, &run.glyphs);
     let switched = core::mem::take(&mut run.switched);
     let mut is_turned = false;
@@ -273,7 +273,7 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
     if count == 0 {
         return;
     }
-    run.concat(0, count);
+    run.unsafe_to_concat(0, count);
     run.seen.start(program, &run.glyphs);
     for pass in &program.placing {
         // Beside lookups only pairs along the line count.

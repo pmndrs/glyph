@@ -421,7 +421,7 @@ fn limits() {
                 for (state, row) in m.table.iter().enumerate() {
                     for (column, edge) in row.iter().enumerate() {
                         for action in &m.edges[*edge].actions {
-                            let Action::Insert(at, before, new, short) = action else {
+                            let Action::Insert(at, before, new) = action else {
                                 continue;
                             };
                             if new.is_empty() {
@@ -436,9 +436,6 @@ fn limits() {
                                 },
                                 state,
                             );
-                            if *short {
-                                say("insertions that fall short", 0);
-                            }
                             if new.iter().any(far) {
                                 say("inserts what is no glyph", 0);
                             }
@@ -573,8 +570,31 @@ fn expected(font: &harfbuzz::Font, r: &Request, actual: &Shaped, notes: &Notes) 
     request.features = features.collect();
     request.level = r.level;
     request.flags = r.flags;
-    let note = |what| *notes.lock().unwrap().entry(what).or_default() += 1;
-    let glyphs = font.shape(&request).into_iter().enumerate().map(|(i, g)| {
+    let note = |what| {
+        let mut notes = notes.lock().unwrap();
+        let count = notes.entry(what).or_default();
+        *count += 1;
+        if *count <= number("NOTES", 0) as usize {
+            let flags: Vec<_> = font.shape(&request).iter().map(|g| g.flags).collect();
+            println!("{what}: {r:?}\n{:#?}{flags:?}", Rows(&actual.glyphs));
+        }
+    };
+    // It leaves out some dotted circles by mistake.
+    let whole = font.shape(&request);
+    let ours = actual.glyphs.iter().map(|g| harfbuzz::Glyph {
+        id: g.id,
+        cluster: g.cluster,
+        flags: g.flags,
+        advance: g.advance,
+        offset: g.offset,
+    });
+    let ours: Vec<_> = ours.collect();
+    let circled = harfbuzz::unwrapped(&request, &whole, &ours, |r| font.shape(r));
+    if circled.is_some() {
+        note("circles left out");
+    }
+    let glyphs = circled.map_or(whole, |c| c.0);
+    let glyphs = glyphs.into_iter().enumerate().map(|(i, g)| {
         let mut flags = g.flags;
         if let Some(ours) = actual.glyphs.get(i) {
             // It has no other flags.
@@ -637,6 +657,18 @@ fn compare(
 }
 
 /// Why a case with U+FFFF is left out, in a font that maps it to no glyph.
+/// Whether HarfBuzz moves a font off its default place: the axis map says twice what the default
+/// maps to, and it takes the first. Then distances differ, and nothing else may.
+fn moves_default(font: &FontRef) -> bool {
+    font.avar().is_ok_and(|avar| {
+        avar.axis_segment_maps().iter().flatten().any(|axis| {
+            let mut places = axis.axis_value_maps().iter();
+            let zero = places.find(|p| p.from_coordinate().to_f32() == 0.0);
+            zero.is_some_and(|p| p.to_coordinate().to_f32() != 0.0)
+        })
+    })
+}
+
 const LOST: &str = "maps to no glyph";
 /// Scripts the program has everything for, so that none of their texts may be left out.
 const FINISHED: &str =
@@ -691,6 +723,7 @@ fn fonts_match() {
     let cases = number("GLYPH_VM_CASES", 1000);
     let notes = Notes::default();
     let (mut total, mut wrong, mut refused) = (Tally::default(), 0, BTreeMap::new());
+    let mut moved = Vec::new();
     let fonts = each_font(
         |font| [b"morx", b"kerx", b"trak"].iter().any(|tag| has(font, tag)),
         |name, font, data, index| {
@@ -699,7 +732,13 @@ fn fonts_match() {
             }
             match compare(data, index, font, [seed, cases], &notes) {
                 Ok(tally) => {
-                    if let Some(first) = &tally.first {
+                    let is_place = |class: &&str| ["advances", "offsets"].contains(class);
+                    if tally.first.is_some()
+                        && moves_default(font)
+                        && tally.classes.keys().all(|c| is_place(&&**c))
+                    {
+                        moved.push(name.to_string());
+                    } else if let Some(first) = &tally.first {
                         wrong += 1;
                         println!(
                             "{name}: {} of {}, {:?}",
@@ -720,6 +759,7 @@ fn fonts_match() {
             }
         },
     );
+    println!("placed otherwise at their default: {moved:?}");
     for (reason, names) in &refused {
         println!(
             "REFUSED {reason}: {} fonts, {:?}",
@@ -807,17 +847,23 @@ fn made_tables_match() {
             rng,
             glyphs: &glyphs,
             count: base.maxp().unwrap().num_glyphs(),
+            inserts: false,
         };
         let made = maker.tables();
+        let inserts = maker.inserts;
         let mut changes: Vec<([u8; 4], &[u8])> = [*b"GSUB", *b"GPOS", *b"kern"]
             .map(|tag| (tag, &[][..]))
             .into();
-        if rng.chance(50) {
+        // HarfBuzz gives a glyph the class of one put in before it, by mistake.
+        if inserts || rng.chance(50) {
             changes.push((*b"GDEF", &[]));
         }
         changes.extend([(*b"vhea", &upright[..]), (*b"vmtx", &heights[..])]);
         changes.extend(made.iter().map(|(tag, table)| (*tag, &table[..])));
         let made_font = with_tables(&base, &changes);
+        if let Ok(path) = std::env::var("MADE_FILE") {
+            std::fs::write(path, &made_font).unwrap();
+        }
         let font = FontRef::new(&made_font).unwrap();
         let bytes = pmndrs_glyph_shaper_vm::compiler::program::compile(&font, PROGRAM_OPTIONS);
         let bytes = match bytes {
