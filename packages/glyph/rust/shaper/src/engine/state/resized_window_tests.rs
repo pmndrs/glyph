@@ -87,6 +87,7 @@ fn with_middle_insert(text: &str) -> String {
 fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
     let mut shape = ShapeArena::default();
     let end = u32::try_from(text.len()).unwrap();
+    let graphemes: Vec<u32> = (0..end).collect();
     let run = ShapeRunRef {
         text_start: 0,
         text_end: end,
@@ -94,7 +95,7 @@ fn cold_shape(shaper: &mut ShaperRegistry, text: &[u16]) -> ShapeArena {
         language: None,
         features: &[],
         direction: 0,
-        cluster_level: 0,
+        graphemes: &graphemes,
         flags: SHAPE_FLAGS,
     };
     shaper

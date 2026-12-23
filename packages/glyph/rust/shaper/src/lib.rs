@@ -32,8 +32,8 @@ std::thread_local! {
     pub(crate) static SPARSE_BOUNDARY_VISITS: Cell<usize> = const { Cell::new(0) };
 }
 use harfrust::{
-    BufferClusterLevel, BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language,
-    ShapeOptions, ShapePlan, ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
+    BufferFlags, Direction, Feature, FontRef, GlyphExtents, Language, ShapeOptions, ShapePlan,
+    ShaperData, SimpleTextPlan, Tag, UnicodeBuffer,
     font::{BuiltinFontFuncs, FontFuncs},
 };
 use read_fonts::TableProvider;
@@ -195,7 +195,8 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    pub cluster_level: u8,
+    /// Where the text's graphemes start. Clusters come out as graphemes.
+    pub graphemes: &'a [u32],
     pub flags: u32,
 }
 
@@ -405,7 +406,7 @@ impl ShaperRegistry {
         }
         let index = self.font_index(font_handle).ok_or(STATUS_FONT_MISSING)?;
         let font = &mut self.fonts[index];
-        let (shaped, simple) = shape_segment(
+        let (mut shaped, simple) = shape_segment(
             font,
             text,
             run,
@@ -447,6 +448,7 @@ impl ShaperRegistry {
         }
         #[cfg(not(any(test, feature = "oracle")))]
         let _ = simple;
+        shaped.join_graphemes(run.graphemes);
         let result = consume(&shaped);
         self.shape_buffer = Some(shaped.clear());
         result
@@ -678,13 +680,6 @@ fn shape_segment_inner(
     if let Some(language) = language {
         buffer.set_language(language);
     }
-    buffer.set_cluster_level(match run.cluster_level {
-        0 => BufferClusterLevel::MonotoneGraphemes,
-        1 => BufferClusterLevel::MonotoneCharacters,
-        2 => BufferClusterLevel::Characters,
-        3 => BufferClusterLevel::Graphemes,
-        _ => return Err(STATUS_INVALID_REQUEST),
-    });
     buffer.set_flags(BufferFlags::from_bits(range.flags).ok_or(STATUS_INVALID_REQUEST)?);
 
     Ok(())

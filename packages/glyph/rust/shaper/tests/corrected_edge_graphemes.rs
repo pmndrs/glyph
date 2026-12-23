@@ -86,6 +86,25 @@ fn the_glyphs_of_a_line_edge_keep_their_ids_when_the_width_changes() {
     assert_eq!(ids[2], ids[0]);
 }
 
+/// The second half of a conjunct is unsafe to break before, but its first half is not.
+#[test]
+fn a_line_may_break_before_a_conjunct() {
+    let library = devanagari();
+    let mut session = Session::new(&library, &[&["devanagari"]]).expect("session");
+    let model = Model {
+        text: utf16("\u{915}\u{915}\u{928}\u{94d}\u{926}\u{940}"),
+        layout: Layout {
+            width: 30.0,
+            wrap: 3,
+            ..Layout::default()
+        },
+        ..Model::default()
+    };
+    let output = session.step(&model, &[], Route::FULL).expect("layout");
+    let layout = capture(&session, &output).expect("capture");
+    assert_eq!(layout.u32_rows("flow.fragment.text_start"), [0, 2]);
+}
+
 #[test]
 fn every_cluster_of_a_corrected_line_edge_is_drawn() {
     let library = devanagari();
