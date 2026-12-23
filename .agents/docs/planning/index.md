@@ -2,6 +2,7 @@
 
 ## Product, API, and execution
 
+- [GlyphConfig as the device, and one retained state](glyph-config-device.md) — the agreed 0.3.0 renderer refactor: overridable device parts in the config, a list of changes instead of a replaced display list, and no commit/discard.
 - [Flat record contract for renderers](flat-record-contract.md) — what the flat paragraph engine publishes for 0.3.0, how each renderer treats empty rows, and partial lane uploads on WebGL2.
 - [Publication frontier checklist](publication-frontier.md) — history of the held rope publication wave, merged with the [dense-stage layout refactor](segment-indexed-layout.md) in #325.
 - [Release 0.2.0 runbook](release-0.2.0-runbook.md) — the remaining steps to tag and publish 0.2.0.
