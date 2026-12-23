@@ -40,6 +40,14 @@ serde_json = "1"
 name = "differential"
 required-features = ["oracle"]
 
+[[test]]
+name = "splice"
+required-features = ["oracle"]
+
+[[test]]
+name = "allocation"
+required-features = ["oracle"]
+
 [patch.crates-io]
 harfrust = { path = "../../../../vendor/harfrust" }
 
