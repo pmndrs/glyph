@@ -27,6 +27,8 @@ pub enum Kind {
 pub struct Style {
     pub kind: Kind,
     pub way: u32,
+    /// Whether letters stretch over the word after them.
+    pub stretches: bool,
 }
 
 /// One script.
@@ -188,6 +190,7 @@ impl Script {
         Style {
             kind,
             way: self.way,
+            stretches: false,
         }
     }
 }
@@ -247,7 +250,8 @@ enum Item {
 
 const JOINERS: u32 = MANUAL | APART;
 
-fn items(kind: Kind) -> Vec<Item> {
+fn items(style: Style) -> Vec<Item> {
+    let kind = style.kind;
     use Item::*;
     let mut all = Vec::new();
     let on = |all: &mut Vec<Item>, names: &[&'static [u8; 4]], says| {
@@ -255,7 +259,12 @@ fn items(kind: Kind) -> Vec<Item> {
     };
     match kind {
         Kind::Arabic | Kind::Syriac => {
-            all.extend([On(b"stch", 0), Pause]);
+            let pause = if style.stretches {
+                Step("find_pieces")
+            } else {
+                Pause
+            };
+            all.extend([On(b"stch", 0), pause]);
             on(&mut all, &[b"ccmp", b"locl"], MANUAL);
             all.push(Pause);
             for form in FORMS {
@@ -389,7 +398,7 @@ impl Style {
             steps: Vec::new(),
         };
         all.of.extend(FIRST_FEATURES.map(|name| (tag(name), 1)));
-        for item in items(self.kind) {
+        for item in items(self) {
             match item {
                 Item::On(name, _) | Item::Some(name, _) => all.of.push((tag(name), all.last)),
                 Item::PauseUnlessReplaced if is_replaced => {}
@@ -427,7 +436,7 @@ impl Style {
                 all.push((tag(name), says));
             }
         };
-        for item in items(self.kind) {
+        for item in items(self) {
             match item {
                 Item::On(name, says) => say(name, ALWAYS | says),
                 Item::Some(name, says) => say(name, FOUND | says),
@@ -479,10 +488,14 @@ impl Style {
         asks | if is_plain { IS_PLAIN } else { 0 }
     }
 
-    /// Steps before normalization, once marks are in order, and once glyphs have their masks.
-    pub fn steps(self) -> [Option<&'static str>; 3] {
-        match self.kind {
+    /// Steps before normalization, once marks are in order, once glyphs have their masks, and once
+    /// they have their places.
+    pub fn steps(self) -> [Option<&'static str>; 4] {
+        let [before, order, masks] = match self.kind {
             Kind::Plain | Kind::Zawgyi => [None; 3],
+            Kind::Arabic | Kind::Syriac if self.stretches => {
+                [None, Some("arabic_marks"), Some("stretched_forms")]
+            }
             Kind::Arabic | Kind::Syriac => [None, Some("arabic_marks"), Some("arabic_forms")],
             Kind::Hebrew => [None, Some("hebrew_marks"), None],
             Kind::Thai => [Some("thai_text"), None, None],
@@ -490,7 +503,8 @@ impl Style {
             Kind::Indic => [Some("lookalikes"), None, Some("indic_letters")],
             Kind::Khmer | Kind::Myanmar => [None, None, Some("syllabic_letters")],
             Kind::Universal => [Some("lookalikes"), None, Some("universal_letters")],
-        }
+        };
+        [before, order, masks, self.stretches.then_some("stretch")]
     }
 
     /// Tables of its own ways to split and to compose characters.

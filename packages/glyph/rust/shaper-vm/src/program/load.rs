@@ -186,9 +186,9 @@ pub(super) struct Style {
     pub way: u32,
     /// `COMPOSES`, `FALLS_BACK` and the like.
     pub asks: u32,
-    /// Steps, by their place and one more: before normalization, once marks are in order, and once
-    /// glyphs have their masks.
-    pub steps: [u32; 3],
+    /// Steps, by their place and one more: before normalization, once marks are in order, once
+    /// glyphs have their masks, and once they have their places.
+    pub steps: [u32; 4],
     /// Tables, one more than their place: what characters start with that Unicode does not split
     /// so, or zero for those left whole, and what pairs compose to.
     pub splits: u32,
@@ -996,7 +996,7 @@ impl Program {
         }
         for _ in 0..r.count() {
             let [way, asks] = [0; 2].map(|_| r.num());
-            let steps = [0; 3].map(|_| r.num());
+            let steps = [0; 4].map(|_| r.num());
             let [splits, joins_pairs] = [0; 2].map(|_| r.num());
             let n = r.count();
             let says: Vec<_> = r.ascending(n).into_iter().zip(r.all(n)).collect();

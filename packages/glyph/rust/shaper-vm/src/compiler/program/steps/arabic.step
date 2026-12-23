@@ -64,3 +64,106 @@ step arabic_marks {
         }
     }
 }
+
+# What records are to letters that stretch: part of the word they stretch over, or one of their own
+# pieces.
+const OVER = 1
+const KEPT = 2
+const REPEATED = 3
+
+step stretched_forms {
+    join_letters()
+    give_forms()
+    classify(STRETCHED_OVER)
+}
+
+# Every other piece can be repeated.
+step find_pieces {
+    if mask(stch) == 0 { return }
+    for i in 0..count {
+        if (g[i].props & MULTIPLIED) != 0 {
+            g[i].category = KEPT
+            if (g[i].part & 1) != 0 { g[i].category = REPEATED }
+        }
+    }
+}
+
+const MOST_PIECES = 256
+
+# How many times more to repeat pieces, by how much these then overlap, and what is left on both
+# sides together.
+fn fit(left, wide, all, repeated, more, overlap) {
+    more = 0
+    overlap = 0
+    if left > wide && wide > 0 { more = left / wide - 1 }
+    short = left - wide * (more + 1)
+    if short <= 0 { left = 0 - short }
+    if short > 0 && repeated > 0 {
+        more += 1
+        excess = (more + 1) * wide - left
+        if excess > 0 {
+            overlap = excess / (more * repeated)
+            left = 0
+        }
+    }
+    most = 0
+    if repeated > 0 && all < MOST_PIECES { most = (MOST_PIECES - all) / repeated }
+    more = min(more, most)
+}
+
+step stretch {
+    turns = flags & TURNS_AROUND
+    at = 0
+    loop {
+        start = first(at, count, category in {KEPT, REPEATED})
+        if start >= count { return }
+        end = first(start, count, category not in {KEPT, REPEATED})
+        left = 0
+        wide = 0
+        repeated = 0
+        for i in start..end {
+            if g[i].category == REPEATED {
+                wide += g[i].width
+                repeated += 1
+            } else {
+                left -= g[i].width
+            }
+        }
+        at = end
+        while at < count {
+            ignored = g[at].props & (IGNORABLE | SUBSTITUTED)
+            if g[at].category in {KEPT, REPEATED} { break }
+            if ignored != IGNORABLE && g[at].category != OVER { break }
+            if ignored != IGNORABLE || (flags & DROP_IGNORABLES) == 0 { left += g[at].advance }
+            at += 1
+        }
+        unsafe_to_break(start, at)
+        # More of the word may follow.
+        if at == count { unsafe_to_concat(start, at) }
+        fit(left, wide, end - start, repeated, more, overlap)
+        x = left / 2
+        if turns == 0 { x = 0 - x }
+        i = start
+        while i < end {
+            times = 1
+            if g[i].category == REPEATED { times += more }
+            width = g[i].width
+            g[i].advance = 0
+            repeat(i, times - 1)
+            end += times - 1
+            at += times - 1
+            for n in 0..times {
+                if turns != 0 {
+                    x -= width
+                    if n > 0 { x += overlap }
+                }
+                g[i].offset = x
+                if turns == 0 {
+                    x += width
+                    if n > 0 { x -= overlap }
+                }
+                i += 1
+            }
+        }
+    }
+}

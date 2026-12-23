@@ -127,7 +127,7 @@ pub(super) fn load(
         run.lane.reverse();
         run.at_once = false;
     }
-    let [prepare, order, pick] = style.steps;
+    let [prepare, order, pick, _] = style.steps;
     script::step(program, plan, run, prepare)?;
     if backward {
         for (c, glyph) in run.lane.iter_mut().zip(&mut run.glyphs) {

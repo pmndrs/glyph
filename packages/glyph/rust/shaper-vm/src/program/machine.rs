@@ -90,7 +90,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     if !placed {
         place(program, plan, run, horizontal);
     }
-    settle(program, plan, run, horizontal);
+    settle(program, plan, run, horizontal)?;
     run.spread_flags();
     Ok(())
 }
@@ -165,7 +165,7 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
 }
 
 /// Marks and ignorable characters take no room, and attached glyphs move with what they are on.
-fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Result<(), Error> {
     let hides = run.has_ignorables && run.flags & KEEP_IGNORABLES == 0;
     let flattens = hides && run.flags & DROP_IGNORABLES == 0;
     if run.has_marks {
@@ -193,6 +193,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     if plan.stacks_marks && run.has_marks {
         marks::place(program, plan, run, horizontal);
     }
+    script::step(program, plan, run, program.styles[plan.style].steps[3])?;
     if run.backward {
         run.glyphs.reverse();
         run.positions.reverse();
@@ -206,6 +207,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
             _ => run.drop_ignorables(),
         }
     }
+    Ok(())
 }
 
 /// Moves a glyph with the one it is attached to, once that has moved itself.

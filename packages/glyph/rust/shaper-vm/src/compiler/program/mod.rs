@@ -1072,7 +1072,9 @@ impl Lists<'_> {
     ) -> Result<Option<Setup>> {
         let listed = [0, 1].map(|table| self.listed(table, script));
         let names = listed.map(|listed| listed.map(|l| l.0));
-        let style = script.style(names[0], vertical);
+        let mut style = script.style(names[0], vertical);
+        let is_joined = matches!(style.kind, scripts::Kind::Arabic | scripts::Kind::Syriac);
+        style.stretches = is_joined && self.lists[0].1.iter().any(|f| f.0 == tag(b"stch"));
         if !style.is_finished() {
             return Ok(None);
         }
@@ -1148,7 +1150,6 @@ fn systems(
         systems: Pool::new(),
         used: Default::default(),
     };
-    let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
     let mut styles = Pool::new();
     let mut scripts = Vec::new();
@@ -1164,16 +1165,7 @@ fn systems(
             let Some(setup) = lists.setup(&script, &mut styles, vertical == 1)? else {
                 continue;
             };
-            // Letters that stretch are not finished either. Only these styles ask for them.
-            let (default, languages) = &setup.tables[0];
-            let mut all = languages.iter().map(|l| l.1).chain([*default]);
-            let has = |s: usize| {
-                stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
-            };
-            let kind = styles.items[setup.style].kind;
-            let stretches =
-                matches!(kind, scripts::Kind::Arabic | scripts::Kind::Syriac) && all.any(has);
-            *place = (!stretches).then(|| setups.add(setup));
+            *place = Some(setups.add(setup));
         }
         let is_same = scripts
             .first()
