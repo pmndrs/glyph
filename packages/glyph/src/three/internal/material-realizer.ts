@@ -223,12 +223,12 @@ export class ThreeMaterialRealizer {
     if (cached !== undefined) return cached;
     const atlas = textureArrayResource(resource.resolved, 'atlas', 'r8unorm', 'Bitmap');
     const instance = runInstance();
-    const placementOffset = this.#placementOffset(instance, placement);
+    const placed = placementNodes(placement.table, storageUint(placement.slots, instance));
     const texture = this.#bitmapPages(resource.binding, atlas);
     const color = storageVec4(part.color, instance);
     const shader = this.#coordinator.shaders.bitmapShader(
       {
-        origin: storageVec2(part.origin, instance).add(placementOffset),
+        origin: storageVec2(part.origin, instance).add(placed.offset),
         size: storageVec2(part.size, instance),
         uvOrigin: storageVec2(part.uvOrigin, instance),
         uvSize: storageVec2(part.uvSize, instance),
@@ -252,7 +252,7 @@ export class ThreeMaterialRealizer {
       {
         paragraph: shader.position,
         draw: position,
-        glyph: glyphInfo(info, instance, placementOffset),
+        glyph: glyphInfo(info, instance, placed),
         ink: [{ coverage: shader.coverage, alpha: color.a }],
         shadows,
       },
@@ -279,7 +279,7 @@ export class ThreeMaterialRealizer {
     if (cached !== undefined) return cached;
     const atlas = this.#msdfAtlas(resource.binding, resourceGroup(resource.resolved, 'atlas', 'MSDF'));
     const instance = runInstance();
-    const placementOffset = this.#placementOffset(instance, placement);
+    const placed = placementNodes(placement.table, storageUint(placement.slots, instance));
     const rect = storageVec4(part.rect, instance);
     const effect = storageVec4(part.effect, instance);
     // Atlas extent and field range are uniforms, not literals, so every MSDF font compiles to the same program.
@@ -297,7 +297,7 @@ export class ThreeMaterialRealizer {
     const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const modelViewProjection = TSL.cameraProjectionMatrix.mul(TSL.modelViewMatrix);
     const instanceNodes = {
-      origin: rect.xy.add(placementOffset),
+      origin: rect.xy.add(placed.offset),
       size: rect.zw,
       uvOrigin,
       uvSize,
@@ -345,7 +345,7 @@ export class ThreeMaterialRealizer {
         shader,
         createDefaultMaterial: () => coverageMaterial(shader, position),
       },
-      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placementOffset), ink, shadows },
+      { paragraph: shader.position, draw: position, glyph: glyphInfo(info, instance, placed), ink, shadows },
     );
     registerMsdfAtlasUse(material, atlas);
     // A caller's material is theirs to keep, so only the default material is exchanged for effect specializations.
@@ -379,7 +379,7 @@ export class ThreeMaterialRealizer {
     const instance = runInstance();
     const rect = storageVec4(part.rect, instance);
     const glyph = storageUvec2(part.glyph, instance);
-    const placementOffset = storageVec2(placementTable, glyph.y);
+    const placed = placementNodes(placementTable, glyph.y);
     // What every drawing of a glyph shares is read once per vertex from the page's glyph table; the fragment receives
     // it as varyings and reads no instance storage.
     const row = slugGlyphRow(page.glyphTable, glyph.x);
@@ -403,7 +403,7 @@ export class ThreeMaterialRealizer {
     const color = TSL.varying(storageVec4(part.color, instance));
     const shader = this.#coordinator.shaders.slugShader(
       {
-        origin: rect.xy.add(placementOffset),
+        origin: rect.xy.add(placed.offset),
         size: rect.zw,
         emOrigin: row.quad.xy,
         emSize,
@@ -433,7 +433,7 @@ export class ThreeMaterialRealizer {
       {
         paragraph: shader.position,
         draw: position,
-        glyph: glyphInfo(info, instance, placementOffset),
+        glyph: glyphInfo(info, instance, placed),
         ink: [{ coverage: shader.coverage, alpha: color.a }],
         shadows: indexed?.shadows,
       },
@@ -456,7 +456,7 @@ export class ThreeMaterialRealizer {
     const cached = this.#context.materials.get(key);
     if (cached !== undefined) return cached.material;
     const instance = runInstance();
-    const placementOffset = this.#placementOffset(instance, placement);
+    const placed = placementNodes(placement.table, storageUint(placement.slots, instance));
     const { place, shadows } = this.#drawTransform(instance, buffers, transform);
     const namedBuffers = new Map<string, ThreeRasterProgramBuffer>();
     for (const [name, declaration] of Object.entries(resolved.program.schema.buffers)) {
@@ -481,7 +481,7 @@ export class ThreeMaterialRealizer {
         instance,
         material: selection?.material,
         root: this.#root(selection),
-        transformPosition: (position) => place(position.add(TSL.vec3(placementOffset, 0))),
+        transformPosition: (position) => place(position.add(TSL.vec3(placed.offset, 0))),
       }),
     );
     castByText(material, shadows);
@@ -614,17 +614,10 @@ export class ThreeMaterialRealizer {
 
   #placementTable(): RetainedBuffer {
     const table = this.#context.placementTable;
-    if (table === undefined || table.scalarType !== 'f32' || table.vectorWidth !== 2) {
+    if (table === undefined || table.scalarType !== 'f32' || (table.vectorWidth !== 2 && table.vectorWidth !== 4)) {
       throw new Error('glyph draw is missing its session x/y placement table');
     }
     return table;
-  }
-
-  #placementOffset(
-    instance: THREE.Node<'uint'>,
-    source: Readonly<{ slots: RetainedBuffer; table: RetainedBuffer }>,
-  ): THREE.Node<'vec2'> {
-    return storageVec2(source.table, storageUint(source.slots, instance));
   }
 
   #glyphPosition(
@@ -987,14 +980,28 @@ function decorationInfo(lanes: GlyphInfoLanes | undefined, instance: THREE.Node<
   return { span: TSL.mix(record.z, record.w, TSL.positionGeometry.x), origin: record.xy };
 }
 
+/** What a glyph's placement row adds to its record. */
+type PlacementNodes = Readonly<{
+  offset: THREE.Node<'vec2'>;
+  /** How many glyphs come before those of the row, when records count their index from there. */
+  glyphsBefore: THREE.Node<'float'> | undefined;
+}>;
+
+function placementNodes(table: RetainedBuffer, slot: THREE.Node<'uint'>): PlacementNodes {
+  if (table.vectorWidth === 2) return { offset: storageVec2(table, slot), glyphsBefore: undefined };
+  const row = storageVec4(table, slot);
+  return { offset: row.xy, glyphsBefore: row.z };
+}
+
 function glyphInfo(
   lanes: GlyphInfoLanes | undefined,
   instance: THREE.Node<'uint'>,
-  placementOffset: THREE.Node<'vec2'>,
+  placed: PlacementNodes,
 ): RawMaterialNodes['glyph'] {
   if (lanes === undefined) return undefined;
   const record = storageVec4(lanes.info, instance);
-  return { index: TSL.uint(record.z), origin: record.xy.add(placementOffset) };
+  const index = placed.glyphsBefore === undefined ? record.z : record.z.add(placed.glyphsBefore);
+  return { index: TSL.uint(index), origin: record.xy.add(placed.offset) };
 }
 
 /** The draw-space points a snapped decoration corner is placed from: its rectangle's block edges and its baseline. */

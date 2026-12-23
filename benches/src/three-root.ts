@@ -9,6 +9,7 @@ import {
 interface BenchmarkThreeRootOptions {
   readonly capacity?: GlyphBufferCapacity;
   readonly transformMode?: 'direct' | 'indexed';
+  readonly glyphInfo?: boolean;
 }
 
 const defineThreeConfig =
@@ -22,10 +23,11 @@ const benchmarkHandles = new Map<string, ThreeHandle>();
 function benchmarkHandle(options: BenchmarkThreeRootOptions): ThreeHandle {
   const capacity = options.capacity ?? { size: 4_096, policy: 'chunk' };
   const transformMode = options.transformMode ?? 'indexed';
-  const key = `${String(capacity.size)}:${capacity.policy}:${transformMode}`;
+  const glyphInfo = options.glyphInfo ?? false;
+  const key = `${String(capacity.size)}:${capacity.policy}:${transformMode}${glyphInfo ? ':glyph-info' : ''}`;
   const existing = benchmarkHandles.get(key);
   if (existing !== undefined) return existing;
-  const handle = glyph.handle(`benchmarks:${key}`, defineThreeConfig({ capacity, transformMode }));
+  const handle = glyph.handle(`benchmarks:${key}`, defineThreeConfig({ capacity, transformMode, glyphInfo }));
   benchmarkHandles.set(key, handle);
   return handle;
 }

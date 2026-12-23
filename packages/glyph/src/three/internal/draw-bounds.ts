@@ -310,7 +310,7 @@ class DrawBounds {
     if (placement !== undefined) {
       if (versions[index] !== attributes[index]!.version) {
         versions[index] = attributes[index]!.version;
-        changed ||= this.#placementsChanged(placement.table.array);
+        changed ||= this.#placementsChanged(placement.table);
       }
       index += 1;
     }
@@ -326,10 +326,10 @@ class DrawBounds {
   }
 
   /** Whether any placement entry the measured records name no longer holds the offset they were measured with. */
-  #placementsChanged(table: RetainedBuffer['array']): boolean {
+  #placementsChanged({ array: table, vectorWidth }: RetainedBuffer): boolean {
     const placements = this.#placements;
     for (let index = 0; index < this.#placementsLength; index += 3) {
-      const offset = placements[index]! * 2;
+      const offset = placements[index]! * vectorWidth;
       if (table[offset] !== placements[index + 1] || table[offset + 1] !== placements[index + 2]) return true;
     }
     return false;
@@ -443,6 +443,7 @@ class DrawBounds {
     const slotStride = placement?.slot.buffer.vectorWidth ?? 0;
     const slotLane = placement?.slot.lane ?? 0;
     const tableArray = placement?.table.array;
+    const tableStride = placement?.table.vectorWidth ?? 0;
     const indices = indexed?.indices.array;
     const matrices = glyphTransforms?.array as Float32Array | undefined;
     this.#recordBoxes.clear();
@@ -477,8 +478,8 @@ class DrawBounds {
       let y = originArray[originOffset + 1]!;
       if (slotArray !== undefined && tableArray !== undefined) {
         const slot = slotArray[record * slotStride + slotLane]!;
-        const offsetX = tableArray[slot * 2]!;
-        const offsetY = tableArray[slot * 2 + 1]!;
+        const offsetX = tableArray[slot * tableStride]!;
+        const offsetY = tableArray[slot * tableStride + 1]!;
         // Neighbouring records mostly share a slot, so remembering each change of slot remembers every entry read.
         if (slot !== placed) {
           placed = slot;
