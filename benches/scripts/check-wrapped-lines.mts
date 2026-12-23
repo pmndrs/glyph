@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --plant=glyphs|advances|places|column|text spoils layouts on purpose. --strict also fails on the known fault of character wrapping.", "writes": "none" } */
+/* @workflow { "name": "benchmark:wrapped-lines", "summary": "Compare fresh wrapped lines, run by run, with HarfBuzz's hb-shape, over scripts, widths and directions.", "requirements": "Built @pmndrs/glyph and HarfBuzz 15.2.0's hb-shape on PATH. --bengali=<ttf> adds Bengali, whose source font is not in the repository. --plant=glyphs|advances|places|column|text spoils layouts on purpose. --strict also fails on the known faults it otherwise counts.", "writes": "none" } */
 // The browser suite compares an edited text with a fresh one from the same engine, so it cannot see a text that is wrong
 // from the start. This does: it lays texts out through the public API and asks HarfBuzz for the glyphs of every line.
 //
@@ -37,9 +37,9 @@ const { values: options } = parseArgs({
 
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
-let knownGroups = 0;
 let knownEdges = 0;
-let knownTwice = 0;
+let knownCalt = 0;
+let knownSpaces = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
 const PLACE_ROUNDING = 0.02;
@@ -56,6 +56,8 @@ const SOURCES = {
   amiri: 'amiri-1.002/Amiri-Regular.ttf',
   'noto-sans-devanagari': 'noto-sans-devanagari/NotoSansDevanagari.ttf',
   'noto-sans-cjk-showcase': 'noto-sans-cjk-showcase-v0/NotoSansCJKjp-Showcase.otf',
+  // The baked one holds only the syllables of the words below; glyph ids are those of the whole font.
+  'noto-sans-hangul': 'noto-sans-cjk-2.004/NotoSansCJKjp-Regular.otf',
   'noto-sans-bengali': '',
 } as const;
 
@@ -82,6 +84,19 @@ const WORDS = {
   arabic: ['السلام', 'لا', 'مُحَمَّد', 'إله', 'العربية', 'بب', 'و', 'كتاب،', '١٢٣', 'لله', 'مـد'],
   devanagari: ['नमस्ते', 'हिन्दी', 'क्षत्रिय', 'स्तर', 'विद्या', 'र्कि', 'श्री', 'क', 'कि।', 'क्\u200dष', '१२३'],
   bengali: ['স্তবক', 'ক্ষেত্র', 'গ্রহণ', 'দ্বারা', 'বাংলা', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি।', 'অক্ষর', '১২৩'],
+  // With a syllable in three letters, and one of old Hangul that stays three glyphs.
+  hangul: [
+    '한국어',
+    '글꼴',
+    '문단',
+    '줄바꿈',
+    '가',
+    '밟의',
+    '\u1112\u1161\u11ab',
+    '\u1159\u119e\u11ab',
+    'ㄱㅏ',
+    '「각」',
+  ],
   japanese: ['日本語の', 'テキスト、', '段落。', '「改行」', 'は', 'ガ', '空白なし'],
 } as const;
 type Script = keyof typeof WORDS;
@@ -95,6 +110,7 @@ const FONTS: Readonly<Record<FaceName, readonly Script[]>> = {
   amiri: ['arabic', 'latin'],
   'noto-sans-devanagari': ['devanagari'],
   'noto-sans-cjk-showcase': ['japanese'],
+  'noto-sans-hangul': ['hangul'],
   'noto-sans-bengali': ['bengali'],
 };
 const LANGUAGES: Partial<Record<Script, readonly string[]>> = {
@@ -102,6 +118,7 @@ const LANGUAGES: Partial<Record<Script, readonly string[]>> = {
   devanagari: ['hi', 'mr'],
   bengali: ['bn'],
   japanese: ['ja'],
+  hangul: ['ko'],
   latin: ['en', 'tr'],
   cyrillic: ['ru', 'sr'],
 };
@@ -119,8 +136,8 @@ interface Run {
   readonly text: string;
   /** How many spaces at its logical end were shaped with it, and are drawn elsewhere. */
   readonly without: number;
-  /** Whether it was shaped with more text after it, and gives only the glyphs the line still needs. */
-  readonly rest?: boolean;
+  /** How many of its first glyphs the line has, when it was shaped with more text after it. */
+  readonly first?: number;
 }
 /** A stretch of one level, font and script, in UTF-16 offsets. */
 interface Piece {
@@ -136,10 +153,10 @@ interface Line {
   readonly text: string;
   /** The runs in the order they are drawn, for each way the line may have been shaped. */
   readonly readings: readonly (readonly Run[])[];
-  /** The glyphs without those drawn twice, when this line has such (known fault `rtl-line-start-twice`). */
-  readonly once: readonly number[] | undefined;
   /** The same runs cut at spaces, where HarfBuzz forgets no dotted circle. */
   readonly apart: readonly Run[] | undefined;
+  /** The same runs without the contextual forms of Hangul (known fault `hangul-calt`), when there are any. */
+  readonly withoutCalt: readonly Run[] | undefined;
   /** The same runs with the next word still after them. */
   readonly unbroken: readonly Run[] | undefined;
   readonly ids: readonly number[];
@@ -167,7 +184,8 @@ const names = (Object.keys(SOURCES) as FaceName[]).filter(
 );
 const format = bitmap({ strikes: [16, 32] });
 async function load(name: FaceName) {
-  const directory = name === 'noto-sans-bengali' ? '../bombadil/fixtures' : '../fixtures/rendering';
+  const directory =
+    name === 'noto-sans-bengali' || name === 'noto-sans-hangul' ? '../bombadil/fixtures' : '../fixtures/rendering';
   const at = (suffix: string) =>
     readFile(new URL(`${directory}/${name}-bitmap-16-32.font.glb${suffix}`, import.meta.url));
   const bytes = await at('.gz').catch(() => at(''));
@@ -235,7 +253,16 @@ function scriptsOf(text: string): string[] {
   return units;
 }
 
+/** White space a line may break at, which a no-break space is not. */
+const BREAKING_SPACE = /[^\S\u00a0\u202f]/u;
+/** A run of Hangul as HarfRust shapes it: without `calt`, which HarfBuzz 15.2.0 applies to syllables. */
+const plainHangul = (run: Run): Run => ({
+  ...run,
+  key: JSON.stringify([...(JSON.parse(run.key) as string[]), '-calt']),
+});
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
+
+const inRun = (run: Piece, unit: number): boolean => unit >= run.start && unit < run.end;
 
 let laidOut = 0;
 /** A copy of the engine's answer with one planted fault. */
@@ -325,11 +352,6 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
         without: 0,
       };
     };
-    // Known fault `rtl-line-start-twice`: a right-to-left paragraph with a line break draws the glyphs at the start of a
-    // line again. The copies keep their stable ids.
-    const drawnAs = drawn.map((index) => view.glyphStableIds[index]!);
-    const single = drawn.filter((_, position) => drawnAs.lastIndexOf(drawnAs[position]!) === position);
-    const twice = !strict && item.direction !== 'ltr' && HARD_BREAK.test(item.text) && single.length < drawn.length;
     // A deliberate difference, not a fault: HarfBuzz numbers syllables 1 to 15 and starts over, and draws no dotted
     // circle for a mark without a letter exactly 15 syllables after the last such one. Every such mark must have one.
     const apart = (): readonly Run[] | undefined => {
@@ -344,12 +366,12 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
     // Known fault `unsafe-line-end`: the glyphs the line would have if the next word were still on it. This one stays on
     // purpose: Chrome 159 draws the same. Only the flat engine is to follow HarfBuzz here.
     const unbroken = (): readonly Run[] | undefined => {
-      const last = runs.at(-1);
+      // In a right-to-left paragraph the spaces at the end are a run of their own, on the other side.
+      const last = word ?? runs.find((run) => run.end === end);
       const next = /^\S+/u.exec(item.text.slice(end))?.[0];
-      if (last?.end !== end || last.level % 2 === 1 || next === undefined) return undefined;
-      return runs.map((run) =>
-        run === last ? { ...shape({ ...run, end: end + next.length }), rest: true } : shape(run),
-      );
+      if (last === undefined || last.level % 2 === 1 || next === undefined) return undefined;
+      const first = logical.filter((index) => inRun(last, view.clusters[index]!)).length;
+      return runs.map((run) => (run === last ? { ...shape({ ...run, end: end + next.length }), first } : shape(run)));
     };
     // At the end of a line the bidi algorithm moves spaces to the side of the paragraph, after shaping. They may have
     // been shaped with the word before them, which can kern with a space.
@@ -369,8 +391,11 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
               ),
             ]),
       ],
-      once: twice ? single.map((index) => view.glyphIds[index]!) : undefined,
       apart: apart(),
+      withoutCalt:
+        strict || !runs.some((run) => run.script === 'Hang')
+          ? undefined
+          : runs.map((run) => (run.script === 'Hang' ? plainHangul(shape(run)) : shape(run))),
       unbroken: unbroken(),
       ids: drawn.map((index) => view.glyphIds[index]!),
       x: drawn.map((index) => view.x[index]!),
@@ -392,7 +417,7 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
     const breaks = [...graphemes.segment(content)].filter(
       (group) => group.index > 0 && clusters.has(lead + group.index) && !unsafe.has(lead + group.index),
     );
-    if (item.wrap === 'word' ? /\s/u.test(content) : breaks.length > 0) {
+    if (item.wrap === 'word' ? BREAKING_SPACE.test(content) : breaks.length > 0) {
       const outside = drawn.filter(
         (index) =>
           // A space that hangs is allowed outside, also where the font has none and draws a box.
@@ -402,15 +427,15 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
             view.x[index]! + view.glyphAdvances[index]! > item.width + COLUMN_ROUNDING),
       );
       if (outside.length > 0) {
-        // Known fault `wide-letter-group`: every break the line could take is before a group with more clusters than one.
-        const wide = (first: number, length: number): boolean =>
-          Array.from({ length: length - 1 }, (_, unit) => first + 1 + unit).some((unit) => clusters.has(unit));
-        const known =
-          item.wrap === 'character' &&
+        // Known fault `rtl-space-break`: a line of a right-to-left paragraph does not break at a space when the shaper
+        // calls the word after it unsafe to part from it. In a left-to-right one the engine breaks there.
+        const refused =
           !strict &&
-          breaks.every((group) => wide(lead + group.index, group.segment.length));
-        if (known) {
-          knownGroups += 1;
+          item.wrap === 'word' &&
+          item.direction !== 'ltr' &&
+          Array.from(content.matchAll(/\s+/gu)).every((space) => unsafe.has(lead + space.index + space[0].length));
+        if (refused) {
+          knownSpaces += 1;
           continue;
         }
         const worst = outside.map(
@@ -440,13 +465,14 @@ function shapeAll(runs: Iterable<Run>): void {
     if (!shaped.has(key + text)) groups.set(key, (groups.get(key) ?? new Set()).add(text));
   }
   for (const [key, texts] of groups) {
-    const [name, script, direction, language, before, after] = JSON.parse(key) as [
+    const [name, script, direction, language, before, after, features] = JSON.parse(key) as [
       FaceName,
       string,
       string,
       string,
       string,
       string,
+      string | undefined,
     ];
     processes += 1;
     const output = execFileSync(
@@ -454,6 +480,7 @@ function shapeAll(runs: Iterable<Run>): void {
       [
         ...[fontFile(name), '--no-glyph-names', '--no-clusters', `--direction=${direction}`, `--script=${script}`],
         `--language=${language === '' ? 'und' : language}`,
+        ...(features === undefined ? [] : [`--features=${features}`]),
         ...(before === '' ? [] : [`--unicodes-before=${codePoints(before)}`]),
         ...(after === '' ? [] : [`--unicodes-after=${codePoints(after)}`]),
         '--text-file=-',
@@ -478,7 +505,6 @@ function shapeAll(runs: Iterable<Run>): void {
   }
 }
 
-const drawnTwice = new WeakSet<Line>();
 function compare(line: Line): Fault | undefined {
   const [first, ...others] = line.readings;
   const fault = compareReading(line, first!);
@@ -487,14 +513,11 @@ function compare(line: Line): Fault | undefined {
     moreCircles += 1;
     return undefined;
   }
-  if (
-    fault.kind === 'glyphs' &&
-    line.once !== undefined &&
-    line.readings.some((runs) => String(line.once) === String(idsOf(runs)))
-  ) {
-    knownTwice += 1;
-    drawnTwice.add(line);
-    return undefined;
+  if (fault.kind === 'glyphs' && line.withoutCalt !== undefined) {
+    if (compareReading(line, line.withoutCalt) === undefined) {
+      knownCalt += 1;
+      return undefined;
+    }
   }
   const known = !strict && fault.kind === 'glyphs' && line.unbroken !== undefined;
   if (!known || compareReading(line, line.unbroken) !== undefined) return fault;
@@ -502,23 +525,12 @@ function compare(line: Line): Fault | undefined {
   return undefined;
 }
 
-const idsOf = (runs: readonly Run[]): number[] =>
-  runs.flatMap(({ key, text, without }) => {
-    const ids = shaped.get(key + text)!.map(([id]) => id);
-    return (JSON.parse(key) as string[])[2] === 'rtl' ? ids.slice(without) : ids.slice(0, ids.length - without);
-  });
-
 function compareReading(line: Line, runs: readonly Run[]): Fault | undefined {
-  let taken = 0;
-  const expected = runs.flatMap(({ key, text, without, rest }) => {
+  const expected = runs.flatMap(({ key, text, without, first }) => {
     const [name, , direction] = JSON.parse(key) as [FaceName, string, string];
     const scale = SIZE / unitsPerEm.get(name)!;
     const all = shaped.get(key + text)!;
-    const kept =
-      direction === 'rtl'
-        ? all.slice(without)
-        : all.slice(0, rest === true ? line.ids.length - taken : all.length - without);
-    taken += kept.length;
+    const kept = direction === 'rtl' ? all.slice(without) : all.slice(0, first ?? all.length - without);
     return kept.map(([id, advance, dx, dy]) => ({
       id,
       advance: advance * scale,
@@ -565,15 +577,17 @@ function check(cases: readonly Case[]): {
   const layouts = cases.map((item) => ({ item, ...layout(item) }));
   shapeAll(
     layouts.flatMap(({ lines }) =>
-      lines.flatMap(({ readings, unbroken, apart }) => [...readings.flat(), ...(unbroken ?? []), ...(apart ?? [])]),
+      lines.flatMap(({ readings, unbroken, apart, withoutCalt }) => [
+        ...readings.flat(),
+        ...(withoutCalt ?? []),
+        ...(unbroken ?? []),
+        ...(apart ?? []),
+      ]),
     ),
   );
   const faults = layouts.flatMap(({ item, lines, faults: own }) => {
     const found = lines.map(compare).filter((fault) => fault !== undefined);
-    // A letter that is there twice is also what stands out of the column.
-    const twice = new Set(lines.filter((line) => drawnTwice.has(line)).map(({ text }) => text));
-    const others = own.filter(({ kind, line }) => kind !== 'column' || !twice.has(line));
-    return [...others, ...found].map((fault) => ({ ...fault, item }));
+    return [...own, ...found].map((fault) => ({ ...fault, item }));
   });
   const lines = layouts.flatMap((entry) => entry.lines);
   return { lines: lines.length, glyphs: lines.reduce((sum, { ids }) => sum + ids.length, 0), faults };
@@ -621,12 +635,26 @@ function* circles(font: string, mark: string, letter: string): Generator<Case> {
   }
 }
 
+/** Right-to-left paragraphs of one word per line: by the width, or because every word ends its paragraph. */
+function* columns(font: string, scripts: readonly Script[]): Generator<Case> {
+  const words = [...scripts.flatMap((script) => [...WORDS[script]]), '12', '(b)'];
+  for (let index = 0; index < Number(options.texts); index += 1) {
+    const breaks = pick([[' '], ['\n'], [' ', '\n', ' \n', '  ']] as const);
+    let text = pick(words);
+    for (let count = 1 + random(5); count > 0; count -= 1) text += pick(breaks) + pick(words);
+    for (const wrap of ['word', 'character'] as const)
+      yield { font, text, width: 8 + random(120) / 4, direction: 'rtl', wrap, language: undefined };
+  }
+}
+
 function* generate(font: string, scripts: readonly Script[]): Generator<Case> {
   const widths = Number(options.widths);
   for (let index = 0; index < Number(options.texts); index += 1) {
     const words = Array.from({ length: 1 + random(6) }, () => pick(WORDS[pick(scripts)]));
     let text = words[0]!;
-    for (const word of words.slice(1)) text += pick([' ', ' ', ' ', ' ', '  ', '\n', ' \n', '']) + word;
+    // The baked Bengali font has no other space than U+0020.
+    const spaces = font === 'noto-sans-bengali' ? [] : ['\u00a0', '\u3000', '\u2009'];
+    for (const word of words.slice(1)) text += pick([' ', ' ', ' ', ' ', '  ', '\n', ' \n', '', ...spaces]) + word;
     text += pick(['', '', '', ' ', '\n', ' \n']);
     const script = pick(scripts);
     const base = {
@@ -658,6 +686,8 @@ const sets: [name: string, cases: Case[]][] =
   options.text === undefined
     ? [
         ...names.map((name): [string, Case[]] => [name, [...generate(name, FONTS[name])]]),
+        ['amiri, columns', [...columns('amiri', ['arabic', 'latin'])]],
+        ['inter, columns', [...columns('inter', ['latin'])]],
         ['noto-sans-devanagari, marks', [...circles('noto-sans-devanagari', '\u0947', 'क')]],
         ...(names.includes('noto-sans-bengali')
           ? [['noto-sans-bengali, marks', [...circles('noto-sans-bengali', '\u09c0', 'ক')]] satisfies [string, Case[]]]
@@ -708,19 +738,19 @@ for (const [name, cases] of sets) {
 }
 process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
 handle.dispose();
-if (knownGroups > 0) {
+if (knownCalt > 0) {
   process.stdout.write(
-    `known fault wide-letter-group, ${String(knownGroups)} times: a letter group stood out of its column\n`,
+    `known fault hangul-calt, ${String(knownCalt)} times: a line of Hangul had no contextual forms, such as the space between two syllables\n`,
+  );
+}
+if (knownSpaces > 0) {
+  process.stdout.write(
+    `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,
   );
 }
 if (moreCircles > 0) {
   process.stdout.write(
     `deliberate difference, ${String(moreCircles)} times: a dotted circle that HarfBuzz forgets at the 15th syllable\n`,
-  );
-}
-if (knownTwice > 0) {
-  process.stdout.write(
-    `known fault rtl-line-start-twice, ${String(knownTwice)} times: the start of a right-to-left line was drawn again\n`,
   );
 }
 if (knownEdges > 0) {
