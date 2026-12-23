@@ -5,10 +5,10 @@
 //! operations, already in the order they run, with the classes that can start each. Building a
 //! plan only fills masks in, and an operation visits only the positions it can start at.
 //!
-//! What a script needs beyond that is data in the program: when each feature runs, and for joined
-//! scripts the letters' types and the table that picks their forms. Scripts shaped by syllable have
-//! no such data yet, and a plan for them is `None`. The compiler refuses what an operation cannot
-//! express.
+//! What a script needs beyond that is not in the machine. It is in the library that fonts share:
+//! the order its features apply in, categories of its characters, automata that find syllables and
+//! joined letters, and steps that reorder or rewrite the run. The compiler refuses what no
+//! operation expresses.
 
 use core::ops::Range;
 
@@ -16,14 +16,43 @@ mod load;
 mod machine;
 mod marks;
 mod plan;
-mod record;
+pub(crate) mod record;
+mod script;
 mod text;
 pub(crate) mod unicode;
 pub(crate) mod wire;
 
-pub use load::{Facts, Program};
+pub use load::{fingerprint, Facts, Program};
 pub use plan::{Direction, Feature, Plan};
 pub use record::{Glyph, Position, Run};
+
+/// The library fonts are compiled for. Hosts ship it beside them; `compiler::program::library`
+/// writes it.
+pub const LIBRARY: &[u8] = include_bytes!("library.bin");
+
+/// Why a program is refused, or does not finish.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// The font was compiled for another version of this machine.
+    Version,
+    /// The font was compiled for another library.
+    Library,
+    /// The bytes are not a program.
+    Malformed,
+    /// A step went on for longer than any that ends.
+    Endless,
+}
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Version => "the font program is of another version",
+            Self::Library => "the font program was compiled for another library",
+            Self::Malformed => "the font program is malformed",
+            Self::Endless => "a step of the font program does not end",
+        })
+    }
+}
 
 /// What to shape and how clusters and flags come out.
 #[derive(Clone, Copy)]
@@ -58,11 +87,11 @@ pub struct Lanes<'a> {
 /// Shapes a text into the run. A warm run does not allocate.
 ///
 /// Panics when the text does not have a range for each feature the plan wants one for.
-pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
+pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) -> Result<(), Error> {
     assert!(text.ranges.len() == plan.ranged.len());
     run.start(text);
     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
-        text::load(program, plan, text, run);
+        text::load(program, plan, text, run)?;
     }
-    machine::execute(program, plan, run);
+    machine::execute(program, plan, run)
 }

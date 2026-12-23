@@ -1,0 +1,66 @@
+# Joining scripts: the form each letter takes, and the order
+# Unicode's TR53 gives their marks.
+
+const LOOKED_PAST = 6
+
+# How the nearest letter on a side of the run joins, looked for in five characters.
+fn join_outside(side, how) {
+    how = -1
+    at = 0
+    while how < 0 && at < 5 {
+        c = around(side, at)
+        if c < 0 { return }
+        how = properties(c) & JOINING
+        if how == LOOKED_PAST { how = -1 }
+        at += 1
+    }
+}
+
+# Numbers the form of each letter in its position.
+fn join_letters() {
+    classify(JOINING_TYPES)
+    join_outside(0, before)
+    join_outside(1, after)
+    scan(LETTER_FORMS, before, after)
+}
+
+fn give_forms() {
+    select(isol, fina, fin2, fin3, medi, med2, init)
+}
+
+step arabic_forms {
+    join_letters()
+    give_forms()
+    forget()
+}
+
+# Marks of a class that come first go before all others, under a class that sorts so.
+fn bring_forward(start, i, end, class, early) {
+    while i < end && g[i].order < class { i += 1 }
+    if i == end || g[i].order > class { return }
+    j = i
+    while j < end && g[j].order == class && lookup(EARLY_MARKS, g[j].char) >= 0 { j += 1 }
+    if j == i { return }
+    merge(start, j)
+    rotate(start, j, i - start)
+    stop = start + j - i
+    for k in start..stop { g[k].order = early }
+    start = stop
+    i = j
+}
+
+const MOST_MARKS = 32
+
+step arabic_marks {
+    end = 0
+    loop {
+        start = first(end, count, order != 0)
+        if start >= count { return }
+        end = first(start, count, order == 0)
+        if end - start <= MOST_MARKS {
+            i = start
+            bring_forward(start, i, end, 220, 25)
+            bring_forward(start, i, end, 230, 26)
+        }
+    }
+}

@@ -31,6 +31,8 @@ pub(super) struct Step {
     pub stops: u32,
     /// Whether alternates are picked by chance.
     pub is_random: bool,
+    /// Whether it looks no further than a syllable.
+    pub per_syllable: bool,
     /// Bits of the trigger lane that ask for a visit.
     pub bits: u32,
 }
@@ -38,6 +40,8 @@ pub(super) struct Step {
 /// Steps that share one filling of the trigger lane, with their bits by class: those of a glyph
 /// that can start one, and of one that can follow.
 pub(super) struct Round {
+    /// A step of the script that runs instead of operations, or zero.
+    pub script: u32,
     pub steps: Vec<Step>,
     pub positions: bool,
     pub triggers: Vec<(u32, u32)>,
@@ -45,8 +49,6 @@ pub(super) struct Round {
 
 /// The choice of alternate that leaves it to chance.
 pub(super) const BY_CHANCE: u32 = 255;
-/// Mask bits of glyphs that carry no other feature.
-const WHOLE: u32 = 1 << 31;
 
 pub struct Plan {
     pub(super) direction: Direction,
@@ -60,16 +62,27 @@ pub struct Plan {
     /// Mask and value of each feature over part of the text, none for what the font does not do.
     pub(super) ranged: Vec<(u32, u32)>,
     pub(super) style: usize,
-    /// Mask of each form a letter takes, none for form zero.
-    pub(super) forms: Vec<u32>,
+    /// The system substitutions come from.
+    pub(super) system: usize,
+    /// What steps are told: see `PARAMETERS`.
+    pub(super) version: u32,
+    pub(super) parameters: [i32; PARAMETERS],
+    /// Mask and lowest bit of each feature.
+    pub(super) masks: Vec<(u32, u32)>,
     /// Whether characters stand in for a `vert` feature.
     pub(super) upright: bool,
     /// Whether the legacy kern table is consulted.
     pub(super) kerns: bool,
     /// Whether marks are placed by their boxes.
     pub(super) stacks_marks: bool,
-    /// Whether marks take no room.
-    pub(super) flat_marks: bool,
+    /// `FLATTENS_EARLY` or `FLATTENS_LATE` when marks take no room.
+    pub(super) flattens: u32,
+    /// Whether they then stay where they were, over the glyph before.
+    pub(super) keeps_places: bool,
+    /// What the style asks for.
+    pub(super) asks: u32,
+    /// Whether the font has a `mark` feature that is on.
+    pub(super) is_anchored: bool,
 }
 
 /// Rounds being filled.
@@ -81,11 +94,13 @@ struct Rounds<'a> {
 }
 
 impl Rounds<'_> {
-    fn add(&mut self, op: u32, mask: u32, stops: u32, is_random: bool, positions: bool) {
+    fn add(&mut self, step: Step, positions: bool) {
+        let Step { op, mask, .. } = step;
         let triggers = &self.program.triggers[op as usize];
         if self.used + triggers.len() > 32 {
             self.used = 0;
             self.all.push(Round {
+                script: 0,
                 steps: Vec::new(),
                 positions,
                 triggers: vec![(0, 0); self.program.classes * self.program.kinds],
@@ -112,12 +127,17 @@ impl Rounds<'_> {
                 round.triggers.iter_mut().for_each(|t| t.1 |= bit);
             }
         }
-        round.steps.push(Step {
-            op,
-            mask,
-            stops,
-            is_random,
-            bits,
+        round.steps.push(Step { bits, ..step });
+    }
+
+    /// Runs a step of the script after the operations so far.
+    fn script(&mut self, script: u32) {
+        self.used = 32;
+        self.all.push(Round {
+            script,
+            steps: Vec::new(),
+            positions: false,
+            triggers: Vec::new(),
         });
     }
 }
@@ -130,6 +150,12 @@ struct Wanted {
 }
 
 impl Plan {
+    /// The lowest mask bit of a feature, given one more than its place, or zero.
+    pub(super) fn lowest(&self, slot: u32) -> u32 {
+        let slot = (slot as usize).checked_sub(1);
+        slot.map_or(0, |slot| self.masks[slot].0 & 1 << self.masks[slot].1)
+    }
+
     /// `None` when the program does not cover the script (an ISO 15924 tag), or lacks vertical
     /// metrics for a vertical direction. `languages` are OpenType tags, best first.
     pub fn new(
@@ -143,15 +169,15 @@ impl Plan {
         if !horizontal && !program.has_vertical_metrics() {
             return None;
         }
-        let (_, setups) = program.scripts.iter().find(|s| s.0 == script)?;
-        let setup = &program.setups[setups[!horizontal as usize]];
+        let (_, parameters, setups) = program.scripts.iter().find(|s| s.0 == script)?;
+        let setup = &program.setups[setups[!horizontal as usize].checked_sub(1)?];
         let style = &program.styles[setup.style];
-        let systems = [0, 1].map(|table| {
+        let chosen = [0, 1].map(|table| {
             let (default, others) = &setup.systems[table];
             let of = |tag: &u32| others.iter().find(|o| o.0 == *tag);
-            let system = languages.iter().find_map(of).map_or(*default, |o| o.1);
-            &program.systems[system as usize]
+            languages.iter().find_map(of).map_or(*default, |o| o.1) as usize
         });
+        let systems = chosen.map(|system| &program.systems[system]);
 
         // Features in the order of their names, which is the order mask bits are given out in.
         let mut masks = vec![(0, 0); program.features.len()];
@@ -160,7 +186,7 @@ impl Plan {
         for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
             let when = says & WHEN;
             let on = match when {
-                ALWAYS => true,
+                ALWAYS | FORCED => true,
                 HORIZONTAL => horizontal,
                 VERTICAL => !horizontal,
                 LEFT_TO_RIGHT => direction == Direction::LeftToRight,
@@ -175,7 +201,7 @@ impl Plan {
                 max: most,
                 default: if on { most } else { 0 },
             });
-            for feature in features.iter().filter(|f| f.tag == *tag) {
+            for feature in features.iter().filter(|f| f.tag == *tag && when < NEVER) {
                 let whole = feature.is_whole;
                 let Some(wanted) = &mut wanted else {
                     let default = if whole { feature.value } else { 0 };
@@ -244,15 +270,43 @@ impl Plan {
         for (table, system) in systems.iter().enumerate() {
             rounds.used = 32;
             for (op, slots) in &system.ops {
-                let mask = slots.iter().fold(0, |m, slot| m | masks[*slot as usize].0);
-                let on = slots.iter().filter(|slot| masks[**slot as usize].0 != 0);
-                let says = on.fold(0, |says, slot| says | style.features[*slot as usize]);
+                if slots.is_empty() {
+                    rounds.script(*op);
+                    continue;
+                }
+                let on = || {
+                    slots
+                        .iter()
+                        .map(|slot| *slot as usize)
+                        .filter(|s| masks[*s].0 != 0)
+                };
+                let says = |slot: usize| style.features[slot];
+                let mask = on().fold(0, |mask, slot| mask | masks[slot].0);
                 let mut stops = 0;
                 for (says_so, joiner) in [(MANUAL, JOINER), (APART, NON_JOINER)] {
-                    stops |= if says & says_so != 0 { joiner } else { 0 };
+                    stops |= if on().any(|slot| says(slot) & says_so != 0) {
+                        joiner
+                    } else {
+                        0
+                    };
                 }
+                // The reference sorts by these, and what else a feature says counts for the first.
+                let first = on().min_by_key(|slot| {
+                    let has = |bit| (says(*slot) & bit != 0) as u32;
+                    let looks_past = [1 - has(APART), 1 - has(MANUAL)];
+                    (looks_past, has(RANDOM), masks[*slot].0, has(PER_SYLLABLE))
+                });
+                let says = first.map_or(0, says);
                 if mask != 0 {
-                    rounds.add(*op, mask, stops, says & RANDOM != 0, table == 1);
+                    let step = Step {
+                        op: *op,
+                        mask,
+                        stops,
+                        is_random: says & RANDOM != 0,
+                        per_syllable: says & PER_SYLLABLE != 0 && table == 0,
+                        bits: 0,
+                    };
+                    rounds.add(step, table == 1);
                 }
             }
         }
@@ -260,11 +314,21 @@ impl Plan {
         let name = if horizontal { b"kern" } else { b"vkrn" };
         let slot = program.features.binary_search(&u32::from_be_bytes(*name));
         let has_feature = slot.is_ok_and(|slot| systems[1].features.contains(&(slot as u32)));
-        let kerns = program.kern_table != 0 && !(has_feature && named(name).0 != 0);
+        let falls_back = style.asks & FALLS_BACK != 0;
+        let has_feature = has_feature && setup.positions && named(name).0 != 0;
+        let kerns = program.kern_table != 0 && falls_back && !has_feature;
         for (op, _) in program.kerns.iter().filter(|k| k.1 == horizontal && kerns) {
             let mask = named(name).0;
             if mask != 0 || program.ops[*op as usize].kind == KERN_STATES {
-                rounds.add(*op, mask, 0, false, true);
+                let step = Step {
+                    op: *op,
+                    mask,
+                    stops: 0,
+                    is_random: false,
+                    per_syllable: false,
+                    bits: 0,
+                };
+                rounds.add(step, true);
             }
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
@@ -273,11 +337,15 @@ impl Plan {
             (mask, f.value << shift & mask)
         });
         let ranged: Vec<_> = ranged.collect();
+        let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
+        let keeps_places = !setup.positions && !crosses;
+        let has_machine = kerns && program.kern_table & HAS_KERN_STATES != 0;
+        let is_anchored = first(b"mark") != 0;
         Some(Self {
             direction,
             is_plain: direction == Direction::LeftToRight
                 && ranged.iter().all(|r| r.0 == 0)
-                && style.way != BACKWARD,
+                && style.asks & IS_PLAIN != 0,
             rounds: rounds.all,
             mask,
             fraction: (frac != 0 || numr != 0 && dnom != 0).then_some([
@@ -288,17 +356,21 @@ impl Plan {
             unmirrored: first(b"rtlm"),
             ranged,
             style: setup.style,
-            forms: [0]
-                .into_iter()
-                .chain(style.forms.iter().map(|slot| match slot.checked_sub(1) {
-                    Some(slot) => masks[slot as usize].0 & 1 << masks[slot as usize].1,
-                    None => 0,
-                }))
-                .collect(),
             upright: !horizontal && first(b"vert") == 0,
             kerns,
-            stacks_marks: !program.extents.is_empty(),
-            flat_marks: !(kerns && program.kern_table & HAS_KERN_STATES != 0),
+            stacks_marks: keeps_places && falls_back,
+            flattens: if has_machine {
+                0
+            } else {
+                style.asks & (FLATTENS_EARLY | FLATTENS_LATE)
+            },
+            keeps_places,
+            asks: style.asks,
+            is_anchored,
+            system: chosen[0],
+            version: setup.version,
+            parameters: *parameters,
+            masks,
         })
     }
 }

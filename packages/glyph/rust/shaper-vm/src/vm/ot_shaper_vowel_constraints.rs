@@ -6,9 +6,9 @@ use super::script;
 use crate::{BufferFlags, Script};
 
 /// Per script: the code points' high half and the constrained pairs' low halves.
-type Constraints = (Script, u16, &'static [(u16, u16)]);
+pub(crate) type Constraints = (Script, u16, &'static [(u16, u16)]);
 
-static CONSTRAINTS: &[Constraints] = &[
+pub(crate) static CONSTRAINTS: &[Constraints] = &[
     (
         script::DEVANAGARI,
         0,

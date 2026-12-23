@@ -8,45 +8,45 @@ use super::{Lanes, Text};
 
 // Properties of a glyph, mostly those of its character.
 /// Three bits: how its character joins others.
-pub(super) const JOINING: u32 = 7;
-pub(super) const SUBSTITUTED: u32 = 8;
-pub(super) const LIGATED: u32 = 16;
-pub(super) const IGNORABLE: u32 = 1 << 5;
+pub(crate) const JOINING: u32 = 7;
+pub(crate) const SUBSTITUTED: u32 = 8;
+pub(crate) const LIGATED: u32 = 16;
+pub(crate) const IGNORABLE: u32 = 1 << 5;
 /// Ignorable, but visible to substitution rules.
-pub(super) const HIDDEN: u32 = 1 << 6;
-pub(super) const NON_JOINER: u32 = 1 << 7;
-pub(super) const JOINER: u32 = 1 << 8;
-pub(super) const CHARACTER_MARK: u32 = 1 << 9;
+pub(crate) const HIDDEN: u32 = 1 << 6;
+pub(crate) const NON_JOINER: u32 = 1 << 7;
+pub(crate) const JOINER: u32 = 1 << 8;
+pub(crate) const CHARACTER_MARK: u32 = 1 << 9;
 /// Belongs to the grapheme before it.
-pub(super) const CONTINUES: u32 = 1 << 10;
-pub(super) const DIGIT: u32 = 1 << 11;
-pub(super) const SPACE: u32 = 1 << 12;
+pub(crate) const CONTINUES: u32 = 1 << 10;
+pub(crate) const DIGIT: u32 = 1 << 11;
+pub(crate) const SPACE: u32 = 1 << 12;
 /// One of several glyphs made from one.
-pub(super) const MULTIPLIED: u32 = 1 << 13;
+pub(crate) const MULTIPLIED: u32 = 1 << 13;
 /// A mark that takes no room.
-pub(super) const NONSPACING: u32 = 1 << 14;
+pub(crate) const NONSPACING: u32 = 1 << 14;
 /// Has a mirrored form.
-pub(super) const MIRRORED: u32 = 1 << 15;
+pub(crate) const MIRRORED: u32 = 1 << 15;
 /// Eight bits: a mark's reordering class, or the width of a space the font lacks.
-pub(super) const CLASS_SHIFT: u32 = 16;
+pub(crate) const CLASS_SHIFT: u32 = 16;
 /// Eight bits: ligature number in three, whether this is the ligature itself, and its component
 /// count or the component a mark belongs to.
-pub(super) const LIGATURE_SHIFT: u32 = 24;
+pub(crate) const LIGATURE_SHIFT: u32 = 24;
 
 // Flags of a record's mask; the other bits select features.
-pub(super) const BREAK: u32 = 1;
-pub(super) const CONCAT: u32 = 2;
-pub(super) const BEYOND: u32 = 4;
-pub(super) const FLAGS: u32 = 7;
+pub(crate) const BREAK: u32 = 1;
+pub(crate) const CONCAT: u32 = 2;
+pub(crate) const BEYOND: u32 = 4;
+pub(crate) const FLAGS: u32 = 7;
 
 // `BufferFlags` bits that shaping reads.
-pub(super) const STARTS_TEXT: u32 = 1;
-pub(super) const KEEP_IGNORABLES: u32 = 4;
-pub(super) const DROP_IGNORABLES: u32 = 8;
-pub(super) const NO_DOTTED_CIRCLE: u32 = 0x10;
-pub(super) const WANT_CONCAT: u32 = 0x40;
-pub(super) const WANT_TATWEEL: u32 = 0x80;
-pub(super) const WANT_BEYOND: u32 = 0x100;
+pub(crate) const STARTS_TEXT: u32 = 1;
+pub(crate) const KEEP_IGNORABLES: u32 = 4;
+pub(crate) const DROP_IGNORABLES: u32 = 8;
+pub(crate) const NO_DOTTED_CIRCLE: u32 = 0x10;
+pub(crate) const WANT_CONCAT: u32 = 0x40;
+pub(crate) const WANT_TATWEEL: u32 = 0x80;
+pub(crate) const WANT_BEYOND: u32 = 0x100;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Glyph {
@@ -114,7 +114,12 @@ pub struct Run {
     /// The character of each record while text is prepared, then its trigger bits.
     pub(super) lane: Vec<u32>,
     pub(super) positions: Vec<Position>,
-    pub(super) spare: (Vec<Glyph>, Vec<u32>),
+    /// What scripts shaped by syllable know of each record, and nothing in other runs: see
+    /// `script`.
+    pub(super) side: Vec<u32>,
+    pub(super) spare: (Vec<Glyph>, Vec<u32>, Vec<u32>),
+    /// Characters before and after the run, from the nearest out.
+    pub(super) around: [Vec<u32>; 2],
     pub(super) write: usize,
     pub(super) read: usize,
     /// Whether glyphs are only being placed, so that a range is marked as one half.
@@ -150,6 +155,7 @@ impl Run {
         self.glyphs.clear();
         self.lane.clear();
         self.positions.clear();
+        self.side.clear();
         (self.write, self.read, self.serial) = (0, 0, 0);
         (self.grown, self.chance) = (0, 1);
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
@@ -216,9 +222,15 @@ impl Run {
                 self.glyphs
                     .copy_within(self.read..self.read + n, self.write);
                 self.lane.copy_within(self.read..self.read + n, self.write);
+                if !self.side.is_empty() {
+                    self.side.copy_within(self.read..self.read + n, self.write);
+                }
             } else {
                 self.glyphs.copy_within(number..self.write, number + gap);
                 self.lane.copy_within(number..self.write, number + gap);
+                if !self.side.is_empty() {
+                    self.side.copy_within(number..self.write, number + gap);
+                }
             }
         }
         self.write = number;
@@ -238,6 +250,10 @@ impl Run {
         self.lane.resize(end + more, 0);
         self.glyphs.copy_within(self.read..end, self.read + more);
         self.lane.copy_within(self.read..end, self.read + more);
+        if !self.side.is_empty() {
+            self.side.resize(end + more, 0);
+            self.side.copy_within(self.read..end, self.read + more);
+        }
         self.read += more;
         self.grown += more;
     }
@@ -268,6 +284,7 @@ impl Run {
         self.seek(self.len());
         self.glyphs.truncate(self.write);
         self.lane.truncate(self.write);
+        self.side.truncate(self.write);
         (self.write, self.read, self.grown) = (0, 0, 0);
     }
 
@@ -297,6 +314,27 @@ impl Run {
         for i in start..end {
             let place = self.place(i);
             self.glyphs[place].join(cluster, 0);
+        }
+    }
+
+    /// Merges a grapheme's clusters, which the one level that merges nothing else does too.
+    pub(super) fn merge_grapheme(&mut self, start: usize, end: usize) {
+        let level = core::mem::replace(&mut self.level, 0);
+        self.merge(start, end);
+        self.level = level;
+    }
+
+    /// Moves records of a run without a gap about, and all that goes with them.
+    pub(super) fn each_lane(
+        &mut self,
+        range: core::ops::Range<usize>,
+        lanes: impl Fn(&mut [u32]),
+        glyphs: impl FnOnce(&mut [Glyph]),
+    ) {
+        glyphs(&mut self.glyphs[range.clone()]);
+        lanes(&mut self.lane[range.clone()]);
+        if !self.side.is_empty() {
+            lanes(&mut self.side[range]);
         }
     }
 

@@ -1,9 +1,12 @@
 //! Lowers a compiled font to a shaping program: see `crate::program`.
 
 mod facts;
+mod grammar;
 mod ir;
 mod kern;
+pub mod library;
 mod scripts;
+mod steps;
 
 use super::{refuse, Result};
 use crate::format::*;
@@ -11,10 +14,10 @@ use crate::program::wire::*;
 use ir::*;
 use read_fonts::types::Tag;
 use read_fonts::FontRef;
-use scripts::Style;
+use scripts::{Script, Style};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-fn tag(t: &[u8; 4]) -> u32 {
+const fn tag(t: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*t)
 }
 
@@ -189,7 +192,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     let props = ir.props();
     let glyphs = ir.glyphs();
     let tables = [ir.lookups(S_GSUB)?, ir.lookups(S_GPOS)?];
-    let systems = systems(ir, &tables)?;
+    let mut systems = systems(ir, &tables)?;
     let mut low = Lowering {
         kinds: if ir.w(H_FLAGS) & F_GLYPH_CLASSES != 0 {
             1
@@ -391,6 +394,8 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
         }]);
     }
 
+    systems.intern(&mut low);
+
     // Glyph classes: one for every combination of sets, starts and nexts, and of rule starts.
     let mut keys: Vec<&Set> = low.sets.items.iter().flat_map(|g| &g.0).collect();
     for trigger in triggers.iter().flatten() {
@@ -430,6 +435,7 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     let mut out = Out::default();
     out.all([
         crate::program::wire::VERSION,
+        crate::program::fingerprint(crate::program::LIBRARY),
         glyphs as u32,
         members.len() as u32,
         low.kinds as u32,
@@ -489,12 +495,17 @@ pub fn lower(font: &FontRef, words: &[u16]) -> Result<Vec<u8>> {
     }
     out.num(kerns.len() as u32);
     out.all(kerns.iter().map(|k| k.horizontal as u32));
-    let has_states = ir.w(H_FLAGS) & F_KERN_MACHINE != 0;
-    out.num(match (ir.section(S_KERN), has_states) {
-        (0, _) => 0,
-        (_, false) => HAS_KERN,
-        (_, true) => HAS_KERN | HAS_KERN_STATES,
-    });
+    let mut kern_table = 0;
+    if ir.section(S_KERN) != 0 {
+        kern_table = HAS_KERN;
+        for (flag, bit) in [
+            (F_KERN_MACHINE, HAS_KERN_STATES),
+            (F_KERN_CROSS, HAS_KERN_CROSS),
+        ] {
+            kern_table |= if ir.w(H_FLAGS) & flag != 0 { bit } else { 0 };
+        }
+    }
+    out.num(kern_table);
     systems.write(&mut out, &low.numbers);
     Ok(out.0)
 }
@@ -704,22 +715,45 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
     Ok(())
 }
 
-/// Lookups with the features that switch each on.
-type Ops = Vec<(u16, Vec<u16>)>;
+/// Lookups with the features that switch each on, or a step of the script by its number.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Doing {
+    Lookup(u16, Vec<u16>),
+    Step(u32),
+}
 
-/// How a script is shaped one way: the place of its style, and for either table the default
-/// system and those of languages.
-type Setup = (usize, [(usize, Vec<(u32, usize)>); 2]);
+/// A feature, one more than its place, and glyphs it replaces when they stand side by side.
+type Test = (u32, Vec<Set>);
+
+/// The table, features found, what is done in order, and what features do on their own.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct System {
+    table: usize,
+    features: Vec<u16>,
+    doing: Vec<Doing>,
+    tests: Vec<Test>,
+}
+
+/// How a script is shaped one way.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Setup {
+    style: usize,
+    version: u32,
+    /// For either table the default system and those of languages.
+    tables: [(usize, Vec<(u32, usize)>); 2],
+    /// Whether positions come from the font's own table.
+    positions: bool,
+}
 
 struct Systems {
     features: Vec<u32>,
     used: [BTreeSet<u16>; 2],
-    styles: Vec<Style>,
-    /// Table, features found, and lookups in the order they run.
-    systems: Vec<(usize, Vec<u16>, Ops)>,
+    systems: Vec<System>,
+    /// Sets of each system's tests.
+    sets: Vec<Vec<Vec<u32>>>,
     setups: Vec<Setup>,
-    /// Setups of a script across and down.
-    scripts: Vec<(u32, [usize; 2])>,
+    /// Setups of each script across and down, none where it needs what is not finished.
+    scripts: Vec<[Option<usize>; 2]>,
 }
 
 struct Lists<'a> {
@@ -728,13 +762,22 @@ struct Lists<'a> {
     /// Offsets of scripts and of features by name.
     lists: [(Vec<(u32, usize)>, Vec<(u32, usize)>); 2],
     names: Vec<u32>,
-    systems: Pool<(usize, Vec<u16>, Ops)>,
+    systems: Pool<System>,
     used: [BTreeSet<u16>; 2],
 }
 
+/// What a system is made for.
+struct For<'a> {
+    script: &'a Script,
+    style: Style,
+    stages: scripts::Stages,
+    vertical: bool,
+    version: u32,
+}
+
 impl Lists<'_> {
-    /// The operations of a language system.
-    fn system(&mut self, table: usize, at: usize, style: Style, vertical: bool) -> Result<usize> {
+    /// What a language system does. One the font does not have only takes the script's steps.
+    fn system(&mut self, table: usize, at: usize, whom: &For) -> Result<usize> {
         let ir = self.ir;
         let features = &self.lists[table].1;
         let mut found = BTreeMap::new();
@@ -748,65 +791,130 @@ impl Lists<'_> {
                 found.entry(name).or_insert(list);
             }
         }
-        if vertical {
+        if whom.vertical {
             // Vertical forms are used even where the language does not list them.
             if let Some((name, list)) = features.iter().find(|f| f.0 == tag(b"vert")) {
                 found.entry(*name).or_insert(*list);
             }
         }
         let slot = |name: &u32| self.names.binary_search(name).unwrap() as u16;
-        let mut ops: BTreeMap<(usize, u16), Vec<u16>> = BTreeMap::new();
+        // Stages run one after another, each in the order of the font's lookups.
+        let mut stages: Vec<BTreeMap<u16, Vec<u16>>> = vec![BTreeMap::new(); whom.stages.count()];
         for (name, list) in &found {
-            let stage = if table == 0 { style.stage(*name) } else { 0 };
+            let stage = if table == 0 {
+                whom.stages.stage(*name)
+            } else {
+                0
+            };
             let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(*list) as usize).iter().collect();
             for lookup in lookups {
                 if let Some(work) = self.tables[table].get(lookup) {
-                    if style.is_random(*name) && work.overlaps {
+                    if whom.style.is_random(*name) && work.overlaps {
                         return refuse("random alternates of a glyph in several subtables");
                     }
-                    ops.entry((stage, *lookup)).or_default().push(slot(name));
+                    stages[stage].entry(*lookup).or_default().push(slot(name));
                     self.used[table].insert(*lookup);
                 }
             }
         }
-        let ops = ops.into_iter().map(|((_, lookup), slots)| (lookup, slots));
-        let found = found.keys().map(slot).collect();
-        Ok(self.systems.add((table, found, ops.collect())))
+        let mut doing = Vec::new();
+        for (stage, lookups) in stages.into_iter().enumerate() {
+            doing.extend(
+                lookups
+                    .into_iter()
+                    .map(|(lookup, slots)| Doing::Lookup(lookup, slots)),
+            );
+            let steps = whom
+                .stages
+                .steps
+                .iter()
+                .filter(|s| table == 0 && s.0 == stage);
+            doing.extend(steps.map(|s| Doing::Step(library::step(s.1))));
+        }
+        let mut tests = Vec::new();
+        for name in if table == 0 { whom.style.tested() } else { &[] } {
+            let Some(list) = found.get(&tag(name)) else {
+                continue;
+            };
+            for lookup in ir.words(list + 1, ir.w(*list) as usize) {
+                let Some(Work::Match(rules)) = self.tables[0].get(lookup).map(|l| &l.work) else {
+                    continue;
+                };
+                let alone = whom.script.tests_alone(whom.version);
+                for rule in rules {
+                    let has_context = !rule.back.is_empty() || !rule.ahead.is_empty();
+                    if (1..=2).contains(&rule.input.len()) && !(alone && has_context) {
+                        let sets = [&rule.start].into_iter().chain(&rule.input);
+                        tests.push((slot(&tag(name)) as u32 + 1, sets.cloned().collect()));
+                    }
+                }
+            }
+        }
+        let features = found.keys().map(slot).collect();
+        Ok(self.systems.add(System {
+            table,
+            features,
+            doing,
+            tests,
+        }))
     }
 
     /// The tag a table lists a script under, and where.
-    fn script(&self, table: usize, iso: &[u8; 4]) -> Option<(u32, usize)> {
-        let own = match iso {
-            b"Hira" => *b"kana",
-            b"Yiii" => *b"yi  ",
-            b"Vaii" => *b"vai ",
-            b"Zmth" => *b"math",
-            _ => iso.map(|b| b.to_ascii_lowercase()),
-        };
+    fn listed(&self, table: usize, script: &Script) -> Option<(u32, usize)> {
         let scripts = &self.lists[table].0;
         let find = |t: [u8; 4]| scripts.iter().find(|s| s.0 == tag(&t)).copied();
-        let tags = [own, *b"DFLT", *b"dflt", *b"latn"];
-        tags.into_iter().find_map(find)
+        let others = [*b"DFLT", *b"dflt", *b"latn"];
+        script.tags().into_iter().chain(others).find_map(find)
     }
 
-    fn setup(&mut self, iso: &[u8; 4], style: Style, vertical: bool) -> Result<Setup> {
-        let mut setup = [(0, Vec::new()), (0, Vec::new())];
-        for (table, (default, languages)) in setup.iter_mut().enumerate() {
-            let at = self.script(table, iso).map_or(0, |s| s.1);
-            if at == 0 {
-                *default = self.system(table, 0, style, vertical)?;
+    fn setup(
+        &mut self,
+        script: &Script,
+        styles: &[Style],
+        vertical: bool,
+    ) -> Result<Option<Setup>> {
+        let listed = [0, 1].map(|table| self.listed(table, script));
+        let names = listed.map(|listed| listed.map(|l| l.0));
+        let style = script.style(names[0], vertical);
+        if !style.is_finished() {
+            return Ok(None);
+        }
+        let is_replaced = self.lists[0].1.iter().any(|f| f.0 == tag(b"rclt"));
+        let version = match names[0].map(u32::to_be_bytes) {
+            Some(name) if script.tags().contains(&name) => match name[3] {
+                n @ (b'2' | b'3') => (n - b'0') as u32,
+                _ => 1,
+            },
+            _ => 0,
+        };
+        let whom = For {
+            script,
+            style,
+            stages: style.stages(is_replaced),
+            vertical,
+            version,
+        };
+        let mut tables = [(0, Vec::new()), (0, Vec::new())];
+        for (table, (default, languages)) in tables.iter_mut().enumerate() {
+            let Some((_, at)) = listed[table] else {
+                *default = self.system(table, 0, &whom)?;
                 continue;
-            }
-            *default = self.system(table, self.ir.d(at), style, vertical)?;
+            };
+            *default = self.system(table, self.ir.d(at), &whom)?;
             for (language, at) in self.ir.tagged(at + 2) {
-                let index = self.system(table, at, style, vertical)?;
+                let index = self.system(table, at, &whom)?;
                 if language == tag(b"dflt") {
                     *default = index;
                 }
                 languages.push((language, index));
             }
         }
-        Ok((0, setup))
+        Ok(Some(Setup {
+            style: styles.iter().position(|s| *s == style).unwrap(),
+            version,
+            tables,
+            positions: self.ir.section(S_GPOS) != 0 && style.trusts_positions(names[1]),
+        }))
     }
 }
 
@@ -824,13 +932,8 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     if names.contains(&tag(b"trak")) {
         return refuse("a tracking feature");
     }
-    let wanted = scripts::SCRIPTS
-        .iter()
-        .flat_map(|(style, names)| names.iter().map(|iso| (*iso, *style)));
-    let wanted: Vec<_> = wanted.collect();
-    for (_, style) in &wanted {
-        names.extend(style.known());
-    }
+    let styles = scripts::styles();
+    names.extend(styles.iter().flat_map(|style| style.known()));
     let mut lists = Lists {
         ir,
         tables,
@@ -839,40 +942,31 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
         systems: Pool::new(),
         used: Default::default(),
     };
-    let mut styles: Pool<Style> = Pool::new();
+    let stretch = lists.names.binary_search(&tag(b"stch")).ok();
     let mut setups: Pool<Setup> = Pool::new();
     let mut scripts = Vec::new();
-    for (iso, style) in wanted {
-        // Joining is for text that runs across, and a Syriac script the font does not name is
-        // like any other.
-        let is_default = lists.script(0, iso).is_some_and(|s| s.0 == tag(b"DFLT"));
-        let (across, down) = match style {
-            Style::Syriac if is_default => (Style::Backward, Style::Backward),
-            Style::Arabic | Style::Syriac => (style, Style::Backward),
-            _ => (style, style),
-        };
-        let mut both = [0; 2];
-        for (vertical, style) in [across, down].into_iter().enumerate() {
-            let mut setup = lists.setup(iso, style, vertical == 1)?;
-            setup.0 = styles.add(style);
-            both[vertical] = setups.add(setup);
-        }
-        scripts.push((tag(iso), both));
-    }
-    if let Ok(stretch) = lists.names.binary_search(&tag(b"stch")) {
-        // Scripts with stretched letters are left out, and plans for them refused.
-        scripts.retain(|(_, both)| {
-            let (style, tables) = &setups.items[both[0]];
-            let (default, languages) = &tables[0];
+    for script in scripts::all() {
+        let mut both = [None; 2];
+        for (vertical, place) in both.iter_mut().enumerate() {
+            let Some(setup) = lists.setup(&script, &styles, vertical == 1)? else {
+                continue;
+            };
+            // Letters that stretch are not finished either.
+            let (default, languages) = &setup.tables[0];
             let mut all = languages.iter().map(|l| l.1).chain([*default]);
-            !styles.items[*style].joins()
-                || !all.any(|s| lists.systems.items[s].1.contains(&(stretch as u16)))
-        });
+            let has = |s: usize| {
+                stretch.is_some_and(|f| lists.systems.items[s].features.contains(&(f as u16)))
+            };
+            let stretches =
+                !matches!(styles[setup.style].kind, scripts::Kind::Plain) && all.any(has);
+            *place = (!stretches).then(|| setups.add(setup));
+        }
+        scripts.push(both);
     }
     Ok(Systems {
         features: lists.names,
         used: lists.used,
-        styles: styles.items,
+        sets: Vec::new(),
         systems: lists.systems.items,
         setups: setups.items,
         scripts,
@@ -880,28 +974,47 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
 }
 
 impl Systems {
+    /// Numbers the sets of tests.
+    fn intern(&mut self, low: &mut Lowering) {
+        let of = |system: &System| {
+            let sets = system
+                .tests
+                .iter()
+                .map(|t| t.1.iter().map(|set| low.add(set)).collect());
+            sets.collect()
+        };
+        self.sets = self.systems.iter().map(of).collect();
+    }
+
     fn write(&self, out: &mut Out, numbers: &[HashMap<u16, u32>; 2]) {
         out.num(self.features.len() as u32);
         out.all(self.features.iter().copied());
-        out.num(self.styles.len() as u32);
-        for style in &self.styles {
-            style.write(out, &self.features);
-        }
         out.num(self.systems.len() as u32);
-        for (table, found, ops) in &self.systems {
-            out.num(found.len() as u32);
-            out.ascending(found.iter().map(|f| *f as u32));
-            out.num(ops.len() as u32);
-            for (lookup, slots) in ops {
-                out.num(numbers[*table][lookup]);
-                out.num(slots.len() as u32);
-                out.ascending(slots.iter().map(|s| *s as u32));
+        for (system, sets) in self.systems.iter().zip(&self.sets) {
+            out.num(system.features.len() as u32);
+            out.ascending(system.features.iter().map(|f| *f as u32));
+            out.num(system.doing.len() as u32);
+            for doing in &system.doing {
+                match doing {
+                    Doing::Lookup(lookup, slots) => {
+                        out.num(numbers[system.table][lookup]);
+                        out.num(slots.len() as u32);
+                        out.ascending(slots.iter().map(|s| *s as u32));
+                    }
+                    // Without features.
+                    Doing::Step(step) => out.all([*step, 0]),
+                }
+            }
+            out.num(sets.len() as u32);
+            for ((slot, _), sets) in system.tests.iter().zip(sets) {
+                out.all([*slot, sets.len() as u32]);
+                out.all(sets.iter().copied());
             }
         }
         out.num(self.setups.len() as u32);
-        for (style, tables) in &self.setups {
-            out.num(*style as u32);
-            for (default, languages) in tables {
+        for setup in &self.setups {
+            out.all([setup.style as u32, setup.version]);
+            for (default, languages) in &setup.tables {
                 out.num(*default as u32);
                 out.num(languages.len() as u32);
                 for (language, system) in languages {
@@ -909,11 +1022,11 @@ impl Systems {
                     out.num(*system as u32);
                 }
             }
+            out.num(setup.positions as u32);
         }
         out.num(self.scripts.len() as u32);
-        for (iso, setups) in &self.scripts {
-            out.num(*iso);
-            out.all(setups.map(|s| s as u32));
+        for setups in &self.scripts {
+            out.all(setups.map(|setup| setup.map_or(0, |at| at as u32 + 1)));
         }
     }
 }

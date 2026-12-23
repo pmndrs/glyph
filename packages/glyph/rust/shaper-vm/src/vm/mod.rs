@@ -53,7 +53,7 @@ mod ot_shaper_indic;
 mod ot_shaper_indic_machine;
 #[rustfmt::skip]
 #[cfg(feature = "syllabic")]
-mod ot_shaper_indic_table;
+pub(crate) mod ot_shaper_indic_table;
 #[cfg(feature = "syllabic")]
 mod ot_shaper_khmer;
 #[cfg(feature = "syllabic")]
@@ -71,10 +71,10 @@ mod ot_shaper_use;
 mod ot_shaper_use_machine;
 #[rustfmt::skip]
 #[cfg(feature = "syllabic")]
-mod ot_shaper_use_table;
+pub(crate) mod ot_shaper_use_table;
 #[allow(clippy::collapsible_match)]
 #[cfg(feature = "syllabic")]
-mod ot_shaper_vowel_constraints;
+pub(crate) mod ot_shaper_vowel_constraints;
 pub(crate) mod set_digest;
 pub(crate) mod tag;
 mod text_parser;
