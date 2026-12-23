@@ -573,6 +573,39 @@ fn character_maps_out_of_the_ordinary() {
     }
 }
 
+/// Two pictures of Noto's color font, with plain fills in place of gradients. The font they are from was
+/// made to a draft: its table ends early, so that the last place it names is read from its lists and
+/// lies outside of it. HarfBuzz then takes the glyphs by their outlines.
+#[test]
+fn colors_that_are_broken_anywhere_count_for_nothing() {
+    let data = include_bytes!("../oracle/fonts/painted.ttf");
+    let font = FontRef::new(data).unwrap();
+    let mut draft = font
+        .table_data(Tag::new(b"COLR"))
+        .unwrap()
+        .as_bytes()
+        .to_vec();
+    draft[30..34].copy_from_slice(&0x20000u32.to_be_bytes());
+    let draft = with_tables(&font, &[(*b"COLR", &draft)]);
+    let texts = [
+        Request::new("\u{1F9D4}", 2, b"Zyyy"),
+        Request::new("\u{1F3FB}\u{301}", 0, b"Zyyy"),
+    ];
+    for (data, places) in [(&data[..], [-1128, 1056]), (&draft, [-1126, 1088])] {
+        let compiled = load_program(&FontRef::new(data).unwrap()).unwrap();
+        let reference = oracle::Font::new(data, 0).unwrap();
+        let mut run = program::Run::default();
+        for (r, place) in texts.iter().zip(places) {
+            let plan = program_plan(&compiled, r).unwrap();
+            program::shape(&compiled, &plan, &program_text(r, &[], 0), &mut run).unwrap();
+            let actual = program_shaped(&run);
+            let expected = harfbuzz(&reference, r, &actual);
+            assert_eq!(shortfall(&expected, &actual), None);
+            assert_eq!(actual.glyphs.last().unwrap().offset.1, place);
+        }
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
