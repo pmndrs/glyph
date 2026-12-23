@@ -84,7 +84,7 @@ impl Passes {
         };
         for (_, pass) in self.rewriting() {
             let machine = &pass.rewrite;
-            machine.sums.iter().for_each(|glyph| see(*glyph));
+            machine.sums.values().for_each(|glyph| see(*glyph));
             for action in machine.edges.iter().flat_map(|edge| &edge.actions) {
                 match action {
                     Action::Replace(_, map) => {
@@ -273,8 +273,8 @@ impl Passes {
         let folds = actions().any(|action| matches!(action, Action::Fold(..)));
         if folds {
             out.all([1, machine.sums.len() as u32]);
-            out.ascending(0..machine.sums.len() as u32);
-            out.deltas(machine.sums.iter().map(|glyph| *glyph as i32));
+            out.ascending(machine.sums.keys().map(|sum| *sum as u32));
+            out.deltas(machine.sums.values().map(|glyph| *glyph as i32));
         }
         if moves {
             out.num(0);

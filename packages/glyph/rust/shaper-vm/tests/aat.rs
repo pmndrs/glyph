@@ -413,7 +413,7 @@ fn limits() {
                 if m.maps.iter().flat_map(|m| m.values()).any(|g| far(g)) {
                     say("(maps to numbers that are no glyphs)", 0);
                 }
-                if m.sums.iter().any(far) {
+                if m.sums.values().any(far) {
                     say("sums that are no glyphs", 0);
                 }
                 for (state, row) in m.table.iter().enumerate() {

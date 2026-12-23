@@ -55,7 +55,7 @@ impl<T: FixedSize + bytemuck::AnyBitPattern> super::States<T> for States<'_> {
     fn count(&self) -> usize {
         self.bytes.field(0)
     }
-    fn classes(&self) -> Map {
+    fn classes(&self, _: u32) -> Map {
         self.all_classes().collect()
     }
     fn listed(&self, _: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16> {
@@ -285,12 +285,13 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Machine, BTree
             };
             let mut machine = machine::<NoPayload, _>(&states, glyphs, &mut lower)?;
             let [components_at, ligatures_at] = [5, 6].map(|i| bytes.field(i));
-            let component = |(offset, _): &(i32, bool), glyph: u16| {
-                let number = (glyph as u32).wrapping_add(*offset as u32);
+            let component = |map: usize, glyph: u16| {
+                let number = (glyph as u32).wrapping_add(lower.maps[map].0 as u32);
                 bytes.listed(components_at, number as i64 * 2)
             };
             let ligature = |sum: usize| bytes.word(ligatures_at + sum / 2 * 2);
-            components(&lower.maps, component, ligature, ligatures_at, &mut machine);
+            let count = lower.maps.len();
+            remembered::fill(count, component, ligature, ligatures_at, &mut machine);
             // Sums are places from the head, and here count from the first ligature.
             for (map, (_, ends)) in machine.maps.iter_mut().zip(&lower.maps) {
                 let values = map.values_mut().filter(|_| *ends);
