@@ -53,9 +53,6 @@ overrides:
   undici@>=7.0.0 <7.30.1: ^7.30.1
   ws@>=8.0.0 <8.23.0: ^8.23.0
 
-patchedDependencies:
-  '@pmndrs/labs@0.9.0': b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455
-
 importers:
 
   .:
@@ -573,8 +570,8 @@ importers:
         specifier: 0.3.31
         version: 0.3.31
       '@pmndrs/labs':
-        specifier: 0.9.0
-        version: 0.9.0(patch_hash=b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455)
+        specifier: 0.16.0
+        version: 0.16.0
       '@react-three/test-renderer':
         specifier: catalog:renderer
         version: 10.0.0-alpha.6(@react-three/fiber@10.0.0-alpha.6(@types/react@19.2.14)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(three@0.187.0))(react@19.2.8)(three@0.187.0)
@@ -1385,6 +1382,10 @@ packages:
       '@emnapi/core': ^1.7.1
       '@emnapi/runtime': ^1.7.1
 
+  '@noble/hashes@2.5.1':
+    resolution: {integrity: sha512-mhnBGOEFngMqupzVZ3fN0kiDrb5SMM9mXnG3FE4FlUSR+wRlaUr1P5GGvTc7aaiZfW5ZtDwPMILuy7IyNpIE4g==}
+    engines: {node: '>= 20.19.0'}
+
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
     engines: {node: '>= 8'}
@@ -2020,9 +2021,9 @@ packages:
       '@pixi/3d':
         optional: true
 
-  '@pmndrs/labs@0.9.0':
-    resolution: {integrity: sha512-drIrOj8A4NOLEvPRsUD5pifbZxjnDSarfJQTMuRr9x6V0yWzver6t/1KmlMB3hHqKsBP5wgX57ElU+ZwqvFcQw==}
-    engines: {node: '>=22.12.0'}
+  '@pmndrs/labs@0.16.0':
+    resolution: {integrity: sha512-IjPzX0eReQ6QJZXBzLtBmDmkFvOLm6c+5O1rkt5W2TkridRTZRSbmDk951qothT4HZJwdAZN37DtLUrs8B6YKQ==}
+    engines: {node: '>=22.18.0'}
     hasBin: true
 
   '@pmndrs/pointer-events@6.6.30':
@@ -3176,6 +3177,9 @@ packages:
   es-module-lexer@2.3.1:
     resolution: {integrity: sha512-shc1dbU90Yl/xq1QrC7QRtfcwURZuVRfPhZbDoldJ1cn1gzDvBaBWlv0eFolj5+0znnPJz5TXLxsN77X/12KTA==}
 
+  es-module-lexer@3.0.6:
+    resolution: {integrity: sha512-dxejjGGOnn4W1HOwgTTXHJS6aFcjtxe78wgC5RqzukY/OtlU7xkXmWN0EwNfYvMO1obVaWVrghLsyqm8ego/qw==}
+
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
     engines: {node: '>=18'}
@@ -3366,6 +3370,9 @@ packages:
   get-stream@9.0.1:
     resolution: {integrity: sha512-kVCxPF3vQM/N0B1PmoqVUqgHP+EeVjmZSQn+1oCRPxd2P21P2F19lIgbR3HBosbB1PUhOAoctJnfEn2GbN2eZA==}
     engines: {node: '>=18'}
+
+  get-tsconfig@4.14.8:
+    resolution: {integrity: sha512-aqQA2jGYL4N1yJe7hVWK/XqClvOfnRf5xfUU/cvML3TSVv57LBHrpJmFjnH/6WjNYY8K94nwD51VdtpSmIAfLg==}
 
   get-tsconfig@5.0.0-beta.5:
     resolution: {integrity: sha512-/6gFNr0N04nob252sTQxyFLi3eKFRqIg1I87YcqAMT1i6SQrSF6KujUEQrtrjMV0H/eejTCltLdDSTEMzHbnsQ==}
@@ -3942,6 +3949,11 @@ packages:
   playwright-core@1.61.1:
     resolution: {integrity: sha512-h7Qlt6m4REp25qvIdvbDtVmD4LqVXfpRxhORv9L0jzETM05p4fuPJ3dKyuSXQxDSbXnmS79HAgi9589lGSpLkg==}
     engines: {node: '>=18'}
+    hasBin: true
+
+  playwright-core@1.64.1:
+    resolution: {integrity: sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==}
+    engines: {node: '>=20'}
     hasBin: true
 
   playwright@1.61.1:
@@ -5236,6 +5248,8 @@ snapshots:
       '@tybys/wasm-util': 0.10.3
     optional: true
 
+  '@noble/hashes@2.5.1': {}
+
   '@nodelib/fs.scandir@2.1.5':
     dependencies:
       '@nodelib/fs.stat': 2.0.5
@@ -5568,10 +5582,16 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
 
-  '@pmndrs/labs@0.9.0(patch_hash=b8e7a138ac39971c07511bf81dc841a4aaa3f8cc70f066a61e25febac937d455)':
+  '@pmndrs/labs@0.16.0':
     dependencies:
       '@clack/prompts': 1.8.1
-      tsx: 4.23.13
+      '@noble/hashes': 2.5.1
+      '@webgpu/types': 0.1.74
+      es-module-lexer: 3.0.6
+      fast-string-width: 3.0.2
+      get-tsconfig: 4.14.8
+      import-meta-resolve: 4.2.0
+      playwright-core: 1.64.1
 
   '@pmndrs/pointer-events@6.6.30': {}
 
@@ -6443,6 +6463,8 @@ snapshots:
 
   es-module-lexer@2.3.1: {}
 
+  es-module-lexer@3.0.6: {}
+
   esbuild@0.28.2:
     optionalDependencies:
       '@esbuild/aix-ppc64': 0.28.2
@@ -6676,6 +6698,10 @@ snapshots:
     dependencies:
       '@sec-ant/readable-stream': 0.4.1
       is-stream: 4.0.1
+
+  get-tsconfig@4.14.8:
+    dependencies:
+      resolve-pkg-maps: 1.0.0
 
   get-tsconfig@5.0.0-beta.5:
     dependencies:
@@ -7231,6 +7257,8 @@ snapshots:
 
   playwright-core@1.61.1: {}
 
+  playwright-core@1.64.1: {}
+
   playwright@1.61.1:
     dependencies:
       playwright-core: 1.61.1
@@ -7582,6 +7610,7 @@ snapshots:
       esbuild: 0.28.2
     optionalDependencies:
       fsevents: 2.3.3
+    optional: true
 
   tw-animate-css@1.4.0: {}
 

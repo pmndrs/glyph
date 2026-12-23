@@ -26,11 +26,14 @@ for (const { name, run } of spanRows) {
       const firstStep = generator.next();
       if (firstStep.done) throw new Error('generator finished before yielding its operation');
       const step = firstStep.value;
-      const call = typeof step === 'function' ? step : step.manual;
+      const call = () => {
+        if (typeof step === 'function') return step();
+        step.before();
+        return step.step();
+      };
       const firstResult = call();
       for (let index = 1; index < invocations; index += 1) call();
-      // Labs hands a self-timed step no result, and any other step its first one.
-      const end = generator.next(typeof step === 'function' ? firstResult : undefined);
+      const end = generator.next(firstResult);
       if (!end.done) throw new Error('generator yielded more than one operation');
       checked += 1;
     } catch (error) {

@@ -1,0 +1,102 @@
+{
+  "outcome": "failed",
+  "baseline": "base",
+  "candidate": "cand",
+  "failures": [],
+  "warnings": [
+    "baseline CPU calibration drifted 56.3% during its run",
+    "candidate CPU calibration drifted 26.8% during its run",
+    "CPU calibration differs by 21.7% between runs"
+  ],
+  "benches": [
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long paragraph",
+      "verdict": "slower",
+      "warnings": ["CPU calibration changed (1.69 → 1.13). Adjusted timings would be inconclusive."],
+      "change": 0.7321728560276388,
+      "ci": [0.5032012816099127, 1.4163346285676663],
+      "p": 0.0001554001554001554,
+      "minDetectableChange": 0.20159079065777305,
+      "baselineP50Ns": 1456708.5,
+      "candidateP50Ns": 2426916
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long Fredoka paragraph and publish it",
+      "verdict": "faster",
+      "warnings": [
+        "baseline ✦ TurboFan (7/8)  Sparkplug (1/8) ✦ timings shifted during sampling",
+        "CPU calibration changed (1.25 → 1.02). Adjusted timings would be inconclusive."
+      ],
+      "change": -0.200513755037673,
+      "ci": [-0.2130074786324786, -0.12386758173105772],
+      "p": 0.009634809634809635,
+      "minDetectableChange": 0.0025761552550552184,
+      "baselineP50Ns": 1426916.5,
+      "candidateP50Ns": 1140667
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long line | wrapped",
+      "verdict": "neutral",
+      "warnings": ["CPU calibration changed (0.71 → 1.43). Adjusted timings would be inconclusive."],
+      "change": 0.010118248127905849,
+      "ci": [-0.0019544402614694034, 0.19383128901540347],
+      "p": 0.1048951048951049,
+      "minDetectableChange": 0.06231226381763648,
+      "baselineP50Ns": 1428104.5,
+      "candidateP50Ns": 1469833.5
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long table",
+      "verdict": "neutral",
+      "warnings": ["CPU calibration changed (1.10 → 0.98). Adjusted timings would be inconclusive."],
+      "change": 0.08339677113010446,
+      "ci": [-0.02146873402623961, 0.36385136036755483],
+      "p": 0.5053613053613054,
+      "minDetectableChange": 0.056604373506139144,
+      "baselineP50Ns": 1455750,
+      "candidateP50Ns": 1466000
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long column in another mode",
+      "verdict": "skipped",
+      "reason": "sampling changed from unbatched to batched. Set the same batch option to compare timings."
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long form that the baseline fails",
+      "verdict": "failed",
+      "reason": "baseline ✦ expected 1000 but got 0"
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "spin",
+      "name": "type one character into a long outline",
+      "verdict": "missing",
+      "reason": "only in candidate"
+    },
+    {
+      "file": "cases.bench.ts",
+      "group": "",
+      "name": "type one character into a long unstable paragraph",
+      "verdict": "inconclusive",
+      "warnings": ["baseline ✦ timings shifted during sampling"],
+      "change": 0.07321325072802853,
+      "ci": [-0.034120039291340665, 0.1967629030048097],
+      "p": 0.19487179487179487,
+      "minDetectableChange": 0.12352370396343545,
+      "baselineP50Ns": 1631521,
+      "candidateP50Ns": 1711167
+    }
+  ]
+}

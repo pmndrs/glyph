@@ -7,7 +7,6 @@ import {
   finishSpan,
   prepareSpans,
   publishedLayout,
-  selfTimed,
   spanBench,
   spanRowName,
 } from './prepare-spans.ts';
@@ -49,17 +48,17 @@ group('label lifecycle @lifecycle', () => {
         const texts = labelTexts('label', count);
         const cold = coldMount(texts);
         let mounted: ReturnType<typeof createLabelsHolding> | undefined;
-        yield selfTimed(
-          () => {
+        yield {
+          before: () => {
             if (mounted !== undefined) disposeLabels(mounted);
             mounted = undefined;
           },
-          () => {
+          step: () => {
             const next = createLabelsHolding(texts, { frame: false });
             mounted = next;
             finishSpan(span, next.labels, () => publish(next));
           },
-        );
+        };
         if (mounted === undefined) throw new Error('the timed call must leave its mount in place');
         assertSpanLayout(span, mounted.labels, cold.layouts);
         if (span !== 'frame') publish(mounted);

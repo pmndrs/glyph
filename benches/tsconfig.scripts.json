@@ -7,6 +7,7 @@
     "isolatedDeclarations": false,
     "lib": ["DOM", "ES2025"],
     "noEmit": true,
+    "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
