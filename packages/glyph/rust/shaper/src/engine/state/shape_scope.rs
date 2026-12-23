@@ -114,7 +114,7 @@ impl ParagraphState {
                         flags: SHAPE_FLAGS,
                     },
                     |shaped| {
-                        kern_table_flagged = shaped.kern_table_flagged();
+                        kern_table_flagged = shaped.kern_table;
                         scratch.append(
                             source_run_index,
                             fallback.font_handle,

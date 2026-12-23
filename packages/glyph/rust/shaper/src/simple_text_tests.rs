@@ -5,6 +5,7 @@
 
 use super::*;
 use engine::work_attribution;
+use read_fonts::{FontRef, TableProvider};
 use std::{
     env, fs,
     path::{Path, PathBuf},

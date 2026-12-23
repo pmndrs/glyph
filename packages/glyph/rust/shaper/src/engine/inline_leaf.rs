@@ -1070,7 +1070,7 @@ pub(crate) struct RawShapedGlyph {
     pub flags: u16,
 }
 
-/// One complete source run. The shaping result is captured while `GlyphBuffer` is borrowed;
+/// One complete source run. The shaping result is captured while the lanes are borrowed;
 /// an ineligible candidate can subsequently transfer these facts to General without reshaping.
 #[derive(Default)]
 pub(crate) struct InlineShape {
@@ -1105,7 +1105,7 @@ impl InlineShape {
         font_handle: u32,
         text_start: u32,
         text_end: u32,
-        shaped: &harfrust::GlyphBuffer,
+        shaped: &crate::shaping::Lanes,
     ) -> Result<bool, u32> {
         self.clear();
         if shaped.len() > LAYOUT_CHUNK {
@@ -1116,17 +1116,15 @@ impl InlineShape {
         self.glyphs
             .try_reserve_exact_cold(shaped.len())
             .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?;
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        for glyph in 0..shaped.len() {
             self.glyphs.push(RawShapedGlyph {
-                glyph_id: u16::try_from(info.glyph_id)
-                    .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?,
-                cluster: info.cluster,
-                x_advance: position.x_advance,
-                y_advance: position.y_advance,
-                x_offset: position.x_offset,
-                y_offset: position.y_offset,
-                flags: u16::try_from(info.flags().to_bits())
-                    .map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?,
+                glyph_id: shaped.glyphs[glyph],
+                cluster: shaped.clusters[glyph],
+                x_advance: shaped.x_advances[glyph],
+                y_advance: 0,
+                x_offset: shaped.x_offsets[glyph],
+                y_offset: shaped.y_offsets[glyph],
+                flags: u16::from(shaped.flags[glyph]),
             });
         }
         self.run = Some(ShapedRun {

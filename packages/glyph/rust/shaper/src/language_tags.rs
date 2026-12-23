@@ -6,8 +6,6 @@
 //! as data. It reproduces HarfRust's `tags_from_script_and_language` language half exactly,
 //! quirks included, and the differential test below proves that against HarfRust itself.
 
-use harfrust::Tag;
-
 mod generated {
     include!("generated/language_tag_data.rs");
 }
@@ -29,16 +27,16 @@ const RULE_PREFIX_AND_SUBTAG: u8 = 3;
 /// At most three candidate tags, best first: the capacity of HarfRust's own tag list.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LanguageTags {
-    tags: [Tag; 3],
+    tags: [u32; 3],
     len: u8,
 }
 
 impl LanguageTags {
-    pub(crate) fn as_slice(&self) -> &[Tag] {
+    pub(crate) fn as_slice(&self) -> &[u32] {
         &self.tags[..usize::from(self.len)]
     }
 
-    fn push(&mut self, tag: Tag) {
+    fn push(&mut self, tag: u32) {
         if let Some(slot) = self.tags.get_mut(usize::from(self.len)) {
             *slot = tag;
             self.len += 1;
@@ -108,7 +106,7 @@ fn parse_private_use_tag(private_use: Option<&[u8]>, tags: &mut LanguageTags) ->
     if tag & 0xDFDF_DFDF == u32::from_be_bytes(*b"DFLT") {
         tag ^= !0xDFDF_DFDF;
     }
-    tags.push(Tag::from_u32(tag));
+    tags.push(tag);
     true
 }
 
@@ -141,7 +139,7 @@ fn tags_from_language(language: &[u8], tags: &mut LanguageTags) {
     }
 
     if let [a, b, c] = *language {
-        tags.push(Tag::new(&[
+        tags.push(u32::from_be_bytes([
             a.to_ascii_uppercase(),
             b.to_ascii_uppercase(),
             c.to_ascii_uppercase(),
@@ -187,7 +185,7 @@ fn table_tags(key: u16, tags: &mut LanguageTags) -> bool {
             if row >= end || tag == 0 {
                 break;
             }
-            tags.push(Tag::from_u32(tag));
+            tags.push(tag);
         }
     }
     end.is_some()
@@ -248,7 +246,7 @@ fn tags_from_complex_language(language: &[u8], tags: &mut LanguageTags) -> bool 
     for rule in language_rules() {
         if rule_matches(&rule, language, first, rest) {
             for tag in rule.tags.chunks_exact(4) {
-                tags.push(Tag::new(&[tag[0], tag[1], tag[2], tag[3]]));
+                tags.push(u32::from_be_bytes([tag[0], tag[1], tag[2], tag[3]]));
             }
             return true;
         }
@@ -296,7 +294,12 @@ mod tests {
         };
         let expected = harfrust::opentype_language_tags(&language);
         let actual = resolve(language.as_bytes());
-        assert_eq!(actual.as_slice(), expected.as_slice(), "language {input:?}");
+        let expected: Vec<u32> = expected
+            .as_slice()
+            .iter()
+            .map(|tag| u32::from_be_bytes(tag.to_be_bytes()))
+            .collect();
+        assert_eq!(actual.as_slice(), expected, "language {input:?}");
     }
 
     /// Every rule's text, every table key and the subtags HarfRust's resolution branches on.

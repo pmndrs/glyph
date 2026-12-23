@@ -1027,7 +1027,7 @@ impl FlatParagraph {
                     flags: SHAPE_FLAGS,
                 },
                 |shaped| {
-                    flagged = shaped.kern_table_flagged();
+                    flagged = shaped.kern_table;
                     probe.append(source, context.font, 0, item.start, item.end, shaped)
                 },
             )

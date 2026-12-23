@@ -55,7 +55,7 @@ pub(crate) const GLYPH_FLAGS_PRODUCED: u16 =
 
 /// The HarfRust fork's `UNSAFE_TO_CONCAT_BEYOND_PAIRS`, which shares `SAFE_TO_INSERT_TATWEEL`'s
 /// bit. It is kept beside the published flags, never in them.
-const FLAG_BEYOND_PAIRS: u32 = 1 << 2;
+const FLAG_BEYOND_PAIRS: u8 = 1 << 2;
 
 #[derive(Default)]
 pub(crate) struct ShapeArena {
@@ -324,7 +324,7 @@ impl ShapeArena {
         binding_handle: u32,
         text_start: u32,
         text_end: u32,
-        shaped: &harfrust::GlyphBuffer,
+        shaped: &crate::shaping::Lanes,
     ) -> Result<(), u32> {
         let glyph_start =
             u32::try_from(self.glyph_ids.len()).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?;
@@ -341,20 +341,24 @@ impl ShapeArena {
             glyph_start,
             glyph_count,
         });
-        for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
-            self.glyph_ids
-                .push(u16::try_from(info.glyph_id).map_err(|_| crate::STATUS_RESULT_TOO_LARGE)?);
-            self.clusters.push(info.cluster);
-            self.x_advances.push(position.x_advance);
-            self.y_advances.push(position.y_advance);
-            self.x_offsets.push(position.x_offset);
-            self.y_offsets.push(position.y_offset);
-            let flags = info.flags().to_bits();
-            // Two bits, so the cast keeps them.
-            self.glyph_flags
-                .push((flags & u32::from(GLYPH_FLAGS_PRODUCED)) as u16);
-            self.beyond_pairs.push(flags & FLAG_BEYOND_PAIRS != 0);
-        }
+        self.glyph_ids.extend_from_slice(&shaped.glyphs);
+        self.clusters.extend_from_slice(&shaped.clusters);
+        self.x_advances.extend_from_slice(&shaped.x_advances);
+        self.y_advances.resize(self.glyph_ids.len(), 0);
+        self.x_offsets.extend_from_slice(&shaped.x_offsets);
+        self.y_offsets.extend_from_slice(&shaped.y_offsets);
+        self.glyph_flags.extend(
+            shaped
+                .flags
+                .iter()
+                .map(|flags| u16::from(*flags) & GLYPH_FLAGS_PRODUCED),
+        );
+        self.beyond_pairs.extend(
+            shaped
+                .flags
+                .iter()
+                .map(|flags| flags & FLAG_BEYOND_PAIRS != 0),
+        );
         Ok(())
     }
 
