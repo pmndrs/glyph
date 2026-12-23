@@ -45,8 +45,9 @@ step universal_syllables {
     if (traits & JOINS) == 0 { join_syllables() }
 }
 
+# A form that is on for the whole text counts as none, but only when it is all that the text has.
 fn unless_whole(form) {
-    if form == WHOLE { form = 0 }
+    if form == WHOLE && (flags & SETS_MORE) == 0 { form = 0 }
 }
 
 # Syllables of scripts whose letters do not join take the forms instead.

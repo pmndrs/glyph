@@ -66,7 +66,10 @@ step indic_arrange {
     while start < count {
         end = first(start, min(count, start + LONGEST), syllable != g[start].syllable)
         # A circle may have made one too long again.
-        if end < count && g[end].syllable == g[start].syllable { cut(start) }
+        if end < count && g[end].syllable == g[start].syllable {
+            piece = start
+            cut(piece)
+        }
         plain = 0
         if g[start].type == PLAIN {
             if old == 0 && (end - start < 3
