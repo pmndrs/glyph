@@ -623,6 +623,30 @@ fn colors_that_are_broken_anywhere_count_for_nothing() {
     }
 }
 
+/// A font without characters draws all of them as missing ones, whose marks still go by its box.
+#[test]
+fn marks_go_by_the_missing_glyph_of_a_font_without_characters() {
+    let data = inter_file();
+    let none = big_endian(&[
+        0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 0, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0,
+    ]);
+    let data = with_tables(
+        &FontRef::new(&data).unwrap(),
+        &[(*b"cmap", &none), (*b"GPOS", &[]), (*b"GDEF", &[])],
+    );
+    let compiled = load_program(&FontRef::new(&data).unwrap()).unwrap();
+    let reference = oracle::Font::new(&data, 0).unwrap();
+    let mut run = program::Run::default();
+    for direction in [0, 1, 2] {
+        let r = Request::new("e\u{301}\u{323}", direction, b"Latn");
+        let plan = program_plan(&compiled, &r).unwrap();
+        program::shape(&compiled, &plan, &program_text(&r, &[], 0), &mut run).unwrap();
+        let actual = program_shaped(&run);
+        let expected = harfbuzz(&reference, &r, &actual);
+        assert_eq!(shortfall(&expected, &actual), None, "direction {direction}");
+    }
+}
+
 fn big_endian(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_be_bytes()).collect()
 }
