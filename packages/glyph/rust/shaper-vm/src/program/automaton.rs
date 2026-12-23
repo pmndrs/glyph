@@ -5,7 +5,7 @@
 //! `scan` reads categories and labels syllables with it. A `Transducer` reads glyphs, and its
 //! operands name lists of actions.
 
-use super::load::{split, Program, Reader};
+use super::load::{split, Program, Reader, Shape};
 use super::passes::Gate;
 use super::record::*;
 use super::script::{CATEGORY_SHIFT, POSITION_SHIFT};
@@ -198,11 +198,11 @@ pub(super) fn scan(automaton: &Automaton, [before, after]: [Option<u32>; 2], run
 }
 
 impl Transducer {
-    /// Reads one, whose lists go to the code. `classes` of glyphs repeat for each of `kinds`.
+    /// Reads one, whose lists go to the code.
     /// Lists are checked, for they are trusted later: what they write has to be one of `glyphs`.
     pub fn read(
         r: &mut Reader,
-        [classes, kinds, glyphs]: [usize; 3],
+        [classes, glyphs]: [usize; 2],
         code: &mut Vec<u32>,
     ) -> Option<Self> {
         let is_glyph = |glyph: &u32| (*glyph as usize) < glyphs || *glyph == GONE;
@@ -214,68 +214,59 @@ impl Transducer {
         if !is_total {
             return None;
         }
-        r.table(kinds, classes)?;
-        automaton.classes = automaton.classes.repeat(kinds);
-        // The class of glyphs of no class.
-        automaton.classes.push(gone);
-        // Maps to glyphs, to numbers, and to points.
-        let mut maps = [Vec::new(), Vec::new(), Vec::new()];
+        // Maps to glyphs, and to other numbers.
+        let mut maps = [Vec::new(), Vec::new()];
         for (kind, places) in maps.iter_mut().enumerate() {
             for _ in 0..r.count() {
                 places.push(code.len() as u32);
                 let n = r.count();
                 code.push(n as u32);
-                code.extend(r.ascending(n));
-                let mut values = r.deltas(n);
-                if kind == 2 {
-                    for (x, y) in values.iter_mut().zip(r.deltas(n)) {
-                        *x = *x & 0xFFFF | y << 16;
-                    }
-                }
-                if kind == 0 && !values.iter().all(is_glyph) {
+                r.column(n, Shape::Ascending, code);
+                let from = code.len();
+                r.column(n, Shape::Deltas, code);
+                if kind == 0 && !code[from..].iter().all(is_glyph) {
                     return None;
                 }
-                code.extend(values);
             }
         }
+        let [to_glyphs, to_numbers] = maps;
         let mut lists = Vec::new();
         for _ in 0..r.count() {
             lists.push(code.len() as u32);
             loop {
-                let action = r.num();
-                code.push(action);
+                let at = code.len();
+                r.column(3, Shape::Plain, code);
+                let n = r.count();
+                code.push(n as u32);
+                if r.short {
+                    return None;
+                }
+                let action = code[at];
                 if action == DONE {
                     break;
                 }
-                if action >= SWAP && moves != (action >= SHIFT) {
+                if matches!(action, REPLACE | FOLD) {
+                    code[at + 2] = *to_glyphs.get(code[at + 2] as usize)?;
+                }
+                let is_sound = match action {
+                    NEEDS..=PUSH => true,
+                    FLIP..=FOLD => !moves,
+                    SHIFT => moves,
+                    HANG => moves && n == 4,
+                    _ => false,
+                };
+                if !is_sound {
                     return None;
                 }
-                let at = code.len();
-                for kind in *ACTIONS.get(action as usize)? {
-                    let word = r.num();
-                    code.push(match kind {
-                        b's' => signed(word),
-                        b'm' => *maps[0].get(word as usize)?,
-                        b'p' => *maps[2].get(word as usize)?,
-                        _ => word,
-                    });
-                    if !matches!(kind, b'g' | b't' | b'd') {
-                        continue;
-                    }
-                    for _ in 0..word {
-                        let word = r.num();
-                        if r.short || *kind == b'g' && !is_glyph(&word) {
-                            return None;
-                        }
-                        code.push(match kind {
-                            b't' => maps[1].get(word as usize >> 1)? << 1 | word & 1,
-                            b'd' => signed(word),
-                            _ => word,
-                        });
-                    }
-                }
-                if action == SWAP && code[at..at + 2].iter().any(|count| *count > 2) {
-                    return None;
+                r.column(n, Shape::Plain, code);
+                for (i, word) in code[at + 4..].iter_mut().enumerate() {
+                    *word = match action {
+                        PUT_IN if !is_glyph(word) => return None,
+                        FOLD => to_numbers.get(*word as usize >> 1)? << 1 | *word & 1,
+                        HANG if i > 1 => *to_numbers.get(*word as usize)?,
+                        SHIFT | HANG => signed(*word),
+                        _ => *word,
+                    };
                 }
             }
         }
@@ -287,19 +278,11 @@ impl Transducer {
         })
     }
 
-    /// Whether there is no glyph it does anything at, by what the operation says of itself.
-    pub fn is_idle(&self, says: u32, glyphs: &[Glyph]) -> bool {
-        let rows = || self.automaton.cells.chunks(self.automaton.width);
-        let acts = |edge: u32| self.automaton.edges[edge as usize].flags & ACTS != 0;
-        let mut classes = glyphs.iter().map(|glyph| self.class(glyph) as usize);
-        says & IDLES != 0 && !classes.any(|class| rows().any(|row| acts(row[class])))
-    }
-
     fn class(&self, glyph: &Glyph) -> u32 {
         if glyph.id & 0xFFFF == GONE {
             self.gone
         } else {
-            self.automaton.classes[glyph.class() as usize]
+            self.automaton.classes[glyph.class() as usize % self.automaton.classes.len()]
         }
     }
 }
@@ -309,6 +292,7 @@ fn signed(word: u32) -> u32 {
 }
 
 /// What the code says of a number: a count, that many numbers in order, and what each has.
+#[inline(never)]
 pub(super) fn find(code: &[u32], number: u32) -> Option<u32> {
     let (numbers, rest) = code[1..].split_at(code[0] as usize);
     Some(rest[numbers.binary_search(&number).ok()?])
@@ -388,16 +372,12 @@ pub(super) fn act(
             }
         }
         let run = &mut *acting.run;
-        if stays {
-            // A machine that never goes on uses up what may be done.
-            run.spend(1);
-        }
+        // A machine that never goes on uses up what may be done.
+        run.spend(stays as usize);
         if run.read >= run.glyphs.len() || run.work == 0 {
             break;
         }
-        if !stays {
-            run.seek(run.write + 1);
-        }
+        run.seek(run.write + !stays as usize);
     }
     run.finish_pass();
     (run.write, run.read) = (0, 0);
@@ -410,41 +390,35 @@ impl Acting<'_> {
         let run = &*self.run;
         let (here, count) = (run.write, run.len());
         loop {
-            let words = ACTIONS[program.code[at] as usize];
-            let mut size = 1 + words.len();
-            if let Some(b'g' | b't' | b'd') = words.last() {
-                size += program.code[at + size - 1] as usize;
-            }
-            let code = &program.code[at..at + size];
-            at += size;
-            match code[0] {
+            let [action, a, map, more] = [0, 1, 2, 3].map(|i| program.code[at + i]);
+            let words = &program.code[at + 4..][..more as usize];
+            at += 4 + words.len();
+            match action {
                 DONE => return,
-                NEEDS if self.is_marked != (code[1] != 0) => return,
+                NEEDS if self.is_marked != (a != 0) => return,
                 MARK => (self.mark, self.is_marked) = (here, true),
                 CLOSE => self.end = (here + 1).min(count),
                 PUSH => {
-                    let last = self.depth.wrapping_sub(1) % PLACES;
-                    if code[1] == AMONG_FEW && self.depth == FEW {
+                    let last = self.places[self.depth.wrapping_sub(1) % PLACES];
+                    if a == AMONG_FEW && self.depth == FEW {
                         self.depth = 0;
-                    } else {
-                        if code[1] != ONCE || self.depth == 0 || self.places[last] != here {
-                            self.depth += 1;
-                        }
-                        self.places[(self.depth - 1) % PLACES] = here;
+                    } else if a != ONCE || self.depth == 0 || last != here {
+                        self.places[self.depth % PLACES] = here;
+                        self.depth += 1;
                     }
                 }
-                SWAP => self.swap(code[1] as usize, code[2] as usize, code[3]),
+                FLIP => self.flip(a as usize, words),
                 REPLACE => {
                     let run = &mut *self.run;
                     let end = (run.read + 1).min(run.glyphs.len());
-                    let is_marked = code[1] & AT_MARK != 0;
+                    let is_marked = a & AT_MARK != 0;
                     let place = if is_marked {
-                        run.place(self.mark)
+                        self.mark
                     } else {
                         end.wrapping_sub(1)
                     };
                     let glyph = run.glyphs.get(place).map(|glyph| glyph.id & 0xFFFF);
-                    let map = &program.code[code[2] as usize..];
+                    let map = &program.code[map as usize..];
                     if let Some(new) = glyph.and_then(|glyph| find(map, glyph)) {
                         if is_marked {
                             run.unsafe_to_break(self.mark, end);
@@ -452,18 +426,18 @@ impl Acting<'_> {
                         run.put(program, place, new);
                     }
                 }
-                PUT_IN => self.put_in(code[1], &code[3..], stays),
-                FOLD => self.fold(code[1] != 0, &program.code[code[2] as usize..], &code[4..]),
-                SHIFT => self.shift(code[1], &code[3..]),
+                PUT_IN => self.put_in(a, words, stays),
+                FOLD => self.fold(a != 0, &program.code[map as usize..], words),
+                SHIFT => self.shift(a, words),
                 HANG if self.is_marked => {
                     let point = |at: usize, map: u32| {
                         let glyph = self.run.glyphs.get(at)?.id & 0xFFFF;
                         let point = find(&program.code[map as usize..], glyph);
                         Some(split(point.unwrap_or(0)))
                     };
-                    let points = point(self.mark, code[3]).zip(point(here, code[4]));
+                    let points = point(self.mark, words[2]).zip(point(here, words[3]));
                     if let Some((on, by)) = points {
-                        let [x, y] = [code[1], code[2]].map(|by| by as i32);
+                        let [x, y] = [words[0], words[1]].map(|by| by as i32);
                         self.hang((x + on.0 - by.0, y + on.1 - by.1));
                     }
                 }
@@ -472,26 +446,27 @@ impl Acting<'_> {
         }
     }
 
-    fn swap(&mut self, first: usize, last: usize, order: u32) {
+    fn flip(&mut self, least: usize, parts: &[u32]) {
         let (start, end) = (self.mark, self.end);
         let count = end.saturating_sub(start);
-        if count < (first + last).max(1) || count > TURNED {
+        if count < least || count > TURNED {
             return;
         }
         let run = &mut *self.run;
         run.merge_after(start, (run.read + 1).min(run.glyphs.len()));
         run.merge_after(start, end);
-        let glyphs = &mut run.glyphs[start..end];
-        let ends = [0, 1.min(count - 1), count.saturating_sub(2), count - 1];
-        let ends = ends.map(|at| glyphs[at]);
-        glyphs.copy_within(first..count - last, last);
-        for i in 0..first + last {
-            let to = if i < last {
-                i
-            } else {
-                i + count - first - last
+        for part in parts.chunks_exact(2) {
+            let place = |word: u32| {
+                let by = word as usize >> 1;
+                if word & 1 == 0 {
+                    start + by
+                } else {
+                    end.wrapping_sub(by)
+                }
             };
-            glyphs[to] = ends[(order >> (i * 2 & 31) & 3) as usize];
+            if let Some(part) = run.glyphs.get_mut(place(part[0])..place(part[1])) {
+                part.reverse();
+            }
         }
     }
 
@@ -544,8 +519,7 @@ impl Acting<'_> {
                 break;
             }
             at -= 1;
-            let start = self.places[at % PLACES];
-            let place = run.place(start);
+            let place = self.places[at % PLACES];
             let Some(term) = terms.get(number) else { break };
             let map = &program.code[*term as usize >> 1..];
             let Some(value) = find(map, run.glyphs[place].id & 0xFFFF) else {
@@ -562,12 +536,12 @@ impl Acting<'_> {
             let after = self.places[(self.depth - 1) % PLACES] + 1;
             while self.depth - 1 > at {
                 self.depth -= 1;
-                let place = run.place(self.places[self.depth % PLACES]);
+                let place = self.places[self.depth % PLACES];
                 // These keep their class, unlike those a map deletes.
                 run.glyphs[place] = run.changed(program, run.glyphs[place], GONE);
             }
             if run.level < 2 {
-                run.merge(start, after);
+                run.merge(place, after);
             }
         }
     }

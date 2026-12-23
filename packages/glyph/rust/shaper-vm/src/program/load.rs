@@ -446,7 +446,7 @@ impl Program {
         // They come last.
         let kerns = r.count();
         let first = self.ops.len().checked_sub(kerns)? as u32;
-        r.check(first >= self.rules && (first..).take(kerns).all(|op| self.places(op)));
+        r.check(first >= self.rules && (first..).take(kerns).all(|op| self.is_pass(op, true)));
         self.kerns = (first..)
             .zip(r.all(kerns))
             .map(|(op, across)| (op, across != 0))
@@ -617,7 +617,7 @@ impl Program {
             r.check(if number < self.rules {
                 kind < KERN && (kind == MATCH || changes == (number < self.substitutions))
             } else {
-                matches!(kind, SINGLE | KERN | MACHINE)
+                matches!(kind, KERN | MACHINE)
             });
             if r.short {
                 return None;
@@ -636,10 +636,7 @@ impl Program {
                     r.column(n, Shape::Ascending, code);
                     let to = code.len();
                     r.column(n, Shape::Deltas, code);
-                    // Passes delete glyphs too.
-                    let is_pass = number >= self.rules;
-                    let is = |glyph: &u32| are_glyphs(&[*glyph]) || is_pass && *glyph == GONE;
-                    r.check(code[to..].iter().all(is));
+                    r.check(are_glyphs(&code[to..]));
                 }
                 ALTERNATE | MULTIPLE => {
                     let n = r.count();
@@ -751,7 +748,11 @@ impl Program {
                         points(r, n, code);
                     }
                 }
-                MACHINE => code.push(r.num()),
+                MACHINE => {
+                    let says = r.num();
+                    r.check(says >> DOES_SHIFT < sets);
+                    code.push(says);
+                }
                 _ => {
                     // The set a mark is looked for past.
                     let past = if kind == MARK_MARK { r.num() } else { 0 };
@@ -808,8 +809,7 @@ impl Program {
         for op in &mut self.ops {
             if op.kind == MACHINE {
                 op.starts = self.transducers.len();
-                let transducer =
-                    Transducer::read(r, [self.classes, self.kinds, glyphs], &mut self.code)?;
+                let transducer = Transducer::read(r, [self.classes, glyphs], &mut self.code)?;
                 self.transducers.push(transducer);
             }
             if op.kind != MATCH {
@@ -848,20 +848,11 @@ impl Program {
         (!r.short).then_some(())
     }
 
-    /// Whether an operation that is not a rule's changes glyphs, or only moves them.
-    fn changes(&self, op: u32) -> bool {
-        let is_own = op >= self.rules;
+    /// Whether an operation that is not a rule's only moves glyphs, or only changes them.
+    fn is_pass(&self, op: u32, places: bool) -> bool {
         self.ops.get(op as usize).is_some_and(|op| match op.kind {
-            SINGLE => is_own,
-            MACHINE => !self.transducers[op.starts].moves,
-            _ => false,
-        })
-    }
-
-    fn places(&self, op: u32) -> bool {
-        self.ops.get(op as usize).is_some_and(|op| match op.kind {
-            KERN => true,
-            MACHINE => self.transducers[op.starts].moves,
+            KERN => places,
+            MACHINE => places == self.transducers[op.starts].moves,
             _ => false,
         })
     }
@@ -873,23 +864,14 @@ impl Program {
             let mut list = Vec::new();
             for _ in 0..r.count() {
                 let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
-                let is = |bit: u32| says & bit != 0;
                 list.push(Pass {
                     op: op as usize,
                     starts,
-                    starts_gone: is(STARTS_GONE),
-                    looks_again: is(LOOKS_AGAIN),
-                    along: [is(ACROSS), is(DOWN)],
-                    turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
+                    says,
                     group: group as usize,
                     bits,
                 });
-                let is_right = if is_placing {
-                    self.places(op)
-                } else {
-                    self.changes(op)
-                };
-                if !is_right || starts as usize >= sets {
+                if !self.is_pass(op, is_placing) || starts as usize >= sets {
                     return None;
                 }
             }

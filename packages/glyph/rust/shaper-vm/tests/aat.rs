@@ -6,7 +6,7 @@
 mod support;
 
 use pmndrs_glyph_harfbuzz_oracle as harfbuzz;
-use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine, Rewrite};
+use pmndrs_glyph_shaper_vm::compiler::aat::{self, Action, Machine};
 use pmndrs_glyph_shaper_vm::program;
 use read_fonts::tables::aat::{ExtendedStateTable, StateEntry};
 use read_fonts::tables::{kerx, morx};
@@ -317,9 +317,7 @@ fn breaks_are_one_bit() {
             let tables: Vec<_> = tables.filter_map(|s| s.kind().ok()).collect();
             assert_eq!(tables.len(), made.clone().count());
             for (kind, made) in tables.iter().zip(made) {
-                let Rewrite::Machine(machine) = &made.rewrite else {
-                    continue;
-                };
+                let machine = &made.rewrite;
                 use morx::SubtableKind::*;
                 match kind {
                     Rearrangement(t) => walk(name, t, &|e| e.flags & 15 != 0, machine, &mut walked),
@@ -345,7 +343,7 @@ fn breaks_are_one_bit() {
                         };
                         walk(name, &t.state_table, &acts, machine, &mut walked)
                     }
-                    NonContextual(_) => unreachable!(),
+                    NonContextual(_) => continue,
                 }
             }
             let made = aat::placements(font).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -465,14 +463,7 @@ fn limits() {
                 .iter()
                 .flat_map(|c| &c.substitutions)
             {
-                match &sub.rewrite {
-                    Rewrite::Machine(m) => machine(m, &mut say),
-                    Rewrite::Each(map) => {
-                        if map.values().any(far) {
-                            say("replaces by what is no glyph", 0);
-                        }
-                    }
-                }
+                machine(&sub.rewrite, &mut say);
             }
             for place in aat::placements(font).unwrap() {
                 match &place.kerning {

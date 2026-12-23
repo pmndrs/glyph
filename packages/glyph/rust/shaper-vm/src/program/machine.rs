@@ -100,7 +100,7 @@ pub(super) fn place_pass(
     horizontal: bool,
 ) {
     let op = &program.ops[pass.op];
-    let is_turned = pass.turned[run.backward as usize];
+    let is_turned = pass.is_turned(run.backward);
     let mut machine = Machine::new(program, &[], &[], run, horizontal);
     machine.mask = mask;
     machine.skip = op.skip;
@@ -485,9 +485,11 @@ impl<'a> Machine<'a> {
         if crosses {
             self.run.beyond_pairs(0, self.run.glyphs.len());
         }
-        let is_idle =
-            |glyphs: &[Glyph]| transducer.is_some_and(|it| it.is_idle(program.code[op.at], glyphs));
-        if crosses && !self.run.crossed && !is_idle(&self.run.glyphs) {
+        let says = program.code[op.at];
+        let does = |run: &Run| {
+            says & IDLES == 0 || (run.seen).has(program, says >> DOES_SHIFT, says & DOES_GONE != 0)
+        };
+        if crosses && !self.run.crossed && does(self.run) {
             self.run.crossed = true;
             // Every glyph hangs on the one before it in the line.
             let link = if self.run.backward { 1 } else { -1 } * 2 + 1;

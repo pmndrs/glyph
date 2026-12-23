@@ -61,7 +61,7 @@ impl Out {
     pub fn deltas(&mut self, values: impl IntoIterator<Item = i32>) {
         let mut last = 0;
         for v in values {
-            self.signed(v - last);
+            self.signed(v.wrapping_sub(last));
             last = v;
         }
     }

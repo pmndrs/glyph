@@ -17,16 +17,22 @@ pub(super) struct Pass {
     pub op: usize,
     /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
     pub starts: u32,
-    pub starts_gone: bool,
-    /// Whether only glyphs there are count, and not those there were.
-    pub looks_again: bool,
-    /// Whether it is for lines across and down.
-    pub along: [bool; 2],
-    /// Whether it reads the run from its end, by whether the text runs backward.
-    pub turned: [bool; 2],
+    /// Bits as from `STARTS_GONE` on.
+    pub says: u32,
     /// It runs where the flags of this group have one of these bits.
     pub group: usize,
     pub bits: u32,
+}
+
+impl Pass {
+    /// Whether it is for lines across, or down.
+    fn is_along(&self, horizontal: bool) -> bool {
+        self.says & (DOWN >> horizontal as u32) != 0
+    }
+    /// Whether it reads a run from its end, by whether the text runs backward.
+    pub fn is_turned(&self, backward: bool) -> bool {
+        self.says & (TURNED_FORWARD << backward as u32) != 0
+    }
 }
 
 /// What a value of a feature asks for: the last one of its tag that starts at the value or below.
@@ -170,11 +176,16 @@ impl Seen {
     }
 
     fn wants(&mut self, program: &Program, glyphs: &[Glyph], pass: &Pass) -> bool {
-        if self.is_short || pass.looks_again {
+        if self.is_short || pass.says & LOOKS_AGAIN != 0 {
             self.look(program, glyphs);
         }
-        let mut words = self.classes.iter().zip(program.row(pass.starts));
-        self.gone && pass.starts_gone || words.any(|(seen, set)| seen & set != 0)
+        self.has(program, pass.starts, pass.says & STARTS_GONE != 0)
+    }
+
+    /// Whether there is a glyph of a set, or, if that counts, a deleted one.
+    pub fn has(&self, program: &Program, set: u32, gone: bool) -> bool {
+        let mut words = self.classes.iter().zip(program.row(set));
+        self.gone && gone || words.any(|(seen, set)| seen & set != 0)
     }
 }
 
@@ -199,37 +210,25 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
         };
         let is_even = switched.starts.len() == 1;
         if is_even && !gate.is_open(None)
-            || !pass.along[!horizontal as usize]
+            || !pass.is_along(horizontal)
             || !run.seen.wants(program, &run.glyphs, pass)
         {
             continue;
         }
-        if pass.turned[run.backward as usize] != is_turned {
+        if pass.is_turned(run.backward) != is_turned {
             run.reverse();
             is_turned = !is_turned;
         }
         let op = &program.ops[pass.op];
-        if op.kind == MACHINE {
-            let transducer = &program.transducers[op.starts];
-            let moves = automaton::Moves {
-                horizontal,
-                crosses: false,
-                is_turned: pass.turned[run.backward as usize],
-                mask: 0,
-            };
-            let gate = (!is_even).then_some(gate);
-            automaton::act(program, transducer, run, moves, gate);
-        } else {
-            for at in 0..run.glyphs.len() {
-                if !is_even && !gate.is_open(run.glyphs.get(at)) {
-                    continue;
-                }
-                let glyph = run.glyphs[at].id & 0xFFFF;
-                if let Some(new) = automaton::find(&program.code[op.at..], glyph) {
-                    run.put(program, at, new);
-                }
-            }
-        }
+        let transducer = &program.transducers[op.starts];
+        let moves = automaton::Moves {
+            horizontal,
+            crosses: false,
+            is_turned: pass.is_turned(run.backward),
+            mask: 0,
+        };
+        let gate = (!is_even).then_some(gate);
+        automaton::act(program, transducer, run, moves, gate);
         if run.work == 0 {
             break;
         }
@@ -254,7 +253,7 @@ pub(super) fn position(program: &Program, plan: &Plan, run: &mut Run, horizontal
         // Beside lookups only pairs along the line count.
         let op = &program.ops[pass.op];
         let is_simple = op.kind == KERN && program.code[op.at] & CROSSES == 0;
-        if pass.along[!horizontal as usize]
+        if pass.is_along(horizontal)
             && (is_simple || !plan.adds_kerning)
             && run.seen.wants(program, &run.glyphs, pass)
         {

@@ -149,15 +149,16 @@ impl Machine {
             .get(&glyph)
             .is_some_and(|class| self.starts[*class as usize])
     }
+    /// Glyphs the reference takes the machine to do something at, in some state.
+    pub fn does(&self) -> BTreeSet<u16> {
+        let acts = |column| (0..self.table.len()).any(|state| self.edge(state, column).acts);
+        let acts: Vec<bool> = (0..self.starts.len()).map(acts).collect();
+        let glyphs = 0..=DELETED;
+        glyphs.filter(|glyph| acts[self.column(*glyph)]).collect()
+    }
     pub fn edge(&self, state: usize, column: usize) -> &Edge {
         &self.edges[self.table[state][column]]
     }
-}
-
-pub enum Rewrite {
-    /// Replaces each glyph the map has.
-    Each(Map),
-    Machine(Machine),
 }
 
 pub struct Substitution {
@@ -167,7 +168,7 @@ pub struct Substitution {
     pub along: [bool; 2],
     /// Whether it runs from the end of the text in left-to-right and in right-to-left text.
     pub backward: [bool; 2],
-    pub rewrite: Rewrite,
+    pub rewrite: Machine,
     /// Glyphs it is worth running for.
     pub starts: BTreeSet<u16>,
 }
@@ -940,9 +941,23 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
     Ok(chains)
 }
 
-fn each(lookup: &LookupU16, glyphs: u32) -> (Rewrite, BTreeSet<u16>) {
+fn each(lookup: &LookupU16, glyphs: u32) -> (Machine, BTreeSet<u16>) {
     let starts = all_listed::<u16>(&lookup.lookup, glyphs);
-    (Rewrite::Each(values(lookup)), starts)
+    let replace = Edge {
+        actions: vec![Action::Replace(At::Here, 0)],
+        ..Edge::default()
+    };
+    let machine = Machine {
+        // One column is for the end of the text, and one for all glyphs.
+        outside: 1,
+        starts: vec![false, true],
+        table: vec![vec![0, 1]],
+        edges: vec![Edge::default(), replace],
+        maps: vec![values(lookup)],
+        cells: 2,
+        ..Machine::default()
+    };
+    (machine, starts)
 }
 
 /// Whether a subtable is for lines across and down, and whether it runs from the end of text that
@@ -954,7 +969,7 @@ fn ways(coverage: u32) -> ([bool; 2], [bool; 2]) {
     ([everywhere || !is(0x80), everywhere || is(0x80)], backward)
 }
 
-fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite, BTreeSet<u16>)> {
+fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Machine, BTreeSet<u16>)> {
     use morx::SubtableKind::*;
     let machine = match kind {
         NonContextual(lookup) => {
@@ -994,7 +1009,7 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
         }
     };
     let starts = starts_of(&machine);
-    Ok((Rewrite::Machine(machine), starts))
+    Ok((machine, starts))
 }
 
 /// Fills in what a ligature machine adds up, for the glyphs that can be remembered.

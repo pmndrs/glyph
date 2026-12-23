@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -98,7 +98,8 @@ pub const WHOLE: u32 = 1 << 31;
 /// The number of a deleted glyph, which keeps its record until the run is done with it.
 pub const GONE: u32 = 0xFFFF;
 
-// What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. A
+// What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. Each
+// has four words, itself, a number `a`, a map of glyphs, and a count, and then so many more. A
 // place is one among the glyphs written so far. The place an edge starts at is `here`.
 pub const DONE: u32 = 0;
 /// Leaves the rest out unless a place was marked before, for one, or was not, for zero.
@@ -107,36 +108,29 @@ pub const NEEDS: u32 = 1;
 pub const MARK: u32 = 2;
 /// Ends the marked range after this glyph.
 pub const CLOSE: u32 = 3;
-/// Remembers the place: `ONCE`, `AMONG_FEW` or neither. Of many the last are known.
+/// Remembers the place, by `a`: `ONCE`, `AMONG_FEW` or neither. Of many the last are known.
 pub const PUSH: u32 = 4;
 // Those from here on change glyphs.
-/// Takes glyphs from both ends of the marked range to the other: how many from the start and from
-/// the end, two at most, and two bits for each place they go to, from the first on. These say which
-/// it gets of the first two and the last two there were.
-pub const SWAP: u32 = 5;
-/// `AT_MARK` or not, and a map: what a glyph becomes, if the map has it.
+/// Turns parts of the marked range around, if it has `a` glyphs. Pairs of words say which: where a
+/// part starts and ends, doubled, and one more for a place counted back from the end.
+pub const FLIP: u32 = 5;
+/// What the map has for a glyph, the marked one or this one by `a`, replaces it.
 pub const REPLACE: u32 = 6;
-/// Bits as below, a count and glyphs to write beside another.
+/// Writes glyphs beside another; `a` has the bits below.
 pub const PUT_IN: u32 = 7;
-/// Takes places back and adds up what maps say of the glyphs there: whether the list falls short,
-/// a map of glyphs by sum, a count, then maps doubled, and one more where a sum ends. There the
-/// glyph becomes what the sum stands for, and those remembered after it are deleted.
+/// Takes places back and adds up what maps say of the glyphs there: maps doubled, and one more
+/// where a sum ends. There the glyph becomes what the map has for the sum, and those remembered
+/// after it are deleted. With `a` the list falls short, and takes one more place back.
 pub const FOLD: u32 = 8;
 // Those from here on move glyphs.
-/// Goes back from the last place and moves the glyphs there: how many places there may be, or they
-/// are all forgotten instead, a count, then distances doubled, and one more for one that ends the
-/// list where there is a glyph. Places are forgotten, but with `KEEPS` it goes around the last
-/// eight, which start out full of the first of all.
+/// Goes back from the last place and moves the glyphs there. With more than `a` places they are all
+/// forgotten instead. Distances are doubled, and one more for one that ends the list where there is
+/// a glyph. Places are forgotten, but with `KEEPS` it goes around the last eight, which start out
+/// full of the first of all.
 pub const SHIFT: u32 = 9;
-/// Attaches the glyph to the marked one, so far from it, with a point of either in one place: maps
-/// of points. A glyph without a point has it at the origin.
+/// Attaches the glyph to the marked one: how far from it, both ways, and maps of points of the
+/// marked one and of this one that are to meet. A glyph without a point has it at the origin.
 pub const HANG: u32 = 10;
-
-/// What the words of each action are: number as `i`t is, `s`igned one, `m`ap of glyphs, map of
-/// `p`oints, and after their count several `g`lyphs, `t`erms or `d`istances.
-pub const ACTIONS: [&[u8]; 11] = [
-    b"", b"i", b"", b"", b"i", b"iii", b"im", b"ig", b"imt", b"id", b"sspp",
-];
 
 /// However often it stays.
 pub const ONCE: u32 = 1;
@@ -153,8 +147,11 @@ pub const CROSSES: u32 = 1;
 pub const MARKS_ALL: u32 = 2;
 /// A machine that runs whether or not the feature for it is on.
 pub const UNASKED: u32 = 4;
-/// A machine the reference leaves out where no glyph completes anything it starts.
+/// The reference leaves a machine out where there is no glyph of the set from here on, nor, with
+/// the next bit, a deleted one.
 pub const IDLES: u32 = 8;
+pub const DOES_GONE: u32 = 16;
+pub const DOES_SHIFT: u32 = 8;
 
 // What a pass says of itself.
 /// It is worth running for a deleted glyph.
@@ -370,8 +367,6 @@ pub const LINKS: u32 = 8;
 pub const WAITS: u32 = 16;
 /// This record could have been changed by one before, or belonged to a syllable before.
 pub const REACHES: u32 = 32;
-/// The reference counts this among what an `IDLES` machine does.
-pub const ACTS: u32 = 64;
 
 // Bits of what a style asks for.
 /// Characters with glyphs are split all the same: those without marks, and those with.

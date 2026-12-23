@@ -328,6 +328,7 @@ impl Run {
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
     /// with either end.
+    #[inline(never)]
     pub(super) fn merge(&mut self, start: usize, end: usize) {
         self.merge_from(start, end, 0);
     }
@@ -492,6 +493,7 @@ impl Run {
         }
     }
 
+    #[inline(never)]
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
         self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
     }
@@ -552,6 +554,7 @@ impl Run {
     }
 
     /// The record of a glyph once it is another, or deleted.
+    #[inline(never)]
     pub(super) fn changed(&mut self, program: &Program, mut glyph: Glyph, new: u32) -> Glyph {
         if new == GONE {
             glyph.vanish();

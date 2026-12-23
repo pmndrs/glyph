@@ -262,7 +262,7 @@ pub fn substitutions(bytes: &[u8], glyphs: u32) -> Result<Vec<Chain>> {
 }
 
 /// `None` for a kind there is not.
-fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTreeSet<u16>)>> {
+fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Machine, BTreeSet<u16>)>> {
     type NoPayload = read_fonts::tables::aat::NoPayload;
     let states = States::new(bytes);
     let machine = match kind {
@@ -312,5 +312,5 @@ fn rewrite(bytes: Bytes, kind: u8, glyphs: u32) -> Result<Option<(Rewrite, BTree
         _ => return Ok(None),
     };
     let starts = starts_of(&machine);
-    Ok(Some((Rewrite::Machine(machine), starts)))
+    Ok(Some((machine, starts)))
 }
