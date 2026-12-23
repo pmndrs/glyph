@@ -55,17 +55,29 @@ const noProviderFontFaces: ProviderFontFaces = {
   disposed: false,
   retain: () => () => undefined,
 };
-const providerFontFaceCache = new WeakMap<ProviderFontFaceTable, ProviderFontFaces>();
 // A render React abandons before it commits never retains its faces; the table's collection disposes them.
 const providerFontFaceFinalizer = new FinalizationRegistry<readonly FontFace[]>((owned) => {
   for (const face of owned) face.dispose();
 });
 
-/** One declaration per table object, so StrictMode's second render and a remount reuse the faces. */
-export function providerFontFaces(table: ProviderFontFaceTable | undefined): ProviderFontFaces {
-  if (table === undefined) return noProviderFontFaces;
-  const existing = providerFontFaceCache.get(table);
-  if (existing !== undefined && !existing.disposed) return existing;
+/**
+ * The table declarations of one React entry: one per table object, so StrictMode's second render and a remount reuse the
+ * faces. Each entry keeps its own, because they retain faces in different phases of a commit, and a table handed from
+ * one entry's provider to the other's would be disposed in between.
+ */
+export function createProviderFontFaces(): (table: ProviderFontFaceTable | undefined) => ProviderFontFaces {
+  const declared = new WeakMap<ProviderFontFaceTable, ProviderFontFaces>();
+  return (table) => {
+    if (table === undefined) return noProviderFontFaces;
+    const existing = declared.get(table);
+    if (existing !== undefined && !existing.disposed) return existing;
+    const resource = declareFontFaces(table);
+    declared.set(table, resource);
+    return resource;
+  };
+}
+
+function declareFontFaces(table: ProviderFontFaceTable): ProviderFontFaces {
   const { byName, owned } = declareProviderFontFaces(table);
   let disposed = false;
   const retention = new Retention(() => {
@@ -74,7 +86,7 @@ export function providerFontFaces(table: ProviderFontFaceTable | undefined): Pro
     for (const face of owned) face.dispose();
   });
   providerFontFaceFinalizer.register(table, owned, byName);
-  const resource: ProviderFontFaces = Object.freeze({
+  return Object.freeze({
     byName,
     get disposed(): boolean {
       return disposed;
@@ -84,8 +96,6 @@ export function providerFontFaces(table: ProviderFontFaceTable | undefined): Pro
       return retention.retain();
     },
   });
-  providerFontFaceCache.set(table, resource);
-  return resource;
 }
 
 /** The face a `font` prop names: a provider alias, else a live FontFace family. */

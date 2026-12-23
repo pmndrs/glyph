@@ -34,7 +34,7 @@ import { joinFrameRequests } from './internal/frame-requests.js';
 import type { ProviderFontFaceDeclaration } from './internal/provider-font-faces.js';
 import {
   namedFontFace,
-  providerFontFaces,
+  createProviderFontFaces,
   useImmutableProvider,
   withProviderBoundaries,
 } from './internal/react/provider.js';
@@ -201,6 +201,7 @@ interface R3fFrameScheduler {
 const getR3fScheduler = (fiber as { readonly getScheduler?: () => R3fFrameScheduler }).getScheduler;
 type R3fRootStore = ReturnType<typeof useStore>;
 const rootIds = new WeakMap<ThreeRoot, number>();
+const providerFontFaces = /* @__PURE__ */ createProviderFontFaces();
 let nextHandleId = 1;
 
 export { useFont, type UseFont } from './react/fonts.js';

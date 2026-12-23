@@ -25,7 +25,7 @@ import type { ProviderFontFaceDeclaration } from '../internal/provider-font-face
 import {
   emptyFontFaces,
   namedFontFace,
-  providerFontFaces,
+  createProviderFontFaces,
   useImmutableProvider,
   withProviderBoundaries,
 } from '../internal/react/provider.js';
@@ -115,6 +115,8 @@ export interface GlyphProviderProps {
   readonly errorFallback?: ReactNode | ((error: GlyphFontError, dismiss: () => void) => ReactNode);
   readonly children?: ReactNode;
 }
+
+const providerFontFaces = /* @__PURE__ */ createProviderFontFaces();
 
 /**
  * Selects the handle or root that descendant {@link Text} components draw through, and the font names they may use.
