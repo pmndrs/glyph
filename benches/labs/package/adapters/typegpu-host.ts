@@ -1,4 +1,3 @@
-import type * as CorePackage from '@pmndrs/glyph/core';
 import type * as TypeGpuPackage from '@pmndrs/glyph/typegpu';
 
 import { createRecordingTypeGpuHandle, type RecordingStats } from '../typegpu-recording-host.ts';
@@ -13,12 +12,11 @@ import type { Adapter, AdapterScene, Label } from './scene.ts';
 export async function loadTypeGpuAdapter(): Promise<Adapter<TypeGpuScene>> {
   const consumer = await openConsumer('pinned');
   const { defineTypeGpuConfig } = await consumer.import<typeof TypeGpuPackage>('@pmndrs/glyph/typegpu');
-  const { resourceLease } = await consumer.import<typeof CorePackage>('@pmndrs/glyph/core');
 
   return {
     consumer,
     async mount(font: GlyphFont, initial: readonly Label[]): Promise<TypeGpuScene> {
-      const recording = createRecordingTypeGpuHandle({ glyph: consumer.glyph, defineTypeGpuConfig, resourceLease });
+      const recording = createRecordingTypeGpuHandle({ glyph: consumer.glyph, defineTypeGpuConfig });
       const { handle, stats } = recording;
       type TypeGpuText = ReturnType<typeof handle.createText>;
       const texts = new Map<number, { label: Label; readonly text: TypeGpuText }>();

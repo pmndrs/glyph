@@ -1,16 +1,24 @@
 import type * as GlyphPackage from '@pmndrs/glyph';
-import type * as CorePackage from '@pmndrs/glyph/core';
 import type * as TypeGpuPackage from '@pmndrs/glyph/typegpu';
 
 export const recordingViewport = { width: 640, height: 480 } as const;
 
 /** What the recording host saw since a caller last reset it. */
 export interface RecordingStats {
-  /** Frames the TypeGPU renderer decoded: one per semantic publication. */
+  /** Publications that changed what the TypeGPU root holds. */
   publications: number;
-  /** The y a moved label writes; a position write is a two-float write whose y matches it. */
+  /** The y a moved label writes; a position is a pair of floats whose y matches it, in a write of one or many. */
   movedY: number;
   positionWrites: number;
+}
+
+/** What a config was before 0.3, as far as the recording needs it. */
+interface BaselineConfig {
+  renderer(context: never): {
+    decode(frame: never): unknown;
+    syncTransforms(updates: never): void;
+    dispose(): void;
+  };
 }
 
 let nextHandle = 1;
@@ -22,18 +30,17 @@ let nextHandle = 1;
 export function createRecordingTypeGpuHandle(packages: {
   readonly glyph: typeof GlyphPackage.glyph;
   readonly defineTypeGpuConfig: typeof TypeGpuPackage.defineTypeGpuConfig;
-  readonly resourceLease: typeof CorePackage.resourceLease;
 }) {
-  const { defineTypeGpuConfig, glyph, resourceLease } = packages;
+  const { defineTypeGpuConfig, glyph } = packages;
   const gpuGlobals = globalThis as typeof globalThis & {
     GPUBufferUsage?: Readonly<{ COPY_DST: number; STORAGE: number; VERTEX: number }>;
   };
   gpuGlobals.GPUBufferUsage ??= { COPY_DST: 8, STORAGE: 128, VERTEX: 32 };
-  // A position reaches the GPU as a per-Text uniform (direct draws) or as one transform-table record (batched
-  // draws). Either way it is one two-float write whose y is the label's; the 640x480 viewport write never matches.
+  // A position reaches the GPU as one record of the transform table, alone or in a range of records. The y of the
+  // 640x480 viewport write never matches a label's.
   const stats: RecordingStats = { publications: 0, movedY: Number.NaN, positionWrites: 0 };
   const recordWrite = (value: ArrayLike<number>) => {
-    if (value.length === 2 && value[1] === stats.movedY) stats.positionWrites++;
+    for (let y = 1; y < value.length; y += 2) if (value[y] === stats.movedY) stats.positionWrites++;
   };
   const root = {
     createUniform() {
@@ -59,38 +66,42 @@ export function createRecordingTypeGpuHandle(packages: {
     },
   };
   const base = defineTypeGpuConfig({ root: root as never, format: 'rgba8unorm' });
-  const config = {
-    ...base,
-    renderer: (context: Parameters<typeof base.renderer>[0]) => {
-      const renderer = base.renderer(context);
-      return {
-        decode(frame: Parameters<typeof renderer.decode>[0]) {
-          stats.publications++;
-          return renderer.decode(frame);
-        },
-        syncTransforms(updates: Parameters<typeof renderer.syncTransforms>[0]) {
-          renderer.syncTransforms(updates);
-        },
-        dispose: () => renderer.dispose(),
-      };
-    },
-    // Direct draws (Slug, and MSDF before batching) prepare one draw per Text; indexed draws (MSDF and bitmap
-    // since batching) bind once per buffer set. A stub without `bind` makes indexed spans take the direct path,
-    // which has no per-Text transform to position by.
-    resolve: () =>
-      resourceLease(
-        {
-          prepare(..._arguments: unknown[]) {
-            return { draw() {} };
+  const resource = () => ({
+    bind: () => ({ watchedLanes: [], variant: () => 0, draw() {} }),
+    dispose() {},
+  });
+  const config: typeof base =
+    'device' in base
+      ? {
+          ...base,
+          device: {
+            ...base.device,
+            resource,
+            finish(host) {
+              stats.publications++;
+              base.device.finish?.(host);
+            },
           },
-          bind() {
-            return { watchedLanes: [], variant: () => 0, draw() {} };
-          },
-          dispose() {},
-        },
-        () => {},
-      ),
-  };
+        }
+      : // A package before 0.3, measured as the baseline of a comparison.
+        Object.assign(
+          {},
+          base as object,
+          {
+            resolve: () => ({ value: resource(), dispose() {} }),
+            renderer: (context: never) => {
+              const renderer = (base as unknown as BaselineConfig).renderer(context);
+              return {
+                decode(frame: never) {
+                  stats.publications++;
+                  return renderer.decode(frame);
+                },
+                syncTransforms: (updates: never) => renderer.syncTransforms(updates),
+                dispose: () => renderer.dispose(),
+              };
+            },
+          } as never,
+        );
   const handle = glyph.handle(`labs:typegpu-recording:${String(nextHandle++)}`, config);
   return {
     handle,

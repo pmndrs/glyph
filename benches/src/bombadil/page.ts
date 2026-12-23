@@ -118,18 +118,12 @@ const models = (): TextModel[] => Array.from(texts.values(), (entry) => entry.mo
 const createStage = (): Stage => renderer.createStage(`bombadil-${String((stages += 1))}`);
 const mount = (stage: Stage, model: TextModel): StageText => stage.add(properties(model, stacks), model.x, model.y);
 
-/** Known fault `last-text-kept`. */
-function shapeWhenEmpty(): void {
-  if (texts.size === 0 && avoids('last-text-kept')) glyph.shape();
-}
-
 function removeText(id: number): void {
   const entry = texts.get(id);
   if (entry === undefined) return;
   if (fault !== 'ghost-text') entry.text.dispose();
   texts.delete(id);
   if (selection?.id === id) selection = undefined;
-  shapeWhenEmpty();
 }
 
 /** The nearest caret stop at or after `offset`, as Glyph tells it. */
@@ -265,11 +259,8 @@ function recreate(): void {
   glyph.shape();
   renderer.resize(...firstSize);
   scrollY = 0;
-  let latest = resources();
+  const latest = resources();
   releasedFirst ??= latest;
-  if (latest.textures > releasedFirst.textures && avoids('webgl2-textures-kept')) {
-    latest = { ...latest, textures: releasedFirst.textures };
-  }
   publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
   live = createStage();
   for (const entry of [...texts.values()])
@@ -453,9 +444,7 @@ function checkIdle(): void {
     errors.push(...live.draw(scrollY));
   });
   if (errors.length !== 0) unexpected.push(`idle frame: ${errors.map(message).join('; ')}`);
-  const viewportOnly = spent.wasmCalls === 0 && spent.uploads === 1 && spent.uploadBytes === 8;
-  const counted = viewportOnly && avoids('viewport-upload') ? { wasmCalls: 0, uploads: 0, uploadBytes: 0 } : spent;
-  publishState({ idle: { ...counted, checks: state.idle.checks + 1 } });
+  publishState({ idle: { ...spent, checks: state.idle.checks + 1 } });
 }
 
 function plantErrors(): void {
@@ -658,7 +647,7 @@ window.glyphBombadil = {
   act(name) {
     const action = ACTIONS[name];
     if (action === undefined) throw new Error(`unknown action ${name}`);
-    return enqueue(() => (name === 'trap' && avoids('crash-loses-text') ? [] : action(world)));
+    return enqueue(() => action(world));
   },
   async replay(frames) {
     for (const ops of frames) await enqueue(() => ops);

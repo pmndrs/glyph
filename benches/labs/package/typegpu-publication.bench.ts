@@ -11,12 +11,9 @@ if (packageRoot === undefined) throw new Error('Installed Glyph package root is 
 const { defineTypeGpuConfig } = (await import(
   pathToFileURL(resolve(packageRoot, 'dist/typegpu.js')).href
 )) as typeof import('@pmndrs/glyph/typegpu');
-const { resourceLease } = (await import(
-  pathToFileURL(resolve(packageRoot, 'dist/core.js')).href
-)) as typeof import('@pmndrs/glyph/core');
 // This host records CPU adapter work; it does not measure GPU execution.
 function createTypeGpuLabels(count: number) {
-  const { handle, stats, frame } = createRecordingTypeGpuHandle({ glyph, defineTypeGpuConfig, resourceLease });
+  const { handle, stats, frame } = createRecordingTypeGpuHandle({ glyph, defineTypeGpuConfig });
   const labels = Array.from({ length: count }, (_, index) =>
     handle.createText({
       font,
