@@ -25,6 +25,7 @@ const DEFAULTS: &[(&[u8; 4], u8)] = &[
     (b"mark", ALWAYS),
     (b"mkmk", ALWAYS),
     (b"rlig", ALWAYS),
+    (b"trak", ALWAYS),
     (b"calt", HORIZONTAL),
     (b"clig", HORIZONTAL),
     (b"curs", HORIZONTAL),
@@ -607,6 +608,8 @@ fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     {
         return refuse("a mark feature that substitutes");
     }
+    // Shapers can kern and track without lookups, so these take part in every plan.
+    names.extend([tag(b"kern"), tag(b"trak")]);
     all.features = names.into_iter().collect();
     let mut pool: Pool<(Vec<u16>, Ops)> = Pool::new();
     pool.add((Vec::new(), Vec::new()));

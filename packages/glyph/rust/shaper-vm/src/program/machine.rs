@@ -9,6 +9,7 @@ use super::wire::*;
 /// Glyphs a rule can match, its first included.
 const LONGEST: usize = 64;
 const ANY: u32 = u32::MAX;
+const NOWHERE: (usize, usize) = (usize::MAX, 0);
 
 struct Machine<'a> {
     program: &'a Program,
@@ -22,6 +23,11 @@ struct Machine<'a> {
     in_input: u32,
     /// Glyphs the running operation passes over.
     skip: u32,
+    /// Where a rule found its input.
+    places: [u32; LONGEST],
+    /// What failed rules at the current glyph looked at, where marking it once says the same as
+    /// marking it for each of them.
+    looked: (usize, usize),
 }
 
 pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
@@ -45,6 +51,8 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
             in_context: 0,
             in_input: 0,
             skip: 0,
+            places: [0; LONGEST],
+            looked: NOWHERE,
         };
         machine.round(round);
     }
@@ -68,9 +76,9 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
     let advance = |c: char| {
         let glyph = program.glyph_of(c as u32)? as usize & 0xFFFF;
         Some(if horizontal {
-            program.advances[glyph]
+            program.advances[glyph] as i32
         } else {
-            -program.vertical[glyph].0
+            -(program.vertical[glyph].0 as i32)
         })
     };
     for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
@@ -149,11 +157,16 @@ impl Machine<'_> {
         let mut seen = 0;
         // Backwards, since a glyph's bits depend on the one after.
         let mut next = ANY;
+        let mixed = self.run.mixed;
         for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane).rev() {
             let (start, follow) = self.triggers[glyph.class() as usize];
             *bits = start & next;
             seen |= *bits;
-            next = if is_opaque(glyph) { ANY } else { follow };
+            next = if mixed || glyph.props & IGNORABLE != 0 {
+                ANY
+            } else {
+                follow
+            };
         }
         for step in &round.steps {
             // Substitutions can set bits this has not seen.
@@ -168,7 +181,7 @@ impl Machine<'_> {
         let mut next = ANY;
         if number + 1 < self.run.len() {
             let glyph = &self.run.glyphs[self.run.place(number + 1)];
-            if !is_opaque(glyph) {
+            if !self.run.mixed && glyph.props & IGNORABLE == 0 {
                 next = self.triggers[glyph.class() as usize].1;
             }
         }
@@ -354,6 +367,25 @@ impl Machine<'_> {
         }
     }
 
+    /// Marks what a rule looked at before it failed.
+    #[inline]
+    fn look(&mut self, start: usize, end: usize) {
+        if !self.run.at_once {
+            self.run.unsafe_to_concat(start, end);
+        } else if end.wrapping_sub(start) <= 255 {
+            self.looked = (self.looked.0.min(start), self.looked.1.max(end));
+        }
+    }
+
+    /// Marks it all, which has to happen before a rule that applies changes clusters.
+    #[inline]
+    fn settle_looks(&mut self) {
+        let (start, end) = core::mem::replace(&mut self.looked, NOWHERE);
+        if end != 0 {
+            self.run.concat_ascending(start, end);
+        }
+    }
+
     /// Tries the rules that start at the current glyph, in order.
     fn rules(&mut self, op: &Op) -> bool {
         let code = &self.program.code;
@@ -364,9 +396,10 @@ impl Machine<'_> {
         };
         let list = code[op.at + list] as usize;
         let count = code[list] as usize;
-        code[list + 1..=list + count]
-            .iter()
-            .any(|set| self.rule_set(*set as usize))
+        let sets = &code[list + 1..=list + count];
+        let applied = sets.iter().any(|set| self.rule_set(*set as usize));
+        self.settle_looks();
+        applied
     }
 
     fn rule_set(&mut self, at: usize) -> bool {
@@ -438,7 +471,7 @@ impl Machine<'_> {
             }
         }
         if let Some(end) = seen {
-            self.run.unsafe_to_concat(self.run.read, end);
+            self.look(self.run.read, end);
         }
         applied
     }
@@ -455,18 +488,17 @@ impl Machine<'_> {
         let (back, rest) = rest.split_at(backs);
 
         if action as u32 & LIGATE != 0 && inputs == 0 {
+            self.settle_looks();
             self.replace(action as u32 & !LIGATE, SUBSTITUTED);
             return true;
         }
-        let mut places = [0; LONGEST];
-        places[0] = from as u32;
         let mut last = from;
         for (i, set) in input.iter().enumerate() {
             match self.next(last, self.in_input, self.mask, Some(*set)) {
                 Ok(place) => last = place,
                 Err(end) => {
                     if !chained && kind != Kind::Context as u32 {
-                        self.run.unsafe_to_concat(from, end);
+                        self.look(from, end);
                     }
                     return false;
                 }
@@ -474,14 +506,14 @@ impl Machine<'_> {
             if self.run.serial != 0 && !self.may_join(from, last) {
                 return false;
             }
-            places[i + 1] = last as u32;
+            self.places[i + 1] = last as u32;
         }
         let end = last + 1;
         for set in ahead {
             match self.next(last, self.in_context, ANY, Some(*set)) {
                 Ok(place) => last = place,
                 Err(end) => {
-                    self.run.unsafe_to_concat(from, end);
+                    self.look(from, end);
                     return false;
                 }
             }
@@ -491,11 +523,14 @@ impl Machine<'_> {
             match self.previous(first, self.in_context, ANY, Some(*set)) {
                 Ok(place) => first = place,
                 Err(start) => {
-                    self.run.unsafe_to_concat(start, last + 1);
+                    self.look(start, last + 1);
                     return false;
                 }
             }
         }
+        self.settle_looks();
+        self.places[0] = from as u32;
+        let mut places = self.places;
         if action as u32 & LIGATE != 0 {
             self.ligate(&places[..=inputs], end, action as u32 & !LIGATE);
         } else {
@@ -802,12 +837,6 @@ impl Machine<'_> {
         }
         false
     }
-}
-
-/// Whether a glyph's class does not tell what a rule makes of it as the next glyph.
-#[inline(always)]
-fn is_opaque(glyph: &Glyph) -> bool {
-    glyph.props & IGNORABLE != 0 || glyph.mask & !FLAGS == 0
 }
 
 /// The number of the ligature a glyph is, or is on; zero for none.

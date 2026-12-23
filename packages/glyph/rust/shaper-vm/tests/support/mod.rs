@@ -755,3 +755,71 @@ pub fn corpus(name: &str) -> Vec<Request> {
     }
     requests
 }
+
+const PROGRAM_OPTIONS: vm::compiler::Options = vm::compiler::Options {
+    extents: true,
+    vertical: true,
+    variations: false,
+};
+
+/// Lowers a font to a shaping program.
+pub fn load_program(font: &FontRef) -> Result<vm::program::Program, String> {
+    let words = vm::compiler::compile(font, PROGRAM_OPTIONS).map_err(|e| e.to_string())?;
+    let bytes = vm::compiler::program::lower(&words).map_err(|e| e.to_string())?;
+    vm::program::Program::new(&bytes).ok_or("the program does not load".into())
+}
+
+pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::program::Plan> {
+    use vm::program::Direction::*;
+    let features: Vec<_> = r
+        .features
+        .iter()
+        .map(|(tag, value, start, end)| vm::program::Feature {
+            tag: u32::from_be_bytes(*tag),
+            value: *value,
+            start: *start,
+            end: *end,
+        })
+        .collect();
+    let direction = [LeftToRight, RightToLeft, TopToBottom, BottomToTop][r.direction as usize];
+    let languages: Vec<u32> = r
+        .language
+        .iter()
+        .map(|t| u32::from_be_bytes(t.to_be_bytes()))
+        .collect();
+    vm::program::Plan::new(
+        font,
+        direction,
+        u32::from_be_bytes(r.script),
+        &languages,
+        &features,
+    )
+}
+
+pub fn program_text(r: &Request, gap: usize) -> vm::program::Text<'_> {
+    let gap = gap.clamp(r.item.start, r.item.end);
+    vm::program::Text {
+        units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
+        first_cluster: r.item.start as u32,
+        continues: r.item.start > 0,
+        flags: r.flags,
+        level: r.level,
+    }
+}
+
+pub fn program_shaped(run: &vm::program::Run) -> Shaped {
+    let glyphs = run.glyphs().iter().zip(run.positions());
+    Shaped {
+        // Fonts with a `kern` table are refused.
+        kern_flagged: None,
+        glyphs: glyphs
+            .map(|(glyph, position)| Glyph {
+                id: glyph.glyph() as u32,
+                cluster: glyph.cluster,
+                flags: glyph.flags() as u32,
+                advance: (position.x_advance, position.y_advance),
+                offset: (position.x_offset, position.y_offset),
+            })
+            .collect(),
+    }
+}

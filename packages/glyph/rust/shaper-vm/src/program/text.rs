@@ -97,6 +97,7 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
         });
         run.glyphs.reverse();
         run.lane.reverse();
+        run.at_once = false;
         for (c, glyph) in run.lane.iter_mut().zip(&mut run.glyphs) {
             match unicode
                 .mirror(*c)
@@ -121,6 +122,10 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
     if let Some(masks) = plan.fraction {
         fractions(run, masks);
     }
+    // A range can leave a glyph no feature at all. Rules then see it only once it carries a flag,
+    // so flags have to be set one rule at a time.
+    run.at_once &= plan.ranges.is_empty();
+    run.mixed |= !plan.ranges.is_empty();
     for (mask, value, start, end) in &plan.ranges {
         for glyph in &mut run.glyphs {
             if (*start..*end).contains(&glyph.cluster) {
@@ -439,6 +444,7 @@ fn fractions(run: &mut Run, [before, slash, after]: [u32; 3]) {
             i += 1;
             continue;
         }
+        run.mixed = true;
         run.unsafe_to_break(start, end);
         run.glyphs[start..i]
             .iter_mut()

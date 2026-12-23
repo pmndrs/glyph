@@ -49,12 +49,12 @@ fn warm_shaping_does_not_allocate() {
         ),
     ] {
         let data = std::fs::read(format!("{root}{path}")).unwrap();
-        let font = FontRef::new(&data).unwrap();
+        let sfnt = FontRef::new(&data).unwrap();
         let options = vm::compiler::Options {
             extents: true,
             ..Default::default()
         };
-        let words = vm::compiler::compile(&font, options).unwrap();
+        let words = vm::compiler::compile(&sfnt, options).unwrap();
         let font = vm::Font::new(&words).unwrap();
         let request = Request::new(&text.repeat(8), direction, script);
         let (plan, features) = vm_plan(&font, &request);
@@ -84,6 +84,28 @@ fn warm_shaping_does_not_allocate() {
             COUNT.with(Cell::get) - before,
             0,
             "{path} allocates when warm"
+        );
+        // Not every font and script has a program yet.
+        let program = load_program(&sfnt).ok();
+        let plan = program.as_ref().and_then(|p| program_plan(p, &request));
+        let (Some(program), Some(plan)) = (program, plan) else {
+            assert!(!path.starts_with("inter"));
+            continue;
+        };
+        let mut run = vm::program::Run::default();
+        let mut shape = |gap| {
+            vm::program::shape(&program, &plan, &program_text(&request, gap), &mut run);
+            run.glyphs().len()
+        };
+        let first = shape(0);
+        let before = COUNT.with(Cell::get);
+        for gap in 0..request.text.len() {
+            assert_eq!(shape(gap), first);
+        }
+        assert_eq!(
+            COUNT.with(Cell::get) - before,
+            0,
+            "{path}: the program allocates"
         );
     }
 }

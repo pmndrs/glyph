@@ -12,6 +12,8 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    // Loading is rare and its code is shipped, so nothing here is inlined.
+    #[inline(never)]
     pub fn num(&mut self) -> u32 {
         let (mut value, mut shift) = (0, 0);
         while let Some((byte, rest)) = self.bytes.split_first() {
@@ -26,6 +28,7 @@ impl Reader<'_> {
         0
     }
     /// A length, bounded by what is left: every entry takes a byte at least.
+    #[inline(never)]
     pub fn count(&mut self) -> usize {
         let n = self.num() as usize;
         self.short |= n > self.bytes.len();
@@ -39,27 +42,45 @@ impl Reader<'_> {
         let v = self.num();
         (v >> 1) as i32 ^ -((v & 1) as i32)
     }
+    /// Appends a column of numbers.
+    #[inline(never)]
+    pub fn column(&mut self, n: usize, shape: Shape, to: &mut Vec<u32>) {
+        let mut last = 0u32;
+        to.reserve(n);
+        for _ in 0..n {
+            let value = self.num();
+            last = match shape {
+                Shape::Plain => value,
+                Shape::Ascending => last.wrapping_add(value),
+                Shape::Deltas => last.wrapping_add(value >> 1 ^ (value & 1).wrapping_neg()),
+            };
+            to.push(last);
+        }
+    }
+    #[inline(never)]
+    pub fn read(&mut self, n: usize, shape: Shape) -> Vec<u32> {
+        let mut column = Vec::new();
+        self.column(n, shape, &mut column);
+        column
+    }
     pub fn all(&mut self, n: usize) -> Vec<u32> {
-        (0..n).map(|_| self.num()).collect()
+        self.read(n, Shape::Plain)
     }
     pub fn ascending(&mut self, n: usize) -> Vec<u32> {
-        let mut last = 0u32;
-        (0..n)
-            .map(|_| {
-                last = last.wrapping_add(self.num());
-                last
-            })
-            .collect()
+        self.read(n, Shape::Ascending)
     }
-    pub fn deltas(&mut self, n: usize) -> Vec<i32> {
-        let mut last = 0i32;
-        (0..n)
-            .map(|_| {
-                last = last.wrapping_add(self.signed());
-                last
-            })
-            .collect()
+    pub fn deltas(&mut self, n: usize) -> Vec<u32> {
+        self.read(n, Shape::Deltas)
     }
+}
+
+/// How the numbers of a column relate to the ones written.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Shape {
+    Plain,
+    Ascending,
+    /// Signed differences.
+    Deltas,
 }
 
 /// An operation and where its tables start.
@@ -118,9 +139,9 @@ pub struct Program {
     pub(super) classes: usize,
     /// The packed glyph (see `Glyph::id`) of each glyph number.
     pub(super) glyphs: Vec<u32>,
-    pub(super) advances: Vec<i32>,
+    pub(super) advances: Vec<u32>,
     /// Vertical advance and origin.
-    pub(super) vertical: Vec<(i32, i32)>,
+    pub(super) vertical: Vec<(u32, u32)>,
     pages: Vec<u16>,
     chars: Vec<u32>,
     /// Selector, character, glyph.
@@ -330,24 +351,27 @@ impl Program {
                 SINGLE => {
                     let n = r.count();
                     code.push(n as u32);
-                    code.extend(r.ascending(n));
-                    code.extend(r.deltas(n).into_iter().map(|g| g as u32));
+                    r.column(n, Shape::Ascending, code);
+                    r.column(n, Shape::Deltas, code);
                 }
                 ALTERNATE => {
                     let n = r.count();
                     code.push(n as u32);
-                    code.extend(r.ascending(n));
+                    r.column(n, Shape::Ascending, code);
                     // Where each glyph's alternates end, counted from the first of all.
-                    let ends = r.ascending(n);
-                    let all = ends.last().map_or(0, |n| *n as usize);
-                    code.extend(ends);
-                    code.extend(r.deltas(all).into_iter().map(|g| g as u32));
+                    r.column(n, Shape::Ascending, code);
+                    let all = if n == 0 {
+                        0
+                    } else {
+                        code[code.len() - 1] as usize
+                    };
+                    r.column(all, Shape::Deltas, code);
                 }
                 POSITION => {
                     let n = r.count();
                     code.push(n as u32);
-                    code.extend(r.ascending(n));
-                    code.extend(r.all(n));
+                    r.column(n, Shape::Ascending, code);
+                    r.column(n, Shape::Plain, code);
                 }
                 PAIR => {
                     self.starts.resize(op.starts + self.glyphs.len(), 0);
@@ -370,18 +394,17 @@ impl Program {
                         let rules = r.num();
                         code.push(rules);
                         for _ in 0..rules {
-                            let counts = r.all(3);
-                            let operands = counts.iter().sum::<u32>() as usize;
-                            code.extend(counts);
+                            r.column(3, Shape::Plain, code);
                             let action = code.len();
+                            let operands = code[action - 3..].iter().sum::<u32>() as usize;
                             code.push(0);
-                            code.extend(r.all(operands));
+                            r.column(operands, Shape::Plain, code);
                             let what = r.num();
                             if what & 1 != 0 {
                                 code[action] = LIGATE | what >> 1;
                             } else {
                                 code[action] = what >> 1;
-                                code.extend(r.all(what as usize));
+                                r.column(what as usize, Shape::Plain, code);
                             }
                         }
                     }
@@ -396,12 +419,12 @@ impl Program {
                         let head = code.len();
                         code.resize(head + 4, 0);
                         let marks = r.count();
-                        code.extend(r.ascending(marks));
+                        r.column(marks, Shape::Ascending, code);
                         let classes = r.num() as usize;
-                        code.extend(r.all(marks));
+                        r.column(marks, Shape::Plain, code);
                         code.extend(pairs(r, marks));
                         let bases = r.count();
-                        code.extend(r.ascending(bases));
+                        r.column(bases, Shape::Ascending, code);
                         let present = r.all(bases * classes);
                         let mut anchors = pairs(r, present.iter().sum::<u32>() as usize);
                         // An absent point is one no font holds: its half word is all ones above.
@@ -514,14 +537,11 @@ impl Program {
 pub(super) const ABSENT: u32 = 0x8000_8000;
 
 /// Points as two columns of differences, packed in words.
+#[inline(never)]
 fn pairs(r: &mut Reader, n: usize) -> alloc::vec::IntoIter<u32> {
     let mut points = r.deltas(n);
     for (x, y) in points.iter_mut().zip(r.deltas(n)) {
         *x = *x & 0xFFFF | y << 16;
     }
-    points
-        .into_iter()
-        .map(|p| p as u32)
-        .collect::<Vec<_>>()
-        .into_iter()
+    points.into_iter()
 }

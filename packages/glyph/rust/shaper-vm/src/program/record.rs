@@ -101,6 +101,12 @@ pub struct Run {
     pub(super) placing: bool,
     pub(super) flags: u32,
     pub(super) level: u8,
+    /// Whether what several rules look at can be marked at once, which takes clusters that never
+    /// decrease along the run.
+    pub(super) at_once: bool,
+    /// Whether glyphs differ in their features, so that a rule may stop at the next glyph
+    /// whatever its class.
+    pub(super) mixed: bool,
     pub(super) serial: u32,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
@@ -115,6 +121,8 @@ impl Run {
         self.positions.clear();
         (self.write, self.read, self.serial) = (0, 0, 0);
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
+        self.at_once = text.level < 2;
+        self.mixed = false;
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
     }
 
@@ -290,6 +298,30 @@ impl Run {
         }
     }
 
+    /// The same for a range within reach, in a run whose clusters ascend: all but the first
+    /// cluster are inside.
+    pub(super) fn concat_ascending(&mut self, start: usize, end: usize) {
+        if self.flags & WANT_CONCAT == 0 {
+            return;
+        }
+        let inside = CONCAT | self.beyond();
+        let halves = self.halves(start, end);
+        let first = halves
+            .iter()
+            .find(|half| !half.is_empty())
+            .map_or(0, |half| half.start);
+        let first = self.glyphs[first].cluster;
+        for half in halves {
+            for glyph in &mut self.glyphs[half] {
+                glyph.mask |= if glyph.cluster == first {
+                    CONCAT
+                } else {
+                    inside
+                };
+            }
+        }
+    }
+
     /// Deletes ignorable glyphs, giving their clusters to a neighbour.
     pub(super) fn drop_ignorables(&mut self) {
         let mut kept = 0;
@@ -346,7 +378,7 @@ impl Run {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
             let glyph = glyph.glyph() as usize;
-            let advance = program.advances[glyph];
+            let advance = program.advances[glyph] as i32;
             if horizontal {
                 return Position {
                     x_advance: advance,
@@ -354,6 +386,7 @@ impl Run {
                 };
             }
             let (height, origin) = program.vertical[glyph];
+            let (height, origin) = (height as i32, origin as i32);
             Position {
                 y_advance: -height,
                 x_offset: -(advance / 2),

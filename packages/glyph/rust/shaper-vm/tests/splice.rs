@@ -125,7 +125,15 @@ struct Shaper<'a> {
     plan: vm::Plan,
     features: Vec<vm::Feature>,
     buffer: vm::Buffer,
+    /// The same font as a shaping program, when that covers it and the script.
+    program: Option<(
+        &'a vm::program::Program,
+        vm::program::Plan,
+        vm::program::Run,
+    )>,
     shaped: usize,
+    /// Shapes the program made too.
+    programmed: usize,
 }
 
 impl Shaper<'_> {
@@ -136,6 +144,11 @@ impl Shaper<'_> {
             collect(&vm::shape(self.font, &self.plan, &self.features, &mut self.buffer).unwrap());
         let expected = harfrust(self.reference, r);
         assert_eq!(difference(&expected, &out), None, "{r:?}");
+        if let Some((program, plan, run)) = &mut self.program {
+            vm::program::shape(program, plan, &program_text(r, gap), run);
+            assert_eq!(difference(&expected, &program_shaped(run)), None, "{r:?}");
+            self.programmed += 1;
+        }
         if r.direction == 1 {
             out.glyphs.reverse();
         }
@@ -218,6 +231,8 @@ struct Outcome {
     whole: usize,
     mismatches: usize,
     syllabic_mismatches: usize,
+    /// Shapes compared with the shaping program too.
+    programmed: usize,
     units: usize,
     window_units: usize,
     classes: std::collections::BTreeMap<&'static str, usize>,
@@ -264,6 +279,7 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
     let compiled = vm::Font::new(&words).unwrap();
     let reference_data = harfrust::ShaperData::new(&font);
     let reference = reference_data.shaper(&font).build();
+    let program = load_program(&font).ok();
     let inventory = Inventory::new(&font);
     let mut rng = Rng(seed);
     let mut outcome = Outcome::default();
@@ -290,7 +306,12 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
             plan,
             features,
             buffer: vm::Buffer::default(),
+            program: program.as_ref().and_then(|program| {
+                let plan = program_plan(program, &request)?;
+                Some((program, plan, vm::program::Run::default()))
+            }),
             shaped: 0,
+            programmed: 0,
         };
         let mut glyphs = shaper.shape(&request, 0).glyphs;
         for _ in 0..12 {
@@ -351,6 +372,7 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
             glyphs = cold;
             request = next;
         }
+        outcome.programmed += shaper.programmed;
     }
     Ok(outcome)
 }

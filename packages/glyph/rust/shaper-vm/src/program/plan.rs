@@ -148,7 +148,10 @@ impl Plan {
             } else {
                 (32 - max.leading_zeros()).min(8)
             };
-            let is_known = systems.iter().any(|s| s.features.contains(&(slot as u32)));
+            // Fonts can kern and track without the features, which then still hold bits: a range
+            // of them changes the bit they share with others.
+            let is_known = on && matches!(&tag.to_be_bytes(), b"kern" | b"trak")
+                || systems.iter().any(|s| s.features.contains(&(slot as u32)));
             if max == 0 || free + bits >= 31 || !is_known {
                 continue;
             }

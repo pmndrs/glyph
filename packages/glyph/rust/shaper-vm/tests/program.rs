@@ -3,79 +3,12 @@
 
 mod support;
 
-use pmndrs_glyph_shaper_vm::{compiler, program};
+use pmndrs_glyph_shaper_vm::program;
 use read_fonts::FontRef;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::{env, fs};
 use support::*;
-
-const OPTIONS: compiler::Options = compiler::Options {
-    extents: true,
-    vertical: true,
-    variations: false,
-};
-
-fn load(font: &FontRef) -> Result<program::Program, String> {
-    let words = compiler::compile(font, OPTIONS).map_err(|e| e.to_string())?;
-    let bytes = compiler::program::lower(&words).map_err(|e| e.to_string())?;
-    program::Program::new(&bytes).ok_or("the program does not load".into())
-}
-
-fn plan(font: &program::Program, r: &Request) -> Option<program::Plan> {
-    use program::Direction::*;
-    let features: Vec<_> = r
-        .features
-        .iter()
-        .map(|(tag, value, start, end)| program::Feature {
-            tag: u32::from_be_bytes(*tag),
-            value: *value,
-            start: *start,
-            end: *end,
-        })
-        .collect();
-    let direction = [LeftToRight, RightToLeft, TopToBottom, BottomToTop][r.direction as usize];
-    let languages: Vec<u32> = r
-        .language
-        .iter()
-        .map(|t| u32::from_be_bytes(t.to_be_bytes()))
-        .collect();
-    program::Plan::new(
-        font,
-        direction,
-        u32::from_be_bytes(r.script),
-        &languages,
-        &features,
-    )
-}
-
-fn text(r: &Request, gap: usize) -> program::Text<'_> {
-    let gap = gap.clamp(r.item.start, r.item.end);
-    program::Text {
-        units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
-        first_cluster: r.item.start as u32,
-        continues: r.item.start > 0,
-        flags: r.flags,
-        level: r.level,
-    }
-}
-
-fn shaped(run: &program::Run) -> Shaped {
-    let glyphs = run.glyphs().iter().zip(run.positions());
-    Shaped {
-        // Fonts with a `kern` table are refused.
-        kern_flagged: None,
-        glyphs: glyphs
-            .map(|(glyph, position)| Glyph {
-                id: glyph.glyph() as u32,
-                cluster: glyph.cluster,
-                flags: glyph.flags() as u32,
-                advance: (position.x_advance, position.y_advance),
-                offset: (position.x_offset, position.y_offset),
-            })
-            .collect(),
-    }
-}
 
 /// Refused requests by script, which are not compared.
 type Refused = BTreeMap<String, usize>;
@@ -87,7 +20,7 @@ fn fuzz_program(
     extra: &[Request],
 ) -> Result<(Tally, Refused), String> {
     let font = FontRef::new(data).map_err(|e| e.to_string())?;
-    let compiled = load(&font)?;
+    let compiled = load_program(&font)?;
     let reference = harfrust::ShaperData::new(&font);
     let mut inventory = Inventory::new(&font);
     inventory.vertical = true;
@@ -95,7 +28,7 @@ fn fuzz_program(
     thread_local!(static RUN: std::cell::RefCell<program::Run> = Default::default());
     let tally = run(&inventory, seed, cases, extra, |r, _, gap| {
         let expected = harfrust(&reference.shaper(&font).build(), r);
-        let Some(plan) = plan(&compiled, r) else {
+        let Some(plan) = program_plan(&compiled, r) else {
             let script = String::from_utf8_lossy(&r.script).into_owned();
             *refused.lock().unwrap().entry(script).or_default() += 1;
             let same = Shaped {
@@ -105,8 +38,8 @@ fn fuzz_program(
             return (expected, same);
         };
         RUN.with_borrow_mut(|run| {
-            program::shape(&compiled, &plan, &text(r, gap), run);
-            (expected, shaped(run))
+            program::shape(&compiled, &plan, &program_text(r, gap), run);
+            (expected, program_shaped(run))
         })
     })?;
     Ok((tally, refused.into_inner().unwrap()))
