@@ -1,5 +1,4 @@
 // Named page actions. Each turns seeded choices and the current model into concrete operations for the log.
-import type { KnownFault } from './known-faults';
 import type { Format, Op, RefusedInput, TextModel, TextPatch } from './contract';
 import {
   boundaries,
@@ -18,7 +17,6 @@ import {
 export interface World {
   readonly choose: Random;
   readonly formats: readonly Format[];
-  readonly known: ReadonlySet<KnownFault>;
   /** Current models, in paint order. An action that returns several operations plans them all from here. */
   readonly models: readonly TextModel[];
   nextId(): number;
@@ -119,7 +117,7 @@ export const ACTIONS: Readonly<Record<string, Action>> = {
     world.models.length === 0 ? [] : [{ op: 'layout-throws', id: world.choose.pick(world.models).id }],
   /** The engine crashes in one of the calls that draw this edit. */
   trap: (world) =>
-    world.models.length === 0 || world.known.has('crash-loses-text')
+    world.models.length === 0
       ? []
       : [ON_TEXT.insert(world, world.choose.pick(world.models)), { op: 'trap', after: world.choose.below(6) }],
 };

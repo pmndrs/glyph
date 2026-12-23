@@ -1,4 +1,4 @@
-/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. --strict stops avoiding the known faults of src/bombadil/known-faults.ts. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
+/* @workflow { "name": "benchmark:bombadil", "summary": "Test text through random actions in the project Chromium with Bombadil, and judge every frame against a fresh one.", "requirements": "Built @pmndrs/glyph and Playwright Chromium. --mode=short (default, about a minute, for every change), --mode=long (for a release; --minutes=<n> for each renderer, default 10) or --mode=faults (plants every fault of src/bombadil/faults.ts and requires that its property breaks). --only=<text> keeps the runs whose name contains it. Each run prints which known faults of src/bombadil/known-faults.ts it avoided and how often; --strict avoids none, and --mode=long requires it unless --known is given. --seed=<n> seeds the choices of the page; Bombadil's own choices have no seed.", "writes": "The built page, and for each run a Bombadil trace without screenshots, the log of the page and Bombadil's output, under --out=<dir> (default .cache/bombadil). Each run replaces its last files." } */
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { brokenProperties, type Property } from '../bombadil/properties.ts';
 import type { Backend, PageState, RendererName } from '../src/bombadil/contract.ts';
 import { FAULTS, type Fault } from '../src/bombadil/faults.ts';
-import { KNOWN_FAULTS, knownFaultsOf } from '../src/bombadil/known-faults.ts';
+import { KNOWN_FAULTS, knownFaultsOf, type KnownFault } from '../src/bombadil/known-faults.ts';
 import { buildBombadilPage, serveBombadilPage, type ServedPage } from './support/bombadil-page.mts';
 import { launchProjectChromium } from './support/project-chromium.mts';
 
@@ -28,6 +28,9 @@ const option = (name: string): string | undefined =>
 const mode = option('mode') ?? 'short';
 const seed = Number(option('seed') ?? Date.now() % 1_000_000);
 const strict = process.argv.includes('--strict');
+if (mode === 'long' && !strict && !process.argv.includes('--known')) {
+  throw new Error('a release run needs --strict; --known runs long while avoiding the known faults');
+}
 const out = resolve(option('out') ?? '.cache/bombadil');
 const benches = fileURLToPath(new URL('..', import.meta.url));
 
@@ -154,7 +157,6 @@ if (!process.argv.includes('--built')) await buildBombadilPage(site);
 const page = await serveBombadilPage(site);
 const print = (line: string): void => void process.stdout.write(`${line}\n`);
 print(`seed ${String(seed)}${strict ? ', strict' : ''}`);
-if (!strict) for (const [name, { avoids }] of Object.entries(KNOWN_FAULTS)) print(`known fault ${name}: ${avoids}`);
 try {
   for (const run of runs().filter(({ name }) => name.includes(option('only') ?? ''))) {
     const outcome = await test(run, page);
@@ -172,6 +174,9 @@ try {
     print(
       `${passed ? 'ok  ' : 'FAIL'} ${run.name}: ${String(outcome.actions)} actions, ${String(state?.ops ?? 0)} operations, ${String(state?.pixels.checks ?? 0)} frames compared, ${String(state?.caret.checked ?? 0)} carets, ${String(state?.failures.provoked ?? 0)} failures provoked, ${String(state?.idle.checks ?? 0)} idle and ${String(state?.released.checks ?? 0)} release checks, trace ${String(Math.round(size / 1024))} KiB`,
     );
+    for (const [name, times] of Object.entries(state?.known ?? {})) {
+      print(`     known fault ${name}, ${String(times)} times: ${KNOWN_FAULTS[name as KnownFault].avoids}`);
+    }
     if (outcome.violated.length !== 0) print(`     violated: ${outcome.violated.join(', ')}`);
     if (passed) continue;
     process.exitCode = 2;

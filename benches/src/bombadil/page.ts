@@ -13,7 +13,7 @@ import { checkCarets as judgeCarets, comparePixels, compareLayouts, type LayoutD
 import type { Backend, Format, Op, PageState, RendererName, Resources, TextModel } from './contract';
 import { plantedFault } from './faults';
 import { loadStacks } from './fonts';
-import { avoid, type KnownFault } from './known-faults';
+import type { KnownFault } from './known-faults';
 import { boundaries, editSpans, random, textModel } from './model';
 import { patchedProperties, properties, type Stage, type StageRenderer, type StageText, type Stacks } from './stage';
 
@@ -25,16 +25,25 @@ const seed = Number(query.get('seed') ?? 1);
 const everyCaret = query.get('carets') === 'all';
 const pixelsEvery = Number(query.get('pixels') ?? 1);
 const fault = plantedFault(query.get('fault'));
-const known = new Set((query.get('known') ?? '').split(',').filter((name) => name !== '') as KnownFault[]);
+const known = new Map(
+  (query.get('known') ?? '')
+    .split(',')
+    .filter((name) => name !== '')
+    .map((name) => [name as KnownFault, 0]),
+);
 const sendsLog = query.get('log') === '1';
 
 const IDLE_EVERY = 4;
 const CARETS_PER_FRAME = 6;
+/** Glyphs in one leaf of the segment-indexed layout. */
+const LEAF_GLYPHS = 64;
 const MOST_UNITS = 4_000;
 const CALLBACK_FAILURE = 'thrown by a layout callback of the Bombadil page';
 
 interface LiveText {
   model: TextModel;
+  /** The model of the last frame, absent before the first. */
+  drawn?: TextModel;
   readonly text: StageText;
 }
 interface Selection {
@@ -76,7 +85,7 @@ let state: PageState = {
   fatal: null,
   requested: 0,
   finished: 0,
-  known: [...known],
+  known: {},
   ops: 0,
   texts: 0,
   layout: { compared: 0, structure: null, delta: 0, where: null },
@@ -89,6 +98,14 @@ let state: PageState = {
   released: { checks: 0, first: null, latest: null },
 };
 const publishState = (next: Partial<PageState>): void => void (state = { ...state, ...next });
+
+/** Whether the trigger of a known fault is to be avoided; counts it when it is. */
+function avoids(name: KnownFault): boolean {
+  const count = known.get(name);
+  if (count === undefined) return false;
+  known.set(name, count + 1);
+  return true;
+}
 
 const message = (error: unknown): string =>
   error instanceof Error
@@ -196,7 +213,7 @@ function apply(op: Op, notes: FrameNotes): void {
     case 'replace':
       return replaceText(entry, op.start, op.end, op.insert);
     case 'set': {
-      const { fontSize } = entry.model.style;
+      const { fontSize = 16 } = entry.model.style;
       entry.model = { ...entry.model, ...op.patch };
       const drawn =
         fault === 'stale-style' ? { ...entry.model, style: { ...entry.model.style, fontSize } } : entry.model;
@@ -258,7 +275,7 @@ async function frame(batch: readonly Pending[]): Promise<void> {
   for (const { intent } of batch) {
     let ops: readonly Op[] = [];
     try {
-      ops = intent().map((op) => avoid(op, known));
+      ops = intent();
     } catch (error) {
       unexpected.push(`deciding: ${message(error)}`);
     }
@@ -271,11 +288,13 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       }
     }
   }
+  applied.push(...uncutCrossings(notes));
   log.push(applied);
   send('log', applied);
   plantErrors();
 
   draw(notes);
+  for (const entry of texts.values()) entry.drawn = entry.model;
   const pixelTurn = notes.comparePixels || log.length % pixelsEvery === 0;
   const drawn = pixelTurn ? await renderer.read() : undefined;
   if (drawn !== undefined) show(drawn);
@@ -312,7 +331,36 @@ async function frame(batch: readonly Pending[]): Promise<void> {
           },
     errors: { uncaught: [...errors.uncaught], gpu: [...errors.gpu], unexpected: [...unexpected] },
     failures: { provoked, problem: failureProblem },
+    known: Object.fromEntries(known),
   });
+}
+
+const shapedGlyphs = (stage: Stage, model: TextModel): number => mount(stage, uncut(model)).object.glyphs().glyphCount;
+
+function uncut(model: TextModel): TextModel {
+  const { maxLines: _lines, overflow: _overflow, ...layout } = model.layout;
+  return { ...model, layout };
+}
+
+/** Known fault `clipped-text-vanishes`: uncuts every cut text that this frame takes across 64 shaped glyphs. */
+function uncutCrossings(notes: FrameNotes): readonly Op[] {
+  if (!known.has('clipped-text-vanishes')) return [];
+  const ops: Op[] = [];
+  for (const entry of texts.values()) {
+    const { model, drawn } = entry;
+    if (drawn === undefined || drawn === model || model.layout.maxLines === undefined) continue;
+    const aside = createStage();
+    try {
+      const crosses = shapedGlyphs(aside, drawn) < LEAF_GLYPHS !== shapedGlyphs(aside, model) < LEAF_GLYPHS;
+      if (!crosses || !avoids('clipped-text-vanishes')) continue;
+    } finally {
+      aside.dispose();
+    }
+    const op: Op = { op: 'set', id: model.id, patch: { layout: uncut(model).layout } };
+    apply(op, notes);
+    ops.push(op);
+  }
+  return ops;
 }
 
 function draw(notes: FrameNotes): void {
@@ -371,7 +419,7 @@ function checkCarets(): void {
     try {
       const found = judgeCarets(asked, model.text, checking, {
         every: everyCaret,
-        skipsInvisible: known.has('invisible-caret'),
+        passedInvisible: known.has('invisible-caret') ? () => void avoids('invisible-caret') : undefined,
       });
       if (found !== null) problem ??= `text ${String(model.id)} ${JSON.stringify(model.text)}: ${found}`;
     } catch (error) {
@@ -396,7 +444,9 @@ function checkIdle(): void {
     errors.push(...live.draw(scrollY));
   });
   if (errors.length !== 0) unexpected.push(`idle frame: ${errors.map(message).join('; ')}`);
-  publishState({ idle: { ...spent, checks: state.idle.checks + 1 } });
+  const viewportOnly = spent.wasmCalls === 0 && spent.uploads === 1 && spent.uploadBytes === 8;
+  const counted = viewportOnly && avoids('viewport-upload') ? { wasmCalls: 0, uploads: 0, uploadBytes: 0 } : spent;
+  publishState({ idle: { ...counted, checks: state.idle.checks + 1 } });
 }
 
 function plantErrors(): void {
@@ -583,7 +633,6 @@ async function createRenderer(): Promise<StageRenderer> {
 
 const world: World = {
   choose,
-  known,
   formats,
   get models() {
     return models();
@@ -600,7 +649,7 @@ window.glyphBombadil = {
   act(name) {
     const action = ACTIONS[name];
     if (action === undefined) throw new Error(`unknown action ${name}`);
-    return enqueue(() => action(world));
+    return enqueue(() => (name === 'trap' && avoids('crash-loses-text') ? [] : action(world)));
   },
   async replay(frames) {
     for (const ops of frames) await enqueue(() => ops);
