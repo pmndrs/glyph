@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 vm = ["core", "pmndrs-glyph-shaper-vm/syllabic"]
 # The VM without the shapers that work by syllable.
 core = ["dep:pmndrs-glyph-shaper-vm"]
+# Fonts lowered to shaping programs.
+program = ["dep:pmndrs-glyph-shaper-vm"]
 harfrust = ["dep:harfrust", "dep:read-fonts"]
 # HarfRust behind the shipped shaper's path for simple text.
 simple = ["harfrust"]

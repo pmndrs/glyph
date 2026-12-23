@@ -106,6 +106,55 @@ mod shaper {
     }
 }
 
+#[cfg(feature = "program")]
+mod shaper {
+    use super::*;
+    use pmndrs_glyph_shaper_vm::program;
+
+    pub struct State {
+        program: program::Program,
+        plan: program::Plan,
+        run: program::Run,
+    }
+    impl State {
+        pub fn new(font: &'static [u8], script: u32, rtl: bool) -> Option<Self> {
+            let program = program::Program::new(font)?;
+            let direction = if rtl {
+                program::Direction::RightToLeft
+            } else {
+                program::Direction::LeftToRight
+            };
+            let plan = program::Plan::new(&program, direction, script, &[], &[])?;
+            Some(Self {
+                program,
+                plan,
+                run: program::Run::default(),
+            })
+        }
+        #[inline(never)]
+        pub fn shape(&mut self, text: &[u16], start: usize, end: usize, out: &mut Out) -> usize {
+            let text = program::Text {
+                units: [&text[start..end], &[]],
+                first_cluster: start as u32,
+                continues: start > 0,
+                flags: FLAGS,
+                level: 1,
+            };
+            program::shape(&self.program, &self.plan, &text, &mut self.run);
+            self.run
+                .write(&mut program::Lanes {
+                    glyphs: &mut out.glyphs,
+                    clusters: &mut out.clusters,
+                    flags: &mut out.flags,
+                    x_advances: &mut out.x_advances,
+                    x_offsets: &mut out.x_offsets,
+                    y_offsets: &mut out.y_offsets,
+                })
+                .unwrap_or(0)
+        }
+    }
+}
+
 #[cfg(feature = "harfrust")]
 mod shaper {
     use super::*;

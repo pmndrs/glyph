@@ -1,4 +1,5 @@
-// Interleaved timings of the harness modules: `node time.mjs <compiled inter> <compiled amiri>`.
+// Interleaved timings of the harness modules: `node time.mjs <compiled inter> <compiled amiri>
+// [<inter program>]`.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,7 @@ const arabic = () =>
 
 const fonts = 'benches/fixtures/fonts/';
 const inter = { sfnt: read(`${fonts}inter-v4.1/Inter-Regular.ttf`), vm: readFileSync(process.argv[2]) };
+if (process.argv[4]) inter.program = readFileSync(process.argv[4]);
 const amiri = { sfnt: read(`${fonts}amiri-1.002/Amiri-Regular.ttf`), vm: readFileSync(process.argv[3]) };
 const workloads = [
   ['inter ascii frame', inter, cycle(ascii()), 0x4c61746e, 0],
@@ -62,7 +64,7 @@ for (const [name, font, text, script, rtl] of workloads.filter((workload) => onl
       new Uint8Array(exports.memory.buffer).set(bytes, at);
       return at;
     };
-    const data = /^(harfrust|simple)/.test(arm) ? font.sfnt : font.vm;
+    const data = /^(harfrust|simple)/.test(arm) ? font.sfnt : /^program/.test(arm) ? font.program : font.vm;
     const units = new Uint8Array(Uint16Array.from(text, (c) => c.charCodeAt(0)).buffer);
     const [f, t] = [put(data), put(units)];
     const bench = exports.open(f, data.length, t, text.length, script, rtl);

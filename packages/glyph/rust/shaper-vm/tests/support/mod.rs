@@ -4,6 +4,7 @@
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
+use std::{env, fs};
 
 /// SplitMix64.
 pub struct Rng(pub u64);
@@ -644,7 +645,7 @@ pub fn fuzz_instances(
     Ok(Some(total))
 }
 
-fn run(
+pub fn run(
     inventory: &Inventory,
     seed: u64,
     cases: usize,
@@ -710,4 +711,47 @@ impl std::fmt::Debug for Rows<'_> {
         }
         Ok(())
     }
+}
+
+pub fn number(name: &str, default: u64) -> u64 {
+    env::var(name).map_or(default, |v| v.parse().expect(name))
+}
+
+pub fn repository(path: &str) -> String {
+    format!("{}/../../../../{path}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The committed shaping cases of a font, in every cluster level and split at every boundary.
+pub fn corpus(name: &str) -> Vec<Request> {
+    let path = repository(&format!("benches/fixtures/shaping/{name}/cases.json"));
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let defaults = &json["defaults"];
+    let mut requests = Vec::new();
+    for case in json["cases"].as_array().unwrap() {
+        let get = |key: &str| case.get(key).unwrap_or(&defaults[key]);
+        let script: [u8; 4] = get("script")
+            .as_str()
+            .unwrap()
+            .as_bytes()
+            .try_into()
+            .unwrap();
+        let direction = (get("direction") == "rtl") as u8;
+        let whole = Request::new(case["text"].as_str().unwrap(), direction, &script);
+        for level in 0..4 {
+            let request = Request {
+                level,
+                ..whole.clone()
+            };
+            for at in 1..request.text.len() {
+                for item in [0..at, at..request.text.len()] {
+                    requests.push(Request {
+                        item,
+                        ..request.clone()
+                    });
+                }
+            }
+            requests.push(request);
+        }
+    }
+    requests
 }

@@ -48,6 +48,10 @@ name = "splice"
 required-features = ["oracle"]
 
 [[test]]
+name = "program"
+required-features = ["oracle"]
+
+[[test]]
 name = "allocation"
 required-features = ["oracle"]
 

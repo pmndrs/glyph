@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '../../../../..');
 const output = join(here, 'target/modules');
 mkdirSync(output, { recursive: true });
-const arms = process.argv.length > 2 ? process.argv.slice(2) : ['core', 'vm', 'harfrust', 'simple'];
+const arms = process.argv.length > 2 ? process.argv.slice(2) : ['core', 'vm', 'program', 'harfrust', 'simple'];
 for (const arm of arms) {
   const target = join(here, 'target', arm);
   const args = shaperCargoArguments(true);

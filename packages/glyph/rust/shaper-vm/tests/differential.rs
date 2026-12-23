@@ -15,49 +15,6 @@ const OPTIONS: Options = Options {
     variations: false,
 };
 
-fn number(name: &str, default: u64) -> u64 {
-    env::var(name).map_or(default, |v| v.parse().expect(name))
-}
-
-fn repository(path: &str) -> String {
-    format!("{}/../../../../{path}", env!("CARGO_MANIFEST_DIR"))
-}
-
-/// The committed shaping cases of a font, in every cluster level and split at every boundary.
-fn corpus(name: &str) -> Vec<Request> {
-    let path = repository(&format!("benches/fixtures/shaping/{name}/cases.json"));
-    let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    let defaults = &json["defaults"];
-    let mut requests = Vec::new();
-    for case in json["cases"].as_array().unwrap() {
-        let get = |key: &str| case.get(key).unwrap_or(&defaults[key]);
-        let script: [u8; 4] = get("script")
-            .as_str()
-            .unwrap()
-            .as_bytes()
-            .try_into()
-            .unwrap();
-        let direction = (get("direction") == "rtl") as u8;
-        let whole = Request::new(case["text"].as_str().unwrap(), direction, &script);
-        for level in 0..4 {
-            let request = Request {
-                level,
-                ..whole.clone()
-            };
-            for at in 1..request.text.len() {
-                for item in [0..at, at..request.text.len()] {
-                    requests.push(Request {
-                        item,
-                        ..request.clone()
-                    });
-                }
-            }
-            requests.push(request);
-        }
-    }
-    requests
-}
-
 fn check(name: &str, path: &str, cases: u64, extra: &[Request]) {
     let data = fs::read(path).unwrap();
     let cases = number("GLYPH_VM_CASES", cases) as usize;

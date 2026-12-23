@@ -11,6 +11,7 @@ mod lookups;
 mod macroman;
 mod metrics;
 mod out;
+pub mod program;
 mod variations;
 
 use crate::format::*;

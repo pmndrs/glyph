@@ -12,6 +12,7 @@ extern crate alloc;
 #[cfg(feature = "compiler")]
 pub mod compiler;
 pub mod format;
+pub mod program;
 mod shape;
 mod types;
 mod vm;

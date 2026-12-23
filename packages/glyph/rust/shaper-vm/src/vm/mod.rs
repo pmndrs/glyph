@@ -81,7 +81,7 @@ mod text_parser;
 mod unicode_emoji_table;
 #[rustfmt::skip]
 mod ucd_table;
-mod unicode;
+pub(crate) mod unicode;
 
 use crate::types::Tag as hb_tag_t;
 
