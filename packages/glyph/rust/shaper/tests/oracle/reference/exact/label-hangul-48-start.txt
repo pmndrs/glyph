@@ -20,24 +20,24 @@ stage positioned repr 17 4d4d79dc10bd73b5
 stage public value 13 b9af00bbc0557a6c
 stage public identity 1 8923b1f0f3246d5b
 stage view identity 4 7cfbe685080095d4
-stage view value 40 48fabac2732a7d26
-stage wire wire 1 7d183363fea202de
+stage view value 40 fdc5bf3377902aca
+stage wire wire 1 effe1cdb1293a00b
 stage gather identity 7 97896837e465f14d
 stage gather value 36 6120e976142610e2
 stage gpu identity 2 2eb6985a7e49606e
 stage gpu value 3 828c654b7f565693
 step 01 add span 43..47
-class value 242 011af78a779ff8b2
+class value 242 130fa12c88c3fc26
 class identity 22 53b172d402294517
 class repr 41 bfe9d8b0890323eb
-class wire 1 559b6eec8990a1b2
+class wire 1 69209963a0d9c789
 step 02 delete 4 at 27
-class value 242 9d9d77d453ecb83d
+class value 242 0c11f1b68858e6f3
 class identity 22 749adcb4c5de45e5
 class repr 41 232391207e3d0373
-class wire 1 965136ca42127a99
+class wire 1 0253ee51d610ce11
 step 03 width 248.25 + delete 8 at 13 + insert Bidi (1 units) at 24
-class value 242 06972b23eb15c989
+class value 242 01b0db5fb7abcb8a
 class identity 22 0cd6f06d2a6b89db
 class repr 41 84d05ef90bea6b26
-class wire 1 3281bdb529181aa5
+class wire 1 2205ee6d45facb84

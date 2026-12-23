@@ -75,14 +75,14 @@ stage p4:positioned repr 17 d8863dd33e2a3ca1
 stage p4:public value 13 5c02aee380514dae
 stage p4:public identity 1 6b71a566c1d174a5
 stage view identity 4 4055000631658888
-stage view value 40 68554e188c2734b6
+stage view value 40 e0f5b54c3f2d5977
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 b9c5506b17e0656b
 stage p3:view identity 2 87230c60fb05ca8b
 stage p3:view value 20 e939a354d718bbd2
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
-stage wire wire 1 bee56111a1027b68
+stage wire wire 1 5edd1a45eaf2910e
 stage gather identity 7 92633e65b95ca393
 stage gather value 36 4ccbd32fe48907eb
 stage gpu identity 2 45f7c1a442aaffc4
@@ -91,7 +91,7 @@ stage plan value 23 c80e9de6d6b02b8e
 stage plan identity 7 0f8d2e29ded6dec0
 stage doc value 3 bc50abe8ec8b3781
 step 01 rank paragraphs 2 and 4 in a scope
-class value 749 cb3623a9c9aeb7d3
+class value 749 f26d78806f4d9494
 class identity 60 23ea4e6e884f0ac3
 class repr 173 05cbe7778eb814b1
 class cache 3 95295bd90571493a

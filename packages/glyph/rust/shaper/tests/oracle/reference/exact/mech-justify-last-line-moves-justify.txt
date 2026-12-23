@@ -20,19 +20,19 @@ stage positioned repr 17 0f287594b73781bc
 stage public value 13 74ecc09880ba3901
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
-stage view value 40 eb388cd6bb49759b
-stage wire wire 1 a57113b42253c7cc
+stage view value 40 0d6e5c06974d062f
+stage wire wire 1 ce89f438718f25ca
 stage gather identity 7 3ed819e8043df449
 stage gather value 36 4b4ca3d3c5304f24
 stage gpu identity 2 035f288c5a98ab5a
 stage gpu value 3 9ef8e2191dc91c89
 step 01 append a line
-class value 230 db879228a03b60cb
+class value 230 002d9ba6b58c1b89
 class identity 22 c1e0bf9ae98c7c2b
 class repr 44 8b6cb9c1d644d8cf
-class wire 1 ac9f3da15522eeac
+class wire 1 706d3040ca2b66e5
 step 02 restore
-class value 230 2792b3bb21c343c7
+class value 230 d4b356092a5c912c
 class identity 22 fdf7fc2435257776
 class repr 44 7daa115a0e71e45b
-class wire 1 ca5f6813b61f9421
+class wire 1 f8cd8c835099a013

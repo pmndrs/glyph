@@ -23,27 +23,27 @@ stage positioned repr 37 bdbf3bce086d0f49
 stage public value 13 52b2bfef8b79b0d7
 stage public identity 1 35b972bfc474af6e
 stage view identity 4 0cc2041d8f84762a
-stage view value 40 dce399c1551e978e
-stage wire wire 1 1a15fc6ee5129496
+stage view value 40 3ed8ba051a1831a3
+stage wire wire 1 781ff71b639cca15
 stage gather identity 7 33ff331e3be91bfe
 stage gather value 36 adb07ae25a53d111
 stage gpu identity 2 c7b7eb5425ac5784
 stage gpu value 3 a9596ea758978d6e
 step 01 direction 2
-class value 265 dec334d9d2ea0501
+class value 265 990fe4c8e3e4af44
 class identity 24 820f68a0236050e6
 class repr 64 c78e7630989baa7c
 class cache 5 fc8091385e143802
-class wire 1 254ae8aaab908e38
+class wire 1 bbb45089a7be01b7
 step 02 
-class value 245 b64addb113d86828
+class value 245 3ac3d16f68289f75
 class identity 22 2e478a281e1f0d06
 class repr 64 c78e7630989baa7c
 class cache 5 fc8091385e143802
 class wire 1 fbb592b5158a9110
 step 03 insert Word (6 units) at 126
-class value 230 9c0fbb04ccab4229
+class value 230 1136d23752d43e4e
 class identity 22 6ab97db4c5e5e6a4
 class repr 44 876f561f8b456f3f
 class cache 3 1031f2c4b445e150
-class wire 1 7c7c3fb075ff2592
+class wire 1 4b638d0550f41bfe

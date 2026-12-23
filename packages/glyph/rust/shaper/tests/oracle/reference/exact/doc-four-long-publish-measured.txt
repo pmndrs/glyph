@@ -77,14 +77,14 @@ stage p4:positioned repr 17 8c210f22071deb69
 stage p4:public value 13 6fc9f8cf40db7dc6
 stage p4:public identity 1 5a55660de27ede9e
 stage view identity 4 7c2df5b20c13a7fe
-stage view value 40 12e412860b18a91f
+stage view value 40 fbca1285d9b6e60d
 stage p2:view identity 2 26aadf75667673ca
-stage p2:view value 20 5305a2ca5a49e774
+stage p2:view value 20 698430a03e8bcf76
 stage p3:view identity 2 50e1ce189416d6bc
-stage p3:view value 20 099c253c9d893c81
+stage p3:view value 20 3666e7c55ea9509a
 stage p4:view identity 2 95324d148e0bf5d1
 stage p4:view value 20 02afabd07155934e
-stage wire wire 1 ce460ccd42a02b39
+stage wire wire 1 2a1ed307022d1876
 stage gather identity 7 cc25a53272dfb63c
 stage gather value 36 94b2a9861795b691
 stage gpu identity 2 3a14348736b20ffc
@@ -93,31 +93,31 @@ stage plan value 23 f7322922f7feb908
 stage plan identity 7 68fc13aebb961467
 stage doc value 3 bc50abe8ec8b3781
 step 01 edit paragraph 2 alone
-class value 804 d9ed4fa8f77b513d
+class value 804 ee536bb33b18bfe0
 class identity 64 d7d3853205f9a3ab
 class repr 193 e1d217b92df23ae1
 class cache 5 e7ec200ce8b8908d
 class wire 1 8e08a10a7d9bff04
 step 02 edit all four
-class value 804 bb34342031097098
+class value 804 03bfaff0db171f95
 class identity 64 ea69a8334129fef9
 class repr 193 ae24c8ffdf1d8ba3
 class cache 5 4cb87809ff087c60
-class wire 1 6773bad71a293db3
+class wire 1 dea608208a9facf7
 step 03 narrow paragraph 3, edit paragraph 4
-class value 804 d0cef99fd8b36a97
+class value 804 9fc7c8e8bb681e00
 class identity 64 0f67e6157f775928
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6
-class wire 1 dfc95311fc1c9f4c
+class wire 1 36f6115470b9d1e9
 step 04 move paragraph 1 last
-class value 784 a0d1d7968f15712d
+class value 784 100d77c809d0969a
 class identity 62 4ad0ada16e3f6f05
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6
 class wire 1 e0e3ea8514397dd5
 step 05 rank paragraphs 1 and 4 in a scope
-class value 784 a0d1d7968f15712d
+class value 784 100d77c809d0969a
 class identity 62 4ad0ada16e3f6f05
 class repr 193 28c364bc196c28b0
 class cache 5 72ec9ccf70f4b2d6

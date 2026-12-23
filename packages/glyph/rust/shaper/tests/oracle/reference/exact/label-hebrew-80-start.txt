@@ -20,24 +20,24 @@ stage positioned repr 17 8c9cb1abb80b8a67
 stage public value 13 a4adce56caec0f79
 stage public identity 1 5b92d79eb0a72602
 stage view identity 4 fe8ce024b76090cf
-stage view value 40 1ab136f36249a7e3
-stage wire wire 1 1f4f78d56545bc49
+stage view value 40 a326a5263097b183
+stage wire wire 1 1c514307abcdab21
 stage gather identity 7 252fcceb77b379bf
 stage gather value 36 f2d6c773b258a913
 stage gpu identity 2 43f274759739fc57
 stage gpu value 3 521e3395e7c9eba3
 step 01 replace 2 at 13 + insert HardBreak (1 units) at 42 + width 259 + width 259.01563
-class value 230 fa62df6ab00c7ce8
+class value 230 ad4db5d053ef3e23
 class identity 22 e39476ff97fa9dfd
 class repr 44 36af8179c4691efd
-class wire 1 654f0fa4e4bedc3b
+class wire 1 ee02f9d6bcda6fb7
 step 02 insert Word (3 units) at 4
-class value 230 4eb6048155018535
+class value 230 082e7fd188c104c6
 class identity 22 3a6e8d4b106f660a
 class repr 44 977556084adc2b50
-class wire 1 4f6622e6396d6752
+class wire 1 64c96be0f1865ce2
 step 03 
-class value 210 8111740356c6feae
+class value 210 07de706b8a2a08e2
 class identity 20 b5784e92a14ff85b
 class repr 44 977556084adc2b50
 class wire 1 7488e30c6f964a24

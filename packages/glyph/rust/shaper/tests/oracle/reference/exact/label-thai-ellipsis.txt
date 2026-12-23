@@ -34,12 +34,12 @@ class identity 22 ae4f9157d6fc0a40
 class repr 41 b36236ecc9ef0516
 class wire 1 9df6530fdc8bf287
 step 02 add span 8..12 + insert HardBreak (235 units) at 13
-class value 242 23c3db9731212927
+class value 242 ad72c261d21cbf2c
 class identity 22 9a2cd48cc21ce75e
 class repr 44 903ef14eb02baa84
-class wire 1 607693940b548b06
+class wire 1 fc2ad1efe123fa05
 step 03 replace 4 at 267
-class value 242 e65f6e1f29ab531a
+class value 242 632fb13d74c86827
 class identity 22 8fac99b7a813d408
 class repr 44 52aae716376fe17d
-class wire 1 7e44ecbcdc06c3c4
+class wire 1 d8eae87d1c295961

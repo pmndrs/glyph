@@ -20,34 +20,34 @@ stage positioned repr 17 1da1f9b5b91bc335
 stage public value 13 81b16255ff1bdc1a
 stage public identity 1 dfd36a3d76d4bec3
 stage view identity 4 cc2bb089c5155899
-stage view value 40 e5396c7073916eb6
-stage wire wire 1 23c54eb06aaabb28
+stage view value 40 ee23fd03c303aef4
+stage wire wire 1 b0cd47c7aafe35b7
 stage gather identity 7 1683a09fe7fcde3b
 stage gather value 36 4e8ca04b31d61325
 stage gpu identity 2 aacb9d7d94e32658
 stage gpu value 3 99ccb879e8e97d22
 step 01 a consonant after the non-joiner
-class value 230 34a76b6291afa393
+class value 230 714e5127943a9051
 class identity 22 a34005256380c837
 class repr 41 9607ee198a1efca4
-class wire 1 715e728c7f44e3c5
+class wire 1 5735aceaa7f49912
 step 02 a hard break after it
-class value 266 a96a4c3f9943e809
+class value 266 68f6f863ea0dddf3
 class identity 24 06e961fc622ae91a
 class repr 61 3036e62900eef0b3
-class wire 1 d3be7feabcb12159
+class wire 1 b4e9e127644c5b55
 step 03 delete 5 at 1 + replace 1 at 0 + width 299.51563
-class value 230 934bc17564bcc561
+class value 230 666236cad775dcf2
 class identity 22 5a77c23d5b8c2393
 class repr 41 8348129ef6d0a6d5
-class wire 1 0704ab5b3a1d182c
+class wire 1 ac3882da7ac408bc
 step 04 replace 1 at 0
-class value 230 11c307d0b3dfc283
+class value 230 71ba8223650d5990
 class identity 22 6a0a391232def053
 class repr 41 adaa4518ed058cf6
-class wire 1 473365ffbe21734d
+class wire 1 2f8875a6fe21065a
 step 05 insert Mark (1 units) at 0
-class value 230 c58ce58cf42eb410
+class value 230 859d0d12e1e4ec8d
 class identity 22 507d3d244a1d727c
 class repr 41 a39cab02a262df83
-class wire 1 21282f2ead066d54
+class wire 1 f56c1f9a822d6a8e

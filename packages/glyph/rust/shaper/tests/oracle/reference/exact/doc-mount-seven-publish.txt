@@ -130,20 +130,20 @@ stage p7:positioned repr 17 a0c110015caaa8b1
 stage p7:public value 13 7dfb07e8b1c03822
 stage p7:public identity 1 603b10da88429bf6
 stage view identity 4 6ff3dbd82138e613
-stage view value 40 99985a25ccb055c9
+stage view value 40 075cd40b7c770a8e
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 fd79a0ab2525f226
+stage p2:view value 20 b9c5506b17e0656b
 stage p3:view identity 2 2c6eb913310d35da
 stage p3:view value 20 c960788bad1af165
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
 stage p5:view identity 2 d05705c29b4d61d7
-stage p5:view value 20 b8cd966857c3a7a3
+stage p5:view value 20 7e4b69574fe773f1
 stage p6:view identity 2 a349f9f33910dc1b
-stage p6:view value 20 e9f66094c129f9a4
+stage p6:view value 20 d055185cf8a38ba3
 stage p7:view identity 2 786ff284d7c62606
 stage p7:view value 20 57337c8d8bf47332
-stage wire wire 1 82813488a4adbdaf
+stage wire wire 1 7a9ee4b10008e03b
 stage gather identity 7 57287c188202ff41
 stage gather value 36 8dc240123e7a60ec
 stage gpu identity 2 fd9cbe8b80572f9f
@@ -152,32 +152,32 @@ stage plan value 23 866f1876e7ca7b94
 stage plan identity 7 c87e13a8ad54591c
 stage doc value 3 bb52517d84517a30
 step 01 edit the last paragraph
-class value 1282 0482e6603850a019
+class value 1282 1ba93718717d731e
 class identity 95 26f6514c52f39ecd
 class repr 302 e6ce20aee88d9adb
 class cache 8 725dae21fd26b934
 class wire 1 19a28881598e46fc
 step 02 nothing changes
-class value 1262 75f5709204e90a74
+class value 1262 809efe72a0df91fe
 class identity 93 f6ed0616fe672cbf
 class repr 302 e6ce20aee88d9adb
 class cache 8 725dae21fd26b934
 class wire 1 28cabc547af1be5b
 step 03 paragraph 7: add span 98..135 + insert Word (5 units) at 99 + width 471.75 + insert Word (4 units) at 182 + rank paragraph 2 3/-2 + rank paragraph 6 3/-2
-class value 1282 df4dc80db0edd3e5
+class value 1282 08b8add5669fa315
 class identity 95 c2da7ce6aa0e84de
 class repr 302 dd0d7a69a54db58f
 class cache 8 725dae21fd26b934
 class wire 1 44c0700a3f2f8f11
 step 04 paragraph 5: insert Mark (1 units) at 113 + width 0 + paragraph 1: insert Space (1 units) at 104 + insert SpacedWord (9 units) at 190 + width 420.01563 + metrics size 16 spacing 0 line 1 word 0 + paragraph 2: delete 5 at 11 + paragraph 3: align 2 + delete 1 at 126 + replace 5 at 11 + insert Word (4 units) at 101 + paragraph 4: width 437.75 + paragraph 5: replace 3 at 0 + paragraph 6: align 4 + paragraph 7: delete 2 at 0
-class value 1282 1cfca176cda68a66
+class value 1282 ccde675140d90f6d
 class identity 95 24f8bc8ccfc52271
 class repr 302 8911d5c3635cfeeb
 class cache 8 2440ec47399eef0b
-class wire 1 d47ab769301d2218
+class wire 1 17982918a4bd888e
 step 05 paragraph 2: delete 7 at 62 + paragraph 1: direction 0 + paragraph 2: align 3 + paragraph 3: flip case at 66 + paragraph 4: add span 188..204 + paragraph 5: delete 60 at 110 + direction 0 + paragraph 6: add span 28..31 + paragraph 7: width 0 + paragraph 6: width 427
-class value 1282 650238be0d102a45
+class value 1282 4403eb0517982124
 class identity 95 c291f78bcc28e861
 class repr 302 bd546caa45e19abe
 class cache 6 e233cedcdf2523fc
-class wire 1 14ea34cdf8206533
+class wire 1 0642b6b81e8ea5f0
