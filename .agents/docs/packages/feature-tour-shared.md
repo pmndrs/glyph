@@ -70,5 +70,5 @@ rectangles through an edit, more lines at a narrower width, moved labels that ke
 than its line in two colours, decoration runs as wide as their text, and no ink inside the flow exclusion.
 
 `assets/` holds Inter (Bitmap 32 px, MSDF, Slug; U+0020-007E, U+00B7, U+2026) and Slug subsets of Amiri and Noto Sans
-Devanagari limited to the characters shown, with each font's license. The MSDF bakes of those two subsets were 6.2 MB
-and 1.7 MB; the Slug bakes are 382 kB and 89 kB.
+Devanagari limited to the characters shown, with each font's license. Uncompressed, the MSDF bakes of those two subsets
+were 6.2 MB and 1.7 MB and the Slug bakes 382 kB and 89 kB; the checked-in compressed Slug files are 99 kB and 32 kB.

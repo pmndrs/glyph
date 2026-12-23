@@ -83,7 +83,7 @@ export const bitmap: RasterFormat<
   async decode(font, raster, signal): Promise<BitmapData> {
     signal?.throwIfAborted();
     const { decodeBitmapData } = await import('./internal/bitmap-decoder.js');
-    const data = await decodeBitmapData(font, raster);
+    const data = await decodeBitmapData(font, raster, signal);
     signal?.throwIfAborted();
     return data;
   },

@@ -51,7 +51,7 @@ resource-partitioned draws.
 
 The checked-in Inter asset covers Basic Latin `U+0020–U+007E`; the Font Awesome asset contains only six globe/earth PUA
 scalars. Each GLB embeds Bitmap, MSDF, and Slug resources. The manifest invokes the published baker CLI and verifies
-byte-identical regeneration in check mode.
+in check mode that regeneration gives the same file, comparing payloads once inflated.
 
 ## Commands
 

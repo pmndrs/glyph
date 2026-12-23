@@ -1,11 +1,11 @@
 import { glyph, type FontFace, msdf as mtsdf } from '@pmndrs/glyph';
 import type { Text } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
-import interCompressedFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
+import interFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb?url';
 import showcaseManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import { proveDetachedRasterParity } from './v1-detached-proof';
 import { countV1DecorationRecords, countV1RasterPixels, V1_DECORATION_COLOR, v1GlyphDraw } from './v1-decoration-proof';
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 import { createBenchmarkThreeRoot, disposeBenchmarkThreeRoot } from './three-root';
 import { proveMsdfDistanceMaterial, type MsdfDistanceProof } from './v1-msdf-distance-proof';
 
@@ -49,7 +49,7 @@ async function render(): Promise<TargetV1MtsdfResult> {
     await renderer.init();
     const manifest = showcaseManifest.artifacts.find((artifact) => artifact.fontFixture === 'inter');
     if (manifest === undefined) throw new Error('MTSDF Inter fixture manifest is missing');
-    const artifact = await fetchAuthenticatedGzipAsset(interCompressedFontUrl, manifest, 'MTSDF font fixture');
+    const artifact = await fetchAuthenticatedAsset(interFontUrl, manifest, 'MTSDF font fixture');
     fontFace = glyph.fontFace(new Blob([artifact], { type: 'model/gltf-binary' }), { format: mtsdf });
     await fontFace.load();
     const scene = new THREE.Scene();

@@ -86,6 +86,48 @@ A face not loaded on the handle throws `GlyphFontError`. A stack that names one 
 A bake keeps the common OpenType features only. Text that enables a feature the bake dropped throws
 `GlyphInputError`, and the message names the flag to add. Run `npx glyph bake --help` for every option.
 
+`glyph bake`, `bakeFont` and `bakeProject` compress the MSDF, Slug, and Bitmap rasters losslessly by default; a
+third-party raster is left as it is. The file stays a valid GLB that works on any host with no CDN setup, and the loader
+decompresses it with the browser's `DecompressionStream` (Chrome 80, Firefox 113, Safari 16.4) into the same data, so
+GPU memory use does not change. Pass `--compression=none`, or `compression: 'none'`, to opt out. Fonts baked by 0.2 need
+0.2 to load.
+
+## Serve fonts
+
+A baked font needs no CDN setup. If your host can also compress `.glb` files, downloads get a little smaller. Inter, in
+MB:
+
+| Host sends                   | MSDF | Slug | Bitmap 16,32,64 |
+| ---------------------------- | ---: | ---: | --------------: |
+| the file as it is            | 3.83 | 0.54 |            1.28 |
+| gzip                         | 3.68 | 0.45 |            1.17 |
+| Brotli, level 5              | 3.71 | 0.44 |            1.17 |
+| Brotli, level 11             | 3.64 | 0.43 |            1.15 |
+| Brotli 11, uncompressed bake | 4.18 | 0.40 |            0.89 |
+
+The last row is a font baked with `--compression=none`: worth it for Bitmap when you know that every download is served
+with Brotli, and 10.56 MB when it is not.
+
+Most hosts choose what to compress by content type, and `model/gltf-binary` is rarely on the list:
+
+- **Cloudflare** does not compress it by default. Add a
+  [Compression Rule](https://developers.cloudflare.com/rules/compression-rules/) with the expression
+  `http.request.uri.path.extension eq "glb"` and choose Brotli and Gzip.
+- **CloudFront** compresses only
+  [its own list of types](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ServingCompressedFiles.html),
+  and `.glb` is not one of them. Compress the file yourself and store it with its encoding:
+
+  ```sh
+  brotli -q 11 inter.font.glb
+  aws s3 cp inter.font.glb.br s3://my-bucket/inter.font.glb --content-type model/gltf-binary --content-encoding br
+  ```
+
+- **nginx** needs `gzip on;` and `gzip_types model/gltf-binary;`.
+- **GitHub Pages** already sends `.glb` gzipped.
+
+The browser undoes the host's compression before Glyph sees the file. Do not rename a font to `.glb.gz` or `.glb.br`
+without the matching `Content-Encoding` header: the loader reads a GLB, not a gzip file.
+
 ## Measure and edit
 
 Layout runs when you read it, so these work before the first render and after every change:

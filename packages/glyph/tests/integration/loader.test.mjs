@@ -50,6 +50,8 @@ before(async () => {
     input,
     output: embeddedOutput,
     font: { fontFaceIndex: 0 },
+    // The registration test reads the record view as written.
+    compression: 'none',
     rasters: [
       {
         baker: bitmapBaker,
@@ -62,6 +64,7 @@ before(async () => {
     input,
     output: externalOutput,
     font: { fontFaceIndex: 0 },
+    compression: 'none',
     rasters: [
       {
         baker: bitmapBaker,

@@ -17,18 +17,18 @@ import type { ThreeHandle, ThreeTextMaterial } from '@pmndrs/glyph/three';
 import type { TypeGpuTextOptions } from '@pmndrs/glyph/typegpu';
 import * as THREE from 'three/webgpu';
 
-import dancingFontUrl from '../fixtures/rendering/dancing-script-mtsdf.font.glb.gz?url';
-import devanagariFontUrl from '../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb.gz?url';
+import dancingFontUrl from '../fixtures/rendering/dancing-script-mtsdf.font.glb?url';
+import devanagariFontUrl from '../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb?url';
 // A Latin subset bake of Inter, against the full-font bake above it.
 import interLatinFontUrl from '../../apps/typegpu-hello-world/assets/inter-latin.font.glb?url';
 import interBitmapFontUrl from '../fixtures/rendering/inter-bitmap-16-32.font.glb?url';
-import interFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
-import interSlugFontUrl from '../fixtures/rendering/inter-slug.font.glb.gz?url';
+import interFontUrl from '../fixtures/rendering/inter-mtsdf.font.glb?url';
+import interSlugFontUrl from '../fixtures/rendering/inter-slug.font.glb?url';
 import showcaseManifest from '../fixtures/rendering/showcase-mtsdf-fixtures-v0.json' with { type: 'json' };
 import slugManifest from '../fixtures/rendering/showcase-slug-fixtures-v0.json' with { type: 'json' };
 import { ROW_END_TEXTS } from './row-end-coverage';
 import { SNAPPED_ROWS } from './snapped-bitmap-rows';
-import { fetchAuthenticatedGzipAsset } from './workloads/font-assets/authenticated-gzip';
+import { fetchAuthenticatedAsset } from './workloads/font-assets/authenticated-asset';
 import { loadBenchmarkFont } from './workloads/font-assets/library';
 
 // A row of 832 RGBA pixels is a multiple of 256 bytes, which a texture-to-buffer copy requires.
@@ -474,20 +474,20 @@ export async function loadSceneFonts(): Promise<{ readonly fonts: Fonts; readonl
     if (found === undefined) throw new Error(`MTSDF fixture manifest for ${fixture} is missing`);
     return found;
   };
-  const gzipFont = async (url: string, fixture: string) =>
-    new Blob([await fetchAuthenticatedGzipAsset(url, manifest(fixture), `${fixture} MTSDF fixture`)], {
+  const fixtureFont = async (url: string, fixture: string) =>
+    new Blob([await fetchAuthenticatedAsset(url, manifest(fixture), `${fixture} MTSDF fixture`)], {
       type: 'model/gltf-binary',
     });
   const slugFixture = slugManifest.artifacts.find((artifact) => artifact.fontFixture === 'inter');
   if (slugFixture === undefined) throw new Error('Slug fixture manifest for inter is missing');
-  const slugFont = new Blob([await fetchAuthenticatedGzipAsset(interSlugFontUrl, slugFixture, 'inter Slug fixture')], {
+  const slugFont = new Blob([await fetchAuthenticatedAsset(interSlugFontUrl, slugFixture, 'inter Slug fixture')], {
     type: 'model/gltf-binary',
   });
   const fonts: Fonts = {
-    inter: glyph.fontFace(await gzipFont(interFontUrl, 'inter'), { format: msdf }),
+    inter: glyph.fontFace(await fixtureFont(interFontUrl, 'inter'), { format: msdf }),
     latin: glyph.fontFace(interLatinFontUrl, { format: msdf }),
-    dancing: glyph.fontFace(await gzipFont(dancingFontUrl, 'dancing-script'), { format: msdf }),
-    devanagari: glyph.fontFace(await gzipFont(devanagariFontUrl, 'noto-sans-devanagari'), { format: msdf }),
+    dancing: glyph.fontFace(await fixtureFont(dancingFontUrl, 'dancing-script'), { format: msdf }),
+    devanagari: glyph.fontFace(await fixtureFont(devanagariFontUrl, 'noto-sans-devanagari'), { format: msdf }),
     bitmap: glyph.fontFace(interBitmapFontUrl, { format: bitmap({ strikes: [16, 32] }) }),
     slug: glyph.fontFace(slugFont, { format: slug }),
   };

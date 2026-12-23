@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import { createFontBaker, validateFontArtifact } from '@pmndrs/glyph/bake';
 import { fontBakerWasmUrl } from '@pmndrs/glyph/bake';
@@ -12,7 +12,6 @@ import { bitmapDescriptor, bitmapRasterKey } from '../dist/internal/bitmap-contr
 const sourceUrl = new URL('../../../benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf', import.meta.url);
 const wasmUrl = new URL('../dist/bitmap-baker.wasm', import.meta.url);
 const outputUrl = new URL('../tests/fixtures/inter-bitmap-v0.json', import.meta.url);
-const renderingFixtureUrl = new URL('../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url);
 const glyphCount = 2937;
 const options = { strikes: [16] };
 const descriptor = bitmapDescriptor(options);
@@ -131,13 +130,7 @@ const fixture = {
   },
 };
 
-await mkdir(new URL('../../../benches/fixtures/rendering/', import.meta.url), {
-  recursive: true,
-});
-await Promise.all([
-  writeFile(outputUrl, `${JSON.stringify(fixture, null, 2)}\n`),
-  writeFile(renderingFixtureUrl, combinedEmbedded.artifacts[0].bytes),
-]);
+await writeFile(outputUrl, `${JSON.stringify(fixture, null, 2)}\n`);
 
 function summarizeResult(result, validation) {
   return {

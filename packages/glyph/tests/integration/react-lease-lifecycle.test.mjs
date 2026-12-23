@@ -444,6 +444,7 @@ test('a component keeps the font of its hook when it renders after its handle wa
   const { act, create } = await import('../support/r3f-test-renderer.mjs');
   const handle = glyph.handle('three:react-hook-disposed-handle', ThreeConfig);
   const source = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  await useBitmap.preload(source, { strikes: [16] });
   const fonts = [];
   let render;
   function Consumer() {

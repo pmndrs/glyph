@@ -23,9 +23,7 @@ interface BitmapPayloadArtifact {
 
 interface MtsdfPayloadArtifact {
   readonly fontFixture: string;
-  readonly compressed: {
-    readonly bytes: number;
-  };
+  readonly bytes: number;
   readonly raster: {
     readonly runtimeTextureArray: {
       readonly basePaddedGpuBytes: number;
@@ -35,9 +33,7 @@ interface MtsdfPayloadArtifact {
 
 interface SlugPayloadArtifact {
   readonly fontFixture: string;
-  readonly compressed: {
-    readonly bytes: number;
-  };
+  readonly bytes: number;
   readonly raster: {
     readonly decodedGpuBytes: number;
   };
@@ -151,12 +147,12 @@ function fixturePayloadValues(
       }));
     case 'mtsdf':
       return sumFixtureValues(fixtureIds, manifests.mtsdf.artifacts, (fixture) => ({
-        transferBytes: fixture.compressed.bytes,
+        transferBytes: fixture.bytes,
         gpuBytes: fixture.raster.runtimeTextureArray.basePaddedGpuBytes,
       }));
     case 'slug':
       return sumFixtureValues(fixtureIds, manifests.slug.artifacts, (fixture) => ({
-        transferBytes: fixture.compressed.bytes,
+        transferBytes: fixture.bytes,
         gpuBytes: fixture.raster.decodedGpuBytes,
       }));
   }

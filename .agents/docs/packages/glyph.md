@@ -67,6 +67,18 @@ sources:
   - id: native-ktx-reader
     resource: ../../../packages/glyph/src/internal/raster-ktx.ts
     title: Bounded native KTX2 reader and validation policy
+  - id: 'raster-inflate'
+    resource: ../../../packages/glyph/src/internal/raster-inflate.ts
+    title: Bounded inflation for compressed rasters
+  - id: 'raster-unfilter'
+    resource: ../../../packages/glyph/src/internal/raster-unfilter.ts
+    title: Inverses of the filtered payload encodings
+  - id: 'raster-storage'
+    resource: ../../../packages/glyph/src/internal/raster-storage.ts
+    title: Reader of the payloadEncoding and compression fields
+  - id: 'raster-deflate'
+    resource: ../../../packages/glyph/src/node/raster-deflate.ts
+    title: Node-side compression of built-in rasters
   - id: native-ktx-writer
     resource: ../../../packages/glyph/rust/raster-artifact/src/ktx.rs
     title: Package-owned native KTX2 writer
@@ -1655,6 +1667,14 @@ The native reader replaced `ktx-parse` after a measured comparison (fresh-proces
 versus 1.033 ms; warm 4.5× faster; about 92% fewer sampled allocation bytes on Node 24.18.0, Apple M2 Pro). The one-off
 comparison workflows were retired once the decision was made; `ktx-parse` stays only as the independent test oracle in
 `raster-ktx.test.mjs`.
+
+That reader serves `payloadEncoding: 'ktx2'`. A Node bake writes the built-in rasters filtered and deflated, with no KTX2
+wrapper, unless `--compression=none` or `compression: 'none'` asks otherwise; the runtime bakers write `ktx2` + `none`.
+The [raster data contract](../planning/raster-data-contract.md#payload-encoding-and-compression) defines the two fields.
+`src/node/raster-deflate.ts` holds the encoders and the `--check` comparison and is Node-only.
+`src/internal/raster-storage.ts` reads the two fields for decoders and validators, `src/internal/raster-inflate.ts` holds
+bounded inflation, and `src/internal/raster-unfilter.ts` holds each filter's inverse. Third-party rasters are left as
+they are.
 
 ## Glyph outlines
 
