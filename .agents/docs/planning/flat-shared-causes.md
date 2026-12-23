@@ -70,6 +70,23 @@ Plain left-to-right text must stay identical. An edge can be cut in two when tra
 the source is chosen per cluster, not per line. Check: each line against HarfBuzz shaping that line alone, and edited equals
 fresh under random edits. Today's engine is no reference for these texts.
 
+### One rule for both wrap modes
+
+Under character wrap a plain Latin `"A V A V"` at 14 px also starts at 0, 1, 4 and 5 today, without any Arabic: edges are
+corrected only under word wrap. The rule (read, not built): **a line may end where the opportunity flag is set, and an unsafe
+place is corrected, never refused.** The mode only decides who sets the flag: Unicode's line breaks under word wrap, every
+grapheme boundary under character wrap, nobody under none, which then is a line without a width limit.
+
+- The fit no longer asks for the mode. In `line_composition.rs` that is the choice of break, of overflow test, of hanging
+  spaces and of the block skip; in `state/flat.rs` the test before the first correction. One test stays, where the flags are set.
+- The shared fit keeps its modes until today's engine is deleted, because that engine calls it too. Until then flat passes word
+  wrap, or no width.
+- Changing the mode sets the flags of the whole paragraph again.
+- One more intended difference: character wrap may then break inside a kerned pair or a ligature, each side shaped for its own
+  line, where today it moves to the nearest safe place. In joined Arabic each side takes its unjoined end, as HarfBuzz shapes a
+  line alone.
+- To measure: character wrap asks for more corrections, one for each unsafe place it tries.
+
 Picture: `/Volumes/Depot/Developer/glyph-scratch/show/mixed-text-breaks/a-v-arabic.png`. Its third part is HarfBuzz's
 drawing of the target, not flat's.
 
@@ -89,9 +106,6 @@ check, on both shapers.
 
 ## Open
 
-- Under character wrap a plain Latin `"A V A V"` at 14 px also starts at 0, 1, 4 and 5 today, so the same fault exists there
-  without any Arabic. Edge corrections run only under word wrap, so D as designed does not reach it. It has to: the change
-  should price an edge wherever a line may end, in both modes.
 - A and B need proof that the VM equals HarfBuzz at cluster level 1, joins and splices included, over the checks agent's fonts.
 - The experiment with A and B (three fault tests and all references) is still building. References may change where character
   wrap now breaks; each such change will be listed.
