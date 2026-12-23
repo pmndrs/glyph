@@ -243,6 +243,14 @@
       "source": "./src/shape.ts",
       "import": "./dist/shape.js"
     },
+    "./color": {
+      "types": {
+        "source": "./src/color.ts",
+        "default": "./dist/color.d.ts"
+      },
+      "source": "./src/color.ts",
+      "import": "./dist/color.js"
+    },
     "./three/shape": {
       "types": {
         "source": "./src/three/shape.ts",

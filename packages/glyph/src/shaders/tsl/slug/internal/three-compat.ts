@@ -2,7 +2,6 @@ import type { DataTexture, Node } from 'three/webgpu';
 import {
   Loop as loopOperator,
   add as addOperator,
-  array as arrayOperator,
   bitAnd as bitAndOperator,
   bitOr as bitOrOperator,
   fwidth as fwidthOperator,
@@ -55,14 +54,4 @@ export function vec2Fwidth(value: Node<'vec2'>): Node<'vec2'> {
 
 export function vec2Sub(left: Node<'vec2'>, right: Node<'vec2'>): Node<'vec2'> {
   return subOperator(left, right);
-}
-
-/** Three's typings give a variable that holds an array no `element`. */
-export function arrayVariable<Type extends 'float' | 'vec4'>(
-  type: Type,
-  count: number,
-  name: string,
-): { element(index: Node<'int'>): Node<Type> & { assign(value: Node<Type>): void } } {
-  const array = arrayOperator(type, count) as unknown as { toVar(name: string): unknown };
-  return array.toVar(name) as ReturnType<typeof arrayVariable<Type>>;
 }

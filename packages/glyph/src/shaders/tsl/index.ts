@@ -28,3 +28,4 @@ export {
   type TslDecorationInstanceNodes,
   type TslDecorationShaderOutput,
 } from './decoration-shader.js';
+export { colorGlyph, type TslColorGlyph, type TslColorResources } from './color.js';

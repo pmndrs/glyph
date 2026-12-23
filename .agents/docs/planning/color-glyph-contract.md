@@ -58,7 +58,7 @@ A header of 12 words, then the commands, the paints and the stops, each a dense 
 | 2–5  | `f32` | Bounds `xMin, yMin, xMax, yMax`: nothing is drawn outside them                          |
 | 6    | `u32` | Flags. Bit 0: the bounds are a clip box the font states, so their edges are antialiased |
 | 7    | `u32` | Command count, or the image key                                                         |
-| 8    | `u32` | Paint count                                                                             |
+| 8    | `u32` | Paint count. For an image: the outline drawn over it, or `0xffffffff` for none          |
 | 9    | `u32` | Stop count                                                                              |
 | 10   | `f32` | An image's pixels per em                                                                |
 | 11   | `u32` | Zero                                                                                    |
@@ -119,13 +119,23 @@ its paint each carry the whole transform to glyph space.
 - **Radial:** `x0, y0, r0, x1, y1, r1`. The larger of the two solutions with a radius of at least zero counts, and where
   there is none nothing is painted.
 - **Sweep:** `x, y, start, end`, then two zeros. Angles are in turns, measured from +x toward +y, and lie on `[0, 1)`
-  around the centre.
+  around the centre. An end before the start runs the colors the other way round, in every extend mode; Chromium does
+  the same. An end equal to the start makes an edge there when padded, and paints nothing otherwise.
+
+A linear gradient without a length, or whose third point lies along it, paints nothing, as OpenType says. Chromium 149
+paints the first color instead. That, and stops at one offset, are the only 2 of 63 cases in
+`benches/src/color-rules.ts` where Glyph and Chromium's own `COLR` drawing disagree.
 
 ### Stops: 6 words
 
 `offset`, source, `red, green, blue, alpha`. The source is 0 for the color given and 1 for the text's own color, of
 which only `alpha` applies. Offsets rise and need not start at 0 or end at 1; extend modes repeat the span from the
-first stop to the last. Colors between stops are interpolated as they are encoded, without premultiplying.
+first stop to the last. Colors between stops are interpolated as they are encoded. Whether they are multiplied by
+their alpha first is bit 16 of the paint's word 0. A `COLR` producer leaves it clear: the `COLR` chapter does not say,
+and Chromium 149 draws halfway from opaque red to transparent blue as `124, 0, 131` at alpha 125, both from a `COLR`
+font and from a canvas gradient, which is the unpremultiplied answer.
+
+All stops at one offset make an edge there when padded, and paint nothing when repeated or reflected.
 
 The palette is resolved by the producer, so a renderer never sees palette indices. Variation deltas are applied too.
 
@@ -146,13 +156,65 @@ font at one place on its axes have equal curves.
 ### Images
 
 `sbix` and `CBDT` glyphs. The bounds place the image's edges, computed from the strike's offsets and pixels per em.
-The producer returns the strike that the instance asks for. It may ask for a number of pixels per em, and gets the
+When an `sbix` table's flags ask for outlines
+as well (bit 1), word 8 names the glyph's own outline, and the renderer draws it over the image, nonzero, in the text's
+color; without the bit it is never drawn. A `CBDT` glyph has none.
+
+The text's color does not tint an image: only the text's alpha and opacity apply, once, to image and outline together.
+An `sbix` graphic of type `dupe` is followed to the glyph it names, once. Types other than `png `, `jpg ` and `tiff` are
+refused by name. The producer returns the strike that the instance asks for. It may ask for a number of pixels per em, and gets the
 nearest strike that is not smaller, or the largest.
+
+## Which table wins
+
+A font may hold several. The producer picks per glyph the first of these that has the glyph:
+
+1. `COLR`, version 1 before version 0
+2. `SVG `, once records can be made from it
+3. `sbix`
+4. `CBDT`
+5. The outline, in the text's color
+
+Curves come before pixels because they stay sharp. This order is Glyph's own; OpenType prescribes none. A `COLR` glyph
+that is refused is an error and does not fall to the next table, since that would hide what is missing.
+
+## What a hostile font meets
+
+| Limit                                                   | Who refuses | At                                      |
+| ------------------------------------------------------- | ----------- | --------------------------------------- |
+| Commands of one glyph, after `PaintColrLayers` unrolls  | Both        | 4096                                    |
+| Stops of one paint                                      | Both        | 256                                     |
+| Clips and groups inside one another                     | Both        | 8                                       |
+| Depth of the paint tree                                 | Producer    | 64                                      |
+| A `PaintColrGlyph` or `PaintColrLayers` inside itself   | Producer    | The first repeat on the way to the root |
+| Curves of one outline that cross one band               | Renderer    | 4095                                    |
+| Curves, headers or paints drawn at once by one instance | Renderer    | 8192 lines of 1024 texels               |
+| Width or height of an image, read before it is decoded  | Renderer    | 1024 pixels                             |
+| Numbers that are not finite, or beyond 2^24 units       | Producer    | Any                                     |
+
+A tree without a cycle can still unroll to more commands than any memory holds, by naming one list twice at every
+level. A producer therefore counts while it unrolls and stops at the limit, not after. Each refusal names the glyph.
+
+## SVG in OpenType is open
+
+It is not excluded. `parseSvg` reads path data, basic shapes, transforms, fill rules, strokes and solid colors, and
+could write these records when a font is baked. Missing for that:
+
+- gradients, which it now replaces by their first stop and reports, `clipPath`, and `use` with `defs`;
+- groups with an opacity, which become a `group` trimmed by a solid of that alpha under destination in;
+- strokes, which a record does not hold: they would have to become outlines first;
+- `context-fill`, and palette colors named as `var(--color0, …)`;
+- gzip-compressed documents, and one document that holds many glyphs under `id="glyph12"`;
+- a flipped y axis, which one transform handles.
+
+`mask`, `filter`, `pattern`, text and animation have no record and would be refused by name.
 
 ## How it is drawn
 
-One glyph is one instance. The fragment shader runs the glyph's commands and composites them in registers, in
-sRGB-encoded and premultiplied color as browsers do, and hands the scene one color and one alpha. From this follows:
+One glyph is one instance. A fragment shader runs the glyph's commands and composites them in registers, in
+sRGB-encoded and premultiplied color as browsers do, once into a tile of a texture. Text samples the tile; only a glyph
+shown larger than its tile runs its commands on every pixel. [What it costs](color-glyph-cost.md) decided that, and a
+producer cannot tell the difference. The result is one color and one alpha either way, from which follows:
 
 - the text's opacity applies to the finished glyph once, never to a layer;
 - no composite mode needs an offscreen pass;
@@ -173,6 +235,7 @@ Axis coordinates are the normalized `F2Dot14` values, after `avar`.
 
 - **Another palette or text color:** the text color is an input of the shader and changes no record. A palette is
   another instance: its commands are read again and its curves are found in the cache.
+- **Text color:** a tile that a stop paints in the text's color is kept per color.
 - **Axes that move:** each step is another instance. Its records and curves are read again, for the glyphs drawn. The
   previous step's are unused and their space is reclaimed.
 - **One layer changed:** records are immutable. The producer returns another record under another instance, and never
@@ -183,4 +246,4 @@ Axis coordinates are the normalized `F2Dot14` values, after `avar`.
 A producer refuses a paint it cannot express with an error that names the glyph and the paint format, and never leaves a
 layer out. A renderer refuses, by name, an unknown kind or command, unbalanced or too deeply nested groups (more than
 eight clips and groups inside one another), and a glyph with more curves than its atlas
-holds. SVG-in-OpenType glyphs are not covered.
+holds.

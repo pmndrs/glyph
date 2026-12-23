@@ -29,3 +29,34 @@ taken to be ten times slower, which is an assumption and not a measurement.
   of plain layers keeps.
 - **The shader is split** if it takes more than 300 ms to compile on either backend: once for plain layers, and again
   with groups for fonts that have them.
+
+## Results
+
+`benchmark:color-cost` on an Apple M4 with Chromium 149. Milliseconds per pass, each the median of nine differences
+between many passes and few, until the GPU had finished. "Cached" is the same quads showing a 256 px texture with
+mipmaps. Other work was running on the machine's CPU.
+
+| 500 glyphs      | WebGPU direct | WebGPU cached | WebGL2 direct | WebGL2 cached |
+| --------------- | ------------- | ------------- | ------------- | ------------- |
+| 8 layers, 16 px | 0.38          | 0.07          | 0.51          | 0.02          |
+| 8, 64 px        | 2.02          | 0.09          | 2.79          | 0.07          |
+| 8, 256 px       | 21.0          | 0.45          | 23.5          | 0.68          |
+| 30, 16 px       | 1.16          | 0.07          | 1.13          | 0.02          |
+| 30, 64 px       | 4.86          | 0.08          | 5.65          | 0.07          |
+| 30, 256 px      | 42.6          | 0.45          | 49.5          | 0.68          |
+| nested, 16 px   | 1.69          | 0.07          | 2.18          | 0.02          |
+| nested, 64 px   | 8.78          | 0.08          | 11.1          | 0.07          |
+| nested, 256 px  | 92.9          | 0.45          | 115.8         | 0.68          |
+
+One glyph alone costs at most 0.27 ms on WebGPU and 0.42 ms on WebGL2, at 256 px with nested groups. A first draw,
+shader compilation included, took 263 to 321 ms on WebGPU and 295 to 311 ms on WebGL2.
+
+**The plan changed.** Direct drawing broke both limits, 1.6 ms at 64 px and 0.5 ms at 16 px, even for plain layers. So a
+glyph is drawn into a tile once, and text samples the tile. Compilation passed 300 ms, so the shader comes in two: with
+groups and without. The second then took 216 ms on WebGPU and 222 ms on WebGL2, once each.
+
+The first version kept its layer stack in arrays. On WebGL2 that made 500 glyphs of 8 layers at 64 px take 71 ms
+instead of 3, though those glyphs use no stack: indexing an array by a variable is what costs. Separate variables chosen
+by branches draw the same picture.
+
+No phone was measured.

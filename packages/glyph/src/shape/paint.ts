@@ -106,7 +106,10 @@ function stopTexel(stops: ArrayLike<number>, stop: number, offset: number): [num
   return [offset, stops[base + 1] === 0 ? pair : -1, channel(4), channel(5)];
 }
 
-function gradientTexels({ kind, transform }: PaintDescription, geometry: ArrayLike<number>): number[] | undefined {
+function gradientTexels(
+  { kind, extend, transform }: PaintDescription,
+  geometry: ArrayLike<number>,
+): number[] | undefined {
   const toGeometry = invertAffine(transform);
   if (toGeometry === undefined) return undefined;
   const [x0, y0, third, fourth, fifth, sixth] = Array.from(geometry) as [
@@ -131,9 +134,10 @@ function gradientTexels({ kind, transform }: PaintDescription, geometry: ArrayLi
     return [a, b, c, d, e, f, 0, 0, 0, 0, 0, 0];
   }
   if (kind === PAINT_SWEEP) {
-    if (third === fourth) return undefined;
+    // Without a turn there is an edge at that angle, and nothing to repeat.
+    if (third === fourth && extend !== EXTEND_PAD) return undefined;
     const [a, b, c, d, e, f] = multiplyAffine([1, 0, 0, 1, -x0, -y0], toGeometry);
-    return [a, b, c, d, e, f, third, 1 / (fourth - third), 0, 0, 0, 0];
+    return [a, b, c, d, e, f, third, third === fourth ? 1e20 : 1 / (fourth - third), 0, 0, 0, 0];
   }
   const [r0, x1, y1, r1] = [third, fourth, fifth, sixth];
   const scale = Math.max(Math.hypot(x1 - x0, y1 - y0), r0, r1);

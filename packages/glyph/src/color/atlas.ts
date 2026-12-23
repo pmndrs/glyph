@@ -18,7 +18,7 @@ import {
   type ColorGlyphSource,
 } from './record.js';
 
-export const COLOR_ATLAS_WIDTH = SHAPE_ATLAS_WIDTH;
+export const COLOR_ATLAS_WIDTH: number = SHAPE_ATLAS_WIDTH;
 /** Texels of one operation: see {@link ColorAtlas}. */
 export const OPERATION_TEXELS = 6;
 /** Clips and groups that may lie inside one another. */
