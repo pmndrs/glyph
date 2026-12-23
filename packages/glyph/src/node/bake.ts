@@ -57,6 +57,8 @@ import { fingerprint128, fingerprintDomain } from '../internal/content-digest.js
 import { compatibilityFingerprint } from '../internal/raster-identity.js';
 import { parseGlb } from '../font-baker/validator.js';
 
+export type { Compression };
+
 export interface NodeBakeOptions<Rasters extends readonly object[] = readonly []> {
   readonly input: string | URL;
   readonly output: string | URL;

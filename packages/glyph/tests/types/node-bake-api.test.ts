@@ -1,5 +1,12 @@
 import { bitmapBaker } from '../../src/bakers/bitmap.js';
-import { bakeFont, bakeProject, type NodeFontBakeReport } from '../../src/node/bake.js';
+import {
+  bakeFont,
+  bakeProject,
+  type Compression,
+  type NodeBakeOptions,
+  type ProjectBakeOptions,
+} from '../../src/node/bake.js';
+import type { NodeFontBakeReport } from '../../src/node/bake.js';
 
 const explicit = bakeFont({
   input: new URL('file:///tmp/Inter.ttf'),
@@ -67,3 +74,9 @@ void bakeProject({ compression: 'deflate' });
 void bakeProject({ compression: 'ktx2' });
 // @ts-expect-error Compression is named, not switched.
 void bakeProject({ compression: false });
+
+const compression: Compression = 'none';
+const direct: NodeBakeOptions['compression'] = compression;
+const discovered: ProjectBakeOptions['compression'] = compression;
+void direct;
+void discovered;
