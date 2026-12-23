@@ -1,7 +1,7 @@
 # HarfRust fork carried by pmndrs/glyph
 
 This directory is the published `harfrust` 0.12.0 crate with four cargo features, one constructor,
-three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, and one fix of upstream's. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
+three inlining attributes, three keyed plan-compile sorts, a per-property split of the generated Unicode table, one additive module (`SimpleTextPlan`) and one additive glyph flag (`UNSAFE_TO_CONCAT_BEYOND_PAIRS`) added, and two fixes of upstream's. It is wired into `packages/glyph/rust/shaper` and `packages/glyph/rust/font-baker`
 with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## Base
@@ -17,7 +17,7 @@ with `[patch.crates-io]`, so both manifests still ask for `harfrust = "0.12.0"`.
 
 ## What the fork changes
 
-With default features the fork shapes exactly like the release, but for the fix below. The features are on by default so
+With default features the fork shapes exactly like the release, but for the fixes below. The features are on by default so
 the same patch can be offered upstream; pmndrs/glyph depends on the crate with
 `default-features = false` and turns all four off in the shipped shaper.
 
@@ -248,6 +248,19 @@ Only `aat` builds reach the comparison with a font it matters for.
 | File                  | Change                                              |
 | --------------------- | --------------------------------------------------- |
 | `src/hb/ot_shaper.rs` | `pub const DEFAULT_SHAPER` is `pub static` instead. |
+
+### Non-contextual `morx` substitution goes by its own glyph
+
+With features on for part of the text, upstream 0.12 decides for every glyph of a non-contextual
+subtable by the cluster of the glyph the subtable before stopped at. HarfBuzz 15.2.0 and HarfRust
+0.16.2 go by the cluster of the glyph itself, and so does the fork. An example is `ê&` in Apple
+Chancery with `smcp` on the first letter. Drop this when the base includes it.
+
+Only `aat` builds have this code.
+
+| File                              | Change                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `src/hb/aat/layout_morx_table.rs` | The `NonContextual` loop reads `info[i].cluster` in place of `cur(0).cluster`. |
 
 ## Checks
 
