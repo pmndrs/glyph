@@ -70,7 +70,7 @@ fn fuzz_program(
             return (expected, same);
         };
         RUN.with_borrow_mut(|run| {
-            program::shape(&compiled, &plan, &program_text(r, gap), run);
+            program::shape(&compiled, &plan, &program_text(r, &ranges(r), gap), run);
             let mut actual = program_shaped(run);
             if is_stale(&expected, &mut actual, r.flags) {
                 *refused.lock().unwrap().entry(STALE.into()).or_default() += 1;

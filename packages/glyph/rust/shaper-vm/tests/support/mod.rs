@@ -4,6 +4,7 @@
 use pmndrs_glyph_shaper_vm as vm;
 use read_fonts::{types::Tag, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::OnceLock;
 use std::{env, fs};
 
@@ -823,8 +824,7 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
         .map(|(tag, value, start, end)| vm::program::Feature {
             tag: u32::from_be_bytes(*tag),
             value: *value,
-            start: *start,
-            end: *end,
+            is_whole: (*start, *end) == WHOLE,
         })
         .collect();
     let direction = [LeftToRight, RightToLeft, TopToBottom, BottomToTop][r.direction as usize];
@@ -842,12 +842,25 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
     )
 }
 
-pub fn program_text(r: &Request, gap: usize) -> vm::program::Text<'_> {
+const WHOLE: (u32, u32) = (0, u32::MAX);
+
+/// Where the features go that are not over the whole text.
+pub fn ranges(r: &Request) -> Vec<Range<u32>> {
+    let ranges = r.features.iter().map(|f| (f.2, f.3));
+    ranges.filter(|r| *r != WHOLE).map(|r| r.0..r.1).collect()
+}
+
+pub fn program_text<'a>(
+    r: &'a Request,
+    ranges: &'a [Range<u32>],
+    gap: usize,
+) -> vm::program::Text<'a> {
     let gap = gap.clamp(r.item.start, r.item.end);
     vm::program::Text {
         units: [&r.text[r.item.start..gap], &r.text[gap..r.item.end]],
         first_cluster: r.item.start as u32,
         around: [&r.text[..r.item.start], &r.text[r.item.end..]],
+        ranges,
         flags: r.flags,
         level: r.level,
     }

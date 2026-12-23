@@ -145,7 +145,7 @@ impl Shaper<'_> {
         let expected = harfrust(self.reference, r);
         assert_eq!(difference(&expected, &out), None, "{r:?}");
         if let Some((program, plan, run)) = &mut self.program {
-            vm::program::shape(program, plan, &program_text(r, gap), run);
+            vm::program::shape(program, plan, &program_text(r, &ranges(r), gap), run);
             assert_eq!(difference(&expected, &program_shaped(run)), None, "{r:?}");
             self.programmed += 1;
         }

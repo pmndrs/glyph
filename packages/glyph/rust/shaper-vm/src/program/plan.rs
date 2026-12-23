@@ -14,19 +14,13 @@ pub enum Direction {
     BottomToTop,
 }
 
-/// A feature over the clusters `start..end`; `0..u32::MAX` is the whole text.
+/// A feature asked for. Plans know nothing of places in the text: `Text::ranges` says where the
+/// features that are not over all of it go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Feature {
     pub tag: u32,
     pub value: u32,
-    pub start: u32,
-    pub end: u32,
-}
-
-impl Feature {
-    fn is_whole(&self) -> bool {
-        (self.start, self.end) == (0, u32::MAX)
-    }
+    pub is_whole: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -63,8 +57,8 @@ pub struct Plan {
     /// Bits for the digits before a fraction slash, the slash and the digits after it.
     pub(super) fraction: Option<[u32; 3]>,
     pub(super) unmirrored: u32,
-    /// Mask, value and clusters of features over part of the text.
-    pub(super) ranges: Vec<(u32, u32, u32, u32)>,
+    /// Mask and value of each feature over part of the text, none for what the font does not do.
+    pub(super) ranged: Vec<(u32, u32)>,
     pub(super) style: usize,
     /// Mask of each form a letter takes, none for form zero.
     pub(super) forms: Vec<u32>,
@@ -182,7 +176,7 @@ impl Plan {
                 default: if on { most } else { 0 },
             });
             for feature in features.iter().filter(|f| f.tag == *tag) {
-                let whole = feature.is_whole();
+                let whole = feature.is_whole;
                 let Some(wanted) = &mut wanted else {
                     let default = if whole { feature.value } else { 0 };
                     wanted = Some(Wanted {
@@ -274,15 +268,15 @@ impl Plan {
             }
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
-        let ranges = features.iter().filter(|f| !f.is_whole()).filter_map(|f| {
+        let ranged = features.iter().filter(|f| !f.is_whole).map(|f| {
             let (mask, shift) = named(&f.tag.to_be_bytes());
-            (mask != 0).then(|| (mask, f.value << shift & mask, f.start, f.end))
+            (mask, f.value << shift & mask)
         });
-        let ranges: Vec<_> = ranges.collect();
+        let ranged: Vec<_> = ranged.collect();
         Some(Self {
             direction,
             is_plain: direction == Direction::LeftToRight
-                && ranges.is_empty()
+                && ranged.iter().all(|r| r.0 == 0)
                 && style.way != BACKWARD,
             rounds: rounds.all,
             mask,
@@ -292,7 +286,7 @@ impl Plan {
                 frac | dnom,
             ]),
             unmirrored: first(b"rtlm"),
-            ranges,
+            ranged,
             style: setup.style,
             forms: [0]
                 .into_iter()

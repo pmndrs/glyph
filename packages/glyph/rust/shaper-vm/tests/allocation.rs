@@ -94,7 +94,7 @@ fn warm_shaping_does_not_allocate() {
         };
         let mut run = vm::program::Run::default();
         let mut shape = |gap| {
-            vm::program::shape(&program, &plan, &program_text(&request, gap), &mut run);
+            vm::program::shape(&program, &plan, &program_text(&request, &[], gap), &mut run);
             run.glyphs().len()
         };
         let first = shape(0);

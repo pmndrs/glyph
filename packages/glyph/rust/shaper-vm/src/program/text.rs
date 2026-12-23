@@ -148,11 +148,12 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
     }
     // A range can leave a glyph no feature at all. Rules then see it only once it carries a flag,
     // so flags have to be set one rule at a time.
-    run.at_once &= plan.ranges.is_empty();
-    run.mixed |= !plan.ranges.is_empty();
-    for (mask, value, start, end) in &plan.ranges {
+    let ranged = plan.ranged.iter().zip(text.ranges).filter(|r| r.0 .0 != 0);
+    for ((mask, value), range) in ranged {
+        run.at_once = false;
+        run.mixed = true;
         for glyph in &mut run.glyphs {
-            if (*start..*end).contains(&glyph.cluster) {
+            if range.contains(&glyph.cluster) {
                 glyph.mask = glyph.mask & !mask | value;
             }
         }

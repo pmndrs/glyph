@@ -137,6 +137,7 @@ mod shaper {
                 units: [&text[start..end], &[]],
                 first_cluster: start as u32,
                 around: [&text[..start], &text[end..]],
+                ranges: &[],
                 flags: FLAGS,
                 level: 1,
             };

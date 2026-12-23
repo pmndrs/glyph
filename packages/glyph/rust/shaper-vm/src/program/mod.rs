@@ -10,6 +10,8 @@
 //! no such data yet, and a plan for them is `None`. The compiler refuses what an operation cannot
 //! express.
 
+use core::ops::Range;
+
 mod load;
 mod machine;
 mod marks;
@@ -34,6 +36,9 @@ pub struct Text<'a> {
     /// The text before and after the run, or at least five characters of it: letters can join
     /// what is there.
     pub around: [&'a [u16]; 2],
+    /// Clusters of the plan's features that are not over the whole text, in the order the plan was
+    /// given them.
+    pub ranges: &'a [Range<u32>],
     /// `BufferFlags` bits.
     pub flags: u32,
     /// `BufferClusterLevel` as a number.
@@ -51,7 +56,10 @@ pub struct Lanes<'a> {
 }
 
 /// Shapes a text into the run. A warm run does not allocate.
+///
+/// Panics when the text does not have a range for each feature the plan wants one for.
 pub fn shape(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
+    assert!(text.ranges.len() == plan.ranged.len());
     run.start(text);
     if !(plan.is_plain && text::load_plain(program, plan, text, run)) {
         text::load(program, plan, text, run);
