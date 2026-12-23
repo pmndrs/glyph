@@ -3502,6 +3502,10 @@ ones that load them, and each loads one shader language, which `esm-only.test.mj
   sphere, and all share their geometry's: transparent draws are sorted by that one, which must not reorder a group.
   A stroke in pixels has no bound in scene units, so a draw that holds one is not culled.
 
+A ray is tested against the outline (`inkContains`). Three, React Three Fiber and TresJS sort hits by distance alone, the
+last two over casts at one object each, so a group's shapes in one plane report a distance shorter by 1e-10 of it for
+every shape painted before them, and the top one comes first. Shapes outside a group have no such order.
+
 `dispose()` on `Shape`, `ShapeGroup` and `Svg` releases their draws and leaves the object in the scene, as
 `Text.dispose()` does.
 
