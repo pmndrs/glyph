@@ -314,15 +314,14 @@ struct Acting<'a> {
     places: [usize; PLACES],
 }
 
-/// Runs a transducer over a run whose glyphs are in the order it reads them. Returns the place it
-/// stopped at, or zero when it wrote the glyphs anew.
+/// Runs a transducer over a run whose glyphs are in the order it reads them.
 pub(super) fn act(
     program: &Program,
     transducer: &Transducer,
     run: &mut Run,
     moves: Moves,
     mut gate: Option<Gate<'_>>,
-) -> usize {
+) {
     let automaton = &transducer.automaton;
     let placing = run.placing;
     // Without a gap a range has no halves.
@@ -377,15 +376,12 @@ pub(super) fn act(
             run.spend(1);
         }
     }
-    let stopped = core::mem::take(&mut run.read);
     run.placing = placing;
     if transducer.is_writer {
-        run.read = stopped;
         run.finish_pass();
-        return 0;
+    } else {
+        (run.write, run.read) = (0, 0);
     }
-    run.write = 0;
-    stopped
 }
 
 impl Acting<'_> {

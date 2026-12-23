@@ -9,7 +9,7 @@ mod passes;
 mod scripts;
 mod steps;
 
-use super::{refuse, Result};
+use super::{aat, refuse, Result};
 use crate::format::*;
 use crate::program::wire::*;
 use ir::*;
@@ -480,7 +480,11 @@ fn lower_with(font: &FontRef, words: &[u16], passes: &Passes) -> Result<Vec<u8>>
     for wanted in &triggers {
         out.num(wanted.len() as u32);
         for trigger in wanted {
-            let start = listed(&trigger.start);
+            let mut start = listed(&trigger.start);
+            // A deleted glyph's class is the one after all others.
+            if trigger.start.0.iter().any(|set| set.has(aat::DELETED)) {
+                start.push((members.len() * low.kinds) as u32);
+            }
             out.num(start.len() as u32);
             out.ascending(start);
             // Zero stands for any glyph; a trigger without a next glyph never comes here.

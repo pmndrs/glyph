@@ -277,6 +277,17 @@ impl<'a> Machine<'a> {
                 seen |= self.run.lane[number];
             }
         }
+        if round.positions && self.run.has_gone {
+            // Deleted glyphs can start operations too, but not as the glyphs they were.
+            seen = 0;
+            let gone = self.triggers[self.triggers.len() - 1].0;
+            for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane) {
+                if glyph.id & 0xFFFF == GONE {
+                    *bits = gone;
+                }
+                seen |= *bits;
+            }
+        }
         for step in &round.steps {
             if seen & step.bits != 0 {
                 let changed = self.step(step, round.positions);

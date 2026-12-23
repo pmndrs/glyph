@@ -210,8 +210,6 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
     run.seen.start(program, &run.glyphs);
     let switched = core::mem::take(&mut run.switched);
     let mut is_turned = false;
-    // Where the last pass that left glyphs in their places stopped.
-    let mut stopped = 0;
     for pass in &program.rewriting {
         let mut gate = Gate {
             switched: &switched,
@@ -240,11 +238,12 @@ pub(super) fn rewrite(program: &Program, run: &mut Run, horizontal: bool) {
             };
             let transducer = &program.transducers[op.starts];
             let gate = (!is_even).then_some(gate);
-            stopped = automaton::act(program, transducer, run, moves, gate);
-        } else if is_even || gate.is_open(run.glyphs.get(stopped)) {
-            // Over some of the text it goes by the glyph the pass before stopped at, whichever
-            // glyph it is at itself.
+            automaton::act(program, transducer, run, moves, gate);
+        } else {
             for at in 0..run.glyphs.len() {
+                if !is_even && !gate.is_open(run.glyphs.get(at)) {
+                    continue;
+                }
                 let glyph = run.glyphs[at].id & 0xFFFF;
                 if let Some(new) = automaton::find(&program.code[op.at..], glyph) {
                     run.put(program, at, new);
