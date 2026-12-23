@@ -369,3 +369,11 @@ should time such a loop too and compare only samples of one speed.
 - 2026-12-23, **Kimun 0.46.1** on the files of `packages/glyph/src` that changed since the branch point, before and after:
   74.3 (C+) and 76.0 (C+); cognitive complexity 56.6 and 60.4, Halstead effort 57.6 and 59.2, file size 72.9 and 74.4. The
   worst are `three/text.ts` (36.7), `create-engine.ts` (46.0) and `draw-realizer.ts` (53.6), which steps 5 to 7 change.
+- 2026-12-23, **full checks** of this branch and of `fix/renderer-faults`: the node suites (1,353 and 1,397 tests), the
+  picture and parity checks and the live checks pass. Bombadil finds all 15 planted faults. Its long mode passes for Three
+  in three runs, and stops in the others:
+  - A text vanished on every renderer, one edit after a crash. `fix/placement-growth-draws` repairs it: with the wasm of
+    that branch the same 557 frames draw right on all three.
+  - TypeGPU and PixiJS 3D on WebGPU stopped at a caret beside a mark without a letter, which newer versions of the suite
+    list as the engine fault `joined-caret`.
+  - The MSDF run did not start: its font artifact is larger than the limit of 64 MiB.
