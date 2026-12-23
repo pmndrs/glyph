@@ -195,7 +195,7 @@ pub(crate) struct ShapeRunRef<'a> {
     pub language: Option<&'a [u8]>,
     pub features: &'a [FeatureRecord],
     pub direction: u8,
-    /// Where the text's graphemes start. Clusters come out as graphemes.
+    /// Where the text's graphemes start: the clusters the shaper is given.
     pub graphemes: &'a [u32],
     pub flags: u32,
 }
@@ -406,7 +406,7 @@ impl ShaperRegistry {
         }
         let index = self.font_index(font_handle).ok_or(STATUS_FONT_MISSING)?;
         let font = &mut self.fonts[index];
-        let (mut shaped, simple) = shape_segment(
+        let (shaped, simple) = shape_segment(
             font,
             text,
             run,
@@ -448,7 +448,6 @@ impl ShaperRegistry {
         }
         #[cfg(not(any(test, feature = "oracle")))]
         let _ = simple;
-        shaped.join_graphemes(run.graphemes);
         let result = consume(&shaped);
         self.shape_buffer = Some(shaped.clear());
         result
@@ -654,7 +653,13 @@ fn shape_segment_inner(
     }
 
     buffer.clear();
-    add_utf16_range(buffer, text, range.item_start, range.item_end)?;
+    add_utf16_range(
+        buffer,
+        text,
+        run.graphemes,
+        range.item_start,
+        range.item_end,
+    )?;
     if range.context_start < range.item_start {
         decode_context_range_into(
             text,
@@ -808,19 +813,20 @@ impl FlatExtents<'_> {
 fn add_utf16_range(
     buffer: &mut UnicodeBuffer,
     text: &[u16],
+    graphemes: &[u32],
     start: u32,
     end: u32,
 ) -> Result<(), u32> {
+    let mut next = graphemes.partition_point(|at| *at < start);
     let start = usize::try_from(start).map_err(|_| STATUS_INVALID_REQUEST)?;
     let end = usize::try_from(end).map_err(|_| STATUS_INVALID_REQUEST)?;
     let units = text.get(start..end).ok_or(STATUS_INVALID_REQUEST)?;
     let mut local = 0;
     while local < units.len() {
         let (character, consumed) = decode_scalar(units, local);
-        buffer.add(
-            character,
-            u32::try_from(start + local).map_err(|_| STATUS_INVALID_REQUEST)?,
-        );
+        let at = u32::try_from(start + local).map_err(|_| STATUS_INVALID_REQUEST)?;
+        next += usize::from(graphemes.get(next) == Some(&at));
+        buffer.add(character, graphemes[next - 1]);
         local += consumed;
     }
     Ok(())

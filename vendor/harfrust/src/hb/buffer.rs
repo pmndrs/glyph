@@ -2143,24 +2143,6 @@ impl GlyphBuffer {
             .then_some(self.0.scratch_flags & HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED != 0)
     }
 
-    /// pmndrs/glyph fork addition (see GLYPH-FORK.md). Turns clusters into the graphemes that start
-    /// at `starts`. A grapheme has the flags of the glyphs at its start: no line ends inside it and
-    /// no text is joined there. One that starts inside a cluster has every flag.
-    pub fn join_graphemes(&mut self, starts: &[u32]) {
-        let start = |at: u32| starts[starts.partition_point(|start| *start <= at) - 1];
-        let same = |a: &GlyphInfo, b: &GlyphInfo| start(a.cluster) == start(b.cluster);
-        for glyphs in self.0.info[..self.0.len].chunk_by_mut(same) {
-            let own = start(glyphs[0].cluster);
-            let leading = glyphs.iter().filter(|info| info.cluster == own);
-            let flags = leading.map(|info| info.mask).reduce(|a, b| a | b);
-            let flags = flags.unwrap_or(u32::MAX) & GlyphFlags::DEFINED_BITS;
-            for info in glyphs {
-                info.cluster = own;
-                info.mask = info.mask & !GlyphFlags::DEFINED_BITS | flags;
-            }
-        }
-    }
-
     /// Returns the length of the data of the buffer.
     ///
     /// When called before shaping this is the number of unicode codepoints
