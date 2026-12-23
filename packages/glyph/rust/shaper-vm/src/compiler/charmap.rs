@@ -1,20 +1,57 @@
-//! Character maps: every mapping HarfRust's `charmap.rs` would return, enumerated.
+//! Character maps: every mapping HarfBuzz would return, enumerated.
 
+use super::arabic_symbols::{Run, SIMPLIFIED, TRADITIONAL};
 use super::macroman::UNICODE_TO_MACROMAN;
 use super::out::{push_d, Out};
 use super::{refuse, Result};
 use crate::format::*;
-use read_fonts::tables::cmap::{Cmap, CmapSubtable, MapVariant, PlatformId};
+use read_fonts::tables::cmap::{Cmap, Cmap4, CmapSubtable, MapVariant, PlatformId};
+use read_fonts::{FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Which other character has the glyph, where a character has none itself.
+#[derive(Clone, Copy)]
+enum Fallback {
+    None,
+    /// The bytes are private characters from U+F000.
+    Symbol,
+    Arabic(&'static [Run]),
+}
+
+impl Fallback {
+    /// Fonts of symbols say in the high byte of an old field which characters they really hold.
+    fn of_symbols(font: &FontRef) -> Self {
+        let old = font.os2().ok().filter(|os2| os2.version() == 0);
+        // The parsed field leaves out the bits it has no name for.
+        let page = old.and_then(|os2| os2.offset_data().read_at::<u8>(62).ok());
+        match page.unwrap_or(0) {
+            0 => Self::Symbol,
+            0xB2 => Self::Arabic(SIMPLIFIED),
+            0xB3 => Self::Arabic(TRADITIONAL),
+            _ => Self::None,
+        }
+    }
+
+    fn of(self, c: u32) -> Option<u32> {
+        match self {
+            Self::None => None,
+            Self::Symbol => (c <= 0xFF).then_some(0xF000 + c),
+            Self::Arabic(runs) => runs.iter().find_map(|run| {
+                let at = c.checked_sub(run.first.into())?;
+                (at < run.count.into()).then_some(u32::from(run.private) + at * u32::from(run.step))
+            }),
+        }
+    }
+}
 
 struct Charmap<'a> {
     subtable: CmapSubtable<'a>,
     is_mac_roman: bool,
-    is_symbol: bool,
+    fallback: Fallback,
 }
 
 impl<'a> Charmap<'a> {
-    fn new(cmap: &Cmap<'a>) -> Option<Self> {
+    fn new(font: &FontRef, cmap: &Cmap<'a>) -> Option<Self> {
         use PlatformId::{Macintosh, Unicode, Windows};
         [
             (Windows, 0),
@@ -49,39 +86,75 @@ impl<'a> Charmap<'a> {
                 .map(|subtable| Self {
                     subtable,
                     is_mac_roman: platform == Macintosh,
-                    is_symbol: platform == Windows && encoding == 0,
+                    fallback: match (platform, encoding) {
+                        (Windows, 0) => Fallback::of_symbols(font),
+                        _ => Fallback::None,
+                    },
                 })
         })
     }
 
-    fn map(&self, mut c: u32) -> Option<u32> {
+    fn map(&self, c: u32) -> Option<u32> {
         if self.is_mac_roman && c > 0x7F {
-            let index = UNICODE_TO_MACROMAN.iter().position(|m| *m == c as u16);
-            c = index.map_or(0, |i| 0x80 + i as u32);
+            let index = UNICODE_TO_MACROMAN
+                .iter()
+                .position(|m| u32::from(*m) == c)?;
+            return self.glyph(0x80 + index as u32);
         }
+        self.glyph(c).or_else(|| self.glyph(self.fallback.of(c)?))
+    }
+
+    /// A character that is mapped to glyph 0 has no glyph.
+    fn glyph(&self, c: u32) -> Option<u32> {
         let glyph = match &self.subtable {
-            CmapSubtable::Format0(t) => t.map_codepoint(c),
-            CmapSubtable::Format4(t) => t.map_codepoint(c),
-            CmapSubtable::Format6(t) => t.map_codepoint(c),
+            CmapSubtable::Format0(t) => t.map_codepoint(c)?.to_u32(),
+            CmapSubtable::Format4(t) => segment_glyph(t, c)?,
+            CmapSubtable::Format6(t) => t.map_codepoint(c)?.to_u32(),
             CmapSubtable::Format10(t) => c
                 .checked_sub(t.start_char_code())
                 .filter(|i| *i < t.num_chars())
-                .and_then(|i| t.glyph_id_array().get(i as usize))
-                .map(|g| g.get().into()),
-            CmapSubtable::Format12(t) => t.map_codepoint(c),
-            CmapSubtable::Format13(t) => t.map_codepoint(c),
-            _ => None,
+                .and_then(|i| t.glyph_id_array().get(i as usize))?
+                .get()
+                .into(),
+            CmapSubtable::Format12(t) => t.map_codepoint(c)?.to_u32(),
+            CmapSubtable::Format13(t) => t.map_codepoint(c)?.to_u32(),
+            _ => return None,
         };
-        match glyph {
-            None if self.is_symbol && c <= 0xFF => self.map(0xF000 + c),
-            glyph => glyph.map(|g| g.to_u32()),
-        }
+        (glyph != 0).then_some(glyph)
     }
 }
 
+/// Some fonts have segments that overlap, and which one is found depends on how they are searched.
+fn segment_glyph(table: &Cmap4, c: u32) -> Option<u32> {
+    let c = u16::try_from(c).ok()?;
+    let count = usize::from(table.seg_count_x2() / 2);
+    let (mut from, mut to) = (0, count);
+    while from < to {
+        // The middle of the segments left, and the earlier of two.
+        let at = from + (to - from - 1) / 2;
+        let start = table.start_code().get(at)?.get();
+        if c > table.end_code().get(at)?.get() {
+            from = at + 1;
+        } else if c < start {
+            to = at;
+        } else {
+            let delta = table.id_delta().get(at)?.get() as u16;
+            let offset = usize::from(table.id_range_offsets().get(at)?.get());
+            if offset == 0 {
+                return Some(c.wrapping_add(delta).into());
+            }
+            let index = (offset / 2 + usize::from(c - start) + at).checked_sub(count)?;
+            let glyph = table.glyph_id_array().get(index)?.get();
+            return (glyph != 0).then_some(glyph.wrapping_add(delta).into());
+        }
+    }
+    None
+}
+
 /// Writes the character map section and the variation sequence section.
-pub(super) fn write(out: &mut Out, cmap: Option<Cmap>) -> Result<(u32, u32)> {
-    let charmap = cmap.as_ref().and_then(Charmap::new);
+pub(super) fn write(out: &mut Out, font: &FontRef) -> Result<(u32, u32)> {
+    let cmap = font.cmap().ok();
+    let charmap = cmap.as_ref().and_then(|cmap| Charmap::new(font, cmap));
     let mut chars = BTreeMap::new();
     if let Some(charmap) = &charmap {
         for c in 0..=0x10FFFF {
