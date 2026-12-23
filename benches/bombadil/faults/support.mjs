@@ -7,9 +7,13 @@ import { ThreeConfig } from '@pmndrs/glyph/three';
 import * as THREE from 'three/webgpu';
 
 export async function face(file, format) {
-  const bytes = await readFile(new URL(`../../fixtures/rendering/${file}`, import.meta.url));
+  // A branch may keep a font gzipped or not.
+  const read = (name) => readFile(new URL(`../../fixtures/rendering/${name}`, import.meta.url));
+  const bytes = await read(file).catch(() => read(file.endsWith('.gz') ? file.slice(0, -3) : `${file}.gz`));
   await glyph.init();
-  const loaded = glyph.fontFace(new Blob([file.endsWith('.gz') ? gunzipSync(bytes) : bytes]), { format });
+  const loaded = glyph.fontFace(new Blob([bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes]), {
+    format,
+  });
   await loaded.load();
   return loaded;
 }

@@ -1,29 +1,46 @@
 // The repository's baked fonts, as one fallback stack per raster format and first font.
 import { bitmap, createFontStack, glyph, msdf, slug, type Font, type FontFace, type FontStack } from '@pmndrs/glyph';
 
-import amiriMsdf from '../../bombadil/fixtures/amiri-letters-mtsdf.font.glb.gz?url';
-import amiriBitmap from '../../fixtures/rendering/amiri-bitmap-16-32.font.glb?url';
-import amiriSlug from '../../fixtures/rendering/amiri-slug.font.glb.gz?url';
-import iconsBitmap from '../../fixtures/rendering/font-awesome-free-6.7.2-bitmap-16-32.font.glb?url';
-import iconsSlug from '../../fixtures/rendering/font-awesome-free-6.7.2-slug.font.glb.gz?url';
-import interBitmap from '../../fixtures/rendering/inter-bitmap-16-32.font.glb?url';
-import interMsdf from '../../fixtures/rendering/inter-mtsdf.font.glb.gz?url';
-import interSlug from '../../fixtures/rendering/inter-slug.font.glb.gz?url';
-import cjkBitmap from '../../fixtures/rendering/noto-sans-cjk-showcase-bitmap-16-32.font.glb?url';
-import cjkMsdf from '../../fixtures/rendering/noto-sans-cjk-showcase-mtsdf.font.glb.gz?url';
-import cjkSlug from '../../fixtures/rendering/noto-sans-cjk-showcase-slug.font.glb.gz?url';
-import indicBitmap from '../../fixtures/rendering/noto-sans-devanagari-bitmap-16-32.font.glb?url';
-import indicMsdf from '../../fixtures/rendering/noto-sans-devanagari-mtsdf.font.glb.gz?url';
-import indicSlug from '../../fixtures/rendering/noto-sans-devanagari-slug.font.glb.gz?url';
 import type { FontOrder, Format } from './contract';
 
 type Slot = FontOrder | 'icons';
+const FILES = import.meta.glob<string>(
+  [
+    '../../fixtures/rendering/{inter,amiri,noto-sans-devanagari,noto-sans-cjk-showcase,font-awesome-free-6.7.2}-{slug,bitmap-16-32}.font.glb*',
+    '../../fixtures/rendering/{inter,noto-sans-devanagari,noto-sans-cjk-showcase}-mtsdf.font.glb*',
+    '../../bombadil/fixtures/*.font.glb*',
+  ],
+  { query: '?url', import: 'default', eager: true },
+);
+/** The address of a baked font, which a branch may keep gzipped or not. */
+function addressOf(name: string): string {
+  const [path] = Object.keys(FILES).filter((file) => file.replace(/\.gz$/u, '').endsWith(`/${name}.font.glb`));
+  if (path === undefined) throw new Error(`no baked font ${name}`);
+  return FILES[path]!;
+}
+
+const FACES = {
+  latin: 'inter',
+  arabic: 'amiri',
+  indic: 'noto-sans-devanagari',
+  cjk: 'noto-sans-cjk-showcase',
+  icons: 'font-awesome-free-6.7.2',
+} as const;
+const fontsOf = (bake: string, but: Partial<Record<Slot, string | undefined>> = {}): Partial<Record<Slot, string>> =>
+  Object.fromEntries(
+    Object.entries({
+      ...Object.fromEntries(Object.entries(FACES).map(([slot, face]) => [slot, `${face}-${bake}`])),
+      ...but,
+    })
+      .filter(([, name]) => name !== undefined)
+      .map(([slot, name]) => [slot, addressOf(name!)]),
+  );
 // The MSDF bake of the icon font is left out for its size; its code points are missing glyphs in MSDF texts. The Arabic
 // one holds only the letters the suite types, since the bake of the whole font is more than `glyph.fontFace()` loads.
 const URLS: Readonly<Record<Format, Partial<Record<Slot, string>>>> = {
-  slug: { latin: interSlug, arabic: amiriSlug, indic: indicSlug, cjk: cjkSlug, icons: iconsSlug },
-  bitmap: { latin: interBitmap, arabic: amiriBitmap, indic: indicBitmap, cjk: cjkBitmap, icons: iconsBitmap },
-  msdf: { latin: interMsdf, arabic: amiriMsdf, indic: indicMsdf, cjk: cjkMsdf },
+  slug: fontsOf('slug'),
+  bitmap: fontsOf('bitmap-16-32'),
+  msdf: fontsOf('mtsdf', { arabic: 'amiri-letters-mtsdf', icons: undefined }),
 };
 type AnyFace = FontFace<typeof slug>;
 const FORMATS = { slug, bitmap: bitmap({ strikes: [16, 32] }), msdf } as const;

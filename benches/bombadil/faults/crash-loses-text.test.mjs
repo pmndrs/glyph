@@ -1,6 +1,6 @@
-// Found by the Bombadil suite. After the engine crashes, the next frame must draw every text again. On Three that holds
-// only while the fonts and formats of the root are still the ones it drew first. Otherwise the frame throws, a text is
-// lost, or a text keeps the style it had before the crash.
+// Found by the Bombadil suite on Three, TypeGPU and PixiJS 3D. After the engine crashes, the next frame must draw every
+// text again. That holds only while the fonts and formats of the root are still the ones it drew first. Otherwise the
+// frame throws, a text is lost, or a text keeps the style it had before the crash.
 import { trapCallsWhen } from '../../../packages/glyph/tests/support/wasm-crossings.mjs';
 
 import assert from 'node:assert/strict';
