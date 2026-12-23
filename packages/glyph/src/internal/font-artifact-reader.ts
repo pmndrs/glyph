@@ -41,7 +41,7 @@ export function readRuntimeFontArtifact(bytes: Uint8Array): RuntimeFontArtifact 
   const extension = record(extensions[FONT_EXTENSION], FONT_EXTENSION) as PmndrsFontExtension;
   if (
     (extension.version !== 0 && extension.version !== 1) ||
-    extension.shaping?.format !== 'opentype-sfnt-harfrust-v0' ||
+    extension.shaping?.format !== 'glyph-program' ||
     extension.metrics?.glyphIdWidth !== 16 ||
     extension.provenance?.bakerVersion !== FONT_BAKER_VERSION ||
     extension.provenance?.harfrustVersion !== '0.12.0' ||

@@ -211,7 +211,6 @@ impl Session {
         u32_fields: u8,
     ) -> Result<Self, String> {
         let mut registry = ShaperRegistry::default();
-        registry.initialize().map_err(status)?;
         let mut engine = TextEngine::default();
         engine.initialize().map_err(debug)?;
         engine

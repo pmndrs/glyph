@@ -327,6 +327,6 @@ impl LayoutSource for ParagraphSource<'_> {
         glyph_id: u16,
         carets: &mut [i32; MAX_LIGATURE_CARETS],
     ) -> Option<usize> {
-        ligature_carets(self.fonts.font_sfnt(font_handle)?, glyph_id, carets)
+        ligature_carets(self.fonts.font_program(font_handle)?, glyph_id, carets)
     }
 }

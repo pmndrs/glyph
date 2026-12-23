@@ -22,6 +22,8 @@ mod wasm;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+use pmndrs_glyph_shaper_vm::program::Program;
+
 // Counts the shapings this thread performs, so tests can pin where a layout reuses glyphs.
 #[cfg(test)]
 extern crate std;
@@ -121,7 +123,7 @@ pub(crate) struct FontMetrics {
 }
 
 /// Packs a decoration metric pair as `(position << 16) | thickness`, both `i16` bit patterns.
-/// The host supplies values from the validated artifact metrics; the shaping SFNT does not
+/// The host supplies values from the validated artifact metrics; the font program does not
 /// retain `post`, so underline values cannot be re-derived in the engine.
 #[cfg(test)]
 pub(crate) fn pack_decoration_metrics(position: i16, value: i16) -> u32 {
@@ -171,14 +173,10 @@ pub(crate) struct ShapeRunRef<'a> {
 }
 
 impl ShaperRegistry {
-    pub fn initialize(&mut self) -> Result<(), u32> {
-        self.core.initialize()
-    }
-
     pub fn register_font(
         &mut self,
         handle: u32,
-        sfnt: &[u8],
+        program: &[u8],
         extents: &[u8],
         availability: &[u8],
         underline_packed: u32,
@@ -187,10 +185,10 @@ impl ShaperRegistry {
         if handle == 0 {
             return STATUS_INVALID_HANDLE;
         }
-        let Some((glyph_count, metrics)) = shaping::read_font(sfnt) else {
+        let Some(shaping) = shaping::Font::new(program) else {
             return STATUS_INVALID_FONT;
         };
-        if !valid_extents(glyph_count, extents, availability) {
+        if !valid_extents(shaping.program().glyph_count(), extents, availability) {
             return STATUS_INVALID_EXTENTS;
         }
         let (underline_position, underline_thickness) = unpack_decoration_metrics(underline_packed);
@@ -200,12 +198,12 @@ impl ShaperRegistry {
             underline_thickness,
             strikeout_position,
             strikeout_size,
-            ..metrics
+            ..shaping.metrics()
         };
         match self.font_handles.binary_search(&handle) {
             Ok(index) => {
                 let existing = &self.fonts[index];
-                return if existing.shaping.bytes() == sfnt
+                return if existing.shaping.bytes() == program
                     && existing.extents == extents
                     && existing.availability == availability
                 {
@@ -215,9 +213,6 @@ impl ShaperRegistry {
                 };
             }
             Err(index) => {
-                let Some(shaping) = shaping::Font::new(sfnt) else {
-                    return STATUS_INVALID_FONT;
-                };
                 self.font_handles.insert(index, handle);
                 self.fonts.insert(
                     index,
@@ -261,9 +256,8 @@ impl ShaperRegistry {
         self.fonts[self.font_index(handle)?].ink().extents(glyph)
     }
 
-    /// The shaping SFNT a font was registered with: the tables the baker kept, `GDEF` among them.
-    pub(crate) fn font_sfnt(&self, handle: u32) -> Option<&[u8]> {
-        Some(self.fonts[self.font_index(handle)?].shaping.bytes())
+    pub(crate) fn font_program(&self, handle: u32) -> Option<&Program> {
+        Some(self.fonts[self.font_index(handle)?].shaping.program())
     }
 
     /// The font's ink boxes as one table, for a caller that reads many glyphs of one font.
@@ -339,18 +333,8 @@ impl ShaperRegistry {
             language: run.language,
             features: run.features,
         };
-        let RegisteredFont {
-            shaping,
-            extents,
-            availability,
-            ..
-        } = &mut self.fonts[index];
-        let ink = FontInkTable {
-            records: extents,
-            availability,
-        };
-        self.core
-            .shape(shaping, ink, plan, window, &mut self.lanes)?;
+        let font = &mut self.fonts[index].shaping;
+        self.core.shape(font, plan, window, &mut self.lanes)?;
         self.lanes.join_graphemes(run.graphemes);
         consume(&self.lanes)
     }
@@ -506,9 +490,6 @@ fn valid_extents(glyph_count: usize, extents: &[u8], availability: &[u8]) -> boo
 pub fn shaper_abi_json() -> alloc::string::String {
     abi_contract::json()
 }
-
-#[cfg(test)]
-mod simple_text_tests;
 
 #[cfg(test)]
 mod tests {

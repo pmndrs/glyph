@@ -1,6 +1,6 @@
 [package]
 name = "pmndrs-glyph-shaper"
-description = "HarfRust Wasm runtime shaper for pmndrs/glyph"
+description = "Wasm text engine for pmndrs/glyph"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.97.1"
@@ -74,7 +74,9 @@ required-features = ["std", "oracle"]
 
 [features]
 default = ["std"]
-std = ["serde_json/std"]
+std = ["serde_json/std", "compiler"]
+# Registers font files by compiling them. Native tools and tests only.
+compiler = ["pmndrs-glyph-shaper-vm/compiler", "pmndrs-glyph-shaper-vm/syllabic", "dep:read-fonts"]
 simd128 = []
 # The layout correctness oracle: lane capture, fixture matrix and the seeded differential
 # driver. Off in every shipped artifact.
@@ -83,8 +85,8 @@ oracle = []
 flat = []
 
 [dependencies]
-harfrust = { version = "0.12.0", default-features = false, features = ["libm"] }
-read-fonts = { version = "0.41.0", default-features = false, features = ["libm"] }
+pmndrs-glyph-shaper-vm = { path = "../shaper-vm", default-features = false }
+read-fonts = { version = "0.41.0", default-features = false, features = ["libm"], optional = true }
 serde_json = { version = "1.0.145", default-features = false, features = ["alloc"] }
 unicode-bidi = { version = "0.3.18", default-features = false }
 unicode-segmentation = { version = "=1.13.3", default-features = false, features = ["no_std"] }

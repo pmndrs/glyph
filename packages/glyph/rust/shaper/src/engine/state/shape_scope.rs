@@ -128,11 +128,11 @@ impl ParagraphState {
                 #[cfg(test)]
                 crate::engine::work_attribution::record(|work| {
                     work.incremental_window_shape_calls += work
-                        .harfrust_calls
-                        .saturating_sub(before_window.harfrust_calls);
+                        .shape_calls
+                        .saturating_sub(before_window.shape_calls);
                     work.incremental_window_shape_utf16_units += work
-                        .harfrust_utf16_units
-                        .saturating_sub(before_window.harfrust_utf16_units);
+                        .shape_utf16_units
+                        .saturating_sub(before_window.shape_utf16_units);
                 });
                 shaped.map_err(shaper_error)?;
                 if self.boundary_shape_scratch.glyph_ids.contains(&0) {

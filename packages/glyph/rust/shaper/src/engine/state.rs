@@ -9017,7 +9017,7 @@ mod tests {
                     .measure_paragraph_with_shaper(shaper, edit, 1)
                     .unwrap();
                 let work = super::super::work_attribution::snapshot();
-                assert_eq!(work.harfrust_calls, 1, "one HarfRust call for {next}");
+                assert_eq!(work.shape_calls, 1, "one shaping call for {next}");
                 engine.commit_measure(measured).unwrap();
             }
             let after_count = inline.borrowed_paragraph_layout(4, 1).unwrap();
@@ -9068,7 +9068,7 @@ mod tests {
         let measured = engine
             .measure_paragraph_with_shaper(&mut shaper, request, 1)
             .unwrap();
-        assert_eq!(super::super::work_attribution::snapshot().harfrust_calls, 0);
+        assert_eq!(super::super::work_attribution::snapshot().shape_calls, 0);
         engine.commit_measure(measured).unwrap();
         assert_inline_owner(&engine, false);
     }

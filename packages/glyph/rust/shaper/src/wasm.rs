@@ -87,14 +87,9 @@ pub extern "C" fn pmndrs_glyph_shaper_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pmndrs_glyph_shaper_initialize() -> u32 {
-    with_state(|state| {
-        if let Err(status) = state.registry.initialize() {
-            return status;
-        }
-        match state.engine.initialize() {
-            Ok(()) => STATUS_OK,
-            Err(error) => engine_status(error),
-        }
+    with_state(|state| match state.engine.initialize() {
+        Ok(()) => STATUS_OK,
+        Err(error) => engine_status(error),
     })
 }
 
