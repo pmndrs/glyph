@@ -99,7 +99,7 @@ impl FlowLayoutArena {
             return Ok(false);
         };
         let Some((edited_cap, line_index, constraint)) =
-            previous.convergence_start(geometry, dirty.start)?
+            previous.convergence_start(geometry, previous_clusters, dirty.start)?
         else {
             return Ok(false);
         };
@@ -155,6 +155,7 @@ impl FlowLayoutArena {
     pub(super) fn convergence_start(
         &self,
         geometry: &FlowGeometryArena,
+        clusters: &ClusterArena,
         dirty_start: u32,
     ) -> Result<Option<(bool, usize, FlowConstraint)>, EngineError> {
         let edited_cap = self.drop_caps.iter().copied().find(|cap| {
@@ -166,7 +167,7 @@ impl FlowLayoutArena {
                         .text_end
                         .max(cap.fragment.line.text_start.saturating_add(1))
         });
-        let edited_line = self.source_restart_line(dirty_start);
+        let edited_line = self.source_restart_line(dirty_start, clusters);
         let Some(line_index) = edited_cap
             .and_then(|cap| {
                 self.lines
@@ -248,7 +249,9 @@ impl FlowLayoutArena {
                 return Ok(false);
             }
             dirty = next_dirty;
-            let Some(next_line) = previous.source_restart_line(dirty.start) else {
+            let Some(next_line) =
+                previous.source_restart_line(dirty.start, convergence.previous_clusters)
+            else {
                 return Ok(false);
             };
             if next_line < retained_line_cursor

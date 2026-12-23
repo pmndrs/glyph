@@ -6,7 +6,9 @@ use crate::{FontMetrics, bidi::BidiAnalysis};
 
 use super::{
     EngineError, FrameFault,
-    cluster_state::{CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena},
+    cluster_state::{
+        CLUSTER_ALLOWED_BREAK, CLUSTER_HARD_BREAK, CLUSTER_SAFE_BEFORE, CLUSTER_SPACE, ClusterArena,
+    },
     flow_geometry::{
         ExclusionDirtyBand, FlowGeometryArena, InlineCut, InlineSlotArena, polygon_projection,
     },
@@ -361,7 +363,15 @@ impl FlowLayoutArena {
             .map(|summary| summary.fragments)
     }
 
-    fn source_restart_line(&self, offset: u32) -> Option<usize> {
+    /// The line above the word at `offset`, whose first cluster was tried there and may now fit.
+    fn source_restart_line(&self, offset: u32, clusters: &ClusterArena) -> Option<usize> {
+        // A word broken over several lines was tried whole, above its first part.
+        let edited = *clusters.index_at.get(offset as usize)? as usize;
+        let word = clusters.flags[..edited]
+            .iter()
+            .rposition(|flags| flags & (CLUSTER_ALLOWED_BREAK | CLUSTER_HARD_BREAK) != 0)
+            .map_or(0, |before| before + 1);
+        let offset = *clusters.starts.get(word)?;
         let containing = self
             .fragments
             .find_source(offset, |fragment, offset| {
@@ -378,7 +388,6 @@ impl FlowLayoutArena {
             return Some(containing);
         };
         if self.lines.get(previous)?.flow_thread_id == flow_thread_id {
-            // A narrower first cluster can move backward across its old line boundary.
             Some(previous)
         } else {
             Some(containing)
