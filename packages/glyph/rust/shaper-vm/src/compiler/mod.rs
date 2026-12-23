@@ -5,6 +5,7 @@
 
 pub mod aat;
 mod arabic_symbols;
+mod base;
 mod blocklist;
 mod charmap;
 mod kern;

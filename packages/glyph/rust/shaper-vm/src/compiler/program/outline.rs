@@ -2,9 +2,9 @@
 //! at every position a font can take.
 
 use super::curves::Curves;
-use read_fonts::tables::glyf::{Anchor, CompositeGlyphFlags, Glyf, Glyph, SimpleGlyph, Transform};
+use crate::compiler::base;
+use read_fonts::tables::glyf::{Anchor, CompositeGlyphFlags, Glyph, SimpleGlyph, Transform};
 use read_fonts::tables::gvar::{GlyphDelta, Gvar};
-use read_fonts::tables::loca::Loca;
 use read_fonts::tables::variations::{TupleVariation, VariationRegion};
 use read_fonts::types::{GlyphId, Point};
 use read_fonts::{FontRef, TableProvider};
@@ -309,8 +309,7 @@ impl<'a> Outlines<'a> {
 
 pub struct Quadratics<'a> {
     font: &'a FontRef<'a>,
-    loca: Loca<'a>,
-    glyf: Glyf<'a>,
+    glyphs: base::Glyphs<'a>,
     gvar: Option<Gvar<'a>>,
     /// Regions of the terms of the glyph being read.
     terms: Vec<Term>,
@@ -323,8 +322,7 @@ impl<'a> Quadratics<'a> {
     fn new(font: &'a FontRef<'a>) -> Option<Self> {
         Some(Self {
             font,
-            loca: font.loca(None).ok()?,
-            glyf: font.glyf().ok()?,
+            glyphs: base::Glyphs::new(font)?,
             gvar: font.gvar().ok(),
             terms: Vec::new(),
             starts: HashMap::new(),
@@ -349,7 +347,7 @@ impl<'a> Quadratics<'a> {
         if above.len() > 64 || self.edges > 2048 {
             return None;
         }
-        let outline = self.loca.get_glyf(id, &self.glyf).ok()?;
+        let outline = self.glyphs.get(id)?;
         let (mut places, ends): (Vec<[f32; 2]>, Vec<usize>) = match &outline {
             None => (Vec::new(), Vec::new()),
             Some(Glyph::Simple(outline)) => simple(outline),
@@ -429,21 +427,15 @@ impl<'a> Quadratics<'a> {
         let (left, top) = outline
             .as_ref()
             .map_or((0, 0), |g| (g.x_min() as i32, g.y_max() as i32));
-        let along = self.font.hmtx().ok();
-        let across = self.font.vmtx().ok();
-        let along = along.as_ref().map(|t| (t.side_bearing(id), t.advance(id)));
-        let across = across.as_ref().map(|t| (t.side_bearing(id), t.advance(id)));
-        let units = self.font.head().map_or(1000, |head| head.units_per_em()) as i32;
-        let of = |found: Option<(Option<i16>, Option<u16>)>, or: i32| {
-            let (bearing, advance) = found.unwrap_or_default();
-            (
-                bearing.unwrap_or(0) as i32,
-                advance.map_or(or, |advance| advance as i32),
-            )
+        let units = base::units_per_em(self.font) as i32;
+        let of = |moves: base::Moves, or: i32| {
+            let advance = moves.advance(id.to_u32());
+            let bearing = moves.bearing(id.to_u32()) as i32;
+            (bearing, advance.map_or(or, |advance| advance as i32))
         };
-        let (bearing, advance) = of(along, units / 2);
+        let (bearing, advance) = of(base::Moves::along(self.font), units / 2);
         let left = left - bearing;
-        let (bearing, height) = of(across, units);
+        let (bearing, height) = of(base::Moves::down(self.font), units);
         let top = top + bearing;
         [[left, 0], [left + advance, 0], [0, top], [0, top - height]]
     }

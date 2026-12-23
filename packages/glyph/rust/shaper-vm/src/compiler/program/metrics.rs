@@ -5,15 +5,13 @@ use super::cover::Cover;
 use super::drawn::Pen;
 use super::pictures::Pictures;
 use super::{Out, Set};
+use crate::compiler::base::{glyph_count, Glyphs, Moves};
 use crate::program::wire::{HAS_VERTICAL, LISTS_HEIGHTS, LISTS_ORIGINS};
 use read_fonts::ps::cff::CffFontRef;
 use read_fonts::ps::cs::CommandSink;
-use read_fonts::tables::glyf::{Component, CompositeGlyphFlags, Glyf, Glyph};
-use read_fonts::tables::hmtx::Hmtx;
-use read_fonts::tables::loca::Loca;
+use read_fonts::tables::glyf::{Component, CompositeGlyphFlags, Glyph};
 use read_fonts::tables::os2::SelectionFlags;
-use read_fonts::tables::vmtx::Vmtx;
-use read_fonts::types::{Fixed, GlyphId};
+use read_fonts::types::{Fixed, GlyphId, Tag};
 use read_fonts::{FontRef, TableProvider};
 use std::collections::BTreeMap;
 
@@ -36,45 +34,26 @@ pub struct Upright {
 
 /// Heights and origins of the font's own glyphs, then those of the ones it only names, which are
 /// empty, as deleted ones are.
-pub fn vertical(
-    font: &FontRef,
-    shapes: &Shapes,
-    em: i32,
-    [real, all]: [u32; 2],
-    has_boxes: bool,
-) -> Upright {
-    let vmtx = font.vmtx().ok();
+pub fn vertical(font: &FontRef, shapes: &Shapes, em: i32, all: u32, has_boxes: bool) -> Upright {
+    let down = Moves::down(font);
+    let has_heights = down.count > 0;
     let vorg = font.vorg().ok();
-    let line = line(font, em);
+    let [top, bottom, _] = line(font, em, true);
+    let line = [top, bottom];
     let [above, below] = line.map(i32::abs);
-    let height = |g| match &vmtx {
-        None => above + below,
-        Some(_) if g >= real => 0,
-        Some(vmtx) => vmtx.advance(GlyphId::new(g)).map_or(em, |v| v as i32),
-    };
-    let origin = |g| match (&vorg, &vmtx) {
+    let height = |g| down.advance(g).map_or(above + below, i32::from);
+    let origin = |g| match (&vorg, has_heights) {
         (Some(vorg), _) => vorg.vertical_origin_y(GlyphId::new(g)) as i32,
-        (None, Some(_))
-            if shapes
-                .outlines
-                .as_ref()
-                .is_some_and(|(loca, _)| g >= real.min(loca.len() as u32)) =>
-        {
-            0
-        }
-        (None, Some(vmtx)) if shapes.outlines.is_some() => match shapes.outline(g) {
-            Some([.., top]) => shapes.top(vmtx, g, MOST_DEPTH).unwrap_or(top as i32),
-            None => em,
-        },
+        (None, true) if shapes.outlines.is_some() => shapes.top(&down, g, MOST_DEPTH).unwrap_or(0),
         // In the middle of the line.
         _ => shapes.shape(g).map_or(above, |[_, top, _, height]| {
             top + ((above + below + height) >> 1)
         }),
     };
-    let centers = vorg.is_none() && (vmtx.is_none() || shapes.outlines.is_none());
+    let centers = vorg.is_none() && !(has_heights && shapes.outlines.is_some());
     Upright {
         line,
-        heights: vmtx.is_some().then(|| (0..all).map(height).collect()),
+        heights: has_heights.then(|| (0..all).map(height).collect()),
         origins: (!centers || !has_boxes).then(|| (0..all).map(origin).collect()),
     }
 }
@@ -136,19 +115,24 @@ fn mostly_one(column: &[i32], out: &mut Out) {
     out.0.extend(shorter.0);
 }
 
-/// How far above the baseline lines start and end.
-fn line(font: &FontRef, em: i32) -> [i32; 2] {
+/// How far above the baseline lines start and end, and the gap between them. Where the font has
+/// two of each it says which count, but not everyone `asks`.
+pub fn line(font: &FontRef, em: i32, asks: bool) -> [i32; 3] {
     let hhea = font.hhea().ok();
     let os2 = font.os2().ok().filter(|os2| {
-        let asks = SelectionFlags::USE_TYPO_METRICS;
-        hhea.is_none() || os2.fs_selection().contains(asks)
+        let typographic = SelectionFlags::USE_TYPO_METRICS;
+        asks && os2.fs_selection().contains(typographic)
     });
     let sides = match (os2, hhea) {
-        (Some(os2), _) => [os2.s_typo_ascender(), os2.s_typo_descender()],
-        (_, Some(hhea)) => [hhea.ascender().to_i16(), hhea.descender().to_i16()],
+        (Some(os2), _) => [
+            os2.s_typo_ascender(),
+            os2.s_typo_descender(),
+            os2.s_typo_line_gap(),
+        ],
+        (_, Some(hhea)) => [hhea.ascender(), hhea.descender(), hhea.line_gap()].map(|v| v.to_i16()),
         _ => {
             let above = (em as f32 * 0.8) as i32;
-            return [above, above - em];
+            return [above, above - em, 0];
         }
     };
     sides.map(i32::from)
@@ -182,8 +166,8 @@ pub fn write_boxes(boxes: &[Option<Box>], boxed: &Boxed, out: &mut Out) {
 /// Finds the boxes of glyphs.
 pub struct Shapes<'a> {
     font: &'a FontRef<'a>,
-    hmtx: Option<Hmtx<'a>>,
-    outlines: Option<(Loca<'a>, Glyf<'a>)>,
+    along: Moves<'a>,
+    outlines: Option<Glyphs<'a>>,
     curves: Option<CffFontRef<'a>>,
     pictures: Pictures<'a>,
     has_colors: bool,
@@ -199,11 +183,17 @@ impl<'a> Shapes<'a> {
             let data = font.cff().ok()?.offset_data().as_bytes();
             CffFontRef::new_cff(data, 0, None).ok()
         };
+        // Those with outlines made of others may leave the last ones out.
+        let least = font
+            .data_for_tag(Tag::new(b"VARC"))
+            .map_or(glyph_count(font), |_| 0);
+        let has_all =
+            |curves: &CffFontRef| (least..=glyph_count(font)).contains(&curves.num_glyphs());
         Self {
             font,
-            hmtx: font.hmtx().ok(),
-            outlines: font.loca(None).ok().zip(font.glyf().ok()),
-            curves: cff2().or_else(cff),
+            along: Moves::along(font),
+            outlines: Glyphs::new(font),
+            curves: cff2().or_else(cff).filter(has_all),
             pictures: Pictures::new(font),
             has_colors: font
                 .colr()
@@ -238,19 +228,19 @@ impl<'a> Shapes<'a> {
     /// How far what is drawn of a glyph reaches, whatever box it says it has.
     fn drawn(&self, glyph: u32) -> Option<Sides> {
         let id = GlyphId::new(glyph);
-        let Some((loca, glyf)) = &self.outlines else {
+        let Some(glyphs) = &self.outlines else {
             return self.curve(id);
         };
-        let hmtx = self.hmtx.as_ref();
-        Pen { loca, glyf, hmtx }.reach(id)
+        let along = &self.along;
+        Pen { glyphs, along }.reach(id)
     }
 
     fn outline(&self, glyph: u32) -> Option<Sides> {
         let id = GlyphId::new(glyph);
-        let Some((loca, glyf)) = &self.outlines else {
+        let Some(glyphs) = &self.outlines else {
             return self.curve(id);
         };
-        let Some(outline) = loca.get_glyf(id, glyf).ok()? else {
+        let Some(outline) = glyphs.get(id)? else {
             return Some([0.0; 4]);
         };
         let [x_min, y_min, x_max, y_max] = [
@@ -265,19 +255,16 @@ impl<'a> Shapes<'a> {
             return Some([0.0; 4]);
         }
         // Outlines are drawn from where the metrics say they start.
-        let bearing = self.hmtx.as_ref().and_then(|t| t.side_bearing(id));
-        let left = bearing.map_or(x_min.min(x_max), i32::from);
+        let left = self.along.bearing(glyph) as i32;
         let top = y_max.max(y_min);
         Some([left, top - height, left + width, top].map(|v| v as f32))
     }
 
     /// Where a glyph is hung from: over its top, or where one of its parts is that gives the whole
     /// its metrics.
-    fn top(&self, vmtx: &Vmtx, glyph: u32, depth: usize) -> Option<i32> {
-        let (loca, glyf) = self.outlines.as_ref()?;
-        let id = GlyphId::new(glyph);
-        let over = vmtx.side_bearing(id).map_or(0, |v| v as i32);
-        let Some(outline) = loca.get_glyf(id, glyf).ok()? else {
+    fn top(&self, down: &Moves, glyph: u32, depth: usize) -> Option<i32> {
+        let over = down.bearing(glyph) as i32;
+        let Some(outline) = self.outlines.as_ref()?.get(GlyphId::new(glyph))? else {
             return Some(over);
         };
         let own = over + outline.y_max() as i32;
@@ -288,7 +275,7 @@ impl<'a> Shapes<'a> {
         let part = whole.components().filter(gives).last();
         let part = part.filter(|_| depth > 0);
         part.map_or(Some(own), |part| {
-            self.top(vmtx, part.glyph.to_u32(), depth - 1)
+            self.top(down, part.glyph.to_u32(), depth - 1)
         })
     }
 

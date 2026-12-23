@@ -3,8 +3,9 @@
 
 mod layout;
 
+use super::base;
 pub use layout::{has_gdef, has_gpos, has_gsub};
-use read_fonts::{types::Tag, FontData, FontRef, TableProvider};
+use read_fonts::{types::Tag, FontData, FontRef};
 
 /// Bytes of a table, and which of them the part looked at now may use. Positions count from the
 /// start of the table.
@@ -482,7 +483,7 @@ pub fn table<'a>(
     tag: &[u8; 4],
     is_sound: impl Fn(&[u8], usize) -> bool,
 ) -> Option<FontData<'a>> {
-    let glyphs = font.maxp().map_or(0, |maxp| maxp.num_glyphs() as usize);
+    let glyphs = base::glyph_count(font) as usize;
     let data = font.table_data(Tag::new(tag));
     data.filter(|data| is_sound(data.as_bytes(), glyphs))
 }

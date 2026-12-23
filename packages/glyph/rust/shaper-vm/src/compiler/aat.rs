@@ -9,7 +9,7 @@
 //! that can be reached, so a malformed table means here what it means there. States nothing leads
 //! to, classes that act alike and states that act alike are gone from the result.
 
-use super::{languages, refuse, sound, OrRefuse, Result};
+use super::{base, languages, refuse, sound, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
 use read_fonts::tables::feat::FeatureName;
@@ -905,7 +905,7 @@ fn starts_of(machine: &Machine) -> BTreeSet<u16> {
 
 /// The chains of the table that substitutes glyphs, or nothing without one.
 pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
-    let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
+    let glyphs = base::glyph_count(font);
     let bytes = match table_of(font) {
         None => return Ok(Vec::new()),
         Some((bytes, true)) => return mort::substitutions(bytes.as_bytes(), glyphs),
@@ -1035,7 +1035,7 @@ pub fn placements(font: &FontRef) -> Result<Vec<Placement>> {
     let (Some(bytes), Ok(table)) = (bytes, font.kerx()) else {
         return Ok(Vec::new());
     };
-    let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
+    let glyphs = base::glyph_count(font);
     let ankr = sound::table(font, b"ankr", sound::has_ankr).and(font.ankr().ok());
     let (mut start, mut left) = (8, table.n_tables());
     let mut all = Vec::new();
@@ -1454,7 +1454,7 @@ fn track(data: &TrackData, offsets: FontData, size: f32) -> Option<f32> {
     }
     let (start, end) = (number(before), number(after));
     let part = if (end - start).abs() < f32::EPSILON {
-        0.0
+        0.5
     } else {
         (0.0 - start) / (end - start)
     };

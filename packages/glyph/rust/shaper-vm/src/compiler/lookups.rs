@@ -519,9 +519,10 @@ impl Compiler<'_, '_> {
                 compiled.push(None);
                 continue;
             };
-            let mut words = vec![set.ligatures().len() as u16];
-            for ligature in set.ligatures().iter() {
-                let ligature = ligature.or_refuse("an unreadable ligature")?;
+            // One without any parts cannot be read, and is never made.
+            let ligatures: Vec<_> = set.ligatures().iter().flatten().collect();
+            let mut words = vec![ligatures.len() as u16];
+            for ligature in ligatures {
                 words.push(ligature.ligature_glyph().to_u16());
                 let components = ligature.component_glyph_ids().iter();
                 words.extend(counted(components.map(|g| g.get().to_u16())));

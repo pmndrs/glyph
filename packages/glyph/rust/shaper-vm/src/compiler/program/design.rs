@@ -132,7 +132,7 @@ impl Design {
         let shapes = Shapes::new(font);
         let mut boxed = asks.boxed;
         let upright = asks.vertical.then(|| {
-            let count = [real, ir.glyphs() as u32 + 1];
+            let count = ir.glyphs() as u32 + 1;
             let has_boxes = boxed.is_some() || asks.varies;
             metrics::vertical(font, &shapes, ir.w(H_UPEM) as i32, count, has_boxes)
         });
@@ -153,7 +153,7 @@ impl Design {
             bends: Vec::new(),
             leans: Vec::new(),
             cells: Cells::new(),
-            facts: super::facts::lines(font)?.metrics,
+            facts: super::facts::lines(font).metrics,
             advances: advances(ir, real as usize),
             upright,
             moves: BTreeMap::new(),
@@ -276,7 +276,7 @@ impl Design {
         let source = Source {
             store: vvar.item_variation_store(),
         };
-        if font.vmtx().is_ok() {
+        if self.upright.as_ref().is_some_and(|up| up.heights.is_some()) {
             for g in 0..real {
                 let row = self.metric(&source, places(vvar.advance_height_mapping(), g, true));
                 self.moves(HEIGHTS, ADDED, g as usize, row);
@@ -583,7 +583,7 @@ impl Design {
 
     /// Metrics of lines, for those the font gives.
     fn facts(&mut self, font: &FontRef) -> Result<()> {
-        let lines = super::facts::lines(font)?;
+        let lines = super::facts::lines(font);
         let Some(mvar) = font.mvar().ok() else {
             return Ok(());
         };

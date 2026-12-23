@@ -2,9 +2,8 @@
 //! date, and does not matter where it is painted.
 
 use super::metrics::Sides;
-use read_fonts::tables::glyf::{Anchor, Component, CompositeGlyphFlags, Glyf, Glyph};
-use read_fonts::tables::hmtx::Hmtx;
-use read_fonts::tables::loca::Loca;
+use crate::compiler::base::{Glyphs, Moves};
+use read_fonts::tables::glyf::{Anchor, Component, CompositeGlyphFlags, Glyph};
 use read_fonts::types::{GlyphId, Point};
 
 /// Glyphs nested deeper, or in more parts, are not drawn.
@@ -14,9 +13,8 @@ const MOST_PARTS: usize = 2048;
 type Place = [f32; 2];
 
 pub struct Pen<'a> {
-    pub loca: &'a Loca<'a>,
-    pub glyf: &'a Glyf<'a>,
-    pub hmtx: Option<&'a Hmtx<'a>>,
+    pub glyphs: &'a Glyphs<'a>,
+    pub along: &'a Moves<'a>,
 }
 
 /// Points of the parts drawn so far, and the glyphs that the next part is within.
@@ -51,10 +49,10 @@ impl Pen<'_> {
         if drawn.within.len() > MOST_DEPTH || drawn.parts > MOST_PARTS {
             return None;
         }
-        let Some(outline) = self.loca.get_glyf(id, self.glyf).ok()? else {
+        let Some(outline) = self.glyphs.get(id)? else {
             return Some(0.0);
         };
-        let bearing = self.hmtx.and_then(|t| t.side_bearing(id)).unwrap_or(0);
+        let bearing = self.along.bearing(id.to_u32());
         let mut start = outline.x_min() as f32 - bearing as f32;
         let whole = match outline {
             // The library fails on outlines without points.

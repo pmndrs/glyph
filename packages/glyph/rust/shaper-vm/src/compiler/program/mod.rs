@@ -283,7 +283,9 @@ impl Lowering {
 
     /// Glyphs a lookup with these flags passes over.
     fn ignored(&self, ir: Ir, props: &BTreeMap<u16, u16>, flags: u32) -> Group {
+        // One the font does not have counts as none.
         let filter = (flags & 0x10 != 0).then(|| ir.mark_set(flags >> 16));
+        let filter = filter.flatten();
         if self.kinds == 1 {
             let skips = |(g, p): (&u16, &u16)| {
                 let mark = p & 8 != 0;
@@ -678,7 +680,7 @@ fn lower_as_asked(font: &FontRef, passes: &mut Passes, options: super::Options) 
     };
     let mut design = Design::new(font, ir, real as u32, asks)?;
     design.place(&kerning.values.items, &points.varying);
-    facts::write(font, design.facts, &mut out)?;
+    facts::write(font, design.facts, &mut out);
     design.write_metrics(&mut out);
     charmap(&characters, &mut out)?;
     out.num(low.sets.items.len() as u32);
@@ -942,8 +944,8 @@ fn advances(ir: Ir, real: usize) -> Vec<i32> {
     let at = ir.section(S_ADVANCES);
     let half = ir.w(H_UPEM) as i32 / 2;
     let advance = |g| match ir.w(at) {
-        _ if g >= real => 0,
         0 => half,
+        _ if g >= real => 0,
         _ => last(at, g),
     };
     (0..=glyphs).map(advance).collect()

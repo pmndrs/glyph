@@ -88,3 +88,12 @@ to give the same glyphs, by the coordinator's decision.
 **Named limit: cluster levels 2 and 3.** Clusters are not in order there, and a flag reaches only the glyphs between the ends of
 what was looked at, not every cluster between their numbers. Breaks can be wrong in both, as NotoSansTamil shows with
 U+0BA8 U+0BA4 U+0BC6 at level 2, before 1. The text engine uses level 1.
+
+**Named limit: five characters of context.** HarfBuzz looks at no more than five characters on each side of a text to join
+letters, and so does the VM. When more marks than that stand between two letters, the second part of a cut text does not see
+the first letter. NotoSansHanifiRohingya, right to left, U+10D1F U+10D24 U+10D25 U+0301 U+10D26 U+10D25 U+10D13, of which UTF-16
+units 4 to 13 are shaped: the last letter joins in the whole, and stands alone when cut before 11.
+
+**Named limit: a list of kerning distances that ends too early.** An old kerning state machine whose list is shorter than the
+glyphs it has collected does nothing at all. How many it has collected depends on glyphs far before, and no flag says so. Only a
+damaged font of HarfBuzz's tests has such a list: a5baedaf2c0f467d6a08701309a177dbd7e6156d.ttf, "acaa", before 1.

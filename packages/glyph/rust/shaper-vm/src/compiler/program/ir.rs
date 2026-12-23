@@ -365,13 +365,10 @@ impl<'a> Ir<'a> {
             .collect()
     }
 
-    pub fn mark_set(self, index: u32) -> Set {
+    pub fn mark_set(self, index: u32) -> Option<Set> {
         let sets = self.d(self.section(S_GDEF) + 2);
-        if index < self.w(sets) as u32 {
-            self.set(self.d(sets + 1 + index as usize * 2))
-        } else {
-            Set::default()
-        }
+        let has = sets != 0 && index < self.w(sets) as u32;
+        has.then(|| self.set(self.d(sets + 1 + index as usize * 2)))
     }
 
     /// Lookups of GSUB or GPOS, absent ones left out.

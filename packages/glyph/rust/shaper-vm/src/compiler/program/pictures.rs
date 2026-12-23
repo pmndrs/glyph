@@ -1,6 +1,7 @@
 //! Boxes of glyphs that a font has pictures of.
 
 use super::metrics::Box;
+use crate::compiler::base::units_per_em;
 use crate::program::round;
 use read_fonts::tables::bitmap::{BitmapData, BitmapMetrics, BitmapSize};
 use read_fonts::types::{GlyphId, Tag};
@@ -13,7 +14,7 @@ pub struct Pictures<'a> {
 
 impl<'a> Pictures<'a> {
     pub fn new(font: &'a FontRef<'a>) -> Self {
-        let em = font.head().map_or(1000, |head| head.units_per_em());
+        let em = units_per_em(font);
         Self {
             font,
             em: em as f32,

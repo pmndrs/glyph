@@ -1,7 +1,7 @@
 //! Advances, vertical metrics and glyph boxes, by the rules of HarfRust's `glyph_metrics.rs`.
 
 use super::out::Out;
-use super::{refuse, Result};
+use super::{base, refuse, Result};
 use read_fonts::tables::vmtx::Vmtx;
 use read_fonts::types::GlyphId;
 use read_fonts::{FontRef, TableProvider};
@@ -26,8 +26,8 @@ impl<'a> Basics<'a> {
         };
         Self {
             font,
-            num_glyphs: font.maxp().map_or(0, |maxp| maxp.num_glyphs() as u32),
-            units_per_em: font.head().map_or(1000, |head| head.units_per_em()),
+            num_glyphs: base::glyph_count(font).max(base::Moves::along(font).count as u32),
+            units_per_em: base::units_per_em(font),
             ascent,
             descent,
         }
@@ -35,15 +35,10 @@ impl<'a> Basics<'a> {
 
     /// `n advance[n]`, the last covering later glyphs.
     pub fn advances(&self, out: &mut Out) -> Result<u32> {
-        let count = self.font.hhea().map_or(0, |h| h.number_of_h_metrics());
-        let mut advances: Vec<u16> = self
-            .font
-            .hmtx()
-            .map(|hmtx| hmtx.h_metrics().iter().map(|m| m.advance()).collect())
-            .unwrap_or_default();
-        if advances.len() < count as usize && !advances.is_empty() {
-            return refuse("a truncated hmtx table");
-        }
+        let moves = base::Moves::along(self.font);
+        let mut advances = (0..self.num_glyphs)
+            .filter_map(|g| moves.advance(g))
+            .collect();
         trim(&mut advances);
         advances.insert(0, advances.len() as u16);
         Ok(out.blob(advances))
