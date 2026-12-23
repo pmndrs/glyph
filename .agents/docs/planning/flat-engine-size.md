@@ -71,9 +71,12 @@ but compress well, so they are not where most of the download is: code is.
 
 ## Cuts, postponed
 
-| Cut                                                                | Saves                        |
-| ------------------------------------------------------------------ | ---------------------------- |
-| Delete the retained engine                                         | about 252 kB                 |
-| Ship the tables as runs, with the joint table derived at load      | about 6 kB                   |
-| Replace `unicode-bidi` with a resolver over our own lanes          | part of 9.4 kB; not measured |
-| Drop word and sentence classes if editing queries do not need them | not measured                 |
+| Cut                                                                | Saves                               |
+| ------------------------------------------------------------------ | ----------------------------------- |
+| Delete the retained engine                                         | about 252 kB                        |
+| Retained code that flat still reaches, and duplicate code paths    | up to 5.3 kB, and more not measured |
+| Replace `unicode-bidi` with a resolver over our own lanes          | part of 9.4 kB; not measured        |
+| Drop word and sentence classes if editing queries do not need them | not measured                        |
+| Ship the tables as runs, with the joint table derived at load      | about 6 kB before the decoder       |
+
+The tables are last on purpose: 6 kB does not pay for 128 kB of memory and 0.3 ms at load.

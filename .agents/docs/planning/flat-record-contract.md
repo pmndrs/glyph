@@ -56,6 +56,14 @@ between them so that an edit can write in place. A **segment** is a word, or par
 The slack is bounded. Pages of 128 rows start with 112 used, and the engine lays everything out again when the rows
 exceed twice the live records plus 1,024.
 
+### Colour glyphs and font instances
+
+Proposed, not built. Layout does not know how a glyph is drawn. A renderer that routes glyphs needs the font, its
+instance (axis position), the glyph, the palette if a style sets one, and whether the glyph is a plain outline, layered
+or an image. Only the glyph differs from record to record, and records already name it. The rest belongs to the **span**,
+which already names one resource: an instance and a palette make a different resource, and a glyph of another kind starts
+another span. No record grows. The cost is more spans in text that alternates between kinds, which is rare.
+
 ## What every renderer must do
 
 - Draw nothing for an empty row. Instancing it is allowed: a quad scaled by a zero extent covers no pixel.

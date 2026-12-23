@@ -54,7 +54,42 @@ cold, in Latin, Arabic, Devanagari, CJK and mixed text.
   column 120 wide), and puts the space that ends a line on its other side. Flat draws such lines as
   it does without the newline. The test accepts this only when flat's rows equal the retained
   engine's rows for the same text in a left-to-right paragraph, each line moved to the right edge.
+  `left_to_right_words_end_at_the_right_edge` checks flat against positions written by hand from
+  UAX 9 and the column width.
+
+  **This is a bug in the shipped library.** `origin/main` at `298181fad` shows it through
+  `createText` and `Text.glyphs()`. The smallest text is `"A V\n"` in Source Serif 4 at 16 px, with
+  `direction: 'rtl'`, `wrap: 'word'` and an exact width of 12: V is drawn at 1.216 and again at 12,
+  outside the column. Without the newline it is drawn once, at 1.216. It needs a font whose
+  kerning reaches across the space at the break: of 324 pairs of one-letter words, 68 fail in Source
+  Serif 4 and 102 in Fredoka. No text tried in Inter fails. Not reported anywhere yet.
+
 - **Stray Devanagari marks after an edit.** HarfBuzz compares syllables by a four-bit serial, so
   a dotted circle can depend on how many syllables the run holds before it. No edit window sees
   that. The test accepts it only when the retained engine, given the same edits, has the same
   advances as flat.
+  Every accepted case is counted and printed as "both engines differ from cold". Check again when
+  the VM shapes Indic scripts: reshaping whole syllabic runs would remove the case.
+
+## Open before the gate
+
+- The Amiri width sweep takes 0.43 ms at 22,000 glyphs, and the retained engine reports 0.20. Find
+  out whether that arm did the work (it reported no glyphs), then explain the difference.
+- Hebrew and isolates, with fallback fonts.
+- The TypeScript suite on this branch.
+
+## Beyond today's engine
+
+After parity. The retained engine cannot be the oracle here, so each row names what the expected
+results come from. None is started.
+
+| Feature                                                                                                                                                                           | Expected results from                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Vertical writing, `vertical-rl` and `vertical-lr`: line stacking, upright and sideways runs, vertical metrics, short horizontal runs in vertical text, caret, hit test, selection | UAX 50, CSS Writing Modes, browser output                    |
+| CJK lines: characters that may not start or end a line, punctuation spacing, in both writing modes                                                                                | UAX 14, JLREQ and CLREQ, browser output                      |
+| Emoji sequences as one cluster in breaking, caret, deletion and fallback; records of colour glyphs a renderer can tell apart                                                      | UTS 51 and its test file, browser output                     |
+| Variable fonts: an axis change shapes and measures again in place, and records tell instances apart                                                                               | the same text set at once with a static instance of the font |
+
+To need no second engine for vertical text, positions and line layout are written from now on in
+inline and block directions. Mapping them to x and y belongs in the last step, where a record's
+fields and a placement are written.

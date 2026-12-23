@@ -433,6 +433,8 @@ fn moved_to_the_end(ltr: &FlatParagraph, rtl: &FlatParagraph, width: f32) -> boo
 
 /// Fields the flat test codec stores, four to a buffer, before the placement slot.
 const FIELDS: usize = 16;
+/// The field with a glyph's origin along the line, from its segment's.
+const INLINE_ORIGIN: usize = 6;
 
 /// What a renderer that reads the buffers draws, record by record.
 #[derive(Debug, PartialEq)]
@@ -832,6 +834,70 @@ fn a_substitution_redraws_the_segment_around_it() {
 
 /// A right-to-left paragraph whose text is left to right breaks where shaping reaches across, and
 /// a newline, which alone has an odd level, does not change what its lines draw.
+/// UAX #9 by hand, for left-to-right words in a right-to-left paragraph. Their letters share one
+/// run, at level 2, which reads left to right on each line. The space that ends a line and the
+/// newline take the paragraph's level (rule L1), so they lie left of the letters, and the last
+/// letter ends at the column's right edge.
+#[test]
+fn left_to_right_words_end_at_the_right_edge() {
+    let library = library("fredoka");
+    let stacks: [&[&str]; 1] = [&["fredoka"]];
+    let mut own = Session::new(&library, &stacks).expect("session");
+    let mut context = own.flat_context().unwrap();
+    // Each drawn letter's origin, and its baseline.
+    let mut set = |text: &str, font_size: f32, width: f32| -> Vec<[f32; 2]> {
+        let config = FlatConfig {
+            font_size,
+            line_height: 1.0,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            raster_pixel_ratio: 1.0,
+            foreground_rgba: FOREGROUND,
+            width,
+            wrap: 2,
+            direction: 2,
+        };
+        let mut flat = FlatParagraph::new(&mut context, config).unwrap();
+        flat.set_text(&mut context, &utf16(text)).unwrap();
+        let drawn = Drawn::of(&flat).unwrap();
+        let origins = drawn
+            .rows
+            .iter()
+            .map(|row| f32::from_bits(row[INLINE_ORIGIN]));
+        origins
+            .zip(&drawn.placements)
+            .map(|(x, [left, baseline])| [left + x, *baseline])
+            .collect()
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+
+    // An A is 0.704 em wide: 11.264 at 16 px, which leaves 1.736 of 13. The space before the
+    // second one reaches across the break, which is what makes the retained engine draw it twice.
+    for text in ["A A", "A A\n", "A A\u{2028}"] {
+        let drawn = set(text, 16.0, 13.0);
+        assert_eq!(drawn.len(), 2, "{text:?}: {drawn:?}");
+        assert!(
+            drawn.iter().all(|[x, _]| near(*x, 1.736)),
+            "{text:?}: {drawn:?}"
+        );
+        assert!(near(drawn[1][1] - drawn[0][1], 16.0), "{text:?}: {drawn:?}");
+    }
+
+    let text = "To Wa AV Yo ".repeat(12);
+    let drawn = set(&format!("{}\n", text.trim_end()), 24.0, 120.0);
+    assert_eq!(drawn.len(), 12 * 8, "each letter once");
+    let mut lines = 0;
+    for line in drawn.chunk_by(|a, b| a[1] == b[1]) {
+        lines += 1;
+        assert!(line.is_sorted_by(|a, b| a[0] < b[0]), "{line:?}");
+        assert!(
+            line[0][0] >= 0.0 && line[line.len() - 1][0] < 120.0,
+            "{line:?}"
+        );
+    }
+    assert!(lines > 1 && drawn.is_sorted_by(|a, b| a[1] <= b[1]));
+}
+
 #[test]
 fn corrected_edges_in_a_right_to_left_paragraph() {
     let library = library("fredoka");
