@@ -1,6 +1,5 @@
-//! A line edge that shaping reaches across draws the clusters around it shaped alone. HarfRust
-//! can report a cluster that starts inside a grapheme there, and every glyph of the edge still
-//! has to be drawn.
+//! A line edge that shaping reaches across draws the clusters around it shaped alone. Each still
+//! starts where a grapheme does, and every glyph of the edge has to be drawn.
 //!
 //! `cargo test --release --features oracle --test corrected_edge_graphemes`
 #![cfg(feature = "oracle")]
@@ -43,7 +42,12 @@ fn drawn_clusters(library: &FontLibrary, text: &[u16], width: f32) -> BTreeSet<u
     let starts = cold.u32_rows("cluster.text_start");
     cold.u32_rows("positioned.glyph.cluster")
         .into_iter()
-        .map(|unit| starts[starts.partition_point(|start| *start <= unit) - 1])
+        .inspect(|unit| {
+            assert!(
+                starts.binary_search(unit).is_ok(),
+                "{unit} is inside a grapheme"
+            )
+        })
         .filter(|start| text[*start as usize] != 0x20)
         .collect()
 }
@@ -86,7 +90,7 @@ fn the_glyphs_of_a_line_edge_keep_their_ids_when_the_width_changes() {
     assert_eq!(ids[2], ids[0]);
 }
 
-/// The second half of a conjunct is unsafe to break before, but its first half is not.
+/// A conjunct is one cluster, and what is unsafe inside it says nothing about the break before it.
 #[test]
 fn a_line_may_break_before_a_conjunct() {
     let library = devanagari();
