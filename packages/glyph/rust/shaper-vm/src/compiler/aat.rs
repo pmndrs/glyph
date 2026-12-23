@@ -9,16 +9,18 @@
 //! that can be reached, so a malformed table means here what it means there. States nothing leads
 //! to, classes that act alike and states that act alike are gone from the result.
 
-use super::{refuse, sound, OrRefuse, Result};
+use super::{languages, refuse, sound, OrRefuse, Result};
 use read_fonts::tables::aat::{ExtendedStateTable, Lookup, LookupU16, LookupValue, StateEntry};
 use read_fonts::tables::ankr::Ankr;
 use read_fonts::tables::feat::FeatureName;
 use read_fonts::tables::trak::TrackData;
 use read_fonts::tables::{kerx, morx};
 use read_fonts::types::{BigEndian, FixedSize, GlyphId, Tag};
-use read_fonts::{FontData, FontReadWithArgs, FontRef, TableProvider};
+use read_fonts::{FontData, FontRead, FontReadWithArgs, FontRef, TableProvider};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::Hash;
+
+mod mort;
 
 /// The glyph that stands for a deleted one.
 pub const DELETED: u16 = 0xFFFF;
@@ -179,6 +181,8 @@ pub struct Chain {
     pub default: u32,
     pub switches: Vec<Switch>,
     pub substitutions: Vec<Substitution>,
+    /// Each is worth running only for glyphs there are as it starts, not for ones there were.
+    pub looks_again: bool,
 }
 
 /// Values by row and column of the glyphs that have one. Other glyphs do not kern.
@@ -215,6 +219,43 @@ trait Lower<T> {
     /// The actions of an entry, met at the end of the text or before.
     fn actions(&mut self, entry: &StateEntry<T>, at_end: bool) -> Result<Vec<Action>>;
 }
+
+/// A state table, of either way to write one.
+trait States<T> {
+    /// Whether the reference leaves such machines out: see `can_idle`.
+    const CAN_IDLE: bool;
+    /// How many classes there are.
+    fn count(&self) -> usize;
+    fn classes(&self) -> Map;
+    /// Glyphs listed with a class that is wanted.
+    fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16>;
+    fn all_listed(&self, glyphs: u32) -> BTreeSet<u16>;
+    /// States are numbered from the one it starts in.
+    fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>>;
+}
+
+impl<T: FixedSize + bytemuck::AnyBitPattern> States<T> for ExtendedStateTable<'_, T> {
+    const CAN_IDLE: bool = true;
+
+    fn count(&self) -> usize {
+        self.n_classes
+    }
+    fn classes(&self) -> Map {
+        values(&self.class_table)
+    }
+    fn listed(&self, glyphs: u32, is_wanted: &dyn Fn(u16) -> bool) -> BTreeSet<u16> {
+        listed::<u16>(&self.class_table.lookup, glyphs, is_wanted)
+    }
+    fn all_listed(&self, glyphs: u32) -> BTreeSet<u16> {
+        all_listed::<u16>(&self.class_table.lookup, glyphs)
+    }
+    fn entry(&self, state: u16, class: u16) -> Option<StateEntry<T>> {
+        ExtendedStateTable::entry(self, state, class).ok()
+    }
+}
+
+/// The reference looks at what the classes of larger tables do no closer.
+const MOST_SORTED: usize = 512;
 
 /// Glyphs a lookup lists, as the reference collects them: by going through the segments, which in
 /// a malformed table need not be what a search would find.
@@ -375,27 +416,25 @@ fn numbers<K: Eq + Hash + Clone>(keys: impl Iterator<Item = K>) -> (Vec<usize>, 
     (numbers.collect(), order)
 }
 
-fn machine<T, L: Lower<T>>(
-    table: &ExtendedStateTable<T>,
-    glyphs: u32,
-    lower: &mut L,
-) -> Result<Machine>
-where
-    T: FixedSize + bytemuck::AnyBitPattern,
-{
-    let mut class_of = values(&table.class_table);
+fn machine<T, L: Lower<T>>(table: &impl States<T>, glyphs: u32, lower: &mut L) -> Result<Machine> {
+    let mut class_of = table.classes();
     class_of.insert(DELETED, GONE);
     // Classes in use, by column. The end of the text and glyphs without a class come first; a
     // glyph can be given their classes too, and then differs in whether it can start.
-    let entry = |state: usize, class: u16| table.entry(u16::try_from(state).ok()?, class).ok();
+    let entry = |state: usize, class: u16| table.entry(u16::try_from(state).ok()?, class);
     let begins = |class: u16| {
-        (class as usize) < table.n_classes
+        (class as usize) < table.count()
             && entry(0, class).is_some_and(|entry| {
                 entry.new_state != 0 || entry.flags & MARKS != 0 || L::acts(&entry)
             })
     };
-    let mut starts = listed::<u16>(&table.class_table.lookup, glyphs, begins);
-    if begins(GONE) {
+    let is_sorted = table.count() <= MOST_SORTED;
+    let mut starts = if is_sorted {
+        table.listed(glyphs, &begins)
+    } else {
+        table.all_listed(glyphs)
+    };
+    if is_sorted && begins(GONE) {
         starts.insert(DELETED);
     }
     for glyph in &starts {
@@ -410,7 +449,7 @@ where
     for (class, column) in class_of.values_mut().zip(&columns[2..]) {
         *class = *column as u16;
     }
-    let can_idle = can_idle::<T, L>(table);
+    let can_idle = can_idle::<T, L, _>(table);
     let mut numbered: HashMap<u16, usize> = HashMap::from([(0, 0)]);
     let mut states = vec![0u16];
     let mut cells: Vec<Vec<Edge>> = Vec::new();
@@ -474,14 +513,14 @@ where
 
 /// Whether the glyphs a machine does something at can be listed: not where it can at the end of the
 /// text or at glyphs without a class, nor for tables of very many classes.
-fn can_idle<T, L: Lower<T>>(table: &ExtendedStateTable<T>) -> bool
-where
-    T: FixedSize + bytemuck::AnyBitPattern,
-{
+fn can_idle<T, L: Lower<T>, S: States<T>>(table: &S) -> bool {
+    if !S::CAN_IDLE || !(4..=MOST_SORTED).contains(&table.count()) {
+        return false;
+    }
     let (mut seen, mut to_do) = (BTreeSet::from([0]), vec![0]);
     while let Some(state) = to_do.pop() {
-        for class in 0..table.n_classes as u16 {
-            let Ok(entry) = table.entry(state, class) else {
+        for class in 0..table.count() as u16 {
+            let Some(entry) = table.entry(state, class) else {
                 return false;
             };
             if class <= OUTSIDE && L::acts(&entry) {
@@ -492,7 +531,7 @@ where
             }
         }
     }
-    (4..=512).contains(&table.n_classes)
+    true
 }
 
 /// Joins states that nothing tells apart, then columns.
@@ -560,11 +599,11 @@ fn merge(mut class_of: Map, starts: &[bool], cells: Vec<Vec<Edge>>) -> Machine {
 
 struct Rearrangement;
 
-impl Lower<read_fonts::tables::aat::NoPayload> for Rearrangement {
-    fn acts(entry: &StateEntry) -> bool {
+impl<T> Lower<T> for Rearrangement {
+    fn acts(entry: &StateEntry<T>) -> bool {
         entry.flags & 15 != 0
     }
-    fn actions(&mut self, entry: &StateEntry, _: bool) -> Result<Vec<Action>> {
+    fn actions(&mut self, entry: &StateEntry<T>, _: bool) -> Result<Vec<Action>> {
         // How many glyphs go to the other end, from the start and from the end; three stands for
         // two that are flipped.
         const VERBS: [[u8; 2]; 16] = [
@@ -660,6 +699,33 @@ fn position<K: PartialEq>(known: &mut Vec<K>, key: K) -> usize {
 /// Terms of the longest list of ligature actions that is taken for one.
 const LONGEST_FOLD: usize = 1024;
 
+/// A list of ligature actions, and whether it ends without its last one: when it runs out of the
+/// table, or outlasts the places that can be remembered.
+fn terms<K: PartialEq>(
+    word: impl Fn(usize) -> Option<u32>,
+    maps: &mut Vec<K>,
+    key: impl Fn(i32, bool) -> K,
+) -> Result<(Vec<Term>, bool)> {
+    const LAST: u32 = 1 << 31;
+    const STORE: u32 = 1 << 30;
+    let mut terms = Vec::new();
+    while let Some(word) = word(terms.len()) {
+        let offset = (word << 2) as i32 >> 2;
+        let ends_sum = word & (STORE | LAST) != 0;
+        terms.push(Term {
+            map: position(maps, key(offset, ends_sum)),
+            ends_sum,
+        });
+        if word & LAST != 0 {
+            return Ok((terms, false));
+        }
+        if terms.len() > LONGEST_FOLD {
+            return refuse("an endless list of ligature actions");
+        }
+    }
+    Ok((terms, true))
+}
+
 struct Ligature<'a> {
     table: &'a morx::LigatureSubtable<'a>,
     /// Where the components of each map start, less the glyph.
@@ -671,34 +737,14 @@ impl Lower<BigEndian<u16>> for Ligature<'_> {
         entry.flags & 0x2000 != 0
     }
     fn actions(&mut self, entry: &StateEntry<BigEndian<u16>>, at_end: bool) -> Result<Vec<Action>> {
-        const LAST: u32 = 1 << 31;
-        const STORE: u32 = 1 << 30;
         let mut actions = Vec::new();
         if entry.flags & MARKS != 0 && !at_end {
             actions.push(Action::Push);
         }
         if entry.flags & 0x2000 != 0 && !at_end {
-            let mut terms = Vec::new();
-            let mut falls_short = true;
-            let mut at = entry.payload.get() as usize;
-            // A list that runs out of the table, or outlasts the places that can be remembered,
-            // ends there.
-            while let Some(word) = self.table.ligature_actions.get(at) {
-                let word = word.get();
-                let offset = (word << 2) as i32 >> 2;
-                terms.push(Term {
-                    map: position(&mut self.maps, offset),
-                    ends_sum: word & (STORE | LAST) != 0,
-                });
-                at += 1;
-                if word & LAST != 0 {
-                    falls_short = false;
-                    break;
-                }
-                if terms.len() > LONGEST_FOLD {
-                    return refuse("an endless list of ligature actions");
-                }
-            }
+            let from = entry.payload.get() as usize;
+            let word = |at: usize| Some(self.table.ligature_actions.get(from + at)?.get());
+            let (terms, falls_short) = terms(word, &mut self.maps, |offset, _| offset)?;
             actions.push(Action::Fold(terms, falls_short));
         }
         Ok(actions)
@@ -841,19 +887,19 @@ fn starts_of(machine: &Machine) -> BTreeSet<u16> {
     all.filter(|glyph| machine.starts_at(*glyph)).collect()
 }
 
-/// The chains of a `morx` table, or nothing without one.
+/// The chains of the table that substitutes glyphs, or nothing without one.
 pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
-    let bytes = sound::table(font, b"morx", sound::has_morx);
-    let (Some(bytes), Ok(table)) = (bytes, font.morx()) else {
-        return Ok(Vec::new());
-    };
     let glyphs = font.maxp().or_refuse("a font without maxp")?.num_glyphs() as u32;
+    let bytes = match table_of(font) {
+        None => return Ok(Vec::new()),
+        Some((bytes, true)) => return mort::substitutions(bytes.as_bytes(), glyphs),
+        Some((bytes, false)) => bytes,
+    };
+    let table = font.morx().or_refuse("a morx table that cannot be read")?;
     let mut chains = Vec::new();
     let mut end = 8;
     for chain in table.chains().iter().take(table.n_chains() as usize) {
-        let Ok(chain) = chain else {
-            continue;
-        };
+        let chain = chain.or_refuse("a morx chain that cannot be read")?;
         let mut start = end + 16 + chain.features().len() * 12;
         end += chain.chain_length() as usize;
         let switches = chain.features().iter().map(|f| Switch {
@@ -864,25 +910,21 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
         });
         let mut substitutions = Vec::new();
         for subtable in chain.subtables().iter().take(chain.n_subtables() as usize) {
-            let Ok(subtable) = subtable else {
-                continue;
-            };
+            let subtable = subtable.or_refuse("a morx subtable that cannot be read")?;
             // Fonts read past the ends of their subtables, up to that of the table.
             let data = bytes.split_off(start + 12).unwrap_or_default();
             start += subtable.length() as usize;
-            let kind = morx::SubtableKind::read_with_args(data, &subtable.coverage());
-            let Ok(kind) = kind else {
+            let number = subtable.coverage() & 0xFF;
+            if !matches!(number, 0..=2 | 4 | 5) {
                 continue;
-            };
+            }
+            let kind = morx::SubtableKind::read_with_args(data, &number);
+            let kind = kind.or_refuse("a morx subtable that cannot be read")?;
             let (rewrite, starts) = rewrite(&kind, glyphs)?;
-            let is_vertical = subtable.is_vertical();
-            let everywhere = subtable.is_all_directions();
-            let backward = [false, true].map(|right_to_left| {
-                subtable.is_backwards() != (right_to_left && !subtable.is_logical())
-            });
+            let (along, backward) = ways(subtable.coverage() >> 24);
             substitutions.push(Substitution {
                 flags: subtable.sub_feature_flags(),
-                along: [everywhere || !is_vertical, everywhere || is_vertical],
+                along,
                 backward,
                 rewrite,
                 starts,
@@ -892,17 +934,31 @@ pub fn substitutions(font: &FontRef) -> Result<Vec<Chain>> {
             default: chain.default_flags(),
             switches: switches.collect(),
             substitutions,
+            looks_again: false,
         });
     }
     Ok(chains)
+}
+
+fn each(lookup: &LookupU16, glyphs: u32) -> (Rewrite, BTreeSet<u16>) {
+    let starts = all_listed::<u16>(&lookup.lookup, glyphs);
+    (Rewrite::Each(values(lookup)), starts)
+}
+
+/// Whether a subtable is for lines across and down, and whether it runs from the end of text that
+/// runs to the right and to the left, by the first byte of its coverage.
+fn ways(coverage: u32) -> ([bool; 2], [bool; 2]) {
+    let is = |bit: u32| coverage & bit != 0;
+    let everywhere = is(0x20);
+    let backward = [false, true].map(|to_the_left| is(0x40) != (to_the_left && !is(0x10)));
+    ([everywhere || !is(0x80), everywhere || is(0x80)], backward)
 }
 
 fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite, BTreeSet<u16>)> {
     use morx::SubtableKind::*;
     let (machine, anew) = match kind {
         NonContextual(lookup) => {
-            let starts = all_listed::<u16>(&lookup.lookup, glyphs);
-            return Ok((Rewrite::Each(values(lookup)), starts));
+            return Ok(each(lookup, glyphs));
         }
         Rearrangement(table) => (machine(table, glyphs, &mut self::Rearrangement)?, false),
         Contextual(table) => {
@@ -924,7 +980,12 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
                 maps: Vec::new(),
             };
             let mut machine = machine(&table.state_table, glyphs, &mut lower)?;
-            components(table, &lower.maps, &mut machine);
+            let component = |offset: &i32, glyph: u16| {
+                let at = usize::try_from(glyph as i32 + offset).ok()?;
+                Some(table.components.get(at)?.get())
+            };
+            let ligature = |sum: usize| Some(table.ligatures.get(sum)?.get().to_u16());
+            components(&lower.maps, component, ligature, 0, &mut machine);
             (machine, true)
         }
         Insertion(table) => {
@@ -937,7 +998,14 @@ fn rewrite<'a>(kind: &'a morx::SubtableKind<'a>, glyphs: u32) -> Result<(Rewrite
 }
 
 /// Fills in what a ligature machine adds up, for the glyphs that can be remembered.
-fn components(table: &morx::LigatureSubtable, offsets: &[i32], machine: &mut Machine) {
+/// `component` is what a glyph adds in a map, and `ligature` what a sum less `base` stands for.
+fn components<K>(
+    keys: &[K],
+    component: impl Fn(&K, u16) -> Option<u16>,
+    ligature: impl Fn(usize) -> Option<u16>,
+    base: usize,
+    machine: &mut Machine,
+) {
     // Remembered glyphs are of a column that some edge remembers, or came from a sum.
     let edges = || {
         machine
@@ -972,14 +1040,11 @@ fn components(table: &morx::LigatureSubtable, offsets: &[i32], machine: &mut Mac
         .collect();
     let mut most = 0;
     loop {
-        machine.maps = offsets
+        machine.maps = keys
             .iter()
-            .map(|offset| {
+            .map(|key| {
                 let glyphs = (0..=DELETED).filter(|glyph| can_be[*glyph as usize]);
-                let value = |glyph: u16| {
-                    let at = usize::try_from(glyph as i32 + offset).ok()?;
-                    Some((glyph, table.components.get(at)?.get()))
-                };
+                let value = |glyph: u16| Some((glyph, component(key, glyph)?));
                 glyphs.filter_map(value).collect()
             })
             .collect();
@@ -996,13 +1061,9 @@ fn components(table: &morx::LigatureSubtable, offsets: &[i32], machine: &mut Mac
                 .map_or(0, |last| last + 1);
             list[..ends].iter().map(|term| peaks[term.0]).sum::<usize>()
         });
-        most = reach.max().unwrap_or(0).min(0xFFFF).max(most);
-        let sums = table
-            .ligatures
-            .iter()
-            .take(most + 1)
-            .map(|g| g.get().to_u16());
-        machine.sums = sums.collect();
+        let reach = reach.max().unwrap_or(0).min(0xFFFF);
+        most = most.max(reach.saturating_sub(base));
+        machine.sums = (0..=most).map_while(&ligature).collect();
         let new: Vec<u16> = machine
             .sums
             .iter()
@@ -1302,6 +1363,56 @@ pub fn choices(font: &FontRef) -> Vec<Choice> {
     all
 }
 
+/// The kind of feature whose settings stand for languages, by one more than their numbers.
+pub const LANGUAGES: u16 = 39;
+
+/// Settings by the language that turns them on, as an OpenType tag: zero for text without one.
+pub fn languages(font: &FontRef, chains: &[Chain]) -> Result<Vec<(u32, u16)>> {
+    let bytes = sound::table(font, b"ltag", sound::has_ltag);
+    let bytes = bytes.as_ref().map_or(&[][..], |bytes| bytes.as_bytes());
+    let word = |at: usize| {
+        Some(u16::from_be_bytes(
+            bytes.get(at..at + 2)?.try_into().unwrap(),
+        ))
+    };
+    let name = |number: u16| {
+        let at = 12 + number as usize * 4;
+        let is_listed = bytes.len() >= 12 && {
+            let count = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
+            (number as u32) < count
+        };
+        let start = word(at).filter(|_| is_listed)? as usize;
+        let name = bytes.get(start..start + word(at + 2)? as usize)?;
+        if name.first().is_none_or(|first| *first == 0) {
+            return None;
+        }
+        // Anything else ends it.
+        let is_part = |c: &&u8| c.is_ascii_alphanumeric() || matches!(**c, b'-' | b'_');
+        let name = name.iter().take_while(is_part).map(|c| *c as char);
+        Some(name.collect::<String>())
+    };
+    let switches = chains.iter().flat_map(|chain| &chain.switches);
+    let settings = switches.filter(|s| s.kind == LANGUAGES && s.setting != 0);
+    let settings: BTreeSet<u16> = settings.map(|s| s.setting).collect();
+    let mut all = Vec::new();
+    for setting in settings {
+        let Some(name) = name(setting - 1) else {
+            // The reference takes the lack of a name for the lack of a language.
+            all.push((0, setting));
+            continue;
+        };
+        let tags = languages::within(&name);
+        if tags.is_empty() {
+            return refuse("forms for a language without an OpenType tag");
+        }
+        all.extend(
+            tags.into_iter()
+                .map(|tag| (u32::from_be_bytes(tag), setting)),
+        );
+    }
+    Ok(all)
+}
+
 /// Settings that turn a switch: its own, and the one it was replaced by.
 pub fn turned_by(switch: &Switch) -> impl Iterator<Item = (u16, u16)> {
     let own = (switch.kind, switch.setting);
@@ -1311,15 +1422,23 @@ pub fn turned_by(switch: &Switch) -> impl Iterator<Item = (u16, u16)> {
         .chain(is_old.then_some((LOWER_CASE, SMALL_CAPS)))
 }
 
-/// Whether text is shaped by the font's `morx` table where it can be. One font has a broken one.
+/// Whether text is shaped by a table that substitutes glyphs where it can be.
 pub fn substitutes(font: &FontRef) -> bool {
+    table_of(font).is_some()
+}
+
+/// That table, and whether it is the older `mort`, which counts only without a `morx`. One font has
+/// a broken one.
+fn table_of<'a>(font: &FontRef<'a>) -> Option<(FontData<'a>, bool)> {
     let length = |tag| {
         font.table_data(tag)
             .map_or(0, |table| table.as_bytes().len())
     };
     let tags = [*b"morx", *b"GSUB", *b"GDEF"];
-    sound::table(font, b"morx", sound::has_morx).is_some()
-        && tags.map(|t| length(Tag::new(&t))) != [19892, 2794, 340]
+    let is_broken = tags.map(|t| length(Tag::new(&t))) == [19892, 2794, 340];
+    let new = sound::table(font, b"morx", sound::has_morx).filter(|_| !is_broken);
+    let old = || sound::table(font, b"mort", sound::has_mort);
+    new.map(|t| (t, false)).or_else(|| Some((old()?, true)))
 }
 
 /// How much every grapheme's advance grows in horizontal and in vertical text. The font says it
@@ -1334,12 +1453,14 @@ pub fn tracking(font: &FontRef) -> [i32; 2] {
         (trak.horiz_offset(), trak.horiz()),
         (trak.vert_offset(), trak.vert()),
     ];
-    sides.map(|(offset, data)| {
+    let [across, down] = sides.map(|(offset, data)| {
         let is_sound = sound::has_tracks(bytes, offset.offset().to_u32() as usize);
         let data = data.transpose().ok().flatten().filter(|_| is_sound);
         let data = data.and_then(|data| track(&data, trak.offset_data(), SIZE));
         data.unwrap_or(0.0).round() as i32
-    })
+    });
+    // Advances down are negative.
+    [across, -down]
 }
 
 /// The value of the normal track, number zero, at a size: between the two tracks and the two sizes

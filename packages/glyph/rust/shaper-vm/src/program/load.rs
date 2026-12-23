@@ -910,6 +910,7 @@ impl Program {
                     op: op as usize,
                     starts,
                     starts_gone: is(STARTS_GONE),
+                    looks_again: is(LOOKS_AGAIN),
                     along: [is(ACROSS), is(DOWN)],
                     turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
                     group: group as usize,

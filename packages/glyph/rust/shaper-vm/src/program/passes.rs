@@ -18,6 +18,8 @@ pub(super) struct Pass {
     /// Glyphs without one of which it does nothing, and whether a deleted one is among them.
     pub starts: u32,
     pub starts_gone: bool,
+    /// Whether only glyphs there are count, and not those there were.
+    pub looks_again: bool,
     /// Whether it is for lines across and down.
     pub along: [bool; 2],
     /// Whether it reads the run from its end, by whether the text runs backward.
@@ -188,7 +190,7 @@ impl Seen {
     }
 
     fn wants(&mut self, program: &Program, glyphs: &[Glyph], pass: &Pass) -> bool {
-        if self.is_short {
+        if self.is_short || pass.looks_again {
             self.look(program, glyphs);
         }
         let mut words = self.classes.iter().zip(program.row(pass.starts));

@@ -17,6 +17,8 @@ pub struct Passes {
     chains: Vec<aat::Chain>,
     placements: Vec<aat::Placement>,
     choices: Vec<aat::Choice>,
+    /// Settings by language.
+    languages: Vec<(u32, u16)>,
     tracking: [i32; 2],
     /// Whether the font has passes that substitute glyphs, and that place them.
     pub rewrites: bool,
@@ -52,6 +54,7 @@ impl Passes {
         };
         Ok(Self {
             glyphs: 0,
+            languages: aat::languages(font, &chains)?,
             chains,
             placements: aat::placements(font)?,
             choices: aat::choices(font),
@@ -158,6 +161,7 @@ impl Passes {
                         (pass.along[1], DOWN),
                         (pass.backward[0], TURNED_FORWARD),
                         (pass.backward[1], TURNED_BACKWARD),
+                        (self.chains[group].looks_again, LOOKS_AGAIN),
                     ]),
                 group: group as u32,
                 bits: pass.flags,
@@ -371,12 +375,22 @@ impl Passes {
             }
         }
         let key = |kind: u16, setting: u16| (kind as u32) << 16 | setting as u32;
-        out.num(self.choices.len() as u32);
+        out.num((self.choices.len() + self.languages.len()) as u32);
         for choice in &self.choices {
             out.all([u32::from_be_bytes(choice.tag), choice.least]);
             out.all([key(choice.kind, choice.setting), choice.is_value as u32]);
             // Settings that are not exclusive come in pairs, of which one is on.
             out.num(key(u16::MAX, if choice.is_exclusive { 0 } else { !1 }));
+        }
+        for (language, setting) in &self.languages {
+            // All that a language asks for counts.
+            out.all([
+                language | LANGUAGE,
+                0,
+                key(aat::LANGUAGES, *setting),
+                0,
+                u32::MAX,
+            ]);
         }
         for chain in &self.chains {
             out.num(chain.default);

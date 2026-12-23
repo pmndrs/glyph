@@ -8,6 +8,7 @@ mod arabic_symbols;
 mod blocklist;
 mod charmap;
 mod kern;
+pub mod languages;
 mod layout;
 mod lookups;
 mod macroman;
@@ -132,7 +133,7 @@ pub fn compile_with_sizes(font: &FontRef, options: Options) -> Result<(Vec<u16>,
     let has_kern = sound::table(font, b"kern", sound::has_kern).is_some();
     if let (true, Ok(kern)) = (has_kern, font.kern()) {
         flags |= F_KERN;
-        let deletes = sound::table(font, b"morx", sound::has_morx).is_some();
+        let deletes = aat::substitutes(font);
         let glyphs = metrics.num_glyphs as u32;
         sections[S_KERN] = kern::write(&mut out, &kern, glyphs, deletes, &mut flags)?;
     }

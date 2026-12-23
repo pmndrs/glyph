@@ -402,10 +402,14 @@ impl Plan {
         let has_machine =
             has_passes && !adds_kerning || kerns && program.kern_table & HAS_KERN_STATES != 0;
         let mut ranges = 0..;
-        let choices = features.iter().filter_map(|f| {
+        let asked = features.iter().filter_map(|f| {
             let range = if f.is_whole { None } else { ranges.next() };
             Chosen::new(&program.choices, f.tag, f.value, range)
         });
+        let language = languages.first().unwrap_or(&0) | LANGUAGE;
+        let own = program.choices.iter().filter(|c| c.tag == language);
+        let own = own.filter_map(|c| Chosen::new(core::slice::from_ref(c), language, 0, None));
+        let choices = own.chain(asked);
         let is_anchored = setup.from != FROM_NOWHERE && first(b"mark") != 0;
         Some(Self {
             direction,

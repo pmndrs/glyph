@@ -563,7 +563,12 @@ fn reference_request(r: &Request) -> harfbuzz::Request {
     let mut request = harfbuzz::Request::new("", r.direction, r.script);
     request.text = r.text.clone();
     request.item = r.item.clone();
-    request.language = r.language.map(|t| harfbuzz::language_of(t.to_be_bytes()));
+    // The name and the tag, which Apple's tables and the others go by.
+    request.language = r.language.map(|tag| {
+        let tag = tag.to_be_bytes();
+        let name = pmndrs_glyph_shaper_vm::compiler::languages::name_of(tag);
+        format!("{name}-{}", harfbuzz::language_of(tag))
+    });
     let features = r.features.iter();
     let features = features.map(|f| harfbuzz::Feature::ranged(f.0, f.1, f.2, f.3));
     request.features = features.collect();
@@ -647,6 +652,12 @@ fn compare(
     inventory.features.extend(choices.collect::<HashSet<_>>());
     inventory.features.sort();
     inventory.features.dedup();
+    let chains = aat::substitutions(font).map_err(|e| e.to_string())?;
+    let languages = aat::languages(font, &chains).map_err(|e| e.to_string())?;
+    let languages = languages.iter().filter(|(tag, _)| *tag != 0);
+    inventory
+        .languages
+        .extend(languages.map(|(tag, _)| Tag::from_be_bytes(tag.to_be_bytes())));
     let sentences = sentences(&inventory);
     let sides = Sides {
         font,
@@ -727,7 +738,11 @@ fn fonts_match() {
     let (mut total, mut wrong, mut refused) = (Tally::default(), 0, BTreeMap::new());
     let mut moved = Vec::new();
     let fonts = each_font(
-        |font| [b"morx", b"kerx", b"trak"].iter().any(|tag| has(font, tag)),
+        |font| {
+            [b"mort", b"morx", b"kerx", b"trak"]
+                .iter()
+                .any(|tag| has(font, tag))
+        },
         |name, font, data, index| {
             if !name.contains(&only) {
                 return;
@@ -902,6 +917,10 @@ fn made_tables_match() {
             }
             if r.direction > 1 && rng.chance(50) {
                 r.features.push((*b"vkrn", 1, 0, u32::MAX));
+            }
+            if rng.chance(40) {
+                let tag = *rng.pick(&[b"FAR ", b"SRB ", b"ZHT ", b"DAN "]);
+                r.language = Some(Tag::new(tag));
             }
             let (expected, actual) = sides.shape(&r, 0, &notes);
             if let Some(class) = difference(&expected, &actual) {

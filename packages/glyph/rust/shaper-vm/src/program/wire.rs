@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -65,6 +65,9 @@ pub const NEVER: u32 = 8;
 pub const FORCED: u32 = 9;
 /// Only by request, and in lines that run down even when the font has no operations for it.
 pub const DOWN_ON_REQUEST: u32 = 10;
+/// With the tag of a language, which has no such bit, the name of what the language itself asks for.
+/// Zero stands for no language.
+pub const LANGUAGE: u32 = 1 << 31;
 pub const WHEN: u32 = 15;
 /// Its operations stop at a zero-width joiner.
 pub const MANUAL: u32 = 16;
@@ -145,6 +148,8 @@ pub const DOWN: u32 = 4;
 /// It reads text that runs forward from its end, and text that runs backward.
 pub const TURNED_FORWARD: u32 = 8;
 pub const TURNED_BACKWARD: u32 = 16;
+/// It runs for the glyphs there are, and not for those there were before other passes.
+pub const LOOKS_AGAIN: u32 = 32;
 
 /// Remembers the place in a ring of eight, which starts out full of the first place.
 pub const NOTE: u32 = 15;
