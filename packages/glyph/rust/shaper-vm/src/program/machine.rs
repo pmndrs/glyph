@@ -193,11 +193,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
     if plan.stacks_marks && run.has_marks {
         marks::place(program, plan, run, horizontal);
     }
-    script::step(program, plan, run, program.styles[plan.style].steps[3])?;
-    if run.backward {
-        run.glyphs.reverse();
-        run.positions.reverse();
-    }
+    turn_around(run);
     if hides {
         match program.glyph_of(0x20) {
             Some(space) if flattens => {
@@ -207,7 +203,22 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
             _ => run.drop_ignorables(),
         }
     }
+    let last = program.styles[plan.style].steps[3];
+    if last != 0 {
+        // Steps go through text as it is read.
+        turn_around(run);
+        script::step(program, plan, run, last)?;
+        turn_around(run);
+    }
     Ok(())
+}
+
+fn turn_around(run: &mut Run) {
+    if run.backward {
+        run.glyphs.reverse();
+        run.positions.reverse();
+        run.side.reverse();
+    }
 }
 
 /// Moves a glyph with the one it is attached to, once that has moved itself.

@@ -463,7 +463,6 @@ impl Steps<'_> {
                 self.burn(self.run.glyphs.len() + 16 * times);
                 if self.run.work != 0 {
                     repeat(&mut self.run.glyphs, at, times);
-                    repeat(&mut self.run.lane, at, times);
                     repeat(&mut self.run.side, at, times);
                     repeat(&mut self.run.positions, at, times);
                 }

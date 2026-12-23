@@ -475,11 +475,15 @@ impl Run {
             } else {
                 self.glyphs[self.write] = self.glyphs[self.read];
                 self.positions[self.write] = self.positions[self.read];
+                if let Some(side) = self.side.get(self.read).copied() {
+                    self.side[self.write] = side;
+                }
                 self.write += 1;
                 self.read += 1;
             }
         }
         self.glyphs.truncate(self.write);
+        self.side.truncate(self.write);
         self.positions.truncate(self.write);
     }
 
