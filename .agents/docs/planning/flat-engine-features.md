@@ -1,3 +1,17 @@
+---
+type: Plan
+title: Flat engine features and proof
+description: Which layout features the flat paragraph engine has, the test that proves each equals the retained engine, and where the two differ on purpose.
+status: draft
+sources:
+  - id: flat-engine
+    resource: ../../../packages/glyph/rust/shaper/src/engine/state/flat.rs
+    title: The flat paragraph engine
+  - id: flat-equals-cold
+    resource: ../../../packages/glyph/rust/shaper/tests/flat_equals_cold.rs
+    title: Seeded edits against the retained engine laid out cold
+---
+
 # Flat engine: features and proof
 
 What the flat engine must do before the retained engine is deleted. A feature is **done** when a
