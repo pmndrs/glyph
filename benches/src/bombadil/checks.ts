@@ -177,18 +177,18 @@ export function checkCarets(
   /** Who is told when a step passes over a stop, or undefined when none may. */
   const passes = (stop: number): (() => void) | undefined => {
     const [before, after] = [text.slice(0, stop), text.slice(stop)];
-    if (questions.passedInvisible !== undefined && (INVISIBLE_BEFORE.test(before) || INVISIBLE_AFTER.test(after))) {
-      return questions.passedInvisible;
-    }
     const joined =
       JOINER_BEFORE.test(before) && EMOJI_AFTER.test(after)
         ? questions.passedJoiner
         : MARKS_BEFORE.test(before) || MARK_AFTER.test(after)
           ? questions.passedJoined
           : undefined;
-    if (joined === undefined) return undefined;
-    clusters ??= new Set(object.glyphs().clusters);
-    return clusters.has(stop) ? undefined : joined;
+    if (joined !== undefined) {
+      clusters ??= new Set(object.glyphs().clusters);
+      if (!clusters.has(stop)) return joined;
+    }
+    // Last, because it is the widest: a joiner is an invisible character as well.
+    return INVISIBLE_BEFORE.test(before) || INVISIBLE_AFTER.test(after) ? questions.passedInvisible : undefined;
   };
   for (const offset of questions.every ? stops : [choose.pick(stops)]) {
     for (const affinity of questions.every ? AFFINITIES : [choose.pick(AFFINITIES)]) {
