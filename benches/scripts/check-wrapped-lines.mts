@@ -326,8 +326,8 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
       };
     };
     // Known fault `rtl-line-start-twice`: a right-to-left paragraph with a line break draws the glyphs at the start of a
-    // line again. A glyph is the same one when its text and its id are.
-    const drawnAs = drawn.map((index) => `${String(view.clusters[index])} ${String(view.glyphIds[index])}`);
+    // line again. The copies keep their stable ids.
+    const drawnAs = drawn.map((index) => view.glyphStableIds[index]!);
     const single = drawn.filter((_, position) => drawnAs.lastIndexOf(drawnAs[position]!) === position);
     const twice = !strict && item.direction !== 'ltr' && HARD_BREAK.test(item.text) && single.length < drawn.length;
     // A deliberate difference, not a fault: HarfBuzz numbers syllables 1 to 15 and starts over, and draws no dotted
