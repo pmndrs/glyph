@@ -8,21 +8,21 @@ stage unicode value 6 82b1685e4c008151
 stage bidi value 8 446984ab434e5df6
 stage style value 26 87c741623946e75f
 stage shaping_run value 5 8b6f8175a39d831f
-stage shape value 14 3c23cbe323b96c45
-stage cluster value 29 7ed8556452f1f932
+stage shape value 14 a5702230a68b1a25
+stage cluster value 29 af385e7d1bf3279d
 stage cluster identity 4 64bc14ead8b82e43
 stage cluster repr 8 fa81991872c4f248
 stage run_local repr 16 5580e6b6a436ab7e
 stage flow value 35 db68b522c75a9f29
 stage positioned identity 3 4eeea13c611f8c55
-stage positioned value 13 cb13181d45b048f2
+stage positioned value 13 e8b1965ece8cdd7e
 stage positioned repr 16 bde8007c2eb87de7
-stage public value 13 76fbe25450450ee3
+stage public value 13 85d136db4b56def1
 stage public identity 1 dfd36a3d76d4bec3
 stage view identity 4 cc2bb089c5155899
-stage view value 40 c07ac70a92126ee7
-stage wire wire 1 d9a4930b5651f665
-stage gather identity 7 c7354fac8eba98a2
+stage view value 40 0a3246c081a57ec5
+stage wire wire 1 4287cd506f554e8a
+stage gather identity 7 397cd81c11cd3392
 stage gather value 36 829aba875a7fafc4
 stage gpu identity 2 6e8ad749cbc1d670
 stage gpu value 3 edadaf627d31200d
@@ -32,17 +32,17 @@ class identity 22 45e4754f384ccea0
 class repr 40 9d2b3483b40ed305
 class wire 1 118602be720c0f7f
 step 02 width 217.75 + replace 1 at 0 + insert SpacedWord (207 units) at 2
-class value 266 c2a5751d06244d22
+class value 266 ab53db605c42fa04
 class identity 24 50c7153bd23228d4
 class repr 63 ac7ac2915abd3f29
 class wire 1 119def84e204fd72
 step 03 insert HardBreak (1 units) at 191
-class value 266 4d012b2fc3ad0ba6
+class value 266 35befa65f67cf173
 class identity 24 75afcc13dab20735
 class repr 63 5eabcb57ecb595f9
 class wire 1 f2bbcf088652210f
 step 04 add span 129..177 + insert Foreign (8 units) at 83 + replace 4 at 10
-class value 266 26bf70ca36b076a3
+class value 266 5b58e43af1c4973c
 class identity 24 f918390ca645caa4
 class repr 63 0610b60f1a108006
 class wire 1 9384546bf74c51c5

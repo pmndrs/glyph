@@ -235,6 +235,13 @@ never set and every other flag is as upstream sets it.
 | `src/hb/kerning.rs`      | `machine_kern` flags the whole buffer through `unsafe_to_concat_pair` and marks only pairs that are not simple; the cross-stream chain and `apply_state_machine_kerning` call `unsafe_beyond_pairs`; the two scratch flags below are set. |
 | `src/hb/buffer.rs`       | `unsafe_beyond_pairs`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE`, `HB_BUFFER_SCRATCH_FLAG_KERN_TABLE_FLAGGED` and `GlyphBuffer::kern_table_flagged`.                                                                                            |
 
+### `GlyphBuffer::join_graphemes` (additive, not offered upstream)
+
+HarfBuzz's graphemes are older than Unicode 17's: a Devanagari or Bengali conjunct is several clusters. The shaper calls this
+after shaping, with the starts of the paragraph's graphemes. Every glyph takes the start of its grapheme as cluster, and the
+flags of the glyphs there. So a flag inside a conjunct no longer forbids a line break before it. A grapheme that starts inside a
+cluster gets every flag.
+
 ### Dotted circles more than 15 syllables apart
 
 A mark without a letter gets a dotted circle, one per syllable. The release remembers the last _broken_
@@ -286,7 +293,7 @@ the published crate and is not vendored.
 2. In `harfrust/Cargo.toml` add `aat = []`, `language-tags = []`, `rand = []` and `variations = []`
    under `[features]` and add all four to `default`.
 3. Drop this file, `src/hb/simple_text.rs`, its `mod` and re-export lines,
-   `SubtableInfo::primary_coverage` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
+   `SubtableInfo::primary_coverage`, `GlyphBuffer::join_graphemes` and the `UNSAFE_TO_CONCAT_BEYOND_PAIRS` changes. Restore `src/hb/ucd_table.rs` from `ucd_table_upstream.rs`
    (the split belongs in upstream's generator, `gen-ucd-table.py`, if it is offered at all) and drop
    `tools/`. The `shape` dead-code attribute is independent and can be sent
    separately.
