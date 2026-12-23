@@ -283,7 +283,8 @@ impl<'a> Font<'a> {
         // SAFETY: the numbers outlive the call.
         unsafe {
             (self.hb.hb_font_get_glyph_v_origin)(self.font, glyph, &mut x, &mut y);
-            [-(self.hb.hb_font_get_glyph_v_advance)(self.font, glyph), y]
+            let down = (self.hb.hb_font_get_glyph_v_advance)(self.font, glyph);
+            [down.wrapping_neg(), y]
         }
     }
 

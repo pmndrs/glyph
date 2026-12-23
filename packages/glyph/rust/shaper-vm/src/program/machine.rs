@@ -157,7 +157,7 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
         Some(if horizontal {
             program.advances[glyph]
         } else {
-            -program.numbers.heights[glyph]
+            program.numbers.heights[glyph].wrapping_neg()
         })
     };
     for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {

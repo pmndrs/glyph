@@ -90,8 +90,12 @@ pub(super) const NO_BOX: [i32; 4] = [i32::MIN; 4];
 
 /// The whole number at or below another.
 fn below(value: f64) -> i32 {
-    let whole = value as i32;
-    whole.saturating_sub((whole as f64 > value) as i32)
+    fit(floor(value))
+}
+
+fn floor(value: f64) -> i64 {
+    let whole = value as i64;
+    whole.saturating_sub((whole as f64 > value) as i64)
 }
 
 fn above(value: f32) -> i32 {
@@ -384,6 +388,12 @@ impl Program {
                         // Nothing varies here, not even by a region that is everywhere.
                         _ if is_origin => from,
                         ANEW => round(by),
+                        // Lengths have no sign and take one bit more, which HarfBuzz keeps.
+                        ADDED if lane <= HEIGHTS => {
+                            (from as f32 + floor(by as f64 + 0.5) as f32) as u32 as i32
+                        }
+                        // Boxes are in single precision from then on.
+                        ADDED if lane == BOXES => from.saturating_add(round(by)) as f32 as i32,
                         ADDED => from.saturating_add(round(by)),
                         ROUNDED_TOGETHER => round(from as f32 + by),
                         FRACTION => (f32::from_bits(from as u32) + by).to_bits() as i32,
@@ -393,7 +403,7 @@ impl Program {
                         _ => above(by).max(*to),
                     };
                     // Nothing advances backwards, and fonts that would have it so stand still.
-                    if lane <= HEIGHTS {
+                    if lane <= HEIGHTS && way != ADDED {
                         *to = (*to).max(0);
                     }
                 }
@@ -411,16 +421,23 @@ impl Program {
     fn center(&mut self) {
         let (gives_heights, gives_origins) = (self.gives_heights, self.gives_origins);
         let numbers = &mut self.numbers;
-        let line = |i: usize| numbers.facts.get(i).map_or(0, |side| side.wrapping_abs());
-        let (above, under) = (line(5), line(6));
+        // Negative, as that way is one more.
+        let line = |i: usize| {
+            numbers
+                .facts
+                .get(i)
+                .map_or(0, |side| (*side).min(side.wrapping_neg()))
+        };
+        let (above, under) = (line(5).saturating_neg(), line(6));
         if gives_heights {
-            numbers.heights.fill(above.wrapping_add(under));
+            let down = under.saturating_sub(above);
+            numbers.heights.fill(down.wrapping_neg());
         }
         if gives_origins {
             numbers.origins.fill(above);
             for (origin, shape) in numbers.origins.iter_mut().zip(&numbers.boxes) {
                 if let Some([_, top, _, height]) = extents(shape) {
-                    let room = above.saturating_add(under) as i64 + height as i64;
+                    let room = above.saturating_sub(under) as i64 + height as i64;
                     *origin = fit(top as i64 + (room >> 1));
                 }
             }

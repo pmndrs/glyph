@@ -107,8 +107,8 @@ impl Position {
     /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
     pub(super) fn flatten(&mut self, back: bool) {
         if back {
-            self.x_offset -= self.x_advance;
-            self.y_offset -= self.y_advance;
+            self.x_offset = self.x_offset.saturating_sub(self.x_advance);
+            self.y_offset = self.y_offset.saturating_sub(self.y_advance);
         }
         (self.x_advance, self.y_advance) = (0, 0);
     }

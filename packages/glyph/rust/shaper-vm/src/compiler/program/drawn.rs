@@ -57,6 +57,8 @@ impl Pen<'_> {
         let bearing = self.hmtx.and_then(|t| t.side_bearing(id)).unwrap_or(0);
         let mut start = outline.x_min() as f32 - bearing as f32;
         let whole = match outline {
+            // The library fails on outlines without points.
+            Glyph::Simple(outline) if outline.num_points() == 0 => return Some(start),
             Glyph::Simple(outline) => {
                 let mut points = vec![Point::<i32>::default(); outline.num_points()];
                 let mut flags = vec![Default::default(); points.len()];

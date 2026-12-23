@@ -508,6 +508,10 @@ fn turned(by: &Transform, [x, y]: &Place) -> Place {
 }
 
 fn simple(outline: &SimpleGlyph) -> (Vec<[f32; 2]>, Vec<usize>) {
+    // The library fails on outlines without points.
+    if outline.num_points() == 0 {
+        return (Vec::new(), Vec::new());
+    }
     let mut points = vec![Point::<i32>::default(); outline.num_points()];
     let mut flags = vec![Default::default(); points.len()];
     if outline.read_points_fast(&mut points, &mut flags).is_err() {
@@ -664,4 +668,18 @@ pub fn least<'f>(sums: impl Iterator<Item = &'f Sum>, alike: &Alike) -> Vec<Sum>
         kept.push(sum);
     }
     kept.into_iter().map(|kept| kept.sum.clone()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use read_fonts::{FontData, FontRead};
+
+    /// A glyph of instructions alone, as subsets keep of one that is hinted.
+    #[test]
+    fn outline_without_points_is_empty() {
+        let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
+        let outline = SimpleGlyph::read(FontData::new(&bytes)).unwrap();
+        assert_eq!(simple(&outline), (Vec::new(), Vec::new()));
+    }
 }
