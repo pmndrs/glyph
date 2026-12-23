@@ -71,6 +71,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub struct Shaped {
     pub glyphs: Vec<Glyph>,
     pub kern_flagged: Option<bool>,
@@ -910,6 +911,22 @@ pub fn program_plan(font: &vm::program::Program, r: &Request) -> Option<vm::prog
         &languages,
         &features,
     )
+}
+
+/// Scripts no program has steps for yet. No other request may be refused.
+pub const UNFINISHED: [&[u8; 4]; 3] = [b"Khmr", b"Mymr", b"Qaag"];
+
+/// What a refused request is counted under. It fails for one that should have been shaped.
+pub fn refusal(font: &FontRef, r: &Request) -> String {
+    let script = String::from_utf8_lossy(&r.script);
+    let features = font.gsub().ok().and_then(|gsub| gsub.feature_list().ok());
+    let is_stretch = |f: &read_fonts::tables::layout::FeatureRecord| f.feature_tag() == Tag::new(b"stch");
+    if features.is_some_and(|list| list.feature_records().iter().any(is_stretch)) {
+        return "stretching, not finished".into();
+    }
+    assert!(UNFINISHED.contains(&&r.script), "refused: {r:?}");
+    let way = if r.direction < 2 { "across" } else { "down" };
+    format!("{script} {way}, not finished")
 }
 
 const WHOLE: (u32, u32) = (0, u32::MAX);

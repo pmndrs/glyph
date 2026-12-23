@@ -313,8 +313,11 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
             features,
             buffer: vm::Buffer::default(),
             program: program.as_ref().and_then(|program| {
-                let plan = program_plan(program, &request)?;
-                Some((program, plan, vm::program::Run::default()))
+                let plan = program_plan(program, &request);
+                if plan.is_none() {
+                    refusal(&font, &request);
+                }
+                Some((program, plan?, vm::program::Run::default()))
             }),
             shaped: 0,
             programmed: 0,
