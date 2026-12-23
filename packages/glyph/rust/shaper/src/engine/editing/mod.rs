@@ -25,6 +25,10 @@
 //! A boundary inside a conjunct is still a valid offset: a caret or a range may name it and is
 //! drawn by the same division, but no movement rests there and no hit lands there.
 //!
+//! An invisible character, such as a direction mark or a joiner, has the same stops whether or not
+//! the font has a glyph for it: it takes no width, and both its sides are stops where it is a
+//! grapheme of its own.
+//!
 //! # Affinity
 //!
 //! A position is `{offset, affinity}`. `Downstream` attaches the caret to the grapheme that

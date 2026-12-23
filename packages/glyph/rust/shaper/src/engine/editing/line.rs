@@ -443,6 +443,10 @@ impl<S: LayoutSource> Editing<S> {
     ) {
         let boundaries = self.boundaries();
         let count = group_end - group_start;
+        // An invisible character the font has no glyph for joins its neighbour's cluster. It
+        // takes no width there, and both its sides stay stops, as in a font that has one.
+        let invisible = |index: usize| self.is_invisible(group_start + index);
+        let drawn = (0..count).filter(|index| !invisible(*index)).count();
         let cluster_start = boundaries[group_start];
         let cluster_end = boundaries[group_end];
         let rtl = owner.level & 1 != 0;
@@ -451,27 +455,31 @@ impl<S: LayoutSource> Editing<S> {
         let width = right - left;
         // Interior stops as distances from the cluster's logical start edge: the font's
         // ligature carets, else the boundaries between the cluster's own glyphs when it has one
-        // per grapheme, else an even division.
+        // per drawn grapheme, else an even division.
         let mut interior = [0.0_f64; MAX_LIGATURE_CARETS];
-        let measured = count - 1 <= MAX_LIGATURE_CARETS
+        let measured = (2..=MAX_LIGATURE_CARETS + 1).contains(&drawn)
             && ((ligature
-                && self.font_carets(glyphs, count - 1, (left, right), rtl, &mut interior))
-                || glyph_boundaries(glyphs, count, (left, right), rtl, &mut interior));
+                && self.font_carets(glyphs, drawn - 1, (left, right), rtl, &mut interior))
+                || glyph_boundaries(glyphs, drawn, (left, right), rtl, &mut interior));
         // The x of the logical edge before grapheme `index`. The outer two are the cluster's own
         // edges exactly, so neighbouring clusters share them bit for bit.
         let edge = |index: usize| -> f64 {
-            let distance = if measured {
-                interior[index.saturating_sub(1).min(MAX_LIGATURE_CARETS - 1)]
+            let before = if index == count {
+                drawn
             } else {
-                width * index as f64 / count as f64
+                (0..index).filter(|index| !invisible(*index)).count()
             };
-            match (index, rtl) {
-                (0, false) => left,
-                (0, true) => right,
-                (index, false) if index == count => right,
-                (index, true) if index == count => left,
-                (_, false) => left + distance,
-                (_, true) => right - distance,
+            let distance = if measured {
+                interior[before.saturating_sub(1).min(MAX_LIGATURE_CARETS - 1)]
+            } else {
+                width * before as f64 / drawn.max(1) as f64
+            };
+            let at_start = index == 0 || (index < count && before == 0);
+            match (at_start, index == count || before == drawn, rtl) {
+                (true, _, false) | (false, true, true) => left,
+                (true, _, true) | (false, true, false) => right,
+                (false, false, false) => left + distance,
+                (false, false, true) => right - distance,
             }
         };
         let cell = |index: usize| -> Cell {
@@ -483,7 +491,7 @@ impl<S: LayoutSource> Editing<S> {
                 left: cell_left,
                 right: cell_right,
                 level: owner.level,
-                stop_at_start: index == 0 || ligature,
+                stop_at_start: index == 0 || ligature || invisible(index) || invisible(index - 1),
                 cluster_start,
                 cluster_end,
             }
@@ -533,6 +541,19 @@ impl<S: LayoutSource> Editing<S> {
             }
         }
         false
+    }
+
+    /// Whether a grapheme holds only characters that are never drawn.
+    fn is_invisible(&self, grapheme: usize) -> bool {
+        let boundaries = self.boundaries();
+        let unit = |index: usize| boundaries[index] as usize;
+        self.source
+            .text()
+            .get(unit(grapheme)..unit(grapheme + 1))
+            .is_some_and(|units| {
+                char::decode_utf16(units.iter().copied())
+                    .all(|character| character.is_ok_and(is_default_ignorable))
+            })
     }
 
     /// Whether the graphemes of one shaping cluster are components of a typographic ligature:
@@ -599,6 +620,30 @@ fn fill_stops(
         *stop = distance;
     }
     true
+}
+
+/// `Default_Ignorable_Code_Point`, Unicode 17.
+fn is_default_ignorable(character: char) -> bool {
+    matches!(
+        character as u32,
+        0xad
+            | 0x34f
+            | 0x61c
+            | 0x115f..=0x1160
+            | 0x17b4..=0x17b5
+            | 0x180b..=0x180f
+            | 0x200b..=0x200f
+            | 0x202a..=0x202e
+            | 0x2060..=0x206f
+            | 0x3164
+            | 0xfe00..=0xfe0f
+            | 0xfeff
+            | 0xffa0
+            | 0xfff0..=0xfff8
+            | 0x1bca0..=0x1bca3
+            | 0x1d173..=0x1d17a
+            | 0xe0000..=0xe0fff
+    )
 }
 
 /// Scripts whose multi-grapheme shaping clusters are ligatures with caret stops inside. Every

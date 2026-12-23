@@ -327,3 +327,44 @@ fn a_zero_width_grapheme_is_a_logical_stop_and_no_visual_one() {
     assert_eq!(step(2, TextDirection::Left), 0);
     assert_eq!(queries.range_rects(1, 2).unwrap(), vec![]);
 }
+
+#[test]
+fn an_invisible_character_has_the_same_stops_with_and_without_a_glyph() {
+    // A CJK letter, LEFT-TO-RIGHT MARK, a CJK letter.
+    let text = "\u{5b57}\u{200e}\u{5b57}";
+    let drawn = Mock::new(text, &[0, 1, 2, 3])
+        .glyph(0, 0, 1, 20.0)
+        .glyph(1, 0, 2, 0.0)
+        .glyph(2, 0, 1, 20.0)
+        .queries();
+    let joined = Mock::new(text, &[0, 1, 2, 3])
+        .glyph(0, 0, 1, 20.0)
+        .glyph(2, 0, 1, 20.0)
+        .queries();
+    for queries in [&drawn, &joined] {
+        assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+        assert_eq!(xs(queries, &[0, 1, 2, 3]), [0.0, 20.0, 20.0, 40.0]);
+    }
+    // Before the letter it joins, and after a right-to-left one.
+    let before = Mock::new("\u{200d}\u{5b57}", &[0, 1, 2])
+        .glyph(0, 0, 1, 20.0)
+        .queries();
+    assert_eq!(before.caret_stops().unwrap(), [0, 1, 2]);
+    assert_eq!(xs(&before, &[0, 1, 2]), [0.0, 0.0, 20.0]);
+    let after = Mock::new("\u{5d0}\u{200f}", &[0, 1, 2])
+        .rtl(80.0)
+        .glyph(0, 1, 1, 20.0)
+        .queries();
+    assert_eq!(after.caret_stops().unwrap(), [0, 1, 2]);
+    assert_eq!(xs(&after, &[0, 1, 2]), [100.0, 80.0, 80.0]);
+}
+
+#[test]
+fn an_invisible_character_leaves_the_stops_of_a_ligature_where_they_were() {
+    let queries = Mock::new("fi\u{200e}", &[0, 1, 2, 3])
+        .glyph(0, 0, 7, 9.0)
+        .carets(7, &[400])
+        .queries();
+    assert_eq!(queries.caret_stops().unwrap(), [0, 1, 2, 3]);
+    assert_eq!(xs(&queries, &[0, 1, 2, 3]), [0.0, 4.0, 9.0, 9.0]);
+}
