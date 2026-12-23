@@ -65,10 +65,6 @@ const sendsLog = query.get('log') === '1';
 
 const IDLE_EVERY = 4;
 const CARETS_PER_FRAME = 6;
-/** Fewer line breaks than any text was seen to vanish at. */
-const FEWEST_BREAKS = 5;
-/** Glyphs in one leaf of the segment-indexed layout. */
-const LEAF_GLYPHS = 64;
 const MOST_UNITS = 4_000;
 const CALLBACK_FAILURE = 'thrown by a layout callback of the Bombadil page';
 
@@ -155,18 +151,12 @@ const models = (): TextModel[] => Array.from(texts.values(), (entry) => entry.mo
 const createStage = (): Stage => renderer.createStage(`bombadil-${String((stages += 1))}`);
 const mount = (stage: Stage, model: TextModel): StageText => stage.add(properties(model, stacks), model.x, model.y);
 
-/** Known fault `last-text-kept`. */
-function shapeWhenEmpty(): void {
-  if (texts.size === 0 && avoids('last-text-kept')) glyph.shape();
-}
-
 function removeText(id: number): void {
   const entry = texts.get(id);
   if (entry === undefined) return;
   if (fault !== 'ghost-text') entry.text.dispose();
   texts.delete(id);
   if (selection?.id === id) selection = undefined;
-  shapeWhenEmpty();
 }
 
 /** The nearest caret stop at or after `offset`, as Glyph tells it. */
@@ -314,11 +304,8 @@ function recreate(): void {
   const empty = createStage();
   empty.draw(scrollY);
   empty.dispose();
-  let latest = resources();
+  const latest = resources();
   releasedFirst ??= latest;
-  if (latest.textures > releasedFirst.textures && avoids('webgl2-textures-kept')) {
-    latest = { ...latest, textures: releasedFirst.textures };
-  }
   publishState({ released: { checks: state.released.checks + 1, first: releasedFirst, latest } });
   live = createStage();
   plantGlyph(live, nudge);
@@ -352,7 +339,6 @@ async function frame(batch: readonly Pending[]): Promise<void> {
       }
     }
   }
-  applied.push(...avoidVanishing(notes));
   log.push(applied);
   send('log', applied);
   plantErrors();
@@ -412,46 +398,6 @@ async function frame(batch: readonly Pending[]): Promise<void> {
     failures: { provoked, problem: failureProblem },
     known: Object.fromEntries(known),
   });
-}
-
-const shapedGlyphs = (stage: Stage, model: TextModel): number => mount(stage, uncut(model)).object.glyphs().glyphCount;
-
-function uncut(model: TextModel): TextModel {
-  const { maxLines: _lines, overflow: _overflow, ...layout } = model.layout;
-  return { ...model, layout };
-}
-
-const lineBreaks = (text: string): number => text.split('\n').length - 1;
-
-/**
- * Known fault `text-vanishes`: also types a letter when this frame changes a text of many line breaks, and uncuts every
- * cut text that it takes across 64 shaped glyphs.
- */
-function avoidVanishing(notes: FrameNotes): readonly Op[] {
-  if (!known.has('text-vanishes')) return [];
-  const ops: Op[] = [];
-  for (const entry of texts.values()) {
-    const { model, drawn } = entry;
-    if (drawn === undefined || drawn === model) continue;
-    if (lineBreaks(model.text) >= FEWEST_BREAKS && avoids('text-vanishes')) {
-      const end = model.text.length;
-      const letter: Op = { op: 'replace', id: model.id, start: end, end, insert: 'x' };
-      apply(letter, notes);
-      ops.push(letter);
-    }
-    if (model.layout.maxLines === undefined) continue;
-    const aside = createStage();
-    try {
-      const crosses = shapedGlyphs(aside, drawn) < LEAF_GLYPHS !== shapedGlyphs(aside, model) < LEAF_GLYPHS;
-      if (!crosses || !avoids('text-vanishes')) continue;
-    } finally {
-      aside.dispose();
-    }
-    const op: Op = { op: 'set', id: model.id, patch: { layout: uncut(model).layout } };
-    apply(op, notes);
-    ops.push(op);
-  }
-  return ops;
 }
 
 function draw(notes: FrameNotes): void {
@@ -808,7 +754,7 @@ window.glyphBombadil = {
   act(name) {
     const action = ACTIONS[name];
     if (action === undefined) throw new Error(`unknown action ${name}`);
-    return enqueue(() => (name === 'trap' && avoids('crash-loses-text') ? [] : action(world)));
+    return enqueue(() => action(world));
   },
   async replay(frames) {
     for (const ops of frames) await enqueue(() => ops);

@@ -38,7 +38,6 @@ const { values: options } = parseArgs({
 /** Without `--strict`, known faults are counted, and do not fail the check. */
 const strict = options.strict;
 let knownEdges = 0;
-let knownCalt = 0;
 let knownSpaces = 0;
 let moreCircles = 0;
 /** How far a place may be from HarfBuzz's, in pixels: the layout is in 32-bit floats. */
@@ -155,8 +154,6 @@ interface Line {
   readonly readings: readonly (readonly Run[])[];
   /** The same runs cut at spaces, where HarfBuzz forgets no dotted circle. */
   readonly apart: readonly Run[] | undefined;
-  /** The same runs without the contextual forms of Hangul (known fault `hangul-calt`), when there are any. */
-  readonly withoutCalt: readonly Run[] | undefined;
   /** The same runs with the next word still after them. */
   readonly unbroken: readonly Run[] | undefined;
   readonly ids: readonly number[];
@@ -255,11 +252,6 @@ function scriptsOf(text: string): string[] {
 
 /** White space a line may break at, which a no-break space is not. */
 const BREAKING_SPACE = /[^\S\u00a0\u202f]/u;
-/** A run of Hangul as HarfRust shapes it: without `calt`, which HarfBuzz 15.2.0 applies to syllables. */
-const plainHangul = (run: Run): Run => ({
-  ...run,
-  key: JSON.stringify([...(JSON.parse(run.key) as string[]), '-calt']),
-});
 const HARD_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
 const inRun = (run: Piece, unit: number): boolean => unit >= run.start && unit < run.end;
@@ -392,10 +384,6 @@ function layout(item: Case): { readonly lines: readonly Line[]; readonly faults:
             ]),
       ],
       apart: apart(),
-      withoutCalt:
-        strict || !runs.some((run) => run.script === 'Hang')
-          ? undefined
-          : runs.map((run) => (run.script === 'Hang' ? plainHangul(shape(run)) : shape(run))),
       unbroken: unbroken(),
       ids: drawn.map((index) => view.glyphIds[index]!),
       x: drawn.map((index) => view.x[index]!),
@@ -513,12 +501,6 @@ function compare(line: Line): Fault | undefined {
     moreCircles += 1;
     return undefined;
   }
-  if (fault.kind === 'glyphs' && line.withoutCalt !== undefined) {
-    if (compareReading(line, line.withoutCalt) === undefined) {
-      knownCalt += 1;
-      return undefined;
-    }
-  }
   const known = !strict && fault.kind === 'glyphs' && line.unbroken !== undefined;
   if (!known || compareReading(line, line.unbroken) !== undefined) return fault;
   knownEdges += 1;
@@ -577,12 +559,7 @@ function check(cases: readonly Case[]): {
   const layouts = cases.map((item) => ({ item, ...layout(item) }));
   shapeAll(
     layouts.flatMap(({ lines }) =>
-      lines.flatMap(({ readings, unbroken, apart, withoutCalt }) => [
-        ...readings.flat(),
-        ...(withoutCalt ?? []),
-        ...(unbroken ?? []),
-        ...(apart ?? []),
-      ]),
+      lines.flatMap(({ readings, unbroken, apart }) => [...readings.flat(), ...(unbroken ?? []), ...(apart ?? [])]),
     ),
   );
   const faults = layouts.flatMap(({ item, lines, faults: own }) => {
@@ -738,11 +715,6 @@ for (const [name, cases] of sets) {
 }
 process.stdout.write(`${String(shaped.size)} runs shaped by HarfBuzz in ${String(processes)} processes\n`);
 handle.dispose();
-if (knownCalt > 0) {
-  process.stdout.write(
-    `known fault hangul-calt, ${String(knownCalt)} times: a line of Hangul had no contextual forms, such as the space between two syllables\n`,
-  );
-}
 if (knownSpaces > 0) {
   process.stdout.write(
     `known fault rtl-space-break, ${String(knownSpaces)} times: a right-to-left line did not break at its space and left the column\n`,

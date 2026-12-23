@@ -4,6 +4,7 @@ import {
   boundaries,
   column,
   flowing,
+  moveBoxes,
   hasSizes,
   hasStrays,
   isColumn,
@@ -117,6 +118,8 @@ const ON_TEXT = {
     if (model.flow === undefined || !isShortWords(model) || world.choose.chance(0.08))
       return { op: 'set', id: model.id, patch: flowing(world.choose, model) };
     if (world.choose.chance(0.2)) return editWord(world, model);
+    if (world.choose.chance(0.3) && model.flow.regions.some(({ exclusions }) => exclusions?.length))
+      return { op: 'set', id: model.id, patch: { flow: moveBoxes(world.choose, model.flow) } };
     const { 0: letter, index } = world.choose.pick([...model.text.matchAll(/[inW]|\S/gu)]);
     const stops = boundaries(model.text);
     const [start, end] = [

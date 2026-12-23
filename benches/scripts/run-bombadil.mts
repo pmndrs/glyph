@@ -121,7 +121,7 @@ async function test(run: Run, page: ServedPage): Promise<Outcome> {
       seed: String(seed),
       loop: run.loop ?? 'shape',
       fault: run.fault ?? '',
-      known: strict ? '' : knownFaultsOf(run.renderer, run.backend, run.loop ?? 'shape', engine, only).join(','),
+      known: strict ? '' : knownFaultsOf(run.renderer, engine, only).join(','),
       ...(engine === undefined ? {} : { engine }),
       ...(fresh === undefined ? {} : { fresh }),
       log: '1',

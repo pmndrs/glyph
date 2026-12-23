@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import type { Browser } from 'playwright';
 
 import { brokenProperties } from '../bombadil/properties.ts';
-import type { Backend, Op, PageState, RendererName } from '../src/bombadil/contract.ts';
+import type { Op, PageState, RendererName } from '../src/bombadil/contract.ts';
 import { knownFaultsOf } from '../src/bombadil/known-faults.ts';
 import { buildBombadilPage, serveBombadilPage } from './support/bombadil-page.mts';
 import { launchProjectChromium } from './support/project-chromium.mts';
@@ -27,13 +27,7 @@ for (const name of ['renderer', 'backend', 'formats', 'fault', 'pixels', 'loop',
 
 const known = process.argv.includes('--strict')
   ? []
-  : knownFaultsOf(
-      (option('renderer') ?? 'three') as RendererName,
-      (option('backend') ?? 'webgpu') as Backend,
-      option('loop') === 'render' ? 'render' : 'shape',
-      option('engine'),
-      option('known')?.split(','),
-    );
+  : knownFaultsOf((option('renderer') ?? 'three') as RendererName, option('engine'), option('known')?.split(','));
 pageQuery.set('known', known.join(','));
 
 // Sampled caret questions would differ once a frame is removed.

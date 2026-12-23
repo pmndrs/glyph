@@ -1,6 +1,6 @@
 // The model side of the page: what a text is, how an edit changes it, and the seeded choices of a run. Nothing here
 // asks Glyph anything, so it can disagree with Glyph.
-import type { ParagraphLayout, TextStyle } from '@pmndrs/glyph';
+import type { ParagraphLayout, TextFlow, TextStyle } from '@pmndrs/glyph';
 
 import type { FontOrder, Format, SpanModel, TextModel } from './contract';
 
@@ -99,6 +99,10 @@ const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
     '가',
     '밟의',
     '\u1112\u1161\u11ab',
+    // The letters of a syllable, typed one by one.
+    '\u1112',
+    '\u1161',
+    '\u11ab',
     '\u1159\u119e\u11ab',
     '\u1100',
     '\u1161',
@@ -237,10 +241,33 @@ export function flowing(
     width: count * (inline + 8) - 8,
     layout: {
       ...(choose.chance(0.1) ? { firstLineIndent: choose.pick([12, 40]) } : {}),
-      ...(choose.chance(0.1) ? { dropCap: { lines: 2 + choose.below(2) } } : {}),
+      ...(choose.chance(0.25)
+        ? {
+            dropCap: {
+              lines: 2 + choose.below(2),
+              align: choose.pick(['text-top', 'baseline'] as const),
+              marginBlock: choose.pick([0, 12, 30]),
+            },
+          }
+        : {}),
     },
     style: { ...(style.color === undefined ? {} : { color: style.color }), fontSize: 16, lineHeight: 1.2 },
     flow: { regions },
+  };
+}
+
+/** The same columns with their boxes at other heights, which lays the lines out again without a change of the text. */
+export function moveBoxes(choose: Random, flow: TextFlow): TextFlow {
+  return {
+    regions: flow.regions.map((region) => ({
+      ...region,
+      exclusions: (region.exclusions ?? []).map((box) => {
+        if (box.shape.kind !== 'rectangle') return box;
+        const [left, top, right, bottom] = box.shape.bounds;
+        const next = 8 * choose.below(12);
+        return { ...box, shape: { ...box.shape, bounds: [left, next, right, next + bottom - top] as const } };
+      }),
+    })),
   };
 }
 
