@@ -1,6 +1,7 @@
 //! Which operations a script, language, direction and set of features run, and under which masks.
 
 use super::load::Program;
+use super::passes::Chosen;
 use super::record::{JOINER, NON_JOINER};
 use super::wire::*;
 use alloc::vec;
@@ -71,6 +72,15 @@ pub struct Plan {
     pub(super) masks: Vec<(u32, u32)>,
     /// Whether characters stand in for a `vert` feature.
     pub(super) upright: bool,
+    /// Whether the font's passes substitute glyphs, and what requests make of them.
+    pub(super) rewrites: bool,
+    pub(super) chosen: Vec<Chosen>,
+    /// Where positions come from: `FROM_LOOKUPS` and the like.
+    pub(super) from: u32,
+    /// Whether the font's passes kern after lookups that do not.
+    pub(super) adds_kerning: bool,
+    /// Bits of glyphs that kern.
+    pub(super) kern_mask: u32,
     /// Whether the legacy kern table is consulted.
     pub(super) kerns: bool,
     /// Whether marks are placed by their boxes.
@@ -106,7 +116,7 @@ impl Rounds<'_> {
                 script: 0,
                 steps: Vec::new(),
                 positions,
-                triggers: vec![(0, 0); self.program.classes * self.program.kinds],
+                triggers: vec![(0, 0); self.program.classes * self.program.kinds + 1],
             });
         }
         let Some(round) = self.all.last_mut() else {
@@ -190,6 +200,8 @@ impl Plan {
 
         // Features in the order of their names, which is the order mask bits are given out in.
         let mut masks = vec![(0, 0); program.features.len()];
+        // Features last asked for over the whole text, which leaves no say to ranges before.
+        let mut settled = vec![false; program.features.len()];
         let mut mask = WHOLE;
         let mut free = 4;
         for (slot, (tag, says)) in program.features.iter().zip(&style.features).enumerate() {
@@ -210,7 +222,10 @@ impl Plan {
                 max: most,
                 default: if on { most } else { 0 },
             });
-            for feature in features.iter().filter(|f| f.tag == *tag && when < NEVER) {
+            for feature in features
+                .iter()
+                .filter(|f| f.tag == *tag && !matches!(when, NEVER | FORCED))
+            {
                 let whole = feature.is_whole;
                 let Some(wanted) = &mut wanted else {
                     let default = if whole { feature.value } else { 0 };
@@ -239,6 +254,7 @@ impl Plan {
             else {
                 continue;
             };
+            settled[slot] = whole;
             let is_kept_from_some = says & KEPT_FROM_SOME != 0;
             let max = max.max(is_kept_from_some as u32);
             // A plain switch over the whole text shares one bit that every glyph has.
@@ -285,7 +301,7 @@ impl Plan {
         for (table, system) in systems.iter().enumerate() {
             // What comes next starts a round of its own.
             rounds.used = FULL;
-            if table == 1 && !setup.positions {
+            if table == 1 && setup.from != FROM_LOOKUPS {
                 break;
             }
             for (op, slots) in &system.ops {
@@ -338,11 +354,20 @@ impl Plan {
         let slot = program.features.binary_search(&u32::from_be_bytes(*name));
         let has_feature = slot.is_ok_and(|slot| systems[1].features.contains(&(slot as u32)));
         let falls_back = style.asks & FALLS_BACK != 0;
-        let has_feature = has_feature && setup.positions && named(name).0 != 0;
-        let kerns = program.kern_table != 0 && falls_back && !has_feature;
+        let has_feature = has_feature && setup.from == FROM_LOOKUPS && named(name).0 != 0;
+        // Passes that place glyphs stand in for the table.
+        let has_passes = program.kern_table & HAS_PLACING != 0 && !has_feature;
+        let adds_kerning = has_passes && setup.from == FROM_LOOKUPS;
+        let has_passes = has_passes || setup.from == FROM_PASSES;
+        let has_table = program.kern_table & HAS_KERN != 0;
+        let kerns = has_table && falls_back && !has_feature && !has_passes;
         for (op, _) in program.kerns.iter().filter(|k| k.1 == horizontal && kerns) {
             let mask = named(name).0;
-            if mask != 0 || program.ops[*op as usize].kind == KERN_STATES {
+            let says = &program.ops[*op as usize];
+            let is_simple = says.kind == KERN && program.code[says.at] & CROSSES == 0;
+            // Beside lookups only pairs along the line count.
+            let is_wanted = is_simple || setup.from != FROM_LOOKUPS;
+            if is_wanted && (mask != 0 || says.kind == MACHINE) {
                 let step = Step {
                     op: *op,
                     mask,
@@ -372,9 +397,15 @@ impl Plan {
         });
         let ranged: Vec<_> = ranged.collect();
         let crosses = kerns && program.kern_table & HAS_KERN_CROSS != 0;
-        let keeps_places = !setup.positions && !crosses;
-        let has_machine = kerns && program.kern_table & HAS_KERN_STATES != 0;
-        let is_anchored = setup.positions && first(b"mark") != 0;
+        let keeps_places = setup.from != FROM_LOOKUPS && !has_passes && !crosses;
+        let has_machine =
+            has_passes && !adds_kerning || kerns && program.kern_table & HAS_KERN_STATES != 0;
+        let mut ranges = 0..;
+        let choices = features.iter().filter_map(|f| {
+            let range = if f.is_whole { None } else { ranges.next() };
+            Chosen::new(&program.choices, f.tag, f.value, range)
+        });
+        let is_anchored = setup.from != FROM_NOWHERE && first(b"mark") != 0;
         Some(Self {
             direction,
             is_plain: direction == Direction::LeftToRight
@@ -391,6 +422,11 @@ impl Plan {
             ranged,
             style: setup.style,
             upright: !horizontal && first(b"vert") == 0,
+            chosen: choices.collect(),
+            rewrites: setup.rewrites,
+            from: setup.from,
+            adds_kerning,
+            kern_mask: named(name).0,
             kerns,
             stacks_marks: keeps_places && falls_back,
             flattens: if has_machine {
@@ -398,7 +434,7 @@ impl Plan {
             } else {
                 style.asks & (FLATTENS_EARLY | FLATTENS_LATE)
             },
-            keeps_places,
+            keeps_places: keeps_places && !setup.rewrites,
             asks: style.asks,
             is_anchored,
             system: chosen[0],

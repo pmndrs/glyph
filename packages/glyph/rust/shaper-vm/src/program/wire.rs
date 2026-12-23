@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 15;
 /// How many classes of glyphs there can be that characters are mapped to. They are the first.
 pub const MAPPED_CLASSES: usize = 1 << 15;
 
@@ -23,9 +23,11 @@ pub const MULTIPLE: u8 = 9;
 pub const REVERSE: u8 = 10;
 /// Pairs of which the second glyph can be adjusted too.
 pub const PAIR_BOTH: u8 = 11;
-/// Subtables of the legacy kern table: pairs, and a machine over states.
+/// Pairs of glyphs as they are seen, marks left out, that move apart or across the line.
 pub const KERN: u8 = 12;
-pub const KERN_STATES: u8 = 13;
+/// An automaton that reads the glyphs of a run and acts on them: see `NEEDS_MARK` and what
+/// follows it.
+pub const MACHINE: u8 = 13;
 
 /// Set in a rule's action when it forms a ligature rather than running other operations.
 pub const LIGATE: u32 = 1 << 31;
@@ -81,15 +83,77 @@ pub const NEEDED: u32 = 1024;
 /// Mask bits of glyphs that carry no other feature.
 pub const WHOLE: u32 = 1 << 31;
 
-// Entries of a kern machine.
-/// The entry does nothing and ends the text.
-pub const ENTRY_INVALID: u32 = 1;
-/// A line can break before the glyph without changing the outcome.
-pub const ENTRY_SAFE: u32 = 2;
-pub const ENTRY_PUSH: u32 = 4;
-/// Looks at the same glyph again.
-pub const ENTRY_STAY: u32 = 8;
-pub const ENTRY_VALUES: u32 = 16;
+/// The number of a deleted glyph, which keeps its record until the run is done with it.
+pub const GONE: u32 = 0xFFFF;
+
+// What an edge of a `MACHINE` does, by its operand: where a list of these starts, or zero. A
+// place is one among the glyphs written so far. The place an edge starts at is `here`.
+pub const DONE: u32 = 0;
+/// Leaves the rest out unless a place was marked before.
+pub const NEEDS_MARK: u32 = 1;
+/// Marks the place the edge started at.
+pub const MARK: u32 = 2;
+/// Ends the marked range after this glyph.
+pub const CLOSE: u32 = 3;
+/// Takes glyphs from both ends of the marked range to the other: how many from the start and from
+/// the end, and whether each lot is flipped.
+pub const SWAP: u32 = 4;
+/// `AT_MARK` or not, and a map: what a glyph becomes, if the map has it.
+pub const REPLACE: u32 = 5;
+/// Bits as below, a count and glyphs to write beside another.
+pub const PUT_IN: u32 = 6;
+/// Remembers the place, once however often it stays. Of many the last are known.
+pub const PUSH: u32 = 7;
+/// Remembers the place, or forgets all where there are eight.
+pub const PUSH_OR_CLEAR: u32 = 8;
+pub const CLEAR: u32 = 9;
+/// Takes places back and adds up what maps say of the glyphs there: a count doubled, and one more
+/// when the list falls short, then maps doubled, and one more where a sum ends. There the glyph
+/// becomes what the sum stands for, and those remembered after it are deleted.
+pub const FOLD: u32 = 10;
+/// Takes places back and moves the glyphs there: how many places there may be, or they are all
+/// forgotten instead, a count doubled, then distances. An odd one ends the list.
+pub const SHIFT: u32 = 11;
+/// Attaches the glyph to the marked one, so far from it.
+pub const HANG: u32 = 12;
+/// The same with a point of either in one place: maps of points.
+pub const HANG_BY: u32 = 13;
+/// A distance across the line that puts a glyph back on it.
+pub const BACK: i32 = -0x8000;
+/// Leaves the rest out once a place is marked.
+pub const NEEDS_NONE: u32 = 14;
+
+// The first word of `KERN` and `MACHINE`.
+/// Glyphs move across the line.
+pub const CROSSES: u32 = 1;
+/// Pairs are marked as other rules are, whether or not they are neighbours.
+pub const MARKS_ALL: u32 = 2;
+
+// What a pass says of itself.
+/// It is worth running for a deleted glyph.
+pub const STARTS_GONE: u32 = 1;
+pub const ACROSS: u32 = 2;
+pub const DOWN: u32 = 4;
+/// It reads text that runs forward from its end, and text that runs backward.
+pub const TURNED_FORWARD: u32 = 8;
+pub const TURNED_BACKWARD: u32 = 16;
+
+/// Remembers the place in a ring of eight, which starts out full of the first place.
+pub const NOTE: u32 = 15;
+/// Moves the glyphs at the places in that ring, going back from the last and around: a count
+/// doubled, then distances. Nothing is forgotten.
+pub const RETRACE: u32 = 16;
+
+/// What the words of each action are: number as `i`t is, `s`igned one, `m`ap, map of `p`oints,
+/// several `g`lyphs after their count, and after a doubled count `t`erms or `d`istances.
+pub const ACTIONS: [&[u8]; 17] = [
+    b"", b"", b"", b"", b"iiii", b"im", b"ig", b"", b"", b"", b"t", b"id", b"ss", b"pp", b"", b"",
+    b"d",
+];
+
+pub const AT_MARK: u32 = 1;
+/// Before the glyph rather than after it.
+pub const BEFORE: u32 = 2;
 
 // What a program says of vertical text.
 pub const HAS_VERTICAL: u32 = 1;
@@ -124,6 +188,15 @@ pub const HAS_KERN: u32 = 1;
 pub const HAS_KERN_STATES: u32 = 2;
 /// Some subtable moves glyphs across the line, and then marks are left where they are.
 pub const HAS_KERN_CROSS: u32 = 4;
+/// The font has passes that place glyphs, and they stand in for the table.
+pub const HAS_PLACING: u32 = 8;
+
+// Where positions come from.
+pub const FROM_NOWHERE: u32 = 0;
+pub const FROM_LOOKUPS: u32 = 1;
+pub const FROM_PASSES: u32 = 2;
+/// Added where passes substitute glyphs.
+pub const REWRITES: u32 = 4;
 
 // Instructions of steps. A word that names a value is a register doubled, or a number in zigzag
 // form doubled and one more. Places to go count words from the start of the step.

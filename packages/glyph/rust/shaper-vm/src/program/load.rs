@@ -1,6 +1,7 @@
 //! Unpacks a program into the tables the machine indexes.
 
-use super::automaton::Automaton;
+use super::automaton::{Automaton, Transducer};
+use super::passes::{Choice, Group, Pass};
 use super::script;
 use super::unicode::Unicode;
 use super::wire::*;
@@ -158,7 +159,7 @@ pub(super) struct Op {
     pub skip: u32,
     pub at: usize,
     /// `Match`: the rules each class starts, one more than their place in `code`. `Pair`: the
-    /// entry of each first glyph.
+    /// entry of each first glyph. `Machine`: which transducer it is.
     pub starts: usize,
 }
 
@@ -202,8 +203,10 @@ pub(super) struct Setup {
     pub style: usize,
     /// For substitution and positioning, the default system and those of languages.
     pub systems: [(u32, Vec<(u32, u32)>); 2],
-    /// Whether positions come from the font's own table.
-    pub positions: bool,
+    /// Where positions come from: `FROM_LOOKUPS` and the like.
+    pub from: u32,
+    /// Whether the font's passes substitute glyphs.
+    pub rewrites: bool,
     /// Which of its tags the font lists the script under: see `PARAMETERS`.
     pub version: u32,
 }
@@ -296,7 +299,16 @@ pub struct Program {
     pub(super) kerns: Vec<(u32, bool)>,
     /// How many operations change glyphs. The others, after them, move them.
     substitutions: u32,
+    /// How many operations rules and features run. The others are those of passes and of `kerns`.
+    rules: u32,
     pub(super) kern_table: u32,
+    pub(super) transducers: Vec<Transducer>,
+    pub(super) rewriting: Vec<Pass>,
+    pub(super) placing: Vec<Pass>,
+    pub(super) choices: Vec<Choice>,
+    pub(super) groups: Vec<Group>,
+    /// What every grapheme's advance grows by, across and down.
+    pub(super) tracking: [i32; 2],
     pub(super) features: Vec<u32>,
     pub(super) styles: Vec<Style>,
     pub(super) systems: Vec<System>,
@@ -320,7 +332,8 @@ impl Program {
         let count = r.count();
         let classes = r.count();
         let kinds = r.num() as usize;
-        let all = classes.checked_mul(kinds).filter(|all| *all <= CLASSES)?;
+        // A deleted glyph can have the class after the last.
+        let all = classes.checked_mul(kinds).filter(|all| *all < CLASSES)? + 1;
         if !(1..=1 << 16).contains(&count) {
             return None;
         }
@@ -342,13 +355,14 @@ impl Program {
         let n = r.count();
         let caret_glyphs: Vec<_> = r.ascending(n).into_iter().zip(r.ascending(n)).collect();
         let carets = r.deltas(caret_glyphs.last().map_or(0, |last| last.1 as usize));
-        let advances = r.deltas(count);
-        let upright = Upright::read(r, count);
+        // Deleted glyphs have metrics too, the last.
+        let advances = r.deltas(count + 1);
+        let upright = Upright::read(r, count + 1);
         let extents = extents(r);
         if r.short || extents.len() > count {
             return None;
         }
-        let vertical = upright.map_or(Vec::new(), |upright| upright.place(count, &extents));
+        let vertical = upright.map_or(Vec::new(), |upright| upright.place(count + 1, &extents));
         let mut program = Self {
             unicode: Unicode::new(),
             facts,
@@ -385,7 +399,14 @@ impl Program {
             triggers: Vec::new(),
             kerns: Vec::new(),
             substitutions: 0,
+            rules: 0,
             kern_table: 0,
+            transducers: Vec::new(),
+            rewriting: Vec::new(),
+            placing: Vec::new(),
+            choices: Vec::new(),
+            groups: Vec::new(),
+            tracking: [0; 2],
             features: Vec::new(),
             styles: Vec::new(),
             systems: Vec::new(),
@@ -457,12 +478,13 @@ impl Program {
         // They come last.
         let kerns = r.count();
         let first = program.ops.len().checked_sub(kerns)? as u32;
-        r.check(first >= program.substitutions);
+        r.check(first >= program.rules && (first..).take(kerns).all(|op| program.places(op)));
         program.kerns = (first..)
             .zip(r.all(kerns))
             .map(|(op, across)| (op, across != 0))
             .collect();
         program.kern_table = r.num();
+        program.passes(r)?;
         program.languages(r);
         program.behaviour(r)?;
         if r.short || !r.bytes.is_empty() || !program.is_linked() {
@@ -616,6 +638,7 @@ impl Program {
         let are_sets = |list: &[u32]| list.iter().all(|set| *set < sets);
         let values = self.values.len() as u32;
         self.substitutions = r.num();
+        self.rules = r.num();
         // Operations that rules run, and those rules.
         let mut runs = Vec::new();
         for number in 0..r.count() as u32 {
@@ -623,8 +646,11 @@ impl Program {
             let skip = r.num();
             r.check(skip < sets);
             let changes = matches!(kind, SINGLE | ALTERNATE | MULTIPLE | REVERSE);
-            let is_known = kind == MATCH || changes == (number < self.substitutions);
-            r.check(is_known && kind <= KERN_STATES);
+            r.check(if number < self.rules {
+                kind < KERN && (kind == MATCH || changes == (number < self.substitutions))
+            } else {
+                matches!(kind, SINGLE | KERN | MACHINE)
+            });
             if r.short {
                 return None;
             }
@@ -642,7 +668,10 @@ impl Program {
                     r.column(n, Shape::Ascending, code);
                     let to = code.len();
                     r.column(n, Shape::Deltas, code);
-                    r.check(are_glyphs(&code[to..]));
+                    // Passes delete glyphs too.
+                    let is_pass = number >= self.rules;
+                    let is = |glyph: &u32| are_glyphs(&[*glyph]) || is_pass && *glyph == GONE;
+                    r.check(code[to..].iter().all(is));
                 }
                 ALTERNATE | MULTIPLE => {
                     let n = r.count();
@@ -754,40 +783,7 @@ impl Program {
                         points(r, n, code);
                     }
                 }
-                KERN_STATES => {
-                    // Whether it moves glyphs across the line, classes, entries, glyphs and
-                    // their classes; three words an entry, and lists of values.
-                    code.push(r.num());
-                    let head = code.len();
-                    code.resize(head + 3, 0);
-                    let n = r.count();
-                    r.column(n, Shape::Ascending, code);
-                    let class_of = code.len();
-                    r.column(n, Shape::Plain, code);
-                    let classes = r.num();
-                    r.check(classes > 1 && code[class_of..].iter().all(|c| *c < classes));
-                    let entries = r.count();
-                    let [next, flags] = [0; 2].map(|_| r.all(entries));
-                    let states = (entries as u32).checked_div(classes)?;
-                    r.check(states != 0 && next.iter().all(|state| *state < states));
-                    let at = code.len();
-                    code[head] = n as u32;
-                    code[head + 1] = classes;
-                    code[head + 2] = (at - op.at) as u32;
-                    for (next, flags) in next.into_iter().zip(flags) {
-                        code.extend([next, flags, 0]);
-                    }
-                    for entry in 0..entries {
-                        if code[at + entry * 3 + 1] & ENTRY_VALUES != 0 {
-                            code[at + entry * 3 + 2] = code.len() as u32;
-                            let n = r.count();
-                            code.push(n as u32);
-                            for _ in 0..n {
-                                code.push(r.signed() as u32);
-                            }
-                        }
-                    }
-                }
+                MACHINE => code.push(r.num()),
                 _ => {
                     // The set a mark is looked for past.
                     let past = if kind == MARK_MARK { r.num() } else { 0 };
@@ -836,12 +832,21 @@ impl Program {
             }
             self.ops.push(op);
         }
-        let ops = self.ops.len() as u32;
+        let rules = self.rules;
         let is_near = |(rule, op): &(u32, u32)| {
-            *op < ops && (*rule < self.substitutions) == (*op < self.substitutions)
+            *op < rules && (*rule < self.substitutions) == (*op < self.substitutions)
         };
         r.check(runs.iter().all(is_near));
-        for op in self.ops.iter_mut().filter(|op| op.kind == MATCH) {
+        for op in &mut self.ops {
+            if op.kind == MACHINE {
+                op.starts = self.transducers.len();
+                let transducer =
+                    Transducer::read(r, [self.classes, self.kinds, glyphs], &mut self.code)?;
+                self.transducers.push(transducer);
+            }
+            if op.kind != MATCH {
+                continue;
+            }
             op.starts = self.starts.len();
             self.starts
                 .resize(op.starts + r.table(self.kinds, self.classes)?, 0);
@@ -875,6 +880,81 @@ impl Program {
         (!r.short).then_some(())
     }
 
+    /// Whether an operation that is not a rule's changes glyphs, or only moves them.
+    fn changes(&self, op: u32) -> bool {
+        let is_own = op >= self.rules;
+        self.ops.get(op as usize).is_some_and(|op| match op.kind {
+            SINGLE => is_own,
+            MACHINE => !self.transducers[op.starts].places,
+            _ => false,
+        })
+    }
+
+    fn places(&self, op: u32) -> bool {
+        self.ops.get(op as usize).is_some_and(|op| match op.kind {
+            KERN => true,
+            MACHINE => !self.transducers[op.starts].changes,
+            _ => false,
+        })
+    }
+
+    fn passes(&mut self, r: &mut Reader) -> Option<()> {
+        let sets = self.sets.len() / self.stride;
+        let groups = r.count();
+        for is_placing in [false, true] {
+            let mut list = Vec::new();
+            for _ in 0..r.count() {
+                let [op, starts, says, group, bits] = [0; 5].map(|_| r.num());
+                let is = |bit: u32| says & bit != 0;
+                list.push(Pass {
+                    op: op as usize,
+                    starts,
+                    starts_gone: is(STARTS_GONE),
+                    along: [is(ACROSS), is(DOWN)],
+                    turned: [is(TURNED_FORWARD), is(TURNED_BACKWARD)],
+                    group: group as usize,
+                    bits,
+                });
+                let is_right = if is_placing {
+                    self.places(op)
+                } else {
+                    self.changes(op)
+                };
+                if !is_right || starts as usize >= sets {
+                    return None;
+                }
+            }
+            if is_placing {
+                self.placing = list;
+            } else {
+                self.rewriting = list;
+            }
+        }
+        if self.rewriting.iter().any(|pass| pass.group >= groups) {
+            return None;
+        }
+        for _ in 0..r.count() {
+            let [tag, least, key, step, family] = [0; 5].map(|_| r.num());
+            self.choices.push(Choice {
+                tag,
+                least,
+                key,
+                step,
+                family,
+            });
+        }
+        for _ in 0..groups {
+            let flags = r.num();
+            let switches = (0..r.count()).map(|_| [0; 3].map(|_| r.num()));
+            self.groups.push(Group {
+                flags,
+                switches: switches.collect(),
+            });
+        }
+        self.tracking = [0; 2].map(|_| r.signed());
+        Some(())
+    }
+
     /// Whether everything a request can name is there.
     fn is_linked(&self) -> bool {
         // One past the last marks an operation the font did not come with.
@@ -901,7 +981,7 @@ impl Program {
                 let limit = if slots.is_empty() {
                     steps + 1
                 } else {
-                    self.ops.len() as u32
+                    self.rules
                 };
                 *op < limit && slots.iter().all(is_slot)
             };
@@ -961,11 +1041,13 @@ impl Program {
                 let languages = (0..r.count()).map(|_| (r.num(), r.num()));
                 (default, languages.collect())
             });
+            let how = r.num();
             self.setups.push(Setup {
                 style: style as usize,
                 version,
                 systems,
-                positions: r.num() != 0,
+                from: how & !REWRITES,
+                rewrites: how & REWRITES != 0,
             });
         }
         for _ in 0..r.count() {
@@ -1109,6 +1191,11 @@ impl Program {
         Some(self.sequences[i][2])
     }
 
+    /// The classes of a set, as bits.
+    pub(super) fn row(&self, set: u32) -> &[u32] {
+        &self.sets[set as usize * self.stride..][..self.stride]
+    }
+
     #[inline(always)]
     pub(super) fn has(&self, set: u32, class: u32) -> bool {
         let word = self.sets[set as usize * self.stride + (class >> 5) as usize];
@@ -1214,6 +1301,11 @@ fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
 /// An absent attachment point. Coordinates are packed in half words and no font reaches the
 /// corner this one packs.
 pub(super) const ABSENT: u32 = 0x8000_8000;
+
+/// The coordinates packed in a point.
+pub(super) fn split(point: u32) -> (i32, i32) {
+    (point as i16 as i32, point as i32 >> 16)
+}
 
 /// Points as two columns of differences, packed in words.
 #[inline(never)]

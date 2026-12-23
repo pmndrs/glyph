@@ -275,8 +275,13 @@ fn new_worst(worst: &mut usize, len: usize) -> bool {
 }
 
 fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
+    // A face of a collection is named by its number.
+    let (path, index) = match path.rsplit_once('#') {
+        Some((path, index)) => (path, index.parse().unwrap()),
+        None => (path, 0),
+    };
     let data = fs::read(path).unwrap();
-    let font = FontRef::from_index(&data, 0).unwrap();
+    let font = FontRef::from_index(&data, index).unwrap();
     let options = vm::compiler::Options {
         extents: true,
         ..Default::default()
@@ -367,6 +372,7 @@ fn run(path: &str, cases: usize, seed: u64) -> Result<Outcome, String> {
                         let shaped = |glyphs| Shaped {
                             glyphs,
                             kern_flagged: None,
+                            skipped: None,
                         };
                         let (a, b) = (shaped(cold.clone()), shaped(spliced));
                         let class = difference(&a, &b).unwrap();
@@ -409,7 +415,7 @@ fn spliced_windows_equal_cold_shapes() {
     }
     let cases = env::var("GLYPH_VM_CASES").map_or(20_000, |v| v.parse().unwrap());
     let results: Vec<_> = std::thread::scope(|scope| {
-        let chunks = paths.chunks(paths.len().div_ceil(6));
+        let chunks = paths.chunks(paths.len().div_ceil(number("GLYPH_VM_THREADS", 6) as usize));
         let workers: Vec<_> = chunks
             .map(|chunk| {
                 scope.spawn(move || {

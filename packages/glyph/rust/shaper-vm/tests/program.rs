@@ -81,6 +81,7 @@ fn given(glyphs: &[oracle::Glyph], actual: &Shaped) -> Shaped {
     Shaped {
         glyphs: glyphs.iter().map(glyph).collect(),
         kern_flagged: actual.kern_flagged,
+        skipped: None,
     }
 }
 
@@ -94,10 +95,7 @@ fn fuzz_program(
     let font = FontRef::from_index(data, 0).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
     assert_facts(&font, &compiled);
-    // HarfBuzz would shape by Apple's tables first.
-    let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
-    let data = with_tables(&font, &without);
-    let reference = oracle::Font::new(&data, 0)?;
+    let reference = oracle::Font::new(data, 0)?;
     let mut inventory = Inventory::new(&font).with_absent();
     inventory.vertical = true;
     let refused = Mutex::new(Refused::new());
@@ -113,6 +111,7 @@ fn fuzz_program(
             let nothing = || Shaped {
                 glyphs: Vec::new(),
                 kern_flagged: None,
+                skipped: None,
             };
             return (nothing(), nothing());
         };
@@ -273,6 +272,7 @@ fn wrong_join(
             let shaped = |glyphs| Shaped {
                 glyphs,
                 kern_flagged: None,
+                skipped: None,
             };
             return Some(((i, j), (shaped(expected), shaped(actual))));
         }
@@ -690,21 +690,6 @@ fn inter_file() -> Vec<u8> {
     .unwrap()
 }
 
-#[test]
-fn apple_tables_are_refused() {
-    let data = inter_file();
-    let font = FontRef::new(&data).unwrap();
-    let options = pmndrs_glyph_shaper_vm::compiler::Options::default();
-    let compile =
-        |font: &FontRef| pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
-    assert!(compile(&font).is_ok());
-    for table in APPLE_TABLES {
-        let data = with_tables(&font, &[(**table, &[0; 8])]);
-        let refused = compile(&FontRef::new(&data).unwrap()).unwrap_err();
-        assert!(refused.to_string().contains("Apple"), "{refused}");
-    }
-}
-
 /// Line metrics and ligature carets are what the engine reads from the SFNT itself.
 fn assert_facts(font: &FontRef, program: &program::Program) {
     let (head, hhea, os2) = (font.head().unwrap(), font.hhea().unwrap(), font.os2().ok());
@@ -826,9 +811,8 @@ fn rules_that_fail_mark_what_they_saw() {
 }
 
 /// Shapes `GLYPH_VM_FONTS`, or the fonts of the repository, printing which fonts and scripts are
-/// refused, and failing if one should not be. Fonts with Apple's
-/// tables are compared without them, as the reference here is built, and listed apart: the
-/// compiler refuses them.
+/// refused, and failing if one should not be. Fonts with Apple's tables are compared without them,
+/// as the reference here is built, and listed apart: `aat` compares them with those.
 #[test]
 fn other_fonts() {
     let (paths, is_list) = listed_fonts();
@@ -844,13 +828,6 @@ fn other_fonts() {
             let without: Vec<_> = names.map(|tag: [u8; 4]| (tag, &[][..])).collect();
             data = with_tables(&FontRef::from_index(&data, 0).unwrap(), &without);
         }
-        let font = FontRef::from_index(&data, 0).unwrap();
-        let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
-        let apple = if APPLE_TABLES.iter().any(has) {
-            " REFUSED for Apple tables, without them"
-        } else {
-            ""
-        };
         match fuzz_program(
             &data,
             number("GLYPH_VM_SEED", 1),
@@ -859,7 +836,7 @@ fn other_fonts() {
         ) {
             Ok((tally, refused)) => {
                 println!(
-                    "{name}:{apple} {} cases, {:?}, refused {refused:?}",
+                    "{name}: {} cases, {:?}, refused {refused:?}",
                     tally.cases, tally.classes
                 );
                 cases += tally.cases;

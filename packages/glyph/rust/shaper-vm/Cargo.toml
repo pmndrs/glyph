@@ -26,6 +26,7 @@ aat = []
 # HarfRust as the reference for the differential tests: as shipped, and with the capabilities the
 # shipped shaper compiles out.
 oracle = ["compiler", "dep:harfrust"]
+oracle-aat = ["oracle", "harfrust/aat"]
 oracle-full = ["oracle", "variations", "aat", "rand", "harfrust/variations", "harfrust/aat", "harfrust/rand"]
 
 [dependencies]
@@ -50,10 +51,6 @@ name = "differential"
 required-features = ["oracle"]
 
 [[test]]
-name = "vertical"
-required-features = ["oracle"]
-
-[[test]]
 name = "splice"
 required-features = ["oracle"]
 
@@ -62,8 +59,16 @@ name = "program"
 required-features = ["oracle"]
 
 [[test]]
+name = "vertical"
+required-features = ["oracle"]
+
+[[test]]
 name = "allocation"
 required-features = ["oracle"]
+
+[[test]]
+name = "aat"
+required-features = ["oracle-aat"]
 
 [[test]]
 name = "hostile"

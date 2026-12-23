@@ -43,10 +43,7 @@ impl Tally {
 fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, String> {
     let font = FontRef::from_index(data, index).map_err(|e| e.to_string())?;
     let compiled = load_program(&font)?;
-    // HarfBuzz would shape by Apple's tables first.
-    let without: Vec<_> = APPLE_TABLES.iter().map(|tag| (**tag, &[][..])).collect();
-    let data = with_tables(&font, &without);
-    let reference = hb::Font::new(&data, 0)?;
+    let reference = hb::Font::new(data, index)?;
     let mut found = Tally::default();
     let count = font.maxp().map_err(|e| e.to_string())?.num_glyphs();
     for glyph in 0..count {
@@ -65,6 +62,7 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, Stri
         found.count("fonts without characters");
         return Ok(found);
     }
+    let is_moved = moves_default(&font);
     let mut rng = Rng(seed);
     let mut run = program::Run::default();
     let is_across = std::env::var_os("GLYPH_VM_ACROSS").is_some();
@@ -98,6 +96,10 @@ fn check(data: &[u8], index: u32, seed: u64, cases: usize) -> Result<Tally, Stri
         };
         if what == CIRCLES {
             found.count(format!("texts {way}: {what}"));
+            continue;
+        }
+        if what == "places" && is_moved {
+            found.count("texts of fonts HarfBuzz moves off their default place");
             continue;
         }
         found.count(format!("texts wrong, {way}: {what}"));

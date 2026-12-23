@@ -1,7 +1,9 @@
 //! Runs a plan's operations over a run.
 
-use super::load::{Entry, Op, Program, ABSENT};
+use super::automaton;
+use super::load::{split, Entry, Op, Program, ABSENT};
 use super::marks;
+use super::passes::{self, Pass};
 use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
 use super::script;
@@ -50,6 +52,9 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     );
     run.lane.resize(run.glyphs.len(), 0);
     run.kern_table = plan.kerns.then_some(false);
+    if plan.rewrites {
+        passes::rewrite(program, run, horizontal);
+    }
     if plan.kerns && run.flags & WANT_CONCAT != 0 {
         // Which pairs it has is only looked up where a run has a first glyph of one.
         run.glyphs.iter_mut().for_each(|g| g.mask |= CONCAT);
@@ -64,25 +69,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
             place(program, plan, run, horizontal);
             placed = true;
         }
-        let mut machine = Machine {
-            program,
-            triggers: &round.triggers,
-            steps: &round.steps,
-            run,
-            horizontal,
-            mask: 0,
-            in_context: 0,
-            in_input: 0,
-            skip: 0,
-            is_random: false,
-            per_syllable: false,
-            within: 0,
-            depth: 0,
-            places: [0; LONGEST],
-            looked: NOWHERE,
-            base: (None, 0),
-        };
-        machine.round(round);
+        Machine::new(program, &round.triggers, &round.steps, run, horizontal).round(round);
     }
     if run.work == 0 {
         return Err(Error::Endless);
@@ -90,12 +77,40 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) -> Result<(
     if !placed {
         place(program, plan, run, horizontal);
     }
+    if plan.from == FROM_PASSES || plan.adds_kerning {
+        passes::position(program, plan, run, horizontal);
+        if run.work == 0 {
+            return Err(Error::Endless);
+        }
+    }
     settle(program, plan, run, horizontal)?;
+    if run.work == 0 {
+        return Err(Error::Endless);
+    }
     run.spread_flags();
     Ok(())
 }
 
+/// Runs an operation that places glyphs over the whole run, where glyphs have one of the bits.
+pub(super) fn place_pass(
+    program: &Program,
+    run: &mut Run,
+    pass: &Pass,
+    mask: u32,
+    horizontal: bool,
+) {
+    let op = &program.ops[pass.op];
+    let is_turned = pass.turned[run.backward as usize];
+    let mut machine = Machine::new(program, &[], &[], run, horizontal);
+    machine.mask = mask;
+    machine.skip = op.skip;
+    machine.kerns(op, is_turned);
+}
+
 fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
+    if plan.from == FROM_LOOKUPS {
+        run.drop_gone();
+    }
     run.place_glyphs(program, horizontal);
     if run.has_spaces {
         spaces(program, run, horizontal);
@@ -108,7 +123,8 @@ fn place(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
         }
     }
     run.placing = true;
-    if plan.kerns && (run.has_marks || run.has_ignorables) {
+    let kerns = plan.kerns || plan.adds_kerning || plan.from == FROM_PASSES;
+    if kerns && (run.has_marks || run.has_ignorables) {
         kerns_past(program, run);
     }
 }
@@ -166,6 +182,18 @@ fn spaces(program: &Program, run: &mut Run, horizontal: bool) {
 
 /// Marks and ignorable characters take no room, and attached glyphs move with what they are on.
 fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Result<(), Error> {
+    let tracking = program.tracking[!horizontal as usize];
+    if tracking != 0 {
+        for (i, (glyph, position)) in run.glyphs.iter().zip(&mut run.positions).enumerate() {
+            if i == 0 || glyph.props & CONTINUES == 0 {
+                *(if horizontal {
+                    &mut position.x_advance
+                } else {
+                    &mut position.y_advance
+                }) += tracking;
+            }
+        }
+    }
     let hides = run.has_ignorables && run.flags & KEEP_IGNORABLES == 0;
     let flattens = hides && run.flags & DROP_IGNORABLES == 0;
     if run.has_marks {
@@ -183,6 +211,10 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
             }
         }
     }
+    if run.crossed && run.attached {
+        // What moves one glyph across the line moves all after it.
+        run.unsafe_to_break(0, run.glyphs.len());
+    }
     if run.attached {
         let count = run.positions.len();
         for i in 0..count {
@@ -193,7 +225,10 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
     if plan.stacks_marks && run.has_marks {
         marks::place(program, plan, run, horizontal);
     }
-    turn_around(run);
+    if run.backward {
+        run.reverse();
+    }
+    run.drop_gone();
     if hides {
         match program.glyph_of(0x20) {
             Some(space) if flattens => {
@@ -206,19 +241,15 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) -> Re
     let last = program.styles[plan.style].steps[3];
     if last != 0 {
         // Steps go through text as it is read.
-        turn_around(run);
+        if run.backward {
+            run.reverse();
+        }
         script::step(program, plan, run, last)?;
-        turn_around(run);
+        if run.backward {
+            run.reverse();
+        }
     }
     Ok(())
-}
-
-fn turn_around(run: &mut Run) {
-    if run.backward {
-        run.glyphs.reverse();
-        run.positions.reverse();
-        run.side.reverse();
-    }
 }
 
 /// Moves a glyph with the one it is attached to, once that has moved itself.
@@ -239,17 +270,18 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
             moved.x_offset += on.x_offset;
         }
     } else {
-        // The distance from the line is known since the mark was placed.
+        // Across the line it was moved when it was attached.
         if horizontal {
             moved.x_offset += on.x_offset;
         } else {
             moved.y_offset += on.y_offset;
         }
-        // Marks come after their base, and the pen has moved on between the two.
-        let (between, sign) = if backward {
-            (base + 1..at + 1, 1)
-        } else {
-            (base..at, -1)
+        // The pen has moved on from the one to the other.
+        let (between, sign) = match (base < at, backward) {
+            (true, false) => (base..at, -1),
+            (true, true) => (base + 1..at + 1, 1),
+            (false, false) => (at..base, 1),
+            (false, true) => (at + 1..base + 1, -1),
         };
         for between in &positions[between] {
             moved.x_offset += sign * between.x_advance;
@@ -259,7 +291,34 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
     positions[at] = moved;
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
+    fn new(
+        program: &'a Program,
+        triggers: &'a [(u32, u32)],
+        steps: &'a [Step],
+        run: &'a mut Run,
+        horizontal: bool,
+    ) -> Self {
+        Self {
+            program,
+            triggers,
+            steps,
+            run,
+            horizontal,
+            mask: 0,
+            in_context: 0,
+            in_input: 0,
+            skip: 0,
+            is_random: false,
+            per_syllable: false,
+            within: 0,
+            depth: 0,
+            places: [0; LONGEST],
+            looked: NOWHERE,
+            base: (None, 0),
+        }
+    }
+
     fn round(&mut self, round: &Round) {
         let mut seen = 0;
         let mut turned_away = 0;
@@ -282,6 +341,20 @@ impl Machine<'_> {
             for number in 0..self.run.glyphs.len() {
                 self.retrigger(number);
                 seen |= self.run.lane[number];
+            }
+        }
+        if self.run.allowance < 0 && seen != 0 {
+            self.run.work = 0;
+        }
+        if round.positions && self.run.has_gone {
+            // Deleted glyphs can start operations too, but not as the glyphs they were.
+            seen = 0;
+            let gone = self.triggers[self.triggers.len() - 1].0;
+            for (glyph, bits) in self.run.glyphs.iter().zip(&mut self.run.lane) {
+                if glyph.id & 0xFFFF == GONE {
+                    *bits = gone;
+                }
+                seen |= *bits;
             }
         }
         if turned_away != 0 && self.run.flags & WANT_CONCAT != 0 {
@@ -355,7 +428,7 @@ impl Machine<'_> {
                 HIDDEN | NON_JOINER | step.stops,
             )
         };
-        if matches!(op.kind, REVERSE | KERN | KERN_STATES) {
+        if matches!(op.kind, REVERSE | KERN | MACHINE) {
             return self.whole(&op, step);
         }
         let mut changed = 0;
@@ -395,29 +468,49 @@ impl Machine<'_> {
             }
             return changed;
         }
-        let crosses = self.program.code[op.at] != 0;
-        let is_backward = self.run.backward;
+        if self.program.code[op.at] & MARKS_ALL == 0 {
+            // The legacy table, which marks what it might touch.
+            if op.kind == MACHINE {
+                self.run.beyond_pairs(0, self.run.glyphs.len());
+            } else {
+                self.run.kern_table = Some(true);
+            }
+        }
+        self.kerns(op, self.run.backward);
+        0
+    }
+
+    /// Runs an operation that is written for glyphs as they are seen, or the other way round.
+    fn kerns(&mut self, op: &Op, is_turned: bool) {
+        let program = self.program;
+        let crosses = program.code[op.at] & CROSSES != 0;
         if crosses && !core::mem::replace(&mut self.run.crossed, true) {
             self.run.beyond_pairs(0, self.run.glyphs.len());
             // Every glyph hangs on the one before it in the line.
-            let link = if is_backward { 1 } else { -1 } * 2 + 1;
+            let link = if self.run.backward { 1 } else { -1 } * 2 + 1;
             self.run.positions.iter_mut().for_each(|p| p.link = link);
         }
-        // The table is written for glyphs as they are seen.
-        if is_backward {
-            self.run.glyphs.reverse();
-            self.run.positions.reverse();
+        if op.kind == KERN && self.mask == 0 {
+            return;
+        }
+        if is_turned {
+            self.run.reverse();
         }
         if op.kind == KERN {
             self.kern(op, crosses);
         } else {
-            self.kern_states(op, crosses);
+            let moves = automaton::Moves {
+                horizontal: self.horizontal,
+                crosses,
+                is_turned,
+                mask: self.mask,
+            };
+            let transducer = &program.transducers[op.starts];
+            automaton::act(program, transducer, self.run, moves, None);
         }
-        if is_backward {
-            self.run.glyphs.reverse();
-            self.run.positions.reverse();
+        if is_turned {
+            self.run.reverse();
         }
-        0
     }
 
     /// Substitutes a glyph between others, those after it already substituted.
@@ -486,7 +579,7 @@ impl Machine<'_> {
             PAIR_BOTH => return self.pair(op, true),
             CURSIVE => return self.join(op),
             // Neither can be asked for by a rule.
-            REVERSE | KERN | KERN_STATES => return false,
+            REVERSE | KERN | MACHINE => return false,
             _ => {}
         }
         let n = code[0] as usize;
@@ -682,7 +775,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Marks what a rule looked at before it failed, from the current glyph on.
+    /// Marks what rules that failed looked at, from the current glyph on.
     #[inline]
     fn look(&mut self, end: usize) {
         self.look_within(self.run.read, end);
@@ -1252,22 +1345,6 @@ impl Machine<'_> {
         }
     }
 
-    /// How far off the line a glyph is now, with the letters it hangs on. A mark keeps that
-    /// distance, wherever its base goes later.
-    fn line_of(&mut self, mut at: usize) -> i32 {
-        let mut line = *self.across(at);
-        for _ in 1..self.run.positions.len() {
-            let link = self.run.positions[at].link;
-            let next = at.wrapping_add_signed((link >> 1) as isize);
-            if link & 1 == 0 || next == at || next >= self.run.positions.len() {
-                break;
-            }
-            at = next;
-            line += *self.across(at);
-        }
-        line
-    }
-
     /// Turns around the links from a glyph on, so that all it hung on hangs on it, up to a glyph
     /// that is about to become its parent.
     fn turn(&mut self, mut at: usize, parent: usize) {
@@ -1411,22 +1488,23 @@ impl Machine<'_> {
             }
             let [point, anchor] = [points[mark], anchors[row + class]].map(split);
             self.run.unsafe_to_break(base, at + 1);
-            let line = self.line_of(base);
-            let position = &mut self.run.positions[at];
-            position.x_offset = anchor.0 - point.0;
-            position.y_offset = anchor.1 - point.1;
-            position.link = (base as i32 - at as i32) * 2;
-            *self.across(at) += line;
-            self.run.attached = true;
+            let offset = (anchor.0 - point.0, anchor.1 - point.1);
+            let ahead = base as i32 - at as i32;
+            let horizontal = self.horizontal;
+            self.run.hang([at, base], ahead, offset, false, horizontal);
             self.run.seek(self.run.write + 1);
             return true;
         }
         false
     }
 
-    /// Moves a glyph across the line, and those hanging on it.
+    /// Moves a glyph across the line, and those hanging on it, or puts it back.
     fn cross(&mut self, at: usize, by: i32) {
-        *self.across(at) = by;
+        if by == BACK {
+            (*self.across(at), self.run.positions[at].link) = (0, 0);
+        } else {
+            *self.across(at) = by;
+        }
         self.run.attached = true;
     }
 
@@ -1434,22 +1512,29 @@ impl Machine<'_> {
     #[inline(never)]
     fn kern(&mut self, op: &Op, crosses: bool) {
         let count = self.run.glyphs.len();
-        self.run.kern_table = Some(true);
+        let marks_all = self.program.code[op.at] & MARKS_ALL != 0;
         let mut at = 0;
         while at < count {
             let glyph = self.run.glyphs[at];
-            let second = if glyph.mask & self.mask != 0 {
-                self.next(at, self.in_input, self.mask, None).ok()
-            } else {
-                None
-            };
-            let Some(second) = second else {
+            if glyph.mask & self.mask == 0 {
                 at += 1;
                 continue;
+            }
+            let second = match self.next(at, self.in_input, self.mask, None) {
+                Ok(second) => second,
+                Err(end) => {
+                    if marks_all {
+                        self.run.unsafe_to_concat(at, end);
+                    }
+                    at += 1;
+                    continue;
+                }
             };
-            let is_simple = !crosses && second == at + 1;
+            let is_simple = !marks_all && !crosses && second == at + 1;
             let other = self.run.glyphs[second].id & 0xFFFF;
-            let entry = self.entry(op, glyph.id & 0xFFFF);
+            let is_gone = glyph.id & 0xFFFF == GONE || other == GONE;
+            let entry = (!is_gone).then(|| self.entry(op, glyph.id & 0xFFFF));
+            let entry = entry.flatten();
             let value = entry.and_then(|entry| self.pair_value(entry, other));
             let kern = value.map_or(0, |value| self.program.values[value as usize][0]);
             if kern != 0 {
@@ -1477,103 +1562,11 @@ impl Machine<'_> {
             position.x_advance += advance;
             position.x_offset += offset;
         } else {
-            position.y_advance += advance;
-            position.y_offset += offset;
+            // The pen goes down there, so a glyph further on is a lower one.
+            position.y_advance -= advance;
+            position.y_offset -= offset;
         }
     }
-
-    /// Kerns by a machine that pushes glyphs and pops them to be moved.
-    #[inline(never)]
-    fn kern_states(&mut self, op: &Op, crosses: bool) {
-        const OUTSIDE: u32 = 1;
-        const DEPTH: usize = 8;
-        let count = self.run.glyphs.len();
-        self.run.beyond_pairs(0, count);
-        self.run.unsafe_to_concat(0, count);
-        let code = &self.program.code[op.at..];
-        let [n, classes, entries] = [1, 2, 3].map(|i| code[i] as usize);
-        let (covered, class_of) = code[4..4 + 2 * n].split_at(n);
-        let mut stack = [0; DEPTH];
-        let (mut depth, mut state, mut at) = (0, 0, 0);
-        // An entry can stay at its glyph; a machine that keeps doing so is moved on.
-        let mut left = (count * 4096).max(65536);
-        loop {
-            let class = self.run.glyphs.get(at).map_or(0, |glyph| {
-                let found = covered.binary_search(&(glyph.id & 0xFFFF));
-                found.map_or(OUTSIDE, |i| class_of[i])
-            });
-            let entry = entries + (state * classes + class as usize) * 3;
-            let [next, flags, values] = [0, 1, 2].map(|i| code[entry + i]);
-            if flags & ENTRY_INVALID != 0 {
-                break;
-            }
-            if flags & ENTRY_SAFE == 0 && at > 0 && at < count {
-                self.run.unsafe_to_break(at - 1, at + 1);
-            }
-            if flags & ENTRY_PUSH != 0 {
-                if depth < DEPTH {
-                    stack[depth] = at;
-                    depth += 1;
-                } else {
-                    depth = 0;
-                }
-            }
-            if flags & ENTRY_VALUES != 0 {
-                let list = values as usize;
-                let list = &self.program.code[list + 1..][..self.program.code[list] as usize];
-                if list.is_empty() {
-                    depth = 0;
-                }
-                for value in list {
-                    let Some(top) = depth.checked_sub(1) else {
-                        break;
-                    };
-                    depth = top;
-                    let place = stack[top];
-                    if place >= count {
-                        continue;
-                    }
-                    self.kern_popped(place, *value as i32 & !1, crosses);
-                    // An odd value ends the list.
-                    if value & 1 != 0 {
-                        break;
-                    }
-                }
-            }
-            state = next as usize;
-            if at >= count {
-                break;
-            }
-            left -= 1;
-            if flags & ENTRY_STAY == 0 || left == 0 {
-                at += 1;
-            }
-            left = left.max(1);
-        }
-    }
-
-    fn kern_popped(&mut self, at: usize, value: i32, crosses: bool) {
-        const RESET: i32 = -0x8000;
-        let position = self.run.positions[at];
-        if crosses {
-            if value == RESET {
-                self.run.positions[at].link = 0;
-                *self.across(at) = 0;
-            } else if position.link != 0 {
-                let old = *self.across(at);
-                self.cross(at, old + value);
-            }
-        } else if self.run.glyphs[at].mask & self.mask != 0
-            && (self.horizontal || position.y_offset == 0)
-        {
-            self.space(at, value, value);
-        }
-    }
-}
-
-/// The coordinates packed in a point.
-fn split(point: u32) -> (i32, i32) {
-    (point as i16 as i32, point as i32 >> 16)
 }
 
 /// The number of the ligature a glyph is, or is on; zero for none.

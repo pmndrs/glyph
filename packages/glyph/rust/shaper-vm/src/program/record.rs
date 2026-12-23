@@ -4,6 +4,8 @@
 use alloc::vec::Vec;
 
 use super::load::Program;
+use super::passes::{Seen, Switched};
+use super::wire::{GONE, MARKS};
 use super::{Lanes, Text};
 
 // Properties of a glyph, mostly those of its character.
@@ -27,6 +29,8 @@ pub(crate) const MULTIPLIED: u32 = 1 << 13;
 pub(crate) const NONSPACING: u32 = 1 << 14;
 /// Has a mirrored form.
 pub(crate) const MIRRORED: u32 = 1 << 15;
+/// The same bit once text is prepared: the glyph is deleted, and its record is to go.
+pub(crate) const VANISHED: u32 = 1 << 15;
 /// Eight bits: a mark's reordering class, or the width of a space the font lacks.
 pub(crate) const CLASS_SHIFT: u32 = 16;
 /// Eight bits: ligature number in three, whether this is the ligature itself, and its component
@@ -72,6 +76,12 @@ impl Glyph {
     }
     pub(super) fn is_ignorable(&self) -> bool {
         self.props & (IGNORABLE | SUBSTITUTED) == IGNORABLE
+    }
+    /// Is deleted, but keeps its record and its class.
+    pub(super) fn vanish(&mut self) {
+        self.id |= GONE;
+        self.props &= !(CHARACTER_MARK | NONSPACING | SPACE | JOINER | NON_JOINER);
+        self.props |= VANISHED | HIDDEN;
     }
     /// Moves to another cluster, whose boundary the old flags say nothing about.
     fn join(&mut self, cluster: u32, flags: u32) {
@@ -142,8 +152,20 @@ pub struct Run {
     /// Whether the kern table has hung every glyph on its neighbour.
     pub(super) crossed: bool,
     pub(super) kern_table: Option<bool>,
+    /// Whether some glyph is deleted that still has its record.
+    pub(super) has_gone: bool,
+    /// What passes know of the run: see `passes`.
+    pub(super) seen: Seen,
+    pub(super) switched: Switched,
     /// How much more may be done, in records looked at or made: see `spend`.
     pub(super) work: usize,
+    /// What the reference has left of its own allowance, which decides what comes of a machine that
+    /// never ends: once it is used up every edge moves on. See `charge`.
+    pub(super) allowance: i64,
+    /// How far the reference has read in its array, which it moves up only when it has to.
+    pub(super) taken: usize,
+    /// Glyphs there can be.
+    most: usize,
     /// Whether some glyph may be a mark, ignorable or a space the font lacks.
     pub(super) has_marks: bool,
     pub(super) has_ignorables: bool,
@@ -163,9 +185,17 @@ impl Run {
         (self.mixed, self.backward) = (false, false);
         (self.attached, self.crossed) = (false, false);
         self.kern_table = None;
+        self.has_gone = false;
         let length = text.units[0].len() + text.units[1].len();
         self.work = length.saturating_mul(4096).max(65536);
+        self.limit(length);
         (self.has_marks, self.has_ignorables, self.has_spaces) = (false, false, false);
+    }
+
+    /// Sets the limits the reference has for a text of so many characters.
+    pub(super) fn limit(&mut self, characters: usize) {
+        self.allowance = (characters as i64 * 65536).clamp(524_288, 0x3FFF_FFFF);
+        self.most = characters.saturating_mul(512).max(65536);
     }
 
     /// Takes note of work that is not bounded by the text and the program's size. A run that has
@@ -173,6 +203,38 @@ impl Run {
     #[inline]
     pub(super) fn spend(&mut self, work: usize) {
         self.work = self.work.saturating_sub(work);
+    }
+
+    /// Uses some of the allowance. Where there is none left the reference fails, and so does this.
+    #[inline]
+    pub(super) fn charge(&mut self, count: usize) {
+        self.allowance -= count as i64;
+        if self.allowance < 0 {
+            self.work = 0;
+        }
+    }
+
+    /// `seek`, for what it costs the reference.
+    pub(super) fn go(&mut self, number: usize) {
+        let count = number.abs_diff(self.write);
+        if number > self.write {
+            self.charge(count);
+            self.taken += count;
+        } else if count != 0 {
+            if self.taken < count {
+                self.charge(self.glyphs.len() - self.read);
+                self.taken = count;
+            }
+            self.charge(count);
+            self.taken -= count;
+        }
+        self.seek(number);
+    }
+
+    /// Goes to the next record, which costs nothing.
+    pub(super) fn advance(&mut self) {
+        self.taken += 1;
+        self.seek(self.write + 1);
     }
 
     pub fn glyphs(&self) -> &[Glyph] {
@@ -252,6 +314,9 @@ impl Run {
         if room >= count {
             return;
         }
+        if self.len() + count > self.most {
+            self.work = 0;
+        }
         let end = self.glyphs.len();
         // Room for later ones too, or each would move the rest of a long run.
         let more = count - room + (end - self.read) / 16;
@@ -269,21 +334,33 @@ impl Run {
     /// Deletes the current record, giving its cluster to a neighbour.
     pub(super) fn delete(&mut self) {
         let glyph = self.glyphs[self.read];
-        let next = self.glyphs.get_mut(self.read + 1);
-        if let Some(next) = next.filter(|next| next.cluster == glyph.cluster) {
-            // It starts the cluster now, and what could change that still can.
-            next.mask |= glyph.mask & (CONCAT | BEYOND);
+        let next = self.glyphs.get(self.read + 1);
+        let is_same = |g: &Glyph| g.cluster == glyph.cluster;
+        // The neighbour starts the cluster now, and what could change that still can. Where a pass
+        // took the glyph away it can be the only one that knows of a break, which the reference
+        // loses.
+        let lost = if glyph.props & VANISHED != 0 {
+            BREAK
         } else {
-            let has_next = self.read + 1 < self.glyphs.len();
+            0
+        };
+        let lost = glyph.mask & (CONCAT | BEYOND | lost);
+        if next.is_some_and(is_same) {
+            self.glyphs[self.read + 1].mask |= lost;
+        } else {
+            let has_next = next.is_some();
             if let Some(last) = self.write.checked_sub(1) {
                 let old = self.glyphs[last].cluster;
                 if glyph.cluster == old {
-                    self.glyphs[last].mask |= glyph.mask & (CONCAT | BEYOND);
+                    self.glyphs[last].mask |= lost;
                 } else if glyph.cluster < old {
                     let before = self.glyphs[..self.write].iter_mut().rev();
-                    before
-                        .take_while(|g| g.cluster == old)
-                        .for_each(|g| g.join(glyph.cluster, glyph.mask));
+                    let mut count = 0;
+                    for before in before.take_while(|g| g.cluster == old) {
+                        before.join(glyph.cluster, glyph.mask);
+                        count += 1;
+                    }
+                    self.charge(count);
                 }
             } else if has_next {
                 self.merge(self.write, self.write + 2);
@@ -303,7 +380,16 @@ impl Run {
 
     /// Gives records `start..end`, by number, one cluster, along with whatever shares a cluster
     /// with either end.
-    pub(super) fn merge(&mut self, mut start: usize, mut end: usize) {
+    pub(super) fn merge(&mut self, start: usize, end: usize) {
+        self.merge_from(start, end, 0);
+    }
+
+    /// The same, but for records before the start, which stay as they are.
+    pub(super) fn merge_after(&mut self, start: usize, end: usize) {
+        self.merge_from(start, end, start);
+    }
+
+    fn merge_from(&mut self, mut start: usize, mut end: usize, first: usize) {
         if end - start < 2 {
             return;
         }
@@ -320,10 +406,11 @@ impl Run {
             }
         }
         if of(start) != cluster {
-            while start > 0 && of(start) == of(start - 1) {
+            while start > first && of(start) == of(start - 1) {
                 start -= 1;
             }
         }
+        self.charge(end - start);
         for i in start..end {
             let place = self.place(i);
             self.glyphs[place].join(cluster, 0);
@@ -372,8 +459,67 @@ impl Run {
         }
     }
 
+    /// The offset of a glyph across the line, with those of the glyphs it is joined to in one.
+    fn across_all(&self, mut at: usize, is_turned: bool, horizontal: bool) -> i32 {
+        let mut sum = 0;
+        for _ in 0..self.positions.len() {
+            let Some(position) = self.positions.get(at) else {
+                break;
+            };
+            sum += if horizontal {
+                position.y_offset
+            } else {
+                position.x_offset
+            };
+            let ahead = (position.link >> 1) as isize;
+            if position.link & 1 == 0 || ahead == 0 {
+                break;
+            }
+            at = at.wrapping_add_signed(if is_turned { -ahead } else { ahead });
+        }
+        sum
+    }
+
+    /// Attaches a glyph to another, so many records ahead of it in the order of the text, at an
+    /// offset from it. Across the line it moves there at once.
+    pub(super) fn hang(
+        &mut self,
+        [at, on]: [usize; 2],
+        ahead: i32,
+        offset: (i32, i32),
+        is_turned: bool,
+        horizontal: bool,
+    ) {
+        let position = &mut self.positions[at];
+        if i16::try_from(ahead).is_err() {
+            // The reference has no room for the distance.
+            position.link = 0;
+            return;
+        }
+        (position.x_offset, position.y_offset) = offset;
+        // A glyph can hang on itself, and then moves by its own offset too.
+        let across = self.across_all(on, is_turned, horizontal);
+        let position = &mut self.positions[at];
+        *(if horizontal {
+            &mut position.y_offset
+        } else {
+            &mut position.x_offset
+        }) += across;
+        position.link = ahead * 2;
+        self.attached = true;
+    }
+
     /// Marks every cluster boundary inside `start..end`.
     pub(super) fn mark_inside(&mut self, start: usize, end: usize, bits: u32) {
+        // The reference has nothing to do for what only our own flags say.
+        if bits & BREAK != 0 && (2..256).contains(&end.saturating_sub(start)) {
+            self.charge(end - start);
+        }
+        self.mark_free(start, end, bits);
+    }
+
+    /// The same, at no charge.
+    pub(super) fn mark_free(&mut self, start: usize, end: usize, bits: u32) {
         let halves = self.halves(start, end);
         let mut cluster = u32::MAX;
         for half in &halves {
@@ -409,6 +555,17 @@ impl Run {
 
     pub(super) fn unsafe_to_break(&mut self, start: usize, end: usize) {
         self.mark_inside(start, end, BREAK | CONCAT | self.beyond());
+    }
+
+    /// `unsafe_to_break` for a range from before the gap to after it. The reference compares places
+    /// in two arrays here, and leaves the mark out, and what it costs, where one is far from the
+    /// other or before it.
+    pub(super) fn unsafe_from(&mut self, start: usize, end: usize) {
+        let ahead = end - self.read;
+        if self.placing || (self.taken + ahead).wrapping_sub(start) < 256 {
+            self.charge(self.write - start + ahead);
+        }
+        self.mark_free(start, end, BREAK | CONCAT | self.beyond());
     }
 
     /// Marks a range some rule beyond pairs of neighbours looked at.
@@ -466,15 +623,60 @@ impl Run {
         }
     }
 
+    /// The record of a glyph once it is another, or deleted.
+    pub(super) fn changed(&mut self, program: &Program, mut glyph: Glyph, new: u32) -> Glyph {
+        if new == GONE {
+            glyph.vanish();
+            self.has_gone = true;
+            self.seen.gone = true;
+        } else {
+            glyph.id = program.over(new, glyph.class(), None);
+            self.has_marks |= program.has(MARKS as u32, glyph.class());
+            self.seen.add(glyph.class());
+        }
+        glyph
+    }
+
+    /// Makes the glyph at a place another, or deletes it.
+    pub(super) fn put(&mut self, program: &Program, at: usize, new: u32) {
+        let mut glyph = self.changed(program, self.glyphs[at], new);
+        if new == GONE && program.kinds == 1 {
+            // The font has no class for it.
+            glyph.id = GONE | (program.classes as u32) << 16;
+        }
+        self.glyphs[at] = glyph;
+    }
+
+    /// Turns the order of glyphs around, and of what else there is for each.
+    pub(super) fn reverse(&mut self) {
+        self.glyphs.reverse();
+        self.positions.reverse();
+        self.side.reverse();
+    }
+
     /// Deletes ignorable glyphs, giving their clusters to a neighbour.
     pub(super) fn drop_ignorables(&mut self) {
+        self.drop(Glyph::is_ignorable);
+    }
+
+    /// The same for records of deleted glyphs.
+    pub(super) fn drop_gone(&mut self) {
+        if core::mem::take(&mut self.has_gone) {
+            self.drop(|glyph| glyph.props & VANISHED != 0);
+        }
+    }
+
+    fn drop(&mut self, is_out: impl Fn(&Glyph) -> bool) {
+        let has_positions = !self.positions.is_empty();
         (self.write, self.read) = (0, 0);
         while self.read < self.glyphs.len() {
-            if self.glyphs[self.read].is_ignorable() {
+            if is_out(&self.glyphs[self.read]) {
                 self.delete();
             } else {
                 self.glyphs[self.write] = self.glyphs[self.read];
-                self.positions[self.write] = self.positions[self.read];
+                if has_positions {
+                    self.positions[self.write] = self.positions[self.read];
+                }
                 if let Some(side) = self.side.get(self.read).copied() {
                     self.side[self.write] = side;
                 }
@@ -484,7 +686,9 @@ impl Run {
         }
         self.glyphs.truncate(self.write);
         self.side.truncate(self.write);
+        self.lane.truncate(self.write);
         self.positions.truncate(self.write);
+        (self.write, self.read) = (0, 0);
     }
 
     /// Gives all glyphs of a cluster the flags of each.
@@ -511,7 +715,7 @@ impl Run {
     pub(super) fn place_glyphs(&mut self, program: &Program, horizontal: bool) {
         self.positions.clear();
         self.positions.extend(self.glyphs.iter().map(|glyph| {
-            let glyph = glyph.glyph() as usize;
+            let glyph = (glyph.glyph() as usize).min(program.advances.len() - 1);
             let advance = program.advances[glyph] as i32;
             if horizontal {
                 return Position {

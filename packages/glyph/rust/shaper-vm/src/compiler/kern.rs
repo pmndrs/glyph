@@ -8,10 +8,23 @@ use read_fonts::tables::kern::{Kern, SubtableKind};
 use read_fonts::types::{GlyphId, GlyphId16};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `n subtable d…`
-pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> {
+/// `n subtable d…`. Where the font `deletes` glyphs, some can be left when it kerns.
+pub(super) fn write(
+    out: &mut Out,
+    kern: &Kern,
+    glyphs: u32,
+    deletes: bool,
+    flags: &mut u16,
+) -> Result<u32> {
     let mut subtables = Vec::new();
-    for subtable in kern.subtables().filter_map(|s| s.ok()) {
+    let (whole, listed) = match kern {
+        Kern::Ot(table) => (table.offset_data(), table.n_tables() as usize),
+        Kern::Aat(table) => (table.offset_data(), table.n_tables() as usize),
+    };
+    for (i, subtable) in kern.subtables().take(listed).enumerate() {
+        let Ok(subtable) = subtable else {
+            continue;
+        };
         if subtable.is_state_machine() {
             *flags |= F_KERN_MACHINE;
         }
@@ -40,20 +53,56 @@ pub(super) fn write(out: &mut Out, kern: &Kern, flags: &mut u16) -> Result<u32> 
                 }
                 pairs(out, head, &rows, |l, r| t.kerning(l, r))?
             }
-            SubtableKind::Format1(t) => machine(out, head, &t)?,
+            SubtableKind::Format1(t) => {
+                let own = t.header.offset_data().as_bytes();
+                // The last one reaches to the end of the table, whatever its length says.
+                let bytes = if i + 1 == listed {
+                    let start = own.as_ptr() as usize - whole.as_bytes().as_ptr() as usize;
+                    &whole.as_bytes()[start..]
+                } else {
+                    own
+                };
+                machine(out, head, &t, bytes)?
+            }
             SubtableKind::Format2(t) => {
-                let side = |first: GlyphId16, count: u16| {
+                let side = |first: GlyphId16, count: u16| -> BTreeMap<u32, Vec<u32>> {
                     let first = first.to_u32();
-                    first..first + (count as u32).max(1)
+                    let glyphs = first..first + (count as u32).max(1);
+                    glyphs.map(|glyph| (glyph, vec![glyph])).collect()
                 };
                 let (l, r) = (&t.left_offset_table, &t.right_offset_table);
                 let left = side(l.first_glyph(), l.n_glyphs());
                 let right = side(r.first_glyph(), r.n_glyphs());
-                matrix(out, head, left, right, |l, r| t.kerning(l, r))?
+                matrix(out, head, &left, &right, |l, r| {
+                    t.kerning((*l).into(), (*r).into())
+                })?
             }
             SubtableKind::Format3(t) => {
-                let glyphs = 0..(t.glyph_count() as u32).max(1);
-                matrix(out, head, glyphs.clone(), glyphs, |l, r| t.kerning(l, r))?
+                // Glyphs the subtable has no class for are in the first.
+                let alike = |classes: &[u8]| {
+                    let mut groups: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
+                    for glyph in 0..glyphs {
+                        let class = classes.get(glyph as usize).copied().unwrap_or(0);
+                        groups.entry(class).or_default().push(glyph);
+                    }
+                    groups
+                };
+                let (left, right) = (alike(t.left_class()), alike(t.right_class()));
+                let (rows, columns) = (t.left_class_count(), t.right_class_count());
+                let distance = |left: &u8, right: &u8| {
+                    if *left >= rows || *right >= columns {
+                        return None;
+                    }
+                    let at = *left as usize * columns as usize + *right as usize;
+                    let index = *t.kern_index().get(at)? as usize;
+                    Some(t.kern_value().get(index)?.get() as i32)
+                };
+                // A deleted glyph is one of these.
+                let moves = |left: u8, right: u8| distance(&left, &right).is_some_and(|d| d != 0);
+                if deletes && (0..=u8::MAX).any(|class| moves(0, class) || moves(class, 0)) {
+                    return refuse("kerning of deleted glyphs");
+                }
+                matrix(out, head, &left, &right, distance)?
             }
         };
         subtables.push(out.blob(words));
@@ -102,24 +151,28 @@ fn pairs(
     Ok(words)
 }
 
-fn matrix(
+/// Distances between groups of glyphs that are alike on the left and on the right.
+fn matrix<G>(
     out: &mut Out,
     head: u16,
-    left: std::ops::Range<u32>,
-    right: std::ops::Range<u32>,
-    kerning: impl Fn(GlyphId, GlyphId) -> Option<i32>,
+    left: &BTreeMap<G, Vec<u32>>,
+    right: &BTreeMap<G, Vec<u32>>,
+    kerning: impl Fn(&G, &G) -> Option<i32>,
 ) -> Result<Vec<u16>> {
-    // Glyphs with equal rows (columns) share one.
-    let column = |r: u32| -> Result<Vec<u16>> {
-        left.clone()
-            .map(|l| value(kerning(l.into(), r.into())))
-            .collect()
+    let place = |map: &mut Map, glyphs: &[u32], index: usize| -> Result<()> {
+        for glyph in glyphs {
+            let glyph = (*glyph).try_into().or_refuse("a kern glyph above 0xFFFF")?;
+            map.insert(glyph, index as u16);
+        }
+        Ok(())
     };
+    // Those with equal rows (columns) share one.
     let mut columns: Vec<Vec<u16>> = Vec::new();
     let mut seen = BTreeMap::new();
     let mut second = Map::new();
-    for r in right {
-        let values = column(r)?;
+    for (r, glyphs) in right {
+        let values = left.keys().map(|l| value(kerning(l, r)));
+        let values: Vec<u16> = values.collect::<Result<_>>()?;
         if values.iter().all(|v| *v == 0) {
             continue;
         }
@@ -127,25 +180,19 @@ fn matrix(
             columns.push(values.clone());
             columns.len() - 1
         });
-        second.insert(
-            r.try_into().or_refuse("a kern glyph above 0xFFFF")?,
-            index as u16,
-        );
+        place(&mut second, glyphs, index)?;
     }
     let mut rows: Vec<u16> = Vec::new();
     let mut seen = BTreeMap::new();
     let mut first = Map::new();
-    for (i, l) in left.clone().enumerate() {
+    for (i, glyphs) in left.values().enumerate() {
         let row: Vec<u16> = columns.iter().map(|c| c[i]).collect();
         let count = seen.len();
         let index = *seen.entry(row).or_insert_with_key(|row| {
             rows.extend(row);
             count
         });
-        first.insert(
-            l.try_into().or_refuse("a kern glyph above 0xFFFF")?,
-            index as u16,
-        );
+        place(&mut first, glyphs, index)?;
     }
     let mut words = vec![head, KERN_MATRIX];
     push_d(&mut words, out.map(&first)?);
@@ -159,15 +206,30 @@ const END_OF_TEXT: u8 = 0;
 const OUT_OF_BOUNDS: u8 = 1;
 
 /// Runs the subtable's state graph from the start state and writes every reachable entry.
-fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
+fn machine(out: &mut Out, head: u16, table: &StateTable, bytes: &[u8]) -> Result<Vec<u16>> {
     const PUSH: u16 = 0x8000;
     const STAY: u16 = 0x4000;
     const OFFSET: u16 = 0x3FFF;
-    let entry = |state: u16, class: u8| {
-        table
-            .entry(state, class)
-            .ok()
-            .map(|e| (e.new_state, e.flags))
+    /// How many places a machine remembers.
+    const PLACES: usize = 8;
+    // States are numbered from the one a machine starts in, and there can be some before it, which
+    // `StateTable::entry` does not read.
+    let width = table.header.state_size() as i32;
+    let [states_at, entries_at] = [
+        table.header.state_array_offset().to_u32() as i32,
+        table.header.entry_table_offset().to_u32() as i32,
+    ];
+    let entry = |state: i32, class: u8| -> Option<(i32, u16)> {
+        let class = if (class as i32) < width {
+            class
+        } else {
+            OUT_OF_BOUNDS
+        };
+        let byte = |at: i32| bytes.get(usize::try_from(at).ok()?).copied();
+        let number = byte(states_at + state * width + class as i32)?;
+        let word = |at: i32| Some(u16::from_be_bytes([byte(at)?, byte(at + 1)?]));
+        let at = entries_at + number as i32 * 4;
+        Some(((word(at)? as i32 - states_at) / width, word(at + 2)?))
     };
 
     let mut class_of = Map::new();
@@ -204,7 +266,7 @@ fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
         .map(|(g, _)| (*g, 0))
         .collect();
 
-    let mut states = vec![0u16];
+    let mut states = vec![0];
     let mut entries = Vec::new();
     let mut at = 0;
     while at < states.len() {
@@ -246,14 +308,15 @@ fn machine(out: &mut Out, head: u16, table: &StateTable) -> Result<Vec<u16>> {
             }
             let mut values = 0;
             if actionable {
-                let offset = flags & OFFSET;
-                let read = |i: u16| {
-                    let at = offset.wrapping_add(i * 2) as usize;
-                    table.read_value::<i16>(at).ok()
-                };
-                if read(0).is_some() {
-                    let list = (0..8).map(|i| read(i).unwrap_or(0) as u16);
-                    values = out.blob(list.collect());
+                let list = bytes.get((flags & OFFSET) as usize..).unwrap_or(&[]);
+                let list = list.chunks_exact(2).take(PLACES);
+                let mut list: Vec<_> = list.map(|v| u16::from_be_bytes([v[0], v[1]])).collect();
+                if !list.is_empty() {
+                    // Where the table ends too early for all places, how many it has room for.
+                    let room = list.len() as u16;
+                    list.resize(PLACES, 0);
+                    list.push(room);
+                    values = out.blob(list);
                 }
             }
             entries.extend([index as u16, word]);
