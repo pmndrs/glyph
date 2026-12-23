@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 d8e961640812f7a0
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 439f36d3ec38d94b
+stage cluster value 29 7324361e2cdb4172
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 7e5e853c660d5a1c
+stage cluster repr 11 9df7cd678c989ce5
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -23,8 +23,8 @@ stage positioned repr 37 b61c5e19f5d9e847
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
-stage view value 40 39615839bcf2a036
-stage wire wire 1 20f8958b515d5daa
+stage view value 40 cd7892bc1977a734
+stage wire wire 1 937dac5293df7cb7
 stage gather identity 7 993aca606064d3eb
 stage gather value 36 a2012f79019520ae
 stage gpu identity 2 86c34ed1e43d83b0
@@ -32,56 +32,56 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 outline on
-class value 288 030ff01289bc9d6c
+class value 288 3f50152389d6655c
 class identity 31 17fcc71fdd6ce0c7
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
-class wire 1 097ebb19dd7d5416
+class wire 1 6c89a6d2475626f2
 step 02 recolour
-class value 288 4d132adf12421dd2
+class value 288 2b637c352dc810b8
 class identity 31 46476056c9372240
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
-class wire 1 f6e41235843d827e
+class wire 1 d78b9daa894fed5f
 step 03 wider
-class value 288 e85c6641cb29b325
+class value 288 934a8fb40954420e
 class identity 31 33026d683a49d609
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
-class wire 1 e28813fb23ccc057
+class wire 1 77162f40b93c657f
 step 04 wider and edit
-class value 288 893fe4ad32566001
+class value 288 5476c874ff4b32f7
 class identity 31 2967905d29f282e1
-class repr 64 df7aeef910c33cd2
+class repr 64 185e852a24a433e6
 class cache 5 6c222f41092c1a77
-class wire 1 ab6f6e08aa3245ae
+class wire 1 b266d9dd22a280da
 step 05 outline off
-class value 288 f21bf643e273df3c
+class value 288 1fb3c8f69c0c5e10
 class identity 31 3855549f54143115
-class repr 64 df7aeef910c33cd2
+class repr 64 185e852a24a433e6
 class cache 5 6c222f41092c1a77
-class wire 1 e97e7254042c39f2
+class wire 1 d251343ede8d8355
 step 06 outline on with width
-class value 288 da161038eb85115f
+class value 288 9edf73ca9e01a10c
 class identity 31 c800b11d32a8268c
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 3837f998dbcab93c
-class wire 1 b70f97f03810cb2d
+class wire 1 686ffeea170810be
 step 07 opacity of the root
-class value 268 35c8704f53c819e0
+class value 268 a454c18e7ac4ff7c
 class identity 29 27ed76aeaa398c88
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 3837f998dbcab93c
 class wire 1 0806540470378c7b
 step 08 material of the root + foreground of the root
-class value 288 4f91fc5505a77eb0
+class value 288 1da8fc5a9793b386
 class identity 31 1c5614a3fd4147df
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 3837f998dbcab93c
-class wire 1 cdb2712e4714e109
+class wire 1 ffdaa51a0eb18071
 step 09 max lines 0
-class value 268 84261efb96f0ffae
+class value 268 21767bae50d040fe
 class identity 29 e27b0becd87b5822
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 3837f998dbcab93c
 class wire 1 956299db36e3c2be

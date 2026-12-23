@@ -9,9 +9,9 @@ stage bidi value 8 29c5cdaf3ea9f587
 stage style value 26 ba13c5c6cb9c549a
 stage shaping_run value 5 c7bf0d2877dba0d1
 stage shape value 14 10b65f881c74956b
-stage cluster value 29 9e5e3a2577a709c2
+stage cluster value 29 8d274418493712e2
 stage cluster identity 4 ee33e0566e267ff4
-stage cluster repr 11 bdd4311f9a20761c
+stage cluster repr 11 622835851cc8d026
 stage run_local repr 16 cd37f99ac10fc32c
 stage flow value 35 8884b6899fd77e80
 stage positioned identity 3 4d4842675b4b514a
@@ -20,8 +20,8 @@ stage positioned repr 17 a6c14b4ca4465c3c
 stage public value 13 8d745db684648007
 stage public identity 1 9f58ac2691d9d2e1
 stage view identity 4 b7b7f58c55341768
-stage view value 40 fd86c28b09143367
-stage wire wire 1 67efebef69042bba
+stage view value 40 0cc031ab06df0421
+stage wire wire 1 c2f5b1a7d8b744f8
 stage gather identity 7 c2c572bffa9b1d93
 stage gather value 36 b291ba1f7ae0483c
 stage gpu identity 2 11f6365e1b348138
@@ -29,32 +29,32 @@ stage gpu value 3 4ea2dcdc921d40a8
 stage plan value 23 bf342c97bf9cc38c
 stage plan identity 7 c0abddf879e48152
 step 01 half opaque
-class value 265 3f1f0329a0e48489
+class value 265 370361f831d5f8fd
 class identity 29 c7422fd082c998b2
-class repr 44 f1d759e2cd755ef7
-class wire 1 bbe68d6fe80fdbda
+class repr 44 1f7067cb2da010c7
+class wire 1 9bd080e390078d5f
 step 02 foreground
-class value 265 74c93cf6d2efed58
+class value 265 7b1eb2800e735a43
 class identity 29 0ef27985e6aa344b
-class repr 44 f1d759e2cd755ef7
-class wire 1 f5bfcac44811d009
+class repr 44 1f7067cb2da010c7
+class wire 1 379fcc49a8cb78d7
 step 03 foreground and width
-class value 265 a7a231305d71412c
+class value 265 e6bb214b34cacac0
 class identity 29 bb2c86ac18f5092f
-class repr 44 03f609437503c1b1
-class wire 1 341ea992c2b8ba3c
+class repr 44 04f97ba31d7b1679
+class wire 1 dd869709e537a1d9
 step 04 delete 2 at 71
-class value 265 462df834d3636e20
+class value 265 7d06d29a78f052dd
 class identity 29 2b727f4e8d26e56c
-class repr 44 38774ea93373d4ce
-class wire 1 2f438d3bc4f10f5b
+class repr 44 046824d4f5a08937
+class wire 1 f5c861b17464585b
 step 05 insert Mark (174 units) at 32
-class value 265 1d220e0f20bb9b97
+class value 265 444c9ac4d8eaf837
 class identity 29 d54f4fd964ebf6b6
-class repr 44 bce3295ff3a99982
-class wire 1 b3e7c27bd40aa372
+class repr 44 cf0938eed0cc6067
+class wire 1 aa35348a1d9cfd87
 step 06 insert Word (4 units) at 1
-class value 265 18dbca7efd5e9844
+class value 265 a9eb4dde1f743551
 class identity 29 e999e4da23db512b
-class repr 44 9f05a34071b1a125
-class wire 1 b675e187a893dbc0
+class repr 44 688a76ea097106b8
+class wire 1 979aa96db6f08909

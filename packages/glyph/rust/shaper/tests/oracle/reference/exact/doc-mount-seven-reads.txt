@@ -9,9 +9,9 @@ stage bidi value 8 ec354c2c8e20359f
 stage style value 26 016d1abaa9fbd1a8
 stage shaping_run value 5 2992ec16a9003284
 stage shape value 14 a94d5c2a51e40fab
-stage cluster value 29 14b10f43e054a6d9
+stage cluster value 29 5b40f6c3f849e0f1
 stage cluster identity 4 a4c6b504746f14a1
-stage cluster repr 11 f742800f5ae9f1d8
+stage cluster repr 11 5a037ad1b32ea9f6
 stage run_local repr 16 98a103cd923529b1
 stage flow value 35 e1d3c3ef7e1212d4
 stage positioned identity 3 756ed9fc6941926c
@@ -27,9 +27,9 @@ stage p2:bidi value 8 0d022813043911b0
 stage p2:style value 26 7b71bb2daaa66822
 stage p2:shaping_run value 5 8761f4b1a8393cf6
 stage p2:shape value 14 b93b69e579983b83
-stage p2:cluster value 29 d18c4e4eaca4d9bf
+stage p2:cluster value 29 bd8d4f616323de70
 stage p2:cluster identity 4 de7c37b224a09207
-stage p2:cluster repr 11 e9d0d65ee484dedf
+stage p2:cluster repr 11 cfc7469bd52726b6
 stage p2:run_local repr 16 67b0b7d4703c0a16
 stage p2:flow value 35 2adf5970758bf729
 stage p2:positioned identity 3 7a825c66484d9693
@@ -45,9 +45,9 @@ stage p3:bidi value 8 afd8971f602483bd
 stage p3:style value 26 f744de2fb9ce8102
 stage p3:shaping_run value 5 80904a573ef6cf54
 stage p3:shape value 14 125590deaa16adb2
-stage p3:cluster value 29 f000caff1ea8db6a
+stage p3:cluster value 29 1ddbb5f2f477172c
 stage p3:cluster identity 4 671fd5bc22b1e094
-stage p3:cluster repr 8 d33764a180967767
+stage p3:cluster repr 8 26f19ac14a6368a8
 stage p3:cluster cache 3 3d89a9e4daf93fbd
 stage p3:run_local repr 16 87dee0d3eb736f59
 stage p3:flow value 35 baa2eb6ecb03350c
@@ -64,9 +64,9 @@ stage p4:bidi value 8 eebd0a81cebc8da2
 stage p4:style value 26 230df6f379c7b037
 stage p4:shaping_run value 5 6247524032dcb2f9
 stage p4:shape value 14 764343e3b42cec6b
-stage p4:cluster value 29 02097b30ef897213
+stage p4:cluster value 29 b01b86034d8dbba7
 stage p4:cluster identity 4 c3a31c0830118927
-stage p4:cluster repr 11 4a3741d8cad68d73
+stage p4:cluster repr 11 ec42ec54e0399001
 stage p4:run_local repr 16 734058cf5d626f80
 stage p4:flow value 35 8e871b0ef2da9bf4
 stage p4:positioned identity 3 d346db7e32538a5f
@@ -82,9 +82,9 @@ stage p5:bidi value 8 b6e4d3d74be8fffa
 stage p5:style value 26 1a5232da9e3be482
 stage p5:shaping_run value 5 61a6aa4641ea9804
 stage p5:shape value 14 eaf31768c0d5b7bd
-stage p5:cluster value 29 0a4254e7a5ff613e
+stage p5:cluster value 29 b84b7899c7e24938
 stage p5:cluster identity 4 536290f8803cdd40
-stage p5:cluster repr 11 6dd08c94a82e5383
+stage p5:cluster repr 11 ee90bf9b4311a86d
 stage p5:run_local repr 16 9529e57b93794a12
 stage p5:flow value 35 3b437d6380b67f93
 stage p5:positioned identity 3 632681f2dfb841c0
@@ -100,9 +100,9 @@ stage p6:bidi value 8 973ef5c3541540e9
 stage p6:style value 26 eadd2830fb34f858
 stage p6:shaping_run value 5 347a80244b48b44c
 stage p6:shape value 14 eefaa9061bf5309d
-stage p6:cluster value 29 1f4b12533744cd98
+stage p6:cluster value 29 1a3411f934739e0c
 stage p6:cluster identity 4 a84ff0b92dbb9a41
-stage p6:cluster repr 8 628b2b31083ec54f
+stage p6:cluster repr 8 6f8c6c8b2af38624
 stage p6:cluster cache 5 98772e0a03e7b5c2
 stage p6:run_local repr 16 5172e68a969742d6
 stage p6:flow value 35 97d25473d7ac3947
@@ -119,9 +119,9 @@ stage p7:bidi value 8 e2ffc15973d642a2
 stage p7:style value 26 1b74ab9a038e38e4
 stage p7:shaping_run value 5 5f76217e32e13ce6
 stage p7:shape value 14 2551daa5dff0c53e
-stage p7:cluster value 29 a6c1f4df8e3ea4fc
+stage p7:cluster value 29 79d0d18ccd2f2ba4
 stage p7:cluster identity 4 45f8e46716526f6d
-stage p7:cluster repr 11 386c35c57e018106
+stage p7:cluster repr 11 02e277aa4acf85ab
 stage p7:run_local repr 16 c0d1e5b633ed23bb
 stage p7:flow value 35 db94fd8c7e0c83ed
 stage p7:positioned identity 3 9534aad8d8d7a309
@@ -130,20 +130,20 @@ stage p7:positioned repr 17 a0c110015caaa8b1
 stage p7:public value 13 7dfb07e8b1c03822
 stage p7:public identity 1 603b10da88429bf6
 stage view identity 4 6ff3dbd82138e613
-stage view value 40 075cd40b7c770a8e
+stage view value 40 99985a25ccb055c9
 stage p2:view identity 2 e49feed775e6513d
-stage p2:view value 20 b9c5506b17e0656b
+stage p2:view value 20 fd79a0ab2525f226
 stage p3:view identity 2 2c6eb913310d35da
 stage p3:view value 20 c960788bad1af165
 stage p4:view identity 2 051d4c8b861ce30f
 stage p4:view value 20 146bce9b51fc84ed
 stage p5:view identity 2 d05705c29b4d61d7
-stage p5:view value 20 7e4b69574fe773f1
+stage p5:view value 20 b8cd966857c3a7a3
 stage p6:view identity 2 a349f9f33910dc1b
-stage p6:view value 20 d055185cf8a38ba3
+stage p6:view value 20 e9f66094c129f9a4
 stage p7:view identity 2 786ff284d7c62606
 stage p7:view value 20 57337c8d8bf47332
-stage wire wire 1 7a9ee4b10008e03b
+stage wire wire 1 82813488a4adbdaf
 stage gather identity 7 57287c188202ff41
 stage gather value 36 8dc240123e7a60ec
 stage gpu identity 2 fd9cbe8b80572f9f
@@ -152,14 +152,14 @@ stage plan value 23 866f1876e7ca7b94
 stage plan identity 7 c87e13a8ad54591c
 stage doc value 3 bb52517d84517a30
 step 01 edit the last paragraph
-class value 1282 aa45f762121b6fa0
+class value 1282 aca7e8866aee40a6
 class identity 95 f5ced4495947da84
-class repr 302 e6ce20aee88d9adb
+class repr 302 d21b1ad26843de8e
 class cache 8 725dae21fd26b934
 class wire 1 3094a373fa99cf26
 step 02 nothing changes
-class value 1282 d8424f736396b52b
+class value 1282 45beae0612b4d467
 class identity 95 9e38bbf6b58c5a0a
-class repr 302 e6ce20aee88d9adb
+class repr 302 d21b1ad26843de8e
 class cache 8 725dae21fd26b934
 class wire 1 28cabc547af1be5b

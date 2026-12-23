@@ -9,9 +9,9 @@ stage bidi value 8 a7bb55b60e1dbdc2
 stage style value 26 a597fdfae2d2f090
 stage shaping_run value 5 ea9827547069e9a4
 stage shape value 14 50dabfdc472ae039
-stage cluster value 29 2671cec8eba26542
+stage cluster value 29 49076e4ad1c591ba
 stage cluster identity 4 bd8ea23122705fa1
-stage cluster repr 11 f44084f528f0bc85
+stage cluster repr 11 7822537f08c69b64
 stage cluster cache 5 8aa735c8a2972aa1
 stage run_local repr 16 45f8e9f187bab39e
 stage flow value 35 a8825da202cf2b5a
@@ -23,36 +23,36 @@ stage positioned repr 37 2b220dd90e1005c4
 stage public value 13 76d2c60a469481ee
 stage public identity 1 44b75dd169e91bf2
 stage view identity 4 84c3efc36977ddfb
-stage view value 40 257d2b6a5648bcb0
-stage wire wire 1 a36ee9a6a426659c
+stage view value 40 a91a3651dbabf6af
+stage wire wire 1 b5c0abfbe9971e10
 stage gather identity 7 2110940cf139cd67
 stage gather value 36 16f9fe6127268d3b
 stage gpu identity 2 6f9a98c6d7cb3b89
 stage gpu value 3 5558b05e63d9b85d
 step 01 one Arabic letter in paragraph two
-class value 230 90ae3e0634d4bf76
+class value 230 4b358bb00b7f9012
 class identity 22 2e39f31a96bad163
-class repr 44 1231ece2c565a9cd
-class wire 1 aa4cac13af26e20e
+class repr 44 4cb8aa394e92f03c
+class wire 1 9c754fc7775a24c0
 step 02 restore
-class value 265 78abdf39abe436e8
+class value 265 e1432447019721e6
 class identity 24 71b0626ae6537081
-class repr 64 bcd790e042d19d68
+class repr 64 11ac79b802ece35b
 class cache 5 8aa735c8a2972aa1
-class wire 1 612497c304932456
+class wire 1 4001ed0bc5842785
 step 03 insert HardBreak (1 units) at 320 + insert Word (8 units) at 68 + replace 4 at 343
-class value 265 25a63f23964f5485
+class value 265 0a76b927da604273
 class identity 24 e9e48cea68af4121
-class repr 64 61395f49e2b3ba47
+class repr 64 b85dc24887d1a0c7
 class cache 5 e5154318b56dcc4f
 class wire 1 270d29da77bc6e12
 step 04 insert SpacedWord (209 units) at 379
-class value 230 c478bfa9f8a5ca04
+class value 230 1f458d735b07eaa8
 class identity 22 87d463206efed13a
-class repr 44 715c0623075014a5
-class wire 1 fdb5f204c10eaa95
+class repr 44 78b5558b4b647483
+class wire 1 4debf60e7795ef32
 step 05 width 709.5
-class value 230 c8334ce446851e61
+class value 230 93341804b7d3c387
 class identity 22 cc66066728eefb92
-class repr 44 c9ee8a586768b58c
-class wire 1 d55312b1d735217a
+class repr 44 56a2dbc7bde59665
+class wire 1 d5aefb3095fe8602

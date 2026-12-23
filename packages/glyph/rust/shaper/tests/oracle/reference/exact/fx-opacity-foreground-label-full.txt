@@ -9,9 +9,9 @@ stage bidi value 8 a7e9f1055db59fb7
 stage style value 26 ca6079df275c3fa3
 stage shaping_run value 5 31477ea3d3df3570
 stage shape value 14 f0eb794aad841f69
-stage cluster value 29 c156811216bccfaa
+stage cluster value 29 2bfeeba5f8f70198
 stage cluster identity 4 f59f266359f8fdd5
-stage cluster repr 8 e7b54e0d26a23871
+stage cluster repr 8 dd766069494e2f6f
 stage run_local repr 16 49dfa0de8634ec3b
 stage flow value 35 089cf87053fd061c
 stage positioned identity 3 4534caadac20b9e0
@@ -29,32 +29,32 @@ stage gpu value 3 078907d31cb5d992
 stage plan value 23 84d23bc5caf17d6e
 stage plan identity 7 b65a14036160df65
 step 01 half opaque
-class value 265 a8b58d84950a0aaa
+class value 265 4b3a6dbfe8442768
 class identity 29 12da22ea20f067fb
-class repr 41 b6b254b9129b61de
+class repr 41 001fd5e207ca91a8
 class wire 1 e203a62551c39c48
 step 02 foreground
-class value 265 241160d889908f3d
+class value 265 587db709f1dc6bbb
 class identity 29 22e11050c9216f33
-class repr 41 b6b254b9129b61de
+class repr 41 001fd5e207ca91a8
 class wire 1 e8ac74045acd3482
 step 03 foreground and width
-class value 265 7ae2d6e118c230bf
+class value 265 22018480dec430d6
 class identity 29 8ad6a3d5ec8c9965
-class repr 41 b6b254b9129b61de
+class repr 41 001fd5e207ca91a8
 class wire 1 64659e22462c2808
 step 04 metrics size 8 spacing 0 line 1.2 word 0 + replace 2 at 5 + delete 4 at 6
-class value 265 418db09ed58d9e92
+class value 265 1a7d09fcde618598
 class identity 29 14fdee4f0bffba96
-class repr 41 cd1780bc2c97a5d4
+class repr 41 7c296f2377c24c22
 class wire 1 ea757e12790ca10d
 step 05 insert Space (1 units) at 7
-class value 265 cecf9942e36d0de4
+class value 265 fc84789e95593b11
 class identity 29 d73594830d3caa1b
-class repr 41 5ab6d610ab406bbf
+class repr 41 5cbd37db1209a3b6
 class wire 1 09cf97886475fd95
 step 06 decoration of the root
-class value 265 732b00ba0d9817dd
+class value 265 74d0a32b218664fe
 class identity 29 acb5669b1e69f375
-class repr 41 5ab6d610ab406bbf
+class repr 41 5cbd37db1209a3b6
 class wire 1 090d947e50f5d3ab

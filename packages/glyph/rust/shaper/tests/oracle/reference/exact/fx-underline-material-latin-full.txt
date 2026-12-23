@@ -9,9 +9,9 @@ stage bidi value 8 c12d7b90e0cb00d6
 stage style value 26 4678f9455ed0b994
 stage shaping_run value 5 c04b2c99301561f8
 stage shape value 14 da305f304ef2f60f
-stage cluster value 29 439f36d3ec38d94b
+stage cluster value 29 7324361e2cdb4172
 stage cluster identity 4 7709950db8e94e35
-stage cluster repr 11 7e5e853c660d5a1c
+stage cluster repr 11 9df7cd678c989ce5
 stage cluster cache 5 ab968f21cb7a4012
 stage run_local repr 16 400061383a76cd67
 stage flow value 35 63c3af90ba3d6a98
@@ -23,8 +23,8 @@ stage positioned repr 37 b61c5e19f5d9e847
 stage public value 13 c67d02748c564e5f
 stage public identity 1 2ad2ff017860f003
 stage view identity 4 2582fcb2bb4e9f98
-stage view value 40 39615839bcf2a036
-stage wire wire 1 20f8958b515d5daa
+stage view value 40 cd7892bc1977a734
+stage wire wire 1 937dac5293df7cb7
 stage gather identity 7 993aca606064d3eb
 stage gather value 36 a2012f79019520ae
 stage gpu identity 2 86c34ed1e43d83b0
@@ -32,53 +32,53 @@ stage gpu value 3 371bf5d8fb1e8fa6
 stage plan value 23 6e085fdd90adc5b0
 stage plan identity 7 b65a14036160df65
 step 01 material on
-class value 300 4c5c59f313ab0429
+class value 300 ed078bc5be67b278
 class identity 31 17fcc71fdd6ce0c7
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
-class wire 1 097ebb19dd7d5416
+class wire 1 6c89a6d2475626f2
 step 02 material swapped
-class value 300 8368d035250e1585
+class value 300 05dc4fe7b9e465d4
 class identity 31 03b2ad1051835559
-class repr 64 6d0e001b71a0ba42
+class repr 64 424fa008b2a818ab
 class cache 5 ab968f21cb7a4012
-class wire 1 f6e41235843d827e
+class wire 1 d78b9daa894fed5f
 step 03 material and width
-class value 300 66d159b310e8e612
+class value 300 cfe6482c665ff13e
 class identity 31 4f4678908e86acb4
-class repr 64 36fcb656a068b62c
+class repr 64 902821f31848b1af
 class cache 5 06ed371bbb5668ae
-class wire 1 7a799d9f978f5cf6
+class wire 1 7e02bdc6ddf4ef35
 step 04 material and edit
-class value 300 a4f53fba5ea2800b
+class value 300 ae62e8972c82c430
 class identity 31 88b82ebea7fef8c6
-class repr 64 ff2361ae7a30e17e
+class repr 64 510a0698eadc87e2
 class cache 5 8939a825104bb0bb
-class wire 1 9c5eaeb6c7fe778f
+class wire 1 499d5393d0d355cb
 step 05 material and same-length edit
-class value 300 7495596e36222775
+class value 300 684a9dbb979cee27
 class identity 31 c0b4415deaa44f0a
-class repr 64 5fa4eb449dac45d6
+class repr 64 5c721ab68b50cec6
 class cache 5 8939a825104bb0bb
-class wire 1 a80372f81a694126
+class wire 1 009d78337a7add44
 step 06 material off
-class value 300 99173107997794ec
+class value 300 2f61f4af4a608d48
 class identity 31 6ed800afee44b4a2
-class repr 64 5fa4eb449dac45d6
+class repr 64 5c721ab68b50cec6
 class cache 5 8939a825104bb0bb
-class wire 1 81206041e63520c9
+class wire 1 cc4516373fcb49f9
 step 07 insert Bidi (1 units) at 87 + add span 218..231 + delete 2 at 231 + material of the root
-class value 265 c719f89390b27007
+class value 265 8bf36dff272c1dfa
 class identity 29 b03af3c745add53f
-class repr 44 91b151dedf4ed1c5
-class wire 1 d032f6085034934c
+class repr 44 3fa8a815e7f7ddd9
+class wire 1 889ca4a1741b8262
 step 08 material of span 2
-class value 265 c719f89390b27007
+class value 265 8bf36dff272c1dfa
 class identity 29 b03af3c745add53f
-class repr 44 91b151dedf4ed1c5
-class wire 1 4adee439dabda6e5
+class repr 44 3fa8a815e7f7ddd9
+class wire 1 56e5fde1d1c01334
 step 09 insert HardBreak (1 units) at 0 + width 300.01563 + insert SpacedWord (6 units) at 232
-class value 265 9b27ab71f9238f67
+class value 265 140b159c7c67f167
 class identity 29 564e62ebf2101787
-class repr 44 f4942cb312f10205
-class wire 1 6b2066c57646c091
+class repr 44 216a8679a2ccc029
+class wire 1 7a7e36267d5e6b3d

@@ -9,9 +9,9 @@ stage bidi value 8 89225c7551d0c7dd
 stage style value 26 c72fc73719f39097
 stage shaping_run value 5 cc38a0e10ff3fb36
 stage shape value 14 78450e7b6ea01fdf
-stage cluster value 29 65c64ed17b742578
+stage cluster value 29 94cfe7119893220a
 stage cluster identity 4 74ba774def0a4974
-stage cluster repr 11 0504925bd1a15b34
+stage cluster repr 11 73c6dcd4b7b87851
 stage run_local repr 16 b6b102f6502bb22e
 stage flow value 35 73f1bfc09ab83e5f
 stage positioned identity 3 478076d947424398
@@ -30,27 +30,27 @@ stage plan value 23 8b50686ed1defc05
 stage plan identity 7 b65a14036160df65
 stage doc value 3 9eff73b2158acdb7
 step 01 edit the last paragraph
-class value 256 bc6fe8022192b970
+class value 256 af1d485c2ca69be4
 class identity 29 4315b369e33aeac8
-class repr 44 76000b489026ad6d
+class repr 44 f80ac72f9291fd01
 class wire 1 7bac6fa0c07035c7
 step 02 nothing changes
-class value 236 ee17894a3febfd0b
+class value 236 921fe12f33cd224b
 class identity 27 2f789cd18acc795d
-class repr 44 76000b489026ad6d
+class repr 44 f80ac72f9291fd01
 class wire 1 fbb592b5158a9110
 step 03 order paragraph 1 at 200 + add paragraph 2
-class value 427 411228320d5d7ef1
+class value 427 d4355bf432d8d350
 class identity 40 cc35abd88213db2b
-class repr 88 d4b95d392f55c622
-class wire 1 a525ffed6b5171f9
+class repr 88 95c78442344360d1
+class wire 1 0b91dabb9ec862b4
 step 04 paragraph 2: replace 3 at 91
-class value 427 1b29ddd9a45535d7
+class value 427 02955eadd3227470
 class identity 40 6317f2850a6561a7
-class repr 88 a36e7ab46ab02935
-class wire 1 e784eecedaf14fb8
+class repr 88 ff6fb884da6f8ac8
+class wire 1 4e7d021ada738d93
 step 05 paragraph 1: insert Word (1 units) at 325 + paragraph 2: insert Word (3 units) at 98 + add span 107..132 + width 420.01563 + paragraph 1: direction 1 + delete 6 at 352 + add span 423..424 + paragraph 2: add span 157..159 + metrics size 16 spacing 0 line 1.2 word 0 + align 1 + restyle span 3
-class value 451 d49836bdb9e27af7
+class value 451 6ce4017f0a1f3bd9
 class identity 40 0ac849d9e6faba7e
-class repr 88 1bbbc36a2ff33c47
-class wire 1 4a4488be387d106f
+class repr 88 77a3d59af1fc0062
+class wire 1 dbbad229c1e48b9f

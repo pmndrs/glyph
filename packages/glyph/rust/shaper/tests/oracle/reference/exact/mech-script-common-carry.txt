@@ -9,9 +9,9 @@ stage bidi value 8 8e85801249aacd51
 stage style value 26 6c9abd877eabd485
 stage shaping_run value 5 7f8af4d7d10fa9e5
 stage shape value 14 166f128fac528967
-stage cluster value 29 4962a94085731613
+stage cluster value 29 1f7bb604d43d4ba5
 stage cluster identity 4 3f1714c4279f4871
-stage cluster repr 8 6ad4ea2aef5bb916
+stage cluster repr 8 d10c6b9b73a4297b
 stage run_local repr 16 0386ac67eda6f3ff
 stage flow value 35 bfa07b7b5c4d0f84
 stage positioned identity 3 871a2f43c5479389
@@ -27,27 +27,27 @@ stage gather value 36 82a35e62c0e16bb3
 stage gpu identity 2 7685f83555be1e2d
 stage gpu value 3 9c688ef481fe2421
 step 01 delete the Cyrillic letter
-class value 230 7d4af86fa11ce995
+class value 230 f94c423fafab47b6
 class identity 22 f0b34ac716600dac
-class repr 41 6a1f7bd503aabc71
+class repr 41 5c47a332f12fa06e
 class wire 1 96e9a264dd97a4ac
 step 02 restore
-class value 230 e9c00cd2448b3c0b
+class value 230 4599776c4f3d1972
 class identity 22 cfdf52447b4634ca
-class repr 41 443e6e2e8dfede19
+class repr 41 c99fa23893b985b9
 class wire 1 ec994ebde7b55e22
 step 03 align 2
-class value 230 3c7e5dbcd505de4d
+class value 230 fb90878ecb07ae35
 class identity 22 7f8276c99fa5100e
-class repr 41 f3076f3dd24b9fab
+class repr 41 cdfeaf5d503204e9
 class wire 1 c52ba2370dd608b9
 step 04 replace 6 at 1
-class value 230 ef346a1b46a8c50b
+class value 230 b90cbcb883c1f2e3
 class identity 22 6196e5c0e95b16c0
-class repr 41 1165e6e341ac4f20
+class repr 41 27f888be94dcf7df
 class wire 1 e38dd3a4232364ca
 step 05 replace 2 at 5 + add span 2..6 + insert Space (1 units) at 6
-class value 230 49c3c9d95162f218
+class value 230 aaf88b2d852c7b66
 class identity 22 75e5dec97f8475d1
-class repr 41 bdc060295446035d
+class repr 41 760f21e439130a54
 class wire 1 e5f4e5af0c08f21e

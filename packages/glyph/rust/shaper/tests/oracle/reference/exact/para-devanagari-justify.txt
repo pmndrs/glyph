@@ -9,9 +9,9 @@ stage bidi value 8 961f6581bd607757
 stage style value 26 c0911f7c7fc13ec8
 stage shaping_run value 5 1e77b80f54a81041
 stage shape value 14 80632ffcd196d39a
-stage cluster value 29 379a8214070f7782
+stage cluster value 29 2c3d87f363a6e781
 stage cluster identity 4 caab0ecfa7ced031
-stage cluster repr 11 b8f0c76d4ec7fcec
+stage cluster repr 11 3f7db23274b763a9
 stage cluster cache 5 4b7a73cd2b1f5757
 stage run_local repr 16 a991d7afe04c6e38
 stage flow value 35 f6acb7addb39f68b
@@ -30,44 +30,44 @@ stage gather value 36 9edd19267c7c7e14
 stage gpu identity 2 f40e7e7fe3dbea13
 stage gpu value 3 12ec1dcddfc3820c
 step 01 width 417
-class value 265 65f83479418cece5
+class value 265 e9cbe08522db08ba
 class identity 24 59106e8e2a1bd42e
-class repr 64 490eb299634aedb4
+class repr 64 ecf3d1578bfa7e4f
 class cache 5 c556ecec338e581a
 class wire 1 400485e9875f49f5
 step 02 width 418
-class value 265 95f4c3501ea07052
+class value 265 662f137229447d0c
 class identity 24 c62acd844170e4f8
-class repr 64 54859623adb34001
+class repr 64 366c96324e7886ae
 class cache 5 c556ecec338e581a
 class wire 1 2b7018e1bba8e486
 step 03 width 233.5
-class value 265 8eddee0225efdbdf
+class value 265 70d92e5d345f4803
 class identity 24 9b2603e6dfabbb33
-class repr 64 246ac8f8381acb23
+class repr 64 89ea68c6958c50ed
 class cache 5 81aeede017484a9d
 class wire 1 5bfff833a776f2ec
 step 04 width 600
-class value 265 ddb327fe17db6201
+class value 265 2a198aee45a381e1
 class identity 24 ecf6541037b74e24
-class repr 64 c3d4dd51f92cddc8
+class repr 64 8d2fda18e2a3a320
 class cache 5 81aeede017484a9d
 class wire 1 fbf425577a03e608
 step 05 insert Bidi (1 units) at 1589
-class value 265 bd4e99870ff9b76b
+class value 265 caa68f284771cfc6
 class identity 24 17bdebf71fe43762
-class repr 64 45ae7aa05e79c79f
+class repr 64 33a5f2169a584214
 class cache 5 06e51d8162ba560b
 class wire 1 14f5367ccba42cf7
 step 06 insert Word (8 units) at 3632
-class value 265 202e9de1a8fff745
+class value 265 d7f2eaf8d42234cf
 class identity 24 5ad2ee4e3ba8089d
-class repr 64 bfe2a97e366063e8
+class repr 64 999a24057197e28a
 class cache 5 374e4b30e4159163
 class wire 1 fd93188d738ca101
 step 07 insert SpacedWord (4 units) at 2079
-class value 265 f84ece82b78f3918
+class value 265 af8c5e9bfd7d8bbb
 class identity 24 6ad395dd93567f20
-class repr 64 6c25ce6d6d4872d8
+class repr 64 a3c75cc8eed49272
 class cache 5 63bfad5734a342c0
 class wire 1 bcd644a8261fb978
