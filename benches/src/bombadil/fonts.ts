@@ -23,6 +23,7 @@ const FACES = {
   latin: 'inter',
   arabic: 'amiri',
   indic: 'noto-sans-devanagari',
+  bengali: 'noto-sans-bengali',
   cjk: 'noto-sans-cjk-showcase',
   icons: 'font-awesome-free-6.7.2',
 } as const;

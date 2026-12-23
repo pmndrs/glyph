@@ -68,6 +68,8 @@ const SNIPPETS: Readonly<Record<string, readonly string[]>> = {
   latin: ['office affine', 'To. AV Wa', 'e\u0301a\u0308', 'fi', 'x', ' ', 'word ', 'soft\u00adhyphen', '1/2 (a)', '\n'],
   arabic: ['السلام عليكم', 'لا إله', 'مُحَمَّد', 'ب', 'كتاب\u200cها', '١٢٣', '، '],
   indic: ['नमस्ते दुनिया', 'क्षत्रिय', 'हिन्दी', 'र्कि', '\u094d', 'क', '। '],
+  // Conjuncts, a reph, a vowel sign that goes before its letters, and a virama alone.
+  bengali: ['অক্ষর', 'স্তবক', 'ক্ষেত্র', 'শ্রী', 'পংক্তি', 'র্ক', 'র্\u200dয', 'কি', '\u09cd', '।'],
   cjk: [JAPANESE, '空白', '、', '。', 'が'],
   emoji: ['👩‍👩‍👧‍👦', '👍🏽', '🇫🇷🇩🇪', '❤️', '1️⃣', '\u200d', '\uf005 \uf015'],
   mixed: ['abc السلام 123 def', 'क abc 文字 العربية!', '\u200fabc\u200e', '(אבג) [x]', '\t', '\u2067abc\u2069'],
@@ -129,7 +131,7 @@ export function textModel(choose: Random, id: number, formats: readonly Format[]
     text,
     spans: [],
     format,
-    order: choose.pick<FontOrder>(['latin', 'arabic', 'indic', 'cjk']),
+    order: choose.pick<FontOrder>(['latin', 'arabic', 'indic', 'bengali', 'cjk']),
     style: textStyle(choose, format),
     layout: paragraphLayout(choose),
     width: width(choose),

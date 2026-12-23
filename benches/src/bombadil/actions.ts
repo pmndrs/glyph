@@ -57,7 +57,7 @@ const set =
 
 function font(choose: Random, model: TextModel, world: World): TextPatch {
   const format = choose.pick(world.formats);
-  const order = choose.pick(['latin', 'arabic', 'indic', 'cjk'] as const);
+  const order = choose.pick(['latin', 'arabic', 'indic', 'bengali', 'cjk'] as const);
   if (format === 'msdf' || format === model.format) return { format, order };
   const spans = model.spans.map((span) => ({ ...span, style: withoutEffects(span.style) }));
   return { format, order, style: withoutEffects(model.style), spans };

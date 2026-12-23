@@ -270,6 +270,10 @@ function recreate(): void {
   glyph.shape();
   renderer.resize(...firstSize);
   scrollY = 0;
+  // A resize drops the page's own render target, and the next frame makes it again; it is there at every count.
+  const empty = createStage();
+  empty.draw(scrollY);
+  empty.dispose();
   let latest = resources();
   releasedFirst ??= latest;
   if (latest.textures > releasedFirst.textures && avoids('webgl2-textures-kept')) {

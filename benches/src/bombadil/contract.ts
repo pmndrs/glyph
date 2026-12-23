@@ -4,7 +4,7 @@ import type { ParagraphLayout, TextStyle } from '@pmndrs/glyph';
 export type RendererName = 'three' | 'typegpu' | 'pixi3d';
 export type Backend = 'webgpu' | 'webgl2';
 export type Format = 'slug' | 'bitmap' | 'msdf';
-export type FontOrder = 'latin' | 'arabic' | 'indic' | 'cjk';
+export type FontOrder = 'latin' | 'arabic' | 'indic' | 'bengali' | 'cjk';
 
 export interface SpanModel {
   readonly start: number;
