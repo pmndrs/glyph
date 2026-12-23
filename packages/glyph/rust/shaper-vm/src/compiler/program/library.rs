@@ -236,12 +236,7 @@ fn is_in_word(c: u32) -> bool {
         return true;
     };
     let of = (c as u32).general_category();
-    of.is_letter()
-        || of.is_mark()
-        || matches!(
-            of,
-            Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE
-        )
+    of.is_letter() || of.is_mark() || matches!(of, Of::FORMAT | Of::UNASSIGNED | Of::PRIVATE_USE)
 }
 
 /// Edges as next state, flags and operand, by state and then class.

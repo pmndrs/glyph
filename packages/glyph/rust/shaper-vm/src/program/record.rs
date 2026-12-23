@@ -252,8 +252,9 @@ impl Run {
         if room >= count {
             return;
         }
-        let more = count - room;
         let end = self.glyphs.len();
+        // Room for later ones too, or each would move the rest of a long run.
+        let more = count - room + (end - self.read) / 16;
         self.glyphs.resize(end + more, Glyph::default());
         self.lane.resize(end + more, 0);
         self.glyphs.copy_within(self.read..end, self.read + more);
