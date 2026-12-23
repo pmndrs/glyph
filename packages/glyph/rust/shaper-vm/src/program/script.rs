@@ -461,6 +461,7 @@ impl Steps<'_> {
                     repeat(&mut self.run.glyphs, at, times);
                     repeat(&mut self.run.side, at, times);
                     repeat(&mut self.run.positions, at, times);
+                    self.run.lane.resize(self.run.glyphs.len(), 0);
                 }
                 self.values[0] = self.run.glyphs.len() as i32;
             }

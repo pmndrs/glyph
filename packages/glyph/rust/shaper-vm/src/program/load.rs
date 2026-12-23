@@ -732,6 +732,7 @@ impl Program {
                     let count = r.count();
                     let table = code.len();
                     code.resize(table + count, 0);
+                    op.starts = code.len();
                     for set in 0..count {
                         code[table + set] = code.len() as u32;
                         let kind = r.num();
@@ -766,7 +767,7 @@ impl Program {
                 }
                 _ => return None,
             }
-            if !matches!(kind, PAIR | PAIR_BOTH | KERN) {
+            if !matches!(kind, PAIR | PAIR_BOTH | KERN | MATCH) {
                 op.starts = 0;
             }
             self.ops.push(op);
@@ -786,6 +787,7 @@ impl Program {
             if op.kind != MATCH {
                 continue;
             }
+            let sets = op.at..op.starts;
             op.starts = self.starts.len();
             self.starts
                 .resize(op.starts + r.table(self.kinds, self.classes)?, 0);
@@ -801,7 +803,6 @@ impl Program {
                 }
             }
             // Lists follow a table of their places, each a count and the places of its sets.
-            let sets = op.at;
             op.at = self.code.len();
             let lists = r.count();
             r.check(lists_named <= lists);
@@ -811,7 +812,7 @@ impl Program {
                 let n = r.count();
                 self.code.push(n as u32);
                 for set in r.ascending(n) {
-                    let set = self.code[sets..op.at].get(set as usize)?;
+                    let set = self.code[sets.clone()].get(set as usize)?;
                     self.code.push(*set);
                 }
             }
