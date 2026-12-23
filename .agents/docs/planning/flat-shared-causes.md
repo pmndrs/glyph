@@ -65,8 +65,12 @@ unit. I recommend it: Backspace and selection then use the same boundaries every
   still four lines, but two begin with a space and their V stands 3.2 px too far right.
 - A letter at a line's edge in mixed or right-to-left text gets its shape for that line, once, in its run's direction.
 - `"a\tb"` set right to left breaks the same with and without a newline after it.
+- A line that ends in a space draws the corrected glyphs the fit already priced. `"(12) apples"` in Inter, wrapped after the
+  parenthesis, ends with the raised `)` and not the low one. HarfBuzz gives the raised form for `(12)` alone, with and without
+  the space (measured with `hb-shape`); Chrome 159 draws the low one, and today's engine follows it on purpose (D-372). Flat
+  drops that exception, the space filter in `flat/islands.rs`; main keeps it. About 2 lines fewer.
 
-Plain left-to-right text must stay identical. An edge can be cut in two when trailing spaces take the paragraph's direction, so
+Other plain left-to-right text must stay identical. An edge can be cut in two when trailing spaces take the paragraph's direction, so
 the source is chosen per cluster, not per line. Check: each line against HarfBuzz shaping that line alone, and edited equals
 fresh under random edits. Today's engine is no reference for these texts.
 
@@ -87,6 +91,11 @@ grapheme boundary under character wrap, nobody under none, which then is a line 
   line alone.
 - To show when built: one picture of a ligature cut by character wrap.
 - To measure: character wrap asks for more corrections, one for each unsafe place it tries.
+
+To check with the space at a line's end: the drawn space can have another width than `hung_advance`. That can move the caret and
+the underline after it, and in right-to-left text the letters too, because `place` moves its start by `hung_advance`. The
+island's own space width should be the one source for all three. Measure reflow with Fredoka, which kerns across spaces. The
+same commit corrects `packages/glyph.md` and adds a decision file, because the register with D-372 is frozen.
 
 Picture: `/Volumes/Depot/Developer/glyph-scratch/show/mixed-text-breaks/a-v-arabic.png`. Its third part is HarfBuzz's
 drawing of the target, not flat's.
