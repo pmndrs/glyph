@@ -201,8 +201,12 @@ fn follow(positions: &mut [Position], at: usize, horizontal: bool, backward: boo
             moved.x_offset += on.x_offset;
         }
     } else {
-        moved.x_offset += on.x_offset;
-        moved.y_offset += on.y_offset;
+        // The distance from the line is known since the mark was placed.
+        if horizontal {
+            moved.x_offset += on.x_offset;
+        } else {
+            moved.y_offset += on.y_offset;
+        }
         // Marks come after their base, and the pen has moved on between the two.
         let (between, sign) = if backward {
             (base + 1..at + 1, 1)
@@ -1182,6 +1186,22 @@ impl Machine<'_> {
         }
     }
 
+    /// How far off the line a glyph is now, with the letters it hangs on. A mark keeps that
+    /// distance, wherever its base goes later.
+    fn line_of(&mut self, mut at: usize) -> i32 {
+        let mut line = *self.across(at);
+        for _ in 1..self.run.positions.len() {
+            let link = self.run.positions[at].link;
+            let next = at.wrapping_add_signed((link >> 1) as isize);
+            if link & 1 == 0 || next == at || next >= self.run.positions.len() {
+                break;
+            }
+            at = next;
+            line += *self.across(at);
+        }
+        line
+    }
+
     /// Turns around the links from a glyph on, so that all it hung on hangs on it, up to a glyph
     /// that is about to become its parent.
     fn turn(&mut self, mut at: usize, parent: usize) {
@@ -1325,10 +1345,12 @@ impl Machine<'_> {
             }
             let [point, anchor] = [points[mark], anchors[row + class]].map(split);
             self.run.unsafe_to_break(base, at + 1);
+            let line = self.line_of(base);
             let position = &mut self.run.positions[at];
             position.x_offset = anchor.0 - point.0;
             position.y_offset = anchor.1 - point.1;
             position.link = (base as i32 - at as i32) * 2;
+            *self.across(at) += line;
             self.run.attached = true;
             self.run.seek(self.run.write + 1);
             return true;
