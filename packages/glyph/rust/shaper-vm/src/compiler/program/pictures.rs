@@ -67,14 +67,18 @@ impl<'a> Pictures<'a> {
         }
         let place = size.location(places.offset_data(), GlyphId::new(glyph));
         let place = place.ok()?;
+        let end = place.data_offset.checked_add(place.data_size)?;
+        if place.data_size == 0 || end > data.offset_data().len() {
+            return None;
+        }
         // Glyphs of one size have it said once, whatever their pictures are.
         let metrics = match place.metrics {
-            Some(metrics) => BitmapMetrics::Big(metrics),
+            Some(metrics) if place.format == 19 => BitmapMetrics::Big(metrics),
             None if matches!(place.format, 17 | 18) => {
                 let BitmapData { metrics, .. } = data.data(&place).ok()?;
                 metrics
             }
-            None => return None,
+            _ => return None,
         };
         let [left, top, width, height] = match metrics {
             BitmapMetrics::Small(m) => {
@@ -107,5 +111,5 @@ impl<'a> Pictures<'a> {
 }
 
 fn scaled(v: i32, by: f32) -> i32 {
-    (v as f32 * by + 0.5).floor() as i32
+    (v as f32 * by).round() as i32
 }
