@@ -23,8 +23,11 @@ type Refused = BTreeMap<String, usize>;
 /// These are compared with those marks added, and counted.
 const STALE: &str = "stale kern glyphs";
 
-/// More of them than this, by thousand cases, would hide kern subtables that are really missed.
-const MOST_STALE: usize = 5;
+/// More of them than one in a thousand cases would hide kern subtables that are really missed.
+fn assert_few_stale(cases: usize, refused: &Refused) {
+    let stale = refused.get(STALE).copied().unwrap_or_default();
+    assert!(stale <= cases / 1000 + 1, "{stale} stale of {cases}");
+}
 
 fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
     const WANT_CONCAT: u32 = 0x40;
@@ -75,13 +78,7 @@ fn fuzz_program(
             (expected, actual)
         })
     })?;
-    let refused = refused.into_inner().unwrap();
-    let stale = refused.get(STALE).copied().unwrap_or_default();
-    assert!(
-        stale <= tally.cases * MOST_STALE / 1000 + 1,
-        "{stale} stale"
-    );
-    Ok((tally, refused))
+    Ok((tally, refused.into_inner().unwrap()))
 }
 
 /// Long lines of what people type, punctuation and digits first: the judge's own texts are short
@@ -214,6 +211,7 @@ fn inter() {
     if let Some(first) = &tally.first {
         panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
     }
+    assert_few_stale(tally.cases, &refused);
 }
 
 #[test]
@@ -230,6 +228,7 @@ fn amiri() {
     if let Some(first) = &tally.first {
         panic!("{} of {} differ: {first}", tally.mismatches(), tally.cases);
     }
+    assert_few_stale(tally.cases, &refused);
 }
 
 /// A font with some tables replaced, or removed when there is nothing to put in their place.
@@ -337,6 +336,7 @@ fn other_fonts() {
         return;
     };
     let mut failed = 0;
+    let (mut cases, mut all_refused) = (0, Refused::new());
     for path in paths.split(':') {
         let name = path.rsplit('/').next().unwrap();
         let data = fs::read(path).unwrap();
@@ -358,6 +358,10 @@ fn other_fonts() {
                     "{name}:{apple} {} cases, {:?}, refused {refused:?}",
                     tally.cases, tally.classes
                 );
+                cases += tally.cases;
+                for (reason, count) in refused {
+                    *all_refused.entry(reason).or_default() += count;
+                }
                 if let Some(first) = tally.first {
                     failed += 1;
                     if failed <= number("GLYPH_VM_SHOW", 3) {
@@ -368,5 +372,7 @@ fn other_fonts() {
             Err(reason) => println!("{name}: REFUSED {reason}"),
         }
     }
+    println!("all fonts: {cases} cases, refused {all_refused:?}");
     assert_eq!(failed, 0);
+    assert_few_stale(cases, &all_refused);
 }
