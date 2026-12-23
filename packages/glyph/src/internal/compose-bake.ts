@@ -296,7 +296,7 @@ function containerReport(artifact: BakeArtifact): FontPayloadReport['containers'
   };
 }
 
-function encodeGlb(document: Readonly<Record<string, unknown>>, binary: Uint8Array): Uint8Array {
+export function encodeGlb(document: Readonly<Record<string, unknown>>, binary: Uint8Array): Uint8Array {
   const json = new TextEncoder().encode(JSON.stringify(document));
   const jsonLength = align4(json.byteLength);
   const binaryLength = align4(binary.byteLength);

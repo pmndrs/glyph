@@ -83,6 +83,14 @@
       "source": "./src/three.ts",
       "import": "./dist/three.js"
     },
+    "./three/color": {
+      "types": {
+        "source": "./src/three/color.ts",
+        "default": "./dist/three/color.d.ts"
+      },
+      "source": "./src/three/color.ts",
+      "import": "./dist/three/color.js"
+    },
     "./three/internal/*": null,
     "./three/handle": null,
     "./three/schema": null,

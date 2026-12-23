@@ -1,0 +1,159 @@
+import * as TSL from 'three/tsl';
+import type { DataTexture, Material, Node, Texture } from 'three/webgpu';
+
+import { COLOR_ATLAS_WIDTH, OPERATION_TEXELS } from '../../color/atlas.js';
+import { ROW_TEXELS, TILE_SIZE, TILE_TOP_LEVEL } from '../../color/glyph-table.js';
+import { colorGlyph, type TslColorLayer, type TslColorResources } from './color.js';
+import { gridLoad } from './paint.js';
+import { slugDilateMatrix } from './slug/slug-dilate.js';
+
+export interface TslColorTextInstance {
+  /** The glyph's origin on the baseline, in paragraph pixels with y down. */
+  readonly origin: Node<'vec2'>;
+  readonly fontSize: Node<'float'>;
+  /** Linear, with the opacity that applies to the finished glyph. */
+  readonly color: Node<'vec4'>;
+  readonly glyph: Node<'uint'>;
+}
+
+export interface TslColorTextResources extends TslColorResources {
+  /** One texel per glyph id: its row plus one, or zero for a glyph that draws nothing. */
+  readonly index: DataTexture;
+  readonly rows: DataTexture;
+  /** One texel per row: the tile's content corner in texels, texels per font unit, and 1 once it is drawn. */
+  readonly places: DataTexture;
+  readonly tiles: Texture;
+  readonly tilesSize: Node<'float'>;
+  /** Paragraph space with y up to clip space, for this instance. */
+  readonly modelViewProjection: Node<'mat4'>;
+  readonly viewport: Node<'vec2'>;
+}
+
+export interface TslColorTextOutput {
+  /** Paragraph space with y up. */
+  readonly position: Node<'vec3'>;
+  readonly color: Node<'vec3'>;
+  readonly opacity: Node<'float'>;
+}
+
+/**
+ * Glyphs of a color font inside text, one quad each.
+ *
+ * A glyph whose layers are single colors is drawn from its outlines, as text of one color is. Any other shows its tile,
+ * and where `magnifies` answers true for the material being built, its layers themselves where a pixel is smaller than a texel of the tile, blending from one to the
+ * other over half a mipmap level. Otherwise the shader is much smaller, and a glyph without a tile is not drawn.
+ */
+export function colorTextShader(
+  instance: TslColorTextInstance,
+  resources: TslColorTextResources,
+  magnifies: (material: Material) => boolean,
+): TslColorTextOutput {
+  const coordinate = TSL.varyingProperty('vec2', 'pmndrsColorCoordinate');
+  const load = gridLoad(resources.table, COLOR_ATLAS_WIDTH);
+  const loadRow = gridLoad(resources.rows, COLOR_ATLAS_WIDTH);
+  const index = TSL.textureLoad(
+    resources.index,
+    TSL.ivec2(TSL.int(instance.glyph).mod(COLOR_ATLAS_WIDTH), TSL.int(instance.glyph).div(COLOR_ATLAS_WIDTH)),
+  ) as unknown as Node<'uvec4'>;
+  const row = TSL.int(index.x).sub(1);
+  const drawn = row.greaterThanEqual(0);
+  const held = TSL.select(drawn, row, TSL.int(0)) as unknown as Node<'int'>;
+  const base = held.mul(ROW_TEXELS);
+  const bounds = loadRow(base);
+  const program = loadRow(base.add(1));
+  const scale = instance.fontSize.div(program.w);
+
+  const position = TSL.Fn(() => {
+    const corner = TSL.positionGeometry.xy;
+    const size = bounds.zw.sub(bounds.xy);
+    // The unit quad runs down from its upper left corner; the glyph's own space runs up.
+    const point = TSL.vec2(bounds.x.add(corner.x.mul(size.x)), bounds.w.sub(corner.y.mul(size.y))).toVar();
+    const place = TSL.vec2(instance.origin.x, instance.origin.y.negate()).add(point.mul(scale));
+    const outward = TSL.vec2(corner.x.sub(0.5).mul(size.x), TSL.float(0.5).sub(corner.y).mul(size.y));
+    const dilated = slugDilateMatrix(
+      place,
+      outward,
+      point,
+      TSL.float(1).div(scale),
+      resources.modelViewProjection,
+      resources.viewport,
+    );
+    coordinate.assign(dilated.textureCoordinate);
+    // A quad without extent for a glyph that draws nothing.
+    return TSL.vec3(TSL.select(drawn, dilated.position, TSL.vec2(0)), 0);
+  })();
+
+  const flat = (node: Node<'vec4'>): Node<'vec4'> => {
+    const varying = TSL.varying(node) as unknown as { setInterpolation(type: string): Node<'vec4'> };
+    return varying.setInterpolation('flat');
+  };
+  const own = flat(program);
+  const box = flat(bounds);
+  const address = TSL.int(program.x);
+  // The one outline and color of most flat glyphs, read once per corner; others read theirs on every pixel.
+  const operation = Array.from({ length: OPERATION_TEXELS - 1 }, (_, texel) => load(address.add(texel + 1)));
+  const paintAt = TSL.int(operation[0]!.y);
+  const only: TslColorLayer = {
+    known: own.y.equal(1),
+    operation: operation.map(flat),
+    paint: [flat(load(paintAt)), flat(load(paintAt.add(1)))],
+  };
+  const place = flat(gridLoad(resources.places, COLOR_ATLAS_WIDTH)(held));
+  const color = TSL.varying(instance.color);
+
+  const result = TSL.Fn((_: unknown, builder: { readonly material: Material }) => {
+    const magnify = magnifies(builder.material);
+    const point = coordinate.toVar('colorTextPoint');
+    const dx = TSL.dFdx(coordinate).toVar('colorTextDx');
+    const dy = TSL.dFdy(coordinate).toVar('colorTextDy');
+    const written = encodeSrgb(color.rgb).toVar('colorTextOwn');
+    const layer = TSL.vec4(0).toVar('colorTextLayer');
+    // How much of the glyph's own layers shows, the rest being its tile.
+    const direct = TSL.select(own.y.greaterThan(0), 1, 0).toVar('colorTextDirect');
+    TSL.If(direct.equal(0), () => {
+      const across = dx.mul(place.z).toVar('colorTextAcross');
+      const down = dy.mul(place.z).toVar('colorTextDown');
+      const reach = TSL.max(TSL.length(across), TSL.length(down)).toVar('colorTextReach');
+      if (magnify) {
+        const least = TSL.max(TSL.min(TSL.length(across), TSL.length(down)), 1e-6);
+        direct.assign(TSL.select(place.w.greaterThan(0), TSL.saturate(TSL.log2(least).mul(-2)), 1));
+      }
+      TSL.If(place.w.greaterThan(0).and(direct.lessThan(1)), () => {
+        // Levels past the last whose cells stay apart would mix neighbours, so a pixel never spans more than its texel.
+        const shrink = TSL.min(1, TSL.float(2 ** TILE_TOP_LEVEL).div(TSL.max(reach, 1e-6))).toVar('colorTextShrink');
+        const margin = TSL.max(reach.mul(shrink).mul(0.5), 0.5);
+        const cell = TSL.floor(place.xy.div(TILE_SIZE)).mul(TILE_SIZE);
+        const texel = place.xy.add(TSL.vec2(point.x.sub(box.x), box.w.sub(point.y)).mul(place.z));
+        const uv = TSL.clamp(texel, cell.add(margin), cell.add(TILE_SIZE).sub(margin)).div(resources.tilesSize);
+        const step = shrink.div(resources.tilesSize);
+        const flip = TSL.vec2(1, -1);
+        layer.assign(TSL.texture(resources.tiles, uv).grad(across.mul(flip).mul(step), down.mul(flip).mul(step)));
+      });
+    });
+    const count = TSL.int(TSL.select(direct.greaterThan(0), own.y.abs(), 0)).toVar('colorTextCount');
+    const layers = colorGlyph(
+      { address: TSL.int(own.x), count, flags: TSL.int(own.z), bounds: box, text: written },
+      point,
+      resources,
+      { layers: magnify, gradients: magnify, footprint: [dx, dy], only },
+    );
+    layer.assign(TSL.mix(layer, layers, direct));
+    const straight = layer.rgb.div(TSL.max(layer.a, 1e-6));
+    return TSL.vec4(decodeSrgb(straight), layer.a.mul(color.a));
+  })().toVar('colorTextResult');
+  return { position, color: result.rgb, opacity: result.a };
+}
+
+const encodeSrgb = (linear: Node<'vec3'>): Node<'vec3'> => {
+  const value = TSL.max(linear, 0);
+  return TSL.mix(
+    value.mul(12.92),
+    value
+      .pow(1 / 2.4)
+      .mul(1.055)
+      .sub(0.055),
+    TSL.step(0.0031308, value),
+  ) as Node<'vec3'>;
+};
+const decodeSrgb = (encoded: Node<'vec3'>): Node<'vec3'> =>
+  TSL.mix(encoded.div(12.92), encoded.add(0.055).div(1.055).pow(2.4), TSL.step(0.04045, encoded)) as Node<'vec3'>;

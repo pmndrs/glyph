@@ -8,7 +8,7 @@ const option = (name: string) => process.argv.find((argument) => argument.starts
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   logLevel: 'error',
-  optimizeDeps: { entries: ['color-cost.html', 'color-rules.html'] },
+  optimizeDeps: { entries: ['color-cost.html', 'color-rules.html', 'color-text.html'] },
   server: { host: '127.0.0.1', port: 0 },
 });
 try {
@@ -46,7 +46,7 @@ try {
       const round = (_: string, value: unknown) =>
         typeof value === 'number' ? Math.round(value * 1000) / 1000 : value;
       const failed = Object.values(report).filter((cells) => (cells as { passes?: boolean }).passes === false).length;
-      if (option('page') === 'rules') console.log(backend, `${failed} of ${Object.keys(report).length} cases differ`);
+      if (option('page') !== undefined) console.log(backend, `${failed} of ${Object.keys(report).length} cases differ`);
       for (const [name, cells] of Object.entries(report))
         if ((cells as { passes?: boolean }).passes !== true) console.log(backend, name, JSON.stringify(cells, round));
       const prefix = option('screenshot');

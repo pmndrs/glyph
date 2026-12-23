@@ -23,8 +23,12 @@ export function gridLoad(texture: DataTexture, width: number): TslTexelLoad {
   return (index) => TSL.textureLoad(texture, TSL.ivec2(index.mod(width), index.div(width))) as unknown as Node<'vec4'>;
 }
 
+/** A paint of one color, from its two texels: sRGB-encoded and multiplied by its alpha. */
+export const solidColor = (head: Node<'vec4'>, color: Node<'vec4'>, text: Node<'vec3'>): Node<'vec4'> =>
+  TSL.vec4(color.rgb.add(text.mul(head.y)), color.a);
+
 /**
- * The sRGB-encoded color of a paint at a point of the plane it was encoded for, not multiplied by its alpha. Call
+ * The sRGB-encoded color of a paint at a point of the plane it was encoded for, multiplied by its alpha. Call
  * inside `TSL.Fn`; it takes no derivatives, so any control flow will do.
  */
 export function paintColor(
@@ -45,7 +49,7 @@ export function paintColor(
     return TSL.vec4(TSL.select(texel.y.lessThan(0), text, own), texel.w);
   };
   TSL.If(kind.equal(PAINT_SOLID), () => {
-    result.assign(stopColor(load(address.add(PAINT_SOLID_HEAD)).toVar('paintSolid')));
+    result.assign(solidColor(head, load(address.add(PAINT_SOLID_HEAD)), text));
   }).Else(() => {
     const matrix = load(address.add(1)).toVar('paintMatrix');
     const offsets = load(address.add(2)).toVar('paintOffsets');
@@ -104,10 +108,13 @@ export function paintColor(
       const share = TSL.clamp(t.sub(before.x).div(TSL.max(after.x.sub(before.x), 1e-9)), 0, 1).toVar('paintShare');
       const from = stopColor(before).toVar('paintFrom');
       const to = stopColor(after).toVar('paintTo');
-      result.assign(TSL.mix(from, to, share));
       TSL.If(bits.bitAnd(PAINT_PREMULTIPLIED).notEqual(0), () => {
-        const mixed = TSL.mix(from.rgb.mul(from.a), to.rgb.mul(to.a), share);
-        result.assign(TSL.vec4(mixed.div(TSL.max(result.a, 1e-6)), result.a));
+        from.assign(TSL.vec4(from.rgb.mul(from.a), from.a));
+        to.assign(TSL.vec4(to.rgb.mul(to.a), to.a));
+        result.assign(TSL.mix(from, to, share));
+      }).Else(() => {
+        const mixed = TSL.mix(from, to, share).toVar('paintMixed');
+        result.assign(TSL.vec4(mixed.rgb.mul(mixed.a), mixed.a));
       });
     });
   });

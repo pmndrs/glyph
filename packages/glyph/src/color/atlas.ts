@@ -2,12 +2,10 @@ import { GlyphError } from '../glyph-error.js';
 import { AtlasGrid, SHAPE_ATLAS_WIDTH } from '../shape/atlas.js';
 import { encodeCurves, TEXEL, type FillEncoding } from '../shape/encode.js';
 import { curveBounds, type ShapeBounds } from '../shape/path.js';
-import { encodePaint, invertAffine, multiplyAffine, STOP_STRIDE, type Affine } from '../shape/paint.js';
+import { encodePaint, PAINT_SOLID, invertAffine, multiplyAffine, STOP_STRIDE, type Affine } from '../shape/paint.js';
+import { foldCommands, type ColorNode, type FlatColor } from './fold.js';
 import {
-  COMMAND_CLIP,
-  COMMAND_EVEN_ODD,
   COMMAND_FILL,
-  COMMAND_GROUP,
   COMMAND_POP,
   COMMAND_WORDS,
   OUTLINE_EVERYTHING,
@@ -36,6 +34,10 @@ export const COVER_ALL = 2;
 export const PROGRAM_LAYERED = 1;
 /** The finished glyph is cut off at its bounds, with antialiased edges. */
 export const PROGRAM_CLIP_BOX = 2;
+/** At least one paint is a gradient. Without this and layers, every operation is one color in one outline. */
+export const PROGRAM_GRADIENTS = 4;
+/** Somewhere it shows the text's own color. */
+export const PROGRAM_TEXT = 8;
 
 const NOWHERE = [1e30, 1e30, -1e30, -1e30] as const;
 const EVERYWHERE = [-1e30, -1e30, 1e30, 1e30] as const;
@@ -63,8 +65,6 @@ type Box = readonly [number, number, number, number];
 
 interface Operation {
   box: Box;
-  /** What the operations inside a clip or group touch. */
-  inside: Box;
   readonly code: number;
   /** A paint's address, or a composite mode. */
   readonly operand: number;
@@ -125,6 +125,7 @@ export class ColorAtlas {
         commands > MAX_COMMANDS ? `has more than ${MAX_COMMANDS} commands` : 'has a record cut short',
       );
     }
+    let flags = (words[6]! & RECORD_CLIP_BOX) === 0 ? 0 : PROGRAM_CLIP_BOX;
     const bounds = Array.from(floats.subarray(2, 6)) as unknown as Box;
     const paintAddresses = new Map<number, number | undefined>();
     const paintAddress = (index: number): number | undefined => {
@@ -135,67 +136,73 @@ export class ColorAtlas {
         throw refused(glyph, `has a paint ${index} that no kind of paint describes`);
       }
       if (count > MAX_STOPS) throw refused(glyph, `has a gradient of more than ${MAX_STOPS} stops`);
+      const numbers = stopNumbers(words, floats, stopsAt + first * STOP_STRIDE, count);
+      for (let stop = 0; stop < count; stop += 1) if (numbers[stop * STOP_STRIDE + 1] !== 0) flags |= PROGRAM_TEXT;
       const texels = encodePaint({
         kind: head & 0xff,
         extend: (head >> 8) & 0xff,
         premultiplied: head >> 16 === 1,
         geometry: floats.subarray(at + 4, at + 10),
         transform: floats.subarray(at + 10, at + 16),
-        stops: stopNumbers(words, floats, stopsAt + first * STOP_STRIDE, count),
+        stops: numbers,
       });
       const address = texels === undefined ? undefined : this.#append(this.table, texels);
       paintAddresses.set(index, address);
       return address;
     };
 
+    /** The color of a solid paint, or undefined for a gradient. */
+    const solidColor = (index: number): FlatColor | undefined => {
+      const at = paintsAt + index * PAINT_WORDS;
+      if (index >= paints || (words[at]! & 0xff) !== PAINT_SOLID || words[at + 1]! >= stops) return undefined;
+      const [, source, red, green, blue, alpha] = stopNumbers(words, floats, stopsAt + words[at + 1]! * STOP_STRIDE, 1);
+      return source === 0 ? [red! * alpha!, green! * alpha!, blue! * alpha!, alpha!, 0] : [0, 0, 0, alpha!, alpha!];
+    };
+    const nodes = foldCommands(words, floats, commands, solidColor, (reason) => refused(glyph, reason));
     const operations: Operation[] = [];
-    const open: Operation[] = [];
-    let flags = (words[6]! & RECORD_CLIP_BOX) === 0 ? 0 : PROGRAM_CLIP_BOX;
-    for (let index = 0; index < commands; index += 1) {
-      const at = RECORD_HEADER_WORDS + index * COMMAND_WORDS;
-      const code = words[at]! & 0xff;
-      const covered = () => {
-        const cover = (words[at]! & COMMAND_EVEN_ODD) === 0 ? COVER_NONZERO : COVER_EVEN_ODD;
-        return this.#place(words[at + 1]!, floats.subarray(at + 4, at + 10), cover);
-      };
-      if (code === COMMAND_FILL) {
-        const operand = paintAddress(words[at + 2]!);
-        const placed = covered();
-        if (operand === undefined || placed === undefined) continue;
-        if (placed.cover === COVER_ALL) flags |= PROGRAM_CLIP_BOX;
-        operations.push({ ...placed, code, operand, after: 0, inside: NOWHERE });
-        const outer = open.at(-1);
-        if (outer !== undefined) outer.inside = union(outer.inside, placed.box);
-      } else if (code === COMMAND_CLIP || code === COMMAND_GROUP) {
+    /** Appends what the nodes draw, in order, and returns the box it touches. */
+    const emit = (list: readonly ColorNode[], depth: number): Box => {
+      let touched: Box = NOWHERE;
+      for (const node of list) {
+        const placed = this.#place(node.outline, node.transform, node.evenOdd ? COVER_EVEN_ODD : COVER_NONZERO);
+        if (node.code === COMMAND_FILL) {
+          const { paint } = node;
+          const solid = typeof paint === 'object';
+          const operand = solid ? this.#solid(paint) : paintAddress(paint);
+          if (operand === undefined || placed === undefined) continue;
+          if (placed.cover === COVER_ALL) flags |= PROGRAM_CLIP_BOX;
+          if (!solid) flags |= PROGRAM_GRADIENTS;
+          else if (paint[4] !== 0) flags |= PROGRAM_TEXT;
+          operations.push({ ...placed, code: COMMAND_FILL, operand, after: 0 });
+          touched = union(touched, placed.box);
+          continue;
+        }
+        if (depth === MAX_DEPTH) throw refused(glyph, `nests more than ${MAX_DEPTH} clips and groups`);
         flags |= PROGRAM_LAYERED;
-        const mode = words[at + 2]!;
-        if (code === COMMAND_GROUP && mode > 27) throw refused(glyph, `has an unknown composite mode ${mode}`);
-        const all = { box: EVERYWHERE, cover: COVER_ALL, outline: NO_OUTLINE };
-        const placed = code === COMMAND_GROUP ? all : (covered() ?? { ...all, box: NOWHERE });
-        const operation = { ...placed, code, operand: code === COMMAND_CLIP ? 3 : mode, after: 0, inside: NOWHERE };
-        operations.push(operation);
-        open.push(operation);
-        if (open.length > MAX_DEPTH) throw refused(glyph, `nests more than ${MAX_DEPTH} clips and groups`);
-      } else if (code === COMMAND_POP) {
-        const opened = open.pop();
-        if (opened === undefined) throw refused(glyph, 'ends a clip or group it did not start');
+        const start: Operation = {
+          ...(placed ?? { box: NOWHERE, cover: COVER_ALL, outline: NO_OUTLINE }),
+          code: node.code,
+          operand: node.mode,
+          after: 0,
+        };
+        operations.push(start);
+        const inside = emit(node.children, depth + 1);
         operations.push({
           box: EVERYWHERE,
-          code,
-          operand: opened.operand,
+          code: COMMAND_POP,
+          operand: node.mode,
           after: 0,
           cover: COVER_ALL,
           outline: NO_OUTLINE,
-          inside: NOWHERE,
         });
-        opened.after = operations.length;
+        start.after = operations.length;
         // A group is skipped where nothing inside it draws, unless even an empty source changes the layer below.
-        if (LEAVES_BACKDROP.has(opened.operand)) opened.box = intersection(opened.box, opened.inside);
-        const outer = open.at(-1);
-        if (outer !== undefined) outer.inside = union(outer.inside, opened.box);
-      } else throw refused(glyph, `has an unknown command ${code}`);
-    }
-    if (open.length > 0) throw refused(glyph, 'leaves a clip or group open');
+        if (LEAVES_BACKDROP.has(node.mode)) start.box = intersection(start.box, inside);
+        touched = union(touched, start.box);
+      }
+      return touched;
+    };
+    emit(nodes, 0);
     if (operations.length === 0) return undefined;
     // Fills alone are drawn front to back, so that a pixel stops at the first opaque one.
     if ((flags & PROGRAM_LAYERED) === 0) operations.reverse();
@@ -210,6 +217,10 @@ export class ColorAtlas {
     const address = this.#append(this.table, texels);
     this.revision += 1;
     return { address, count: operations.length, flags, bounds, unitsPerEm: floats[1]! };
+  }
+
+  #solid([red, green, blue, alpha, text]: FlatColor): number {
+    return this.#append(this.table, [PAINT_SOLID, text, 0, 0, red, green, blue, alpha]);
   }
 
   /** Where an outline covers the glyph, or undefined where it covers nothing. */

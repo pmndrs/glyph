@@ -12,7 +12,8 @@ import {
 } from '../../color/atlas.js';
 import { COMMAND_FILL, COMMAND_POP } from '../../color/record.js';
 import { BAND_OFFSET_BITS } from '../../shape/encode.js';
-import { gridLoad, paintColor } from './paint.js';
+import { PAINT_SOLID_HEAD } from '../../shape/paint.js';
+import { gridLoad, paintColor, solidColor } from './paint.js';
 import { whileLoop } from './slug/internal/three-compat.js';
 import { slugRender } from './slug/slug-render.js';
 
@@ -34,21 +35,42 @@ export interface TslColorGlyph {
   readonly text: Node<'vec3'>;
 }
 
-/**
- * Runs a glyph's program at one point and returns its color, sRGB-encoded and multiplied by its alpha. Call inside
- * `TSL.Fn`, outside control flow. Without `layers` the shader is smaller, and draws only programs that lack
- * `PROGRAM_LAYERED`.
- */
+/** The only layer of a glyph that has one outline in one color, read before the shader runs for each pixel. */
+export interface TslColorLayer {
+  /** Whether the glyph is such a glyph; otherwise the rest is not used. */
+  readonly known: Node<'bool'>;
+  /** The operation's texels after its box. */
+  readonly operation: readonly Node<'vec4'>[];
+  /** The two texels of its paint. */
+  readonly paint: readonly [Node<'vec4'>, Node<'vec4'>];
+}
+
+export interface TslColorGlyphOptions {
+  /** False makes the shader smaller. It then draws only programs without `PROGRAM_LAYERED`. */
+  readonly layers?: boolean;
+  /** False makes the shader smaller. It then draws only programs without `PROGRAM_GRADIENTS`. */
+  readonly gradients?: boolean;
+  /** How the point changes from pixel to pixel. Give it to call this inside control flow. */
+  readonly footprint?: readonly [Node<'vec2'>, Node<'vec2'>];
+  readonly only?: TslColorLayer;
+}
+
+/** Runs a glyph's program at one point and returns its color, sRGB-encoded and multiplied by its alpha. Call inside `TSL.Fn`. */
 export function colorGlyph(
   glyph: TslColorGlyph,
   coordinate: Node<'vec2'>,
   resources: TslColorResources,
-  { layers = true }: { readonly layers?: boolean } = {},
+  {
+    layers = true,
+    gradients = true,
+    footprint = [TSL.dFdx(coordinate), TSL.dFdy(coordinate)],
+    only,
+  }: TslColorGlyphOptions = {},
 ): Node<'vec4'> {
   const load = gridLoad(resources.table, COLOR_ATLAS_WIDTH);
   const point = coordinate.toVar('colorPoint');
-  const dx = TSL.dFdx(coordinate).toVar('colorDx');
-  const dy = TSL.dFdy(coordinate).toVar('colorDy');
+  const dx = footprint[0].toVar('colorDx');
+  const dy = footprint[1].toVar('colorDy');
   // Coverage fades out within half a pixel along each axis of the outline, however that axis is turned.
   const fringe = TSL.abs(dx).add(TSL.abs(dy)).toVar('colorFringe');
   const layered = layers ? glyph.flags.bitAnd(PROGRAM_LAYERED).notEqual(0).toVar('colorLayered') : TSL.bool(false);
@@ -60,15 +82,25 @@ export function colorGlyph(
   whileLoop(next.lessThan(glyph.count), () => {
     const at = glyph.address.add(next.mul(OPERATION_TEXELS)).toVar('colorAt');
     next.addAssign(1);
-    const box = load(at).toVar('colorBox');
-    const apart = TSL.max(box.xy.sub(point), point.sub(box.zw)).sub(fringe).toVar('colorApart');
-    TSL.If(TSL.max(apart.x, apart.y).greaterThan(0), () => {
-      TSL.If(layered, () => {
-        next.assign(later(next, load(at.add(1)).z));
+    const operation = Array.from({ length: OPERATION_TEXELS - 1 }, (_, texel) =>
+      (only?.operation[texel] ?? TSL.vec4(0)).toVar(`colorOperation${texel}`),
+    );
+    const head = operation[0]!;
+    const unlessKnown = (run: () => void) => {
+      if (only === undefined) run();
+      else TSL.If(only.known.not(), run);
+    };
+    unlessKnown(() => {
+      const box = load(at).toVar('colorBox');
+      const apart = TSL.max(box.xy.sub(point), point.sub(box.zw)).sub(fringe).toVar('colorApart');
+      head.assign(load(at.add(1)));
+      TSL.If(TSL.max(apart.x, apart.y).greaterThan(0), () => {
+        TSL.If(layered, () => {
+          next.assign(later(next, head.z));
+        });
+        TSL.Continue();
       });
-      TSL.Continue();
     });
-    const head = load(at.add(1)).toVar('colorHead');
     const code = TSL.int(head.x).toVar('colorCode');
     if (below !== undefined && shares !== undefined) {
       TSL.If(code.equal(COMMAND_POP), () => {
@@ -80,16 +112,28 @@ export function colorGlyph(
     }
     const covered = TSL.float(1).toVar('colorCovered');
     TSL.If(head.w.notEqual(COVER_ALL), () => {
-      covered.assign(coverage(load, at, head, point, dx, dy, resources));
+      unlessKnown(() => {
+        for (const [texel, value] of operation.entries()) if (texel > 0) value.assign(load(at.add(texel + 1)));
+      });
+      covered.assign(outlineCoverage(operation, point, dx, dy, resources));
     });
     TSL.If(covered.lessThanEqual(0), () => {
       next.assign(later(next, head.z));
       TSL.Continue();
     });
     TSL.If(code.equal(COMMAND_FILL), () => {
-      const paint = paintColor(load, TSL.int(head.y), point, glyph.text).toVar('colorPaint');
-      const alpha = paint.a.mul(covered).toVar('colorAlpha');
-      const source = TSL.vec4(paint.rgb.mul(alpha), alpha).toVar('colorFill');
+      const paint = TSL.vec4(0).toVar('colorPaint');
+      if (only !== undefined) paint.assign(solidColor(...only.paint, glyph.text));
+      unlessKnown(() => {
+        const address = TSL.int(head.y).toVar('colorPaintAt');
+        paint.assign(
+          gradients
+            ? paintColor(load, address, point, glyph.text)
+            : solidColor(load(address), load(address.add(PAINT_SOLID_HEAD)), glyph.text),
+        );
+      });
+      const source = paint.mul(covered).toVar('colorFill');
+      const alpha = source.a;
       TSL.If(layered, () => {
         layer.assign(source.add(layer.mul(alpha.oneMinus())));
       }).Else(() => {
@@ -143,19 +187,21 @@ function slots<Type extends 'float' | 'vec4'>(declare: (suffix: string) => Varia
 
 const later = (next: Node<'int'>, after: Node<'float'>): Node<'int'> => TSL.int(TSL.max(TSL.float(next), after));
 
-function coverage(
-  load: (index: Node<'int'>) => Node<'vec4'>,
-  at: Node<'int'>,
-  head: Node<'vec4'>,
+/** How much of a pixel an operation's outline covers, from the operation's texels after its box. */
+function outlineCoverage(
+  operation: readonly Node<'vec4'>[],
   point: Node<'vec2'>,
   dx: Node<'vec2'>,
   dy: Node<'vec2'>,
   resources: TslColorResources,
 ): Node<'float'> {
-  const matrix = load(at.add(2)).toVar('colorMatrix');
-  const placed = load(at.add(3)).toVar('colorPlaced');
-  const bandTransform = load(at.add(4)).toVar('colorBands');
-  const last = load(at.add(5)).toVar('colorLast');
+  const [head, matrix, placed, bandTransform, last] = operation as [
+    Node<'vec4'>,
+    Node<'vec4'>,
+    Node<'vec4'>,
+    Node<'vec4'>,
+    Node<'vec4'>,
+  ];
   const turned = (v: Node<'vec2'>) => matrix.xy.mul(v.x).add(matrix.zw.mul(v.y));
   return slugRender(
     {

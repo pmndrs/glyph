@@ -67,17 +67,17 @@ export function multiplyAffine(left: ArrayLike<number>, right: ArrayLike<number>
  * A paint's texels, four numbers each, or undefined when it paints nothing: a gradient without extent, on a plane
  * without extent, or whose repeated stops share one offset.
  *
- * A solid is `[head, 0, 0, 0]` and its one stop. A gradient is `[head, firstOffset, 1 / span, 0]`, the matrix from the
+ * A solid, which its owner encodes, is `[0, text, 0, 0]` and red, green, blue and alpha multiplied by alpha; `text` says how
+ * much of the text's color to add. A gradient is `[head, firstOffset, 1 / span, 0]`, the matrix from the
  * painted space to its own as `[xx, yx, xy, yy]`, `[dx, dy, start, 1 / turn]`, a radial's `[x, y, r0, r1 - r0]`, and its
  * stops, whose offsets are fractions of the span. A stop is `[offset, red and green, blue, alpha]`; red and green below
  * zero ask for the text's color.
  */
 export function encodePaint(paint: PaintDescription): number[] | undefined {
-  const { kind, geometry, stops } = paint;
+  const { geometry, stops } = paint;
   const count = stops.length / STOP_STRIDE;
   const first = stops[0]!;
   const last = stops[(count - 1) * STOP_STRIDE]!;
-  if (kind === PAINT_SOLID) return [head(paint, 1), 0, 0, 0, ...stopTexel(stops, 0, 0)];
   if (last <= first && paint.extend !== EXTEND_PAD) return undefined;
   const placed = gradientTexels(paint, geometry);
   if (placed === undefined) return undefined;
