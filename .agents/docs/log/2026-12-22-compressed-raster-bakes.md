@@ -11,5 +11,3 @@ generated:
   [contract](../planning/raster-data-contract.md#payload-encoding-and-compression)). `--compression=none` and
   `compression: 'none'` opt out.
 - Each raster declares `payloadEncoding` and `compression`. A file with neither loads as uncompressed KTX2 data.
-- Checked-in fonts and apps are not yet rebaked. Tests that validate `benches/fixtures/rendering` against the schemas
-  need those fixtures rebaked with `--compression=none`.
