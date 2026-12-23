@@ -1,6 +1,6 @@
 /** The provider context and the default handle of `@pmndrs/glyph/react`, shared by its components and font hooks. */
 import { useStore } from '@react-three/fiber';
-import { createContext, use, useEffect, type Context } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, type Context } from 'react';
 
 import type { FontFace } from '../font-face.js';
 import { glyph } from '../glyph.js';
@@ -45,7 +45,8 @@ export function useSelectedGlyphContext(): GlyphReactContext {
   const provided = use(GlyphHandleContext);
   const handle = provided === undefined ? use(defaultThreeHandle.load()) : undefined;
   const resource = handle === undefined ? undefined : defaultGlyphContext(store, handle);
-  // Passive: a Suspense boundary that hides a text ends its layout effects and keeps the text.
+  // Held in both phases, as `GlyphProvider` holds its faces.
+  useLayoutEffect(() => resource?.retain(), [resource]);
   useEffect(() => resource?.retain(), [resource]);
   if (provided !== undefined) return provided;
   if (resource === undefined) throw new Error('R3F default Glyph context was not created');

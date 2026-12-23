@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
-import { Fragment, StrictMode, Suspense, createElement, use, useLayoutEffect, useState } from 'react';
+import { Fragment, StrictMode, Suspense, createElement, startTransition, use, useLayoutEffect, useState } from 'react';
 import { peek } from 'suspend-react';
 import { bitmap, msdf, glyph, GlyphFontError } from '@pmndrs/glyph';
 import { ThreeConfig, Text as ThreeText, TextGroup as ThreeTextGroup } from '@pmndrs/glyph/three';
 
-import { GlyphProvider, Text, TextGroup, useFont, useBitmap } from '@pmndrs/glyph/react';
+import { GlyphErrorBoundary, GlyphProvider, Text, TextGroup, useFont, useBitmap } from '@pmndrs/glyph/react';
 import * as THREE from 'three/webgpu';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -182,6 +182,63 @@ test('a text hidden by its Suspense boundary keeps its root and faces, and is sh
         await renderer.unmount();
         assert.equal(mounted.disposed, true, `${where}: unmounted`);
       }
+    }
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test('a page still loading leaves its fontFaces and default root to the page that replaces it', async () => {
+  const { act, create } = await import('../support/r3f-test-renderer.mjs');
+  const src = new Blob([await readFile(fontUrl)], { type: 'model/gltf-binary' });
+  const fixture = await loadFixture();
+  const fontFaces = { Label: { src, format: bitmap({ strikes: [16] }) } };
+  const pages = {
+    'provider with fontFaces': (ref, rest) =>
+      createElement(GlyphProvider, { fontFaces }, createElement(Text, { font: 'Label', ref }, 'page'), rest),
+    'default root': (ref, rest) =>
+      createElement(GlyphProvider, { fallback: null }, createElement(Text, { font: fixture.font, ref }, 'page'), rest),
+  };
+  const never = new Promise(() => undefined);
+  function Loading() {
+    use(never);
+    return null;
+  }
+  const show = {};
+  function Slot({ name }) {
+    const [page, setPage] = useState(null);
+    useLayoutEffect(() => void (show[name] = setPage), [name]);
+    return page;
+  }
+  try {
+    for (const [name, page] of Object.entries(pages)) {
+      const errors = [];
+      let settled;
+      const tree = createElement(
+        GlyphErrorBoundary,
+        { onError: (error) => settled(errors.push(error.message)), fallback: null },
+        createElement(Slot, { key: 'old', name: 'old' }),
+        createElement(Slot, { key: 'new', name: 'new' }),
+      );
+      const renderer = await create(tree, { frameloop: 'never' });
+      await act(async () => show.old(page(undefined, createElement(Loading))));
+      let text;
+      // Outside `act`, React runs a commit's passive effects in a later task than its layout effects.
+      globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+      try {
+        await new Promise((resolve) => {
+          settled = resolve;
+          show.old(null);
+          startTransition(() => show.new(page((value) => value && resolve((text = value)))));
+        });
+      } finally {
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+      }
+      await act(async () => undefined);
+      assert.deepEqual(errors, [], name);
+      assert.equal(text.disposed, false, name);
+      assert.ok(text.measure().glyphCount > 0, name);
+      await renderer.unmount();
     }
   } finally {
     fixture.dispose();

@@ -252,8 +252,11 @@ export function GlyphProvider({
   const [context] = useState<GlyphReactContext>(() =>
     Object.freeze({ handle: selection.handle, root: selection.root, fontFaces: faces.byName }),
   );
-  // Passive: a Suspense boundary that hides the provider ends its layout effects, and the texts it keeps need both.
+  // Held in both phases. A Suspense boundary that hides the provider ends its layout effects and keeps its texts, and the
+  // last other user can leave before this provider's passive effects run.
+  useLayoutEffect(() => faces.retain(), [faces]);
   useEffect(() => faces.retain(), [faces]);
+  useLayoutEffect(() => defaultResource?.retain(), [defaultResource]);
   useEffect(() => defaultResource?.retain(), [defaultResource]);
 
   return withProviderBoundaries(createElement(GlyphHandleContext, { value: context }, children), {

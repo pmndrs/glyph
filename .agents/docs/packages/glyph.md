@@ -3735,7 +3735,8 @@ renders a `pixiContainer3D` holder, which takes every prop that is not a text op
 `/react`'s does, as `Pixi3DText` does. A text belongs to one
 root, so a change of root mounts a new holder and text. The text ends with the component's
 passive effects: a Suspense boundary that hides the holder keeps the text, its edits and its listeners, and empties the
-caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace; a failed
+caller's `ref` until it shows again. `Text` suspends on `font.load()` through `use` when `font` is a FontFace, after
+its other hooks and in the same order on a replay; a failed
 load stays failed for that face until `reset`, `dismiss` or the application's own `font.load()`. A failed load, invalid children and input `createText()` or `update()` refuses reach an error boundary
 inside the Application, whose children render in a root of their own. `GlyphErrorBoundary` is one, the same component as
 `/react`'s: it catches every error below it, and its `reset` follows the one retry rule.
@@ -3747,9 +3748,10 @@ Glyph system. `GlyphProvider` selects a handle, a root or a named root of the en
 It shares `/react`'s provider surface: an immutable `handle` and `fontFaces` table (a change throws), string `font`
 names resolved through the nearest provider's table and then the FontFace catalog (an unknown name throws
 `GlyphFontError`), `fallback` (a Suspense boundary, also implied by `fontFaces`) and `errorFallback` for
-`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Provider faces
-and the provider's retain are passive effects, unlike `/react`'s layout effects, so a Suspense hide keeps them with the
-texts that draw them. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
+`GlyphFontError` with `dismiss`. A nested provider replaces the outer handle and table, as in `/react`. Both
+entries hold a provider's faces in layout and passive effects, and `/react` its default root: the passive hold keeps them
+with the texts a Suspense boundary hides, and the layout hold covers a tree that takes over from the last other user.
+React `Activity` ends both, so a provider with `fontFaces` cannot be shown again after one hides it. `useFont`, `useMsdf`, `useBitmap` and `useSlug`, each with
 `preload` and `clear`, are `/react`'s implementation (`src/internal/react/`, below): one `suspend-react` resource per handle font store, source and format,
 loaded by the selected root's `fonts.load`, a borrowed `fonts.peek` source during render and an immutable `fonts.acquire`
 lease per mounted component, with `/react`'s shared pending load, StrictMode reuse, a rejection kept until a preload

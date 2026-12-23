@@ -142,7 +142,9 @@ export function GlyphProvider({
   if (root.disposed) throw new Error('GlyphProvider cannot draw through a disposed PixiJS 3D handle or root');
   const [faces] = useState(() => providerFontFaces(declaredFontFaces, fontFaces));
   const context = useMemo<GlyphReactContext>(() => Object.freeze({ root, fontFaces: faces.byName }), [faces, root]);
-  // Passive, as a `Text` is: a Suspense boundary that hides the provider keeps the faces its texts draw.
+  // Held in both phases. A Suspense boundary that hides the provider ends its layout effects and keeps its texts, and the
+  // last other user can leave before this provider's passive effects run.
+  useLayoutEffect(() => faces.retain(), [faces]);
   useEffect(() => faces.retain(), [faces]);
 
   return withProviderBoundaries(createElement(GlyphContext, { value: context }, children), {
@@ -306,7 +308,6 @@ export const Text: TextComponent = forwardRef(function Text(
   const root = provided?.root ?? use(defaultHandle.load());
   const font = selectedFont(named, provided?.fontFaces ?? emptyFontFaces);
   const text = textOf(children);
-  for (const face of textFontFaces(font, text)) if (!face.isLoaded()) use(fontLoad(face));
   const desired = useMemo<Pixi3DTextOptions>(
     () => ({
       font,
@@ -327,6 +328,10 @@ export const Text: TextComponent = forwardRef(function Text(
   // The node's layout effects build the text ahead of this one in every commit, so the caller's ref holds the text
   // from the commit that built it, and the next text from the commit that replaced it.
   useImperativeHandle<Pixi3DText | null, Pixi3DText | null>(forwardedRef, () => owner.text(), [owner]);
+  // React replays a suspended render from where it stopped: the replay must `use` the same loads in the same order, though
+  // a face has loaded since, and may not reach a hook the first pass did not.
+  const loading = useMemo(() => textFontFaces(font, text).filter((face) => !face.isLoaded()), [font, text]);
+  for (const face of loading) use(fontLoad(face));
   return createElement(TextNode, { key: owner.key, owner, desired, container });
 }) as TextComponent;
 

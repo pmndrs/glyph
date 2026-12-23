@@ -15,11 +15,18 @@ A failure found while rendering a Scene nested in the rendered one, where React 
 children, was never thrown or reported: Three calls the hooks of the outer Scene only. It is now reported as an uncaught
 error when the task that rendered it ends.
 
-An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does. The Vue `Text`, `TextGroup` and a refused `Shape` threw an invalid value again on every render; each now throws once per
-value. A Vue `Svg` whose
-next source is invalid keeps its drawing. The [Vue guide](../guides/vue.md) and [package page](../packages/glyph.md)
-describe the adapters.
+An `Svg` with a path too dense to draw released none of the outlines encoded before it, and now does.
+
+The Vue `Text`, `TextGroup` and a refused `Shape` threw an invalid value again on every render; each now throws once per
+value. A Vue `Svg` whose next source is invalid keeps its drawing, and an update refused because the engine had stopped is
+applied by the next render after `glyph.init()`. The [Vue guide](../guides/vue.md) and
+[package page](../packages/glyph.md) describe the adapters.
 
 In React Three Fiber, a text hidden by a Suspense boundary could not be shown again: `/react` held the default root and a
-provider's `fontFaces` in layout effects, which React ends when it hides a tree. It holds them in passive effects now, as
-`/pixi3d/react` does.
+provider's `fontFaces` in layout effects, which React ends when it hides a tree. Both React entries now hold them in
+layout and passive effects. The passive hold covers hiding, and the layout hold covers a tree that takes over from the
+last other user.
+
+A PixiJS `Text` whose fonts loaded while React waited to replay its render skipped a `use` the first pass had made. React
+then reported an error it had recovered from, and a text that names two fonts was built before the second had loaded and
+failed. `Text` now replays the same loads.

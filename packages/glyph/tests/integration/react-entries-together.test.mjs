@@ -3,10 +3,11 @@ import { mountPixi } from '../support/pixi-react-host.mjs';
 
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import test from 'node:test';
-import { act, createElement, useLayoutEffect, useState } from 'react';
+import test, { after } from 'node:test';
+import { Suspense, act, createElement, use, useLayoutEffect, useState } from 'react';
 
 import { bitmap, glyph } from '@pmndrs/glyph';
+import { definePixi3DConfig } from '@pmndrs/glyph/pixi3d';
 import { GlyphProvider as ThreeProvider, Text as ThreeText } from '@pmndrs/glyph/react';
 
 globalThis.requestAnimationFrame ??= () => 0;
@@ -19,8 +20,20 @@ const bytes = await readFile(
   new URL('../../../../benches/fixtures/rendering/inter-bitmap-16.font.glb', import.meta.url),
 );
 await glyph.init();
+// Explicit, so no provider waits for a default handle.
+const handle = glyph.handle('pixi3d:react-entries-together', definePixi3DConfig());
+after(() => handle.dispose());
 
-test('a fontFaces table handed from a Three canvas to a PixiJS one keeps its faces', async () => {
+test('a fontFaces table handed from a Three canvas to a PixiJS one keeps its faces', () =>
+  handOver((fontFaces) =>
+    createElement(ThreeProvider, { fontFaces }, createElement(ThreeText, { font: 'Label' }, 'old')),
+  ));
+
+test('a PixiJS provider keeps the faces its last other user leaves before its passive effects run', () =>
+  handOver((fontFaces) => createElement(GlyphProvider, { handle, fontFaces })));
+
+/** Mounts a PixiJS text on the table of `oldUser`, which another React renderer removes within that commit. */
+async function handOver(oldUser) {
   const fontFaces = { Label: { src: new Blob([bytes]), format: bitmap({ strikes: [16] }) } };
   const errors = [];
   let removeOld;
@@ -30,9 +43,14 @@ test('a fontFaces table handed from a Three canvas to a PixiJS one keeps its fac
   function Old() {
     const [shown, setShown] = useState(true);
     useLayoutEffect(() => void (removeOld = () => setShown(false)), []);
-    return shown
-      ? createElement(ThreeProvider, { fontFaces }, createElement(ThreeText, { font: 'Label' }, 'old'))
-      : null;
+    return shown ? oldUser(fontFaces) : null;
+  }
+  // A suspended tree is mounted by a retry, whose passive effects run in a later task than its layout effects.
+  let ready;
+  const pending = new Promise((resolve) => void (ready = resolve));
+  function Suspended() {
+    use(pending);
+    return null;
   }
   // The Three canvas leaves after the PixiJS commit, before its passive effects.
   function Handover() {
@@ -47,11 +65,16 @@ test('a fontFaces table handed from a Three canvas to a PixiJS one keeps its fac
       GlyphErrorBoundary,
       { onError: (error) => mounted(errors.push(error.message)), fallback: null },
       createElement(
-        GlyphProvider,
-        { fontFaces },
-        createElement(Text, { font: 'Label', ref: (text) => text && mounted() }, 'new'),
+        Suspense,
+        { fallback: null },
+        createElement(Suspended),
+        createElement(
+          GlyphProvider,
+          { handle, fontFaces },
+          createElement(Text, { font: 'Label', ref: (text) => text && mounted() }, 'new'),
+        ),
+        createElement(Handover),
       ),
-      createElement(Handover),
     );
   }
   const three = await create(createElement(Old), { frameloop: 'never' });
@@ -59,11 +82,15 @@ test('a fontFaces table handed from a Three canvas to a PixiJS one keeps its fac
   globalThis.IS_REACT_ACT_ENVIRONMENT = false;
   try {
     showNew();
+    await new Promise((resolve) => setImmediate(resolve));
+    ready();
     await mountedText;
   } finally {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   }
+  // The text's ref is set before the provider's passive effects run.
+  await pixi.settle();
   assert.deepEqual(errors, []);
   await act(async () => three.unmount());
   await pixi.unmount();
-});
+}
