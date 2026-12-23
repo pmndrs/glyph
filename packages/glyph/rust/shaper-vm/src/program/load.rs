@@ -196,6 +196,9 @@ pub struct Program {
     pub(super) advances: Vec<u32>,
     /// Vertical advance and origin.
     pub(super) vertical: Vec<(u32, u32)>,
+    /// Boxes of glyphs as `[left, top, width, height]`, for fonts whose marks are placed by
+    /// them. Heights are negative.
+    pub(super) extents: Vec<[i32; 4]>,
     pages: Vec<u16>,
     chars: Vec<u32>,
     /// Record properties of the same characters.
@@ -261,6 +264,7 @@ impl Program {
             glyphs,
             advances,
             vertical,
+            extents: extents(r),
             pages: vec![0; 0x110000 / PAGE],
             chars: vec![MISSING; PAGE],
             props: Vec::new(),
@@ -726,10 +730,33 @@ impl Program {
         word >> (class & 31) & 1 != 0
     }
 
+    pub(super) fn extents(&self, glyph: u16) -> Option<[i32; 4]> {
+        let found = self.extents[glyph as usize];
+        (found != NO_BOX).then_some(found)
+    }
+
     /// Whether vertical runs can be positioned.
     pub fn has_vertical_metrics(&self) -> bool {
         !self.vertical.is_empty()
     }
+}
+
+const NO_BOX: [i32; 4] = [i32::MIN; 4];
+
+/// Which glyphs have boxes, then those, side by side.
+#[inline(never)]
+fn extents(r: &mut Reader) -> Vec<[i32; 4]> {
+    let n = r.count();
+    let mut boxes = vec![NO_BOX; n];
+    let present = r.all(n);
+    let count = present.iter().sum::<u32>() as usize;
+    for side in 0..4 {
+        let glyphs = boxes.iter_mut().zip(&present).filter(|b| *b.1 != 0);
+        for ((extents, _), value) in glyphs.zip(r.deltas(count)) {
+            extents[side] = value as i32;
+        }
+    }
+    boxes
 }
 
 /// An absent attachment point. Coordinates are packed in half words and no font reaches the

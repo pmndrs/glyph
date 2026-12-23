@@ -12,6 +12,7 @@
 
 mod load;
 mod machine;
+mod marks;
 mod plan;
 mod record;
 mod text;

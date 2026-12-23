@@ -1,7 +1,7 @@
 //! Numbers shared by the compiler and the loader. A program is a stream of LEB128 numbers, one
 //! column after another.
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 // Kinds of operation.
 pub const SINGLE: u8 = 0;
@@ -52,6 +52,8 @@ pub const WHEN: u8 = 7;
 pub const MANUAL: u8 = 8;
 /// And their contexts at a zero-width non-joiner.
 pub const APART: u8 = 32;
+/// Picks among alternates by chance, unless told which.
+pub const RANDOM: u8 = 64;
 /// Takes part in plans even when the font has no operations for it.
 pub const KNOWN: u8 = 16;
 

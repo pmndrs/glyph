@@ -1,6 +1,7 @@
 //! From characters to the first glyphs: clusters, direction, normalization and feature masks.
 
 use super::load::{Program, SPECIAL};
+use super::marks;
 use super::plan::{Direction, Plan};
 use super::record::*;
 use super::unicode::*;
@@ -150,6 +151,9 @@ pub(super) fn load(program: &Program, plan: &Plan, text: &Text, run: &mut Run) {
                 glyph.mask = glyph.mask & !mask | value;
             }
         }
+    }
+    if plan.stacks_marks {
+        marks::classify(run);
     }
     let mut seen = 0;
     for glyph in &mut run.glyphs {
@@ -375,6 +379,8 @@ impl Rewrite<'_> {
                 self.at += 1;
             } else {
                 self.keep(nominal);
+                // The first selector the font does not know is no mark any more.
+                self.run.glyphs[self.at].props &= !(CHARACTER_MARK | NONSPACING);
                 self.character_as_is();
             }
             while self.at < end && is_selector(self.run.lane[self.at]) {
@@ -461,7 +467,7 @@ fn normalize(program: &Program, early: &[u32], run: &mut Run) {
 }
 
 /// A mark's reordering class.
-fn class(glyph: &Glyph) -> u32 {
+pub(super) fn class(glyph: &Glyph) -> u32 {
     if glyph.props & CHARACTER_MARK != 0 {
         glyph.props >> CLASS_SHIFT & 255
     } else {

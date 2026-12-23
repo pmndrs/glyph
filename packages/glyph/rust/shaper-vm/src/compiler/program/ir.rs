@@ -125,6 +125,8 @@ pub enum KernWork {
 
 pub struct Lookup {
     pub props: u32,
+    /// Whether some glyph is in more than one subtable.
+    pub overlaps: bool,
     pub work: Work,
 }
 
@@ -295,8 +297,11 @@ impl<'a> Ir<'a> {
 
     /// Lookups of GSUB or GPOS, absent ones left out.
     pub fn lookups(self, table: usize) -> Result<BTreeMap<u16, Lookup>> {
-        let at = self.d(self.section(table) + 4);
         let mut lookups = BTreeMap::new();
+        if self.section(table) == 0 {
+            return Ok(lookups);
+        }
+        let at = self.d(self.section(table) + 4);
         for i in 0..self.w(at) {
             let record = self.d(at + 1 + i as usize * 2);
             if record != 0 {
@@ -343,6 +348,7 @@ impl<'a> Ir<'a> {
         }
         Ok(Lookup {
             props: self.d(record) as u32,
+            overlaps: lists.iter().any(|l| l.len() > 1),
             work,
         })
     }
@@ -402,9 +408,11 @@ impl<'a> Ir<'a> {
                 for (g, i) in self.map(self.d(at + 1)) {
                     let set = self.d(at + 3 + i as usize * 2);
                     let set = self.words(set + 1, self.w(set) as usize).to_vec();
-                    if map.insert(g, set).is_some() {
-                        return refuse("alternates of a glyph in several subtables");
-                    }
+                    // A choice past the end of one list is looked for at the same place in the
+                    // next subtable's.
+                    let list: &mut Vec<u16> = map.entry(g).or_default();
+                    let have = list.len().min(set.len());
+                    list.extend(&set[have..]);
                 }
             }
             OP_MULTIPLE => {

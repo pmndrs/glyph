@@ -59,6 +59,9 @@ const DEFAULTS: &[(&[u8; 4], u8)] = &[
     (b"mark", ALWAYS | MANUAL | APART),
     (b"mkmk", ALWAYS | MANUAL | APART),
     (b"rlig", ALWAYS),
+    // By chance only for hosts that ask for it, else on request.
+    #[cfg(feature = "rand")]
+    (b"rand", ALWAYS | RANDOM),
     // Fonts can kern and track without lookups, so the features take part in every plan.
     (b"trak", ALWAYS | KNOWN),
     (b"kern", HORIZONTAL | KNOWN),
@@ -175,6 +178,10 @@ impl Style {
         default.map_or(ON_REQUEST, |d| d.1)
     }
 
+    pub fn is_random(self, name: u32) -> bool {
+        self.feature(name) & RANDOM != 0
+    }
+
     /// Features that take part in plans even when a font does not have them.
     pub fn known(self) -> impl Iterator<Item = u32> {
         let names = DEFAULTS.iter().map(|d| d.0).chain(FORMS);
@@ -184,10 +191,14 @@ impl Style {
 
     /// Substitutions of an earlier stage all run before those of a later one.
     pub fn stage(self, name: u32) -> usize {
-        if !self.joins() {
+        if name == tag(b"rvrn") {
             return 0;
         }
-        let stages: [&[&[u8; 4]]; 12] = [
+        if !self.joins() {
+            return 1;
+        }
+        let stages: [&[&[u8; 4]]; 13] = [
+            &[],
             &[
                 b"rtla", b"ltra", b"rtlm", b"ltrm", b"frac", b"numr", b"dnom", b"trak", b"Harf",
                 b"HARF",
@@ -208,8 +219,8 @@ impl Style {
             .iter()
             .position(|names| names.iter().any(|t| tag(t) == name));
         match stage {
-            Some(10) if self == Self::Syriac => 9,
-            stage => stage.unwrap_or(11),
+            Some(11) if self == Self::Syriac => 10,
+            stage => stage.unwrap_or(12),
         }
     }
 

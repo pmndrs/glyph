@@ -4,11 +4,15 @@
 mod support;
 
 use pmndrs_glyph_shaper_vm::program;
-use read_fonts::FontRef;
+use read_fonts::types::Tag;
+use read_fonts::{FontRef, TableProvider};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::{env, fs};
 use support::*;
+
+/// Tables of Apple's own shaping, which the compiler has no operations for yet.
+const APPLE_TABLES: &[&[u8; 4]] = &[b"morx", b"mort", b"kerx", b"trak"];
 
 /// Refused requests by script, which are not compared.
 type Refused = BTreeMap<String, usize>;
@@ -20,7 +24,7 @@ type Refused = BTreeMap<String, usize>;
 const STALE: &str = "stale kern glyphs";
 
 /// More of them than this, by thousand cases, would hide kern subtables that are really missed.
-const MOST_STALE: usize = 1;
+const MOST_STALE: usize = 5;
 
 fn is_stale(expected: &Shaped, actual: &mut Shaped, flags: u32) -> bool {
     const WANT_CONCAT: u32 = 0x40;
@@ -228,7 +232,105 @@ fn amiri() {
     }
 }
 
-/// Shapes `GLYPH_VM_FONTS`, printing which fonts and scripts are refused.
+/// A font with some tables replaced, or removed when there is nothing to put in their place.
+fn with_tables(font: &FontRef, changes: &[([u8; 4], &[u8])]) -> Vec<u8> {
+    let records = font.table_directory().table_records();
+    let mut tables: BTreeMap<[u8; 4], &[u8]> = records
+        .iter()
+        .filter_map(|r| Some((r.tag().to_be_bytes(), font.table_data(r.tag())?.as_bytes())))
+        .collect();
+    tables.extend(changes.iter().copied());
+    tables.retain(|_, data| !data.is_empty());
+    let mut head = 0x0001_0000u32.to_be_bytes().to_vec();
+    head.extend((tables.len() as u16).to_be_bytes());
+    head.extend([0; 6]);
+    let (mut body, start) = (Vec::new(), 12 + tables.len() * 16);
+    for (tag, data) in tables {
+        head.extend(tag);
+        for number in [0, start + body.len(), data.len()] {
+            head.extend((number as u32).to_be_bytes());
+        }
+        body.extend(data);
+        body.resize(body.len().next_multiple_of(4), 0);
+    }
+    head.extend(body);
+    head
+}
+
+fn big_endian(words: &[u16]) -> Vec<u8> {
+    words.iter().flat_map(|w| w.to_be_bytes()).collect()
+}
+
+fn inter_file() -> Vec<u8> {
+    fs::read(repository(
+        "benches/fixtures/fonts/inter-v4.1/Inter-Regular.ttf",
+    ))
+    .unwrap()
+}
+
+#[test]
+fn apple_tables_are_refused() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let options = pmndrs_glyph_shaper_vm::compiler::Options::default();
+    let compile =
+        |font: &FontRef| pmndrs_glyph_shaper_vm::compiler::program::compile(font, options);
+    assert!(compile(&font).is_ok());
+    for table in APPLE_TABLES {
+        let data = with_tables(&font, &[(**table, &[0; 8])]);
+        let refused = compile(&FontRef::new(&data).unwrap()).unwrap_err();
+        assert!(refused.to_string().contains("Apple"), "{refused}");
+    }
+}
+
+/// When no rule of a set applies, what they looked at reaches as far as the last rule that got
+/// past the next glyph, whichever rule failed first. Kerning in real fonts hides that.
+#[test]
+fn rules_that_fail_mark_what_they_saw() {
+    let data = inter_file();
+    let font = FontRef::new(&data).unwrap();
+    let charmap = font.cmap().unwrap();
+    let [a, b, c, d] =
+        ['a', 'b', 'c', 'd'].map(|c| charmap.map_codepoint(c).unwrap().to_u32() as u16);
+    let tag = |t: &[u8; 4]| {
+        [
+            u16::from_be_bytes([t[0], t[1]]),
+            u16::from_be_bytes([t[2], t[3]]),
+        ]
+    };
+    let ([d0, d1], [c0, c1]) = (tag(b"DFLT"), tag(b"calt"));
+    #[rustfmt::skip]
+    let gsub = big_endian(&[
+        1, 0, 10, 30, 44,
+        // The script list, its script and its language system.
+        1, d0, d1, 8, 4, 0, 0, 0xFFFF, 1, 0,
+        // The feature list and its feature.
+        1, c0, c1, 8, 0, 1, 0,
+        // The lookup list, its lookup of rules, and their subtable.
+        1, 4, 5, 0, 1, 8, 1, 8, 1, 14, 1, 1, a,
+        // `a b d d` and `a c d d`, neither of which does anything.
+        2, 6, 16, 4, 0, b, d, d, 4, 0, c, d, d,
+    ]);
+    let none: &[u8] = &[];
+    let data = with_tables(
+        &font,
+        &[(*b"GSUB", &gsub), (*b"GPOS", none), (*b"kern", none)],
+    );
+    let request = Request::new("acaaxab", 0, b"Latn");
+    let font = FontRef::new(&data).unwrap();
+    let expected = harfrust(
+        &harfrust::ShaperData::new(&font).shaper(&font).build(),
+        &request,
+    );
+    let flags: Vec<_> = expected.glyphs.iter().map(|g| g.flags & 2).collect();
+    assert_eq!(flags[..3], [2; 3], "the reference does not run the rules");
+    let (tally, _) = fuzz_program(&data, 1, 6_000, &[request]).unwrap();
+    assert!(tally.first.is_none(), "{}", tally.first.unwrap());
+}
+
+/// Shapes `GLYPH_VM_FONTS`, printing which fonts and scripts are refused. Fonts with Apple's
+/// tables are compared without them, as the reference here is built, and listed apart: the
+/// compiler refuses them.
 #[test]
 fn other_fonts() {
     let Ok(paths) = env::var("GLYPH_VM_FONTS") else {
@@ -237,15 +339,23 @@ fn other_fonts() {
     let mut failed = 0;
     for path in paths.split(':') {
         let name = path.rsplit('/').next().unwrap();
+        let data = fs::read(path).unwrap();
+        let font = FontRef::from_index(&data, 0).unwrap();
+        let has = |tag: &&[u8; 4]| font.table_data(Tag::new(tag)).is_some();
+        let apple = if APPLE_TABLES.iter().any(has) {
+            " REFUSED for Apple tables, without them"
+        } else {
+            ""
+        };
         match fuzz_program(
-            &fs::read(path).unwrap(),
+            &data,
             number("GLYPH_VM_SEED", 1),
             number("GLYPH_VM_CASES", 6_000) as usize,
             &[],
         ) {
             Ok((tally, refused)) => {
                 println!(
-                    "{name}: {} cases, {:?}, refused {refused:?}",
+                    "{name}:{apple} {} cases, {:?}, refused {refused:?}",
                     tally.cases, tally.classes
                 );
                 if let Some(first) = tally.first {

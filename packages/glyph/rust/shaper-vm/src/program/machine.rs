@@ -1,7 +1,8 @@
 //! Runs a plan's operations over a run.
 
 use super::load::{Entry, Op, Program, ABSENT};
-use super::plan::{Direction, Plan, Round, Step};
+use super::marks;
+use super::plan::{Direction, Plan, Round, Step, BY_CHANCE};
 use super::record::*;
 use super::unicode::*;
 use super::wire::*;
@@ -23,6 +24,7 @@ struct Machine<'a> {
     in_input: u32,
     /// Glyphs the running operation passes over.
     skip: u32,
+    is_random: bool,
     /// Where a rule found its input.
     places: [u32; LONGEST],
     /// What failed rules at the current glyph looked at, where marking it once says the same as
@@ -54,6 +56,7 @@ pub(super) fn execute(program: &Program, plan: &Plan, run: &mut Run) {
             in_context: 0,
             in_input: 0,
             skip: 0,
+            is_random: false,
             places: [0; LONGEST],
             looked: NOWHERE,
             base: (None, 0),
@@ -115,7 +118,7 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
     if run.has_marks {
         for (glyph, position) in run.glyphs.iter().zip(&mut run.positions) {
             if plan.flat_marks && program.has(MARKS as u32, glyph.class()) {
-                (position.x_advance, position.y_advance) = (0, 0);
+                position.flatten(!program.extents.is_empty() && !run.backward);
             }
             if flattens && glyph.is_ignorable() {
                 (position.x_advance, position.y_advance) = (0, 0);
@@ -133,6 +136,9 @@ fn settle(program: &Program, plan: &Plan, run: &mut Run, horizontal: bool) {
             let i = if run.backward { count - 1 - i } else { i };
             follow(&mut run.positions, i, horizontal, run.backward, LONGEST);
         }
+    }
+    if plan.stacks_marks && run.has_marks {
+        marks::place(program, plan, run, horizontal);
     }
     if run.backward {
         run.glyphs.reverse();
@@ -226,7 +232,7 @@ impl Machine<'_> {
     /// it changed some.
     fn step(&mut self, step: &Step, positions: bool) -> u32 {
         let op = self.program.ops[step.op as usize];
-        self.mask = step.mask;
+        (self.mask, self.is_random) = (step.mask, step.is_random);
         self.skip = op.skip;
         self.base = (None, 0);
         (self.in_context, self.in_input) = if positions {
@@ -374,7 +380,14 @@ impl Machine<'_> {
             SINGLE => self.replace(found, SUBSTITUTED, None),
             ALTERNATE => {
                 let first = if i == 0 { 0 } else { code[n + i] };
-                let choice = (glyph.mask & self.mask) >> self.mask.trailing_zeros();
+                let mut choice = (glyph.mask & self.mask) >> self.mask.trailing_zeros();
+                if self.is_random && choice == BY_CHANCE && found > first {
+                    // Every later choice depends on how many there were before.
+                    self.run.unsafe_to_break(0, self.run.glyphs.len());
+                    let next = self.run.chance.wrapping_mul(48271) % i32::MAX as u32;
+                    self.run.chance = next;
+                    choice = next % (found - first) + 1;
+                }
                 if choice == 0 || choice > found - first {
                     return false;
                 }
@@ -805,15 +818,7 @@ impl Machine<'_> {
         let in_set = |run: &Run, place: u32, set: usize| {
             program.has(set as u32, run.glyphs[place as usize].class())
         };
-        let parts = |glyph: &Glyph| {
-            if program.has(LIGATURES as u32, glyph.class())
-                && glyph.props >> LIGATURE_SHIFT & 16 != 0
-            {
-                glyph.props >> LIGATURE_SHIFT & 15
-            } else {
-                1
-            }
-        };
+        let parts = |glyph: &Glyph| parts(program, glyph);
         // A mark ligature, or marks on a base, leave numbers as they are.
         let rest_are_marks = places[1..].iter().all(|p| in_set(self.run, *p, MARKS));
         let all_marks = rest_are_marks && in_set(self.run, places[0], MARKS);
@@ -835,6 +840,11 @@ impl Machine<'_> {
                 &mut self.run.glyphs[places[0] as usize],
                 id << 5 | 16 | all & 15,
             );
+            // A mark in name only is a letter now.
+            let glyph = &mut self.run.glyphs[places[0] as usize];
+            if glyph.props & NONSPACING != 0 {
+                glyph.props &= !(CHARACTER_MARK | NONSPACING | 255 << CLASS_SHIFT);
+            }
         }
         self.run.glyphs[places[0] as usize].props &= !MULTIPLIED;
         self.replace(
@@ -1382,17 +1392,26 @@ fn split(point: u32) -> (i32, i32) {
 }
 
 /// The number of the ligature a glyph is, or is on; zero for none.
-fn ligature(glyph: &Glyph) -> u32 {
+pub(super) fn ligature(glyph: &Glyph) -> u32 {
     glyph.props >> LIGATURE_SHIFT >> 5
 }
 
 /// Which part of a ligature a glyph is on; zero for the ligature itself.
-fn component(glyph: &Glyph) -> u32 {
+pub(super) fn component(glyph: &Glyph) -> u32 {
     let parts = glyph.props >> LIGATURE_SHIFT;
     if parts & 16 != 0 {
         0
     } else {
         parts & 15
+    }
+}
+
+/// How many parts a ligature has; one for any other glyph.
+pub(super) fn parts(program: &Program, glyph: &Glyph) -> u32 {
+    if program.has(LIGATURES as u32, glyph.class()) && glyph.props >> LIGATURE_SHIFT & 16 != 0 {
+        glyph.props >> LIGATURE_SHIFT & 15
+    } else {
+        1
     }
 }
 

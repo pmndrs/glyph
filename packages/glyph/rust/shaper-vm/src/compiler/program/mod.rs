@@ -174,6 +174,11 @@ pub fn compile(font: &FontRef, options: super::Options) -> Result<Vec<u8>> {
             return refuse("a font shaped by Apple Advanced Typography tables");
         }
     }
+    // Boxes are written only where marks are placed by them.
+    let options = super::Options {
+        extents: true,
+        ..options
+    };
     lower(&super::compile(font, options)?)
 }
 
@@ -431,6 +436,7 @@ pub fn lower(words: &[u16]) -> Result<Vec<u8>> {
     ]);
     out.all(classes.iter().map(|c| *c as u32));
     metrics(ir, &mut out);
+    extents(ir, &mut out)?;
     charmap(ir, &mut out)?;
     out.num(low.sets.items.len() as u32);
     for set in &low.sets.items {
@@ -621,6 +627,30 @@ fn metrics(ir: Ir, out: &mut Out) {
     }
 }
 
+/// Glyph boxes, for a font that leaves placing marks to the shaper.
+fn extents(ir: Ir, out: &mut Out) -> Result<()> {
+    let flags = ir.w(H_FLAGS);
+    if ir.section(S_GPOS) != 0 || flags & F_KERN != 0 && flags & F_KERN_CROSS != 0 {
+        out.num(0);
+        return Ok(());
+    }
+    let at = ir.section(S_EXTENTS);
+    if at == 0 {
+        return refuse("a font without positioning, compiled without glyph boxes");
+    }
+    let bounds =
+        |g: usize| -> [i32; 4] { std::array::from_fn(|i| ir.w(at + 1 + g * 4 + i) as i16 as i32) };
+    let boxes = || (0..ir.glyphs() as usize).map(bounds);
+    let exists = |b: &[i32; 4]| (b[0], b[2]) != (i16::MAX as i32, i16::MIN as i32);
+    out.num(ir.glyphs() as u32);
+    out.all(boxes().map(|b| exists(&b) as u32));
+    let sides: [fn([i32; 4]) -> i32; 4] = [|b| b[0], |b| b[3], |b| b[2] - b[0], |b| b[1] - b[3]];
+    for side in sides {
+        out.deltas(boxes().filter(exists).map(side));
+    }
+    Ok(())
+}
+
 /// Characters as runs of consecutive glyphs, then variation sequences.
 fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
     let Some(font) = crate::Font::new(ir.0) else {
@@ -628,7 +658,9 @@ fn charmap(ir: Ir, out: &mut Out) -> Result<()> {
     };
     let glyph = |c| font.nominal_glyph(c).map(|g| g.to_u32());
     let mut runs: Vec<[u32; 3]> = Vec::new();
-    for (c, g) in (0..=0x10FFFF).filter_map(|c| Some((c, glyph(c)?))) {
+    // Some fonts map surrogates, which are not characters.
+    let characters = (0..=0x10FFFF).filter(|c| !(0xD800..0xE000).contains(c));
+    for (c, g) in characters.filter_map(|c| Some((c, glyph(c)?))) {
         match runs.last_mut() {
             Some([first, n, start]) if *first + *n == c && *start + *n == g => *n += 1,
             _ => runs.push([c, 1, g]),
@@ -727,7 +759,10 @@ impl Lists<'_> {
             let stage = if table == 0 { style.stage(*name) } else { 0 };
             let lookups: BTreeSet<_> = ir.words(list + 1, ir.w(*list) as usize).iter().collect();
             for lookup in lookups {
-                if self.tables[table].contains_key(lookup) {
+                if let Some(work) = self.tables[table].get(lookup) {
+                    if style.is_random(*name) && work.overlaps {
+                        return refuse("random alternates of a glyph in several subtables");
+                    }
                     ops.entry((stage, *lookup)).or_default().push(slot(name));
                     self.used[table].insert(*lookup);
                 }
@@ -774,23 +809,17 @@ impl Lists<'_> {
 
 fn systems(ir: Ir, tables: &[BTreeMap<u16, Lookup>; 2]) -> Result<Systems> {
     let sections = [S_GSUB, S_GPOS].map(|s| ir.section(s));
-    if sections.contains(&0) {
-        return refuse("a font without substitution or positioning");
-    }
-    let lists = sections.map(|s| (ir.tagged(ir.d(s)), ir.tagged(ir.d(s + 2))));
-    if sections.iter().any(|s| ir.d(s + 6) != 0) {
+    let lists = sections.map(|s| match s {
+        0 => Default::default(),
+        s => (ir.tagged(ir.d(s)), ir.tagged(ir.d(s + 2))),
+    });
+    if sections.iter().any(|s| *s != 0 && ir.d(s + 6) != 0) {
         return refuse("features that vary");
     }
     let mut names: BTreeSet<u32> = BTreeSet::new();
     names.extend(lists.iter().flat_map(|l| &l.1).map(|f| f.0));
-    for (name, message) in [
-        (b"trak", "a tracking feature"),
-        (b"rand", "a random feature"),
-        (b"rvrn", "required variation alternates"),
-    ] {
-        if names.contains(&tag(name)) {
-            return refuse(message);
-        }
+    if names.contains(&tag(b"trak")) {
+        return refuse("a tracking feature");
     }
     let Some(font) = crate::Font::new(ir.0) else {
         return refuse("words the reference reader does not load");

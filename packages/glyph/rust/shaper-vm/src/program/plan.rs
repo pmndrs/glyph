@@ -35,6 +35,8 @@ pub(super) struct Step {
     pub mask: u32,
     /// Properties of the joiners that are not passed over.
     pub stops: u32,
+    /// Whether alternates are picked by chance.
+    pub is_random: bool,
     /// Bits of the trigger lane that ask for a visit.
     pub bits: u32,
 }
@@ -47,6 +49,8 @@ pub(super) struct Round {
     pub triggers: Vec<(u32, u32)>,
 }
 
+/// The choice of alternate that leaves it to chance.
+pub(super) const BY_CHANCE: u32 = 255;
 /// Mask bits of glyphs that carry no other feature.
 const WHOLE: u32 = 1 << 31;
 
@@ -68,6 +72,8 @@ pub struct Plan {
     pub(super) upright: bool,
     /// Whether the legacy kern table is consulted.
     pub(super) kerns: bool,
+    /// Whether marks are placed by their boxes.
+    pub(super) stacks_marks: bool,
     /// Whether marks take no room.
     pub(super) flat_marks: bool,
 }
@@ -81,7 +87,7 @@ struct Rounds<'a> {
 }
 
 impl Rounds<'_> {
-    fn add(&mut self, op: u32, mask: u32, stops: u32, positions: bool) {
+    fn add(&mut self, op: u32, mask: u32, stops: u32, is_random: bool, positions: bool) {
         let triggers = &self.program.triggers[op as usize];
         if self.used + triggers.len() > 32 {
             self.used = 0;
@@ -116,6 +122,7 @@ impl Rounds<'_> {
             op,
             mask,
             stops,
+            is_random,
             bits,
         });
     }
@@ -167,11 +174,12 @@ impl Plan {
                 _ => false,
             };
             let found = when == FOUND || when == UNMIRRORED && direction == Direction::RightToLeft;
+            let most = if says & RANDOM != 0 { BY_CHANCE } else { 1 };
             let mut wanted = (on || found).then_some(Wanted {
                 slot,
                 whole: on,
-                max: 1,
-                default: on as u32,
+                max: most,
+                default: if on { most } else { 0 },
             });
             for feature in features.iter().filter(|f| f.tag == *tag) {
                 let whole = feature.is_whole();
@@ -250,7 +258,7 @@ impl Plan {
                     stops |= if says & says_so != 0 { joiner } else { 0 };
                 }
                 if mask != 0 {
-                    rounds.add(*op, mask, stops, table == 1);
+                    rounds.add(*op, mask, stops, says & RANDOM != 0, table == 1);
                 }
             }
         }
@@ -262,7 +270,7 @@ impl Plan {
         for (op, _) in program.kerns.iter().filter(|k| k.1 == horizontal && kerns) {
             let mask = named(name).0;
             if mask != 0 || program.ops[*op as usize].kind == KERN_STATES {
-                rounds.add(*op, mask, 0, true);
+                rounds.add(*op, mask, 0, false, true);
             }
         }
         let [frac, numr, dnom] = [b"frac", b"numr", b"dnom"].map(first);
@@ -295,6 +303,7 @@ impl Plan {
                 .collect(),
             upright: !horizontal && first(b"vert") == 0,
             kerns,
+            stacks_marks: !program.extents.is_empty(),
             flat_marks: !(kerns && program.kern_table & HAS_KERN_STATES != 0),
         })
     }

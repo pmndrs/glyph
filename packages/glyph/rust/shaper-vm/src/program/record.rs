@@ -93,6 +93,17 @@ pub struct Position {
     pub(super) link: i32,
 }
 
+impl Position {
+    /// Takes no room any more. `back` keeps the glyph where it was, over the one before.
+    pub(super) fn flatten(&mut self, back: bool) {
+        if back {
+            self.x_offset -= self.x_advance;
+            self.y_offset -= self.y_advance;
+        }
+        (self.x_advance, self.y_advance) = (0, 0);
+    }
+}
+
 /// Text being shaped, then its glyphs. Reusable: once grown to a length it does not allocate.
 ///
 /// While substituting, records `write..read` are a gap: those before are done, those after are
@@ -117,6 +128,8 @@ pub struct Run {
     /// whatever its class.
     pub(super) mixed: bool,
     pub(super) serial: u32,
+    /// State of the generator that picks alternates.
+    pub(super) chance: u32,
     /// Whether the glyphs are in the order of right-to-left text until they are done.
     pub(super) backward: bool,
     /// Whether some glyph moves with another.
@@ -138,7 +151,7 @@ impl Run {
         self.lane.clear();
         self.positions.clear();
         (self.write, self.read, self.serial) = (0, 0, 0);
-        self.grown = 0;
+        (self.grown, self.chance) = (0, 1);
         (self.flags, self.level, self.placing) = (text.flags, text.level, false);
         self.at_once = text.level < 2;
         (self.mixed, self.backward) = (false, false);
