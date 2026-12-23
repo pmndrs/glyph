@@ -3,7 +3,7 @@
 //! for, and at once where it does not vary.
 
 use super::area::{Step, JOIN_ABOVE, JOIN_BELOW, JOIN_NEITHER, JOIN_SHARED};
-use super::outline::{Form, Sum, Terms};
+use super::outline::{Form, Sum, Term, Terms};
 use super::{Out, Pool};
 use crate::program::combine;
 use crate::program::wire::*;
@@ -170,7 +170,7 @@ impl Cells {
             varies = true;
             let by = by.by[i];
             if can_meet && term.order.is_late {
-                self.late(&mut row, terms, &term.tents, by);
+                self.late(&mut row, terms, term, by);
             } else {
                 row.push(self.added(&term.tents, term.order.joins, by));
             }
@@ -180,14 +180,14 @@ impl Cells {
 
     /// Adds a term that joins others only where one that is not late is reached too, even one that
     /// adds nothing: once for where it does, and once for where it does not.
-    fn late(&mut self, row: &mut Vec<Added>, terms: &Terms, tents: &[Tent], by: f32) {
+    fn late(&mut self, row: &mut Vec<Added>, terms: &Terms, term: &Term, by: f32) {
         let mut without = Vec::new();
-        for early in terms.least_early() {
+        for early in terms.least_early(term.glyph) {
             let tents = terms.all[early].tents.iter();
             let region = tents.map(|tent| Factor::Tent(*tent)).collect();
             without.push(Factor::Without(self.regions.add(region)));
         }
-        let own = || tents.iter().map(|tent| Factor::Tent(*tent));
+        let own = || term.tents.iter().map(|tent| Factor::Tent(*tent));
         let apart = own().chain(without.iter().cloned()).collect();
         let without = Factor::Without(self.regions.add(without));
         row.push(self.added_in(own().chain([without]).collect(), true, by));

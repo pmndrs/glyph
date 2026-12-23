@@ -91,7 +91,13 @@ fn regions(store: &ItemVariationStore) -> Option<Vec<Term>> {
         .map(|region| {
             let tents = tents_of(&region.ok()?);
             let order = Order::default();
-            Some(Term { tents, order })
+            // All glyphs share these.
+            let glyph = GlyphId::NOTDEF;
+            Some(Term {
+                glyph,
+                tents,
+                order,
+            })
         })
         .collect::<Option<Vec<_>>>()?;
     (regions.len() <= MOST_REGIONS).then_some(regions)

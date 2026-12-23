@@ -169,6 +169,8 @@ pub type Tents = Vec<[i16; 4]>;
 
 #[derive(Clone)]
 pub struct Term {
+    /// Whose it is. Only with others of the same glyph is it added up.
+    pub glyph: GlyphId,
     pub tents: Tents,
     pub order: Order,
 }
@@ -232,10 +234,11 @@ impl Terms {
         false
     }
 
-    /// Those that are not late, but for any that is only reached where another of them is.
-    pub fn least_early(&self) -> Vec<usize> {
+    /// Those of a glyph that are not late, but for any that is only reached where another of them
+    /// is.
+    pub fn least_early(&self, glyph: GlyphId) -> Vec<usize> {
         let early: Vec<usize> = (0..self.all.len())
-            .filter(|i| !self.all[*i].order.is_late)
+            .filter(|i| self.all[*i].glyph == glyph && !self.all[*i].order.is_late)
             .collect();
         let is_least = |i: &usize| {
             let mut others = early.iter().filter(|other| *other != i);
@@ -480,7 +483,11 @@ impl<'a> Quadratics<'a> {
                     is_late: last_own.is_some_and(|last| i > last)
                         && !self.terms[first..].iter().any(is_with),
                 };
-                self.terms.push(Term { tents, order });
+                self.terms.push(Term {
+                    glyph: id,
+                    tents,
+                    order,
+                });
             }
             for (form, by) in forms.iter_mut().zip(given) {
                 let [x, y] = by.unwrap_or_default();
@@ -700,5 +707,21 @@ mod tests {
         let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0];
         let outline = SimpleGlyph::read(FontData::new(&bytes)).unwrap();
         assert_eq!(simple(&outline), (Vec::new(), Vec::new()));
+    }
+
+    /// Each part of a composite is added up on its own, and so rounds on its own.
+    #[test]
+    fn terms_of_other_parts_do_not_count_as_early() {
+        let term = |glyph, peak, is_late| Term {
+            glyph: GlyphId::new(glyph),
+            tents: vec![[0, peak, 16384, 16384]],
+            order: Order {
+                joins: is_late,
+                is_late,
+            },
+        };
+        let all = vec![term(1, 0, false), term(2, 8192, false), term(2, 0, true)];
+        let terms = Terms { all };
+        assert_eq!(terms.least_early(GlyphId::new(2)), [1]);
     }
 }
