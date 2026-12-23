@@ -3,6 +3,7 @@
 //! Every table is read with the parser and the selection rules HarfRust uses, and written with the
 //! same meaning. Whatever cannot be written exactly is refused, never approximated.
 
+pub mod aat;
 mod blocklist;
 mod charmap;
 mod kern;
