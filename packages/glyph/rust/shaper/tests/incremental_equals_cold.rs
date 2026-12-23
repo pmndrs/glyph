@@ -17,6 +17,7 @@ use pmndrs_glyph_shaper::{
         model::{
             Document, Exclusion, Layout, Model, Paragraph, Regions, Span, SpanStyle, TextEdit,
         },
+        rng::Rng,
         session::{ALL_VIEWS, Route, Session},
     },
 };
@@ -753,4 +754,120 @@ fn an_edit_in_the_last_part_of_a_broken_word_moves_the_whole_word() {
             route: Route::FULL,
         }],
     );
+}
+
+/// An exclusion as wide as the column pushes a line down by the height of its first word. That word
+/// is small once a letter before it has grown, and the lines below must move up with it.
+#[test]
+fn a_line_below_an_exclusion_is_pushed_down_by_its_own_first_word() {
+    let model = Model {
+        text: utf16("iiiii b BIG\nc\nd"),
+        layout: Layout {
+            // Wide enough for `iiiii b` and `b BIG`, and not for `iWWWW b` or `iiiii b BIG`.
+            width: 80.0,
+            exclusion: Some(Exclusion {
+                inline_start: 0.0,
+                inline_end: 80.0,
+                block_start: 20.0,
+                block_end: 30.0,
+                polygon: false,
+            }),
+            ..Layout::default()
+        },
+        spans: vec![Span {
+            id: 2,
+            start: 8,
+            end: 11,
+            style: SpanStyle {
+                font_size: Some(32.0),
+                ..SpanStyle::default()
+            },
+        }],
+        ..Model::default()
+    };
+    let edits = vec![replace(1, 4, "WWWW")];
+    let next = edited(&model, &edits);
+    assert_changes_equal_cold(
+        &["inter"],
+        &model,
+        &[Change {
+            next,
+            edits,
+            route: Route::FULL,
+        }],
+    );
+}
+
+/// Edits that keep the length of the text, in words of two sizes, around an exclusion and down columns.
+#[test]
+fn same_length_edits_around_an_exclusion_equal_a_cold_layout() {
+    let library = library(&["inter"]);
+    let mut rng = Rng::new(9);
+    for run in 0..600 {
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        for word in 0..16 {
+            let start = text.len() as u32;
+            text.extend((0..1 + rng.below(4)).map(|_| ['i', 'n', 'W'][rng.below(3)]));
+            if rng.chance(1, 3) {
+                spans.push(Span {
+                    id: 2 + word,
+                    start,
+                    end: text.len() as u32,
+                    style: SpanStyle {
+                        font_size: Some(32.0),
+                        ..SpanStyle::default()
+                    },
+                });
+            }
+            text.push(if rng.chance(1, 3) { '\n' } else { ' ' });
+        }
+        let width = 60.0 + 10.0 * rng.below(8) as f32;
+        let inline_start = [0.0, 0.0, 20.0][rng.below(3)];
+        let block_start = 8.0 * rng.below(12) as f32;
+        let mut model = Model {
+            text: utf16(&text),
+            spans,
+            layout: Layout {
+                width,
+                exclusion: Some(Exclusion {
+                    inline_start,
+                    inline_end: width - inline_start,
+                    block_start,
+                    block_end: block_start + 10.0 + 30.0 * rng.below(3) as f32,
+                    polygon: rng.chance(1, 3),
+                }),
+                ..Layout::default()
+            },
+            ..Model::default()
+        };
+        if rng.chance(1, 2) {
+            model.layout.width *= 2.0;
+            model.layout.height = 150.0;
+            model.layout.regions = Regions::Columns { count: 2, gap: 8.0 };
+        }
+        let mut warm = Session::new(&library, &[&["inter"]]).expect("warm session");
+        warm.step(&model, &[], Route::FULL).expect("cold layout");
+        for step in 0..12 {
+            let at = 1 + rng.below(model.text.len() - 1);
+            if model.text[at] == u16::from(b' ') || model.text[at] == u16::from(b'\n') {
+                continue;
+            }
+            let edits = [replace(at as u32, 1, ["i", "n", "W"][rng.below(3)])];
+            let next = edited(&model, &edits);
+            let warm_output = warm.step(&next, &edits, Route::FULL).expect("edit");
+            let mut cold = Session::new(&library, &[&["inter"]]).expect("cold session");
+            let cold_output = cold.step(&next, &[], Route::FULL).expect("cold layout");
+            let warm_capture = capture(&warm, &warm_output).expect("capture");
+            let cold_capture = capture(&cold, &cold_output).expect("capture");
+            let (differences, _) = incremental_differences(&warm_capture, &cold_capture);
+            assert!(
+                differences.is_empty(),
+                "run {run}, step {step}, {:?}, {edits:?}: {}",
+                next.layout,
+                differences[0].render()
+            );
+            model = next;
+        }
+    }
 }

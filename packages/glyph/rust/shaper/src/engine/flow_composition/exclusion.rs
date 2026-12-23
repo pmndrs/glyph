@@ -156,120 +156,47 @@ impl FlowLayoutArena {
         let block = if let Some(line) = last_prefix_line {
             line.block_start + line.height
         } else {
-            let constraint_region_start = usize::try_from(constraint.region_start)
-                .map_err(|_| EngineError::InvalidRequest)?;
-            let first_region = constraint_region_start
-                .checked_add(usize::from(constraint.resume_region))
-                .ok_or(EngineError::InvalidRequest)?;
-            let mut start = f64::from(region.record.block_start);
+            let (first_region, first_block) = thread_start(geometry, &constraint)?;
             if region_index == first_region {
-                start += f64::from(constraint.resume_block_offset);
-                if constraint.resume_cluster == 0 && constraint.resume_region == 0 {
-                    start += f64::from(constraint.space_before);
-                }
+                first_block
+            } else {
+                f64::from(region.record.block_start)
             }
-            start
         };
-        let constraint_line_limit = if constraint.max_lines == 0 {
-            max_lines
-        } else {
-            usize::try_from(constraint.max_lines)
-                .map_err(|_| EngineError::ResultTooLarge)?
-                .min(max_lines)
-        };
-        let previous_fragment_start = previous
-            .line_fragment_start(prefix_end)
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut old_line_search = previous
-            .lines
-            .cursor_from(prefix_end)
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut old_fragment_search = previous
-            .fragments
-            .cursor_from(previous_fragment_start)
-            .ok_or(EngineError::InvalidRequest)?;
-        let mut next_old_index = prefix_end;
-        let mut old_candidate = None;
-        // The line the new flow rejoins the previous one at: the first composed at or below
-        // the dirty band that is, record for record, the previous line of its index.
+        // The line the new flow rejoins the previous one at, at or below the dirty band.
         let mut converged_line = None;
-        let mut rejoins = |flow: &Self, composed_block: f64| -> Result<bool, EngineError> {
-            if composed_block < dirty.block_end {
-                return Ok(false);
-            }
-            loop {
-                if old_candidate.is_none() && next_old_index < region_line_end {
-                    let old_line = old_line_search
-                        .take(1)
-                        .and_then(|line| line.first().copied())
-                        .ok_or(EngineError::InvalidRequest)?;
-                    let old_fragments = old_fragment_search
-                        .take(usize::from(old_line.fragment_count))
-                        .ok_or(EngineError::InvalidRequest)?;
-                    old_candidate = Some((next_old_index, old_line, old_fragments));
-                    next_old_index = next_old_index
-                        .checked_add(1)
-                        .ok_or(EngineError::ResultTooLarge)?;
-                }
-                if old_candidate
-                    .as_ref()
-                    .is_some_and(|(_, line, _)| line.block_start < composed_block)
-                {
-                    old_candidate = None;
-                    continue;
-                }
-                break;
-            }
-            let Some((old_line_index, old_line, old_fragments)) = old_candidate.as_ref() else {
-                return Ok(false);
-            };
-            let new_line_index = flow
-                .lines
-                .len()
-                .checked_sub(1)
-                .ok_or(EngineError::InvalidRequest)?;
-            let new_line = flow
-                .lines
-                .iter()
-                .next_back()
-                .copied()
-                .ok_or(EngineError::InvalidRequest)?;
-            let new_fragment_start = flow
-                .fragments
-                .len()
-                .checked_sub(usize::from(new_line.fragment_count))
-                .ok_or(EngineError::InvalidRequest)?;
-            let new_fragments = flow
-                .fragments
-                .range(new_fragment_start..flow.fragments.len())
-                .ok_or(EngineError::InvalidRequest)?;
-            if *old_line_index != new_line_index
-                || !same_flow_line_records(new_line, &new_fragments, *old_line, old_fragments)
-            {
-                return Ok(false);
-            }
-            converged_line = Some(*old_line_index);
-            Ok(true)
-        };
-        self.compose_region_bands(
+        self.compose_regions(
             geometry,
-            region_index,
+            (region_index, block),
             &constraint,
             clusters,
             bidi,
             styles,
             slots,
             &mut cursor,
-            block,
             &mut drop_cap,
             thread_line_start,
-            constraint_line_limit.min(max_lines.saturating_sub(thread_line_start)),
+            max_lines,
             max_slots_per_band,
             metrics_for,
             first_font_for_stack,
             corrections,
             None,
-            Some(&mut rejoins),
+            Some(&mut |flow, cursor, _, composed_block| {
+                let region_left = flow
+                    .lines
+                    .iter()
+                    .next_back()
+                    .is_none_or(|line| line.region_id != dirty.region_id);
+                if region_left || composed_block < dirty.block_end {
+                    return Ok(region_left);
+                }
+                let Some(rejoin) = flow.rejoin(previous, cursor, (clusters, clusters))? else {
+                    return Ok(true);
+                };
+                converged_line = rejoin.complete.then_some(rejoin.line_index);
+                Ok(rejoin.complete)
+            }),
         )?;
         if let Some(old_line_index) = converged_line {
             self.append_converged_suffix(
@@ -290,55 +217,4 @@ impl FlowLayoutArena {
         self.clear();
         Ok(false)
     }
-}
-
-pub(super) fn same_flow_line_records(
-    left_line: FlowLine,
-    left_fragments: &RopeRange<'_, FlowFragment>,
-    right_line: FlowLine,
-    right_fragments: &RopeCursorRange<'_, FlowFragment>,
-) -> bool {
-    if left_line.flow_thread_id != right_line.flow_thread_id
-        || left_line.region_id != right_line.region_id
-        || left_line.transform_index != right_line.transform_index
-        || left_line.clip_id != right_line.clip_id
-        || left_line.fragment_count != right_line.fragment_count
-        || left_line.align != right_line.align
-        || left_line.block_start.to_bits() != right_line.block_start.to_bits()
-        || left_line.baseline.to_bits() != right_line.baseline.to_bits()
-        || left_line.height.to_bits() != right_line.height.to_bits()
-        || !same_line_typography(left_line.typography, right_line.typography)
-    {
-        return false;
-    }
-    left_fragments.len() == right_fragments.len()
-        && left_fragments
-            .iter()
-            .zip(right_fragments.iter())
-            .all(|(left, right)| same_flow_fragment_state(*left, *right))
-}
-
-pub(super) fn same_line_typography(left: LineTypography, right: LineTypography) -> bool {
-    left.ascent.to_bits() == right.ascent.to_bits()
-        && left.descent.to_bits() == right.descent.to_bits()
-        && left.cap_height.to_bits() == right.cap_height.to_bits()
-        && left.x_height.to_bits() == right.x_height.to_bits()
-        && left.cap_over.to_bits() == right.cap_over.to_bits()
-        && left.x_over.to_bits() == right.x_over.to_bits()
-        && left.height_fallbacks == right.height_fallbacks
-        && left.present == right.present
-}
-
-pub(super) fn same_flow_fragment_state(left: FlowFragment, right: FlowFragment) -> bool {
-    left.line.cluster_start == right.line.cluster_start
-        && left.line.cluster_end == right.line.cluster_end
-        && left.line.text_start == right.line.text_start
-        && left.line.text_end == right.line.text_end
-        && left.line.advance.to_bits() == right.line.advance.to_bits()
-        && left.line.hung_advance.to_bits() == right.line.hung_advance.to_bits()
-        && left.line.hard_break == right.line.hard_break
-        && left.slot_start.to_bits() == right.slot_start.to_bits()
-        && left.slot_end.to_bits() == right.slot_end.to_bits()
-        && left.flexible_end == right.flexible_end
-        && left.boundary_index == right.boundary_index
 }
